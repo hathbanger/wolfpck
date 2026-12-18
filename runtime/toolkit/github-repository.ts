@@ -25,8 +25,11 @@ export class ReviewFileDenied extends KitError {
 export function reviewScriptPath(path: string) {
   return /^\.claude\/skills\/[\w-]+\/scripts\/(?:[\w-]+\/)*[\w.-]+\.(?:[cm]?[jt]s|py|sh)$/.test(path)
 }
+export function changesetPath(path: string) {
+  return /^\.changeset\/[a-z0-9][a-z0-9-]{0,80}\.md$/.test(path)
+}
 export function editablePath(path: string, reviewed?: ReadonlySet<string>) {
-  const relative = reviewed?.has(path) && reviewScriptPath(path) ? path.slice('.claude/'.length) : path
+  const relative = changesetPath(path) ? path.slice(1) : reviewed?.has(path) && reviewScriptPath(path) ? path.slice('.claude/'.length) : path
   if (
     !path ||
     path.length > 360 ||

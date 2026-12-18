@@ -154,6 +154,9 @@ test('repository browsing reads workflow definitions at their revision and filte
   for (const path of ['alias', '.env', '.github/../private', 'missing'])
     await assert.rejects(read(path))
   assert.throws(() => editablePath('.github/workflows/ci.yml'))
+  assert.equal(editablePath('.changeset/brave-wolves-run.md'), '.changeset/brave-wolves-run.md')
+  for (const path of ['.changeset/config.json', '.changeset/README', '.changeset/nested/x.md', '.changeset/../.env.md', '.changeset/.hidden.md', 'docs/.changeset/x.md'])
+    assert.throws(() => editablePath(path), path)
 })
 
 test('every membership discovers desktop and provider operations through Pi and account tools; revocation applies on dispatch', async () => {
