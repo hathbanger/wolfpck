@@ -86,7 +86,7 @@
     "@simplewebauthn/server": "^14.2.0",
     "class-variance-authority": "0.7.1",
     "d3-force": "^3.0.0",
-    "ignore": "7.0.17",
+    "ignore": "7.0.18",
     "lucide-react": "1.84.0",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm": "3.1.0",
