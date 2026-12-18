@@ -1,0 +1,115 @@
+# Driving a Pack from the shell
+
+`wolfpackctl` (`node server/ctl.ts`, or `npm run ctl --`) can do anything the desktop can do through wolfpackd. It uses the root's control token, so run it on the daemon host. This guide is for agents, test scripts and people who want to script a Pack. For installing and operating the daemon itself, see [wolfpackd](Server.md#running-and-operating-it).
+
+## Conventions
+
+- `--root <dir>` selects the server. Without it, `wolfpackctl` uses the root the loaded LaunchAgent serves, or `~/.wolfpack/server-root`. In tests, always pass a disposable root.
+- `--pack` and `--agent` accept a name (case-insensitive) or an id. An ambiguous name fails and lists the matching ids.
+- A value of `@path` is read from that file and `@-` from stdin. `@@text` passes text that starts with `@`.
+- `--json` prints one JSON value per command, except `tasks --watch --json`, which prints one task per line. `run`, `snapshot` and `trace` always print JSON; `--json` makes it compact.
+- Write commands send a request id. If the connection fails, wolfpackctl resends the same id, so the server applies the write once. Pass `--request <uuid>` to make rerunning the whole command idempotent too.
+- Errors go to stderr with exit code 1.
+
+## Ergonomic commands
+
+| Command | What it does |
+| --- | --- |
+| `pack list`, `packs` | Pack ids and names. |
+| `pack create --name <n> [--homebase <dir>]` | Create a Pack and print its id. |
+| `agent list --pack <p>` | Agents with model, personal chat thread and role. |
+| `agent create --pack <p> --name <n> --role <text\|@file> [--provider <p> --model <m>]` | Add an agent and print its personal chat thread. Without a binding, it uses the one most agents in the Pack share. |
+| `agent edit --pack <p> --agent <a> [--name] [--role] [--specialties] [--ownership] [--day-to-day] [--description]` | Change the profile. Fails if someone else changed the same field first. |
+| `agent archive --pack <p> --agent <a>` | Archive the agent and stop its work. |
+| `agent message --pack <p> --agent <a> --text <t>` | Send as the owner without waiting. |
+| `chat --pack <p> --agent <a> --text <t> [--wait] [--timeout <s>]` | Send to the agent's personal chat. With `--wait`, follow the reply and any work it starts, then print the result. |
+| `answer [<question id>] --pack <p> --agent <a> [--text <t>]` | List the questions waiting in that chat, or answer one. |
+| `tasks --pack <p> --agent <a> [--watch] [--timeout <s>]` | List the chat's tasks, or print each change until every task settles (exit 124 if `--timeout`, default 900 s, runs out first). |
+| `tasks cancel <id> …`, `tasks steer <id> … --text <t>` | Cancel a task, or give it a new instruction. Task ids can be prefixes. |
+| `trace <task id> --pack <p>` | The task's steps, tool calls and model usage (`taskTrace`). |
+| `group list\|create\|message --pack <p>` | List groups, create one with `--members a,b[,…] [--title t]`, or post to one with `--group <title\|id> --text <t>`. |
+| `snapshot --pack <p> [--only agents,tasks,…]` | The Pack read model the desktop renders. |
+| `workshop [info\|create [--homebase <dir>]\|state]` | The Workshop's id and thread, create it, or read its Improvements state. |
+
+`chat --wait` exits with a code a script can branch on:
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Done. The reply, or the result of the work it started, is printed. |
+| 3 | An agent is waiting for your answer. Use `answer`. |
+| 5 | The reply or the work failed, was cancelled or was stopped. |
+| 6 | The work finished but its delivery is blocked or unverified. |
+| 124 | Still running when `--timeout` (default 900 s) ran out. Nothing is cancelled. |
+
+With `--json`, `chat --wait` prints `{ pack, thread, key, accepted, task, code, reply, messages, questions }`. `task` is the task the message started, or `null` for a direct reply. `chat` and `tasks --watch` wake on wolfpackd's `/v1/events` stream and poll every 1.5 s if the stream is unavailable.
+
+`chat`, `answer` and `tasks` work on personal chats through the `personalChat` command, which runs the same read, send, steer, cancel and answer logic as the terminal chat client (`runtime/terminal-chat.ts`). To post in a group chat, use `group message`. To follow a group conversation, read `snapshot` or use `run conversationState`.
+
+## Any action: `actions` and `run`
+
+`wolfpackctl actions` lists every action wolfpackd accepts, the minimum device role it requires and its route. `command` actions go to `POST /v1/command`. `desktop` actions are the shell commands on `POST /v1/desktop/command`. The source of truth is `runtime/command-surface.ts` and `server/roles.ts`. The handlers live in `runtime/service.ts`, and most of them validate their own arguments there.
+
+```sh
+wolfpackctl run <action> [--pack <name|id>] [--arg key=value]... [--json-args '<json>'|@file|-] [--timeout <s>]
+```
+
+- `--pack` is resolved to an id and sent as `args.pack`.
+- `--arg` values parse as JSON when they can (`--arg enabled=true`, `--arg 'members=["…","…"]'`), and otherwise stay strings. `--arg text=@reply.md` reads a file.
+- `--json-args` supplies the whole argument object. `--arg` values override its keys.
+- The result is printed as JSON. A rejected command prints the server's error and exits 1.
+
+## Recipes
+
+### Create a Pack, add an agent, send a task, wait and check the trace
+
+```sh
+root=$(mktemp -d)
+WOLFPACK_MASTER_KEY=$(openssl rand -hex 32) node server/main.ts --root "$root" --port 47318 --public-port 47319 &
+ctl() { node server/ctl.ts --root "$root" "$@"; }
+
+ctl pack create --name Harness
+ctl agent create --pack Harness --name Ada --role @roles/builder.md --provider ollama --model llama3.2:3b
+out=$(ctl --json chat --pack Harness --agent Ada --text "Add empty-input handling to the parser" --wait --timeout 600)
+task=$(jq -r .task <<<"$out")
+jq -r .reply <<<"$out"
+ctl --json trace "$task" --pack Harness | jq '.stats'
+```
+
+### Assert on behaviour in a node test
+
+`tests/ctl-pack.test.ts` starts wolfpackd on a temp root with `WOLFPACK_OLLAMA_URL` pointing at a scripted loopback model, then drives it only through wolfpackctl. Copy it for a new behavioural test: no paid model, no desktop and no live profile.
+
+```ts
+const work = await json('chat', '--pack', 'Harness', '--agent', 'Ada', '--text', 'Please build it', '--wait', '--timeout', '90')
+assert.equal(work.code, 0)
+assert.equal((await json('trace', work.task, '--pack', 'Harness')).state, 'completed')
+```
+
+### Answer a question and keep following
+
+```sh
+ctl chat --pack Harness --agent Ada --text "Ship the release notes" --wait
+if [ $? -eq 3 ]; then
+  ctl answer --pack Harness --agent Ada
+  ctl answer 1a2b3c4d --pack Harness --agent Ada --text "Use the 2.4 changelog"
+  ctl tasks --pack Harness --agent Ada --watch
+fi
+```
+
+### Redirect or stop work
+
+```sh
+ctl tasks --pack Harness --agent Ada
+ctl tasks steer 5f0c --pack Harness --agent Ada --text "Keep the public API unchanged"
+ctl tasks cancel 5f0c --pack Harness --agent Ada
+```
+
+### Use an action that has no verb
+
+```sh
+ctl actions | grep -i routine
+ctl run routineState --pack Harness
+ctl run conversationModel --pack Harness --json-args @model.json
+```
+
+Never point a test at the owner's live root. Start a disposable wolfpackd as shown above, or use `tests/fixtures/wolfpackd.ts`.

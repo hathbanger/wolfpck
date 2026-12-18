@@ -25,7 +25,7 @@ export type AgentFlags = {
 
 type PackRow = { id: string; name: string }
 type Binding = { provider: string; model: string; effort?: string }
-type AgentRow = { id: string; name: string; role: string; avatar: string; binding: string; portrait_index: number }
+type AgentRow = { id: string; name: string; role: string; avatar: string; binding: string; portrait_index: number; description?: string; specialties?: string; ownership?: string; dayToDay?: string }
 type ThreadRow = { id: string; owner: string; peer: string | null; surface: string | null }
 type Snapshot = { agents: AgentRow[]; threads: ThreadRow[]; groups: { id: string }[] }
 
@@ -35,6 +35,8 @@ const agentUsage = [
   'Usage: wolfpackctl agent list --pack <id|name>',
   '       wolfpackctl agent create --pack <id|name> --name <n> --role <text|@file> [--provider <p>] [--model <m>] [--effort <e>] [--avatar <c>] [--specialties <text|@file>] [--ownership <text|@file>] [--day-to-day <text|@file>] [--description <text|@file>] [--request <uuid>]',
   '       wolfpackctl agent message --pack <id|name> (--thread <id> | --agent <name>) --text <text|@file> [--request <uuid>]',
+  '       wolfpackctl agent edit --pack <id|name> --agent <name> [--name <n>] [--role <text|@file>] [--specialties …] [--ownership …] [--day-to-day …] [--description …]',
+  '       wolfpackctl agent archive --pack <id|name> --agent <name>',
 ].join('\n')
 
 export function readValue(value: string | undefined, flag: string) {
@@ -88,21 +90,26 @@ export function defaultBinding(agents: AgentRow[], provider?: string, model?: st
   throw Error('This Pack has no agents to copy a model from. Pass --provider and --model.')
 }
 
+export function resolveAgent<T extends { id: string; name: string }>(agents: T[], ref: string | undefined) {
+  if (!ref) throw Error('Pass --agent <name|id>.')
+  const wanted = ref.trim().toLowerCase()
+  const matches = agents.filter(a => a.name.toLowerCase() === wanted || a.id === wanted)
+  if (!matches.length) throw Error(`No agent "${ref}". Agents: ${agents.map(a => a.name).join(', ') || 'none'}.`)
+  if (matches.length > 1) throw Error(`"${ref}" matches ${matches.length} agents: ${matches.map(a => a.id).join(', ')}. Pass an id.`)
+  return matches[0]
+}
+
 export function resolveThread(agents: AgentSummary[], flags: AgentFlags) {
   if (flags.thread && flags.agent) throw Error('Pass --thread or --agent, not both.')
   if (flags.thread) return flags.thread
   if (!flags.agent) throw Error('Pass --thread <id> or --agent <name>.')
-  const wanted = flags.agent.trim().toLowerCase()
-  const matches = agents.filter(a => a.name.toLowerCase() === wanted || a.id === wanted)
-  if (!matches.length) throw Error(`No agent "${flags.agent}". Agents: ${agents.map(a => a.name).join(', ') || 'none'}.`)
-  if (matches.length > 1) throw Error(`"${flags.agent}" matches ${matches.length} agents. Pass --thread: ${matches.map(a => a.thread).join(', ')}.`)
-  const [agent] = matches
+  const agent = resolveAgent(agents, flags.agent)
   if (!agent.threads.length) throw Error(`${agent.name} has no personal chat.`)
   if (agent.threads.length > 1) throw Error(`${agent.name} has ${agent.threads.length} personal chats. Pass --thread: ${agent.threads.join(', ')}.`)
   return agent.threads[0]
 }
 
-async function command(call: Call, action: string, args: Record<string, unknown>, timeout = 30_000) {
+export async function command(call: Call, action: string, args: Record<string, unknown>, timeout = 30_000) {
   for (let attempt = 1; ; attempt++) {
     try {
       return (await call('POST', '/v1/command', { action, args }, timeout)).result
@@ -114,12 +121,12 @@ async function command(call: Call, action: string, args: Record<string, unknown>
   }
 }
 
-const excerpt = (text: string, width: number) => {
+export const excerpt = (text: string, width: number) => {
   const line = text.replace(/\s+/g, ' ').trim()
   return line.length > width ? line.slice(0, width - 1) + '…' : line
 }
 
-const output = (flags: AgentFlags, data: unknown, text: string) => console.log(flags.json ? JSON.stringify(data) : text)
+export const output = (flags: AgentFlags, data: unknown, text: string) => console.log(flags.json ? JSON.stringify(data) : text)
 
 export async function runPacksCommand(call: Call, flags: AgentFlags) {
   const packs: (PackRow & { paused: number })[] = await command(call, 'packs', {})
@@ -129,7 +136,7 @@ export async function runPacksCommand(call: Call, flags: AgentFlags) {
 
 export async function runAgentCommand(call: Call, argv: string[], flags: AgentFlags) {
   const [sub, ...extra] = argv
-  if (!['list', 'create', 'message'].includes(sub) || extra.length) throw Error(agentUsage)
+  if (!['list', 'create', 'message', 'edit', 'archive'].includes(sub) || extra.length) throw Error(agentUsage)
   const pack = resolvePack(await command(call, 'packs', {}), flags.pack)
   const snapshot: Snapshot = await command(call, 'snapshot', { pack: pack.id })
   const agents = summarizeAgents(snapshot)
@@ -137,6 +144,32 @@ export async function runAgentCommand(call: Call, argv: string[], flags: AgentFl
     const width = Math.max(4, ...agents.map(a => a.name.length))
     output(flags, agents.map(a => ({ ...a, pack: pack.id })),
       agents.length ? agents.map(a => `${a.name.padEnd(width)}  ${(a.provider + '/' + a.model + (a.effort ? ' ' + a.effort : '')).padEnd(28)}  ${a.thread ?? '-'.padEnd(36)}  ${excerpt(a.role, 60)}`).join('\n') : `${pack.name} has no agents.`)
+    return
+  }
+  if (sub === 'edit') {
+    const current = resolveAgent(snapshot.agents, flags.agent)
+    const wanted = {
+      name: flags.name?.trim(),
+      role: readValue(flags.role, 'role'),
+      specialties: readValue(flags.specialties, 'specialties'),
+      ownership: readValue(flags.ownership, 'ownership'),
+      dayToDay: readValue(flags['day-to-day'], 'day-to-day'),
+      description: readValue(flags.description, 'description'),
+    }
+    const changes = Object.fromEntries(Object.entries(wanted).filter(([, v]) => v !== undefined)
+      .map(([field, value]) => [field, { base: current[field as keyof AgentRow] ?? '', value }]))
+    if (!Object.keys(changes).length) throw Error('agent edit needs at least one of --name, --role, --specialties, --ownership, --day-to-day or --description.')
+    const result = await command(call, 'agentProfileEdit', { pack: pack.id, id: current.id, changes })
+    if (result.conflicts?.length) throw Error(`${current.name} changed while you edited: ${result.conflicts.join(', ')}. Run agent list and try again.`)
+    output(flags, { pack: pack.id, id: current.id, ...result.profile }, `Updated ${result.profile.name}.`)
+    return
+  }
+  if (sub === 'archive') {
+    const current = resolveAgent(snapshot.agents, flags.agent)
+    const impact = await command(call, 'agentArchiveImpact', { pack: pack.id, id: current.id })
+    const result = await command(call, 'removeMember', { pack: pack.id, id: current.id, expected: impact.token })
+    if (result?.status !== 'archived') throw Error(`${current.name}'s work changed while archiving. Run the command again.`)
+    output(flags, { pack: pack.id, id: current.id, name: current.name, impact }, `Archived ${current.name}.`)
     return
   }
   const request = flags.request ?? randomUUID()

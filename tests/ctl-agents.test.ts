@@ -60,5 +60,5 @@ test('wolfpackctl lists Packs, adds agents with the shared binding and messages 
   assert.match(await fails('agent', 'list', '--pack', 'Missing'), /No Pack "Missing"/)
   assert.match(await fails('agent', 'message', '--pack', pack, '--agent', 'Nobody', '--text', 'hi'), /No agent "Nobody"/)
   assert.match(await fails('agent', 'create', '--pack', pack, '--name', 'Dee', '--role', '@' + join(root, 'missing.md')), /no file at/)
-  assert.match(await fails('packs', '--model', 'x'), /supported by agent/)
+  assert.match(await fails('status', '--model', 'x'), /supported by the Pack commands/)
 })

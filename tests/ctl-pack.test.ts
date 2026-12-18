@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { exited, launch, serverEnv } from './fixtures/wolfpackd.ts'
+
+const ctl = join(import.meta.dirname, '../server/ctl.ts')
+
+async function scriptedOllama(t: { after: (fn: () => unknown) => void }) {
+  const read = async (req: IncomingMessage) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    return body ? JSON.parse(body) : {}
+  }
+  const text = (m: { content?: unknown }) => typeof m?.content === 'string' ? m.content : ((m?.content ?? []) as { text?: string }[]).map(x => x.text ?? '').join('\n')
+  const send = (res: ServerResponse, body: { stream?: boolean; model: string }, content: string) => {
+    const message = { role: 'assistant', content }
+    if (body.stream === false) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ id: 'scripted', object: 'chat.completion', created: 1, model: body.model, choices: [{ index: 0, message, finish_reason: 'stop' }] }))
+    }
+    const chunk = (delta: object, finish: string | null) => 'data: ' + JSON.stringify({ id: 'scripted', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] }) + '\n\n'
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end(chunk(message, null) + chunk({}, 'stop') + 'data: [DONE]\n\n')
+  }
+  const provider = createServer(async (req, res) => {
+    if (req.url === '/api/tags') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ models: [{ name: 'fixture' }] }))
+    }
+    if (req.url === '/api/show') {
+      await read(req)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ capabilities: ['completion', 'tools'], details: { parameter_size: '1B' } }))
+    }
+    if (req.url === '/v1/chat/completions') {
+      const body = await read(req)
+      const last = text((body.messages ?? []).findLast((m: { role: string }) => m.role === 'user'))
+      if (body.response_format?.type === 'json_object')
+        return send(res, body, JSON.stringify(/please build/i.test(last) ? { action: 'work' } : { action: 'reply', text: 'Pong from the fixture.' }))
+      return send(res, body, 'Built it: parser handles empty input.')
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {
+    provider.closeAllConnections()
+    await new Promise<void>(resolve => provider.close(() => resolve()))
+  })
+  return 'http://127.0.0.1:' + (provider.address() as { port: number }).port
+}
+
+test('wolfpackctl drives a Pack end to end: chat --wait, tasks, trace, groups, profile edits and raw actions', { timeout: 120_000 }, async t => {
+  const ollama = await scriptedOllama(t)
+  const root = mkdtempSync(join(tmpdir(), 'wolfpack-ctl-pack-'))
+  const server = launch(root, { ...serverEnv, WOLFPACK_OLLAMA_URL: ollama })
+  t.after(async () => {
+    server.child.kill('SIGTERM')
+    await exited(server.child)
+    rmSync(root, { recursive: true, force: true })
+  })
+  await server.listening
+  const cli = (...args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve =>
+    execFile(process.execPath, [ctl, '--root', root, ...args], { encoding: 'utf8', timeout: 100_000 }, (error, stdout, stderr) =>
+      resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout, stderr })))
+  const ok = async (...args: string[]) => {
+    const r = await cli(...args)
+    assert.equal(r.code, 0, `${args.join(' ')}: ${r.stderr}`)
+    return r.stdout
+  }
+  const json = async (...args: string[]) => JSON.parse(await ok('--json', ...args))
+
+  const pack = (await json('pack', 'create', '--name', 'Harness')).id
+  assert.deepEqual((await json('pack', 'list')).map((p: { name: string }) => p.name), ['Harness'])
+  await ok('agent', 'create', '--pack', 'harness', '--name', 'Ada', '--role', 'Builds the parser.', '--provider', 'ollama', '--model', 'fixture')
+  await ok('agent', 'create', '--pack', 'Harness', '--name', 'Bea', '--role', 'Reviews changes.')
+
+  assert.equal((await ok('chat', '--pack', 'Harness', '--agent', 'Ada', '--text', 'ping', '--wait', '--timeout', '60')).trim(), 'Pong from the fixture.')
+
+  const work = await json('chat', '--pack', 'Harness', '--agent', 'Ada', '--text', 'Please build empty-input handling', '--wait', '--timeout', '90')
+  assert.equal(work.code, 0)
+  assert.equal(work.reply, 'Built it: parser handles empty input.')
+  assert.ok(work.task)
+
+  const tasks = await json('tasks', '--pack', 'Harness', '--agent', 'Ada')
+  assert.deepEqual(tasks.map((x: { id: string; state: string }) => [x.id, x.state]), [[work.task, 'completed']])
+  const trace = await json('trace', work.task, '--pack', 'Harness')
+  assert.equal(trace.task, work.task)
+  assert.equal(trace.state, 'completed')
+  assert.equal(trace.usage.calls >= 1, true)
+  assert.match(await ok('tasks', '--pack', 'Harness', '--agent', 'Ada', '--watch', '--timeout', '5'), new RegExp(`${work.task}\\s+completed`))
+
+  const group = (await json('group', 'create', '--pack', 'Harness', '--members', 'Ada,Bea', '--title', 'Parser crew')).thread
+  assert.deepEqual(await json('group', 'list', '--pack', 'Harness'), [{ id: group, title: 'Parser crew', members: ['Ada', 'Bea'] }])
+  assert.equal((await json('group', 'message', '--pack', 'Harness', '--group', 'parser crew', '--text', 'Sync up.')).thread, group)
+
+  await ok('agent', 'edit', '--pack', 'Harness', '--agent', 'Bea', '--name', 'Bee', '--specialties', 'Parser review')
+  const snapshot = await json('snapshot', '--pack', 'Harness', '--only', 'agents,pack')
+  assert.deepEqual(Object.keys(snapshot), ['agents', 'pack'])
+  assert.equal(snapshot.agents.find((a: { name: string }) => a.name === 'Bee').specialties, 'Parser review')
+  await ok('agent', 'archive', '--pack', 'Harness', '--agent', 'Bee')
+  assert.equal((await json('agent', 'list', '--pack', 'Harness')).some((a: { name: string }) => a.name === 'Bee'), false)
+
+  const actions = await json('actions')
+  assert.deepEqual(actions.find((a: { action: string }) => a.action === 'personalChat'), { action: 'personalChat', role: 'member', route: 'command' })
+  assert.deepEqual(actions.find((a: { action: string }) => a.action === 'reviewProof'), { action: 'reviewProof', role: 'member', route: 'desktop' })
+  const ada = (await json('agent', 'list', '--pack', pack)).find((a: { name: string }) => a.name === 'Ada')
+  const state = await json('run', 'conversationState', '--pack', 'Harness', '--arg', 'thread=' + ada.thread)
+  assert.deepEqual(state.tasks.map((x: { id: string }) => x.id), [work.task])
+  assert.equal((await json('run', 'packs')).length, 1)
+
+  const missing = await cli('chat', '--pack', 'Harness', '--agent', 'Nobody', '--text', 'hi')
+  assert.equal(missing.code, 1)
+  assert.match(missing.stderr, /No agent "Nobody"/)
+})

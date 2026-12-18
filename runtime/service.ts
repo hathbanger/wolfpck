@@ -87,6 +87,7 @@ import { taskInboxView } from './task-inbox.ts'
 import { desktopMessages } from './desktop-messages.ts'
 import { recoverWatches, resumeWatchReads, dispatchWatch, stopWatch, packWatchList, packPullRequestWatches, setPullRequestWatchPaused, setPullRequestWatchMerge, chatMergeStatuses } from './github-watches.ts'
 import {startManagement,connection} from './management.ts'
+import { terminalChat } from './terminal-chat.ts'
 import { endHearing, hearingSnapshot, openHearing } from './council-hearing.ts'
 import { archivedGroups, endGroupGuest, formats as groupFormats, onBuildProgress, groupRoomSnapshot, groupWelcome, guestCall, guestPeerMessage, inviteGroupGuest, setGroupAppearance, setGroupArchived, setGroupFormat } from './group-room.ts'
 import { recoverRoutines, dispatchRoutine, routineState, routineChatState, saveRoutine, pauseRoutine } from './routines.ts'
@@ -1409,6 +1410,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     // Drain state is process-wide and can change without a Pack revision. Do not cache it.
     return draining() ? { ...snapshot, deploymentMaintenance: true } : snapshot
   }
+  if (action === 'personalChat') return terminalChat(p, uid(a.thread), a.operation, (name: string, args: Record<string, unknown>): Promise<unknown> => command(name, args))
   if (action === 'conversationState') {
     const thread=uid(a.thread)
     return {tasks:conversationTasks(p,thread),events:conversationTaskEvents(p,thread,z.number().int().nonnegative().optional().parse(a.after) ?? 0,a.id===undefined ? undefined : uid(a.id))}

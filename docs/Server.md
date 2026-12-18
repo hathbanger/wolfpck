@@ -329,6 +329,9 @@ node server/ctl.ts [--root <dir>] <command>
 | `agent list --pack <id\|name>` | List the Pack's agents with model, personal chat thread and role, read from the Pack snapshot. |
 | `agent create --pack <id\|name> --name <n> --role <text\|@file> [--provider <p>] [--model <m>] [--effort <e>] [--avatar <c>] [--specialties …] [--ownership …] [--day-to-day …] [--description …] [--request <uuid>]` | Add an agent (the `agent` command) and print its personal chat thread. Without `--provider` and `--model`, it uses the binding most agents in the Pack share; a tie goes to the most recently added agent. With only one of them, it picks the most common match. `--avatar` defaults to the first letter of the name. |
 | `agent message --pack <id\|name> (--thread <id> \| --agent <name>) --text <text\|@file> [--request <uuid>]` | Send a message as the owner (the `message` command with `connectedOwner`). `--agent` picks the agent's personal chat and fails if it has more than one. |
+| `agent edit`, `agent archive`, `pack list\|create`, `chat [--wait]`, `answer`, `tasks [--watch]`, `tasks cancel\|steer`, `trace`, `group list\|create\|message`, `snapshot`, `workshop` | Drive a Pack from the shell. See [Driving a Pack from the shell](CLI.md). |
+| `actions` | List every action wolfpackd accepts, its minimum role and whether it goes to `/v1/command` or `/v1/desktop/command`. |
+| `run <action> [--pack <id\|name>] [--arg key=value]... [--json-args <json\|@file\|->]` | Send any action and print its result as JSON. |
 
 Use `--help` to print the reference.
 
@@ -336,7 +339,7 @@ To use the same Codex sign-in in a supervised local daemon, install with `node s
 
 `wolfpackctl logs` reads only `<root>/server/wolfpackd.stdout.log`, the stdout file configured by `wolfpackctl install`. Every daemon record has a UTC `at` timestamp and a fixed `event`. `start` marks startup; `ready` means the runtime and listeners are up. The text view shows timestamps and allowlisted event names. `logs --json` also includes the HTTP `status` for `command.failed` and `auth.failed` and the exit `code` for `runtime.child.exit` (`null` if signaled). Neither view prints request bodies, authorization values, or exception text. The periodic `Snapshots:` diagnostic goes to stderr.
 
-`status`, `review-proof`, `restart`, `pair`, `devices`, `revoke`, `prune`, `packs` and `agent` each support `--json` for a single result. Treat pairing codes as sensitive in either format.
+`status`, `review-proof`, `restart`, `pair`, `devices`, `revoke`, `prune` and the Pack commands each support `--json` for a single result. Treat pairing codes as sensitive in either format.
 
 `--pack` and `--agent` take a name (case-insensitive) or an id; an ambiguous name fails and lists the ids. A value of `@path` is read from that file, `@-` from stdin, and `@@…` passes text that starts with `@`. `agent create` and `agent message` generate a request id and resend it if the connection fails, so the server applies the call once. Pass the same `--request <uuid>` to make a rerun of the whole command idempotent: `agent create` returns the original thread and `agent message` sends once. The `agent` command refuses a reused request with a different setup, or one whose agent was since removed.
 
@@ -410,6 +413,7 @@ In a group chat the desktop folds each run of consecutive code-tool results (`co
 | `server/lock.ts` | Single-writer lock. |
 | `server/ctl.ts` | `wolfpackctl`. |
 | `server/agents-cli.ts` | `wolfpackctl packs` and `agent`: Pack and agent name resolution, the default binding and idempotent requests. |
+| `server/pack-cli.ts` | The other Pack commands: `chat --wait`, `tasks`, `trace`, `group`, `snapshot`, `workshop`, `actions` and `run`. |
 | `server/interviews/` | Seat interview store, interviewer and pages. |
 | `server/pages/` | Page lookup across Packs, the public `/p/` routes and the HTML, Markdown and JSON renderers. |
 | `server/rooms.ts` | The outside-agent seat API and the default agent-key verifier. |

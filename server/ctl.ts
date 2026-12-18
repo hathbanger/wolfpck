@@ -52,6 +52,30 @@ const help = `wolfpackctl: operate a running wolfpackd
                       Repeating a --request returns the same agent.
   agent message --pack <id|name> (--thread <id> | --agent <name>) --text <text|@file> [--request <uuid>]
                       Send a message as the owner. Repeating a --request sends it once.
+  agent edit --pack <id|name> --agent <name> [--name <n>] [--role …] [--specialties …] [--ownership …]
+             [--day-to-day …] [--description …]
+                      Change an agent's profile. Fails instead of overwriting a concurrent edit.
+  agent archive --pack <id|name> --agent <name>
+                      Archive an agent, stopping its work.
+  pack list | pack create --name <n> [--homebase <dir>] [--request <uuid>]
+  chat --pack <id|name> (--agent <name> | --thread <id>) --text <text|@file> [--wait] [--timeout <s>] [--request <uuid>]
+                      Send to an agent's personal chat. --wait follows the reply and the work it starts
+                      (default 900 s) and prints the result. Exit 0 done, 3 waiting for your answer,
+                      5 failed, 6 delivery blocked, 124 timed out.
+  answer [<question id>] --pack … (--agent … | --thread …) [--text <text|@file>]
+                      List the chat's waiting questions, or answer one.
+  tasks [--watch [--timeout <s>]] --pack … (--agent … | --thread …)
+  tasks cancel|steer <task id> --pack … (--agent … | --thread …) [--text <text|@file>]
+                      List, follow, cancel or redirect the work in a personal chat.
+  trace <task id> --pack <id|name>
+                      Print the task's execution trace as JSON.
+  group list|create|message --pack <id|name> [--members <a,b,…>] [--title <t>] [--group <title|id>] [--text …]
+  snapshot --pack <id|name> [--only <key,key>]
+                      Print the Pack read model the desktop renders, as JSON.
+  workshop [info|create [--homebase <dir>]|state]
+  actions             List every action wolfpackd accepts, its minimum role and its route.
+  run <action> [--pack <id|name>] [--arg key=value]... [--json-args <json|@file|->] [--timeout <s>]
+                      Send any action and print its result as JSON. Values parse as JSON when they can.
   @file reads a value from a file, @- from stdin. Start a value with @@ to pass a literal @.
 
   ext install <source> [--yes] [--sha256 <hex>] [--force]
@@ -75,7 +99,8 @@ const help = `wolfpackctl: operate a running wolfpackd
   ext test <folder>   Run the extension's tests with the wolfpack/extension import available.
   Extensions run inside wolfpackd with the same authority as Wolfpack itself. Install only code you trust.
 
-  --json is supported by status, logs (JSON Lines), restart, drain, deploy, pair, devices, revoke, prune, review-proof, packs and agent.
+  --json is supported by status, logs (JSON Lines), restart, drain, deploy, pair, devices, revoke, prune, review-proof, packs, agent, pack, chat, answer, tasks, group, workshop and actions.
+  run, snapshot and trace always print JSON; --json makes it compact.
   --root defaults to the root the loaded LaunchAgent serves, otherwise ~/.wolfpack/server-root,
   the same default as wolfpackd. install and import always use ~/.wolfpack/server-root unless --root is given.`
 
@@ -117,6 +142,16 @@ const { values, positionals } = parseArgs({
     agent: { type: 'string' },
     text: { type: 'string' },
     request: { type: 'string' },
+    arg: { type: 'string', multiple: true },
+    'json-args': { type: 'string' },
+    only: { type: 'string' },
+    homebase: { type: 'string' },
+    members: { type: 'string' },
+    title: { type: 'string' },
+    group: { type: 'string' },
+    wait: { type: 'boolean' },
+    watch: { type: 'boolean' },
+    timeout: { type: 'string' },
   },
 })
 const [command, ...rest] = positionals
@@ -125,7 +160,7 @@ if (values.help || !command) {
   process.exit(command || values.help ? 0 : 1)
 }
 
-const jsonCommands = new Set(['ext', 'status', 'logs', 'restart', 'drain', 'pair', 'devices', 'revoke', 'prune', 'role', 'remote', 'lockdown', 'audit', 'review-proof', 'deploy', 'packs', 'agent'])
+const jsonCommands = new Set(['ext', 'status', 'logs', 'restart', 'drain', 'pair', 'devices', 'revoke', 'prune', 'role', 'remote', 'lockdown', 'audit', 'review-proof', 'deploy', 'packs', 'agent', 'actions', 'run', 'snapshot', 'pack', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'])
 if (values.json && !jsonCommands.has(command)) {
   console.error(`--json is not supported for ${command}`)
   process.exit(1)
@@ -142,13 +177,15 @@ if ((values.yes || values.sha256 !== undefined || values.force || values.all || 
   console.error('--yes, --sha256, --force, --all, --purge, --out and --dir are supported by ext.')
   process.exit(1)
 }
-if (values.pack !== undefined && command !== 'ext' && command !== 'agent') {
-  console.error('--pack is supported by ext and agent.')
+const packCommands = new Set(['packs', 'agent', 'actions', 'run', 'snapshot', 'pack', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'])
+if (values.pack !== undefined && command !== 'ext' && !packCommands.has(command)) {
+  console.error('--pack is supported by ext and the Pack commands.')
   process.exit(1)
 }
-const agentFlags = ['avatar', 'provider', 'model', 'effort', 'specialties', 'ownership', 'day-to-day', 'description', 'thread', 'agent', 'text', 'request'] as const
-if (agentFlags.some(flag => values[flag] !== undefined) && command !== 'agent') {
-  console.error(`${agentFlags.map(flag => '--' + flag).join(', ')} are supported by agent.`)
+const packFlags = ['avatar', 'provider', 'model', 'effort', 'specialties', 'ownership', 'day-to-day', 'description', 'thread', 'agent', 'text', 'request',
+  'arg', 'json-args', 'only', 'homebase', 'members', 'title', 'group', 'wait', 'watch', 'timeout'] as const
+if (packFlags.some(flag => values[flag] !== undefined) && !packCommands.has(command)) {
+  console.error(`${packFlags.map(flag => '--' + flag).join(', ')} are supported by the Pack commands.`)
   process.exit(1)
 }
 if (values.check && command !== 'deploy') {
@@ -416,6 +453,10 @@ try {
   } else if (command === 'agent') {
     const { runAgentCommand } = await import('./agents-cli.ts')
     await runAgentCommand(call, rest, values)
+  } else if (packCommands.has(command)) {
+    const { runPackCommand } = await import('./pack-cli.ts')
+    const events = (signal: AbortSignal) => fetch(`http://127.0.0.1:${info.port}/v1/events`, { headers: { authorization: 'Bearer ' + token }, signal })
+    process.exitCode = await runPackCommand({ call, events }, command, rest, values)
   } else if (command === 'stop') {
     process.kill(info.pid, 'SIGTERM')
     console.log(`Stopping wolfpackd (pid ${info.pid}).`)
