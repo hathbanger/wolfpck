@@ -43,6 +43,14 @@ export class CodexRpcTimeout extends Error {
     this.method = method
   }
 }
+export class CodexRolloutMissing extends Error {
+  readonly thread: string
+
+  constructor(thread: string) {
+    super('Codex: no rollout found for thread id ' + thread)
+    this.thread = thread
+  }
+}
 export function codexServer(
   executable: string,
   home: string,
@@ -75,7 +83,7 @@ export function codexServer(
   const exited = new Promise<number | null>((resolve) => child.once('close', resolve))
   const pending = new Map<
     number,
-    ReturnType<typeof Promise.withResolvers<any>>
+    ReturnType<typeof Promise.withResolvers<any>> & { missingRolloutFor?: string }
   >()
   let seq = 0
   const stop = () => {
@@ -110,16 +118,19 @@ export function codexServer(
         error: { code: -32601, message: 'Unsupported native request' },
       })
     else if (msg.method) notify(msg.method, msg.params)
-    else if (msg.error)
-      pending
-        .get(msg.id)
-        ?.reject(Error('Codex: ' + String(msg.error.message).slice(0, 200)))
-    else pending.get(msg.id)?.resolve(msg.result)
+    else if (msg.error) {
+      const request = pending.get(msg.id)
+      const thread = request?.missingRolloutFor
+      request?.reject(thread && msg.error.message === 'no rollout found for thread id ' + thread
+        ? new CodexRolloutMissing(thread)
+        : Error('Codex: ' + String(msg.error.message).slice(0, 200)))
+    } else pending.get(msg.id)?.resolve(msg.result)
   })
   async function rpc(method: string, params: unknown) {
     const id = ++seq,
       p = Promise.withResolvers<any>()
-    pending.set(id, p)
+    const thread = method === 'thread/resume' && (params as { threadId?: unknown } | null)?.threadId
+    pending.set(id, typeof thread === 'string' ? { ...p, missingRolloutFor: thread } : p)
     // Session setup can spend time loading Codex state. Wait for the original
     // request so a slow response cannot cause a second thread to be created.
     const openingThread = method === 'thread/start' || method === 'thread/resume'

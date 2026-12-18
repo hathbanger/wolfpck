@@ -69,7 +69,7 @@ import {
   guardedCodexVersion,
 } from './codex-account.ts'
 import { nativeTurn } from './codex-turn.ts'
-import { CodexRpcTimeout, codexSandbox } from './codex.ts'
+import { CodexRolloutMissing, CodexRpcTimeout, codexSandbox } from './codex.ts'
 import { AccountDeadlineError, IncompleteAccountTurn, legacyAccountError } from './account-errors.ts'
 import { execFileSync } from 'node:child_process'
 import { turnAttachments } from './chat-uploads.ts'
@@ -126,8 +126,16 @@ export class Engine {
   peers = new Map<string, Promise<PeerConnection>>()
   sending = new Set<string>()
   private readonly runModel: typeof runPi
-  constructor(packs: Set<Pack>, broker: Broker, runModel = runPi) {
+  private readonly codexAccount: {
+    available: typeof accountAppServerAvailable
+    turn: typeof accountAppServerTurn
+  }
+  constructor(packs: Set<Pack>, broker: Broker, runModel = runPi, codexAccount = {
+    available: accountAppServerAvailable,
+    turn: accountAppServerTurn,
+  }) {
     this.runModel = runModel
+    this.codexAccount = codexAccount
     this.packs = packs
     this.broker = broker
   }
@@ -840,7 +848,10 @@ export class Engine {
       const providerThread = isolatedAccount || prJob || principal.buildLead || buildChat || telegramRepository || chiefReview || chiefSlack || privateDeckHistory ? t.id : ch.id
       const catalogSkills = toolkitAllowed && principal.workshopAvailable && !principal.care && !principal.monitorAssist && !principal.appDraft ? skillCatalog(p,t.owner,principal.audience,taskScopedContext || !principal.privateAccess) : []
       const nativeToolkit = (nativeMode || claudeMode || antigravityMode) && toolkitAllowed ? accountToolkit(p, principal, controller.signal, onConsult) : undefined
-      const accountNativeTools = accountMode && !telegramRepository && !!nativeToolkit && !editing && !candidates.length && accountAppServerAvailable()
+      const accountNativeTools = accountMode && !telegramRepository && !!nativeToolkit && !editing && !candidates.length && this.codexAccount.available()
+      const codexSessionScope = nativeMode
+        ? JSON.stringify([providerThread, accountNativeTools ? 'account-app-server' : accountMode ? 'account-exec' : 'local-app-server'])
+        : undefined
       const memoryContext = JSON.stringify([
         ...(taskScopedContext ? ['task-scoped-context', t.id] : []),
         ...(buildConsultation ? ['builder-consultation', t.id] : []),
@@ -891,7 +902,7 @@ export class Engine {
           : []),
       ])
       const last = careJob ? undefined : p.rows(
-        `select id,task,binding,native,file,json_extract(s.manifest,'$.memoryContext') as context,json_extract(s.manifest,'$.privatePeerReply') as privatePeerReply,json_extract(s.manifest,'$.chiefDeckReview') as chiefDeckReview
+        `select id,task,binding,native,file,json_extract(s.manifest,'$.codexSessionScope') as codexSessionScope,json_extract(s.manifest,'$.memoryContext') as context,json_extract(s.manifest,'$.privatePeerReply') as privatePeerReply,json_extract(s.manifest,'$.chiefDeckReview') as chiefDeckReview
          from segments s where thread=? and (? is null or task=?) and json_type(s.manifest,'$.githubWatch') is null
          and not exists(select 1 from issue_build_chat b where b.task=s.task)
          and not exists(select 1 from message_handoffs h where h.task=s.task)
@@ -1689,6 +1700,7 @@ export class Engine {
             JSON.stringify({
               ...manifest,
               ...(inputBudget && {inputBudget}),
+              ...(native && codexSessionScope && {codexSessionScope}),
               ...((inheritedDeckReview || resumed && last?.chiefDeckReview) && {chiefDeckReview:true,privatePeerReply:true}),
               ...(buildConsultation ? { buildConsultation:true } : {}),
               ...(privatePeerReply || (resumed && last?.privatePeerReply)
@@ -1795,7 +1807,7 @@ export class Engine {
                 t.id,
                 legacyAccountError,
               ).length > 0
-            const prior =
+            let prior =
               !(t.conversationRevision > 1) &&
               !group &&
               !(ch.peer && t.parent) &&
@@ -1805,7 +1817,8 @@ export class Engine {
               !ch.previous_binding &&
               compatibleSession &&
               last.binding === JSON.stringify(binding) &&
-              (providerThread === ch.id || last.task === t.id) &&
+              (last.codexSessionScope === codexSessionScope ||
+                last.codexSessionScope == null && last.task === t.id) &&
               (last.task === t.id || !!followup || !threadOutgrown(p, last.native)) &&
               (last.task === t.id || threadSurface(p, last.native) === toolSurface)
                 ? last.native
@@ -1895,8 +1908,30 @@ export class Engine {
                 recordSegment(id, null, !!prior)
               },
             }
-            const native = await (accountNativeTools ? accountAppServerTurn(cfg)
-              : accountMode ? accountTurn(cfg) : nativeTurn(cfg))
+            let native: Awaited<ReturnType<typeof accountAppServerTurn | typeof accountTurn | typeof nativeTurn>>
+            try {
+              native = await (accountNativeTools ? this.codexAccount.turn(cfg)
+                : accountMode ? accountTurn(cfg) : nativeTurn(cfg))
+            } catch (error) {
+              if (!(error instanceof CodexRolloutMissing) || !prior || error.thread !== prior || !accountNativeTools)
+                throw error
+              controller.signal.throwIfAborted()
+              p.tx(() => {
+                p.guard(t)
+                if (p.rows(`select 1 from segments s join tasks prior on prior.id=s.task where prior.root=?
+                  union all select 1 from operations o join tasks prior on prior.id=o.task where prior.root=?
+                  union all select 1 from kit_activity where root=?
+                  union all select 1 from outbox where json_extract(body,'$.root')=?
+                  union all select 1 from events where task=? and json_extract(body,'$.codexRolloutReplacement')=1 limit 1`,
+                  t.root,t.root,t.root,t.root,t.id).length) throw error
+                p.event(ch.id,t.id,'system','status',{
+                  text:'Codex could not open the saved session. Continuing once from the saved conversation.',
+                  codexRolloutReplacement:true,
+                })
+              })
+              prior = undefined
+              native = await this.codexAccount.turn({...cfg, prior})
+            }
             if ('draft' in native) draft = native.draft
             if ('context' in native) recordThreadContext(p, native.id, native.context)
             if (!prior) recordThreadSurface(p, native.id, toolSurface)

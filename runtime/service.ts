@@ -171,7 +171,9 @@ import { extensionServiceCommand } from './extensions/commands.ts'
 
 // Keep the existing command implementation at its original indentation so this
 // lifecycle change does not obscure the commands in a whitespace-only diff.
-export async function startRuntime(base: string, host: Host, onChildExit?: (code: number | null) => void): Promise<void> {
+export async function startRuntime(base: string, host: Host, onChildExit?: (code: number | null) => void,
+  makeEngine: (packs: Set<Pack>, broker: ConstructorParameters<typeof Engine>[1]) => Engine = (packs, broker) => new Engine(packs, broker),
+): Promise<void> {
 const children = new RuntimeChildren(onChildExit)
 return children.run(async () => {
 if (!isAbsolute(base)) throw Error('Absolute storage root required')
@@ -303,7 +305,7 @@ bindAppLayout(async (views, signal) => {
   const result = await broker('appLayout', {views}, signal)
   if (result.problem) throw Error(result.problem)
 })
-const engine = new Engine(packs, broker)
+const engine = makeEngine(packs, broker)
 const packCreations = new Map<string, { fingerprint: string; result: Promise<string> }>()
 let drainExpires = 0
 const draining = () => drainExpires > Date.now()
