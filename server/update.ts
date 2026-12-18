@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -205,3 +206,20 @@ export function serverUpdates(o: Options) {
 }
 
 export type ServerUpdates = ReturnType<typeof serverUpdates>
+
+export function installationHook(repo: string, root: string, log: (line: string) => void = console.error) {
+  const hook = join(repo, 'private', 'deploy.mjs')
+  if (!existsSync(hook)) return 'none' as const
+  const tree = spawnSync('git', ['rev-parse', 'HEAD:private'], { cwd: repo, encoding: 'utf8', env })
+  const key = tree.status === 0 ? tree.stdout.trim() : String(statSync(hook).mtimeMs)
+  const stamp = join(root, 'server', 'installation-hook.json')
+  try { if (JSON.parse(readFileSync(stamp, 'utf8')).key === key) return 'current' as const } catch {}
+  const run = spawnSync(process.execPath, [hook], { cwd: repo, encoding: 'utf8', timeout: 10 * 60_000, env: { ...env, WOLFPACK_ROOT: root, WOLFPACK_DEPLOY_STARTUP: '1' } })
+  if (run.status !== 0) {
+    log('private/deploy.mjs failed at startup: ' + (run.stderr || run.error?.message || '').slice(-2000))
+    return 'failed' as const
+  }
+  mkdirSync(dirname(stamp), { recursive: true })
+  writeFileSync(stamp, JSON.stringify({ key, at: Date.now() }) + '\n')
+  return 'ran' as const
+}

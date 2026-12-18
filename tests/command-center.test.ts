@@ -804,6 +804,78 @@ test('Home shows work, routines and recoverable decisions across the correct Pac
   assert.equal((await commandCenterHome([...packs])).deck.items.some(row=>row.root===root),true)
 })
 
+test('Chief reviews the current Clear the deck cards from the exact conversational owner request',async t=>{
+  const {dir,packs,team} = fixture(t)
+  const another = new Pack(dir,randomUUID(),'Support');packs.add(another)
+  const thread=team.agent('Porter','Checks releases','P',binding)
+  const other=another.agent('Nova','Checks incidents','N',binding)
+  const task=team.message(thread,'Choose the release candidate with the owner.')
+  team.run("update tasks set state='waiting_for_input' where id=?",task)
+  const card=randomUUID()
+  team.run("insert into cards(id,task,kind,scope,state) values(?,?,'input',?,'pending')",card,task,
+    JSON.stringify({question:'Which version should go out?',answers:['Version A','Version B']}))
+  const blocked=another.message(other,'Investigate the interrupted check.')
+  another.run("update tasks set state='interrupted' where id=?",blocked)
+  team.run('update events set at=? where task=?',Date.now()+1000,task)
+  const expected=(await commandCenterHome([...packs])).deck.items.filter(item=>item.kind==='decide'||item.kind==='question')
+  const center=setupCommandCenter(dir,packs),chief=chiefChat(center)!
+  center.applySwitch(center.one('select * from threads where id=?',chief.thread),JSON.stringify(binding))
+  const exact='Will you please review the deck with me here in this chat.'
+  const lead=center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),exact,{ownerComposer:true}))
+  const engine=new Engine(packs,async()=>{throw Error('Opening the actual deck should use the existing host read')})
+  await engine.run(center,center.claim()!,new AbortController())
+  assert.equal(center.one('select state from tasks where id=?',lead).state,'completed')
+  const answer=center.one("select json_extract(body,'$.text') text from events where task=? and author=? and kind='text' order by rowid desc limit 1",lead,chief.member).text
+  assert.match(answer,/2 items in Clear the deck/)
+  assert.ok(answer.includes(expected[0].agent.name))
+  assert.match(answer,/Which version should go out/ )
+  assert.doesNotMatch(answer,/attach the deck|first slide/i)
+  assert.equal(center.one("select count(*) n from kit_activity where tool='chief.staff' and outcome='ok'").n,1)
+  assert.equal(team.one('select state from cards where id=?',card).state,'pending')
+  // A later tool read is the same owner-visible queue, with actual versioned cards.
+  const next=center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),'Tell me more about the original question.'))
+  const review=center.claim()!,segment=randomUUID()
+  center.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',segment,chief.thread,next,'{}')
+  const principal=agentPrincipal(center,review,segment)
+  const result=await invoke(center,principal,'chief.staff',{action:'deck',pack:team.id,root:team.one('select root from tasks where id=?',task).root})
+  assert.equal(result.outcome,'ok')
+  const data=result.data as {total:number,items:{root:string,question?:{card:string,version:number,text:string}}[]}
+  assert.equal(data.total,2)
+  assert.deepEqual(data.items.map(item=>item.question?.card),[card])
+  assert.equal(data.items[0].question?.text,'Which version should go out?')
+  assert.equal(data.items[0].question?.version,team.one('select version from cards where id=?',card).version)
+  assert.equal((await invoke(center,{...principal,chiefStaff:false},'chief.staff',{action:'deck'})).outcome,'denied')
+  center.finish(review,'completed')
+  // An unrelated connector prompt must not inherit the reviewed native queue.
+  chiefConnectorMessage(center,'telegram:55:42',randomUUID(),'Tell me hello.')
+  const connector=center.claim()!,connectorRun=randomUUID()
+  const connectorEngine=new Engine(packs,async(op,args)=>{
+    assert.equal(op,'provider')
+    assert.doesNotMatch(JSON.stringify(JSON.parse(args.body).messages),/Which version should go out|Choose the release candidate with the owner/)
+    const chunk=(delta:object,finish_reason:string|null)=>'data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta,finish_reason}]})+'\n\n'
+    return {type:'text/event-stream',content:chunk({role:'assistant',content:'Hello.'},null)+chunk({},'stop')+'data: [DONE]\n\n'}
+  })
+  await connectorEngine.run(center,connector,new AbortController())
+  assert.equal(center.one('select state from tasks where id=?',connector.id).state,'completed')
+  // Even an explicit operator tool call cannot read native deck records from a
+  // connector message which was never authorized for the private review.
+  const secondOrigin=chiefConnectorMessage(center,'telegram:55:42',randomUUID(),'Review the deck.')
+  const second=center.claim()!
+  assert.equal(second.id,center.one('select task from events where id=?',secondOrigin).task)
+  center.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',connectorRun,chief.thread,second.id,'{}')
+  assert.equal((await invoke(center,agentPrincipal(center,second,connectorRun),'chief.staff',{action:'deck'})).outcome,'denied')
+})
+
+test('only an unambiguous Wolfpack deck request opens the deck directly',async()=>{
+  const {chiefDeckReviewIntent}=await import('../runtime/command-center.ts')
+  assert.equal(chiefDeckReviewIntent('Will you please review the deck with me here in this chat.'),true)
+  assert.equal(chiefDeckReviewIntent('id like to review the deck with chief so we can train the system'),true)
+  assert.equal(chiefDeckReviewIntent('Review the attached pitch deck.'),false)
+  assert.equal(chiefDeckReviewIntent('Review the deck presentation.'),false)
+  assert.equal(chiefDeckReviewIntent('Review the deck for our investor presentation.'),false)
+  assert.equal(chiefDeckReviewIntent('Do not review the deck.'),false)
+})
+
 test('Command Center returns five unique visible recent chats across project Packs',async t=>{
   const {dir,packs,team} = fixture(t)
   const support = new Pack(dir,randomUUID(),'Support')

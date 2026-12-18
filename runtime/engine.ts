@@ -9,7 +9,7 @@ import { xMessageRecipient } from './x-dm-intent.ts'
 import { lookupPeople, xPersonRequest } from './people.ts'
 import { slackForwardContext } from './slack-forwarding.ts'
 import { extensionPrompts } from './extensions/registry.ts'
-import { chiefLiveStatusInstructions, chiefReviewTurn, chiefSlackContext } from './command-center.ts'
+import { chiefLiveStatusInstructions, chiefReviewTurn, chiefSlackContext, chiefPrincipal, chiefDeckReviewIntent, chiefDeckOpening, type chiefDeck } from './command-center.ts'
 import { deliverCouncilIssue, prepareCouncilOutputs } from './council-outputs.ts'
 import { telegramTaskScope } from './telegram-owner.ts'
 import { slackChannelTask } from './slack-channel.ts'
@@ -670,6 +670,10 @@ export class Engine {
       const telegramRepository = telegramContext?.repository
       const chiefReview = chiefReviewTurn(p,t.id)
       const chiefSlack = chiefSlackContext(p,t.id)
+      const chiefConnector = chiefPrincipal(p,t) && !!p.rows(`select 1 from events where task=coalesce((select lead from chief_review_turns where task=?),?) and author='owner'
+        and json_extract(body,'$.chiefConnector') is not null limit 1`,t.id,t.id).length
+      const privateDeckTasks = "select task from segments where json_extract(manifest,'$.chiefDeckReview')=1"
+      const privateDeckHistory = chiefConnector && !!p.rows(privateDeckTasks+' limit 1').length
       if (telegramRepository && String(binding.provider)==='codex-local')
         throw Error('Use a managed provider for Telegram owner work.')
       const claudeMode = String(binding.provider) === 'claude-code'
@@ -833,7 +837,7 @@ export class Engine {
       }) + (reviewedBuild
         ? '. Use this assignment when reviewing the blocker. A prior attempt or GitHub comment cannot establish that the current assignment is missing.'
         : '. Continue this assignment. Use assignment.brief to verify the current binding and github.pull_request for its scoped checkout and tests. Recheck any previous missing-assignment report using this run’s tools.') : ''
-      const providerThread = isolatedAccount || prJob || principal.buildLead || buildChat || telegramRepository || chiefReview || chiefSlack ? t.id : ch.id
+      const providerThread = isolatedAccount || prJob || principal.buildLead || buildChat || telegramRepository || chiefReview || chiefSlack || privateDeckHistory ? t.id : ch.id
       const catalogSkills = toolkitAllowed && principal.workshopAvailable && !principal.care && !principal.monitorAssist && !principal.appDraft ? skillCatalog(p,t.owner,principal.audience,taskScopedContext || !principal.privateAccess) : []
       const nativeToolkit = (nativeMode || claudeMode || antigravityMode) && toolkitAllowed ? accountToolkit(p, principal, controller.signal, onConsult) : undefined
       const accountNativeTools = accountMode && !telegramRepository && !!nativeToolkit && !editing && !candidates.length && accountAppServerAvailable()
@@ -887,7 +891,7 @@ export class Engine {
           : []),
       ])
       const last = careJob ? undefined : p.rows(
-        `select id,task,binding,native,file,json_extract(s.manifest,'$.memoryContext') as context,json_extract(s.manifest,'$.privatePeerReply') as privatePeerReply
+        `select id,task,binding,native,file,json_extract(s.manifest,'$.memoryContext') as context,json_extract(s.manifest,'$.privatePeerReply') as privatePeerReply,json_extract(s.manifest,'$.chiefDeckReview') as chiefDeckReview
          from segments s where thread=? and (? is null or task=?) and json_type(s.manifest,'$.githubWatch') is null
          and not exists(select 1 from issue_build_chat b where b.task=s.task)
          and not exists(select 1 from message_handoffs h where h.task=s.task)
@@ -900,7 +904,7 @@ export class Engine {
              and not exists(select 1 from issue_batch_repairs r where r.task=s.task)
          end order by s.rowid desc limit 1`,
         ch.id,
-        taskScopedContext || prJob || buildConsultation || chiefReview || chiefSlack ? t.id : principal.buildLead ?? buildChat?.build ?? null,
+        taskScopedContext || prJob || buildConsultation || chiefReview || chiefSlack || privateDeckHistory ? t.id : principal.buildLead ?? buildChat?.build ?? null,
         t.id,
         t.id,
         Number(prJob),
@@ -937,7 +941,7 @@ export class Engine {
         and not exists(select 1 from hidden_messages m where m.event=events.id)`
       const recent = careJob ? [] : p
         .rows(
-          `select id,task,author,kind,body from events where not exists(select 1 from issue_build_chat b where b.task=events.task) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then not exists(select 1 from expired_context x where x.context=json_extract(events.body,'$.segment')) else not exists(select 1 from expired_source_tasks x where x.task=events.task) end) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then json_extract(body,'$.segment') not in (${hiddenWorking}) else task is null or task not in (${hiddenWorkingTasks}) end) and json_extract(body,'$.workingRequest') is null and json_extract(body,'$.relayReceipt') is null and not exists(select 1 from relay_decisions rd where rd.source=events.id) and (author<>'owner' or task is null or not exists(select 1 from working_writes w where w.task=events.task and w.task in (${hiddenWorkingTasks}))) and thread=? and (? is null or task=?) ${chiefSlack ? 'and '+sameSlackThread : ''} and kind in ('text','decision','switch','outcome') and (author='owner' or (rowid>? and (json_extract(body,'$.privateRevision') is null or json_extract(body,'$.privateRevision')=?))) and (json_extract(body,'$.learnedVersion') is null or json_extract(body,'$.learnedVersion')=?) and (?=1 or task=?) order by rowid desc limit 16`,
+          `select id,task,author,kind,body from events where not exists(select 1 from issue_build_chat b where b.task=events.task) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then not exists(select 1 from expired_context x where x.context=json_extract(events.body,'$.segment')) else not exists(select 1 from expired_source_tasks x where x.task=events.task) end) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then json_extract(body,'$.segment') not in (${hiddenWorking}) else task is null or task not in (${hiddenWorkingTasks}) end) and json_extract(body,'$.workingRequest') is null and json_extract(body,'$.relayReceipt') is null and not exists(select 1 from relay_decisions rd where rd.source=events.id) and (author<>'owner' or task is null or not exists(select 1 from working_writes w where w.task=events.task and w.task in (${hiddenWorkingTasks}))) and thread=? and (? is null or task=?) ${chiefSlack ? 'and '+sameSlackThread : ''} ${privateDeckHistory ? 'and (task is null or task not in ('+privateDeckTasks+'))' : ''} and kind in ('text','decision','switch','outcome') and (author='owner' or (rowid>? and (json_extract(body,'$.privateRevision') is null or json_extract(body,'$.privateRevision')=?))) and (json_extract(body,'$.learnedVersion') is null or json_extract(body,'$.learnedVersion')=?) and (?=1 or task=?) order by rowid desc limit 16`,
           ch.id,
           taskScopedContext || prJob || principal.reviewId || principal.buildLead || buildChat || (ch.peer && t.parent) ? t.id : null,
           t.id,
@@ -1002,7 +1006,7 @@ export class Engine {
           : p.rows(
               `select c.id,c.task,case when c.task not in (${superseded}) then c.scope end scope,case when not exists(select 1 from expired_source_tasks x where x.task=c.task) and c.task not in (${hiddenWorkingTasks}) then c.answer end answer from cards c join tasks t on t.id=c.task where t.thread=? and c.kind='choice' and c.state='submitted'
                 and (? is null or t.root in (select id from roots where id=? or context_root=?))
-                and (? is null or t.root=?)`,
+                and (? is null or t.root=?) ${privateDeckHistory ? 'and t.id not in ('+privateDeckTasks+')' : ''}`,
               privateRevision,
               maskLegacy,
               ch.id,
@@ -1642,6 +1646,11 @@ export class Engine {
         ...historyForAccess.map(e => JSON.parse(e.body).segment).filter(Boolean),
         ...replyOptions.map(reply => reply.segment),
       ])]
+      const inheritedDeckReview = principal.chiefStaff && !chiefConnector && !!p.rows(
+        `select 1 from segments where json_extract(manifest,'$.chiefDeckReview')=1
+          and (id in (select value from json_each(?)) or task in (select value from json_each(?))) limit 1`,
+        JSON.stringify(historySegments),JSON.stringify(inheritedTasks),
+      ).length
       const privatePeerReply =
         !!selectedReview || !!recipientContext || replies.some(r => JSON.parse(r.response).verbatim) ||
         historyForAccess.some((e) => JSON.parse(e.body).forwardedFrom) ||
@@ -1680,6 +1689,7 @@ export class Engine {
             JSON.stringify({
               ...manifest,
               ...(inputBudget && {inputBudget}),
+              ...((inheritedDeckReview || resumed && last?.chiefDeckReview) && {chiefDeckReview:true,privatePeerReply:true}),
               ...(buildConsultation ? { buildConsultation:true } : {}),
               ...(privatePeerReply || (resumed && last?.privatePeerReply)
                 ? { privatePeerReply: true }
@@ -1755,7 +1765,17 @@ export class Engine {
       let draft: { recipient: string; question: string } | undefined
       const lightRun = tier === 'light' || p.rows("select 1 from issue_build_lanes where task=? and lane='fast'",t.id).length > 0
       const literalDelivery = toolkitAllowed && !ownerGoal ? await sendLiteralConnectedMessage(p,principal,t,()=>recordSegment(null,null,false),controller.signal) : undefined
-      const result = literalDelivery!==undefined ? {text:literalDelivery,file:ch.file,leaf:null} : await metered(p, { member: t.owner, task: t.id, root: t.root, surface: t.parent ? 'handoff' : prJob ? 'build' : 'task',
+      let deckOpening: string | undefined
+      if (literalDelivery===undefined && toolkitAllowed && principal.chiefStaff && !chiefConnector && !chiefReview && !ownerGoal &&
+          chiefDeckReviewIntent(t.input) && !p.rows(`select 1 from events where task=? and (kind='upload' or json_type(body,'$.quote')='object') limit 1`,t.id).length) {
+        recordSegment(null,null,false)
+        const result = await invoke(p,principal,'chief.staff',{action:'deck',limit:1},controller.signal)
+        deckOpening = result.outcome==='ok'
+          ? chiefDeckOpening(result.data as Awaited<ReturnType<typeof chiefDeck>>)
+          : 'I could not read the current Clear the deck queue. '+result.summary
+      }
+      const hostReply = literalDelivery ?? deckOpening
+      const result = hostReply!==undefined ? {text:hostReply,file:ch.file,leaf:null} : await metered(p, { member: t.owner, task: t.id, root: t.root, surface: t.parent ? 'handoff' : prJob ? 'build' : 'task',
         provider: String(binding.provider), model: binding.model, effort: binding.effort ?? (accountMode && lightRun ? 'low' : null), tier: lightRun ? 'light' : 'standard' }, async () => nativeMode
         ? await (async () => {
             if (
@@ -2113,7 +2133,7 @@ export class Engine {
           } else p.finish(t,'cancelled')
           return
         }
-        if (literalDelivery===undefined && !prJob && !buildConsultation && !principal.swarmRole) p.run('update threads set file=?,previous_binding=NULL where id=?',result.file,ch.id)
+        if (hostReply===undefined && !prJob && !buildConsultation && !principal.swarmRole) p.run('update threads set file=?,previous_binding=NULL where id=?',result.file,ch.id)
         if (editing && document) {
           checkSources()
           stageDocument(p, t, document, result.text, segment, followup?.answer)

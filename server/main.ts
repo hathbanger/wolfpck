@@ -41,7 +41,7 @@ import { AgentMailError } from '../runtime/agentmail.ts'
 import { checkForWake } from './wake.ts'
 import { loadAnthropicCredential } from './credentials.ts'
 import { consoleAgent, type ConsoleAgent } from './console/agent.ts'
-import { serverUpdates } from './update.ts'
+import { installationHook, serverUpdates } from './update.ts'
 import { engineer } from './console/engineer.ts'
 import { consoleAssets, consoleRoutes, logRing } from './console/routes.ts'
 import { packStats } from './pack-stats.ts'
@@ -86,6 +86,7 @@ export async function startServer(o: ServerOptions) {
   delete process.env.WOLFPACK_SERVER_HELPER
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const release = exclusiveLock(join(dir, 'wolfpackd.lock'))
+  if (!process.send && (process.env.WOLFPACK_INSTALLATION_HOOK === '1' || isLaunchAgentRoot(root))) installationHook(resolve(import.meta.dirname, '..'), root)
   await loadExtensions(root).catch((e) => console.error('Extensions:', e instanceof Error ? e.message : 'could not load'))
   const started = Date.now()
   const logs = logRing()

@@ -219,15 +219,15 @@ test('a paired Slack owner literal replays through the live tool even after a hi
   const packs=new Set([source,destination]);setupCommandCenter(join(base,'packs'),packs)
   const model={provider:'ollama' as const,model:'fixture'}
   const home=source.agent('HathBot','Alpha','H',model),thread=slackConversation(source,'T123',home)
-  const quincy=destination.agent('Quincy','Alpha','Q',model)
-  const sender=destination.one('select owner from threads where id=?',quincy).owner
+  const nova=destination.agent('Nova','Alpha','Q',model)
+  const sender=destination.one('select owner from threads where id=?',nova).owner
   const server=join(base,'server');mkdirSync(server)
   writeFileSync(join(server,'slack.json'),JSON.stringify({team:'T123',pack:source.id,thread:home}),{mode:0o600})
   const db=new DatabaseSync(join(server,'server.sqlite'))
   t.after(()=>{db.close();bindDiagnostics(async()=>[]);for(const pack of packs)pack.db.close();rmSync(base,{recursive:true,force:true})})
   db.exec('create table slack_owners(team text primary key,user text); create table slack_dm_turns(team text,pack text,thread text,key text,channel text,user text,origin text)')
   db.prepare('insert into slack_owners values(?,?)').run('T123','U123')
-  const text='Have Quincy send me a message on Telegram: The report is ready.'
+  const text='Have Nova send me a message on Telegram: The report is ready.'
   function request() {
     const key=uuid()
     source.message(thread,text,true,undefined,false,undefined,undefined,undefined,{connectedOwner:true,requestKey:key})
@@ -240,7 +240,7 @@ test('a paired Slack owner literal replays through the live tool even after a hi
   source.event(thread,earlier.id,earlier.owner,'text',{text:'The connection is outside this Slack DM’s scope.'})
   source.finish(earlier,'completed')
   const current=request(), sent:string[]=[]
-  const route:OutboundConnection={channel:'telegram',identity:'test-quincy',scope:{pack:destination.id,member:sender},
+  const route:OutboundConnection={channel:'telegram',identity:'test-nova',scope:{pack:destination.id,member:sender},
     async resolve(recipient){return recipient==='me'?[{id:'42'}]:[]},
     async send(id,text){sent.push(id+':'+text);return '123'},
   }
@@ -262,20 +262,20 @@ test('Chief dispatches an exact owner message to the owning Pack, which sends an
   const base=mkdtempSync(join(tmpdir(),'wp-chief-literal-'))
   const team=new Pack(base,uuid(),'Widgets'),packs=new Set([team])
   const model={provider:'ollama' as const,model:'fixture'}
-  const thread=team.agent('Quincy','Alpha','Q',model)
+  const thread=team.agent('Nova','Alpha','Q',model)
   const member=team.one('select owner from threads where id=?',thread).owner
   const center=setupCommandCenter(base,packs),chief=chiefChat(center)!
   center.applySwitch(center.one('select * from threads where id=?',chief.thread),JSON.stringify(model))
   t.after(()=>{bindDiagnostics(async()=>[]);for(const pack of packs)pack.db.close();rmSync(base,{recursive:true,force:true})})
   const sent:string[]=[]
-  const route:OutboundConnection={channel:'telegram',identity:'test-quincy',scope:{pack:team.id,member},
+  const route:OutboundConnection={channel:'telegram',identity:'test-nova',scope:{pack:team.id,member},
     async resolve(recipient){return recipient==='me'?[{id:'42'}]:[]},
     async send(id,text){sent.push(id+':'+text);return '123'},
   }
   const resolve=connectedMessageResolver(()=>[route]),send=connectedMessageSender(join(base,'receipts.sqlite'),()=>[route],async request=>connectedDeliveryAuthorized(team,request))
   bindDiagnostics(async(operation,args,signal)=>operation==='connectedMessageResolve'?resolve(args,signal!):send(args,signal!))
   const engine=new Engine(packs,async()=>{throw Error('An exact literal must not require a model call')})
-  const lead=center.tx(()=>chiefMessage(center,chief.thread,uuid(),'Have Quincy send me a message on Telegram: Exact synthetic update.',{ownerComposer:true}))
+  const lead=center.tx(()=>chiefMessage(center,chief.thread,uuid(),'Have Nova send me a message on Telegram: Exact synthetic update.',{ownerComposer:true}))
   await engine.run(center,center.claim()!,new AbortController())
   assert.equal(sent.length,0,'Chief must delegate before delivery')
   const assignment=center.one('select id,pack,member from chief_assignments where lead=?',lead)

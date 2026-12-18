@@ -210,8 +210,9 @@ export const catalog = {
     'Verified Slack owner: directory lists leads; dispatch sends selected evidence to a Pack/member with request and criteria. results lists same-thread receipts; result reads a completed assignment (offset for more). Never redispatch to read.',
     {action:z.enum(['directory','dispatch','results','result']),pack:z.uuid().optional(),member:z.uuid().optional(),request:z.string().trim().min(1).max(4000).optional(),criteria:z.string().trim().min(1).max(800).optional(),assignment:z.uuid().optional(),offset:z.number().int().min(0).optional()}),
   'chief.staff': {...tool('Team','Command Center','coordinate',
-    'Use directory for Pack and agent IDs, dispatch with a self-contained request and criteria including relevant owner context and constraints, status for receipts, and brief for outcomes. Use includeForwarded only to share necessary forwarded evidence with a teammate in its source Pack. For librarian, supply a question with a Pack ID or all=true. During review, follow_up uses the assignment ID, at most three per owner request.',
-    {action:z.enum(['directory','dispatch','status','brief','follow_up','librarian']),pack:z.uuid().optional(),member:z.uuid().optional(),
+    'Use directory for Pack and agent IDs, dispatch with a self-contained request and criteria including relevant owner context and constraints, status for receipts, and brief for outcomes. Use deck for the live Clear the deck pending owner decisions (pack/root for a specific item, offset/limit for pages). Use includeForwarded only to share necessary forwarded evidence with a teammate in its source Pack. For librarian, supply a question with a Pack ID or all=true. During review, follow_up uses the assignment ID, at most three per owner request.',
+    {action:z.enum(['directory','dispatch','status','brief','follow_up','librarian','deck']),pack:z.uuid().optional(),member:z.uuid().optional(),
+      root:z.uuid().optional(),offset:z.number().int().nonnegative().optional(),limit:z.number().int().min(1).max(10).optional(),
       request:z.string().trim().min(1).max(4000).optional(),criteria:z.string().trim().min(1).max(800).optional(),assignment:z.uuid().optional(),
       question:z.string().trim().min(1).max(3000).optional(),all:z.literal(true).optional(),includeForwarded:z.literal(true).optional()}),timeoutMs:300000},
   'team.ask_owner': tool('Team','Wolfpack','ask','Ask one short question only when safe progress requires an owner-only decision, exact fact, or approval. Check prior decisions, receipts and authorized sources first. Recover missing evidence when possible. For optional details, state your assumption and continue. Put your best verified answer and its limits in answer; it posts first. For confirmations name each exact action and target, include a decline, and label choices in order. Include exact PRs and base in merge context. Toolkit Sources: offer Yes and No; Yes requires rechecking workspace access, and No stops that path. Offer two or three feasible choices with the recommended one first, or free text for an exact fact. Isolated issue builds ask the backlog lead when available.',{answer:z.string().trim().min(1).max(1500).optional(),context:z.string().trim().min(1).max(1800).optional(),nextStep:z.string().trim().min(1).max(240).optional(),question:z.string().trim().min(1).max(300),answers:z.array(z.string().trim().min(1).max(160)).min(2).max(4).optional(),answerLabels:z.array(z.string().trim().min(1).max(32)).min(2).max(4).optional()}),
@@ -631,6 +632,7 @@ export type Principal = {
   telegramOwnerRepository?: string
   telegramGuestLevel?: TelegramGuestLevel
   connectorOperator?: boolean
+  connectorGrants?: Readonly<Record<string, 'read' | 'write'>>
   ext?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   privateAccess: boolean
 }
@@ -718,6 +720,8 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     if (c.actor==='agent' && !c.ext?.[extension.extension.manifest.id]) return false
     if (extension.spec.allowed) return extension.spec.allowed(c,{settings:extension.extension.settings,facts:c.ext?.[extension.extension.manifest.id] ?? {}})
   }
+  const connectorGrant = c.actor==='agent' && c.privateAccess && !!c.telegramOwnerRepository && isCoreTool(t) ? c.connectorGrants?.[t] : undefined
+  if (connectorGrant) return connectorGrant==='read' || !readOnlyEffects(c)
   if (c.telegramOwnerRepository && !(telegramOwnerTools.has(t) || extension?.spec.connectorTool)) return false
   if (c.telegramGuestLevel) {
     const read = ['toolkit.list','github.repository','github.issues','github.issue_update','github.pull_request']

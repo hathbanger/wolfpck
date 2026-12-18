@@ -13,7 +13,7 @@ import { currentSlackOwnerDM } from '../slack-dm.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
 import { extensionEnabledFor, extensionPrincipal, extensionTool, ownerExtensionFacts } from '../extensions/registry.ts'
 import type { ConnectorScope, ToolContext } from '../extensions/api.ts'
-import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefLibrarians, chiefPrincipal, checkChiefStaff, chiefStaff, chiefNativeX, chiefNativeXDestination } from '../command-center.ts'
+import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefLibrarians, chiefDeck, chiefPrincipal, checkChiefStaff, chiefStaff, chiefNativeX, chiefNativeXDestination } from '../command-center.ts'
 import { conveneCouncil } from '../council-convene.ts'
 import { agentLiveMessage } from '../live-messages.ts'
 import { isPackResident } from '../pack-resident.ts'
@@ -438,6 +438,7 @@ export function agentPrincipal(
     telegramOwnerRepository:telegram?.repository,
     telegramGuestLevel:telegram?.level,
     connectorOperator:extension.operator,
+    connectorGrants:Object.freeze(extension.connectorGrants),
     ext:extension.ext,
     care,
     buildLead,
@@ -2462,7 +2463,11 @@ export async function invoke(
       result.data = alphaHandoff(p,c,a)
       result.summary = a.action==='dispatch' ? 'Assignment recorded in the destination Pack.' : a.action==='result' ? 'Read the verified handoff result.' : a.action==='results' ? 'Read this Slack thread’s handoff receipts.' : 'Read configured Pack leads.'
     } else if (t === 'chief.staff') {
-      if (a.action==='librarian') {
+      if (a.action==='deck') {
+        result.data = await chiefDeck(p,c,a)
+        access(p,c,t,a)
+        result.summary = 'Read the current Clear the deck queue.'
+      } else if (a.action==='librarian') {
         const {consultSharedLibrary} = await import('../librarian-consultation.ts')
         const report = await chiefLibrarians(p,c,a,{signal,guard:()=>access(p,c,t)},consultSharedLibrary).catch(error=>{
           if (error instanceof JobBudgetError) throw new KitError('limited',error.message)

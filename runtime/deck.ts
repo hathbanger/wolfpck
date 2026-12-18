@@ -13,7 +13,7 @@ create table if not exists deck_actions(
 
 export type DeckKind = 'finished' | 'retry' | 'decide' | 'question'
 export type DeckUnconfirmed = { tool: string; count: number }
-export type DeckRef = { url: string; label: string; state: string }
+export type DeckRef = { url: string; label: string; state: string; checked?: number }
 export type DeckItem = {
   root: string
   task: string
@@ -33,7 +33,7 @@ export type DeckItem = {
   at: number
 }
 export type DeckCleared = { root: string; agent: string; ask: string; note: string; at: number; automatic: boolean }
-type LinkStates = (p: Pack, urls: string[]) => Promise<Record<string, { state: string }>>
+type LinkStates = (p: Pack, urls: string[]) => Promise<Record<string, { state: string; checked?: number }>>
 
 const stuck = ['blocked', 'interrupted', 'waiting_for_input']
 const busy = ['running', 'queued', 'waiting_for_teammate']
@@ -115,7 +115,7 @@ export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStat
   const rows = candidates(p)
   const refsByRoot = new Map(rows.map((r) => [r.root, refsIn(String(r.input ?? ''))]))
   const urls = [...new Set([...refsByRoot.values()].flat().map((r) => r.url))]
-  const states: Record<string, { state: string }> = {}
+  const states: Record<string, { state: string; checked?: number }> = {}
   for (let i = 0; i < urls.length; i += 32) Object.assign(states, await linkStates(p, urls.slice(i, i + 32)).catch(() => ({})))
   return rows.map((r) => {
     const last = p.rows(
@@ -140,7 +140,8 @@ export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStat
         where t.root=? and e.kind='text' and e.author=t.owner order by e.rowid desc limit 1`,
       r.root,
     )[0]
-    const refs = (refsByRoot.get(r.root) ?? []).map((ref) => ({ ...ref, state: states[ref.url]?.state ?? 'Unknown' }))
+    const refs = (refsByRoot.get(r.root) ?? []).map((ref) => ({ ...ref, state: states[ref.url]?.state ?? 'Unknown',
+      ...(states[ref.url]?.checked !== undefined && {checked:states[ref.url].checked}) }))
     const reason = plain(text(last?.body ?? null))
     const attempted = automaticRetryRecorded(p, r.root)
     const codexMessage = last?.kind === 'error' && last.author === 'system'

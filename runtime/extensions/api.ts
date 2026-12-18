@@ -54,6 +54,7 @@ export type PrincipalGrant = {
   facts?: Record<string, unknown>
   operator?: boolean
   guard?: () => void
+  connectorTools?: Readonly<Record<string, 'read' | 'write'>>
 }
 
 export type AllowContext = { settings: Settings; facts: Readonly<Record<string, unknown>> }

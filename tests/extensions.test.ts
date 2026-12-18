@@ -123,3 +123,19 @@ test('installs refuse wrong prefixes, core collisions, bad manifests, cancelled 
   assert.equal(updated.changed, true)
   assert.equal(listExtensions(root)[0].version, '0.2.0')
 })
+
+test('connector grants open only named core tools, only in connector scope, and respect read-only effects', () => {
+  const base = {
+    actor: 'agent' as const, member: randomUUID(), run: randomUUID(), session: randomUUID(), root: randomUUID(),
+    guard: () => {}, audience: [], privateAccess: true, telegramOwnerRepository: 'acme/widgets', telegramGuestLevel: 'work' as const,
+  }
+  const publish = toolId('pages.publish'), list = toolId('pages.list')
+  assert.equal(sessionAllows(base, publish), false)
+  assert.equal(sessionAllows(base, list), false)
+  const granted = { ...base, connectorGrants: { 'pages.publish': 'write', 'pages.list': 'read' } as const }
+  assert.equal(sessionAllows(granted, publish), true)
+  assert.equal(sessionAllows(granted, list), true)
+  assert.equal(sessionAllows({ ...granted, readOnlyTask: true }, publish), false)
+  assert.equal(sessionAllows({ ...granted, readOnlyTask: true }, list), true)
+  assert.equal(sessionAllows({ ...granted, privateAccess: false }, publish), false)
+})

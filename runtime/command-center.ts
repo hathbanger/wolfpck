@@ -15,6 +15,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { JobBudgetError, Pack } from './store.ts'
 import { commandCenterPack } from './command-center-id.ts'
+import { commandCenterDeck } from './command-center-home.ts'
+import { workshopIdentity } from './workshop/workspace.ts'
 import { conversationTasks, trackConversationWork } from './conversation-work.ts'
 import { routineTitles } from './routine-kinds.ts'
 import { frontierModel } from './team-tailor.ts'
@@ -30,6 +32,7 @@ export const chiefLiveStatusInstructions =
   '\nFor a current status question about a named teammate, look up the team and use current receipts before answering from chat history. For a Telegram guest’s activity, try telegram.guest_access status with the exact ID or handle the owner supplied. If the receipt is incomplete, use chief.staff to ask the named teammate for a bounded, read-only status check and follow the result. Report what the receipts establish and keep guest message contents out of the report. Ask for the exact account only if the existing evidence cannot resolve it.'
   + '\nWhen the owner offers named teammate alternatives, use the directory to choose one eligible recipient based on fit and access, then dispatch a single assignment. If none can perform it, explain the blocker.'
   + '\nEach Chief assignment must include the relevant owner context and constraints in its request and completion check. The recipient works from that scoped brief.'
+  + '\nIn Wolfpack, the deck means the Command Center’s Clear the deck queue unless the owner explicitly refers to a presentation or attached slide file. For reviewing the deck, call chief.staff action=deck to read the current pending decisions across Packs. Review one actual item at a time: its Pack, agent, request, blocker, prior answer, pending question, cached GitHub reference status with its check time and unconfirmed effects. Unknown or absent status needs a fresh provider read before any action. Explain why the owner is needed, suggest a handling policy, and ask what the owner would prefer. Use root and pack to reread the exact item before discussing it again. Distinguish a teaching preference from a decision on a specific task; capture explicit reusable owner preferences with private memory.write, and when the owner asks to train Wolfpack, send a scoped policy-improvement assignment to the relevant Pack lead or Workshop with the specific case and the owner’s preferred handling. Do not invent a slide deck or ask the owner to supply a listing they already have. Keep review read-only unless the owner separately directs an action.'
   + '\nFor a Librarian request, use chief.staff librarian with the exact ID from the Pack directory, or all=true when the owner asks for all Packs. Attribute each finding and blocker to its Pack.'
 const briefsSchema = `
   create table if not exists chief_outcome_briefs(
@@ -758,6 +761,56 @@ function assignmentForwardedEvidence(center: Pack, target: Pack, lead: string): 
   return {quote,files}
 }
 
+export function chiefDeckReviewIntent(input:string) {
+  const text = ownerCommandText(input,chiefName).replace(/^(?:will|can|could|would) you (?:please )?|^(?:please |i(?:['’]?d| would) like to |let['’]s )/iu,'')
+  if (/\b(?:slides?|presentation|powerpoint|pptx|keynote|pitch deck|investor deck|attach(?:ed|ment)?|pdf)\b/iu.test(text)) return false
+  return /^(?:review|go through|work through|walk (?:me )?through|look (?:through|at)|show me) (?:the |my |our )?(?:clear the deck|deck)(?:\s|[.!?]|$)/iu.test(text)
+}
+
+function checkDeckReader(p:Pack,c:Principal,task:string) {
+  if (!c.privateAccess || !p.rows(`select 1 from events where task=? and thread=? and author='owner' and kind='text'
+    and json_type(body,'$.requestKey')='text' and json_extract(body,'$.chiefConnector') is null limit 1`,task,c.session).length ||
+      p.rows(`select 1 from events where task=? and author='owner' and json_extract(body,'$.chiefConnector') is not null limit 1`,task).length)
+    throw new KitError('denied','Review the private Clear the deck queue in Chief’s Wolfpack Mac or iPhone chat.')
+}
+
+export async function chiefDeck(p:Pack,c:Principal,input:Row) {
+  const {packs,lead} = staffScope(p,c)
+  checkDeckReader(p,c,lead.task)
+  const projects = [...packs].filter(project=>project!==p && !workshopIdentity(project))
+  const all = (await commandCenterDeck(projects)).items.filter(item=>item.kind==='decide'||item.kind==='question')
+  c.guard()
+  checkDeckReader(p,c,lead.task)
+  p.run("update segments set manifest=json_set(manifest,'$.chiefDeckReview',1,'$.privatePeerReply',1) where id=?",c.run)
+  const items = input.root ? all.filter(item=>item.root===input.root && (!input.pack || item.pack===input.pack)) :
+    input.pack ? all.filter(item=>item.pack===input.pack) : all
+  const offset = Number(input.offset ?? 0), limit = Number(input.limit ?? 5)
+  return {readAt:new Date().toISOString(),total:all.length,matching:items.length,offset,nextOffset:offset+limit<items.length?offset+limit:null,
+    items:items.slice(offset,offset+limit).map(item=>({
+      ...item,ask:scrub(item.ask),reason:scrub(item.reason),said:scrub(item.said),
+      ...(item.technicalReason && {technicalReason:scrub(item.technicalReason)}),
+    }))}
+}
+
+export function chiefDeckOpening(data:Awaited<ReturnType<typeof chiefDeck>>) {
+  if (!data.total) return 'Your Clear the deck queue is currently empty. We can review new items as they arrive.'
+  const item=data.items[0]
+  if (!item) return 'The deck has '+data.total+' pending items. Refresh the list to select the first item.'
+  const lines=[
+    'There '+(data.total===1?'is 1 item':'are '+data.total+' items')+' in Clear the deck. Let’s work through them together.',
+    '**First up — '+item.packName+' · '+item.agent.name+'**',
+    item.ask,
+    '**Why it needs you** — '+item.reason,
+    ...(item.said ? ['**Latest reply** — '+item.said] : []),
+    ...(item.unconfirmed.length ? ['**Unconfirmed actions** — '+item.unconfirmed.map(call=>call.tool+' × '+call.count).join(', ')+'.'] : []),
+    ...(item.question ? ['**Pending question** — '+item.question.text,...(item.question.choices?.length ? ['Available answers: '+item.question.choices.map(choice=>choice.label).join(', ')+'.'] : [])] : []),
+    ...(item.refs.length ? ['**References** — '+item.refs.map(ref=>'['+ref.label+']('+ref.url+') ('+ref.state+(ref.checked ? ', checked '+new Date(ref.checked).toISOString() : ', no current check')+')').join(', ')] : []),
+    ...(item.unconfirmed.length ? ['I would check the original receiving side for the unconfirmed actions before retrying.'] : []),
+    'How would you like this case handled, and what should Wolfpack learn for similar cases? We can discuss the preferred policy before taking action.',
+  ]
+  return lines.join('\n\n')
+}
+
 function staffScope(p: Pack, c: Principal) {
   c.guard()
   const packs = scope.get(p)
@@ -1002,6 +1055,7 @@ export function checkChiefStaff(p: Pack,c: Principal,input: Row) {
     prepareChiefLibrary(staff,input)
     return
   }
+  if (input.action==='deck') return checkDeckReader(p,c,staff.lead.task)
   if (['directory','status','brief'].includes(input.action)) return
   checkChiefAssignmentBudget(p,prepareChiefAssignment(p,staff,input))
 }

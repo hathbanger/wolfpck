@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { idleCheck, serverUpdates } from '../server/update.ts'
+import { idleCheck, installationHook, serverUpdates } from '../server/update.ts'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 
@@ -126,4 +126,27 @@ test('the idle check names Packs with running work', (t) => {
   db.close()
   assert.deepEqual(idleCheck(dir), ['Alpha (1 running)'])
   assert.equal(existsSync(join(dir, 'missing')), false)
+})
+
+test('the installation hook runs once per private tree at startup, skips without one and reports failure', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-install-hook-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'repo'), root = join(dir, 'root')
+  mkdirSync(join(repo, 'private'), { recursive: true })
+  const lines: string[] = []
+  assert.equal(installationHook(join(dir, 'none'), root), 'none')
+  const save = (body: string) => {
+    writeFileSync(join(repo, 'private', 'deploy.mjs'), body)
+    git(repo, 'add', '.'); git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'hook')
+  }
+  git(repo, 'init', '-q')
+  save("import { appendFileSync } from 'node:fs'\nappendFileSync(process.env.WOLFPACK_ROOT + '/runs', process.env.WOLFPACK_DEPLOY_STARTUP + '\\n')\n")
+  mkdirSync(root)
+  assert.equal(installationHook(repo, root), 'ran')
+  assert.equal(installationHook(repo, root), 'current')
+  assert.equal(readFileSync(join(root, 'runs'), 'utf8'), '1\n')
+  save('process.exit(2)\n')
+  assert.equal(installationHook(repo, root, line => lines.push(line)), 'failed')
+  assert.equal(installationHook(repo, root, line => lines.push(line)), 'failed')
+  assert.equal(lines.length, 2)
 })

@@ -53,11 +53,31 @@ function recentChats(p: Pack, destination: {pack: string; packName: string}) {
   })
 }
 
+async function projectDeck(p: Pack) {
+  const destination = {pack:p.id,packName:p.one('select name from pack').name as string}
+  const deck = await deckState(p,cachedGithubLinkStates)
+  return {
+    items:deck.items.map(item=>({...item,...destination})),
+    cleared:deck.cleared.map(item=>({...item,...destination})),
+  }
+}
+
+function combineDecks(rows: Awaited<ReturnType<typeof projectDeck>>[]) {
+  return {
+    items:rows.flatMap(row=>row.items).sort((a,b)=>a.at===b.at ? a.root.localeCompare(b.root) : b.at-a.at),
+    cleared:rows.flatMap(row=>row.cleared).sort((a,b)=>b.at-a.at).slice(0,40),
+  }
+}
+
+export async function commandCenterDeck(projects: readonly Pack[]) {
+  return combineDecks(await Promise.all(projects.map(projectDeck)))
+}
+
 export async function commandCenterHome(projects: readonly Pack[], includeRoutines = true, includeRecentChats = false) {
   const overview = await Promise.all(projects.map(async p => {
     const {name,icon,paused} = p.one('select name,icon,paused from pack')
     const destination = {pack:p.id,packName:name as string}
-    const deck = await deckState(p,cachedGithubLinkStates)
+    const deck = await projectDeck(p)
     const work = p.rows(`select t.id,t.thread,t.state,coalesce(t.started,0) at,a.name agent,
       coalesce(nullif(w.title,''),nullif(r.objective,''),t.input,'') title
       from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread join active_agents a on a.id=t.owner
@@ -83,8 +103,8 @@ export async function commandCenterHome(projects: readonly Pack[], includeRoutin
         queued:work.filter(row=>row.state==='queued').length,
         needsOwner:deck.items.filter(item=>item.kind==='question'||item.kind==='decide').length},
       chats:includeRecentChats ? recentChats(p,destination) : [],
-      items:deck.items.map(item=>({...item,...destination})),
-      cleared:deck.cleared.map(item=>({...item,...destination})),
+      items:deck.items,
+      cleared:deck.cleared,
       work:work.slice(0,8).map(({id,thread,state,at,agent,title})=>({
         ...destination,id,thread,state,at:Number(at),agent,title:label(title) || 'Open work',
       })),
@@ -98,10 +118,7 @@ export async function commandCenterHome(projects: readonly Pack[], includeRoutin
     packs:overview.map(row=>row.card),
     ...(includeRecentChats && {recentChats:overview.flatMap(row=>row.chats)
       .sort((a,b)=>b.at-a.at||a.pack.localeCompare(b.pack)||a.thread.localeCompare(b.thread)).slice(0,recentChatLimit)}),
-    deck:{
-      items:overview.flatMap(row=>row.items).sort((a,b)=>a.at===b.at ? a.root.localeCompare(b.root) : b.at-a.at),
-      cleared:overview.flatMap(row=>row.cleared).sort((a,b)=>b.at-a.at).slice(0,40),
-    },
+    deck:combineDecks(overview),
     work:overview.flatMap(row=>row.work).sort((a,b)=>Number(b.state==='running')-Number(a.state==='running')||b.at-a.at).slice(0,8),
     upcoming:overview.flatMap(row=>row.upcoming).sort((a,b)=>a.at-b.at).slice(0,8),
   }

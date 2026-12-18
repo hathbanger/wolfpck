@@ -22,6 +22,7 @@
 <style>
   :root { --night-high: #07090f; --night-low: #0f1522; --frost: #c4ccd8; --drift: #74839c; --amber: #e0a85a; --line: #1d2638; }
   * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { background: var(--night-low); }
   body {
     min-height: 100vh;
     background: linear-gradient(to bottom, var(--night-high), var(--night-low)) fixed;
@@ -76,7 +77,7 @@
   <h2>What you need</h2>
   <p class="step">A Mac with Apple silicon on macOS 13 or later, and a ChatGPT account to sign in to Codex. Wolfpack walks you through it on first launch.</p>
 
-  <footer>Wolfpack is open source under the MIT license.</footer>
+  <footer>Wolfpack is open source under the MIT license. <a href="https://github.com/hathbanger/wolfpck">Source on GitHub</a></footer>
 </main>
 <script>
   document.getElementById('copy').addEventListener('click', async (e) => {
