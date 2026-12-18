@@ -1,0 +1,72 @@
+{
+  "type": "object",
+  "properties": {
+    "reply": {
+      "type": "string"
+    },
+    "draft": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "specialties": {
+          "type": "string"
+        },
+        "ownership": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "dayToDay": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "role",
+        "specialties",
+        "ownership",
+        "description",
+        "dayToDay"
+      ],
+      "additionalProperties": false
+    },
+    "requiredTools": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "missingCapabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "workspaceAccess": {
+      "type": "string",
+      "enum": [
+        "unchanged",
+        "read-only",
+        "editable"
+      ]
+    },
+    "accessInstruction": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "reply",
+    "draft",
+    "requiredTools",
+    "missingCapabilities",
+    "workspaceAccess",
+    "accessInstruction"
+  ],
+  "additionalProperties": false
+}

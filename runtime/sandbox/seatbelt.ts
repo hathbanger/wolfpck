@@ -1,0 +1,149 @@
+import { userInfo } from 'node:os'
+import { join } from 'node:path'
+
+type Command<T> = {
+  argv: string[]
+  launch: (file: string, args: string[]) => T
+  guard?: { file: string; lock: string; timeoutMs: number }
+}
+
+// Keep process I/O and cancellation with the caller, while applying the same
+// Seatbelt invocation to spawns, execFile, and MCP transports.
+export function run<T>(policy: string, { argv, launch, guard }: Command<T>): T {
+  if (guard) {
+    // The native Seatbelt backend (native/codex-guard.c) holds the lock and
+    // enforces the deadline. Its argv[4] is the sandbox process's argv[0].
+    return launch(guard.file, ['run', guard.lock, String(guard.timeoutMs), 'sandbox-exec', '-p', policy, ...argv])
+  }
+  return launch('/usr/bin/sandbox-exec', ['-p', policy, ...argv])
+}
+
+type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[] }
+
+export const browserCache = join(userInfo().homedir, 'Library', 'Caches', 'ms-playwright')
+
+export function commandPolicy(
+  file: string,
+  scratch: string,
+  workspace?: CommandWorkspace,
+  network = false,
+) {
+  const root = workspace?.root ?? scratch
+  // Electron sets HOME to the Pack profile. Installed toolchains belong to the OS account.
+  const local = userInfo().homedir
+  const installs = [
+    '/usr/bin',
+    '/bin',
+    '/usr/libexec',
+    '/nix/store',
+    '/Library/Developer/CommandLineTools',
+    '/Applications/Xcode.app/Contents',
+    ...['/opt/homebrew', '/usr/local'].flatMap((prefix) =>
+      ['bin', 'opt', 'Cellar', 'lib', 'share'].map((dir) => join(prefix, dir)),
+    ),
+    ...[
+      '.local/bin',
+      '.local/share/uv/tools',
+      '.local/share/uv/python',
+      '.nvm/versions/node',
+      '.volta/tools/image',
+      '.cargo/bin',
+      '.rustup/toolchains',
+    ].map((dir) => join(local, dir)),
+  ]
+  const tree = (path: string) => '(subpath ' + JSON.stringify(path) + ')'
+  const runtime = installs.map(tree).join(' ')
+  return [
+    '(version 1)(deny default)(allow syscall*)(allow mach-bootstrap)(import "system.sb")',
+    '(allow sysctl-read process-fork)(allow signal (target children) (target self))',
+    '(allow ipc-posix-sem (ipc-posix-name-regex #"^/?mp-[a-z0-9_]+$"))',
+    '(allow file-read-metadata file-test-existence)',
+    '(allow file-read* file-map-executable process-exec ' +
+      runtime +
+      ' (literal ' +
+      JSON.stringify(file) +
+      ') ' +
+      [root, ...(workspace?.gitDirs ?? []), scratch].map(tree).join(' ') +
+      ')',
+    '(allow file-write* ' + (workspace?.readOnly ? '' : [root, ...(workspace?.gitDirs ?? [])].map(tree).join(' ') + ' ') + tree(scratch) + ')',
+    ...(network && workspace && !workspace.readOnly
+      ? [
+          '(allow network-outbound system-socket)(allow network-bind network-inbound (local ip "localhost:*"))',
+          '(allow file-read* (subpath "/private/etc/ssl"))',
+          '(allow file-read* file-write* process-exec file-map-executable ' + tree(browserCache) + ')',
+          '(allow mach-lookup)(allow mach-register (global-name-regex #"^org[.]chromium[.]"))(allow signal (target same-sandbox))',
+        ]
+      : []),
+    // AppKit aborts on registration in this headless sandbox. This also covers Playwright child launches.
+    '(deny process-exec (regex #"/Electron[.]app/Contents/MacOS/Electron$"))',
+    '(deny file-write* (regex #"/[.]git$") (regex #"/[.]git/(.+/)?(config|config[.]worktree|commondir|gitdir)$") (regex #"/[.]git/(.+/)?hooks(/|$)") (regex #"/[.]git/(.+/)?info/attributes$"))',
+    '(deny file-read* file-write* (regex #"/([.]env([.][^/]*)?|[.]npmrc|[.]netrc|[.]pypirc|[.]git-credentials|[.]ssh|[.]gnupg|[.]aws|credentials[.]json|[^/]*[.](pem|p12|key))(/|$)"))',
+    ...(workspace?.excluded ?? []).map(
+      (path) =>
+        '(deny file-read* file-write* file-map-executable process-exec ' +
+        tree(path) +
+        ')',
+    ),
+  ].join('\n')
+}
+
+// Refuse network at the OS boundary, including descendants of the OSS scanner.
+export const offlinePolicy = '(version 1)(allow default)(deny network*)'
+
+export function serenaPolicy(dir: string, allow: string[]) {
+  return '(version 1)(allow default)(deny network*)(deny file-read-data)(import "dyld-support.sb")(allow file-read-data (literal "/") ' +
+      allow.map((path) => '(subpath ' + JSON.stringify(path) + ')').join(' ') +
+      ')(deny file-write*)(allow file-write* (subpath ' +
+      JSON.stringify(dir) +
+      ') (literal "/dev/null"))'
+}
+
+export function formatterPolicy(node: string, pkg: string) {
+  return '(version 1)(deny default)(import "system.sb")(allow sysctl-read)(allow file-read-metadata)'+
+    '(allow file-read* (subpath "/System") (subpath "/usr/lib") (literal "/dev/null") (literal "/dev/urandom") (literal '+
+    JSON.stringify(node)+') (subpath '+JSON.stringify(pkg)+'))(allow process-exec (literal '+JSON.stringify(node)+'))'
+}
+
+export function testPolicy(node: string, py: string, scratch: string, writable: string) {
+  const literal = JSON.stringify
+  return '(version 1)(deny default)(import "system.sb")(allow process-fork)(allow signal (target self))(allow sysctl-read)(allow file-read-metadata)(allow file-read* (subpath "/System") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app/Contents/Developer") (literal "/dev/null") (literal "/dev/urandom") (literal ' +
+    literal(node) +
+    ') (subpath ' +
+    literal(scratch) +
+    '))(allow process-exec (literal ' +
+    literal(node) +
+    ') (literal ' +
+    literal(py) +
+    ') (subpath "/Library/Developer/CommandLineTools/usr/bin") (subpath "/Applications/Xcode.app/Contents/Developer/usr/bin"))(allow file-read* (subpath ' + literal(writable) + '))(allow file-write* (subpath ' +
+    literal(writable) +
+    ') (literal "/dev/null"))'
+}
+
+export function packageTestPolicy(node: string, root: string, readable: string[], writable: string[], install: boolean) {
+  const quote = JSON.stringify
+  return '(version 1)(deny default)(import "system.sb")(allow sysctl-read file-read-metadata process-fork)(allow signal (target self))' +
+        '(allow file-read* (literal ' +
+        quote(node) +
+        ')(literal "/dev/null")(literal "/dev/urandom")(literal "/private/etc/hosts")' +
+        readable.map((f) => '(subpath ' + quote(f) + ')').join('') +
+        ')' +
+        '(allow file-write* (literal "/dev/null")' +
+        writable.map((f) => '(subpath ' + quote(f) + ')').join('') +
+        ')' +
+        '(allow process-exec (literal ' +
+        quote(node) +
+        ')' +
+        (install
+          ? ''
+          : '(subpath "/bin")(subpath "/usr/bin")(subpath ' +
+            quote(root) +
+            ')') +
+        ')'
+}
+
+export function codexPolicy(profile: string, account?: string) {
+  return '(version 1)(allow default)(deny process-fork)(deny file-read-data file-write* (subpath '+JSON.stringify(profile)+'))' +
+    (account ? '(allow file-read-data file-write* (subpath '+JSON.stringify(account)+'))' : '')
+}
+
+export const codexGuardProofPolicy = '(version 1)(allow default)(deny process-fork)'

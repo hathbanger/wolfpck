@@ -1,0 +1,6 @@
+rules:
+  - id: wolfpack-debugger
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Remove the debugger statement before shipping this code.
+    pattern: debugger;

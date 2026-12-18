@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "reply": { "type": "string" },
+    "start": { "type": "integer" },
+    "end": { "type": "integer" },
+    "replacement": { "type": "string" }
+  },
+  "required": ["reply", "start", "end", "replacement"],
+  "additionalProperties": false
+}

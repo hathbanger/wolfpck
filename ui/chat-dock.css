@@ -1,0 +1,41 @@
+.chat-composer-dock { --dock-width: min(798px, calc(100% - 32px)); align-items: center; margin-top: 6px; min-width: 0; }
+.chat-composer-dock > :is(.chat-footer-rows, .chat-app-list, .composer) { width: var(--dock-width); min-width: 0; }
+.chat-composer-dock > .chat-footer-rows { max-block-size: min(20dvh, 9rem); padding-inline: 5px; margin-block-end: 4px; }
+.chat-footer-rows > .chat-jump-latest { position: static; translate: none; align-self: center; min-height: 30px; padding-inline: 8px; color: var(--quiet); font-size: 12px; border-radius: 8px; }
+.chat-composer-dock > .chat-app-list { padding: 0 5px 4px; gap: 2px 6px; max-block-size: min(16dvh, 7rem); overflow: auto; }
+.chat-app-list > button { min-width: 0; max-width: 100%; min-height: 30px; text-align: start; overflow-wrap: anywhere; }
+.chat-app-list > button > svg { flex: none; }
+.chat-app-list > .chat-app-manage { margin-inline-start: auto; }
+.chat-composer-dock > .composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; margin-block: 0 12px; padding: 4px 6px; border-color: var(--line); border-radius: 16px; }
+.chat-composer-dock > .composer:focus-within { border-color: var(--quiet); }
+.chat-composer-dock > .composer.drop-target { border-color: var(--blue); }
+.composer > .composer-draft-tray { grid-column: 1 / -1; display: grid; gap: 4px; min-width: 0; max-block-size: min(24dvh, 9rem); overflow: auto; overscroll-behavior: contain; padding: 4px; border-radius: 10px; background: var(--bubble); }
+.composer-draft-tray > :is(.app-draft-chip, .composer-reply) { display: grid; grid-template-columns: 24px minmax(0, 1fr) 36px; align-items: center; gap: 6px; max-width: 100%; margin: 0; padding: 0; border: 0; background: transparent; }
+.composer-draft-tray > .app-draft-chip > svg { justify-self: center; }
+.draft-record-title { min-width: 0; color: var(--ink); }
+.draft-record-title > :is(small, strong) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.draft-record-title > small { color: var(--quiet); }
+.composer-draft-tray .message-quote { background: transparent; }
+.composer-draft-tray .message-quote > strong { color: var(--ink); }
+.composer-draft-tray :is(.draft-record-title, .draft-file-info, .message-quote):focus > * { white-space: normal; overflow-wrap: anywhere; }
+.composer-draft-tray .draft-files { max-height: none; overflow: visible; margin: 0; }
+.composer-draft-tray .draft-files li { border: 0; background: var(--surface); padding: 2px 4px; }
+.composer-draft-tray .draft-thumbnail { width: 28px; height: 28px; }
+.composer-draft-tray :is(.app-draft-chip, .draft-files) button { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; color: var(--quiet); }
+.chat-composer-dock :is(button, summary, [tabindex='0']):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.chat-composer-dock :is(.chat-jump-latest, .app-draft-chip button):hover { background: var(--hover); color: var(--ink); }
+.composer > textarea { width: 100%; min-height: 36px; padding: 7px 8px; color: var(--ink); }
+/* Editable fields can match :focus-visible even after a click. Keep the cue off the text area. */
+.chat-composer-dock > .composer:not(.drop-target):has(> textarea:focus-visible) { outline: 1px solid var(--blue); }
+.chat-composer-dock > .composer > [role='status'] { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.composer > textarea::placeholder { color: var(--quiet); }
+/* The attachment-list grid gap would offset the summary from the other controls. */
+.composer > .attachments { display: block; }
+.composer > .attachments > summary, .composer > .send > .button { display: flex; align-items: center; gap: 5px; width: auto; min-height: 36px; padding-inline: 8px; border-radius: 10px; font-size: 12px; line-height: 1.4; white-space: nowrap; }
+.composer > .attachments > summary { color: var(--quiet); background: transparent; }
+.composer > .attachments > summary:hover, .composer > .attachments[open] > summary { color: var(--ink); background: var(--hover); }
+.composer > .attachments > .pop-content { left: -3px; bottom: calc(100% + 6px); max-width: calc(100vw - 32px); max-height: min(42dvh, 24rem); overflow: auto; }
+.composer > .send > .button:disabled { color: var(--quiet); background: var(--bubble); opacity: 1; }
+@container workspace (max-width: 22rem) {
+  .composer > .attachments > summary > svg, .composer > .send > .button > svg { display: none; }
+}

@@ -1,0 +1,171 @@
+.knowledge-graph {
+  margin-top: 1.4rem;
+}
+.knowledge-graph header {
+  justify-content: space-between;
+}
+.knowledge-graph h3 {
+  font-size: 1.35rem;
+  letter-spacing: -0.035em;
+}
+.knowledge-graph p {
+  color: var(--quiet);
+  margin: 0.35rem 0 0.8rem;
+}
+.graph-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+}
+.graph-live i,
+.graph-details small i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #50ae8f;
+  display: inline-block;
+}
+.graph-tools,
+.graph-tools > div,
+.graph-tools label,
+.graph-job {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.graph-tools {
+  justify-content: space-between;
+  margin: 1rem 0 0.6rem;
+}
+.graph-tools label {
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0 0.6rem;
+  max-width: 65%;
+}
+.knowledge-graph .graph-tools input {
+  background: transparent;
+  border: 0;
+  min-width: 0;
+  width: 235px;
+  padding: 0.5rem 0;
+  color: inherit;
+}
+.graph-tools button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.graph-tools button:hover,
+.graph-details button:hover {
+  background: var(--rail);
+}
+.graph-tools button svg {
+  width: 16px;
+}
+.graph-stage {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background-color: var(--canvas);
+  background-image: radial-gradient(
+    color-mix(in srgb, currentColor 14%, transparent) 0.7px,
+    transparent 0.8px
+  );
+  background-size: 15px 15px;
+}
+.graph-stage svg {
+  display: block;
+  width: 100%;
+  height: clamp(280px, 45vh, 500px);
+  touch-action: none;
+  cursor: grab;
+}
+.graph-stage svg:active {
+  cursor: grabbing;
+}
+.graph-stage line {
+  stroke: currentColor;
+  stroke-opacity: 0.16;
+  stroke-width: 1;
+}
+.graph-stage line.linked {
+  stroke: #609e93;
+  stroke-opacity: 0.75;
+  stroke-width: 1.6;
+}
+.graph-stage g[role='button'] {
+  cursor: pointer;
+  animation: kg-appear 0.25s ease-out;
+}
+.graph-stage text {
+  fill: currentColor;
+  font-size: 9.5px;
+  paint-order: stroke;
+  stroke: var(--canvas);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.graph-metrics,
+.graph-job {
+  font-size: 0.8rem;
+  color: var(--quiet);
+  margin: 0.6rem 0;
+}
+.graph-job progress {
+  width: 6rem;
+  accent-color: #54a990;
+}
+.graph-details {
+  margin: 1rem 0;
+  border-top: 1px solid var(--line);
+  padding: 0.9rem 0;
+}
+.graph-details small {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.graph-details h4 {
+  margin-top: 0.4rem;
+  overflow-wrap: anywhere;
+}
+.graph-details p {
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+.graph-details > div {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.graph-details button {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.kit-tabs {
+  overflow-x: auto;
+}
+.kit-tabs button {
+  white-space: nowrap;
+}
+@keyframes kg-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .graph-stage g[role='button'] {
+    animation: none;
+  }
+}

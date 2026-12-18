@@ -1,0 +1,49 @@
+export { commandCenterPack } from './command-center-id.ts'
+
+// Commands a trusted client may send to the runtime. The desktop shell and wolfpackd both enforce this list.
+export const runtimeCommands: ReadonlySet<string> = new Set(
+  `
+  hostPermissions hostPermissionsCheck hostPermissionsOpen
+  commandCenter commandCenterHome commandCenterSetup commandCenterBrief chiefMessage chiefForwardOptions chiefForwardReply peopleDirectory peopleReview externalConversations externalForwardOptions externalForwardSend
+  chiefIntakeOptions chiefIntakeSend chiefIntakeSource chiefIntakeStatus chiefIntakeCancel
+  council councilAssess councilReport councilSession councilIssue councilSeat councilHearing councilSettingsSave councilSetArchived groupSetArchived councilIssueRun councilIssuePost
+  councilHearingEnd groupFormat groupAppearance groupGuestInvite groupGuestEnd councilWatchCreate councilWatchList councilWatchRevoke interviewList interviewCreate serverUpdate serverUpdateCheck serverUpdateRun liveMessageAction packResidentScan packResidentMonitoring
+  packResidentReviewSkills issueBatchRecover issueBatchParallel issueBatchReviewBots issueBatchReviews issueBuildRetry
+  issueBuilders issueBuilderMessage conversationState conversationSteer conversationCancel
+  conversationStop conversationRetry conversationModel conversationMode workshopBabysitting workshopAutonomy
+  workshopSkillScout workshopScoutExample workshopUndoMemory ownerInputState saveOwnerInput importOwnerInputs
+  agentSkills reviewPreview reviewSubmit workshopState workshopInspect workshopRelease workshopDecide
+  workshopFeedback workshopInfo workshopCreate workshopAlpha workshopNewPack workshopLatestBuild toolkitCodingSettings toolkitCodingSave
+  toolkitCodingCheck toolkitCodingResult toolkitCodingDecide toolkitConnectGoogle
+  managementConnection inboxReview githubTriageAction packNotificationCounts chatRoutineStop chatRoutineControl workWatchCheckNow
+  watchStop watchCheck packPullRequestWatches startPullRequestWatch setPullRequestWatchPaused setPullRequestWatchMerge routineState routineSave routineCreate routinePause routineRun packDashboard agentDesign
+  agentInterviewState agentInterviewTurn agentInterviewApply resetTeam githubLinkStates deck deckClear deckRestore deckResume enterTeam
+  answerTeam retryTeam refreshTeamConnections teamReview refreshTeam addRecommendedTeam
+  startFirstAssignment packIcon toolkitHomebase toolkitAutoSearch agentPattern agentGlasses
+  agentOrder attachFiles attachmentSendStatus readAttachment sendStoredAttachment toolkitConnector toolkitIntegrations
+  toolkitConfigureIntegration workHandoff agentWorkExamples toolkitProfiles toolkitReuse toolkitGraph
+  toolkitState toolkitTest toolkitActivity taskTrace toolkitEvidence toolkitCancel toolkitInclude
+  toolkitReindex toolkitRemove toolkitAccess toolkitSettings packs version discovery modelOptions register
+  group renameGroup agentInstructionOptions previewAgentInstruction memberInstructions createPack editPack
+  packProjectOverview reviewReadySettings reviewReadySave reviewReadyAdopt issueRemote repositoryIssues repositoryIssueAction repositoryIssueDetail createDesignReview
+  repositoryIssueOptions previewPackWorkspace importDesigns snapshot notes readMemory saveMemory
+  shareMemory knowledgeList projectDocs projectLibrary runbookPlan libraryRuns startRunbook
+  enableLibraryCleanup librarianDesk librarianQuestions librarianHistory librarianAsk libraryGarden
+  libraryGardenStatus tendLibrary codeGardenRound librarySweep codeGardenPreview runbookCatalog runbookCleanupRound saveRunbookSchema reindexGarden summarizeDocuments libraryDocument libraryImage
+  knowledgeGuideSource documentReview decideDocument citationDetails knowledgeConflict
+  knowledgeDetail knowledgeSearch embeddingModels configureSearch knowledgeSave knowledgeDismiss
+  artifact choiceArtifact agent agentArchiveImpact removeMember restoreMember finishWithReplies finishConsultation recoverRelay
+  unshareRelay profile agentProfileEdit agentColor messageVisibility setMessageReaction message pause cancel retry bind cancelSwitch
+  review answerInput choice cancelCard revoke form approve codexCheckpoint workshopAuditState
+  workshopAuditScan workshopAuditBrief workshopDependencyState workshopDependencyScan workshopDependencyItems workshopDependencySourceSave workshopDependencySourceRemove
+  toolkitMount
+  extensionList extensionInspect extensionInstall extensionUpdate extensionRemove extensionEnable extensionPackEnable
+  extensionSettings extensionLinkAllowed extensionCall
+  `.split(/\s+/).filter(Boolean),
+)
+
+// Commands the desktop shell sends for its own native work: app frames, exports, reveal in Finder and .env import.
+export const shellCommands: ReadonlySet<string> = new Set([
+  'appsOpen', 'appsInstall', 'appsList', 'appsCall', 'appsAction', 'appsItemDetail', 'appsClose', 'appsManage',
+  'importSentryPrReviewReceipt', 'firstRun', 'firstRunChecklist', 'secretMetadata', 'messageText', 'councilReportText', 'workshopPackage', 'toolkitResolve', 'toolkitMount', 'toolkitPreviewSourceRename', 'toolkitConfirmSourceRename', 'reviewProof', 'githubSignal', 'deploymentDrain', 'agentMailSettings',
+])

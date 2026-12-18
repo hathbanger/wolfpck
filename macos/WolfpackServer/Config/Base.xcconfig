@@ -1,0 +1,4 @@
+DEVELOPMENT_TEAM =
+
+#include? "../../../private/apple/Owner.xcconfig"
+#include? "Local.xcconfig"

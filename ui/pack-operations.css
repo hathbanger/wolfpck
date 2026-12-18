@@ -1,0 +1,67 @@
+.pack-operations {
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 12px;
+  padding: 10px 13px;
+  display: grid;
+  gap: 8px;
+}
+.pack-operations > header,
+.pack-operation-buttons,
+.pack-win {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.pack-operations small {
+  opacity: 0.76;
+}
+.pack-operations details {
+  font-size: 13px;
+}
+.pack-operations summary {
+  cursor: pointer;
+}
+.pack-operations ul {
+  margin: 5px 0 0;
+  padding-left: 18px;
+}
+.pack-operations li {
+  margin-bottom: 5px;
+}
+.pack-issue-wins {
+  list-style: none;
+  padding-left: 0 !important;
+}
+.pack-win {
+  color: #48a985;
+}
+.pack-operation-evidence {
+  margin-top: 8px;
+}
+.resident-panel {
+  align-self: center;
+  width: min(798px, calc(100% - 48px));
+  box-sizing: border-box;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.issue-queue { flex: none; align-self: center; width: min(calc(100% - 24px), 760px); min-width: 0; box-sizing: border-box; padding: 0 10px 8px; border-bottom: 1px solid var(--line); }
+.issue-queue summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; cursor: pointer; padding: 7px 0; font-size: .82rem; }
+.issue-queue-progress { display: flex; flex-wrap: wrap; gap: 3px 8px; flex: 1; min-width: 0; color: var(--quiet); }
+.issue-queue-attention { color: var(--ink); font-weight: 600; }
+.issue-queue-open, .issue-queue a { color: var(--blue); }
+.issue-queue-open { white-space: nowrap; }
+.issue-queue-questions { display: flex; flex-wrap: wrap; gap: 5px 7px; }
+.issue-queue-questions button { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: .74rem; cursor: pointer; }
+.issue-queue-questions button:hover { background: var(--hover); }
+.issue-queue-rows { max-height: 28dvh; overflow: auto; }
+.issue-queue progress { display: block; width: 100%; }
+.issue-queue ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.issue-queue li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; padding: 5px 0; border-top: 1px solid var(--line); }
+.issue-queue li a { overflow-wrap: anywhere; }
+.issue-queue li small { grid-column: 1 / -1; color: var(--quiet); overflow-wrap: anywhere; }
+.issue-queue-state[data-running]::after { content: ''; display: block; height: 2px; background: var(--blue); animation: queue-activity 1.4s ease-in-out infinite alternate; }
+@keyframes queue-activity { from { transform: scaleX(.4); opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .issue-queue-state[data-running]::after { animation: none; } }

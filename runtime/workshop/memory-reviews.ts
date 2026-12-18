@@ -1,0 +1,217 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { Pack } from '../store.ts'
+import { scrub, type Row } from '../toolkit/contracts.ts'
+import { personalIdentity, sageRole } from './crew.ts'
+import { workshopIdentity, workshopOf, workshopPack } from './workspace.ts'
+
+const scanEvery = 60_000
+const quietFor = 5 * scanEvery
+const nextScan = new WeakMap<Pack, number>()
+const reviewed = z.array(z.object({
+  source: z.uuid(),
+  quote: z.string().trim().min(12).max(320),
+  topic: z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9-]{2,47}$/),
+  guidance: z.string().trim().min(12).max(280),
+})).max(3)
+
+export function installMemoryReviews(w: Pack) {
+  w.db.exec(`
+    create table if not exists workshop_memory_agent(
+      id integer primary key check(id=1), member text not null references agents, thread text not null references threads);
+    create table if not exists workshop_memory_jobs(
+      task text primary key references tasks, pack text not null, member text not null,
+      cursor integer not null, evidence text not null, retry_at integer not null, retries integer not null default 0);
+    create index if not exists workshop_memory_job_member on workshop_memory_jobs(pack,member,cursor);
+    create table if not exists workshop_memory_versions(
+      id text primary key, task text not null references workshop_memory_jobs, pack text not null, member text not null,
+      topic text not null, source text not null, guidance text not null, dismissed integer not null default 0, unique(task,topic));
+    create index if not exists workshop_memory_version_topic on workshop_memory_versions(pack,member,topic);
+    create table if not exists workshop_memory_news(task text primary key references workshop_memory_jobs,event text not null unique references events);
+  `)
+  if (!workshopIdentity(w) || w.rows('select id from workshop_memory_agent').length) return
+  w.tx(() => {
+    const existing = personalIdentity(w, ['Sage'], [sageRole])
+    if (existing) { w.run('insert into workshop_memory_agent values(1,?,?)', existing.owner, existing.thread); return }
+    let name = 'Sage'
+    for (let n = 2; w.rows('select 1 from agents where name=? collate nocase', name).length; n++) name = 'Sage ' + n
+    const model = w.one('select binding from threads where id=?', workshopIdentity(w)!.thread).binding
+    const thread = w.agent(name, sageRole, 'S', JSON.parse(model))
+    const member = w.one('select owner from threads where id=?', thread).owner
+    w.run('update agents set color=? where id=?', 'violet', member)
+    w.run('insert into workshop_memory_agent values(1,?,?)', member, thread)
+  })
+}
+
+function ownerEvidence(p: Pack, member: string, event: string) {
+  return p.rows(`
+    select e.id,substr(json_extract(e.body,'$.text'),1,1500) text
+    from events e join active_threads h on h.id=e.thread and h.owner=?
+    where e.id=? and e.author='owner' and e.kind='text' and h.peer is null
+    and not exists(select 1 from groups where id=h.id)
+    and not exists(select 1 from hidden_messages where event=e.id)
+    and json_extract(e.body,'$.workingRequest') is null
+    and json_extract(e.body,'$.relayReceipt') is null
+    and not exists(select 1 from working_writes where task=e.task)
+  `, member, event)[0]
+}
+
+function subscribed(w: Pack, p: Pack) {
+  return !!w.rows('select 1 from dexter_sources where pack=?', p.id).length
+}
+
+function latestVersions(w: Pack, pack: string, member: string) {
+  return w.rows(`select v.* from workshop_memory_versions v where v.pack=? and v.member=? and v.dismissed=0
+    and v.rowid=(select max(n.rowid) from workshop_memory_versions n where n.pack=v.pack and n.member=v.member
+      and n.topic=v.topic and n.dismissed=0) order by v.rowid desc limit 12`, pack, member)
+}
+
+export function learnedGuidance(p: Pack, member: string) {
+  const w = workshopOf(p)
+  if (!w || !w.rows("select 1 from sqlite_master where name='workshop_memory_versions'").length || !subscribed(w, p)) return []
+  return latestVersions(w, p.id, member).filter(v => ownerEvidence(p, member, v.source))
+    .slice(0, 5).map(v => ({ topic: v.topic, guidance: v.guidance }))
+}
+
+export function learnedGuidanceVersion(guidance: ReturnType<typeof learnedGuidance>) {
+  return guidance.length ? createHash('sha256').update(JSON.stringify(guidance)).digest('hex') : null
+}
+
+// Use completed reply order. A slow older request can finish after a newer one.
+function recentReplies(p: Pack, member: string, cursor: number) {
+  return p.rows(`
+    select r.rowid cursor,r.at,r.id reply,o.id source from events r
+    join active_threads h on h.id=r.thread and h.owner=r.author and h.peer is null
+    left join tasks t on t.id=r.task and t.owner=r.author and t.parent is null and t.state='completed'
+    left join conversation_turns c on c.id=json_extract(r.body,'$.conversationTurn') and c.state='completed'
+    join events o on o.id=coalesce(c.id,(
+      select e.id from events e where e.task=t.id and e.thread=r.thread and e.author='owner' and e.kind='text'
+      and e.rowid<r.rowid order by e.rowid desc limit 1))
+    where r.rowid>? and r.author=? and r.kind='text'
+    and not exists(select 1 from groups where id=h.id)
+    and not exists(select 1 from hidden_messages where event=r.id)
+    and not exists(select 1 from working_writes where task=r.task)
+    and not exists(select 1 from expired_source_tasks where task=r.task)
+    and not exists(select 1 from expired_context where context=json_extract(r.body,'$.segment'))
+    and not exists(select 1 from working_exposures where segment=json_extract(r.body,'$.segment'))
+    and not exists(select 1 from retired_working_segments where segment=json_extract(r.body,'$.segment'))
+    and json_extract(r.body,'$.privateRevision') is null
+    and json_extract(r.body,'$.workingRequest') is null
+    and json_extract(r.body,'$.relayReceipt') is null
+    and json_type(r.body,'$.text')='text'
+    order by r.rowid limit 20
+  `, cursor, member)
+}
+
+export function dispatchMemoryReviews(w: Pack, packs: Set<Pack>, now = Date.now()) {
+  if ((nextScan.get(w) ?? 0) > now) return
+  nextScan.set(w, now + scanEvery)
+  if (w.one('select paused from pack').paused) return
+  const sage = w.rows('select m.* from workshop_memory_agent m join active_agents a on a.id=m.member join active_threads h on h.id=m.thread')[0]
+  if (!sage || w.rows("select 1 from tasks where state in ('queued','running') limit 1").length) return
+
+  const retry = w.rows(`select j.* from workshop_memory_jobs j join tasks t on t.id=j.task join roots r on r.id=t.root
+    join dexter_sources d on d.pack=j.pack
+    where t.state in ('interrupted','blocked') and r.cancelled=0 and j.retries<2 and j.retry_at<=?
+    order by j.retry_at`, now).find(job => {
+      const p = workshopPack(w, job.pack)
+      return p && !p.one('select paused from pack').paused
+    })
+  if (retry) {
+    w.tx(() => {
+      w.retry(retry.task)
+      w.run('update workshop_memory_jobs set retry_at=?,retries=retries+1 where task=?', now + quietFor, retry.task)
+    })
+    return
+  }
+
+  let next: { p: Pack; member: Row; evidence: Row[]; at: number } | undefined
+  for (const p of packs) {
+    if (!subscribed(w, p) || p.one('select paused from pack').paused) continue
+    for (const member of p.rows('select id,name from roster_agents')) {
+      if (p === w && member.id === sage.member) continue
+      const last = w.rows(`select j.cursor,t.state from workshop_memory_jobs j join tasks t on t.id=j.task
+        where j.pack=? and j.member=? and t.state!='cancelled' order by j.rowid desc limit 1`, p.id, member.id)[0]
+      if (last && last.state !== 'completed') continue
+      const replies = recentReplies(p, member.id, last?.cursor ?? 0)
+      const recentAt = replies.findIndex(reply => reply.at > now - quietFor)
+      const batch = recentAt < 0 ? replies : replies.slice(0, recentAt)
+      if (!batch.length) continue
+      if (!next || batch[0].at < next.at) next = { p, member, evidence: batch, at: batch[0].at }
+    }
+  }
+  if (!next) return
+  const { p, member, evidence } = next
+  w.tx(() => {
+    const root = randomUUID()
+    const input = 'Review recent conversations for ' + member.name + ' in ' + p.one('select name from pack').name + '.'
+    w.run('insert into roots(id,objective) values(?,?)', root, input)
+    const task = w.task(root, sage.member, sage.thread, input)
+    w.run('insert into workshop_memory_jobs(task,pack,member,cursor,evidence,retry_at) values(?,?,?,?,?,?)',
+      task, p.id, member.id, evidence.at(-1)!.cursor, JSON.stringify(evidence.map(({ source, reply }) => ({ source, reply }))), now + quietFor)
+  })
+}
+
+export function memoryReviewForTask(w: Pack, task: string) {
+  if (workshopOf(w) !== w || !w.rows("select 1 from sqlite_master where name='workshop_memory_jobs'").length) return
+  return w.rows('select * from workshop_memory_jobs where task=?', task)[0]
+}
+
+function readEvidence(p: Pack, job: Row) {
+  return (JSON.parse(job.evidence) as {source:string;reply:string}[]).flatMap(entry => {
+    const owner = ownerEvidence(p, job.member, entry.source)
+    const response = p.rows(`select substr(json_extract(body,'$.text'),1,1000) text from events
+      where id=? and author=? and not exists(select 1 from hidden_messages where event=events.id)`, entry.reply, job.member)[0]
+    return owner?.text && response?.text ? [{
+      source: entry.source,
+      owner: scrub(owner.text).toWellFormed(),
+      response: scrub(response.text).toWellFormed(),
+    }] : []
+  })
+}
+
+export function memoryReviewPrompt(w: Pack, job: Row) {
+  const p = workshopPack(w, job.pack)
+  if (!p || !subscribed(w, p) || p.one('select paused from pack').paused) return
+  const conversations = readEvidence(p, job)
+  if (!conversations.length) return
+  return JSON.stringify({ existing: learnedGuidance(p, job.member), conversations })
+}
+
+export function finishMemoryReview(w: Pack, task: Row, job: Row, answer: string) {
+  const p = workshopPack(w, job.pack)
+  const current = p && subscribed(w, p) && !p.one('select paused from pack').paused
+  const proposals = current ? reviewed.parse(JSON.parse(answer.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, ''))) : []
+  const evidence = p && current ? readEvidence(p, job) : []
+  w.tx(() => {
+    w.guard(task)
+    const versions = latestVersions(w, job.pack, job.member)
+    const topics = new Set<string>()
+    const saved = []
+    for (const item of proposals) {
+      const source = evidence.find(v => v.source === item.source && v.owner.includes(item.quote))
+      if (!source || scrub(item.guidance) !== item.guidance || /\[redacted\]/i.test(item.quote + item.guidance)
+        || topics.has(item.topic) || versions.some(v => v.guidance === item.guidance)) continue
+      topics.add(item.topic)
+      w.run('insert into workshop_memory_versions(id,task,pack,member,topic,source,guidance) values(?,?,?,?,?,?,?)',
+        randomUUID(), task.id, job.pack, job.member, item.topic, item.source, item.guidance)
+      saved.push(item.guidance)
+    }
+    if (p && saved.length) {
+      const member = p.one('select name from agents where id=?', job.member).name
+      const title = 'Memory updated for ' + member
+      const detail = saved.join('\n')
+      const event = w.event(task.thread, task.id, task.owner, 'text', {
+        text: title + '\n\n' + detail,
+        skillRelease: title, releaseDetail: detail,
+      })
+      w.run('insert into workshop_memory_news values(?,?)', task.id, event)
+    }
+    w.finish(task, current ? 'completed' : 'cancelled')
+  })
+}
+
+export function undoMemoryReview(w: Pack, event: string) {
+  return !!w.run(`update workshop_memory_versions set dismissed=1 where dismissed=0 and task=(
+    select task from workshop_memory_news where event=?)`, event).changes
+}

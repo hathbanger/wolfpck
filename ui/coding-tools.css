@@ -1,0 +1,75 @@
+.coding-setting {
+  border-top: 1px solid var(--border, #8884);
+  padding: 0.7rem 0;
+  min-width: 0;
+}
+.coding-setting > summary,
+.coding-tools h2,
+.coding-actions,
+.coding-limits {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.coding-setting > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.coding-setting > summary span {
+  margin-left: auto;
+  opacity: 0.73;
+  font-size: 0.84em;
+}
+.coding-setting[open] > summary svg {
+  transform: rotate(180deg);
+}
+.coding-setting label {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.6rem 0;
+  font-size: 0.87em;
+}
+.coding-setting label.coding-enable {
+  display: flex;
+  align-items: center;
+}
+.coding-setting :is(input:not([type='checkbox']), textarea, select) {
+  min-width: 0;
+  width: 100%;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--border, #8884);
+  border-radius: 0.55rem;
+  background: transparent;
+  color: inherit;
+}
+.coding-limits > label {
+  flex: 1 1 8rem;
+}
+.coding-tools code,
+.coding-result small {
+  overflow-wrap: anywhere;
+}
+.coding-setup {
+  margin: 0.75rem 0;
+}
+.coding-result {
+  max-width: min(100%, 64ch);
+  min-width: 0;
+}
+.coding-result summary {
+  cursor: pointer;
+}
+.coding-result pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 26rem;
+  overflow-y: auto;
+  font-size: 0.86em;
+}
+.coding-result img {
+  max-width: 100%;
+}
+.coding-result small {
+  display: block;
+}

@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string" },
+          "topic": {
+            "type": "string",
+            "enum": ["Get oriented", "How it works", "Explore connections"]
+          },
+          "sources": { "type": "array", "items": { "type": "integer" } }
+        },
+        "required": ["text", "topic", "sources"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["questions"],
+  "additionalProperties": false
+}

@@ -1,0 +1,261 @@
+.quick-agent {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 14;
+  display: grid;
+  justify-items: end;
+  gap: 12px;
+}
+.agent-app-sidebar {
+  anchor-name: --agent-app-sidebar;
+}
+.quick-agent:not(:has(.quick-agent-panel)) {
+  right: calc(anchor(--agent-app-sidebar left, 0px) + 20px);
+}
+.quick-agent.in-chat {
+  bottom: 76px;
+}
+/* Leave docked controls inside the sidebar reachable when the launcher is closed. */
+.app.with-details:has(> .right-sidebar) > .quick-agent:not(:has(> .quick-agent-panel)) {
+  position: absolute;
+  grid-column: -3 / -2;
+  grid-row: 1;
+}
+@media (max-width: 940px) {
+  .app.with-details:has(> .right-sidebar) > .quick-agent:not(:has(> .quick-agent-panel)) {
+    grid-column: 2;
+    left: 12px;
+    right: auto;
+  }
+  .app.with-details:has(> .right-sidebar) > .quick-agent .quick-agent-preview {
+    left: calc(100% + 8px);
+    right: auto;
+    transform-origin: bottom left;
+    pointer-events: none;
+  }
+  .app.with-details:has(> .right-sidebar) > .quick-agent .quick-agent-preview::before {
+    left: 23px;
+    right: auto;
+  }
+  .app.with-details:has(> .right-sidebar) > .quick-agent .quick-agent-preview::after {
+    left: 18px;
+    right: auto;
+  }
+}
+.quick-agent-trigger {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface, Canvas);
+  color: var(--text, CanvasText);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  box-shadow: 0 4px 16px #0003;
+  cursor: pointer;
+}
+.quick-agent-launcher > .quick-agent-trigger .face {
+  --size: 44px;
+}
+.quick-agent-trigger:hover {
+  border-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+.quick-agent-launcher {
+  position: relative;
+}
+.quick-agent-roster {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 4px 0 8px;
+  max-height: max(52px, calc(100vh - 158px));
+  overflow: auto;
+  scrollbar-width: thin;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(10px);
+  transition: opacity 150ms ease, transform 200ms ease, visibility 200ms;
+}
+.quick-agent-recipient {
+  width: 44px;
+  height: 44px;
+}
+.quick-agent-launcher:has(:focus-visible) .quick-agent-roster {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.quick-agent-preview {
+  position: absolute;
+  right: calc(100% + 8px);
+  bottom: 100%;
+  width: min(290px, calc(100vw - 108px));
+  padding-bottom: 22px;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(7px) scale(.98);
+  transform-origin: bottom right;
+  transition: opacity 130ms ease, transform 180ms ease, visibility 180ms;
+}
+@media (hover: hover) {
+  .quick-agent-launcher:hover .quick-agent-preview,
+  .quick-agent-launcher:hover .quick-agent-roster {
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+  }
+  .quick-agent-launcher:hover .quick-agent-roster {
+    pointer-events: auto;
+  }
+}
+.quick-agent-trigger:focus-visible + .quick-agent-preview {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+}
+.quick-agent-preview-bubble,
+.quick-agent-preview::before,
+.quick-agent-preview::after {
+  background: var(--surface, Canvas);
+  color: var(--text, CanvasText);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  box-shadow: 0 4px 16px #0003;
+}
+.quick-agent-preview-bubble {
+  border-radius: 18px;
+  padding: 10px 13px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.quick-agent-preview-bubble strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+.quick-agent-preview-bubble span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.quick-agent-preview::before,
+.quick-agent-preview::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+}
+.quick-agent-preview::before {
+  width: 9px;
+  height: 9px;
+  right: 23px;
+  bottom: 9px;
+}
+.quick-agent-preview::after {
+  width: 5px;
+  height: 5px;
+  right: 18px;
+  bottom: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .quick-agent-preview,
+  .quick-agent-roster {
+    transition: none;
+    transform: none;
+  }
+}
+.quick-agent-panel {
+  width: min(365px, calc(100vw - 40px));
+  max-height: min(620px, calc(100dvh - 140px));
+  overflow: auto;
+  background: var(--surface, Canvas);
+  color: var(--text, CanvasText);
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  box-shadow: 0 14px 36px #0004;
+  padding: 12px;
+}
+.quick-agent-panel header,
+.quick-agent-panel footer,
+.quick-agent-panel header label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.quick-agent-panel header,
+.quick-agent-panel footer {
+  justify-content: space-between;
+}
+.quick-agent-panel footer {
+  flex-wrap: wrap;
+}
+.quick-agent-panel header {
+  margin-bottom: 8px;
+}
+.quick-agent-panel form {
+  display: grid;
+  gap: 9px;
+}
+.quick-agent-panel textarea {
+  min-height: 85px;
+  width: 100%;
+  resize: vertical;
+}
+.quick-agent-panel header > button,
+.quick-agent-link button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  padding: 2px;
+}
+.quick-agent-link {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.quick-agent-link span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.quick-agent-receipt {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.quick-agent-selection img {
+  width: 56px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.point-chat-panel footer > button[type='submit'] {
+  margin-left: auto;
+}
+
+.quick-agent-link .quick-agent-region {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+}
+
+.quick-agent-region-preview {
+  width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  border-radius: 8px;
+}

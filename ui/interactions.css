@@ -1,0 +1,355 @@
+/* Keyboard navigation and file review share the same surface as the chat. */
+.command-shell {
+  width: min(560px, 90vw);
+}
+.command-surface {
+  border: 1px solid var(--line);
+  border-radius: 19px;
+  background: var(--surface);
+  box-shadow: 0 16px 70px #14171c30;
+  overflow: hidden;
+}
+.command-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 17px;
+  border-bottom: 1px solid var(--line);
+}
+.command-search > svg {
+  width: 18px;
+  color: var(--quiet);
+}
+.command-search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: 0;
+  font-size: 16px;
+}
+.command-surface kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font: inherit;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 5px;
+  color: var(--quiet);
+}
+.command-results {
+  max-height: min(42vh, 380px);
+  overflow: auto;
+  padding: 6px;
+}
+.command-results:empty {
+  padding: 0;
+}
+.command-results button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  border-radius: 9px;
+  padding: 7px 10px;
+  min-height: 42px;
+}
+.command-results button[aria-selected='true'] {
+  background: var(--hover);
+}
+.command-icon {
+  width: 29px;
+  display: grid;
+  place-items: center;
+  color: var(--quiet);
+}
+.command-icon > svg {
+  width: 18px;
+  height: 18px;
+}
+.command-icon .face {
+  --size: 25px;
+}
+.command-copy {
+  flex: 1;
+  min-width: 0;
+}
+.command-copy strong,
+.command-copy small,
+.attachments small,
+.file-list small {
+  display: block;
+}
+.command-copy strong {
+  font-size: 14px;
+  font-weight: 560;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.command-copy small,
+.command-section,
+.command-surface footer,
+.command-empty,
+.file-list small,
+.attachments small {
+  font-size: 11px;
+  color: var(--quiet);
+}
+.command-surface footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  border-top: 1px solid var(--line);
+  padding: 9px 15px;
+}
+.command-surface footer span,
+.command-surface footer kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.command-surface footer svg {
+  width: 11px;
+  height: 13px;
+}
+.command-empty {
+  margin: 25px 18px;
+  font-size: 14px;
+}
+.coat-picker {
+  flex-wrap: wrap;
+}
+.pattern-picker {
+  border: 0;
+  padding: 0;
+  margin: 0 0 18px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.pattern-picker legend {
+  font-size: 12px;
+  font-weight: 550;
+  margin-bottom: 7px;
+}
+.pattern-picker button {
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 4px;
+}
+.pattern-picker button[aria-pressed='true'] {
+  border-color: var(--quiet);
+  background: var(--hover);
+}
+.pattern-picker button:hover {
+  background: var(--hover);
+}
+.pattern-picker span {
+  text-transform: capitalize;
+  font-size: 11px;
+}
+.drop-hint {
+  position: fixed;
+  inset: 9px;
+  z-index: 1000;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--quiet);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+.drop-hint span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--surface);
+  padding: 12px 19px;
+  border-radius: 12px;
+  box-shadow: 0 5px 22px #1112;
+}
+.file-list {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  max-height: 36vh;
+  overflow: auto;
+}
+.file-list li,
+.attachments button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+}
+.file-list li > svg,
+.attachments button > svg {
+  width: 18px;
+  color: var(--quiet);
+}
+.file-list li > span,
+.attachments button > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.file-list li + li {
+  border-top: 1px solid var(--line);
+}
+.attachments {
+  display: grid;
+  gap: 5px;
+  max-width: 100%;
+}
+.attachments button {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 13px;
+  text-align: left;
+}
+.attachments .sent-image-file {
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.sent-image-file img {
+  display: block;
+  max-width: 100%;
+  max-height: 40vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.attachment-preview {
+  width: min(560px, 86vw);
+  max-height: 80vh;
+  overflow: auto;
+}
+.attachment-preview h2 {
+  overflow-wrap: anywhere;
+  margin-bottom: 4px;
+}
+.attachment-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 47vh;
+  object-fit: contain;
+  margin: 14px auto;
+}
+.attachment-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 41vh;
+  overflow: auto;
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .command-surface,
+  .drop-hint span {
+    animation: pop 0.17s ease-out;
+  }
+  .pack-emblem,
+  .pattern-picker button,
+  .coat-picker button,
+  .rail-agent .face {
+    transition: transform 160ms ease;
+  }
+  .pack-picker summary:hover .pack-emblem {
+    transform: rotate(10deg);
+  }
+  .rail-agent:active .face,
+  .coat-picker button:active,
+  .pattern-picker button:active {
+    transform: scale(0.9);
+  }
+  .attachments button,
+  .pattern-picker button,
+  .rail-agent {
+    transition:
+      background-color 0.14s ease,
+      border-color 0.14s ease;
+  }
+  .right-sidebar,
+  .agent-details {
+    animation: inspector-in 0.17s ease-out;
+  }
+  .native-dialog[open]::backdrop {
+    animation: veil-in 0.15s ease-out;
+  }
+  @keyframes inspector-in {
+    from {
+      opacity: 0.3;
+      transform: translateX(9px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+  @keyframes veil-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+.entry:not(.arriving) {
+  animation: none;
+}
+.action-menu {
+  max-height: calc(100vh - 12px);
+  overflow: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transcript {
+    animation: veil-in 0.16s ease-out;
+  }
+}
+
+.composer.with-files { display:grid; grid-template-columns:auto minmax(0,1fr) auto; }
+.draft-files { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:6px; max-height:140px; overflow:auto; margin:3px 3px 0; padding:0; list-style:none }
+.draft-files li { display:flex; align-items:center; gap:8px; max-width:min(245px,100%); min-width:0; padding:4px 6px 4px 4px; background:var(--bubble); border:1px solid var(--line); border-radius:11px }
+.draft-thumbnail { width:40px; height:40px; flex:none; display:grid; place-items:center; border-radius:7px; overflow:hidden; background:var(--surface); color:var(--quiet) }
+.draft-thumbnail img { width:100%; height:100%; object-fit:cover }
+.draft-file-info { min-width:0; display:grid; text-align:left }
+.draft-file-info strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; font-weight:570 }
+.draft-file-info small { font-size:11px; color:var(--quiet) }
+.draft-files button { padding:4px; border-radius:6px; color:var(--quiet) }
+.draft-files button:hover { background:var(--hover); color:var(--ink) }
+.draft-files button svg { width:13px; height:13px }
+.markdown > .attachments { margin:0 0 8px }
+.composer.drop-target { border-color:var(--blue); outline:2px solid var(--blue); outline-offset:2px }
+.composer-drop-hint { position:absolute; pointer-events:none; bottom:calc(100% + 10px); left:50%; transform:translateX(-50%); white-space:nowrap }
+.composer-drop-hint span { display:flex; align-items:center; gap:7px; border-radius:16px; padding:6px 12px; color:var(--surface); background:var(--ink); box-shadow:var(--shadow); font-size:12px }
+.composer-drop-hint svg { width:14px; height:14px }
+.assignment-approval {
+  border-inline-start: 3px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+
+.assignment-approval :is(h3, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.assignment-approval details p {
+  margin-top: 8px;
+}
+
+.assignment-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

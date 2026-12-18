@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "reply": { "type": "string" },
+    "tool": { "type": "string", "enum": [""] },
+    "arguments": { "type": "string", "enum": [""] }
+  },
+  "required": ["reply", "tool", "arguments"],
+  "additionalProperties": false
+}

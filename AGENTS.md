@@ -1,0 +1,31 @@
+# Working on Wolfpack
+
+Wolfpack is a server (wolfpackd) for persistent agent teams, with desktop, iPhone, console, Slack and API clients. A **Pack** owns its members, conversations, work and SQLite database. Its **homebase** is the checkout the team works on. When building Wolfpack itself, reproduce the owner's workflow in a disposable Pack so you can restart it, retry the same action and inspect the result.
+
+## Start a change
+
+- Check `git status --short --branch` and the diff for the files you plan to touch. Agents and the owner can share a checkout. Build on their edits and keep unrelated work out of your patch.
+- Start with the visible symptom and an observable result. For “the watcher is stuck,” capture the PR head, last successful poll, active repair and outstanding merge condition. A fresh “checked” timestamp only establishes that polling ran.
+- If `private/AGENTS.md` exists, it holds this installation's own rules: read it too.
+- Use the [contributor guide](CONTRIBUTING.md) to pick the source, regression test and desktop proof for your task. In a Pack, use `knowledge.guide` for the reading list, `knowledge.search` to find code and `source.read` for the cited lines. If a local Graphify graph exists, start a codebase question with `graphify query "<question>"` and verify the result against the working tree.
+
+## Follow the action
+
+| If you are changing | Start here |
+| --- | --- |
+| What the owner sees or clicks | `ui/` for React, `desktop/preload.cjs` for the renderer bridge, `runtime/service.ts` for the command |
+| How clients reach the runtime | `server/` (wolfpackd) for the API and process, `desktop/wolfpackd.cjs` for the desktop connection, [docs/Server.md](docs/Server.md) |
+| Who runs a task and what survives restart | `runtime/engine.ts` for execution and provider selection, `runtime/store.ts` for durable state and migrations |
+| What a tool can do | `runtime/toolkit/contracts.ts` for the agent-facing interface, `runtime/toolkit/host.ts` for dispatch and grants, `runtime/toolkit/adapters.ts` for provider exposure |
+| What a teammate receives | `runtime/goal-consultation.ts`, `runtime/work-handoffs.ts` and `tests/toolkit.test.ts` |
+| Agent Apps and Babysitting | `runtime/apps/` for app behavior, `runtime/github-watches.ts` for polling and care, `ui/agent-apps/` for the drawer |
+| The public landing page at wolfpck.app and wolfpck.dev | `site/`, and [site/README.md](site/README.md) for routes, the `wolfpck.dev` tunnel pass-through and deploys |
+
+## Finish the work
+
+- Exercise the original entry point. Use `node --test tests/homebase.test.ts` for a workspace change, for example. For a desktop change, build current sources and drive the affected control in an isolated profile. The contributor guide lists the corresponding commands.
+- When work crosses a process or service, check the receiving side. A delivered teammate message, a completed task and a published GitHub review each have different evidence. After an interruption, check the receipt and the destination before repeating a write.
+- Hand a teammate the actual artifact, the owner's criteria, the revision and what you already verified. For “review these,” select the earlier reply containing the list and its links. For a published PR review, include the PR URL and commit and return the review permalink.
+- If you run Wolfpack from a checkout as a live server for others, deploy with `wolfpackctl deploy`: it waits for running work, builds the latest `main` and restarts. Never replace a live checkout with a commit that doesn't contain its current HEAD.
+- If the change alters what people get in Wolfpack, add a changeset with `npx changeset` (see `.changeset/README.md`). Docs-only and test-only changes don't need one.
+- Report the owner-visible result, the checks you ran and anything still waiting on a provider, approval or live verification. Keep the workspace setup, commands and source map current when a change moves an entry point.

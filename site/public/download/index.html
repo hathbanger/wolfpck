@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Get Wolfpack</title>
+<meta name="description" content="Install Wolfpack, a persistent team of AI agents that lives on your Mac.">
+<link rel="canonical" href="https://wolfpck.app/download/">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#07090f">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="wolfpck">
+<meta property="og:url" content="https://wolfpck.app/download/">
+<meta property="og:title" content="Get Wolfpack">
+<meta property="og:description" content="A persistent team of AI agents that lives on your Mac.">
+<meta property="og:image" content="https://wolfpck.app/og.jpg?v=2">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,200;0,300;0,400;1,200&display=swap" rel="stylesheet">
+<style>
+  :root { --night-high: #07090f; --night-low: #0f1522; --frost: #c4ccd8; --drift: #74839c; --amber: #e0a85a; --line: #1d2638; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    min-height: 100vh;
+    background: linear-gradient(to bottom, var(--night-high), var(--night-low)) fixed;
+    color: var(--frost);
+    font-family: "Spectral", Georgia, serif;
+    font-weight: 300;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 44rem; margin: 0 auto; padding: clamp(3rem, 12vh, 8rem) clamp(1.5rem, 6vw, 3rem) 5rem; }
+  a { color: var(--frost); }
+  .home { color: var(--drift); text-decoration: none; font-size: 1rem; letter-spacing: .02em; }
+  h1 { margin-top: 2.5rem; font-weight: 200; font-size: clamp(2.6rem, 6vw, 4rem); letter-spacing: -.025em; line-height: 1; }
+  .lede { margin-top: 1rem; color: var(--drift); font-size: 1.15rem; line-height: 1.55; max-width: 38ch; }
+  h2 { margin-top: 3rem; font-weight: 300; font-size: 1.3rem; }
+  .step { margin-top: .6rem; color: var(--drift); line-height: 1.6; }
+  .command {
+    margin-top: 1rem; display: flex; align-items: center; gap: .75rem;
+    border: 1px solid var(--line); border-radius: 10px; padding: .85rem 1rem; background: #0b101b;
+  }
+  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .92rem; color: var(--frost); overflow-x: auto; white-space: nowrap; flex: 1; }
+  button, .button {
+    font: inherit; font-size: .95rem; cursor: pointer; text-decoration: none;
+    border: 1px solid var(--amber); color: var(--amber); background: transparent; border-radius: 8px; padding: .45rem .9rem;
+  }
+  button:hover, .button:hover { background: #e0a85a1a; }
+  .button { display: inline-block; margin-top: 1rem; }
+  .meta { margin-top: .75rem; color: var(--drift); font-size: .9rem; line-height: 1.5; }
+  .meta code { font-size: .8rem; color: var(--drift); white-space: normal; word-break: break-all; }
+  ol { margin: .75rem 0 0 1.2rem; color: var(--drift); line-height: 1.7; }
+  footer { margin-top: 4rem; color: var(--drift); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <a class="home" href="/">wolfpck</a>
+  <h1>Get Wolfpack</h1>
+  <p class="lede">A persistent team of AI agents that lives on your Mac. They remember, coordinate and build with you.</p>
+
+  <h2>Install with one command</h2>
+  <p class="step">Open Terminal and run:</p>
+  <div class="command"><code id="cmd">curl -fsSL https://wolfpck.app/install | sh</code><button type="button" id="copy">Copy</button></div>
+  <p class="meta">Installs Wolfpack.app and the <code>wolfpack</code> command, checks the download's SHA-256, then opens Wolfpack.</p>
+
+  <h2>Or download the disk image</h2>
+  <a class="button" id="dmg" href="/download/mac">Download for Mac</a>
+  <p class="meta" id="release">Apple silicon · macOS 13 or later</p>
+  <ol id="gatekeeper" hidden>
+    <li>Open the disk image and drag Wolfpack to Applications.</li>
+    <li>Open Wolfpack. If macOS says it can't verify the developer, open System Settings → Privacy &amp; Security and choose Open Anyway.</li>
+  </ol>
+
+  <h2>What you need</h2>
+  <p class="step">A Mac with Apple silicon on macOS 13 or later, and a ChatGPT account to sign in to Codex. Wolfpack walks you through it on first launch.</p>
+
+  <footer>Wolfpack is open source under the MIT license.</footer>
+</main>
+<script>
+  document.getElementById('copy').addEventListener('click', async (e) => {
+    await navigator.clipboard.writeText(document.getElementById('cmd').textContent)
+    e.target.textContent = 'Copied'
+    setTimeout(() => { e.target.textContent = 'Copy' }, 1600)
+  })
+  fetch('/releases/latest.json').then(r => r.ok ? r.json() : null).then(m => {
+    if (!m) return
+    const dmg = m.files.dmg
+    document.getElementById('dmg').href = `/releases/${m.version}/${dmg.name}`
+    document.getElementById('dmg').textContent = `Download Wolfpack ${m.version}`
+    const mb = Math.round(dmg.size / 1048576)
+    document.getElementById('release').innerHTML = `Apple silicon · macOS ${m.minimumMacOS} or later · ${mb} MB<br>SHA-256 <code>${dmg.sha256}</code>`
+    if (!m.notarized) document.getElementById('gatekeeper').hidden = false
+  }).catch(() => {})
+</script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "d52a635fbd5941618d90e96622542909"}'></script>
+</body>
+</html>

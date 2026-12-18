@@ -1,0 +1,30 @@
+name: Task
+description: One unit of work that lands in a single pull request
+type: Task
+body:
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What changes, and what is deliberately left out.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files
+      description: Paths expected to change, with line references where known.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: Checklist that proves the work is done.
+      value: |
+        - [ ] 
+    validations:
+      required: true
+  - type: input
+    id: prd
+    attributes:
+      label: PRD section
+      placeholder: docs/Server.md, A3

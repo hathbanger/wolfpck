@@ -1,0 +1,64 @@
+.den-gate {
+  animation: den-gate-in 180ms ease-out 140ms both;
+}
+.den-crest {
+  width: 112px;
+  height: 112px;
+  overflow: visible;
+}
+.den-ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.den-disc {
+  fill: var(--surface);
+}
+.den-orbit {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 24 76;
+  transform-origin: 60px 60px;
+}
+.den-wolf {
+  fill: var(--ink);
+}
+.den-eye {
+  fill: var(--surface);
+}
+.den-gate h2 {
+  margin-top: 22px;
+}
+.den-gate p {
+  min-height: 1.6em;
+}
+.den-gate > button {
+  margin-top: 16px;
+}
+.den-gate[data-state='failed'] .den-orbit {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .den-gate[data-state='opening'] .den-orbit {
+    animation: den-orbit 1.5s linear infinite;
+  }
+}
+@keyframes den-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes den-gate-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.maintenance-notice {
+  padding: 10px 16px;
+  background: var(--surface);
+  color: var(--muted-foreground);
+  border-bottom: 1px solid var(--border);
+}

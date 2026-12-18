@@ -1,0 +1,71 @@
+{
+  "type": "object",
+  "properties": {
+    "inspect": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "paths",
+              "read",
+              "search",
+              "graph",
+              "github",
+              "deployments",
+              "indexes"
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": ["kind", "query", "source", "offset"],
+        "additionalProperties": false
+      }
+    },
+    "team": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "specialties": {"type": "string"},
+          "ownership": {"type": "string"},
+          "firstTask": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["id", "name", "title", "role", "specialties", "ownership", "firstTask", "evidence"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["inspect", "team"],
+  "additionalProperties": false
+}

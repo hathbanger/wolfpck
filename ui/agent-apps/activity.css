@@ -1,0 +1,19 @@
+.improvements nav button { display:inline-flex; align-items:center; gap:6px }
+.improvements nav button svg { width:15px; height:15px }
+.improvements .dexter-monitor h3 { display:flex; align-items:center; gap:8px }
+.improvement-scroll[data-view='Activity'] .dexter-monitor { padding:15px; border:1px solid var(--line,#ddd); border-radius:12px; background:color-mix(in srgb,currentColor 3%,transparent) }
+.improvement-scroll[data-view='Activity'] .dexter-monitor p { margin:6px 0 12px; font-size:.88em }
+.improvements .dexter-monitor label { display:flex; align-items:center; justify-content:space-between; padding-top:10px; margin:8px 0 0; border-top:1px solid var(--line,#ddd); cursor:pointer }
+.improvements .dexter-monitor label input[type='checkbox'] { order:1; width:17px; height:17px; flex:none; margin:0; padding:0; accent-color:var(--ink,#333) }
+.improvements .watch-findings { margin:18px 0 24px; border:1px solid var(--line,#ddd); border-radius:12px; overflow-wrap:anywhere }
+.improvements .watch-findings h3 { display:flex; align-items:center; gap:8px; padding:12px 14px; font-size:.95em }
+.watch-findings h3 small,.finding-state { border-radius:6px; padding:2px 7px; background:color-mix(in srgb,currentColor 7%,transparent); font-size:.76em }
+.improvements .watch-finding summary { display:grid; grid-template-columns:16px minmax(0,1fr) fit-content(36%) 8px; align-items:center; gap:9px; padding:10px 14px; border-top:1px solid var(--line,#ddd); font-size:.88em; font-weight:400; list-style:none }
+.watch-finding summary::-webkit-details-marker { display:none }
+.watch-finding summary::after { content:''; width:5px; height:5px; border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(-45deg) }
+.watch-finding[open]>summary::after { transform:rotate(45deg) }
+.watch-finding summary small { display:block; margin-top:3px }
+.finding-state { font-weight:600; line-height:1.35; text-transform:capitalize }
+.watch-finding>div,.watch-findings>p { padding:0 14px 12px; font-size:.85em }
+.watch-finding time { color:var(--muted,#686868) }
+.improvements .older-findings>summary { padding:10px 14px; font-size:.85em; border-top:1px solid var(--line,#ddd) }

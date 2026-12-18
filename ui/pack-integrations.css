@@ -1,0 +1,61 @@
+.pack-integrations {
+  min-width: 0;
+}
+.pack-integrations h2,
+.pack-integration summary,
+.integration-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.pack-integrations > p,
+.pack-integration p,
+.pack-integration small {
+  color: var(--quiet);
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+.pack-integration {
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.pack-integration summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 0.8rem 0;
+}
+.pack-integration summary::-webkit-details-marker {
+  display: none;
+}
+.pack-integration summary small {
+  margin-left: auto;
+}
+.pack-integration[open] summary > svg:last-child {
+  transform: rotate(180deg);
+}
+.pack-integration form {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0 0 0.9rem;
+  min-width: 0;
+}
+.pack-integration form p {
+  margin: 0;
+  line-height: 1.5;
+}
+.pack-integration label {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+}
+.pack-integration select,
+.pack-integration input {
+  width: 100%;
+  min-width: 0;
+}
+.integration-actions {
+  flex-wrap: wrap;
+}
+.pack-integration .failure {
+  color: var(--danger, #ba534b);
+}

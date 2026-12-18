@@ -1,0 +1,120 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { connectedRoutineIntent } from './connected-message.ts'
+import { chatRoutineList } from './chat-routines.ts'
+import type { Pack } from './store.ts'
+export { codeGardenInstruction } from './routine-kinds.ts'
+
+const input = z.object({
+  member: z.uuid(),
+  instruction: z.string().trim().min(1).max(2000),
+  everyMinutes: z.number().int().min(5).max(40320),
+  firstAt: z.number().int().positive(),
+  occurrences: z.number().int().min(1).max(1000).nullable().default(null),
+})
+
+const cadence = (minutes: number) =>
+  minutes % 10080 === 0 ? (minutes === 10080 ? 'Every week' : `Every ${minutes / 10080} weeks`)
+  : minutes % 1440 === 0 ? (minutes === 1440 ? 'Every day' : `Every ${minutes / 1440} days`)
+  : minutes % 60 === 0 ? (minutes === 60 ? 'Every hour' : `Every ${minutes / 60} hours`)
+  : `Every ${minutes} minutes`
+
+export function createOwnerRoutine(p: Pack, raw: unknown, now = Date.now()) {
+  const a = input.parse(raw)
+  if (a.firstAt < now - 60_000) throw Error('Choose a first run in the future.')
+  if (p.rows("select 1 from kit_disabled where tool='routine.chat' union all select 1 from kit_denials where member=? and resource='routine.chat'", a.member).length)
+    throw Error('Scheduled replies are turned off for this agent. Allow routine.chat in the Toolkit first.')
+  return p.tx(() => {
+    const thread = p.rows(
+      `select h.id from app_threads h join active_agents m on m.id=h.owner where h.owner=? and h.peer is null
+      and not exists(select 1 from groups g where g.id=h.id) limit 1`,
+      a.member,
+    )[0]
+    if (!thread) throw Error('Choose a current Pack agent with a personal chat.')
+    const existing = p.rows(
+      'select id from chat_routines where member=? and instruction=? and every_minutes=? and first_at=? and stopped=0',
+      a.member, a.instruction, a.everyMinutes, a.firstAt,
+    )[0]
+    if (existing) return chatRoutineList(p, undefined, existing.id)[0]
+    const text = `Routine · ${cadence(a.everyMinutes)}${a.occurrences ? `, ${a.occurrences} times` : ''}, first run ${new Date(a.firstAt).toISOString().slice(0, 16).replace('T', ' ')} UTC:\n\n${a.instruction}`
+    const root = randomUUID()
+    p.run('insert into roots(id,objective) values(?,?)', root, text)
+    const request = p.task(root, a.member, thread.id, text, 'completed')
+    p.event(thread.id, request, 'owner', 'text', { text, ...(connectedRoutineIntent(a.instruction)?.channel && {connectedRoutineEditor:true}) })
+    const id = randomUUID()
+    p.run(
+      `insert into chat_routines(id,member,thread,request_task,instruction,every_minutes,occurrences,first_at,next_at)
+      values(?,?,?,?,?,?,?,?,?)`,
+      id, a.member, thread.id, request, a.instruction, a.everyMinutes, a.occurrences, a.firstAt, a.firstAt,
+    )
+    return chatRoutineList(p, undefined, id)[0]
+  })
+}
+
+const revision = z.number().int().nonnegative()
+const control = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('pause'), revision }),
+  z.strictObject({ action: z.literal('resume'), revision }),
+  z.strictObject({
+    action: z.literal('edit'), revision,
+    everyMinutes: z.number().int().min(1).max(525600).optional(),
+    nextAt: z.number().int().positive().max(8_640_000_000_000_000),
+  }),
+])
+
+export function controlOwnerRoutine(p: Pack, id: string, raw: unknown, now = Date.now()) {
+  const request = control.parse(raw)
+  return p.tx(() => {
+    const row = p.rows(`select r.*,w.status watchStatus,coalesce(c.revision,0) revision,c.paused_next pausedNext,
+      coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,coalesce(c.first_at,r.first_at) scheduleFirst
+      from chat_routines r join active_threads t on t.id=r.thread and t.owner=r.member and t.peer is null
+      join active_agents a on a.id=r.member
+      left join chat_routine_controls c on c.routine=r.id
+      left join work_watches w on w.routine=r.id
+      where r.id=? and r.stopped=0
+      and (r.next_at is not null or c.paused_next is not null)
+      and (w.status is null or w.status!='done')
+      and not exists(select 1 from groups g where g.id=t.id)`, id)[0]
+    if (!row) throw Error('This routine has no editable schedule.')
+    if (row.revision !== request.revision) throw Error('The schedule changed. Open the latest schedule and try again.')
+    const paused = row.pausedNext !== null
+    if (request.action === 'pause') {
+      if (paused) throw Error('This routine is already paused.')
+      p.run('update chat_routines set next_at=null where id=?', id)
+      p.run(`insert into chat_routine_controls(routine,revision,paused_next) values(?,?,?)
+        on conflict(routine) do update set revision=excluded.revision,paused_next=excluded.paused_next`, id, row.revision+1, row.next_at)
+      return chatRoutineList(p, undefined, id)[0]
+    }
+    if (request.action === 'resume' && !paused) throw Error('This routine is already scheduled.')
+    if (p.rows(`select 1 from kit_disabled where tool='routine.chat'
+      union all select 1 from kit_denials where member=? and resource='routine.chat'`, row.member).length)
+      throw Error('Scheduled replies are turned off for this agent. Allow routine.chat in the Toolkit first.')
+    if (row.watchStatus && p.rows(`select 1 from kit_disabled where tool='work.watch'
+      union all select 1 from kit_denials where member=? and resource='work.watch'`, row.member).length)
+      throw Error('Work watches are turned off for this agent. Allow work.watch in the Toolkit first.')
+    const used = p.one('select coalesce(max(slot),0) used from chat_routine_ticks where routine=?', id).used
+    const everyMinutes = request.action === 'edit' ? request.everyMinutes ?? row.scheduleMinutes : row.scheduleMinutes
+    if (row.occurrences === 1 && everyMinutes !== row.scheduleMinutes) throw Error('Choose a new time for this one-time routine.')
+    const width = everyMinutes * 60_000
+    let nextAt
+    if (request.action === 'edit') {
+      if (request.nextAt <= now) throw Error('Choose a next run in the future.')
+      nextAt = request.nextAt
+    } else if (row.occurrences === 1) {
+      if (row.scheduleFirst <= now) throw Error('The one-time run is in the past. Edit its time before resuming.')
+      nextAt = row.scheduleFirst
+    } else {
+      const firstUnclaimed = row.scheduleFirst + used * width
+      nextAt = firstUnclaimed + Math.max(0, 1 + Math.floor((now - firstUnclaimed) / width)) * width
+    }
+    // Move the grid while retaining the last consumed ordinal. Existing ticks
+    // and their authorizations remain attached to the original routine.
+    const remainPaused = paused && request.action === 'edit'
+    p.run('update chat_routines set next_at=? where id=?', remainPaused ? null : nextAt, id)
+    p.run(`insert into chat_routine_controls(routine,revision,paused_next,every_minutes,first_at) values(?,?,?,?,?)
+      on conflict(routine) do update set revision=excluded.revision,paused_next=excluded.paused_next,
+        every_minutes=excluded.every_minutes,first_at=excluded.first_at`,
+      id, row.revision+1, remainPaused ? nextAt : null, everyMinutes, nextAt-used*width)
+    return chatRoutineList(p, undefined, id)[0]
+  })
+}

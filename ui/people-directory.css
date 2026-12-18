@@ -1,0 +1,47 @@
+.command-center-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 14px;
+  margin: 22px 0 16px;
+}
+.command-center-actions .command-center-deck { margin: 0; }
+.command-center-actions .command-center-deck:hover { border-color: var(--quiet); }
+dialog.native-dialog.people-dialog {
+  width: min(630px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.people-directory {
+  display: grid; gap: 20px; padding: 22px;
+  max-height: calc(100dvh - 40px); overflow: auto; overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.people-header { display: flex; align-items: center; gap: 12px; }
+.people-header > div { flex: 1; }
+.people-header h2, .people-header p, .people-directory h3, .people-directory p { margin: 0; }
+.people-directory p, .people-directory small { color: var(--quiet); }
+.people-directory h3 { margin-bottom: 10px; font-size: 15px; }
+.people-directory h3 span { color: var(--quiet); margin-inline-start: 5px; font-weight: 400; }
+.people-close { display: grid; place-items: center; min-width: 34px; min-height: 34px; border-radius: 8px; }
+.people-close:hover { background: var(--hover); }
+.people-directory input:not([type="checkbox"]), .people-directory select, .people-directory textarea {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--canvas); color: var(--ink); font: inherit; margin: 0;
+}
+.people-list { list-style: none; padding: 0; margin: 8px 0 0; }
+.people-list li + li { border-top: 1px solid var(--line); }
+.people-list button { display: flex; align-items: center; justify-content: space-between; padding: 10px; width: 100%; text-align: left; border-radius: 8px; }
+.people-list button:hover { background: var(--hover); }
+.people-list strong, .people-list small { display: block; }
+.people-form { display: grid; gap: 14px; }
+.people-form h3 { margin: 0; }
+.people-form fieldset { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; margin: 0; }
+.people-form legend { font-weight: 600; padding-inline: 5px; }
+.people-form label { display: grid; gap: 5px; }
+.people-form .people-check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.people-membership-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 150px),1fr)); gap: 8px; margin: 9px 0 6px 23px; }
+.people-membership-fields label:first-child { grid-column: 1 / -1; }
+.people-form-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
+.people-form-actions button:not(.command-center-primary) { padding: 8px; text-decoration: underline; }

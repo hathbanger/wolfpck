@@ -1,0 +1,60 @@
+import type { Pack } from './store.ts'
+import { pendingDecisions } from './pack-inbox.ts'
+
+// Start at the current end of each Pack's log. Opening an existing Pack or
+// restarting the desktop should never announce its chat history.
+export function desktopMessages() {
+  const cursors = new WeakMap<Pack, number>()
+  const latest = (p: Pack) => Number(p.one('select coalesce(max(rowid),0) n from events').n)
+  function watch(p: Pack) {
+    if (!cursors.has(p)) cursors.set(p, latest(p))
+  }
+  function collect(p: Pack) {
+    const after = cursors.get(p)
+    const end = latest(p)
+    if (after === undefined || after === end) return []
+    const rows = p.rows(
+      `select e.id event,e.thread,h.peer,a.name agent,a.portrait_index,a.color,a.pattern,a.glasses,a.avatar,(select name from pack) packName,
+              json_extract(e.body,'$.text') text, json_extract(e.body,'$.acknowledgment') acknowledgment
+       from events e join app_threads h on h.id=e.thread
+       join active_agents a on a.id=e.author
+       where e.rowid>? and e.rowid<=? and (
+           (e.kind='text' and h.peer is null and (a.id=h.owner or exists(select 1 from groups g,json_each(g.members) m where g.id=h.id and m.value=a.id)))
+           or (e.kind='card' and coalesce(json_extract(e.body,'$.notifyOwner'), json_extract(e.body,'$.ownerQuestion')=1 and h.peer is null)=1))
+         and json_type(e.body,'$.text')='text'
+         and json_extract(e.body,'$.forwardedFrom') is null
+         and json_extract(e.body,'$.heldReceipt') is null
+         and json_extract(e.body,'$.appBuild') is null
+         and not exists(select 1 from issue_build_chat b where b.task=e.task)
+         and (e.kind!='text' or json_extract(e.body,'$.issueBatchWin')=1 or not exists(
+           select 1 from serial_issue_batches serial join issue_batch_items item on item.batch=serial.batch
+           left join issue_batch_assists assist on assist.batch=item.batch and assist.url=item.url
+           where e.task in (serial.batch,item.worker,assist.task)
+           union all select 1 from issue_batch_reviews where task=e.task
+           union all select 1 from issue_batch_repairs where task=e.task))
+         and not exists(select 1 from hidden_messages m where m.event=e.id)
+       order by e.rowid`,
+      after, end,
+    )
+    const attention = new Map(pendingDecisions(p, { after, end }).map(item => [item.id, item]))
+    const notices: (Record<string, unknown> & { title: string; body: string })[] = rows.flatMap(r => {
+      const preview = r.text.replace(/\[([^\]\n]+)\]\(https?:\/\/[^)\s]+\)/g, '$1')
+        .replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
+      if (!preview) return []
+      const chars = Array.from(preview)
+      const needsAttention = attention.delete(r.event)
+      return [{ pack: p.id, thread: r.thread, event: r.event, title: r.agent + ' · ' + r.packName,
+        ...(needsAttention ? { attention: true } : {}),
+        ...(r.acknowledgment === 1 || r.peer != null ? { push: false } : {}),
+        sender: { name: r.agent, portrait_index: r.portrait_index, color: r.color, pattern: r.pattern, glasses: r.glasses, avatar: r.avatar },
+        body: chars.length > 160 ? chars.slice(0, 159).join('').trimEnd() + '…' : preview }]
+    })
+    for (const { id, thread } of attention.values()) {
+      notices.push({ pack: p.id, thread, event: id, attention: true, pushOnly: true,
+        title: 'Wolfpack', body: 'A decision needs your attention.' })
+    }
+    cursors.set(p, end)
+    return notices
+  }
+  return { watch, collect }
+}

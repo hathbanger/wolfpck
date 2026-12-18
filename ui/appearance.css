@@ -1,0 +1,19 @@
+.theme-palette-group {
+  margin-top: 12px;
+}
+.theme-palette-group h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.theme-palette-group .theme-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+}
+[data-custom-palette] .mine > .markdown {
+  background: color-mix(in srgb, var(--bubble) 90%, var(--blue));
+}
+[data-custom-palette] .composer {
+  border-color: var(--line);
+}
+[data-custom-palette] :is(.rail-agent, .rail-tool).selected {
+  background: var(--hover);
+}

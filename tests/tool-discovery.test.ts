@@ -1,0 +1,408 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { validateToolArguments, type Tool } from '@earendil-works/pi-ai'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { Pack } from '../runtime/store.ts'
+import { access, agentPrincipal, invoke, toolkitCommand } from '../runtime/toolkit/host.ts'
+import { rememberReviewTarget } from '../runtime/pr-review-handoff.ts'
+import { accountToolkit, piToolkit } from '../runtime/toolkit/adapters.ts'
+import { coreTools, dynamicTools, modelSchema, registered, sessionDynamicTools, toolCall, toolFind, toolSurface } from '../runtime/toolkit/native-wire.ts'
+import { recordThreadSurface, threadSurface } from '../runtime/model-usage.ts'
+import type { Principal } from '../runtime/toolkit/contracts.ts'
+
+type Row = Record<string, any>
+
+function setup(input = 'Look around the Pack') {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'wolfpack-discovery-')))
+  const packs = join(base, 'packs')
+  mkdirSync(packs, { recursive: true })
+  const p = new Pack(packs, randomUUID(), 'North')
+  const thread = p.agent('Alice', 'Designer', 'W', { provider: 'ollama', model: 'qwen3:8b' })
+  const member = p.one('select owner from threads where id=?', thread).owner as string
+  p.tx(() => p.message(thread, input))
+  const task = p.claim()!
+  const run = randomUUID()
+  p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", run, thread, task.id)
+  const principal = agentPrincipal(p, task, run)
+  return { p, member, principal, close: () => { p.db.close(); rmSync(base, { recursive: true, force: true }) } }
+}
+
+const meta = new Set([toolFind, toolCall])
+const signal = () => new AbortController().signal
+
+function reachable(principal: Principal, p: Pack) {
+  const kit = accountToolkit(p, principal, signal())
+  const available = kit.tools.map(t => t.id).filter(id => !meta.has(id))
+  const exposed = new Set(sessionDynamicTools(kit).map(spec => registered(spec.name)))
+  return { kit, available, exposed }
+}
+
+test('a broad session exposes core tools directly and reaches every other available tool through discovery', async (t) => {
+  const { p, principal, close } = setup()
+  t.after(close)
+  const { kit, available, exposed } = reachable(principal, p)
+  assert.ok(available.length > 20, String(available.length))
+  assert.ok(exposed.has(toolFind) && exposed.has(toolCall))
+  assert.ok(!exposed.has('pages.list'))
+  for (const id of exposed) assert.ok(meta.has(id) || coreTools.has(id) || id.startsWith('council.') || available.includes(id))
+  assert.ok([...exposed].every(id => meta.has(id) || available.includes(id)), 'nothing unavailable is exposed')
+
+  const listing = await kit.call(toolFind, {})
+  assert.equal(listing.outcome, 'ok')
+  const index = (listing.data as Row).index.map((x: Row) => x.id)
+  assert.deepEqual(new Set(index), new Set(available))
+
+  const found = await kit.call(toolFind, { tools: ['pages.list'], query: 'publish a page' })
+  const tools = (found.data as Row).tools as Row[]
+  assert.equal(tools[0].id, 'pages.list')
+  assert.equal(tools[0].direct, false)
+  assert.ok(tools[0].input.properties)
+  assert.ok(tools.some(x => x.id === 'pages.publish'))
+
+  const before = p.one("select count(*) n from kit_activity where tool='pages.list'").n
+  const viaCall = await kit.call(toolCall, { tool: 'pages.list', input: {} })
+  assert.equal(viaCall.outcome, 'ok', viaCall.summary)
+  assert.equal(p.one("select count(*) n from kit_activity where tool='pages.list'").n, before + 1)
+  assert.equal(p.one("select count(*) n from kit_activity where tool like 'tools.%'").n, 0)
+
+  const legacy = await kit.call('pages.list', {})
+  assert.equal(legacy.outcome, 'ok', 'a resumed thread that persisted the full catalog still dispatches by name')
+
+  const prefixed = await kit.call(toolCall, { tool: 'pack_pages_list', input: {} })
+  assert.equal(prefixed.outcome, 'ok')
+  const unknown = await kit.call(toolCall, { tool: 'pages.delete', input: {} })
+  assert.equal(unknown.outcome, 'denied')
+  assert.match(unknown.summary, /tools\.find/)
+})
+
+test('revoked grants and narrow contexts are neither advertised nor callable through discovery', async (t) => {
+  const { p, member, principal, close } = setup()
+  t.after(close)
+  p.run('insert into kit_denials(member,resource) values(?,?)', member, 'pages.list')
+  const { kit, available } = reachable(principal, p)
+  assert.ok(!available.includes('pages.list'))
+  const found = await kit.call(toolFind, { tools: ['pages.list'] })
+  assert.ok(!((found.data as Row).tools as Row[]).some(x => x.id === 'pages.list'))
+  assert.match(found.summary, /Unavailable on this turn: pages\.list/)
+  const before = p.one('select count(*) n from kit_activity').n
+  assert.equal((await kit.call(toolCall, { tool: 'pages.list', input: {} })).outcome, 'denied')
+  assert.equal(p.one('select count(*) n from kit_activity').n, before)
+
+  const contexts: [string, Principal][] = [
+    ['goal recipient', { ...principal, goalRecipient: true } as Principal],
+    ['care', { ...principal, care: { watch: 'w', url: 'https://github.com/example/demo/pull/1', task: 't' } } as Principal],
+    ['guest read', { ...principal, telegramGuestLevel: 'read' } as Principal],
+    ['shared', { ...principal, privateAccess: false } as Principal],
+    ['delegate', { ...principal, workHandoff: true, scheduled: true } as Principal],
+  ]
+  for (const [name, c] of contexts) {
+    const { kit, available, exposed } = reachable(c, p)
+    const listed = ((await kit.call(toolFind, {})).data as Row).index.map((x: Row) => x.id)
+    assert.deepEqual(new Set(listed), new Set(available), name + ' lists exactly its available tools')
+    for (const id of available) assert.ok(exposed.has(id as never) || exposed.has(toolCall), name + ' keeps ' + id)
+    for (const id of exposed) assert.ok(meta.has(id) || (available as string[]).includes(id), name + ' does not expose ' + id)
+    if (available.length <= 20) assert.deepEqual(new Set([...exposed].filter(id => !meta.has(id))), new Set(available), name + ' exposes every tool directly')
+  }
+})
+
+test('PR review discovery, arguments and preflight share the assigned action, PR and head', async (t) => {
+  const url = 'https://github.com/example/demo/pull/7'
+  const head = 'a'.repeat(40)
+  const { p, principal, close } = setup('Please have Bob post a formal GitHub review on '+url+'.')
+  t.after(close)
+  const thread = p.agent('Bob','Reviewer','R',{provider:'ollama',model:'fixture'})
+  const bob = p.one('select owner from threads where id=?',thread).owner
+  const leadTask = p.one('select t.* from tasks t join segments s on s.task=t.id where s.id=?',principal.run)
+  const lead = agentPrincipal(p,leadTask,principal.run,[{id:bob,name:'Bob'}])
+  rememberReviewTarget(p,lead,url,head,false,false)
+  const sent = await invoke(p,lead,'team.consult',{member:'Bob',topic:'post a formal GitHub review',focus:'review',reviewTarget:url})
+  assert.equal(sent.outcome,'ok',sent.summary)
+  const child = (sent.data as Row).child
+  const envelope = JSON.parse(p.one("select body from outbox where json_extract(body,'$.task')=?",child).body)
+  p.receive(bob,p.one('select peer from agents where id=?',lead.member).peer,envelope)
+  const peer = p.claim()!
+  assert.equal(peer.id,child)
+  const run = randomUUID()
+  p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",run,peer.thread,child)
+  const reviewer = agentPrincipal(p,peer,run)
+  assert.deepEqual({...reviewer.prReview},{child,url,head})
+  const kit = accountToolkit(p, reviewer, signal())
+  const tool = 'github.issue_update'
+  const found = await kit.call(toolFind, { tools:[tool] })
+  const input = ((found.data as Row).tools as Row[])[0].input
+  const list = () => kit.call('toolkit.list',{operation:tool})
+  const listed = (await list()).data as Row
+  assert.deepEqual(listed.tools.find((entry:Row)=>entry.id===tool).input,input)
+  assert.deepEqual(kit.tools.find(entry=>entry.id===tool)?.fields,modelSchema(input).properties)
+  assert.deepEqual(input.properties.action.enum, ['diff','review'])
+  assert.deepEqual(input.properties.target.enum, [url])
+  assert.deepEqual(input.properties.revision.enum, [head])
+  assert.deepEqual(new Set(input.required),new Set(['action','target','revision']))
+
+  const check = (args:Row) => kit.call('toolkit.check',{tool,input:args})
+  assert.equal(((await check({action:'diff',target:url,revision:head})).data as Row).status,'available')
+  const review = {action:'review',target:url,revision:head,body:'Verified the assigned revision.'}
+  const unread = await check(review)
+  assert.equal((unread.data as Row).status,'failed')
+  assert.match(unread.summary,/last page/)
+  const deniedReview = await kit.call(toolCall,{tool,input:review})
+  assert.equal(deniedReview.outcome,'failed')
+  assert.equal(deniedReview.summary,unread.summary)
+  p.run('update consultation_pr_reviews set base=?,diff_page=0,diff_offset=0 where child=?','b'.repeat(40),child)
+  assert.equal(((await check(review)).data as Row).status,'available')
+  for (const args of [
+    {action:'inspect',target:url,revision:head},
+    {action:'diff',target:url.replace('/7','/8'),revision:head},
+    {action:'review',target:url,revision:'b'.repeat(40)},
+    {action:'review',target:url+'#pullrequestreview-1',revision:head},
+    {action:'diff',target:url},
+  ]) {
+    const preflight = await check(args)
+    const dispatch = await kit.call(toolCall,{tool,input:args})
+    assert.equal((preflight.data as Row).status,'denied')
+    assert.equal(dispatch.outcome,'denied')
+    assert.equal(preflight.summary,dispatch.summary)
+  }
+
+  await toolkitCommand(p,'toolkitAccess',{member:reviewer.member,resource:tool,enabled:false})
+  const revoked = await list()
+  assert.equal(revoked.outcome,'ok',revoked.summary)
+  assert.ok(!(revoked.data as Row).tools.some((entry:Row)=>entry.id===tool))
+  const args = {action:'diff',target:url,revision:head}
+  assert.equal(((await check(args)).data as Row).category,'grant')
+  assert.equal((await kit.call(toolCall,{tool,input:args})).outcome,'denied')
+})
+
+test('the Pi adapter exposes the same direct set and runs discovered tools', async (t) => {
+  const { p, principal, close } = setup()
+  t.after(close)
+  const tools = piToolkit(p, principal, signal())
+  const names = new Set(tools.map(x => x.name))
+  assert.ok(names.has('pack_tools_find') && names.has('pack_tools_call') && !names.has('pack_pages_list'))
+  const call = tools.find(x => x.name === 'pack_tools_call')!
+  const response = await call.execute(randomUUID(), { tool: 'pages.list', input: {} }, undefined, undefined, {} as never)
+  const packet = response.content[0]
+  assert.equal(JSON.parse(packet.type === 'text' ? packet.text : '').outcome, 'ok')
+})
+
+test('teammate identity inputs agree across direct tools, exact and ranked discovery, and the host', async t => {
+  const {p,principal,close} = setup('Use team.consult to review the synthetic chart.')
+  t.after(close)
+  const add = (name:string) => {
+    const thread = p.agent(name,'Reviewer','W',{provider:'ollama',model:'fixture'})
+    return {name,id:p.one('select owner from threads where id=?',thread).owner as string}
+  }
+  const bob = add('Bob'), cara = add('Cara'), outside = add('Outside')
+  const c = {...principal,consultationMembers:[bob,cara],handoffMembers:[bob]}
+  const makeKit = (c:Principal) => accountToolkit(p,c,signal(),()=>{})
+  const kit = makeKit(c)
+  const pi = piToolkit(p,c,signal(),()=>{})
+  const validate = (schema:object,input:Row) => validateToolArguments(
+    {name:'fixture',description:'Fixture',parameters:schema} as Tool,
+    {type:'toolCall',id:randomUUID(),name:'fixture',arguments:input}
+  )
+  const inputs: [string,Row][] = [
+    ['team.consult',{mode:'assign',member:bob.id,topic:'review the synthetic chart',focus:'review',additional:[{member:'cArA',topic:'review the synthetic chart',focus:'review'}]}],
+    ['team.leave_message',{member:bob.id,kind:'note'}],
+    ['apps.delegate',{member:bob.id,draft:randomUUID(),topic:'review the synthetic chart'}],
+  ]
+  for (const [id,input] of inputs) {
+    const direct = pi.find(tool=>tool.name==='pack_'+id.replaceAll('.','_'))
+    const exact = ((await kit.call(toolFind,{tools:[id]})).data as Row).tools[0].input
+    const list = ((await kit.call('toolkit.list',{operation:id})).data as Row).tools.find((entry:Row)=>entry.id===id).input
+    assert.deepEqual(exact,list)
+    const fields = kit.tools.find(tool=>tool.id===id)?.fields
+    assert.deepEqual(fields,modelSchema(exact).properties)
+    assert.deepEqual(validate(exact,input),input)
+    assert.deepEqual(validate({...modelSchema(exact),properties:fields},input),input)
+    if (direct) assert.deepEqual(validate(direct.parameters,input),input)
+    if (id==='team.consult') {
+      assert(direct)
+      const native = sessionDynamicTools(kit).find(spec=>registered(spec.name)===id)!
+      assert.deepEqual(validate(native.inputSchema,input),input)
+      assert.deepEqual(validate({...native.inputSchema,properties:fields},input),input)
+      const ranked = ((await kit.call(toolFind,{query:'coordinate a consultation with Pack specialists'})).data as Row).tools.find((entry:Row)=>entry.id===id)
+      assert(ranked,'Ranked discovery finds the consultation tool')
+      // Large schemas may be returned as summaries to preserve the discovery budget.
+      const rankedInput = ranked.input ?? ((await kit.call(toolFind,{tools:[ranked.id]})).data as Row).tools[0].input
+      assert.deepEqual(validate(rankedInput,input),input)
+      for (const member of [bob.name,'bOB',bob.id]) {
+        const args = {...input,member,additional:[{...input.additional[0],member:cara.id}]}
+        assert.deepEqual(validate(direct.parameters,args),args)
+        assert.equal(((await kit.call('toolkit.check',{tool:id,input:args})).data as Row).status,'ready')
+      }
+      const large = makeKit({...c,consultationMembers:[...c.consultationMembers,...Array.from({length:100},(_,i)=>({id:randomUUID(),name:'Fixture '+i}))]})
+      const more = ((await large.call(toolFind,{tools:[id]})).data as Row).tools[0].input
+      assert.equal(JSON.stringify(more).length,JSON.stringify(exact).length,'Roster size does not increase the schema')
+      for (const member of [outside.id,outside.name]) {
+        const args = {...input,additional:[{...input.additional[0],member}]}
+        const blocked = await kit.call('toolkit.check',{tool:id,input:args})
+        assert.equal((blocked.data as Row).status,'denied')
+        assert.equal((await kit.call(toolCall,{tool:id,input:args})).outcome,'denied')
+      }
+      assert.equal(p.one('select count(*) n from tasks where parent is not null').n,0)
+      const dispatched = await kit.call(toolCall,{tool:id,input})
+      assert.equal(dispatched.outcome,'ok',dispatched.summary)
+      assert.deepEqual(p.rows('select owner from tasks where parent is not null order by rowid').map(row=>row.owner),[bob.id,cara.id])
+    }
+  }
+})
+
+test('the default tool surface is a fraction of the catalog and older native threads are marked for a fresh session', (t) => {
+  const { p, close } = setup()
+  t.after(close)
+  const toolBytes = Buffer.byteLength(JSON.stringify(dynamicTools))
+  assert.ok(toolBytes < 85_000 / 2, String(toolBytes))
+  assert.equal(threadSurface(p, 'legacy-thread'), undefined)
+  recordThreadSurface(p, 'old-consult-schema', 'discovery-1')
+  assert.notEqual(threadSurface(p, 'old-consult-schema'), toolSurface)
+  recordThreadSurface(p, 'new-thread', toolSurface)
+  assert.equal(threadSurface(p, 'new-thread'), toolSurface)
+})
+
+test('a resumed Codex session forwards only its registered tools that the current turn can use', (t) => {
+  const { p, principal, close } = setup()
+  t.after(close)
+  const { kit } = reachable(principal, p)
+  const priorTools = new Set(['pack_pack_schema', 'pack_tools_call', 'pack_demo_analytics'])
+  const names = sessionDynamicTools(kit, priorTools).map(tool => tool.name)
+  assert.deepEqual(new Set(names), new Set(['pack_pack_schema', 'pack_tools_call']))
+
+  p.run('insert into kit_denials values(?,?)', principal.member, 'pack.schema')
+  const afterRevocation = sessionDynamicTools(reachable(principal, p).kit, priorTools)
+  assert.deepEqual(afterRevocation.map(tool => tool.name), ['pack_tools_call'])
+})
+
+test('tool search ranks intent and returns large input schemas on explicit request', async (t) => {
+  const { p, principal, close } = setup()
+  t.after(close)
+  const { kit } = reachable(principal, p)
+  for (const [query, expected] of [
+    ['wait for CI to finish on a pull request', 'github.watch'],
+    ['how many tasks finished today', 'pack.query'],
+    ['read the lines in this source file', 'source.read'],
+    ['set up a recurring reminder', 'routine.chat'],
+    ['make a durable card in the chat', 'chat.live_message'],
+  ]) {
+    const { data } = await kit.call(toolFind, { query })
+    const found = data as Row
+    assert.equal(found.tools[0].id, expected, query)
+    assert.ok(Buffer.byteLength(JSON.stringify(found)) < 7_500, query)
+    assert.deepEqual(found.index, [], query)
+  }
+
+  const exact = (await kit.call(toolFind, { query: 'pack_chat_live_message' })).data as Row
+  assert.deepEqual(exact.tools.map((tool: Row) => tool.id), ['chat.live_message'])
+  assert.equal(exact.tools[0].input.type, 'object')
+  assert.ok(exact.tools[0].input.properties.operation)
+
+  const schema = (await kit.call(toolFind, { tools: ['pack.schema'] })).data as Row
+  assert.ok(schema.tools[0].input.properties.table.pattern)
+  assert.equal(schema.tools[0].input.properties.table.minLength, 1)
+})
+
+test('tool search prioritizes Chrome for current-page actions, including natural open-tab requests', async t => {
+  const { p, principal, close } = setup()
+  t.after(close)
+  const { kit } = reachable(principal, p)
+  for (const query of ['Find the invoice in the open tab', 'Scroll down to the totals on this page']) {
+    const response = await kit.call(toolFind,{query})
+    const found = (response.data as Row).tools[0]
+    assert.equal(found.id,'computer.chrome',query)
+    assert.ok(found.input.properties.action.enum.includes('observe'))
+  }
+  const report = await kit.call(toolFind,{query:'Find old reports titled “Scroll down to the totals on this page”'})
+  assert.equal((report.data as Row).tools[0].id,'pages.list')
+  const discussion = await kit.call(toolFind,{query:'What does “Find the invoice in the open tab” mean?'})
+  assert.notEqual((discussion.data as Row).tools[0]?.id,'computer.chrome')
+
+  p.run('insert into kit_denials values(?,?)',principal.member,'computer.chrome')
+  const revoked = await reachable(principal,p).kit.call(toolFind,{query:'Find the invoice in the open tab'})
+  assert.ok(!(revoked.data as Row).tools.some((entry:Row)=>entry.id==='computer.chrome'))
+})
+
+test('native window intent selects only the window tool, subject to the original assignment and its grants', async t => {
+  const direct = 'Use the native Mac window tool to show me what’s open in the frontmost app'
+  const alternate = 'Use native computer use to inspect the open window'
+  const exact = 'computer.window'
+  const { p, principal, close } = setup(direct)
+  t.after(close)
+  const { kit, exposed } = reachable(principal, p)
+  assert.ok(exposed.has(exact))
+  assert.doesNotThrow(() => access(p,principal,exact))
+  for (const query of [direct, alternate, '/goal Use the Mac window pilot', 'Check Calculator',
+    'Read the TextEdit document', 'Click Save in this Mac window']) {
+    const response = await kit.call(toolFind,{query})
+    assert.deepEqual((response.data as Row).tools.map((entry:Row)=>entry.id),[exact],query)
+  }
+  for (const query of ['Mac window screenshot', 'capture a scoped window image', 'approved window controls']) {
+    const response = await kit.call(toolFind,{query})
+    assert.equal((response.data as Row).tools[0]?.id,exact,query)
+  }
+
+  const noIntent = setup('How do I use the native Mac window tool?')
+  t.after(noIntent.close)
+  assert.throws(() => access(noIntent.p,noIntent.principal,exact), /unavailable/)
+  const {kit: discussion} = reachable(noIntent.principal,noIntent.p)
+  for (const query of ['How do I use the native Mac window tool?', '“'+direct+'”',
+    'Use native computer use to browse the web']) {
+    const response = await discussion.call(toolFind,{query})
+    assert.ok(!(response.data as Row).tools.some((entry:Row)=>entry.id===exact),query)
+  }
+  for (const [pack, c] of [[noIntent.p, noIntent.principal], [p, principal]] as const) {
+    if (pack===p) p.run('insert into kit_disabled(tool) values(?)',exact)
+    const { kit: scoped, exposed: scopedTools } = reachable(c,pack)
+    assert.ok(!scopedTools.has(exact))
+    for (const query of [direct, alternate, exact]) {
+      const denied = await scoped.call(toolFind,{query})
+      assert.deepEqual((denied.data as Row).tools,[])
+      assert.deepEqual((denied.data as Row).missing,[exact])
+    }
+    assert.equal((await scoped.call(toolCall,{tool:exact,input:{action:'observe'}})).outcome,'denied')
+  }
+  assert.throws(() => access(p,principal,exact), /disabled|not shared|grant/i)
+})
+
+test('native Codex can discover current tools when a resumed thread changes scope', async (t) => {
+  const { p, principal, close } = setup()
+  t.after(close)
+  const contexts = [
+    { ...principal, care: { watch: 'w', url: 'https://github.com/example/demo/pull/1', task: 't' } },
+    { ...principal, monitorAssist: true },
+    { ...principal, goalRecipient: true },
+    principal,
+  ]
+  for (const start of contexts) {
+    const registeredNames = new Set(sessionDynamicTools(reachable(start, p).kit).map(t => t.name))
+    for (const current of contexts) {
+      const { kit, available } = reachable(current, p)
+      const offered = new Set(sessionDynamicTools(kit, registeredNames).map(t => registered(t.name)))
+      assert.ok(offered.has(toolFind) && offered.has(toolCall))
+      const catalog = (await kit.call(toolFind, {})).data as Row
+      const discovered = new Set(catalog.index.map((entry: Row) => entry.id))
+      for (const id of available) assert.ok(offered.has(id as never) || discovered.has(id), id)
+      for (const id of offered) assert.ok(meta.has(id) || available.includes(id), id)
+    }
+  }
+
+  const broad = reachable(principal, p)
+  const prior = new Set(sessionDynamicTools(broad.kit).map(spec => spec.name))
+  assert.ok(prior.delete('pack_pack_schema'), 'fresh sessions offer the schema tool directly')
+  const care = reachable(contexts[0], p)
+  assert.ok(sessionDynamicTools(care.kit, prior).some(spec => spec.name === 'pack_tools_call'))
+  const schema = await care.kit.call(toolCall, { tool: 'pack.schema', input: { table: 'tasks' } })
+  assert.equal(schema.outcome, 'ok', schema.summary)
+})
+
+test('the tools named by release and follow-up workflows stay direct when available', (t) => {
+  const { p, principal, close } = setup()
+  t.after(close)
+  const { available, exposed } = reachable(principal, p)
+  for (const id of ['work.brief', 'work.proof', 'work.watch', 'routine.chat'] as const) {
+    assert.ok(available.includes(id))
+    assert.ok(exposed.has(id))
+  }
+})

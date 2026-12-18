@@ -1,0 +1,97 @@
+# Agent Apps
+
+Open **Pack menu → Apps**, choose a conversation, and select a starter to preview it. Activate pins the app next to that chat. Use its pin button to reopen it, the divider to resize it, or Expand for a larger view. An app build in the transcript also opens inline.
+
+For example, a triage agent can pin Issue Queue and Babysitting. Existing PR Desk pins open Babysitting. Select a record to discuss its exact revision, start an investigation, or open the original source. Recent work links to the task in the conversation that requested it. Unpinning or closing the window preserves the underlying watch.
+
+## What runs where
+
+| Source | Responsibility |
+| --- | --- |
+| `runtime/apps/schema.ts`, `runtime/store.ts` | Per-Pack SQLite migrations 47–48. Definitions, build attempts with source and diagnostics, immutable versions, installation state and grants, pins, conversation preferences and selections, dispatch receipts, delegated builders and source lineage. |
+| `runtime/apps/compiler.ts` | Parses the package, compiles TS/TSX, validates schemas, executes package tests and renders the actual React component against fixtures in a fresh WebAssembly guest. Content hashes identify versions. |
+| `runtime/apps/runtime.ts` | Authoring, shared tool calls, optimistic concurrency, transactional activation, view leases, and trusted actions. New schema activation waits for incompatible work. A failed migration leaves the old installation usable. |
+| `runtime/apps/data.ts`, `runtime/github-watches.ts`, `runtime/ceremony-services.ts` | Source-authorized read models, GitHub and Sentry refresh, durable monitoring, freshness and notification policy. Private gallery assets come from the bound conversation. |
+| `runtime/toolkit/{contracts,host,adapters}.ts`, `runtime/goal-consultation.ts` | Pi and native assistant list, author, delegate and invoke the same host operations. The peer transport carries a bounded draft assignment. The initiating conversation controls activation. |
+| `desktop/main.cjs`, `runtime/apps/frame.tsx`, `ui/agent-apps/` | Disposable resource URL, opaque sandboxed iframe, private message port, sidebar, expanded and inline presentations, setup and trusted action controls. |
+
+The internal **Wolfpack App API 1** uses React 19.3.1, TypeScript compiler 5.9.3, QuickJS-WASI 3.6.2, Electron 44.11.6, and Node 24.15.0. Pi's installed SDK is 1.7.0 and the existing MCP SDK is 1.32.2. External MCP Apps hosts would need a protocol adapter. The desktop host follows the sandbox and host/view separation described in the protocol. [MCP Apps overview](https://apps.extensions.modelcontextprotocol.io/api/documents/overview.html) · [Electron security](https://www.electronjs.org/docs/latest/tutorial/security)
+
+## Work through a teammate’s app
+
+Every Pack member can discover installed apps with `apps.list` and use their agent-visible tools with `apps.invoke`. Pins control where the drawer appears. Calls use the requesting member’s source grants and the active app version unless a version is specified. Shared app state can carry work between members. Uploads and state derived from a private conversation retain their original scope.
+
+For example, asking Prune to add a PR to Triage’s Babysitter calls the Babysitting app’s `babysit` tool with the PR URL and `watcher: "Triage"`. The host verifies GitHub and returns the actual watcher and status. Triage receives the work in its own watch list. Any member with access to that PR can call `watch_status` to check progress. Merge consent is a separate setting on the watch.
+
+## Author an app
+
+Ask an agent to build or update a panel in its personal chat. For example, “Add a Source totals button to Issue Queue and show counts for the selected filter.” Existing installations have a stable Pack-local slug. The agent can implement the change or delegate a specific draft to a capable teammate from the roster.
+
+| Operation | Inputs and result |
+| --- | --- |
+| `apps.list` | Installed apps across the Pack, builders, active versions, callable tools and their input schemas, plus starters and builds in this chat. |
+| `apps.author` with `draft` | An app slug and optional starter slug create a scoped, editable draft based on the active version. Returns its draft ID. |
+| `describe` / `edit` | Inspect the draft or read `View.tsx`, `handlers/<name>.ts`, `manifest.json`, `fixtures.json`, or `tests.json`. Write source with `content`, or use `before` for a unique exact text replacement. Declare a new tool via the JSON `tools` field. Package metadata, state schema and initial state are independently editable. |
+| `apps.delegate` | Supply the draft, an actual roster member, and an exact passage of the owner's request as the topic. The coworker can describe, edit and test that draft. Its preview returns to the original chat. |
+| `build` / `preview` | Build validates the package, runs behavior tests and returns the version and a rendered fixture preview. The desktop preview opens the same compiled component. Preview state is disposable. |
+| `activate` / `pin` / `rollback` | Use an explicit app slug and version. Activation swaps a validated installation pointer and pins it in the originating chat. Rollback restores a different previously installed version (including a stock upgrade), not a draft or preview. It preserves compatible saved state, grants, enabled state, and pins. Settings explains why a previously installed version is blocked. |
+| `apps.invoke` | Supply `app`, `tool` and `input`. An optional `version` pins the call to an active release. Mutations require a UUID `requestId`. Reuse the ID when retrying. The renderer uses the same invocation implementation with a host-bound identity. |
+
+### Component and backing handler example
+
+The component gets React and props for records, selected ID, preferences, job status, and scoped actions. Source imports and install hooks are unavailable. Each backing tool declares visibility, input/output schemas, and whether it writes state. Optional `reads` narrows the app's capabilities for that tool.
+
+```tsx
+function View({ invoke }) {
+  const [result, setResult] = React.useState(null)
+  return <section>
+    <button onClick={async () => setResult(await invoke('open_count', {}))}>
+      Count open items
+    </button>
+    {result !== null && <p>{result} open</p>}
+  </section>
+}
+```
+
+```ts
+function handle({ records }, input) {
+  return { value: records.filter(item => item.state === 'OPEN').length }
+}
+```
+
+Declare the example with object input, integer output, visibility `both`, and `writes: false`. Add a fixture with an open item and a behavior test expecting 1. See `runtime/apps/templates.ts` for all three complete starter packages, including typed writes to Gallery collections. A state writer returns `{ value, state }`. A migration exports the same named function and returns its migrated state in `value`. The schema dialect supports typed objects, required properties, arrays, scalars and enums. Arbitrary patterns, network references and executable schema keywords are rejected.
+
+Handlers receive JSON and run with a memory, stack, time and output limit. They can compose the read models authorized for the installation and update the installation's scoped state. The host owns connector calls and consequential actions. Generated UI has no credentials, filesystem, network or desktop preload access. Selecting a record can propose context. The trusted composer or toolbar binds any resulting work to that record, version, and conversation.
+
+## Monitoring and sources
+
+- **Babysitting** shows canonical GitHub watches, including paused, stopped, merged and closed work. Tell an agent which PR to watch. Head, review decision, unresolved threads including outdated ones, check runs and legacy statuses come from authenticated GitHub GraphQL. The host fences paginated results to the PR head and marks incomplete coverage. Provider node IDs identify a PR across subscribers. Explicit requests to follow a new repo or a different GitHub account require the corresponding Pack access.
+- **Notifications** default to milestones. An owner can request blockers only, or all changes. Routine transitions stay in the panel timeline. Monitoring runs on the daemon and uses a shared connector queue, jitter and backoff. A standalone daemon continues monitoring when its clients disconnect. Unchanged GraphQL reads return a fresh observation. GitHub GraphQL uses POST and offers no collection ETag for this combined query. A connector returning a verified unchanged observation must bind it to the same provider identity. [GitHub pull requests](https://docs.github.com/en/graphql/reference/pulls) · [GitHub API request guidance](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
+- **Assistance** is opt-in via the watch tool in chat. It can start a read-only investigation for a new blocker, with one concurrent task per watch, a 30-minute cooldown and three tasks per 24-hour window. Three unsuccessful investigations trip the circuit breaker. Those counters survive restarts and app updates. Monitor mode performs no repository writes. Discovery of future PRs by agent identity is outside this release.
+- **Issue Queue** reads recent GitHub issues from the Pack's homebase remote and issues from the configured Sentry integration. Refresh updates the local source snapshots. Counts describe the loaded page. Source-qualified records stay separate. Evidence distinguishes explicit references from suggested matches. Failed refreshes retain the previous observation with a visible error.
+- **Image Gallery** can use conversation image attachments or labeled sample versions. Favorites, collections, comparison, and chat handoff work locally. Large uploads are listed without embedding their full payload in the frame. This checkout has no connected image-edit job adapter. Gallery exposes that setup limitation.
+- Disabling an app cancels its dispatched work and invalidates its views. Existing GitHub watches belong to their monitoring agents and continue under those owners. Archiving the responsible agent pauses monitoring.
+
+## Verify locally
+
+```sh
+npm run check
+node --test --test-concurrency=1 tests/*.test.ts
+npm run proof:apps
+```
+
+The Electron proof creates a disposable Pack and checks preview, activation from another caller, stateful Gallery actions, exact selected context, a task result after restart, isolation, narrow and wide layouts, and light and dark themes. Unit tests cover both adapters, duplicate requests, broken builds and migrations, grant changes, canonical subscriptions, PR observations, monitor errors and assistance limits.
+
+### Babysitting
+
+The babysitter follows both Sentry and Sentinel with automatic merge on or off. It can fix a shared finding once, reply with the tested revision, resolve addressed inline threads and check Sentinel’s updated findings report on that revision. The drawer shows each reviewer’s verified state, the last GitHub observation and the step the agent is performing. When fixes clear the inline threads and an earlier Sentinel report still has findings, Babysitting requests a fresh review on repositories whose base workflow uses the existing `ai-review` label for this purpose. It records that request per commit and checks the new report on the next poll. If an addressed Sentry finding has no new Seer check on two consecutive observations, the babysitter requests a review once on that commit while the [Sentry review command](https://docs.sentry.io/product/ai-in-sentry/seer/code-review/) is available.
+
+Add a GitHub PR by URL, `owner/repo#123`, or `#123` with **Babysit**. Wolfpack queues work on existing review feedback, failing checks and conflicts. It checks each managed PR about once a minute while the daemon is running. Use the interval selector beside **Babysit** to change the cadence for current and future managed PRs in this Pack. A per-watch interval set in chat takes precedence. GitHub retry delays and the shared polling budget can extend the time between checks. The assigned agent verifies changes, updates the same PR, replies with evidence and resolves each addressed review thread. A handled report requires GitHub to confirm zero open conversations on a fresh, complete thread list. The source Pack can run selected Jest and Vitest suites in pinned pnpm 9 workspaces using the local offline store and a dependency lock verified against the base revision. Only a critical incident reported with live evidence interrupts chat. Routine updates, delays and retries appear in the panel. Issues and explicitly requested notification watches keep their existing monitoring behavior.
+
+Select a watch in the left column to see its branch, owner, comments, review activity, checks, and next poll on the right. Narrow drawers use a watch picker. **Stop** removes the selected watch in one click. **Details** opens the full GitHub item. Stopping cancels pending babysitter work. A repeat add reuses the watch.
+
+**Fix PRs ready for review** is an owner opt-in in Edit Pack. Enter the connected repository and exact pre-review and post-review check names. Explicit advisory checks remain visible on the decision and cannot override GitHub-required checks. Agent-published fixes create one managed watch, open as drafts, and are marked ready after verified checks and feedback clear. The watch continues through the post-review checks and each new commit. When the current head is verified, Pack notifications shows one **Ready for review** decision linking to the PR and known issues. A new head, unresolved review, or failed check removes that decision until evidence is fresh again. An owner can also add an existing actively managed PR by its exact URL. These watches stay review-only. A Babysitter can retry one failed Actions run per current PR head after diagnosing a transient failure; the provider receipt prevents repeated submissions.
+
+**Merge when ready** is an owner switch for a single PR and target branch. In the watcher’s chat, select a watched PR and say “merge it for me,” or say “merge PR #123.” This enables the same switch and restores managed care on a passive watch. Adding a watch again preserves existing care settings. Enabling it on a draft marks the PR ready for review. If the author later returns it to draft, the watch waits for them to mark it ready again. On each poll Wolfpack checks the target branch’s required checks and workflows, GitHub’s merge status, open review threads, requested changes, and the Sentinel and Sentry results for the current commit. The drawer also shows optional CI failures and workflow approvals for reference. The switch shows outstanding conditions. Wolfpack sends the verified commit SHA with its merge request and prefers squash when the repository allows it. Pausing or stopping the watch clears the switch. Public Sentry re-review requests wait for applicable CI and Sentinel feedback and are spaced at least 30 minutes apart per PR.
+
+App builders can start with the `babysitting` template. A watch app opts into the combined issue and PR list and host add control using `watchItems: "all"`. Desktop builds check populated and empty previews at 320 and 640 pixels in Chromium for horizontal overflow and unlabeled controls. Use `select(record.id)` for trusted item actions. Each installed app needs a distinct title. Run `node scripts/babysitting-desktop-proof.ts` after building to exercise the actual drawer with a disposable Pack.

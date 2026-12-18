@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "reply": { "type": "string" },
+    "role": { "type": ["string", "null"] },
+    "memory": { "type": ["string", "null"] }
+  },
+  "required": ["reply", "role", "memory"],
+  "additionalProperties": false
+}

@@ -1,0 +1,83 @@
+.first-run-checklist {
+  width: min(100%, 34rem);
+  margin: .5rem auto;
+  padding: .75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  text-align: left;
+  flex-shrink: 0;
+}
+.first-run-checklist h3 { margin: 0 0 .25rem; }
+.first-run-checklist ul { list-style: none; margin: 0; padding: 0; }
+.first-run-checklist li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem .75rem;
+  padding: .375rem 0;
+}
+.first-run-checklist small { margin-inline-start: .5rem; opacity: .8; }
+.first-run-checklist p { margin: .375rem 0; }
+
+.first-run-server-connection {
+  width: 100%;
+  margin-top: .75rem;
+}
+.first-run-server-connection > summary {
+  width: fit-content;
+  margin-inline: auto;
+  font-size: .8125rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.onboarding-connect {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 2rem;
+  color: var(--ink);
+  background:
+    radial-gradient(60rem 40rem at 50% -10%, color-mix(in srgb, #7c5cff 18%, transparent), transparent 70%),
+    radial-gradient(40rem 30rem at 50% 120%, color-mix(in srgb, #7c5cff 10%, transparent), transparent 70%),
+    var(--surface);
+}
+.onboarding-drag {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 48px;
+  -webkit-app-region: drag;
+}
+.onboarding-connect section {
+  width: min(100%, 26rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .75rem;
+  text-align: center;
+}
+.onboarding-mark .face {
+  width: 88px;
+  height: 88px;
+  font-size: 2.5rem;
+  border-radius: 24px;
+}
+.onboarding-connect h1 {
+  margin: .5rem 0 0;
+  font-size: 2.75rem;
+  font-weight: 700;
+  letter-spacing: -.03em;
+}
+.onboarding-lede { margin: 0 0 1.25rem; font-size: 1.05rem; color: var(--quiet); }
+.onboarding-connect p { margin: 0; }
+.onboarding-quiet { font-size: .8125rem; color: var(--quiet); }
+
+.pack-shell.onboarding-focus { grid-template-columns: minmax(0, 1fr) !important; }
+.pack-shell.onboarding-focus > .packs-column,
+.pack-shell.onboarding-focus .app > .rail { display: none; }
+.pack-shell.onboarding-focus .app { grid-template-columns: minmax(0, 1fr); }
+.pack-shell.onboarding-focus .app.with-details { grid-template-columns: minmax(0, 1fr) auto; }
+.pack-shell.onboarding-focus .titlebar { padding-inline-start: 84px; }

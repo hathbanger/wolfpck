@@ -1,0 +1,76 @@
+dialog.native-dialog.external-conversations-dialog {
+  width: min(720px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: var(--surface);
+  color: var(--ink);
+  overflow: hidden;
+}
+.external-conversations {
+  display: flex;
+  flex-direction: column;
+  max-height: min(740px, calc(100dvh - 40px));
+}
+.external-conversations header {
+  display: flex;
+  align-items: center;
+  padding: 18px 22px;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.external-conversations header > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.external-conversations h2 { font-size: 20px; margin: 0; }
+.external-conversations header p { margin: 3px 0 0; color: var(--quiet); font-size: 13px; }
+.external-icon { display: grid; place-items: center; min-width: 38px; min-height: 38px; border-radius: 8px; }
+.external-back { order: -1; }
+.external-conversations :is(button, h2, .external-transcript):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.external-icon:hover, .external-list button:hover { background: var(--hover); }
+.external-state { margin: 0; padding: 20px 22px; color: var(--quiet); }
+.external-list { list-style: none; margin: 0; padding: 5px 16px; overflow: auto; }
+.external-list li + li { border-top: 1px solid var(--line); }
+.external-list button {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 6px;
+  text-align: left; border-radius: 8px; overflow-wrap: anywhere;
+}
+.external-list button > span { flex: 1; min-width: 0; }
+.external-list strong, .external-list small { display: block; }
+.external-list small, .external-list time { color: var(--quiet); font-size: 13px; }
+.external-transcript { overflow: auto; padding: 20px 22px; min-height: min(42vh, 360px); }
+.external-transcript ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+.external-transcript li {
+  justify-self: start; max-width: min(90%, 570px); background: var(--canvas);
+  border: 1px solid var(--line); padding: 11px 13px; border-radius: 13px;
+}
+.external-transcript li[data-direction="outgoing"] { justify-self: end; background: var(--hover); }
+.external-transcript small { display: block; margin-bottom: 4px; color: var(--quiet); }
+.external-transcript li p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.external-previous { display: block; margin: 0 auto 15px; color: var(--quiet); text-decoration: underline; }
+.external-transcript small { overflow-wrap: anywhere; }
+.external-forward-action {
+  display: block;
+  margin-top: 6px;
+  padding: 3px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--quiet);
+  text-decoration: underline;
+}
+.external-forward-action:hover { color: var(--ink); }
+dialog.native-dialog.external-forward-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+}
+.modal.external-forward { width: 100%; }
+.external-forward label { display: grid; gap: .35rem; margin-block: .8rem; }
+.external-forward :is(strong, p, dd) { overflow-wrap: anywhere; }
+.external-forward .copied-quote {
+  max-block-size: min(12rem, 27vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

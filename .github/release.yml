@@ -1,0 +1,20 @@
+changelog:
+  exclude:
+    labels: [duplicate, invalid, wontfix]
+  categories:
+    - title: Server
+      labels: ['area:server']
+    - title: Runtime
+      labels: ['area:runtime']
+    - title: Desktop and UI
+      labels: ['area:desktop', 'area:ui']
+    - title: Device daemon
+      labels: ['area:device']
+    - title: Infrastructure
+      labels: ['area:infra']
+    - title: Fixes
+      labels: [bug]
+    - title: Documentation
+      labels: ['area:docs', documentation]
+    - title: Other changes
+      labels: ['*']

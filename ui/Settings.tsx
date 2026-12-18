@@ -1,0 +1,550 @@
+import { displayTime } from './display-time'
+import { WorkspaceSummary } from './PackWorkspace'
+import { AgentMailSettings } from './AgentMailSettings'
+import { HostPermissions } from './HostPermissions'
+import { ExtensionsSettings } from './ExtensionsSettings'
+import { useEffect, useRef, useState } from 'react'
+import {
+  Archive,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Monitor,
+  Moon,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  Sun,
+  Terminal,
+  UsersRound,
+} from 'lucide-react'
+import { GiCircleForest } from 'react-icons/gi'
+import { Face } from './Chrome'
+import { PackIcon } from './PackIcon'
+import { Button } from './Button'
+import { api, type Row } from './cards'
+import './workspace.css'
+import { colorMode, palettes, paletteTokens, selectedTheme, type Theme } from './appearance'
+import './appearance.css'
+import { ServerConnection } from './ServerConnection'
+
+const sections = ['General', 'Agents', 'Archived', 'Assistants', 'Extensions', 'About'] as const
+type Section = (typeof sections)[number]
+export type ArchivedRow = { id: string; open: string; title: string; detail: string }
+const palettePreference = 'appearance-palette'
+
+function applyPalette(theme: Theme) {
+  const colors = palettes.find(([id]) => id === theme)?.[3]
+  const root = document.documentElement
+  root.toggleAttribute('data-custom-palette', !!colors)
+  paletteTokens.forEach((token, index) => {
+    if (colors) root.style.setProperty('--' + token, colors[index])
+    else root.style.removeProperty('--' + token)
+  })
+}
+
+export function restoreAppearance() {
+  void api.command('appearance').then(mode => {
+    applyPalette(selectedTheme(mode, localStorage.getItem(palettePreference)))
+  }).catch(() => {})
+}
+
+function DesktopNotifications({ fail }: { fail: (message: string) => void }) {
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+  useEffect(() => {
+    let live = true
+    api.command('desktopNotifications').then(value => { if (live) setEnabled(value) })
+      .catch(e => { if (live) fail(e.message) })
+    return () => { live = false }
+  }, [fail])
+  async function change(value?: boolean) {
+    setBusy(true)
+    setStatus('')
+    if (value !== undefined) setEnabled(value)
+    try {
+      if (value === undefined) {
+        await api.command('testDesktopNotification')
+        setStatus('Test notification sent.')
+      } else setEnabled(await api.command('desktopNotifications', { enabled: value }))
+    } catch (e) {
+      if (value !== undefined) setEnabled(enabled)
+      setStatus((e as Error).message)
+    } finally { setBusy(false) }
+  }
+  return <section>
+    <h2>Desktop notifications</h2>
+    <div className="settings-group">
+      <div className="settings-row">
+        <label><input type="checkbox" checked={enabled === true} disabled={busy || enabled === null}
+          onChange={e => void change(e.target.checked)} /> Notify me about agent messages across my Packs</label>
+        <Button disabled={!enabled || busy} onClick={() => void change()}>Send test</Button>
+      </div>
+    </div>
+    {status && <p role="status">{status}</p>}
+  </section>
+}
+
+export function Appearance({ fail }: { fail: (message: string) => void }) {
+  const [theme, setTheme] = useState<Theme | null>(null)
+  const [saving, save] = useState(false)
+  useEffect(() => {
+    let live = true
+    api
+      .command('appearance')
+      .then((value) => {
+        if (live) setTheme(selectedTheme(value, localStorage.getItem(palettePreference)))
+      })
+      .catch((e) => {
+        if (live) fail(e.message)
+      })
+    return () => {
+      live = false
+    }
+  }, [fail])
+  async function choose(value: Theme) {
+    save(true)
+    try {
+      await api.command('appearance', { theme: colorMode(value) })
+      localStorage.setItem(palettePreference, value)
+      applyPalette(value)
+      setTheme(value)
+    } catch {
+      fail('Couldn’t save your appearance preference.')
+    } finally {
+      save(false)
+    }
+  }
+  function option(value: Theme, label: string, Icon: typeof Sun) {
+    return (
+      <button type="button" key={value} aria-pressed={value === theme}
+        disabled={saving || !theme} onClick={() => void choose(value)}>
+        <span className="theme-label">
+          <Icon aria-hidden="true" />
+          {label}
+          {theme === value && <Check aria-hidden="true" className="theme-check" />}
+        </span>
+      </button>
+    )
+  }
+  return (
+    <section>
+      <h2>Appearance</h2>
+      <div className="theme-options" role="group" aria-label="Follow system appearance">
+        {option('system', 'System', Monitor)}
+      </div>
+      {(['light', 'dark'] as const).map(group => (
+        <div className="theme-palette-group" key={group}>
+          <h3 id={'appearance-' + group}>{group === 'light' ? 'Light palettes' : 'Dark palettes'}</h3>
+          <div className="theme-options" role="group" aria-labelledby={'appearance-' + group}>
+            {palettes.filter(([, , mode]) => mode === group).map(([id, label]) =>
+              option(id, label, group === 'light' ? Sun : Moon),
+            )}
+          </div>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+export function Settings({
+  initialSection='General', editPack, editIcon,
+  pack,
+  data,
+  act,
+  inspect,
+  modal,
+  registering,
+  thread,
+  fail,
+  archived,
+  restoreArchived,
+}: {
+  editPack: () => void
+  editIcon: () => void
+  initialSection?: Section
+  pack: string
+  data: Row
+  act: (action: string, args: Row) => Promise<any>
+  inspect: (agent: Row) => void
+  modal: (name: string) => void
+  registering: boolean
+  thread: string
+  fail: (message: string) => void
+  archived: { groups: ArchivedRow[]; councils: ArchivedRow[]; canRestore: boolean }
+  restoreArchived: (kind: 'group' | 'council', row: ArchivedRow) => Promise<void>
+}) {
+  const [section, setSection] = useState<Section>(initialSection)
+  const [query, setQuery] = useState('')
+  const [assistants, setAssistants] = useState<Row[] | null>(null)
+  const [discoveryError, setDiscoveryError] = useState(false)
+  const [restoreId, setRestoreId] = useState('')
+  const [restored, setRestored] = useState('')
+  const [pausing, setPausing] = useState(false)
+  const tabs = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (section !== 'Assistants' || registering) return
+    let live = true
+    setAssistants(null)
+    setDiscoveryError(false)
+    api
+      .command('discovery', { pack })
+      .then((rows) => {
+        if (live) setAssistants(rows)
+      })
+      .catch(() => {
+        if (live) setDiscoveryError(true)
+      })
+    return () => {
+      live = false
+    }
+  }, [section, registering, pack])
+  const agents = data.agents as Row[],
+    removed = data.removed as Row[]
+  const matches = removed.filter((a) =>
+    (a.name + ' ' + a.role).toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  return (
+    <section className="settings-page">
+      <h1>Settings</h1>
+      <div
+        className="settings-tabs"
+        ref={tabs}
+        role="tablist"
+        aria-label="Settings sections"
+      >
+        {sections.map((s, i) => (
+          <button
+            key={s}
+            role="tab"
+            aria-selected={s === section}
+            id={'tab-' + s}
+            aria-controls="settings-section"
+            tabIndex={s === section ? 0 : -1}
+            onClick={() => setSection(s)}
+            onKeyDown={(e) => {
+              const target = {
+                ArrowRight: (i + 1) % sections.length,
+                ArrowLeft: (i + sections.length - 1) % sections.length,
+                Home: 0,
+                End: sections.length - 1,
+              }[e.key]
+              if (target === undefined) return
+              e.preventDefault()
+              setSection(sections[target])
+              tabs.current?.querySelectorAll('button')[target].focus()
+            }}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      <div
+        id="settings-section"
+        role="tabpanel"
+        aria-labelledby={'tab-' + section}
+        key={section}
+        className="settings-section"
+      >
+        {section === 'General' && (
+          <>
+            <Appearance fail={fail} />
+            <DesktopNotifications fail={fail} />
+            <ServerConnection />
+            <section>
+              <h2>Computer</h2>
+              <HostPermissions />
+            </section>
+            <section>
+              <h2>Email</h2>
+              <AgentMailSettings pack={pack} agents={agents} />
+            </section>
+            <section>
+              <h2>{data.pack.name}</h2>
+              <div className="settings-group">
+                <div className="settings-row">
+                  <span className="setting-icon"><PackIcon name={data.pack.icon} size={22}/></span>
+                  <span className="setting-info"><strong>Pack icon</strong></span>
+                  <Button onClick={editIcon}>Edit Pack icon</Button>
+                </div>
+                <WorkspaceSummary pack={pack} settings={data.pack.workspace} edit={editPack} />
+                <div className="settings-row">
+                  <span
+                    className={
+                      'setting-icon status-' +
+                      (data.pack.paused ? 'paused' : 'active')
+                    }
+                  >
+                    {data.pack.paused ? <Pause /> : <Play />}
+                  </span>
+                  <span className="setting-info">
+                    <strong>Pack activity</strong>
+                    <small>{data.pack.paused ? 'Paused' : 'Running'}</small>
+                  </span>
+                  <Button
+                    disabled={pausing}
+                    onClick={async () => {
+                      setPausing(true)
+                      try {
+                        await act('pause', { paused: !data.pack.paused })
+                      } finally {
+                        setPausing(false)
+                      }
+                    }}
+                  >
+                    {data.pack.paused ? 'Resume Pack' : 'Pause Pack'}
+                  </Button>
+                </div>
+                <button
+                  className="settings-row row-link"
+                  onClick={() => setSection('Archived')}
+                >
+                  <span className="setting-icon">
+                    <Archive />
+                  </span>
+                  <span className="setting-info">
+                    <strong>Archived</strong>
+                    <small>
+                      {archived.groups.length} group {archived.groups.length === 1 ? 'chat' : 'chats'} · {archived.councils.length} {archived.councils.length === 1 ? 'council' : 'councils'}
+                    </small>
+                  </span>
+                  <ChevronRight />
+                </button>
+                <button
+                  className="settings-row row-link"
+                  onClick={() => setSection('Agents')}
+                >
+                  <span className="setting-icon">
+                    <UsersRound />
+                  </span>
+                  <span className="setting-info">
+                    <strong>Pack agents</strong>
+                    <small>
+                      {agents.length} active · {removed.length} removed
+                    </small>
+                  </span>
+                  <ChevronRight />
+                </button>
+              </div>
+            </section>
+          </>
+        )}
+        {section === 'Archived' && (
+          <>
+            {([['group', 'Group chats', archived.groups, 'No archived group chats.'],
+              ['council', 'Councils', archived.councils, 'No archived councils.']] as const).map(([kind, heading, rows, empty]) => (
+              <section key={kind}>
+                <div className="settings-heading">
+                  <h2>
+                    {heading} <em>{rows.length}</em>
+                  </h2>
+                </div>
+                <div className="settings-group">
+                  {rows.map((row) => (
+                    <div className="settings-row" key={row.id}>
+                      <span className="setting-icon">
+                        <Archive />
+                      </span>
+                      <span className="setting-info">
+                        <strong>{row.title}</strong>
+                        <small>{row.detail}</small>
+                      </span>
+                      {archived.canRestore && (
+                        <Button
+                          aria-label={'Restore ' + row.title}
+                          disabled={!!restoreId}
+                          onClick={async () => {
+                            setRestoreId(row.id)
+                            try {
+                              await restoreArchived(kind, row)
+                            } finally {
+                              setRestoreId('')
+                            }
+                          }}
+                        >
+                          {restoreId === row.id ? 'Restoring…' : 'Restore'}
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                  {!rows.length && <p>{empty}</p>}
+                </div>
+              </section>
+            ))}
+          </>
+        )}
+        {section === 'Agents' && (
+          <>
+            <section>
+              <div className="settings-heading">
+                <h2>
+                  Active agents <em>{agents.length}</em>
+                </h2>
+                <Button onClick={() => modal('Add agent')}>
+                  <Plus />
+                  Add agent
+                </Button>
+              </div>
+              <div className="settings-group">
+                {agents.map((a) => (
+                  <button
+                    key={a.id}
+                    aria-label={'Edit ' + a.name}
+                    className="settings-row row-link"
+                    onClick={() => inspect(a)}
+                  >
+                    <Face agent={a} />
+                    <span className="setting-info">
+                      <strong>{a.name}</strong>
+                      <small>{a.role}</small>
+                    </span>
+                    <ChevronRight />
+                  </button>
+                ))}
+                {!agents.length && (
+                  <p className="settings-note">
+                    Add an agent to start a conversation in this Pack.
+                  </p>
+                )}
+              </div>
+            </section>
+            <details className="agent-archive">
+              <summary>
+                <Archive />
+                <span>Removed agents</span>
+                <em>{removed.length}</em>
+                <ChevronDown />
+              </summary>
+              <div className="archive-contents">
+                <p>Restore an agent to bring back their chats and files.</p>
+                {!!removed.length && (
+                  <label className="settings-search">
+                    <Search />
+                    <input
+                      aria-label="Find a removed agent"
+                      type="search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Search by name or role"
+                    />
+                  </label>
+                )}
+                {matches.map((a) => (
+                  <div className="settings-row" key={a.id}>
+                    <Face agent={a} />
+                    <span className="setting-info">
+                      <strong>{a.name}</strong>
+                      <small>
+                        {a.role} · Removed{' '}
+                        {displayTime(a.removed_at)}
+                      </small>
+                    </span>
+                    <Button
+                      disabled={!!restoreId}
+                      onClick={async () => {
+                        setRestoreId(a.id)
+                        try {
+                          if (await act('restoreMember', { id: a.id }))
+                            setRestored(a.name + ' restored to the Pack.')
+                        } finally {
+                          setRestoreId('')
+                        }
+                      }}
+                    >
+                      {restoreId === a.id ? 'Restoring…' : 'Restore'}
+                    </Button>
+                  </div>
+                ))}
+                {!matches.length && (
+                  <p>
+                    {removed.length
+                      ? 'No matching agents.'
+                      : 'No removed agents.'}
+                  </p>
+                )}
+              </div>
+            </details>
+            <span role="status" className="settings-feedback">
+              {restored}
+            </span>
+          </>
+        )}
+        {section === 'Assistants' && (
+          <section>
+            <div className="settings-heading">
+              <h2>Installed assistants</h2>
+              <Button onClick={() => modal('Register executable')}>
+                <Plus />
+                Register executable
+              </Button>
+            </div>
+            {discoveryError ? (
+              <p role="alert">
+                Assistant discovery failed. Reopen Assistants to try again.
+              </p>
+            ) : assistants === null ? (
+              <p role="status">Checking installed assistants…</p>
+            ) : (
+              <div className="settings-group">
+                {assistants.map((a, i) => (
+                  <div className="assistant-item" key={a.name + i}>
+                    <div className="settings-row">
+                      <span className="setting-icon">
+                        <Terminal />
+                      </span>
+                      <span className="setting-info">
+                        <strong>{a.name}</strong>
+                        <small>
+                          {a.path
+                            ? a.version || a.tier
+                            : 'Executable unavailable on this Mac'}
+                        </small>
+                      </span>
+                      <span className="assistant-state">
+                        {a.path
+                          ? a.tier === 'Registered only'
+                            ? 'Registered'
+                            : 'Detected'
+                          : 'Unavailable'}
+                      </span>
+                    </div>
+                    {a.path && (
+                      <details className="assistant-details">
+                        <summary>Executable details</summary>
+                        <code>{a.path}</code>
+                        <small>{a.tier}</small>
+                    {a.tier === 'Explicit native checkpoint' && thread && (
+                      <Button
+                        onClick={() => act('codexCheckpoint', { thread })}
+                      >
+                        Open or resume native checkpoint
+                      </Button>
+                    )}
+
+                      </details>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+        {section === 'Extensions' && <ExtensionsSettings fail={fail} />}
+        {section === 'About' && (
+          <section className="settings-about">
+            <div className="about-brand">
+              <GiCircleForest />
+              <h2>Wolfpack</h2>
+            </div>
+            <p>Your Packs, conversations, and workspace settings are stored on this Mac.</p>
+            <p className="settings-note">
+              Circle forest by Delapouite · Game-icons.net · CC BY 3.0
+            </p>
+          </section>
+        )}
+      </div>
+    </section>
+  )
+}

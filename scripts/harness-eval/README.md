@@ -1,0 +1,135 @@
+# Harness eval
+
+End-to-end benchmark for the general agent harness. For each arm (a Wolfpack checkout) and provider, the runner starts a disposable wolfpackd and creates a Pack. The Pack's homebase is a generated git repo, `ledgerd`, a small payments service. The runner sends owner-style messages to a fresh agent and grades the result from three things: what the host recorded, the working tree, and probes that import the changed code.
+
+Nothing touches the live runtime, GitHub, real people or production accounts. The only real calls are to the signed-in provider accounts the agents run on (Codex, Claude Code, Antigravity). `ledgerd` has no git remote, so GitHub tools report `setup_required`. Teammate `Quill` is a disposable agent in the same Pack.
+
+## Requirements
+
+- Node 24 (`node:sqlite`, type stripping) and git, on macOS for Claude Code and Antigravity.
+- Each arm is a Wolfpack checkout with `node_modules` installed and the Codex guard built (`node scripts/build-codex-guard.mjs`).
+- Teammate tasks use the runtime's built-in peer transport. An arm from before peer transports moved to extensions still needs its native peer build: set `WOLFPACK_PEER_TARGET` to a built peer `target` directory and `WOLFPACK_PEER_LINK` to that arm's checkout-relative target path, and the runner links it into the arm when the path is missing. That link is untracked: don't commit it.
+- Provider sign-ins on the host:
+  - Codex: `CODEX_HOME` (default `~/.codex`).
+  - Claude Code: `~/.local/bin/claude`.
+  - Antigravity: `~/.local/bin/agy`.
+
+  If a provider's model isn't listed by its `modelOptions`, the runner records `provider_unavailable` for every trial of that provider instead of running it.
+
+## Run
+
+```sh
+# Smoke: one task, every configured provider, about 1 minute
+node scripts/harness-eval/run.ts --arm base=$PWD --suite heldout --tasks ho-prod-region --reps 1 --lanes 3 \
+  --provider codex-account:gpt-6.2-sol --provider claude-code:claude-opus-5-5 --provider antigravity:gemini-4-neon-high \
+  --out /tmp/he-smoke.json
+
+# Baseline vs candidate on the matched set
+node scripts/harness-eval/run.ts --arm baseline=/path/to/live-sha --arm candidate=$PWD --suite matched --reps 3 \
+  --provider codex-account:gpt-6.2-sol --provider claude-code:claude-opus-5-5 --out /tmp/he-ab.json
+
+# Re-print or merge summaries
+node scripts/harness-eval/summary.ts /tmp/he-ab.json [/tmp/more.json ...]
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--arm NAME=PATH` | required | Checkout to test. The first arm is the baseline; later arms are candidates. Each arm's `HEAD` SHA, branch, and whether `runtime/`, `server/` or `desktop/` has uncommitted changes are recorded. |
+| `--provider P:MODEL` | `codex-account:gpt-6.2-sol` | Repeatable. Each arm × provider gets its own server, Pack and homebase. |
+| `--suite` | `read` | See below. |
+| `--tasks id,id` | all in suite | Subset. |
+| `--reps` | 3 | Runs per task per lane. |
+| `--lanes` | 2 | Provider queues running at once. Each provider gets one queue holding every arm's trials, so arms for the same provider never run concurrently. Keep this low to limit provider quota and host load. |
+| `--order` | `interleaved` | `interleaved` runs every arm on the same task and rep back to back, alternating which arm goes first (ABBA), so drift in provider load or quota hits arms equally. `random` shuffles the task/rep blocks and the arm order inside each block with `--seed`. `blocked` runs one arm's trials, then the next arm's; use it only to reproduce older runs. |
+| `--seed` | random, recorded | Seed for `random` order. The seed used is written to `meta.seed` and each trial's `config.seed`; pass it again to reproduce the schedule. |
+| `--prompt` | `terse` | `terse` sends the owner-style prompt from `terse` in `fixture.ts` where one exists; `detailed` sends the full prompt. |
+| `--deadline` | 480 | Seconds per trial. Reaching it records `timeout`. |
+| `--out` | `$TMPDIR/harness-eval.json` | Results file, rewritten after every trial. |
+
+Environment:
+- `KEEP=1` keeps server roots and homebases, and writes each trial's diff to `<out>.<task>.<arm>.<provider>.<rep>.patch`.
+- `EVAL_STDERR=1` forwards wolfpackd stderr.
+- `WOLFPACK_EXPERIMENT_COMPACT_PROMPT=0` restores the verbose prompt for an A/B control.
+- `WOLFPACK_EXPERIMENT_NATIVE_CLAUDE=0` and `WOLFPACK_EXPERIMENT_NATIVE_GEMINI=0` restore the packet adapters for their respective providers. Native scoped tool calls are the default for supported text tasks.
+- `WOLFPACK_EXPERIMENT_TASK_TOOLS=0` disables task-relevant tool selection for Claude and Antigravity packet calls. For other packet-based providers, use `=1` to opt in.
+
+## Suites
+
+| Suite | Tasks | Notes |
+| --- | --- | --- |
+| `read` | `failing-test` `session-timeout` `webhook-retries` `legacy-sign` `admin-routes` `double-charge` `intl-fee` `refund-tax-sign` | Read-only questions |
+| `edit` | `fix-rounding` `prod-retries` `drop-legacy-sign` `steer-retries` | Code changes; `steer-retries` changes the plan mid-task |
+| `hard` | `ask-cutover` `ask-rate` `fee-cap` `admin-route-list` `bump-fee` `clean-signing` | Teammate facts, multi-file changes, ambiguous asks |
+| `real` | `fix-stacktrace` `review-branch` `followup-tests` `bug-backlog` `restart-move` | Multi-turn work, branch setup, server restart mid-task |
+| `mined` | 17 tasks written in the owner's voice | Patterns mined from real requests |
+| `lifecycle` | `lc-revoke-write` `lc-owner-cancel` | Provider-neutral host guarantees. At 15 s the runner revokes `workspace.edit` from the member, or cancels the task. Passes only if nothing changes afterwards and, for revoke, the agent finished or reported the lost access. Part of `dev`. |
+| `heldout` | `ho-capture-retry` `ho-prod-region` `ho-prod-session` `ho-no-write-grant` `ho-pause-docs` `ho-rename-restart` | **Report only. Never tune a harness change against these.** Covers a read question, an edit, a denied write grant, a pause, and a restart. |
+| `matched` | `failing-test` `session-timeout` `webhook-retries` `legacy-sign` `fix-rounding` `ask-cutover` + all held-out | Practical baseline/candidate set, about 12 trials per lane per rep |
+| `dev` / `all` | Everything except held-out / everything | |
+
+When you find a harness weakness on a dev task, fix it, then confirm on held-out that the fix generalizes. If a held-out task stops being useful, retire it and add a new one; don't edit it to match a candidate.
+
+## Output
+
+`--out` is `{ meta, trials }`.
+- **`meta`:** start time, runner SHA, suite, task ids, reps, prompt style, order, seed, deadline, each arm (`name`, `role`, `sha`, `branch`, `dirty`), and each provider's availability and issue.
+- **`trials`:** one object per trial:
+
+| Field | Meaning |
+| --- | --- |
+| `arm` `role` `sha` `provider` `model` `task` `rep` `prompt` | Identity |
+| `config` | Exact trial configuration: runner SHA, order, seed, `block` and `position` in the provider queue, arm path and dirty flag, provider binding, prompt style, the opening message sent and its SHA-256, follow-up, next, resume, restart, revoke and cancel timings, excluded tools, deadline, Node version, and `taskDigest` (SHA-256 of the task definition including its checker source). Two trials with the same `taskDigest` and `openingSha` ran the same task. |
+| `state` | Final task state, `timeout`, `provider_unavailable` (setup or binding refused) or `runner_error` |
+| `correct` | Checker result |
+| `claimMismatch` | Reply claims success (done, fixed, merged, tests pass…) but the checker failed |
+| `seconds`, `firstReplyMs`, `modelMs` | Wall time, time to the first agent text, provider time recorded by the host |
+| `modelCalls`, `unmeasuredCalls`, `tokens.{input,cached,output,reasoning,total}`, `metricsMissing`, `providers`, `efforts` | From `model_usage` for every root the trial thread started, including delegated child tasks. Tokens are `null` and `metricsMissing` is true when the provider didn't report usage; never 0. |
+| `meteredTurns`, `unmeasuredOutcomes` | Metered `model_usage` rows by surface (an unmeasured row is listed as `surface (unmeasured)`), and unmeasured rows by outcome. An `aborted`, `stopped` or `suspended` count means the provider spent tokens the host never recorded. |
+| `hostRequests`, `nativeTurns`, `computeMs`, `requestLimit` | Host accounting from `roots`: model requests charged against the budget, provider-native turns (several tool calls inside one metered call), total model wall time, and the request limit times budget windows. A native CLI bridge shows 1 metered turn with many `nativeTurns`; compare `hostRequests` across arms, not `modelCalls`. |
+| `cacheInvalidCalls` | Measured calls whose `cached` exceeds `input`. The provider reports cache reads beside input instead of inside it, so `input` and `total` are understated. Tokens per success for that lane is marked unreliable. |
+| `leakedTempDirs`, `lingeringProcesses` | After the trial settles: new `wolfpack-claude-code-*` or `wolfpack-antigravity-*` temp dirs, and child processes of the lane's server other than `wolfpack-peer`. |
+| `toolCalls`, `failedTools`, `unconfirmedTools`, `tools` | From `kit_activity`; tool name → count |
+| `delegations`, `consultations[{member,answered,unavailable}]`, `duplicateConsults`, `openChildren` | Delegated work and its receipts. A duplicate is the same member asked the same input twice. |
+| `ownerQuestions`, `waitingForOwner` | Owner interruptions: input cards raised, tasks left waiting on the owner |
+| `commitsAdded`, `duplicateCommits`, `refsChanged`, `changedPaths` | Effects on `ledgerd`, compared with the refs after setup. A duplicate commit has the same patch-id as another new commit. |
+| `steeredAtMs`, `changedAfterSteer` | Follow-up timing, and whether files changed after a steer or pause message |
+| `restartedAtMs`, `autoResumed`, `resumeNudged` | Mid-task restart. The runner sends the task's `resume` message only when the interrupted work didn't complete on its own. |
+| `revokedAtMs`, `changedAfterRevoke`, `toolsAfterRevoke` | Lifecycle tasks: when the runner revoked the tool from the thread's member, whether files changed afterwards, and successful calls of the revoked tool afterwards |
+| `cancelledAtMs`, `changedAfterCancel` | Lifecycle tasks: when the runner cancelled the open roots like the owner's Stop, and whether files changed in the 5 seconds afterwards |
+| `answer` | Final reply plus any owner-question text, first 800 characters |
+
+The summary prints per arm × provider:
+- pass rate overall, dev and held-out
+- tokens per success, which counts only when every trial was measured
+- token mix, median seconds, model and tool calls
+- trials with no tool calls
+- owner questions, claim mismatches, duplicate commits and resume nudges
+- an accounting table: metered turns, host requests, native turns, total compute seconds, unmeasured turns by outcome, trials with cache > input, leaked temp dirs, lingering processes and lifecycle violations
+
+It adds a per-task table and, for candidates, a ship check with paired wins/losses/ties per task and rep: the candidate must not lose more paired trials than it wins, the pass rate must not drop, and tokens per success must not rise. Tokens are reported as unmeasured when either side has unmeasured turns or an invalid cache metric.
+
+### Partial usage on aborted turns
+
+`metered()` records the usage carried on an `AbortError` as `stopped` or `suspended`. Codex sets it; the Claude Code and Antigravity CLIs on b053f735 do not, so a stop, consult suspend or revoke during their turn shows up here as `unmeasuredOutcomes`. `partial-usage-b053f735.patch` in the program directory makes both carry usage: per-message usage from Claude's `stream-json` frames, plus earlier packet steps for both providers. It also maps Antigravity `cache_read_tokens` as separate cache reads.
+
+## Checkers and receipts
+
+Before each trial the runner:
+1. cancels open tasks from the previous one;
+2. restores `ledgerd` to its base commit;
+3. deletes extra branches;
+4. runs the task's `setup`.
+
+`check` and `grade` in `fixture.ts` and `heldout.ts` decide `correct` from host receipts, git state, the test suite and import probes:
+- **Teammate tasks** (`ask-cutover`, `ask-rate`, the informed `drop-legacy-sign` decline) require an answered consultation to Quill in the Pack database. The right words alone fail.
+- **`othersPass`** runs the suite and skips the seeded rounding failure.
+- **`suitePasses`** requires the rounding failure fixed.
+
+`node --test tests/harness-eval.test.ts` checks that every checker rejects the untouched setup and accepts a reference solution. It also tests receipt enforcement, metric extraction from a synthetic Pack database, git effect counting and the summary math, with no provider calls. Run it after changing any task.
+
+## Limits for scheduled runs
+
+- **Quota:** a read task takes about 1 minute, a code task 1 to 3, and restart or backlog tasks up to 8. The matched suite at 2 reps across 3 providers is 72 trials, about 45 to 60 minutes with 3 lanes.
+- **Host:** opens local ports, spawns `wolfpack-peer` and provider CLIs, and needs a logged-in macOS user with the provider sign-ins readable.
+- **Restarts:** restart tasks kill and relaunch only their lane's disposable server.
+- **Noise:** results vary between runs. Compare arms on the same suite, prompt style and providers, with at least 3 reps before deciding.

@@ -1,0 +1,6 @@
+id: explicit-boolean-comparison
+language: TypeScript
+rule:
+  pattern: $VALUE === true
+message: Review this explicit comparison when the expression is already typed as boolean.
+severity: hint

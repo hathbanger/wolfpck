@@ -1,0 +1,122 @@
+.orchestration-receipt,
+.chat-up-next {
+  min-width: 0;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.orchestration-receipt {
+  align-self: center;
+  max-width: min(100%, 620px);
+  margin: 2px auto;
+}
+.orchestration-receipt > :is(button,span),
+.chat-up-next > :is(button,span) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 9px;
+  color: inherit;
+}
+.orchestration-receipt button,
+.chat-up-next button {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.orchestration-receipt button:hover,
+.chat-up-next button:hover { background: var(--hover); }
+.orchestration-receipt svg,
+.chat-up-next svg { flex: none; }
+.orchestration-receipt strong,
+.chat-up-next .up-next-label { font-weight: 600; }
+.receipt-detail,
+.up-next-copy {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-up-next {
+  align-self: center;
+  width: min(calc(100% - 24px), 760px);
+  margin: 5px 0 2px;
+}
+.chat-up-next > :is(button,span) { width: 100%; }
+.up-next-label { flex: none; }
+.up-next-copy { flex: 1 1 auto; }
+.chat-up-next time { white-space: nowrap; }
+
+.merge-receipts { align-self: center; max-width: min(100%, 620px); margin: 4px auto; color: var(--quiet); font-size: 12px; }
+.merge-receipts summary { display: flex; align-items: center; gap: 7px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.merge-receipts summary:hover { background: var(--hover); }
+.merge-receipts summary::-webkit-details-marker { display: none; }
+.merge-receipts summary::after { content: '›'; font-size: 1rem; line-height: 1; }
+.merge-receipts[open] summary::after { transform: rotate(90deg); }
+.merge-receipts > div { margin-block-start: 4px; padding-inline-start: 5px; }
+
+.team-consultation {
+  position: relative;
+  box-sizing: border-box;
+  align-self: center;
+  width: min(100%, 480px);
+  margin: 3px auto;
+  padding: 0;
+  display: block;
+}
+.consult-anchor { position: absolute; inset: 0; pointer-events: none; }
+.consult-round {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: clip;
+}
+.consult-round summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 12px;
+  list-style: none;
+  cursor: pointer;
+}
+.consult-round summary:hover { background: var(--hover); }
+.consult-round summary:focus-visible { outline-offset: -3px; }
+.consult-round summary::-webkit-details-marker { display: none; }
+.consult-round .consult-avatars .face { --size: 27px; }
+.consult-heading { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); align-items: baseline; gap: 5px 10px; }
+.consult-heading strong { color: var(--ink); font-weight: 650; }
+.consult-counts { color: var(--quiet); font-size: 11px; }
+.consult-round[open] .consult-chevron { transform: rotate(180deg); }
+.consult-round ul { margin: 0; padding: 0 12px; list-style: none; min-width: 0; }
+.consult-round li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.consult-round li button {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  padding: 0;
+}
+.consult-round li button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.consult-round li p, .consult-actions { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.consult-actions { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.consult-round .consult-actions button { color: var(--quiet); font-size: 11px; }
+.consult-errors { margin: 0; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 11px; }
+@media (max-width: 550px) { .consult-heading { grid-template-columns: minmax(0, 1fr); } }

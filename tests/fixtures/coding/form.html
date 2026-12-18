@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <title>Pack fixture</title
+  ><label>Name <input type="text" /></label
+  ><button>Save</button
+  ><output></output>
+  <script>
+    const display = () =>
+      (document.querySelector('output').textContent =
+        localStorage.getItem('name') || 'Empty')
+    document.querySelector('button').onclick = () => {
+      localStorage.setItem('name', document.querySelector('input').value)
+      display()
+    }
+    display()
+  </script>
+</html>

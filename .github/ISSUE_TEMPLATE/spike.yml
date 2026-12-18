@@ -1,0 +1,23 @@
+name: Spike
+description: Time-boxed investigation that ends in a written answer
+type: Task
+labels: [spike]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+    validations:
+      required: true
+  - type: input
+    id: timebox
+    attributes:
+      label: Time box
+      placeholder: half a day
+  - type: textarea
+    id: answer
+    attributes:
+      label: What a finished answer looks like
+      description: The decision this unblocks and the evidence required.
+    validations:
+      required: true

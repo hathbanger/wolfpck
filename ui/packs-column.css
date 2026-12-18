@@ -1,0 +1,150 @@
+.pack-shell {
+  --left-titlebar-height: 47px;
+  display: grid;
+  grid-template-columns: var(--expanded-packs-width, 152px) minmax(0, 1fr);
+  /* Keep the Pack list scrollable inside the same window-height row as the chat. */
+  grid-template-rows: 100vh;
+}
+/* The native buttons can straddle the compact Packs rail. Start both dividers
+   and their hit targets below the uninterrupted, draggable title-bar strip. */
+.pack-shell .packs-column,
+.pack-shell .rail {
+  position: relative;
+  border-color: transparent;
+}
+.pack-shell :is(.packs-column, .rail)::before {
+  content: '';
+  position: absolute;
+  inset: var(--left-titlebar-height) -1px 0 auto;
+  width: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.pack-shell .packs-column > .traffic-space {
+  height: var(--left-titlebar-height);
+  margin-inline: -6px -7px;
+}
+.pack-shell .rail > .traffic-space {
+  height: var(--left-titlebar-height);
+  margin-inline: -9px -10px;
+}
+.left-menu-resizer {
+  position: absolute;
+  inset: var(--left-titlebar-height) -1px 0 auto;
+  width: 7px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+.left-menu-resizer:is(:hover, :focus-visible, [data-resizing]) {
+  box-shadow: inset -2px 0 var(--blue);
+}
+.packs-column {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-inline-end: 1px solid var(--line);
+  background: var(--rail);
+  padding: 0 6px 12px;
+  gap: 5px;
+}
+.packs-column .traffic-space { flex: none; }
+.packs-column h2 {
+  margin: 0 5px 3px;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 650;
+}
+.packs-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.packs-list li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-block-end: 3px;
+}
+.packs-column button {
+  border-radius: 7px;
+  min-height: 34px;
+}
+.packs-column button:hover { background: var(--hover); }
+.packs-column button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.packs-choice, .packs-create {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px;
+  text-align: start;
+  font-size: 12px;
+}
+.packs-choice { flex: 1; min-width: 0; }
+.packs-choice > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.packs-choice[aria-current] {
+  background: color-mix(in srgb, var(--rail) 84%, var(--blue));
+  box-shadow: inset 3px 0 var(--blue);
+  font-weight: 650;
+}
+.packs-notifications {
+  flex: none;
+  padding: 0 4px;
+  background: var(--bubble);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.packs-create { margin-top: 3px; }
+.pack-drawer-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.pack-drawer-identity strong { overflow-wrap: anywhere; min-width: 0; }
+.pack-shell:not(:has(> .packs-column[data-expanded])) {
+  grid-template-columns: 58px minmax(0, 1fr);
+}
+.packs-column > button { flex: none; }
+.packs-toggle { border: 1px solid var(--line); font-weight: 650; }
+.packs-column > .packs-command-center { margin-block-start: auto; }
+.packs-column > .packs-workshop { position: relative; }
+:is(.packs-command-center, .packs-workshop, .packs-settings)[aria-current] {
+  background: color-mix(in srgb, var(--rail) 84%, var(--blue));
+}
+.packs-badge {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--canvas);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.packs-column[data-expanded] .packs-badge { position: static; margin-inline-start: auto; }
+.packs-column:not([data-expanded]) :is(.packs-create, .packs-choice) { justify-content: center; }
+.packs-column:not([data-expanded]) .packs-list li { flex-direction: column; }
+.packs-column:not([data-expanded]) .packs-choice { width: 100%; }
+.packs-column:not([data-expanded]) .packs-notifications { min-width: 32px; }
+@media (max-width: 760px) {
+  .packs-column[data-expanded] .packs-choice { flex-direction: column; align-items: start; gap: 2px; }
+  .packs-choice > span:last-child { max-width: 100%; }
+  .packs-create { gap: 3px; }
+}

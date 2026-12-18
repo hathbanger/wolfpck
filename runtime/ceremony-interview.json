@@ -1,0 +1,44 @@
+{
+  "type": "object",
+  "properties": {
+    "inspect": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "paths",
+              "read",
+              "search",
+              "graph",
+              "github",
+              "deployments",
+              "indexes"
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": ["kind", "query", "source", "offset"],
+        "additionalProperties": false
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": ["inspect", "questions"],
+  "additionalProperties": false
+}

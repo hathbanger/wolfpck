@@ -1,0 +1,125 @@
+import '../runtime/extensions/register.ts'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Pack } from '../runtime/store.ts'
+import { packTools, sessionAllows, toolId } from '../runtime/toolkit/contracts.ts'
+import { agentPrincipal, discover, invoke } from '../runtime/toolkit/host.ts'
+import { installExtension, listExtensions, packExtension, removeExtension, scaffoldExtension, setPackEnabled, setServerEnabled, updateExtension } from '../runtime/extensions/install.ts'
+import { loadExtensions, resetExtensions } from '../runtime/extensions/registry.ts'
+
+function disposable(t: import('node:test').TestContext) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'wolfpack-ext-')))
+  const root = join(base, 'root'), work = join(base, 'work')
+  mkdirSync(join(root, 'packs'), { recursive: true })
+  mkdirSync(work)
+  const packs: Pack[] = []
+  t.after(() => {
+    resetExtensions()
+    for (const p of packs) p.db.close()
+    rmSync(base, { recursive: true, force: true })
+  })
+  const pack = (name: string) => {
+    const p = new Pack(join(root, 'packs'), randomUUID(), name)
+    packs.push(p)
+    return p
+  }
+  return { root, work, pack }
+}
+
+function agentOn(p: Pack) {
+  const home = p.agent('Ada', 'Research', 'A', { provider: 'ollama', model: 'qwen3:8b' })
+  p.tx(() => p.message(home, 'Say hello to Grace.'))
+  const task = p.claim()!
+  const run = randomUUID()
+  p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", run, home, task.id)
+  const principal = () => agentPrincipal(p, task, run)
+  return Object.assign(principal(), { again: principal })
+}
+
+const yes = () => true
+
+test('a scaffolded extension packs, installs from its archive and serves one Pack’s agents through host dispatch', async (t) => {
+  const { root, work, pack } = disposable(t)
+  const folder = scaffoldExtension('demo', work)
+  assert.match(readFileSync(join(folder, 'index.ts'), 'utf8'), /'demo\.hello'/)
+  const packed = packExtension(folder, work)
+  assert.equal(readFileSync(packed.archive + '.sha256', 'utf8').trim().split(/\s+/)[0], packed.sha256)
+
+  const north = pack('North'), south = pack('South')
+  const installed = await installExtension(root, packed.archive, { confirm: yes })
+  assert.equal(installed.changed, true)
+  assert.equal(installed.record.sha256, packed.tree)
+  assert.equal((await installExtension(root, packed.archive, { confirm: () => assert.fail('asked again') })).changed, false)
+  setPackEnabled(root, 'demo', north.id, true)
+  await loadExtensions(root, true)
+  assert.deepEqual(listExtensions(root).map(e => [e.id, e.packs]), [['demo', [north.id]]])
+
+  const ada = agentOn(north), other = agentOn(south)
+  const hello = toolId('demo.hello')
+  assert.ok(packTools(north).some(([id]) => id === hello))
+  assert.ok(!packTools(south).some(([id]) => id === hello))
+  assert.equal(sessionAllows(ada, hello), true)
+  assert.equal(sessionAllows(other, hello), false)
+  assert.ok(discover(north, ada).some(tool => tool.id === hello))
+  assert.ok(!discover(south, other).some(tool => tool.id === hello))
+
+  const result = await invoke(north, ada, hello, { name: 'Grace' })
+  assert.equal(result.outcome, 'ok')
+  assert.deepEqual(result.data, { greeting: 'Hello, Grace.' })
+  assert.deepEqual(north.rows("select tool,outcome from kit_activity where tool='demo.hello'").map(r => ({ ...r })), [{ tool: 'demo.hello', outcome: 'ok' }])
+  assert.equal((await invoke(north, ada, hello, { name: '' })).outcome, 'failed')
+  assert.equal((await invoke(south, other, hello, { name: 'Grace' })).outcome, 'denied')
+
+  setPackEnabled(root, 'demo', north.id, false)
+  await loadExtensions(root, true)
+  assert.equal(sessionAllows(ada.again(), hello), false)
+  assert.ok(!packTools(north).some(([id]) => id === hello))
+  assert.equal((await invoke(north, ada, hello, { name: 'Grace' })).outcome, 'denied')
+
+  setPackEnabled(root, 'demo', north.id, true)
+  setServerEnabled(root, 'demo', false)
+  await loadExtensions(root, true)
+  assert.ok(!packTools(north).some(([id]) => id === hello))
+
+  await removeExtension(root, 'demo', { purge: true })
+  assert.deepEqual(listExtensions(root), [])
+})
+
+test('installs refuse wrong prefixes, core collisions, bad manifests, cancelled prompts and changed sources', async (t) => {
+  const { root, work } = disposable(t)
+  const variant = (id: string, edit: (index: string) => string, manifest?: (m: Record<string, unknown>) => Record<string, unknown>) => {
+    const dir = scaffoldExtension(id, work)
+    writeFileSync(join(dir, 'index.ts'), edit(readFileSync(join(dir, 'index.ts'), 'utf8')))
+    if (manifest) {
+      const file = join(dir, 'wolfpack-extension.json')
+      writeFileSync(file, JSON.stringify(manifest(JSON.parse(readFileSync(file, 'utf8')))))
+    }
+    return dir
+  }
+
+  await assert.rejects(installExtension(root, variant('wrong', s => s.replace("'wrong.hello'", "'other.hello'")), { confirm: yes }), /must start with "wrong\."/)
+  await assert.rejects(installExtension(root, variant('github', s => s.replace("'github.hello'", "'github.repository'")), { confirm: yes }), /core tool namespace/)
+  await assert.rejects(installExtension(root, variant('badver', s => s, m => ({ ...m, version: 'latest' })), { confirm: yes }), /Invalid extension manifest: version/)
+  await assert.rejects(installExtension(root, variant('badmain', s => s, m => ({ ...m, main: '../escape.ts' })), { confirm: yes }), /Invalid extension manifest: main/)
+  await assert.rejects(installExtension(root, variant('extra', s => s, m => ({ ...m, unknown: true })), { confirm: yes }), /Invalid extension manifest/)
+  await assert.rejects(installExtension(root, variant('nope', s => s), { confirm: () => false }), /cancelled/)
+  assert.deepEqual(listExtensions(root), [])
+
+  const pinned = scaffoldExtension('pinned', work)
+  await assert.rejects(installExtension(root, pinned, { confirm: yes, sha256: '0'.repeat(64) }), /Hash mismatch/)
+  const first = await installExtension(root, pinned, { confirm: yes })
+  writeFileSync(join(pinned, 'README.md'), 'changed\n')
+  await assert.rejects(updateExtension(root, 'pinned', { confirm: yes }), /Hash mismatch.*without a new version/)
+  await assert.rejects(installExtension(root, pinned, { confirm: yes }), /already installed with different contents/)
+  assert.equal(listExtensions(root)[0].sha256, first.record.sha256)
+
+  const file = join(pinned, 'wolfpack-extension.json')
+  writeFileSync(file, readFileSync(file, 'utf8').replace('"0.1.0"', '"0.2.0"'))
+  const updated = await updateExtension(root, 'pinned', { confirm: yes })
+  assert.equal(updated.changed, true)
+  assert.equal(listExtensions(root)[0].version, '0.2.0')
+})

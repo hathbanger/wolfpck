@@ -1,0 +1,123 @@
+.command-center.panel {
+  width: min(100%, 1120px);
+  margin-inline: auto;
+  padding: clamp(20px, 4vw, 48px);
+  color: var(--ink);
+}
+.command-center-header, .command-center-title {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.command-center-header { justify-content: space-between; flex-wrap: wrap; }
+.command-center-header { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.command-center-icon {
+  display: grid;
+  place-content: center;
+  width: 54px;
+  height: 54px;
+  flex: none;
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--hover);
+}
+.command-center h1, .command-center h2, .command-center h3, .command-center p { margin: 0; }
+.command-center h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1; letter-spacing: -.055em; }
+.command-center-title p { margin-top: 9px; color: var(--quiet); }
+.command-center button { cursor: pointer; }
+.command-center button:disabled { opacity: .6; cursor: default; }
+.command-center-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  color: var(--ink);
+  background: var(--hover);
+  font-weight: 600;
+}
+.command-center-primary:hover { background: var(--surface); }
+.command-center h2 { font-size: 19px; letter-spacing: -.02em; }
+.command-center-meta { color: var(--quiet); font-size: 12px; }
+.command-center-error { color: var(--danger, #b34937); padding: 16px 0; }
+.command-center-error button { text-decoration: underline; }
+.command-center .command-center-empty { color: var(--quiet); margin-top: 12px; }
+.command-center-deck {
+  width: 100%;
+  margin: 22px 0 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+}
+.command-center-deck strong, .command-center-deck small, .command-center-work small { display: block; }
+.command-center-deck small, .command-center-work small { color: var(--quiet); margin-top: 3px; }
+.command-center-deck:hover { background: var(--hover); }
+.command-center-packs, .command-center-work { margin-top: 27px; }
+.command-center-packs ul, .command-center-work ul { list-style: none; padding: 0; margin: 12px 0 0; }
+.command-center-packs ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+.command-center-packs button {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 7px;
+  width: 100%;
+  height: 100%;
+  padding: 9px 5px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.command-center-packs button:hover, .command-center-work button:hover { background: var(--hover); }
+.command-center-pack-icon {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.command-center-work ul {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.command-center-work li + li { border-top: 1px solid var(--line); }
+.command-center-work button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content auto;
+  align-items: center;
+  gap: clamp(8px, 2vw, 18px);
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  color: var(--ink);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.command-center-work button > svg { color: var(--quiet); }
+.command-center-work .command-center-work-state { margin: 0; }
+.command-center-work-state[data-state='running']::before {
+  content: '';
+  display: inline-block;
+  vertical-align: .12em;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.command-center-deck-dialog { max-height: 75vh; overflow: auto; }
+.command-center-cleared { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+.command-center-cleared small { display: block; color: var(--quiet); }

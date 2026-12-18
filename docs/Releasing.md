@@ -1,0 +1,75 @@
+# Releasing Wolfpack for macOS
+
+A release is a signed `Wolfpack.app` in two wrappers, a zip for the installer and a disk image for people who download from a browser, published as assets on a GitHub release. `https://wolfpck.app` serves them:
+
+| URL | Serves |
+| --- | --- |
+| `https://wolfpck.app/install` | The installer script (`curl -fsSL https://wolfpck.app/install \| sh`) |
+| `https://wolfpck.app/download/` | The download page |
+| `https://wolfpck.app/download/mac` | Redirect to the latest disk image |
+| `https://wolfpck.app/releases/latest.json` | The latest release manifest |
+| `https://wolfpck.app/releases/<version>/<file>` | Redirect to that GitHub release asset |
+
+The site lives in its own repository (`wolfpck-site`): a Cloudflare Worker whose `RELEASE_REPO` variable names the GitHub repository that holds the releases.
+
+## What a release contains
+
+- `Wolfpack.app` for Apple silicon, macOS 13 or later, bundle ID `app.wolfpck.wolfpack`. It includes Electron, the built renderer, the runtime and server sources, production `node_modules`, a portable Node (`Contents/Resources/wolfpack-node`), the native helpers built for macOS 13, and the `wolfpack` command (`Contents/Resources/bin/wolfpack`).
+- `Wolfpack-<version>-arm64.zip` and `Wolfpack-<version>-arm64.dmg`.
+- `SHA256SUMS` and `latest.json` (version, commit, signing and notarization state, file names, sizes and SHA-256).
+
+The `wolfpack` command runs `server/ctl.ts` with the bundled Node against the app's profile (`~/Library/Application Support/wolfpack-desktop`, or `WOLFPACK_ROOT`, or `--root`). The installer links it into `/usr/local/bin` when that is writable, otherwise `~/.local/bin`.
+
+## Build
+
+```sh
+npm ci
+npm run release:mac
+```
+
+Output goes to `.build/release/<version>/`. The version comes from `package.json`, or `WOLFPACK_VERSION`. The build sets `MACOSX_DEPLOYMENT_TARGET=13.0` for every native helper.
+
+### Signing and notarization
+
+Without signing credentials the app is signed ad hoc. That works with the installer, because files downloaded with `curl` carry no quarantine flag. A disk image downloaded in a browser then needs **System Settings → Privacy & Security → Open Anyway** on first launch, and the download page says so.
+
+With an Apple Developer ID the build signs every binary with the hardened runtime and `desktop/entitlements.mac.plist`, and notarizes and staples the app and the disk image:
+
+```sh
+xcrun notarytool store-credentials wolfpack-notary --apple-id <apple id> --team-id <team id> --password <app-specific password>
+WOLFPACK_MAC_SIGN_IDENTITY="Developer ID Application: <name> (<team id>)" WOLFPACK_NOTARY_PROFILE=wolfpack-notary npm run release:mac
+```
+
+## Publish
+
+```sh
+npm run release:publish -- --repo <owner>/<repo>
+```
+
+This creates the `v<version>` GitHub release if it doesn't exist and uploads the zip, the disk image, `SHA256SUMS` and `latest.json`. The installer and the download page pick up the release GitHub marks as latest.
+
+## Versioning
+
+Versions come from [Changesets](https://github.com/changesets/changesets). A pull request that changes what people get adds a changeset with `npx changeset`: `patch` for fixes, `minor` for features, `major` for changes that break existing Packs, profiles or extensions, plus one line for the changelog ([.changeset/README.md](../.changeset/README.md)).
+
+In a repository whose `WOLFPACK_VERSION_PRS` variable is `true`, the **Version** workflow keeps a **Version Wolfpack** pull request open on every push to `main`. It applies the pending changesets with `npm run version:apply`, which bumps `package.json`, writes `CHANGELOG.md` and refreshes `package-lock.json`. Merging that pull request changes `package.json`, which starts the release below.
+
+## Automatic releases
+
+`.github/workflows/release.yml` runs when `package.json` changes on `main`. It creates the `v<version>` release. In a repository whose `WOLFPACK_MAC_RELEASES` variable is `true`, it also builds on a `macos-15` runner and publishes the app. To sign and notarize in CI, add these repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `MAC_CERT_P12` | Base64 of the Developer ID Application certificate and key (`.p12`) |
+| `MAC_CERT_PASSWORD` | The `.p12` password |
+| `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Notarization credentials |
+
+Without them, CI publishes an ad hoc signed build.
+
+## Check a release
+
+```sh
+curl -fsSL https://wolfpck.app/releases/latest.json
+WOLFPACK_NO_OPEN=1 sh -c "$(curl -fsSL https://wolfpck.app/install)"
+wolfpack --help
+```

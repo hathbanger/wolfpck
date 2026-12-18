@@ -1,0 +1,2781 @@
+import PhotosUI
+import UniformTypeIdentifiers
+import SwiftUI
+import WolfpackKit
+
+public struct WolfpackMember: Identifiable, Sendable, Equatable, Codable {
+    public let id: String
+    public let name: String
+    public let color: String
+    public let glasses: Bool
+
+    public init(id: String, name: String, color: String, glasses: Bool = false) {
+        self.id = id
+        self.name = name
+        self.color = color
+        self.glasses = glasses
+    }
+
+    public static func outsideAgent(id: String, name: String) -> Self {
+        .init(id: id, name: name, color: "outside")
+    }
+
+    public var isOutsideAgent: Bool { id.hasPrefix("guest:") }
+}
+
+public struct WolfpackProgress: Sendable, Equatable {
+    public enum Status: Sendable, Equatable {
+        case queued, working, waitingForTeammate, needsInput, paused, stopping
+
+        var label: String {
+            switch self {
+            case .queued: "Queued"
+            case .working: "Working"
+            case .waitingForTeammate: "Waiting for a teammate"
+            case .needsInput: "Needs your input"
+            case .paused: "Pack paused"
+            case .stopping: "Stopping"
+            }
+        }
+    }
+
+    public let status: Status
+    public let detail: String?
+    public let startedAt: Date?
+    public let instructionTarget: String?
+    public let instructionStatus: InstructionStatus?
+
+    public enum InstructionStatus: Sendable, Equatable {
+        case saved, pickedUp
+
+        var label: String { self == .saved ? "Instruction saved" : "Instruction picked up" }
+    }
+
+    public init(status: Status, detail: String? = nil, startedAt: Date? = nil, tool: String? = nil,
+                instructionTarget: String? = nil, instructionStatus: InstructionStatus? = nil) {
+        self.status = status
+        self.detail = tool.flatMap { DesktopAppearance.toolPhrases[$0] } ?? detail
+        self.startedAt = startedAt
+        self.instructionTarget = instructionTarget
+        self.instructionStatus = instructionStatus
+    }
+}
+
+public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
+    public struct Quote: Sendable, Equatable, Codable {
+        public let id: String
+        public let sender: String
+        public let text: String
+        public let thread: String?
+        public let crossPack: Bool?
+
+        public init(id: String, sender: String, text: String, thread: String? = nil, crossPack: Bool? = nil) {
+            self.id = id
+            self.sender = sender
+            self.text = text
+            self.thread = thread
+            self.crossPack = crossPack
+        }
+    }
+
+    public enum Delivery: Sendable, Equatable, Codable {
+        case sending, waitingForConnection, paused, accepted, chooseTeammate, failed(String)
+    }
+
+    public enum TeammateState: String, Sendable {
+        case waiting = "Waiting for reply"
+        case replied = "Reply received"
+        case ended = "No reply"
+        case contacted = "Contacted"
+    }
+
+    public enum Content: Sendable, Equatable {
+        case owner(String)
+        case outgoing(String, Delivery)
+        case attachments([WolfpackChatAttachment], caption: String?, delivery: Delivery?)
+        case reply(WolfpackMember, String)
+        case githubActivity(GitHubActivityCard)
+        case task(WolfpackMember, WolfpackProgress)
+        case preparing(WolfpackMember, WolfpackProgress)
+        case failure(WolfpackChatFailure)
+        case question(WolfpackMember, WolfpackChatQuestion)
+        case designDecision(WolfpackMember, PackDesignDecision)
+        case approval(WolfpackMember, WolfpackAssignmentApproval)
+        case teammates([WolfpackMember], state: TeammateState)
+        case consultation([WolfpackConsultationParticipant])
+    }
+
+    public struct Reaction: Identifiable, Sendable, Equatable {
+        public let emoji: String
+        public let count: Int
+        public let mine: Bool
+        public var id: String { emoji }
+
+        public init(emoji: String, count: Int, mine: Bool) {
+            self.emoji = emoji
+            self.count = count
+            self.mine = mine
+        }
+    }
+
+    public let id: String
+    public let content: Content
+    public let timestamp: Date?
+    public let quote: Quote?
+    public let reactions: [Reaction]
+    public let received: Bool
+    public let addressedTo: WolfpackMember?
+    public let canEditQueuedSend: Bool
+
+    public init(id: String, content: Content, timestamp: Date? = nil, quote: Quote? = nil,
+                reactions: [Reaction] = [], received: Bool = false, addressedTo: WolfpackMember? = nil,
+                canEditQueuedSend: Bool = false) {
+        self.id = id
+        self.content = content
+        self.timestamp = timestamp
+        self.quote = quote
+        self.reactions = reactions
+        self.received = received
+        self.addressedTo = addressedTo
+        self.canEditQueuedSend = canEditQueuedSend
+    }
+}
+
+public struct WolfpackChatLocation: Equatable, Sendable {
+    public let entry: String
+    public let resumesReading: Bool
+    let catchUp: Bool
+    let showsConsultationReplies: Bool
+    private let request = UUID()
+
+    public init(entry: String, catchUp: Bool = false, resumesReading: Bool = false, showsConsultationReplies: Bool = false) {
+        self.entry = entry
+        self.catchUp = catchUp
+        self.resumesReading = resumesReading
+        self.showsConsultationReplies = showsConsultationReplies
+    }
+}
+
+public struct WolfpackChatDraft: Sendable, Equatable {
+    public var text: String
+    public var quote: WolfpackChatEntry.Quote?
+    public var groupRecipient: String?
+    public internal(set) var attachments: [WolfpackChatAttachment]
+    public internal(set) var nextPhotoNumber: Int
+
+    public init(text: String = "", quote: WolfpackChatEntry.Quote? = nil, groupRecipient: String? = nil,
+                attachments: [WolfpackChatAttachment] = [], nextPhotoNumber: Int = 1) {
+        self.text = text
+        self.quote = quote
+        self.groupRecipient = groupRecipient
+        self.attachments = attachments
+        self.nextPhotoNumber = nextPhotoNumber
+    }
+}
+
+public struct WolfpackChat: View {
+    public struct Actions {
+        let selectMember: (WolfpackMember) -> Void
+        let markRead: (() -> Void)?
+        let rememberReading: ((String?) -> Void)?
+        let selectGroup: ((WolfpackChatGroup) -> Void)?
+        let createGroup: (([String], String, String) async throws -> Void)?
+        let nameGroups: Bool
+        let renameGroup: ((WolfpackChatGroup, String) async throws -> Void)?
+        let sendToGroupMember: ((String, [WolfpackChatAttachment], WolfpackChatEntry.Quote?, WolfpackMember) async throws -> Void)?
+        let send: (String, WolfpackChatEntry.Quote?) async throws -> Void
+        let retrySend: ((String) -> Void)?
+        let pauseSend: ((String) -> Void)?
+        let beginQueuedEdit: ((String) async -> WolfpackQueuedEdit?)?
+        let saveQueuedEdit: ((String, String) async throws -> Void)?
+        let discardQueuedSend: ((String) async throws -> Void)?
+        let recover: ((WolfpackChatFailure.Recovery) async throws -> Void)?
+        let setSavedMessage: ((String, Bool) async throws -> Void)?
+        let setMessageVisibility: ((String, Bool) async throws -> Void)?
+        let react: ((String, String, Bool) -> Void)?
+        let askTeammate: ((String, WolfpackMember, String?) async throws -> Void)?
+        let handoffRecipients: [WolfpackMember]
+        let handoff: ((WolfpackChatEntry.Quote, String, WolfpackMember) async throws -> Bool)?
+        public typealias ChiefSend = @MainActor () async throws -> Void
+        public struct ChiefHandoff {
+            let pendingNote: String?
+            let delivered: Bool
+            let send: (String) -> ChiefSend
+            let discard: ChiefSend
+
+            public init(pendingNote: String? = nil, delivered: Bool = false,
+                        send: @escaping (String) -> ChiefSend, discard: @escaping ChiefSend) {
+                self.pendingNote = pendingNote
+                self.delivered = delivered
+                self.send = send
+                self.discard = discard
+            }
+        }
+        public typealias PrepareChief = @MainActor (WolfpackChatEntry.Quote) async throws -> ChiefHandoff?
+        let prepareChiefHandoff: PrepareChief?
+        let openQuote: ((WolfpackChatEntry.Quote, String) -> Void)?
+        let returnToReply: (() -> Void)?
+        let returnToReplyTitle: String
+        let openConsultationReply: ((String, String) -> Void)?
+        let choosePack: (() -> Void)?
+        let openSavedMessages: (() -> Void)?
+        let openPackHome: (() -> Void)?
+        let openPackTeam: (() -> Void)?
+        let openModels: (() -> Void)?
+        let openLibrary: (() -> Void)?
+        let attach: (() -> Void)?
+        let sendAttachments: ((String, [WolfpackChatAttachment], WolfpackChatEntry.Quote?) async throws -> Void)?
+        let createDesignReview: (([WolfpackClient.Upload], String, String?) async throws -> Void)?
+        let readAttachment: ((String, String) async throws -> Data)?
+        let viewTask: ((String) -> Void)?
+        let addInstruction: ((String, String) async throws -> WolfpackInstructionDelivery)?
+        let answerQuestion: ((WolfpackChatQuestion, String) async throws -> Void)?
+        let stopQuestion: ((WolfpackChatQuestion) async throws -> Void)?
+        let readDesign: ((PackDesignDecision, PackDesignDecision.Variant) async throws -> Data)?
+        let submitDesign: ((PackDesignDecision, PackDesignDecision.Answer) async throws -> Void)?
+        let decideAssignment: ((String, WolfpackAssignmentApproval.Decision) async throws -> Void)?
+        let openAssignment: ((String) -> Void)?
+        let viewTeammates: ((String) -> Void)?
+        let groupRoom: WolfpackGroupRoomActions?
+
+        public init(
+            selectMember: @escaping (WolfpackMember) -> Void,
+            markRead: (() -> Void)? = nil,
+            rememberReading: ((String?) -> Void)? = nil,
+            send: @escaping (String, WolfpackChatEntry.Quote?) async throws -> Void,
+            retrySend: ((String) -> Void)? = nil,
+            pauseSend: ((String) -> Void)? = nil,
+            beginQueuedEdit: ((String) async -> WolfpackQueuedEdit?)? = nil,
+            saveQueuedEdit: ((String, String) async throws -> Void)? = nil,
+            discardQueuedSend: ((String) async throws -> Void)? = nil,
+            recover: ((WolfpackChatFailure.Recovery) async throws -> Void)? = nil,
+            setSavedMessage: ((String, Bool) async throws -> Void)? = nil,
+            setMessageVisibility: ((String, Bool) async throws -> Void)? = nil,
+            react: ((String, String, Bool) -> Void)? = nil,
+            askTeammate: ((String, WolfpackMember, String?) async throws -> Void)? = nil,
+            handoffRecipients: [WolfpackMember] = [],
+            handoff: ((WolfpackChatEntry.Quote, String, WolfpackMember) async throws -> Bool)? = nil,
+            prepareChiefHandoff: PrepareChief? = nil,
+            openQuote: ((WolfpackChatEntry.Quote, String) -> Void)? = nil,
+            returnToReply: (() -> Void)? = nil,
+            returnToReplyTitle: String = "Back to reply",
+            openConsultationReply: ((String, String) -> Void)? = nil,
+            choosePack: (() -> Void)? = nil,
+            openSavedMessages: (() -> Void)? = nil,
+            openPackHome: (() -> Void)? = nil,
+            openPackTeam: (() -> Void)? = nil,
+            openModels: (() -> Void)? = nil,
+            openLibrary: (() -> Void)? = nil,
+            attach: (() -> Void)? = nil,
+            sendAttachments: ((String, [WolfpackChatAttachment], WolfpackChatEntry.Quote?) async throws -> Void)? = nil,
+            createDesignReview: (([WolfpackClient.Upload], String, String?) async throws -> Void)? = nil,
+            readAttachment: ((String, String) async throws -> Data)? = nil,
+            viewTask: ((String) -> Void)? = nil,
+            addInstruction: ((String, String) async throws -> WolfpackInstructionDelivery)? = nil,
+            answerQuestion: ((WolfpackChatQuestion, String) async throws -> Void)? = nil,
+            stopQuestion: ((WolfpackChatQuestion) async throws -> Void)? = nil,
+            readDesign: ((PackDesignDecision, PackDesignDecision.Variant) async throws -> Data)? = nil,
+            submitDesign: ((PackDesignDecision, PackDesignDecision.Answer) async throws -> Void)? = nil,
+            decideAssignment: ((String, WolfpackAssignmentApproval.Decision) async throws -> Void)? = nil,
+            openAssignment: ((String) -> Void)? = nil,
+            viewTeammates: ((String) -> Void)? = nil,
+            selectGroup: ((WolfpackChatGroup) -> Void)? = nil,
+            createGroup: (([String], String, String) async throws -> Void)? = nil,
+            nameGroups: Bool = false,
+            renameGroup: ((WolfpackChatGroup, String) async throws -> Void)? = nil,
+            sendToGroupMember: ((String, [WolfpackChatAttachment], WolfpackChatEntry.Quote?, WolfpackMember) async throws -> Void)? = nil,
+            groupRoom: WolfpackGroupRoomActions? = nil
+        ) {
+            self.groupRoom = groupRoom
+            self.selectMember = selectMember
+            self.markRead = markRead
+            self.rememberReading = rememberReading
+            self.selectGroup = selectGroup
+            self.createGroup = createGroup
+            self.nameGroups = nameGroups
+            self.renameGroup = renameGroup
+            self.sendToGroupMember = sendToGroupMember
+            self.send = send
+            self.retrySend = retrySend
+            self.pauseSend = pauseSend
+            self.beginQueuedEdit = beginQueuedEdit
+            self.saveQueuedEdit = saveQueuedEdit
+            self.discardQueuedSend = discardQueuedSend
+            self.recover = recover
+            self.setSavedMessage = setSavedMessage
+            self.setMessageVisibility = setMessageVisibility
+            self.react = react
+            self.askTeammate = askTeammate
+            self.handoffRecipients = handoffRecipients
+            self.handoff = handoff
+            self.prepareChiefHandoff = prepareChiefHandoff
+            self.openQuote = openQuote
+            self.returnToReply = returnToReply
+            self.returnToReplyTitle = returnToReplyTitle
+            self.openConsultationReply = openConsultationReply
+            self.choosePack = choosePack
+            self.openSavedMessages = openSavedMessages
+            self.openPackHome = openPackHome
+            self.openPackTeam = openPackTeam
+            self.openModels = openModels
+            self.openLibrary = openLibrary
+            self.attach = attach
+            self.sendAttachments = sendAttachments
+            self.createDesignReview = createDesignReview
+            self.readAttachment = readAttachment
+            self.viewTask = viewTask
+            self.addInstruction = addInstruction
+            self.answerQuestion = answerQuestion
+            self.stopQuestion = stopQuestion
+            self.readDesign = readDesign
+            self.submitDesign = submitDesign
+            self.decideAssignment = decideAssignment
+            self.openAssignment = openAssignment
+            self.viewTeammates = viewTeammates
+        }
+    }
+
+    private let packName: String
+    private let packIconURL: URL?
+    private let members: [WolfpackMember]
+    private let member: WolfpackMember
+    private let groups: [WolfpackChatGroup]
+    private let group: WolfpackChatGroup?
+    @State private var creatingGroup = false
+    @State private var editingGroup: WolfpackChatGroup?
+    @State private var choosingGroupRecipient = false
+    @State private var showsGroupRoom = false
+    @State private var savingDraft = false
+    @State private var sendError: String?
+    private let model: String?
+    private let entries: [WolfpackChatEntry]
+    private let theme: String
+    private let canSend: Bool
+    private let isReadOnly: Bool
+    private let location: WolfpackChatLocation?
+    private let notificationReveal: UUID?
+    private let chatSwitcherEnabled: Bool
+    private let unreadMembers: [String: Int]
+    private let chatDirectory: WolfpackChatDirectorySource?
+    private let pinnedChats: Binding<Set<String>>?
+    private let savedMessageIDs: Set<String>
+    private let visibilityEligibleIDs: Set<String>
+    private let hiddenMessages: [WolfpackChatEntry.Quote]
+    @State private var showsHiddenMessages = false
+    @State private var changingVisibility: Set<String> = []
+    @State private var visibilityError: String?
+    @State private var lastHiddenMessage: String?
+    @State private var changingSavedMessages: Set<String> = []
+    @State private var messageSaveFeedback: MessageSaveFeedback?
+    private let unreadGroups: [String: Int]
+    private let firstUnread: String?
+    private let readRevision: Int?
+    private let notice: String?
+    private let retryConnection: (() -> Void)?
+    private let actions: Actions
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Binding private var composerDraft: WolfpackChatDraft
+    @State private var chatWidth: CGFloat = 0
+    @State private var transcriptMenuReveal: CGFloat = 0
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var pastedPhotos: [NSItemProvider] = []
+    @State private var showsPhotoPicker = false
+    @State private var fileURLs: [URL] = []
+    @State private var showsFilePicker = false
+    @State private var loadingAttachments = false
+    @State private var attachmentError: String?
+    @State private var openContent: ChatContentPreview?
+    @State private var queuedEdit: WolfpackQueuedEdit?
+    @State private var showsDraftEditor = false
+    @State private var designReview: DesignReviewDraft?
+    @State private var openingQueuedEdit = false
+    @State private var chatMenu: ChatMenu?
+    @State private var teammateDraft: TeammateDraft?
+    @State private var handoffQuote: WolfpackChatEntry.Quote?
+    @State private var instructionTarget: TaskInstructionTarget?
+    @Binding private var showsMembers: Bool
+    @Binding private var showsPackPicker: Bool
+    private let packPicker: WolfpackPackPicker?
+    private let openSettings: (() -> Void)?
+    @State private var activityID: String?
+    @State private var showsSearch = false
+    @State private var localSearchPreferences = WolfpackPackChatSearch.Preferences()
+    @State private var searchReturnAnchor: String?
+    @State private var searchLocation: WolfpackChatLocation?
+    @State private var jumpApplied: WolfpackChatLocation?
+    @State private var viewportAtLatest = false
+    @State private var highlightedEntry: String?
+    private let packSearch: WolfpackPackChatSearch?
+
+    private var activeGitHubCard: GitHubActivityCard? {
+        guard let activityID, let entry = entries.first(where: { $0.id == activityID }),
+              case .githubActivity(let card) = entry.content else { return nil }
+        return card
+    }
+
+    private var switcherPresented: Binding<Bool> {
+        Binding(get: { showsMembers || showsPackPicker }, set: { open in
+            if open {
+                showsMembers = true
+            } else {
+                showsPackPicker = false
+                showsMembers = false
+            }
+        })
+    }
+    @State private var sendFeedback = 0
+    @FocusState private var composerFocused: Bool
+    @State private var restoreComposerFocus = false
+    @State private var followsLatest = true
+    @State private var isScrollingByHand = false
+    @State private var needsInitialTranscriptScroll = true
+    @State private var legacyTranscriptGeometry: TranscriptGeometry?
+    @State private var viewportEntry: String?
+    @State private var tracksReading = false
+
+    public init(
+        packName: String,
+        packIconURL: URL? = nil,
+        members: [WolfpackMember],
+        member: WolfpackMember,
+        group: WolfpackChatGroup? = nil,
+        groups: [WolfpackChatGroup] = [],
+        model: String? = nil,
+        entries: [WolfpackChatEntry],
+        draft: Binding<WolfpackChatDraft>,
+        theme: String = "system",
+        canSend: Bool = true,
+        isReadOnly: Bool = false,
+        location: WolfpackChatLocation? = nil,
+        notificationReveal: UUID? = nil,
+        chatSwitcherEnabled: Bool = true,
+        unreadMembers: [String: Int] = [:],
+        unreadGroups: [String: Int] = [:],
+        chatDirectory: WolfpackChatDirectorySource? = nil,
+        pinnedChats: Binding<Set<String>>? = nil,
+        savedMessageIDs: Set<String> = [],
+        visibilityEligibleIDs: Set<String> = [],
+        hiddenMessages: [WolfpackChatEntry.Quote] = [],
+        firstUnread: String? = nil,
+        readRevision: Int? = nil,
+        packSearch: WolfpackPackChatSearch? = nil,
+        notice: String? = nil,
+        retryConnection: (() -> Void)? = nil,
+        showsChatDirectory: Binding<Bool>,
+        showsPackPicker: Binding<Bool> = .constant(false),
+        packPicker: WolfpackPackPicker? = nil,
+        openSettings: (() -> Void)? = nil,
+        actions: Actions
+    ) {
+        self.packName = packName
+        self.packIconURL = packIconURL
+        self.members = members
+        self.member = member
+        self.group = group
+        self.groups = groups
+        self.model = model
+        self.entries = entries
+        self._composerDraft = draft
+        self.theme = theme
+        self.canSend = canSend
+        self.isReadOnly = isReadOnly
+        self.location = location
+        self.notificationReveal = notificationReveal
+        self.chatSwitcherEnabled = chatSwitcherEnabled
+        self.unreadMembers = unreadMembers
+        self.unreadGroups = unreadGroups
+        self.chatDirectory = chatDirectory
+        self.pinnedChats = pinnedChats
+        self.savedMessageIDs = savedMessageIDs
+        self.visibilityEligibleIDs = visibilityEligibleIDs
+        self.hiddenMessages = hiddenMessages
+        self.firstUnread = firstUnread
+        self.readRevision = readRevision
+        self.packSearch = packSearch
+        self.notice = notice
+        self.retryConnection = retryConnection
+        self._showsMembers = showsChatDirectory
+        self._showsPackPicker = showsPackPicker
+        self.packPicker = packPicker
+        self.openSettings = openSettings
+        self.actions = actions
+    }
+
+    public var body: some View {
+        let palette = WolfpackPalette.resolve(theme, scheme: colorScheme)
+        HStack(spacing: 0) {
+            if sizeClass != .compact {
+                rail(palette)
+                Rectangle().fill(palette.line).frame(width: 1)
+            }
+            VStack(spacing: 0) {
+                header(palette)
+                transcript(palette)
+                    .overlay(alignment: .bottom) {
+                        if let feedback = messageSaveFeedback {
+                            Label(feedback.title, systemImage: feedback.icon)
+                                .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                                .foregroundStyle(feedback.failed ? palette.ink : palette.accent)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(palette.surface, in: Capsule())
+                                .overlay { Capsule().strokeBorder(palette.line) }
+                                .padding(.bottom, 8)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                if let notice { connectionNotice(notice, palette: palette) }
+                if let lastHiddenMessage, hiddenMessages.contains(where: { $0.id == lastHiddenMessage }) {
+                    HStack {
+                        Text("Message hidden").foregroundStyle(palette.quiet)
+                        Spacer()
+                        Button("Undo") { changeMessageVisibility(lastHiddenMessage, visible: true) }
+                            .disabled(changingVisibility.contains(lastHiddenMessage))
+                            .accessibilityLabel("Undo hide message")
+                        Button { self.lastHiddenMessage = nil } label: { Image(systemName: "xmark") }
+                            .accessibilityLabel("Dismiss message notice")
+                    }
+                    .font(WolfpackType.font(13, relativeTo: .footnote))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .foregroundStyle(palette.accent)
+                    .background(palette.surface)
+                }
+                if let target = instructionTarget, let add = actions.addInstruction {
+                    TaskInstructionComposer(title: target.title, palette: palette, dismiss: { instructionTarget = nil },
+                                            didSave: { followsLatest = true }) { text in
+                        try await add(target.id, text)
+                    }
+                    .id(target.id)
+                    .padding(.horizontal, sizeClass == .compact ? 12 : 24)
+                    .padding(.bottom, 7)
+                    .frame(maxWidth: 846)
+                } else if isReadOnly {
+                    Text("Read-only access")
+                        .font(WolfpackType.font(14, relativeTo: .footnote))
+                        .foregroundStyle(palette.quiet)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                } else {
+                    composerDock(palette)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .foregroundStyle(palette.ink)
+        .tint(palette.accent)
+        .background(palette.canvas.ignoresSafeArea())
+        .contentShape(Rectangle())
+        .simultaneousGesture(packEdgeSwipe, including: canSwipeToPack && !ChatSwipe.usesLegacyPan ? .all : .subviews)
+        .modifier(LegacyChatPan(enabled: canSwipeToPack && ChatSwipe.usesLegacyPan,
+                                start: .trailing, movesRight: false) { distance, _ in
+            if distance >= ChatSwipe.edgeCommitDistance { openPackFromEdge() }
+        })
+        .coordinateSpace(name: ChatSwipe.space)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chatWidth = $0 }
+        .modifier(WolfpackPanel(isPresented: switcherPresented, palette: palette,
+                                maxWidth: sizeClass == .compact ? .infinity : 360,
+                                inset: sizeClass == .compact ? 0 : 40, edgeSwipe: sizeClass == .compact,
+                                openingReveal: usesTranscriptSwipes ? transcriptMenuReveal : nil) {
+            if showsPackPicker, let packPicker {
+                packPicker
+            } else if let editingGroup, let renameGroup = actions.renameGroup {
+                GroupChatSetup(members: members, palette: palette, canName: true, editing: editingGroup, submit: { _, name, _ in
+                    try await renameGroup(editingGroup, name)
+                    self.editingGroup = nil
+                    showsMembers = false
+                }, close: { self.editingGroup = nil })
+            } else if creatingGroup, let createGroup = actions.createGroup {
+                GroupChatSetup(members: members, palette: palette, canName: actions.nameGroups, submit: { roster, name, request in
+                    try await createGroup(roster, name, request)
+                    creatingGroup = false
+                    showsMembers = false
+                }, close: { creatingGroup = false })
+            } else {
+                agentDrawer(palette)
+            }
+        })
+        .onChange(of: showsMembers) { _, open in
+            if !open {
+                creatingGroup = false
+                editingGroup = nil
+            }
+        }
+        .modifier(WolfpackPanel(isPresented: $showsSearch, palette: palette, edge: .trailing, maxWidth: 520, inset: 0) {
+            ChatSearch(entries: entries, packSearch: packSearch,
+                       preferences: packSearch?.preferences ?? $localSearchPreferences, restoring: searchReturnAnchor,
+                       palette: palette, close: { showsSearch = false }) { id in
+                followsLatest = false
+                searchLocation = .init(entry: id)
+            }
+        })
+        .modifier(WolfpackPanel(isPresented: $choosingGroupRecipient, palette: palette, edge: .trailing) {
+            if let group {
+                groupRecipientPicker(group, palette: palette)
+            }
+        })
+        .modifier(WolfpackPanel(isPresented: $showsGroupRoom, palette: palette, edge: .trailing, maxWidth: 520, inset: 0) {
+            if let group, let room = actions.groupRoom {
+                GroupRoomPanel(group: group, actions: room, palette: palette) { showsGroupRoom = false }
+            }
+        })
+        .onChange(of: location) { _, _ in
+            searchLocation = nil
+        }
+        .onChange(of: notificationReveal) { _, _ in
+            searchLocation = nil
+            showsSearch = false
+            openContent = nil
+            showsDraftEditor = false
+            designReview = nil
+            activityID = nil
+            chatMenu = nil
+            if location != nil { followsLatest = false }
+            restoreComposerFocus = false
+            composerFocused = false
+        }
+        .modifier(WolfpackPanel(isPresented: Binding(
+            get: { teammateDraft != nil },
+            set: { if !$0 { teammateDraft = nil } }
+        ), palette: palette, edge: .trailing) {
+            if let draft = teammateDraft {
+                TeammateQuestion(members: teammates, question: draft.text, palette: palette, close: { teammateDraft = nil }) { text, teammate in
+                    guard let ask = actions.askTeammate else { return false }
+                    let submitted = composerDraft
+                    try await ask(text, teammate, draft.failedID)
+                    sendFeedback += 1
+                    if draft.failedID == nil, composerDraft == submitted { composerDraft = .init() }
+                    followsLatest = true
+                    teammateDraft = nil
+                    return true
+                }
+            }
+        })
+        .modifier(WolfpackPanel(isPresented: Binding(
+            get: { handoffQuote != nil },
+            set: { if !$0 { handoffQuote = nil } }
+        ), palette: palette, edge: .trailing) {
+            if let quote = handoffQuote, let handoff = actions.handoff {
+                TeammateQuestion(members: actions.handoffRecipients, question: "", linkedMessage: quote, palette: palette,
+                                 prepareChief: actions.prepareChiefHandoff.map { prepare in { try await prepare(quote) } },
+                                 close: { handoffQuote = nil }) { text, recipient in
+                    guard try await handoff(quote, text, recipient) else { return false }
+                    sendFeedback += 1
+                    handoffQuote = nil
+                    return true
+                }
+            }
+        })
+        .sensoryFeedback(.impact(weight: .light), trigger: sendFeedback)
+        .task(id: messageSaveFeedback) {
+            guard messageSaveFeedback != nil else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            messageSaveFeedback = nil
+        }
+        .photosPicker(isPresented: $showsPhotoPicker, selection: $photoItems,
+                      maxSelectionCount: max(1, WolfpackChatAttachment.maxCount - composerDraft.attachments.count), selectionBehavior: .ordered,
+                      matching: .images, preferredItemEncoding: .current)
+        .task(id: photoItems) {
+            await preparePhotos(photoItems) { item in
+                guard let data = try await item.loadTransferable(type: Data.self) else {
+                    throw WolfpackChatAttachment.PhotoError.unreadable
+                }
+                return data
+            }
+            if !Task.isCancelled { photoItems = [] }
+        }
+        .task(id: pastedPhotos) {
+            await preparePhotos(pastedPhotos, load: WolfpackChatAttachment.pastedPhotoData)
+            if !Task.isCancelled { pastedPhotos = [] }
+        }
+        .fileImporter(isPresented: $showsFilePicker, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): fileURLs = urls
+            case .failure(let error): attachmentError = error.localizedDescription
+            }
+        }
+        .task(id: fileURLs) { await prepareFiles() }
+        .sheet(isPresented: $showsHiddenMessages) {
+            NavigationStack {
+                List {
+                    if let visibilityError { Text(visibilityError).foregroundStyle(.secondary) }
+                    if hiddenMessages.isEmpty { Text("No hidden messages in this chat.") }
+                    ForEach(hiddenMessages, id: \.id) { message in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(message.sender).fontWeight(.semibold)
+                            Text(message.text).lineLimit(5)
+                            Button("Restore message") { changeMessageVisibility(message.id, visible: true) }
+                                .disabled(changingVisibility.contains(message.id))
+                                .accessibilityIdentifier("restore-message-" + message.id)
+                        }
+                    }
+                }
+                .navigationTitle("Hidden messages")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showsHiddenMessages = false } } }
+            }
+        }
+        .sheet(isPresented: $showsDraftEditor) {
+            ChatDraftEditor(text: $composerDraft.text, destination: groupRecipient?.name ?? group?.name ?? member.name,
+                            quote: composerDraft.quote, attachmentCount: composerDraft.attachments.count,
+                            palette: palette, close: { showsDraftEditor = false })
+        }
+        .sheet(item: $designReview) { draft in
+            if let create = actions.createDesignReview {
+                DesignReviewComposer(draft: draft, palette: palette, close: { designReview = nil }) { files, request, recipient in
+                    try await create(files, request, recipient)
+                    let imported = Set(draft.files.map(\.id))
+                    composerDraft.attachments.removeAll { imported.contains($0.id) }
+                    attachmentError = nil
+                    sendFeedback += 1
+                    designReview = nil
+                }
+            }
+        }
+        .task(id: canRestoreComposerFocus) {
+            guard canRestoreComposerFocus else { return }
+            await Task.yield()
+            guard !Task.isCancelled, canRestoreComposerFocus else { return }
+            composerFocused = true
+            restoreComposerFocus = false
+        }
+        .modifier(WolfpackPanel(isPresented: Binding(
+            get: { queuedEdit != nil },
+            set: { if !$0 { queuedEdit = nil } }
+        ), palette: palette, edge: .trailing, maxWidth: 520, inset: 0) {
+            if let queuedEdit, let save = actions.saveQueuedEdit {
+                ChatQueuedSendEditor(edit: queuedEdit, palette: palette, close: { self.queuedEdit = nil },
+                                     save: { try await save(queuedEdit.id, $0) },
+                                     discard: actions.discardQueuedSend.map { action in { try await action(queuedEdit.id) } })
+                    .id(queuedEdit.id)
+            }
+        })
+        .modifier(WolfpackPanel(isPresented: Binding(
+            get: { openContent != nil },
+            set: { if !$0 { openContent = nil } }
+        ), palette: palette, edge: .trailing, maxWidth: 850, inset: 0) {
+            if let preview = openContent {
+                switch preview {
+                case .document(let file, let event):
+                    ChatDocumentReader(file: file, palette: palette, read: attachmentReader(file, event: event),
+                                       close: { openContent = nil })
+                        .id(file.id)
+                case .message(let message):
+                    ChatMessageReader(message: message, palette: palette, reply: canSend && message.canReply ? {
+                        openContent = nil
+                        prepareReply(to: message.quote)
+                    } : nil, saved: savedMessageIDs.contains(message.quote.id),
+                                      setSaved: actions.setSavedMessage == nil ? nil : { toggleSavedMessage(message.quote.id) },
+                                      saving: changingSavedMessages.contains(message.quote.id),
+                                      saveError: messageSaveFeedback?.message == message.quote.id && messageSaveFeedback?.failed == true
+                                        ? messageSaveFeedback?.title : nil,
+                                      close: { openContent = nil })
+                        .id(message.quote.id)
+                case .photos(let files, let opened, let data, let event):
+                    ChatPhotoGallery(files: files, opened: opened, data: data, palette: palette,
+                                     read: { attachmentReader($0, event: event) }, close: { openContent = nil })
+                        .id(opened.id)
+                case .design(let decision, let opened, let data):
+                    ChatPhotoGallery(files: decision.variants.map(\.photo), opened: opened.photo, data: data, palette: palette,
+                                     read: { file in
+                        guard let variant = decision.variants.first(where: { $0.photo.id == file.id }),
+                              let read = actions.readDesign else { return nil }
+                        return { try await read(decision, variant) }
+                    }, close: { openContent = nil })
+                    .id(opened.photo.id)
+                }
+            }
+        })
+        .modifier(WolfpackPanel(isPresented: Binding(
+            get: { activeGitHubCard != nil },
+            set: { if !$0 { activityID = nil } }
+        ), palette: palette, edge: .trailing, maxWidth: 480, inset: 20) {
+            if let card = activeGitHubCard {
+                MemberPanel(title: card.title + " changes", palette: palette, close: { activityID = nil }) {
+                    GitHubActivityHistory(card: card, palette: palette)
+                }
+            }
+        })
+        .modifier(ChatMenuOverlay(active: $chatMenu, palette: palette) { menu in
+            menuContents(menu, palette: palette)
+        })
+        .transformEnvironment(\.chatGesturesCovered) {
+            $0 = $0 || chatMenu != nil || showsPhotoPicker || showsFilePicker
+        }
+        .onChange(of: showsMembers) { _, open in
+            if open {
+                restoreComposerFocus = false
+                composerFocused = false
+            }
+        }
+        .onChange(of: teammateDraft?.id) { _, id in
+            if id != nil { composerFocused = false }
+        }
+        .onChange(of: member.id) { _, _ in
+            activityID = nil
+            attachmentError = nil
+            followsLatest = true
+            restoreComposerFocus = false
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { rememberReading() }
+            if phase == .background { restoreComposerFocus = false }
+        }
+        .onDisappear { rememberReading() }
+        .task(id: isScrollingByHand ? nil : readingCheckpoint) {
+            guard !isScrollingByHand else { return }
+            guard readingCheckpoint != nil else { return }
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            guard !Task.isCancelled else { return }
+            rememberReading()
+        }
+        .task(id: visibleReadRevision) {
+            guard visibleReadRevision != nil else { return }
+            await Task.yield()
+            guard !Task.isCancelled, visibleReadRevision != nil else { return }
+            actions.markRead?()
+        }
+    }
+
+    private var visibleReadRevision: Int? {
+        let target = transcriptDestination
+        guard followsLatest, !isScrollingByHand, !showsMembers, !showsPackPicker, !showsSearch,
+              !choosingGroupRecipient, openContent == nil, teammateDraft == nil, handoffQuote == nil,
+              activityID == nil, queuedEdit == nil, chatMenu == nil, !showsDraftEditor, designReview == nil,
+              target == nil || jumpApplied == target else { return nil }
+        return readRevision
+    }
+
+    private var transcriptDestination: WolfpackChatLocation? {
+        guard let target = searchLocation ?? location, entries.contains(where: { $0.id == target.entry }) else { return nil }
+        return target
+    }
+
+    private struct ReadingCheckpoint: Equatable {
+        let entry: String?
+    }
+
+    private var readingCheckpoint: ReadingCheckpoint? {
+        guard tracksReading else { return nil }
+        if followsLatest { return .init(entry: nil) }
+        return viewportEntry.map { .init(entry: $0) }
+    }
+
+    private func rememberReading() {
+        if let checkpoint = readingCheckpoint {
+            actions.rememberReading?(checkpoint.entry)
+        }
+    }
+
+    private func canRemember(_ entry: WolfpackChatEntry) -> Bool {
+        switch entry.content {
+        case .owner, .reply, .githubActivity, .question, .designDecision, .approval, .attachments(_, _, nil): true
+        default: false
+        }
+    }
+
+    private var unreadCount: Int {
+        unreadMembers.values.reduce(0, +) + groups.reduce(0) { $0 + (unreadGroups[$1.id] ?? 0) }
+    }
+
+    private func agentDrawer(_ palette: WolfpackPalette) -> some View {
+        WolfpackChatDirectory(
+                palette: palette, packName: packName, member: member, members: members,
+                packIconURL: packIconURL,
+                group: group, groups: groups, model: model, unreadMembers: unreadMembers, unreadGroups: unreadGroups,
+                source: chatDirectory, pinnedChats: pinnedChats,
+                choosePack: actions.choosePack,
+                openDashboard: actions.openPackHome.map { openHome in
+                    { showsMembers = false; openHome() }
+                },
+                openTeam: actions.openPackTeam.map { openTeam in
+                    {
+                        showsMembers = false
+                        openTeam()
+                    }
+                },
+                openModels: actions.openModels.map { openModels in
+                    {
+                        showsMembers = false
+                        openModels()
+                    }
+                },
+                createGroup: actions.createGroup.map { _ in { creatingGroup = true } },
+                renameGroup: actions.renameGroup == nil ? nil : { editingGroup = $0 },
+                selectMember: { item in
+                    showsMembers = false
+                    actions.selectMember(item)
+                },
+                selectGroup: actions.selectGroup.map { selectGroup in
+                    { item in
+                        showsMembers = false
+                        selectGroup(item)
+                    }
+                },
+                openSavedMessages: actions.openSavedMessages,
+                close: { showsMembers = false }
+        )
+        .foregroundStyle(palette.ink)
+        .tint(palette.accent)
+    }
+
+    private var usesTranscriptSwipes: Bool { sizeClass == .compact && group == nil }
+
+    private var canSwipeToPack: Bool { sizeClass == .compact && actions.choosePack != nil }
+
+    private var packEdgeSwipe: some Gesture {
+        DragGesture(minimumDistance: 24, coordinateSpace: .named(ChatSwipe.space))
+            .onEnded { value in
+                guard ChatSwipe.startsAtRight(value.startLocation.x, width: chatWidth),
+                      ChatSwipe.isHorizontal(-value.translation.width, vertical: value.translation.height),
+                      -value.translation.width >= ChatSwipe.edgeCommitDistance else { return }
+                openPackFromEdge()
+            }
+    }
+
+    private func openPackFromEdge() {
+        guard let choosePack = actions.choosePack else { return }
+        composerFocused = false
+        choosePack()
+    }
+
+    @ViewBuilder private func face(_ member: WolfpackMember, size: CGFloat) -> some View {
+        if member.isOutsideAgent {
+            OutsideAgentFace(palette: WolfpackPalette.resolve(theme, scheme: colorScheme)).frame(width: size, height: size)
+        } else {
+            WolfpackFace(color: member.color, glasses: member.glasses).frame(width: size, height: size)
+        }
+    }
+
+    private var teammates: [WolfpackMember] { members.filter { $0.id != member.id } }
+
+    private var canAskTeammate: Bool { canSend && actions.askTeammate != nil && !teammates.isEmpty }
+
+    private var groupRecipient: WolfpackMember? {
+        group?.members.first { $0.id == composerDraft.groupRecipient }
+    }
+
+    private var groupRecipientBlocked: Bool {
+        group != nil && composerDraft.groupRecipient != nil && (groupRecipient == nil || actions.sendToGroupMember == nil)
+    }
+
+    private var canRestoreComposerFocus: Bool {
+        restoreComposerFocus && canSend && scenePhase == .active
+            && !choosingGroupRecipient && !showsPhotoPicker && !showsFilePicker
+            && openContent == nil && chatMenu == nil && instructionTarget == nil && !showsDraftEditor
+            && !showsMembers && !showsPackPicker && !showsSearch && !showsGroupRoom
+    }
+
+    private func holdComposerFocus() {
+        restoreComposerFocus = composerFocused
+        composerFocused = false
+    }
+
+    private func openDraftEditor() {
+        guard canSend, !savingDraft else { return }
+        holdComposerFocus()
+        showsDraftEditor = true
+    }
+
+    private func groupRecipientPicker(_ group: WolfpackChatGroup, palette: WolfpackPalette) -> some View {
+        MemberPanel(title: "Who should reply?", palette: palette, close: { choosingGroupRecipient = false }) {
+            ScrollView {
+                VStack(spacing: 6) {
+                    Button {
+                        composerDraft.groupRecipient = nil
+                        choosingGroupRecipient = false
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: "person.2").frame(width: 28).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Group default").fontWeight(.semibold)
+                                if let coordinator = group.members.first {
+                                    Text(coordinator.name + " leads")
+                                        .font(WolfpackType.font(13, relativeTo: .caption))
+                                        .foregroundStyle(palette.quiet)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            if groupRecipient == nil { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 11))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(groupRecipient == nil ? .isSelected : [])
+                    ForEach(group.members) { wolf in
+                        MemberRow(member: wolf, selected: groupRecipient?.id == wolf.id, palette: palette) {
+                            composerDraft.groupRecipient = wolf.id
+                            choosingGroupRecipient = false
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func chooseGroupRecipient() {
+        holdComposerFocus()
+        choosingGroupRecipient = true
+    }
+
+    private func rail(_ palette: WolfpackPalette) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 6) {
+                if actions.createGroup != nil || !groups.isEmpty {
+                    iconButton("Group chats", icon: "person.2", palette: palette) { showsMembers = true }
+                }
+                ForEach(members) { item in
+                    Button {
+                        actions.selectMember(item)
+                    } label: {
+                        face(item, size: 36)
+                            .frame(width: 44, height: 44)
+                            .background(group == nil && item.id == member.id ? palette.hover : .clear, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Chat with " + item.name)
+                    .accessibilityAddTraits(group == nil && item.id == member.id ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 10)
+        }
+        .scrollIndicators(.hidden)
+        .frame(width: sizeClass == .compact ? 54 : 78)
+        .background(palette.rail.ignoresSafeArea(edges: .vertical))
+        .accessibilityLabel("Pack members")
+    }
+
+    private func header(_ palette: WolfpackPalette) -> some View {
+        Group {
+            if sizeClass == .compact {
+                CompactChatHeaderLayout(forceStacked: typeSize.isAccessibilitySize) {
+                    // Each slot stays a single subview, even when some actions are absent.
+                    HStack(spacing: 0) { packPickerButton() }
+                    agentPicker(palette)
+                    HStack(spacing: 0) { headerActions(palette) }
+                }
+            } else {
+                HStack(spacing: 9) {
+                    packPickerButton()
+                    Spacer(minLength: 0)
+                    agentPicker(palette)
+                    Spacer(minLength: 0)
+                    headerActions(palette)
+                }
+            }
+        }
+        .font(WolfpackType.font(13, relativeTo: .subheadline))
+        .foregroundStyle(palette.quiet)
+        .padding(.horizontal, sizeClass == .compact ? 4 : 12)
+        .frame(minHeight: sizeClass == .compact ? 50 : 58)
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
+    }
+
+    @ViewBuilder private func packPickerButton() -> some View {
+        if sizeClass == .compact, let openPackHome = actions.openPackHome {
+            Button {
+                composerFocused = false
+                openPackHome()
+            } label: {
+                PackHeaderIcon(url: packIconURL)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Pack Home for " + packName)
+            .accessibilityIdentifier("pack-home-button")
+        } else if let choosePack = actions.choosePack {
+            Button {
+                composerFocused = false
+                choosePack()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                    if sizeClass != .compact { Text(packName) }
+                }
+                .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Switch Pack, current Pack " + packName)
+        } else if sizeClass != .compact {
+            Label(packName, systemImage: "folder")
+        }
+    }
+
+    @ViewBuilder private func agentPicker(_ palette: WolfpackPalette) -> some View {
+        if chatSwitcherEnabled && (sizeClass == .compact || group != nil) {
+            Button {
+                composerFocused = false
+                showsMembers = true
+            } label: {
+                memberPill(palette, showModel: false, picker: true)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(group.map { "Switch chat, current group " + $0.name }
+                                ?? "Switch agent, current agent " + member.name)
+            .accessibilityValue(ChatUnreadBadge.label(unreadCount))
+        } else if let openModels = actions.openModels {
+            Button(action: openModels) {
+                ViewThatFits(in: .horizontal) {
+                    memberPill(palette, showModel: true)
+                    memberPill(palette, showModel: false)
+                }
+                .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Models for " + member.name)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                memberPill(palette, showModel: true)
+                memberPill(palette, showModel: false)
+            }
+        }
+    }
+
+    @ViewBuilder private func headerActions(_ palette: WolfpackPalette) -> some View {
+        if let group, actions.groupRoom != nil {
+            iconButton("Group chat details", icon: "info.circle", palette: palette) {
+                holdComposerFocus()
+                showsGroupRoom = true
+            }
+            .accessibilityValue(group.format.label)
+            .accessibilityIdentifier("group-room-button")
+        }
+        iconButton(packSearch == nil ? "Search chat" : "Search messages", icon: "magnifyingglass", palette: palette) {
+            openSearch()
+        }
+        if let openLibrary = actions.openLibrary {
+            iconButton("Open Library", icon: "books.vertical", palette: palette) {
+                composerFocused = false
+                openLibrary()
+            }
+        }
+        if let openSettings {
+            iconButton("Settings", icon: "gearshape", palette: palette) {
+                composerFocused = false
+                openSettings()
+            }
+        }
+    }
+
+    private func memberPill(_ palette: WolfpackPalette, showModel: Bool, picker: Bool = false) -> some View {
+        let wrapsName = sizeClass == .compact || typeSize.isAccessibilitySize
+        let shape = RoundedRectangle(cornerRadius: 16)
+        return HStack(spacing: 6) {
+            if let group {
+                GroupChatFaces(group: group, size: sizeClass == .compact ? 19 : 23, palette: palette)
+            } else {
+                face(member, size: 25)
+            }
+            Text(group.map { sizeClass == .compact ? $0.compactName : $0.shortName } ?? member.name)
+                .minimumScaleFactor(group == nil ? 1 : 0.9)
+                .font(WolfpackType.font(15, relativeTo: .headline, weight: .semibold))
+                .foregroundStyle(palette.ink)
+                .lineLimit(wrapsName ? nil : 1)
+                .fixedSize(horizontal: false, vertical: wrapsName)
+                .multilineTextAlignment(wrapsName ? .center : .leading)
+            if showModel, let model {
+                Text("· " + model).lineLimit(1)
+            }
+            if picker {
+                if unreadCount > 0 {
+                    Circle().fill(palette.accent).frame(width: 6, height: 6).accessibilityHidden(true)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3)
+        .background(palette.surface, in: shape)
+        .overlay { shape.strokeBorder(palette.line) }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var transcriptEntries: [WolfpackChatEntry] {
+        guard group == nil else { return entries }
+        // Order only the rendered rows, after the timeline and local outbox are combined.
+        var history: [WolfpackChatEntry] = []
+        var live: [WolfpackChatEntry] = []
+        for entry in entries {
+            switch entry.content {
+            case .task(let author, _), .preparing(let author, _):
+                if author.id == member.id {
+                    live.append(entry)
+                } else {
+                    history.append(entry)
+                }
+            default:
+                history.append(entry)
+            }
+        }
+        return history + live
+    }
+
+    private func transcript(_ palette: WolfpackPalette) -> some View {
+        ScrollViewReader { reader in
+            let entries = transcriptEntries
+            let latestReply = entries.last { entry in
+                if case .reply = entry.content { return true }
+                return false
+            }?.id
+            let destination = transcriptDestination
+            let content = ScrollView {
+                LazyVStack(spacing: 0) {
+                    if entries.isEmpty {
+                        if let group, let coordinator = group.members.first {
+                            VStack(spacing: 8) {
+                                GroupChatFaces(group: group, size: 48, palette: palette)
+                                Text(group.rosterName)
+                                    .font(WolfpackType.font(18, relativeTo: .headline, weight: .semibold))
+                                Text(coordinator.name + " leads this chat.")
+                                    .font(WolfpackType.font(14, relativeTo: .subheadline))
+                                    .foregroundStyle(palette.quiet)
+                            }
+                            .multilineTextAlignment(.center)
+                            .padding(.vertical, 24)
+                        } else {
+                            face(member, size: 70)
+                                .padding(.vertical, 24)
+                        }
+                    }
+                    ForEach(entries) { entry in
+                        VStack(spacing: 0) {
+                            if entry.id == firstUnread { unreadDivider(palette) }
+                            row(entry, palette: palette, showsReplyActions: entry.id == latestReply)
+                                .background {
+                                    if highlightedEntry == entry.id {
+                                        RoundedRectangle(cornerRadius: 16).fill(palette.accent.opacity(0.12))
+                                    }
+                                }
+                        }
+                        .padding(.top, entry.id == entries.first?.id ? 0 : transcriptSpacing(before: entry))
+                        .onGeometryChange(for: Bool.self) { proxy in
+                            guard let viewport = proxy.bounds(of: .scrollView) else { return false }
+                            return viewport.midY >= 0 && viewport.midY < proxy.size.height
+                        } action: { atCenter in
+                            if atCenter && canRemember(entry) { viewportEntry = entry.id }
+                        }
+                        .id(entry.id)
+                    }
+                    Color.clear.frame(height: 1).padding(.top, 17).id("chat-bottom").accessibilityHidden(true)
+                }
+                .padding(.top, 19)
+                .padding(.horizontal, sizeClass == .compact ? 14 : 24)
+                .padding(.bottom, 10)
+                .frame(maxWidth: 798)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: legacyTranscriptGeometry?.viewportHeight,
+                       alignment: entries.isEmpty ? .center : .bottom)
+                .onGeometryChange(for: TranscriptGeometry?.self) { proxy in
+                    guard let viewport = proxy.bounds(of: .scrollView) else { return nil }
+                    return TranscriptGeometry(contentHeight: proxy.size.height, viewportHeight: viewport.height,
+                                              distanceToBottom: proxy.size.height - viewport.maxY)
+                } action: { geometry in
+                    guard let geometry else { return }
+                    if #available(iOS 18, *) {
+                        // The lazy stack can resolve its initial anchor before the transcript has laid out.
+                        guard needsInitialTranscriptScroll, !entries.isEmpty, geometry.viewportHeight > 0 else { return }
+                        needsInitialTranscriptScroll = false
+                        if followsLatest && !isScrollingByHand && destination == nil { reader.scrollTo("chat-bottom", anchor: .bottom) }
+                        return
+                    }
+                    let previous = legacyTranscriptGeometry
+                    legacyTranscriptGeometry = geometry
+                    viewportAtLatest = geometry.distanceToBottom <= 44
+                    guard let previous else {
+                        if destination == nil { reader.scrollTo("chat-bottom", anchor: .bottom) }
+                        return
+                    }
+                    if geometry.contentHeight != previous.contentHeight || geometry.viewportHeight != previous.viewportHeight {
+                        if followsLatest { reader.scrollTo("chat-bottom", anchor: .bottom) }
+                    } else {
+                        followsLatest = geometry.distanceToBottom <= 44
+                        if let location, location.resumesReading, jumpApplied != location { return }
+                        if destination == nil || jumpApplied == destination { tracksReading = true }
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .modifier(LegacyChatPan(enabled: usesTranscriptSwipes && !switcherPresented.wrappedValue,
+                                    start: .transcriptMenu, movesRight: true,
+                                    changed: { transcriptMenuReveal = $0 }) { distance, _ in
+                if distance >= ChatSwipe.edgeCommitDistance { switcherPresented.wrappedValue = true }
+            })
+            .accessibilityLabel("Conversation with " + (group?.name ?? member.name))
+            .accessibilityIdentifier("chat-transcript")
+            .task(id: destination) {
+                highlightedEntry = nil
+                guard let destination else { return }
+                let anchor: UnitPoint
+                if case .designDecision? = entries.first(where: { $0.id == destination.entry })?.content {
+                    anchor = .top
+                } else {
+                    anchor = .center
+                }
+                tracksReading = false
+                followsLatest = false
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                reader.scrollTo(destination.entry, anchor: anchor)
+                // A long jump can first land on an estimated position before the lazy rows lay out.
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                if !isScrollingByHand && !followsLatest { reader.scrollTo(destination.entry, anchor: anchor) }
+                if destination.catchUp || destination.resumesReading {
+                    // The second scroll can expose the latest replies in a short transcript.
+                    do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                    jumpApplied = destination
+                    if viewportAtLatest && !isScrollingByHand { followsLatest = true }
+                    return
+                }
+                jumpApplied = destination
+                highlightedEntry = destination.entry
+                do { try await Task.sleep(for: .seconds(1.25)) } catch { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { highlightedEntry = nil }
+            }
+            ZStack(alignment: .bottom) {
+                if #available(iOS 18, *) {
+                    content
+                        .defaultScrollAnchor(destination == nil ? .bottom : nil, for: .initialOffset)
+                        .defaultScrollAnchor(entries.isEmpty ? .center : .bottom, for: .alignment)
+                        .onScrollPhaseChange { old, phase, context in
+                            let wasScrollingByHand = old == .interacting || old == .decelerating
+                            isScrollingByHand = phase == .interacting || phase == .decelerating
+                            if wasScrollingByHand || isScrollingByHand {
+                                needsInitialTranscriptScroll = false
+                                followsLatest = nearLatest(context.geometry)
+                                tracksReading = true
+                            }
+                        }
+                        .onScrollGeometryChange(for: Bool.self, of: nearLatest) { _, near in
+                            viewportAtLatest = near
+                            if isScrollingByHand { followsLatest = near }
+                        }
+                        .onScrollGeometryChange(for: CGFloat.self, of: { $0.containerSize.height }) { _, _ in
+                            if followsLatest && !isScrollingByHand { reader.scrollTo("chat-bottom", anchor: .bottom) }
+                        }
+                        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.height }) { _, _ in
+                            // Keep layout corrections immediate so lazy rows can settle after their height changes.
+                            if followsLatest && !isScrollingByHand {
+                                reader.scrollTo("chat-bottom", anchor: .bottom)
+                            }
+                        }
+                } else {
+                    content
+                }
+                if actions.returnToReply != nil || !followsLatest {
+                    HStack {
+                        if let returnToReply = actions.returnToReply {
+                            transcriptReturnButton(actions.returnToReplyTitle, icon: "arrow.uturn.backward", palette: palette) {
+                                composerFocused = false
+                                returnToReply()
+                            }
+                        } else if let result = searchLocation?.entry ?? packSearch?.returnAnchor {
+                            transcriptReturnButton("Back to results", icon: "magnifyingglass", palette: palette) {
+                                openSearch(restoring: result)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        if !followsLatest {
+                            Button {
+                                followsLatest = true
+                                tracksReading = false
+                                actions.rememberReading?(nil)
+                                reader.scrollTo("chat-bottom", anchor: .bottom)
+                            } label: {
+                                Image(systemName: "arrow.down")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(width: 44, height: 44)
+                                    .background(palette.surface, in: Circle())
+                                    .overlay { Circle().strokeBorder(palette.line) }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Jump to latest")
+                            .accessibilityIdentifier("chat-jump-to-latest")
+                        }
+                    }
+                    .frame(maxWidth: 798)
+                    .padding(12)
+                }
+            }
+        }
+    }
+
+    private func openSearch(restoring result: String? = nil) {
+        composerFocused = false
+        searchReturnAnchor = result
+        showsSearch = true
+    }
+
+    private func transcriptReturnButton(_ title: String, icon: String, palette: WolfpackPalette,
+                                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                .foregroundStyle(palette.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(palette.surface, in: Capsule())
+                .overlay { Capsule().strokeBorder(palette.line) }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func unreadDivider(_ palette: WolfpackPalette) -> some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(palette.accent.opacity(0.35)).frame(height: 1)
+            Text("Unread")
+                .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(palette.accent)
+                .accessibilityAddTraits(.isHeader)
+            Rectangle().fill(palette.accent.opacity(0.35)).frame(height: 1)
+        }
+        .padding(.bottom, 10)
+    }
+
+    private struct TranscriptGeometry: Equatable, Sendable {
+        let contentHeight: CGFloat
+        let viewportHeight: CGFloat
+        let distanceToBottom: CGFloat
+    }
+
+    private func transcriptSpacing(before entry: WolfpackChatEntry) -> CGFloat {
+        switch entry.content {
+        case .preparing, .task: 4
+        default: 17
+        }
+    }
+
+    @available(iOS 18, *)
+    private func nearLatest(_ geometry: ScrollGeometry) -> Bool {
+        geometry.visibleRect.maxY >= geometry.contentSize.height - 44
+    }
+
+    @ViewBuilder
+    private func row(_ entry: WolfpackChatEntry, palette: WolfpackPalette, showsReplyActions: Bool) -> some View {
+        if let addressedTo = entry.addressedTo {
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 4) {
+                    face(addressedTo, size: 16).accessibilityHidden(true)
+                    Text("To " + addressedTo.name)
+                        .font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
+                        .foregroundStyle(palette.quiet)
+                }
+                .padding(.trailing, 4)
+                rowContent(entry, palette: palette, showsReplyActions: showsReplyActions)
+            }
+        } else {
+            rowContent(entry, palette: palette, showsReplyActions: showsReplyActions)
+        }
+    }
+
+    @ViewBuilder
+    private func rowContent(_ entry: WolfpackChatEntry, palette: WolfpackPalette, showsReplyActions: Bool) -> some View {
+        switch entry.content {
+        case .owner(let text):
+            replyable(entry, text: text, author: nil, palette: palette)
+        case .attachments(let attachments, let caption, let delivery):
+            attachmentMessage(entry, attachments: attachments, caption: caption, delivery: delivery, palette: palette)
+        case .outgoing(let text, let delivery):
+            VStack(alignment: .trailing, spacing: 5) {
+                bubble(entry, text: text, by: nil, palette: palette,
+                       received: delivery == .accepted)
+                switch delivery {
+                case .sending:
+                    Text("Sending…")
+                case .waitingForConnection, .paused:
+                    queuedDelivery(entry, paused: delivery == .paused, palette: palette)
+                case .accepted:
+                    EmptyView()
+                case .chooseTeammate:
+                    Label("Needs a recipient", systemImage: "exclamationmark.circle")
+                    if canAskTeammate {
+                        Button {
+                            teammateDraft = .init(text: text, failedID: entry.id)
+                        } label: {
+                            Label("Choose teammate", systemImage: "person.2")
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                                .background(palette.surface, in: Capsule())
+                                .overlay { Capsule().strokeBorder(palette.line) }
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(palette.ink)
+                    } else {
+                        Text("Choose a teammate by name")
+                    }
+                case .failed(let reason):
+                    if let retrySend = actions.retrySend {
+                        Button("Tap to retry") { retrySend(entry.id) }
+                            .accessibilityLabel("Retry sending message")
+                            .accessibilityHint(reason)
+                    }
+                    Text(reason)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            .font(WolfpackType.font(12, relativeTo: .caption))
+            .foregroundStyle(palette.quiet)
+        case .preparing(let member, let progress):
+            taskActivity(member, progress: progress, taskID: nil, palette: palette)
+        case .failure(let failure):
+            ChatFailureRow(failure: failure, palette: palette, retry: actions.recover)
+                .id(failure.recovery?.attempt)
+        case .reply(let member, let text):
+            replyable(entry, text: text, author: member, palette: palette, showsReplyActions: showsReplyActions)
+        case .githubActivity(let card):
+            GitHubActivityView(entryID: entry.id, card: card, palette: palette) {
+                composerFocused = false
+                activityID = entry.id
+            }
+        case .question(let member, let question):
+            VStack(alignment: .leading, spacing: 6) {
+                byline(member, timestamp: entry.timestamp, palette: palette)
+                QuestionCard(question: question, palette: palette, submit: actions.answerQuestion, stop: actions.stopQuestion)
+                    .id(question.version)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .designDecision(let member, let decision):
+            VStack(alignment: .leading, spacing: 6) {
+                byline(member, timestamp: entry.timestamp, palette: palette)
+                DesignDecisionCard(decision: decision, palette: palette,
+                                   read: actions.readDesign.map { read in { try await read(decision, $0) } },
+                                   preview: { variant, bytes in
+                    composerFocused = false
+                    openContent = .design(decision, opened: variant, data: bytes)
+                }, submit: actions.submitDesign.map { submit in { try await submit(decision, $0) } })
+                .id(decision.version)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .approval(let member, let approval):
+            VStack(alignment: .leading, spacing: 6) {
+                byline(member, timestamp: entry.timestamp, palette: palette)
+                AssignmentApprovalCard(approval: approval, palette: palette, decide: actions.decideAssignment,
+                                       open: actions.openAssignment)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .task(let member, let progress):
+            taskActivity(member, progress: progress, taskID: entry.id, palette: palette)
+        case .consultation(let participants):
+            ConsultationRound(participants: participants, palette: palette,
+                              expanded: location?.entry == entry.id && location?.showsConsultationReplies == true) { contact in
+                actions.openConsultationReply?(entry.id, contact)
+            }
+            .frame(maxWidth: .infinity)
+        case .teammates(let members, let state):
+            if let view = actions.viewTeammates {
+                Button { view(entry.id) } label: {
+                    contact(members, state: state, palette: palette, link: true)
+                }
+                .buttonStyle(.plain)
+            } else {
+                contact(members, state: state, palette: palette, link: false)
+            }
+        }
+    }
+
+    private func taskActivity(_ member: WolfpackMember, progress: WolfpackProgress, taskID: String?, palette: WolfpackPalette) -> some View {
+        let queued = progress.status == .queued
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                if !queued { face(member, size: 19).accessibilityHidden(true) }
+                ActivityLine(progress: progress, palette: palette)
+                if let taskID, let view = actions.viewTask {
+                    iconButton("View task", icon: "arrow.up.right", palette: palette) { view(taskID) }
+                }
+                if let taskID, let title = progress.instructionTarget, actions.addInstruction != nil {
+                    Button {
+                        composerFocused = false
+                        instructionTarget = .init(id: taskID, title: title)
+                    } label: {
+                        Label("Add instruction", systemImage: "text.badge.plus")
+                            .font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 4)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.accent)
+                    .accessibilityLabel("Add instruction")
+                    .accessibilityHint(title)
+                    .accessibilityIdentifier("task-instruction-" + taskID)
+                    .disabled(instructionTarget != nil)
+                }
+            }
+            if let status = progress.instructionStatus {
+                Label(status.label, systemImage: status == .saved ? "checkmark" : "checkmark.circle")
+                    .font(WolfpackType.font(12, relativeTo: .caption))
+                    .foregroundStyle(palette.accent)
+                    .padding(.leading, queued ? 0 : 25)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func byline(_ author: WolfpackMember?, timestamp: Date?, palette: WolfpackPalette,
+                        received: Bool = false, saved: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            if let author { face(author, size: 19) }
+            Text(author?.name ?? "You").fontWeight(.semibold)
+            if author?.isOutsideAgent == true { OutsideAgentBadge(palette: palette) }
+            if let timestamp { Text(timestamp, style: .time) }
+            if saved {
+                Image(systemName: "bookmark.fill")
+                    .foregroundStyle(palette.accent)
+                    .accessibilityLabel("Saved message")
+            }
+            if received {
+                SentCheck(palette: palette)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: received)
+        .font(WolfpackType.font(12, relativeTo: .caption))
+        .foregroundStyle(palette.quiet)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func replyable(_ entry: WolfpackChatEntry, text: String, author: WolfpackMember?, palette: WolfpackPalette,
+                           showsReplyActions: Bool = false) -> some View {
+        let message = ChatMessageReader.Message(entry: entry, text: text, author: author, canReply: true)
+        let prepare = { prepareReply(to: message.quote) }
+        let react: ((String) -> Void)? = actions.react.map { send in
+            { emoji in send(entry.id, emoji, entry.reactions.first { $0.emoji == emoji }?.mine != true) }
+        }
+        let showActions = { chatMenu = .message(message, react: react) }
+        return VStack(alignment: author == nil ? .trailing : .leading, spacing: 3) {
+            bubble(entry, text: text, by: author, palette: palette,
+                   received: entry.received, selectable: !canSend,
+                   replyGesture: ReplyGesture(enabled: canSend, showsReadActions: actions.setSavedMessage != nil,
+                                              swipeRight: sizeClass == .compact && !usesTranscriptSwipes,
+                                              start: usesTranscriptSwipes ? .transcriptReply : (sizeClass == .compact ? .interior : .anywhere),
+                                              chatWidth: chatWidth, palette: palette, reply: prepare,
+                                              showActions: showActions))
+            reactionChips(entry.reactions, react: react, palette: palette)
+            if showsReplyActions, let author {
+                HStack(spacing: 0) {
+                    iconButton("Copy reply from " + author.name, icon: "doc.on.doc", palette: palette) {
+                        copyMessage(message.quote)
+                    }
+                    iconButton("More actions for reply from " + author.name, icon: "ellipsis", palette: palette,
+                               perform: showActions)
+                }
+            }
+        }
+    }
+
+    private func copyMessage(_ quote: WolfpackChatEntry.Quote) {
+        UIPasteboard.general.string = quote.text
+        messageSaveFeedback = .init(message: quote.id, title: "Message copied", icon: "checkmark", failed: false)
+        UIAccessibility.post(notification: .announcement, argument: "Message copied")
+    }
+
+    private func prepareReply(to quote: WolfpackChatEntry.Quote) {
+        guard canSend else { return }
+        composerDraft.quote = quote
+        composerFocused = true
+    }
+
+    @ViewBuilder
+    private func reactionChips(_ reactions: [WolfpackChatEntry.Reaction], react: ((String) -> Void)?, palette: WolfpackPalette) -> some View {
+        if !reactions.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(reactions) { reaction in
+                    let name = QuickReaction(rawValue: reaction.emoji)?.label ?? reaction.emoji
+                    let label = "\(name), \(reaction.count) reactions" + (reaction.mine ? ", includes yours" : "")
+                    let chip = Text("\(reaction.emoji) \(reaction.count)")
+                        .font(.caption)
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(reaction.mine ? palette.accent.opacity(0.18) : palette.surface, in: Capsule())
+                        .overlay { Capsule().strokeBorder(reaction.mine ? palette.accent : palette.line) }
+                    if let react {
+                        Button { react(reaction.emoji) } label: {
+                            chip.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(label)
+                        .accessibilityHint(reaction.mine ? "Remove your reaction" : "Add your reaction")
+                    } else {
+                        chip.accessibilityLabel(label)
+                    }
+                }
+            }
+        }
+    }
+
+    private func quotePreview(_ quote: WolfpackChatEntry.Quote, palette: WolfpackPalette, excerptLines: Int = 2) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(quote.sender).fontWeight(.semibold).foregroundStyle(palette.ink)
+            Text(quote.text).lineLimit(excerptLines).foregroundStyle(palette.quiet)
+        }
+        .padding(.leading, 9)
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2).fill(palette.accent).frame(width: 3)
+        }
+        .font(WolfpackType.font(12, relativeTo: .caption))
+    }
+
+    private func bubble(_ entry: WolfpackChatEntry, text: String, by author: WolfpackMember?,
+                        palette: WolfpackPalette, received: Bool = false, selectable: Bool = true,
+                        replyGesture: ReplyGesture? = nil) -> some View {
+        let mine = author == nil
+        let shell = UnevenRoundedRectangle(
+            topLeadingRadius: 16, bottomLeadingRadius: mine ? 16 : 5,
+            bottomTrailingRadius: mine ? 5 : 16, topTrailingRadius: 16
+        )
+        let content = VStack(alignment: mine ? .trailing : .leading, spacing: 5) {
+            byline(author, timestamp: entry.timestamp, palette: palette,
+                   received: received, saved: savedMessageIDs.contains(entry.id))
+            VStack(alignment: .leading, spacing: 6) {
+                if let quote = entry.quote {
+                    if quote.thread != nil || quote.crossPack == true, let open = actions.openQuote {
+                        Button {
+                            composerFocused = false
+                            open(quote, entry.id)
+                        } label: {
+                            HStack(alignment: .top, spacing: 7) {
+                                quotePreview(quote, palette: palette)
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open original message from " + quote.sender)
+                    } else {
+                        quotePreview(quote, palette: palette)
+                    }
+                }
+                ChatMessageText(text: text, markdown: !mine, selectable: selectable, palette: palette) {
+                    composerFocused = false
+                    openContent = .message(.init(entry: entry, text: text, author: author, canReply: replyGesture != nil))
+                }
+                .equatable()
+            }
+                .padding(.vertical, 9)
+                .padding(.horizontal, 12)
+                .background(mine ? palette.mine : palette.bubble, in: shell)
+        }
+        return Group {
+            if let replyGesture { content.modifier(replyGesture) }
+            else { content }
+        }
+        .containerRelativeFrame(.horizontal, alignment: mine ? .trailing : .leading) { width, _ in
+            min(width * 0.91, 620)
+        }
+        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+    }
+
+    private func connectionNotice(_ text: String, palette: WolfpackPalette) -> some View {
+        HStack(spacing: 8) {
+            if retryConnection != nil {
+                Image(systemName: "arrow.clockwise").accessibilityHidden(true)
+            }
+            Text(text)
+                .lineLimit(2)
+            if let retryConnection {
+                Spacer()
+                Button("Retry now", action: retryConnection)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.accent)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+            }
+        }
+        .font(WolfpackType.font(13, relativeTo: .footnote))
+        .foregroundStyle(palette.quiet)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 36)
+        .background(palette.surface)
+    }
+
+    private func contact(_ members: [WolfpackMember], state: WolfpackChatEntry.TeammateState, palette: WolfpackPalette, link: Bool) -> some View {
+        HStack(spacing: 7) {
+            HStack(spacing: -7) {
+                ForEach(members.prefix(3)) { face($0, size: 24) }
+            }
+            Text(members.formattedNames)
+                .fontWeight(.semibold)
+                .foregroundStyle(palette.ink)
+                .lineLimit(1)
+            if state == .waiting {
+                WolfpackLoadingDots(palette: palette)
+                    .transition(.opacity)
+            } else if state == .replied {
+                Image(systemName: "checkmark")
+                    .foregroundStyle(palette.accent)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+            Text(state.rawValue)
+                .foregroundStyle(state == .waiting ? palette.ink : palette.quiet)
+                .contentTransition(.opacity)
+            if link { Image(systemName: "chevron.down").font(.caption) }
+        }
+        .font(WolfpackType.font(12, relativeTo: .caption))
+        .foregroundStyle(palette.quiet)
+        .padding(.horizontal, 11)
+        .frame(minHeight: 44)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.line) }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: state)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func iconButton(_ label: String, icon: String, palette: WolfpackPalette, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(palette.quiet)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func preparePhotos<Item>(_ items: [Item], load: @MainActor (Item) async throws -> Data) async {
+        guard !items.isEmpty, !loadingAttachments else { return }
+        loadingAttachments = true
+        attachmentError = nil
+        defer { if !Task.isCancelled { loadingAttachments = false } }
+        do {
+            guard items.count <= remainingAttachmentCount else { throw WolfpackChatAttachment.ImportError.tooMany }
+            var prepared: [WolfpackChatAttachment] = []
+            var bytes = remainingAttachmentBytes
+            for item in items {
+                try Task.checkCancellation()
+                let data = try await load(item)
+                let number = composerDraft.nextPhotoNumber + prepared.count
+                let photo = try await Task.detached(priority: .userInitiated) {
+                    try WolfpackChatAttachment.preparePhoto(data, number: number)
+                }.value
+                bytes -= photo.data?.count ?? 0
+                guard bytes >= 0 else { throw WolfpackChatAttachment.ImportError.tooLarge }
+                prepared.append(photo)
+            }
+            try Task.checkCancellation()
+            var updated = composerDraft
+            updated.attachments.append(contentsOf: prepared)
+            updated.nextPhotoNumber += prepared.count
+            composerDraft = updated
+        } catch {
+            if !Task.isCancelled { attachmentError = error.localizedDescription }
+        }
+    }
+
+    private var remainingAttachmentCount: Int { WolfpackChatAttachment.maxCount - composerDraft.attachments.count }
+
+    private var remainingAttachmentBytes: Int {
+        WolfpackChatAttachment.maxBatchBytes - composerDraft.attachments.reduce(0) { $0 + ($1.size ?? 0) }
+    }
+
+    private func prepareFiles() async {
+        let urls = fileURLs
+        guard !urls.isEmpty else { return }
+        loadingAttachments = true
+        attachmentError = nil
+        defer { if !Task.isCancelled { loadingAttachments = false; fileURLs = [] } }
+        do {
+            guard urls.count <= remainingAttachmentCount else { throw WolfpackChatAttachment.ImportError.tooMany }
+            let limit = remainingAttachmentBytes
+            let files = try await Task.detached(priority: .userInitiated) {
+                var remaining = limit
+                var files: [WolfpackChatAttachment] = []
+                for url in urls {
+                    let file = try WolfpackChatAttachment.prepareFile(url, remainingBytes: remaining)
+                    remaining -= file.size ?? 0
+                    files.append(file)
+                }
+                return files
+            }.value
+            try Task.checkCancellation()
+            composerDraft.attachments.append(contentsOf: files)
+        } catch {
+            if !Task.isCancelled { attachmentError = error.localizedDescription }
+        }
+    }
+
+    private func attachmentReader(_ file: WolfpackChatAttachment, event: String?) -> (() async throws -> Data)? {
+        guard let event, let hash = file.hash, let read = actions.readAttachment else { return nil }
+        return { try await read(event, hash) }
+    }
+
+    @ViewBuilder private func attachmentTile(_ file: WolfpackChatAttachment, event: String? = nil,
+                                             palette: WolfpackPalette, photos: [WolfpackChatAttachment] = [],
+                                             compactDraft: Bool = false) -> some View {
+        if file.isImage {
+            ChatPhotoTile(photo: file, palette: palette, read: attachmentReader(file, event: event),
+                          expanded: event != nil && photos.count == 1, compact: compactDraft) { data in
+                if compactDraft { holdComposerFocus() }
+                else { composerFocused = false }
+                openContent = .photos(photos, opened: file, data: data, event: event)
+            }
+        } else {
+            ChatDocumentTile(file: file, palette: palette, compact: compactDraft) {
+                if compactDraft { holdComposerFocus() }
+                else { composerFocused = false }
+                openContent = .document(file, event: event)
+            }
+        }
+    }
+
+    private func attachmentDraft(_ palette: WolfpackPalette) -> some View {
+        let photos = composerDraft.attachments.filter(\.isImage)
+        return VStack(alignment: .leading, spacing: 5) {
+            if !composerDraft.attachments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(composerDraft.attachments) { file in
+                            HStack(spacing: 0) {
+                                attachmentTile(file, palette: palette, photos: photos, compactDraft: true)
+                                iconButton("Remove " + file.name, icon: "xmark", palette: palette) {
+                                    composerDraft.attachments.removeAll { $0.id == file.id }
+                                }
+                                .disabled(loadingAttachments)
+                            }
+                            .padding(2)
+                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 11))
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                if canSend, actions.createDesignReview != nil, (2...4).contains(photos.count),
+                   photos.count == composerDraft.attachments.count {
+                    Button {
+                        composerFocused = false
+                        restoreComposerFocus = false
+                        designReview = .init(files: photos, destination: groupRecipient?.name ?? group?.name ?? member.name,
+                                             recipient: groupRecipient?.id)
+                    } label: {
+                        Label("Review designs", systemImage: "photo.on.rectangle.angled")
+                            .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.accent)
+                    .disabled(loadingAttachments || savingDraft || groupRecipientBlocked)
+                    .accessibilityIdentifier("review-draft-designs")
+                }
+            }
+            if loadingAttachments { WolfpackLoadingLine("Preparing attachments…", palette: palette) }
+            if let attachmentError {
+                HStack {
+                    Text(attachmentError)
+                    Button("Dismiss", systemImage: "xmark") { self.attachmentError = nil }
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                }
+                .foregroundStyle(palette.quiet)
+            }
+        }
+    }
+
+    private func attachmentMessage(_ entry: WolfpackChatEntry, attachments: [WolfpackChatAttachment], caption: String?,
+                                   delivery: WolfpackChatEntry.Delivery?, palette: WolfpackPalette) -> some View {
+        let photos = attachments.filter(\.isImage)
+        return VStack(alignment: .trailing, spacing: 6) {
+            let received = entry.received || delivery == .accepted
+            if let caption, !caption.isEmpty {
+                bubble(entry, text: caption, by: nil, palette: palette,
+                       received: received)
+            } else if received {
+                byline(nil, timestamp: entry.timestamp, palette: palette, received: true)
+            }
+            ForEach(0..<((photos.count + 2) / 3), id: \.self) { row in
+                HStack(spacing: 6) {
+                    ForEach(photos.dropFirst(row * 3).prefix(3)) { photo in
+                        attachmentTile(photo, event: entry.id, palette: palette, photos: photos)
+                    }
+                }
+            }
+            ForEach(attachments.filter { !$0.isImage }) { file in
+                attachmentTile(file, event: entry.id, palette: palette)
+            }
+            if delivery == .sending {
+                Text("Uploading…")
+            } else if delivery == .waitingForConnection || delivery == .paused {
+                queuedDelivery(entry, paused: delivery == .paused, palette: palette)
+            } else if case .failed(let reason) = delivery {
+                if let retrySend = actions.retrySend {
+                    Button("Retry upload") { retrySend(entry.id) }
+                        .accessibilityHint(reason)
+                }
+                Text(reason).multilineTextAlignment(.trailing)
+            }
+        }
+        .font(WolfpackType.font(13, relativeTo: .caption))
+        .foregroundStyle(palette.quiet)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private func queuedDelivery(_ entry: WolfpackChatEntry, paused: Bool, palette: WolfpackPalette) -> some View {
+        HStack(spacing: 8) {
+            Label(paused ? "Send paused" : "Waiting for connection", systemImage: paused ? "pause.circle" : "clock")
+            if entry.canEditQueuedSend, let begin = actions.beginQueuedEdit, actions.saveQueuedEdit != nil {
+                Button {
+                    openingQueuedEdit = true
+                    Task {
+                        defer { openingQueuedEdit = false }
+                        guard let edit = await begin(entry.id) else { return }
+                        composerFocused = false
+                        queuedEdit = edit
+                    }
+                } label: {
+                    Text("Edit")
+                        .fontWeight(.semibold)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.accent)
+                .disabled(openingQueuedEdit)
+                .accessibilityLabel("Edit queued message")
+            }
+            if let action = paused ? actions.retrySend : actions.pauseSend {
+                Button {
+                    action(entry.id)
+                } label: {
+                    Text(paused ? "Resume" : "Pause")
+                        .fontWeight(.semibold)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.accent)
+                .disabled(openingQueuedEdit)
+                .accessibilityLabel(paused ? "Resume sending message" : "Pause sending message")
+            }
+        }
+    }
+
+    private func composerDock(_ palette: WolfpackPalette) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22)
+        return VStack(spacing: 3) {
+            if composerDraft.quote != nil || composerDraft.groupRecipient != nil || !composerDraft.attachments.isEmpty
+                || loadingAttachments || attachmentError != nil || sendError != nil {
+                composerContext(palette)
+            }
+            composer(palette)
+        }
+        .padding(4)
+        .background(palette.surface, in: shape)
+        .overlay { shape.strokeBorder(composerFocused ? palette.accent.opacity(0.65) : palette.line) }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: composerFocused)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-composer-dock")
+        .padding(.horizontal, sizeClass == .compact ? 12 : 24)
+        .padding(.bottom, 7)
+        .frame(maxWidth: 846)
+    }
+
+    private func composerContext(_ palette: WolfpackPalette) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if groupRecipientBlocked {
+                Button("Use group default") { composerDraft.groupRecipient = nil }
+                    .font(WolfpackType.font(13, relativeTo: .caption, weight: .semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.accent)
+                    .frame(minHeight: 44)
+                    .accessibilityHint("The selected wolf is unavailable for this message.")
+            } else if let recipient = groupRecipient {
+                HStack(spacing: 0) {
+                    Button(action: chooseGroupRecipient) {
+                        HStack(spacing: 7) {
+                            face(recipient, size: 23)
+                            Text("To " + recipient.name).lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .font(WolfpackType.font(13, relativeTo: .caption, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Choose who replies")
+                    .accessibilityValue(recipient.name)
+                    iconButton("Use group default", icon: "xmark", palette: palette) { composerDraft.groupRecipient = nil }
+                }
+            }
+            if let reply = composerDraft.quote {
+                HStack(spacing: 0) {
+                    quotePreview(reply, palette: palette, excerptLines: 1)
+                    Spacer(minLength: 0)
+                    iconButton("Cancel reply", icon: "xmark", palette: palette) { composerDraft.quote = nil }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Replying to " + reply.sender)
+            }
+            if !composerDraft.attachments.isEmpty || loadingAttachments || attachmentError != nil { attachmentDraft(palette) }
+            if let sendError {
+                Text(sendError).font(WolfpackType.font(13, relativeTo: .caption))
+                    .foregroundStyle(palette.quiet)
+                    .padding(.vertical, 4)
+            }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 2)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.bubble, in: RoundedRectangle(cornerRadius: 17))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-composer-context")
+    }
+
+    private func composer(_ palette: WolfpackPalette) -> some View {
+        let text = composerDraft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canAddAttachments = canSend && actions.sendAttachments != nil
+        let enabled = canSend && !showsDraftEditor && !savingDraft && !loadingAttachments && !groupRecipientBlocked
+            && (!text.isEmpty || !composerDraft.attachments.isEmpty)
+        let destination = groupRecipient?.name ?? (group == nil ? member.name : "group")
+        return HStack(alignment: .bottom, spacing: 6) {
+            if canAskTeammate && actions.attach == nil && !canAddAttachments {
+                iconButton("Ask a teammate", icon: "plus", palette: palette) {
+                    teammateDraft = .init(text: composerDraft.text, failedID: nil)
+                }
+                .background(palette.bubble, in: Circle().inset(by: 3))
+            } else if canAskTeammate || canAddAttachments {
+                iconButton("Message actions", icon: "plus", palette: palette) {
+                    chatMenu = .composer
+                }
+                .background(palette.bubble, in: Circle().inset(by: 3))
+            } else if let attach = actions.attach {
+                iconButton("Add attachment", icon: "plus", palette: palette, perform: attach)
+                    .background(palette.bubble, in: Circle().inset(by: 3))
+            }
+            if canSend, group != nil, actions.sendToGroupMember != nil, composerDraft.groupRecipient == nil {
+                iconButton("Choose who replies", icon: "at", palette: palette, perform: chooseGroupRecipient)
+                    .background(palette.bubble, in: Circle().inset(by: 3))
+                    .accessibilityValue("Group default")
+            }
+            TextField("Message " + destination + "…", text: $composerDraft.text, axis: .vertical)
+                .font(WolfpackType.font(17, relativeTo: .body))
+                .lineLimit(typeSize.isAccessibilitySize ? 1...2 : 1...5)
+                .padding(.vertical, 11)
+                .padding(.leading, actions.attach == nil && !canAskTeammate && !canAddAttachments ? 10 : 0)
+                .accessibilityLabel("Message " + destination)
+                .focused($composerFocused)
+            if canSend && !savingDraft && (text.count >= (typeSize.isAccessibilitySize ? 35 : 80)
+                || composerDraft.text.contains(where: \.isNewline)
+                || (!canAskTeammate && !canAddAttachments && !text.isEmpty)) {
+                iconButton("Expand draft", icon: "arrow.up.left.and.arrow.down.right", palette: palette,
+                           perform: openDraftEditor)
+            }
+            Button {
+                let outgoing = composerDraft
+                let recipient = groupRecipient
+                savingDraft = true
+                sendError = nil
+                sendFeedback += 1
+                followsLatest = true
+                Task {
+                    defer { savingDraft = false }
+                    do {
+                        if let recipient, let sendToGroupMember = actions.sendToGroupMember {
+                            try await sendToGroupMember(text, outgoing.attachments, outgoing.quote, recipient)
+                        } else if outgoing.attachments.isEmpty {
+                            try await actions.send(text, outgoing.quote)
+                        } else if let sendAttachments = actions.sendAttachments {
+                            try await sendAttachments(text, outgoing.attachments, outgoing.quote)
+                        } else {
+                            return
+                        }
+                        if composerDraft == outgoing {
+                            composerDraft = .init()
+                            attachmentError = nil
+                        }
+                    } catch {
+                        sendError = error.localizedDescription
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.surface)
+                    .frame(width: 34, height: 34)
+                    .background(palette.ink.opacity(enabled ? 1 : 0.28), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .accessibilityLabel("Send message")
+        }
+    }
+
+    private func pickPhotos() {
+        holdComposerFocus()
+        showsPhotoPicker = true
+    }
+
+    @ViewBuilder
+    private func menuContents(_ menu: ChatMenu, palette: WolfpackPalette) -> some View {
+        switch menu {
+        case .composer:
+            if actions.setMessageVisibility != nil, !hiddenMessages.isEmpty {
+                menuButton("Hidden messages", icon: "eye.slash") { showsHiddenMessages = true }
+            }
+            if canSend && !savingDraft {
+                menuButton("Expand draft", icon: "arrow.up.left.and.arrow.down.right", action: openDraftEditor)
+            }
+            if canSend && actions.sendAttachments != nil {
+                menuButton("Add photos", icon: "photo.on.rectangle", action: pickPhotos)
+                    .disabled(loadingAttachments || remainingAttachmentCount <= 0)
+                menuButton("Add files", icon: "paperclip") {
+                    holdComposerFocus()
+                    showsFilePicker = true
+                }
+                .disabled(loadingAttachments || remainingAttachmentCount <= 0)
+                PasteButton(supportedContentTypes: [.image]) { items in
+                    chatMenu = nil
+                    pastedPhotos = items
+                }
+                .tint(palette.accent)
+                .frame(minHeight: 44)
+                .padding(.leading, 10)
+                .disabled(loadingAttachments || remainingAttachmentCount <= 0)
+                .accessibilityLabel("Paste images")
+            }
+            if let attach = actions.attach {
+                menuButton("Add attachment", icon: "paperclip", action: attach)
+            }
+            if canAskTeammate {
+                menuButton("Ask a teammate", icon: "person.2") {
+                    composerFocused = false
+                    teammateDraft = .init(text: composerDraft.text, failedID: nil)
+                }
+                .disabled(!composerDraft.attachments.isEmpty || loadingAttachments)
+            }
+        case .message(let message, let react):
+            let quote = message.quote
+            if let react {
+                HStack(spacing: 2) {
+                    ForEach(QuickReaction.allCases, id: \.self) { emoji in
+                        Button {
+                            chatMenu = nil
+                            react(emoji.rawValue)
+                        } label: {
+                            Text(emoji.rawValue).font(.title2)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("React with " + emoji.label)
+                    }
+                }
+                Rectangle().fill(palette.line).frame(height: 1)
+            }
+            if canSend {
+                menuButton("Reply", icon: "arrowshape.turn.up.left") { prepareReply(to: quote) }
+            }
+            if canSend && actions.handoff != nil && (!actions.handoffRecipients.isEmpty || actions.prepareChiefHandoff != nil) {
+                menuButton("Send to agent", icon: "paperplane") {
+                    composerFocused = false
+                    handoffQuote = quote
+                }
+            }
+            if actions.setSavedMessage != nil {
+                let saved = savedMessageIDs.contains(quote.id)
+                menuButton(saved ? "Remove saved message" : "Save message", icon: saved ? "bookmark.slash" : "bookmark") {
+                    toggleSavedMessage(quote.id)
+                }
+                .disabled(changingSavedMessages.contains(quote.id))
+            }
+            menuButton("Copy message", icon: "doc.on.doc") { copyMessage(quote) }
+            menuButton("Select text", icon: "text.cursor") { openContent = .message(message) }
+            if actions.setMessageVisibility != nil, visibilityEligibleIDs.contains(quote.id) {
+                menuButton("Hide from chat", icon: "eye.slash") { changeMessageVisibility(quote.id, visible: false) }
+                    .disabled(changingVisibility.contains(quote.id))
+            }
+        }
+    }
+
+    private func changeMessageVisibility(_ id: String, visible: Bool) {
+        guard let update = actions.setMessageVisibility, changingVisibility.insert(id).inserted else { return }
+        visibilityError = nil
+        Task {
+            defer { changingVisibility.remove(id) }
+            do {
+                try await update(id, visible)
+                if visible {
+                    if lastHiddenMessage == id { lastHiddenMessage = nil }
+                } else { lastHiddenMessage = id }
+                let title = visible ? "Message restored" : "Message hidden"
+                messageSaveFeedback = .init(message: id, title: title, icon: "checkmark", failed: false)
+                UIAccessibility.post(notification: .announcement, argument: title)
+            } catch {
+                let title = visible ? "Couldn’t restore message" : "Couldn’t hide message"
+                visibilityError = title
+                messageSaveFeedback = .init(message: id, title: title, icon: "exclamationmark.circle", failed: true)
+                UIAccessibility.post(notification: .announcement, argument: title)
+            }
+        }
+    }
+
+    private func toggleSavedMessage(_ id: String) {
+        guard let update = actions.setSavedMessage, changingSavedMessages.insert(id).inserted else { return }
+        let next = !savedMessageIDs.contains(id)
+        Task {
+            defer { changingSavedMessages.remove(id) }
+            let feedback: MessageSaveFeedback
+            do {
+                try await update(id, next)
+                feedback = .init(message: id, title: next ? "Message saved" : "Removed from saved messages",
+                                 icon: next ? "bookmark.fill" : "bookmark.slash", failed: false)
+            } catch {
+                feedback = .init(message: id, title: next ? "Couldn’t save message" : "Couldn’t remove saved message",
+                                 icon: "exclamationmark.circle", failed: true)
+            }
+            messageSaveFeedback = feedback
+            UIAccessibility.post(notification: .announcement, argument: feedback.title)
+        }
+    }
+
+    private func menuButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            chatMenu = nil
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .font(WolfpackType.font(15, relativeTo: .body))
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct MessageSaveFeedback: Equatable {
+    let message: String
+    let title: String
+    let icon: String
+    let failed: Bool
+}
+
+private struct TaskInstructionTarget {
+    let id: String
+    let title: String
+}
+
+private enum ChatMenu {
+    case composer
+    case message(ChatMessageReader.Message, react: ((String) -> Void)?)
+}
+
+private enum ChatContentPreview {
+    case photos([WolfpackChatAttachment], opened: WolfpackChatAttachment, data: Data, event: String?)
+    case document(WolfpackChatAttachment, event: String?)
+    case message(ChatMessageReader.Message)
+    case design(PackDesignDecision, opened: PackDesignDecision.Variant, data: Data)
+}
+
+private struct ChatMenuOverlay<MenuContent: View>: ViewModifier {
+    @Binding var active: ChatMenu?
+    let palette: WolfpackPalette
+    @ViewBuilder var menu: (ChatMenu) -> MenuContent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let isOpen = active != nil
+        content
+            .accessibilityHidden(isOpen)
+            .overlay(alignment: .bottomLeading) {
+                if let active {
+                    Color.black.opacity(palette.dark ? 0.30 : 0.16)
+                        .ignoresSafeArea()
+                        .onTapGesture { self.active = nil }
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(title(active))
+                                .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
+                                .foregroundStyle(palette.quiet)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 0)
+                            Button("Close actions", systemImage: "xmark") { self.active = nil }
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44)
+                        }
+                        .padding(.leading, 9)
+                        menu(active)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(7)
+                    .frame(maxWidth: 290)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.line) }
+                    .shadow(color: .black.opacity(0.18), radius: 16, y: 7)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 62)
+                    .accessibilityAction(.escape) { self.active = nil }
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.96, anchor: .bottomLeading).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.26, dampingFraction: 0.84), value: isOpen)
+    }
+
+    private func title(_ menu: ChatMenu) -> String {
+        switch menu {
+        case .composer: "Add to message"
+        case .message: "Message actions"
+        }
+    }
+}
+
+private enum QuickReaction: String, CaseIterable {
+    case like = "👍", love = "❤️", laugh = "😂", celebrate = "🎉", eyes = "👀"
+
+    var label: String {
+        switch self {
+        case .like: "Thumbs up"
+        case .love: "Heart"
+        case .laugh: "Laugh"
+        case .celebrate: "Celebrate"
+        case .eyes: "Eyes"
+        }
+    }
+}
+
+private struct SentCheck: View {
+    let palette: WolfpackPalette
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+
+    var body: some View {
+        let settled = visible || reduceMotion
+        Image(systemName: "checkmark")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(palette.accent)
+            .frame(width: 15, height: 15)
+            .background(palette.accent.opacity(0.13), in: Circle())
+            .overlay { Circle().strokeBorder(palette.accent.opacity(0.2), lineWidth: 1) }
+            .rotation3DEffect(.degrees(settled ? 0 : -55), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
+            .scaleEffect(settled ? 1 : 0.55)
+            .opacity(settled ? 1 : 0)
+            .accessibilityLabel("Sent")
+            .onAppear {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.62)) {
+                    visible = true
+                }
+            }
+    }
+}
+
+private struct ReplyGesture: ViewModifier {
+    private static let threshold: CGFloat = 52
+    let enabled: Bool
+    let showsReadActions: Bool
+    let swipeRight: Bool
+    let start: LegacyChatPan.Start
+    let chatWidth: CGFloat
+    let palette: WolfpackPalette
+    let reply: () -> Void
+    let showActions: () -> Void
+    @GestureState private var swiftUIDistance: CGFloat = 0
+    @State private var legacyDistance: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var distance: CGFloat { max(swiftUIDistance, legacyDistance) }
+    private var ready: Bool { distance >= Self.threshold }
+    private var travel: CGFloat { min(44, distance * 0.65) }
+
+    func body(content: Content) -> some View {
+        if enabled {
+            withLongPress(content)
+                .accessibilityAction(named: Text("Message actions"), showActions)
+                .offset(x: reduceMotion ? 0 : travel * (swipeRight ? 1 : -1))
+                .background(alignment: swipeRight ? .leading : .trailing) {
+                    if !reduceMotion {
+                        Image(systemName: "arrowshape.turn.up.left")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(ready ? palette.canvas : palette.accent)
+                            .frame(width: 29, height: 29)
+                            .background(ready ? palette.accent : palette.surface, in: Circle())
+                            .scaleEffect(ready ? 1 : 0.84)
+                            .opacity(min(1, Double(distance) / 36))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .animation(.spring(response: 0.24, dampingFraction: 0.7), value: ready)
+                    }
+                }
+                .animation(reduceMotion ? nil : .spring(response: 0.27, dampingFraction: 0.78), value: distance > 0)
+                .sensoryFeedback(.impact(weight: .light), trigger: ready) { _, isReady in isReady }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 24, coordinateSpace: .named(ChatSwipe.space))
+                        .updating($swiftUIDistance) { value, state, _ in
+                            state = replyDistance(value) ?? 0
+                        }
+                        .onEnded { value in
+                            if let distance = replyDistance(value), distance >= Self.threshold { reply() }
+                        }, including: ChatSwipe.usesLegacyPan ? .subviews : .all
+                )
+                .modifier(LegacyChatPan(enabled: ChatSwipe.usesLegacyPan, start: start,
+                                        movesRight: swipeRight, changed: { legacyDistance = $0 },
+                                        held: showActions) { distance, _ in
+                    if distance >= Self.threshold { reply() }
+                })
+                .accessibilityAction(named: Text("Reply"), reply)
+        } else if showsReadActions {
+            content.simultaneousGesture(LongPressGesture().onEnded { _ in showActions() })
+                .accessibilityAction(named: Text("Message actions"), showActions)
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder private func withLongPress(_ content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onLongPressGesture(perform: showActions)
+        } else {
+            content
+        }
+    }
+
+    private func replyDistance(_ value: DragGesture.Value) -> CGFloat? {
+        guard start.contains(value.startLocation.x, width: chatWidth) else { return nil }
+        let distance = swipeRight ? value.translation.width : -value.translation.width
+        return ChatSwipe.isHorizontal(distance, vertical: value.translation.height) ? distance : nil
+    }
+}
+
+private struct TeammateDraft: Identifiable {
+    let id = UUID()
+    let text: String
+    let failedID: String?
+}
+
+private struct TeammateQuestion: View {
+    typealias ChiefSend = WolfpackChat.Actions.ChiefSend
+    typealias ChiefHandoff = WolfpackChat.Actions.ChiefHandoff
+    let members: [WolfpackMember]
+    let linkedMessage: WolfpackChatEntry.Quote?
+    let palette: WolfpackPalette
+    let close: () -> Void
+    let send: (String, WolfpackMember) async throws -> Bool
+    let prepareChief: (@MainActor () async throws -> ChiefHandoff?)?
+
+    @State private var question: String
+    @State private var submitting = false
+    @State private var selected: String?
+    @State private var chiefSelected = false
+    @State private var chiefHandoff: ChiefHandoff?
+    @State private var chiefAttempt: ChiefSend?
+    @State private var error: String?
+
+    init(members: [WolfpackMember], question: String, linkedMessage: WolfpackChatEntry.Quote? = nil,
+         palette: WolfpackPalette, prepareChief: (@MainActor () async throws -> ChiefHandoff?)? = nil,
+         close: @escaping () -> Void, send: @escaping (String, WolfpackMember) async throws -> Bool) {
+        self.members = members
+        self.linkedMessage = linkedMessage
+        self.palette = palette
+        self.close = close
+        self.send = send
+        self.prepareChief = prepareChief
+        _question = State(initialValue: question)
+    }
+
+    var body: some View {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recipient = members.first { $0.id == selected }
+        let recipientName = chiefSelected ? "Chief" : recipient?.name
+        let canSend = !submitting && recipientName != nil && (!text.isEmpty || linkedMessage != nil) && text.utf16.count <= 4000
+        let recoveringChief = chiefAttempt != nil || chiefHandoff?.pendingNote != nil
+        let chiefLabel = chiefHandoff?.delivered == true ? "Open in Chief" : "Retry same send"
+        MemberPanel(title: linkedMessage == nil ? "Ask a teammate" : "Send to agent", palette: palette, close: close) {
+            VStack(alignment: .leading, spacing: 10) {
+                if let linkedMessage {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(linkedMessage.sender, systemImage: "link")
+                            .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                        Text(linkedMessage.text)
+                            .font(WolfpackType.font(14, relativeTo: .subheadline))
+                            .foregroundStyle(palette.quiet)
+                            .lineLimit(3)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(11)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
+                }
+                ScrollView {
+                    LazyVStack(spacing: 5) {
+                        if chiefHandoff != nil {
+                            Button {
+                                chiefSelected = true
+                                selected = nil
+                            } label: {
+                                Label("Chief", systemImage: chiefSelected ? "checkmark.circle.fill" : "circle")
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .padding(.horizontal, 12)
+                            }
+                            .buttonStyle(.plain)
+                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
+                            .accessibilityAddTraits(chiefSelected ? .isSelected : [])
+                        }
+                        ForEach(members) { member in
+                            MemberRow(member: member, selected: member.id == selected, palette: palette) {
+                                selected = member.id
+                                chiefSelected = false
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: linkedMessage == nil ? .infinity : min(CGFloat(members.count + (chiefHandoff == nil ? 0 : 1)) * 55, 264))
+                .disabled(submitting || recoveringChief)
+                TextField(linkedMessage == nil ? "Question" : "Add a note (optional)", text: $question, axis: .vertical)
+                    .accessibilityIdentifier(linkedMessage == nil ? "teammate-question" : "agent-handoff-note")
+                    .lineLimit(linkedMessage == nil ? 3...8 : 2...5)
+                    .padding(12)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 13))
+                    .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(palette.line) }
+                    .disabled(submitting || recoveringChief)
+                if let error {
+                    Text(error).font(WolfpackType.font(13, relativeTo: .footnote)).foregroundStyle(palette.quiet)
+                }
+                if recoveringChief && chiefHandoff?.delivered != true, let chiefHandoff {
+                    Button("Discard forward") {
+                        submitting = true
+                        Task {
+                            defer { submitting = false }
+                            do { try await chiefHandoff.discard(); close() }
+                            catch { self.error = error.localizedDescription }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.quiet)
+                    .disabled(submitting)
+                }
+                Button(recoveringChief ? chiefLabel : linkedMessage != nil && recipientName != nil ? "Send to " + (recipientName ?? "") : "Send") {
+                    error = nil
+                    submitting = true
+                    Task {
+                        defer { submitting = false }
+                        do {
+                            if chiefSelected, let chiefHandoff {
+                                let attempt = chiefAttempt ?? chiefHandoff.send(text)
+                                chiefAttempt = attempt
+                                try await attempt()
+                                close()
+                            } else if let recipient, try await send(text.isEmpty ? "Review the linked message." : text, recipient) == false {
+                                error = "The message or recipient is unavailable."
+                            }
+                        } catch let problem {
+                            error = problem.localizedDescription
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .foregroundStyle(linkedMessage != nil && canSend ? palette.surface : palette.ink)
+                .background(linkedMessage != nil && canSend ? palette.accent : palette.surface, in: Capsule())
+                .overlay { Capsule().strokeBorder(palette.line) }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+        }
+        .task {
+            guard let prepareChief else { return }
+            do {
+                chiefHandoff = try await prepareChief()
+                if let note = chiefHandoff?.pendingNote {
+                    chiefSelected = true
+                    selected = nil
+                    question = note
+                }
+            }
+            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+}
+
+private struct MemberPanel<Content: View>: View {
+    let title: String
+    let palette: WolfpackPalette
+    let close: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(WolfpackType.font(21, relativeTo: .title2, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 8)
+            .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
+            content()
+        }
+        .font(WolfpackType.font(16, relativeTo: .body))
+        .foregroundStyle(palette.ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(palette.rail.ignoresSafeArea())
+        .tint(palette.accent)
+    }
+}
+
+private struct MemberRow: View {
+    let member: WolfpackMember
+    let selected: Bool
+    let palette: WolfpackPalette
+    var unread = 0
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 9) {
+                WolfpackFace(color: member.color, glasses: member.glasses).frame(width: 28, height: 28)
+                Text(member.name).fontWeight(.semibold)
+                Spacer()
+                ChatUnreadBadge(count: unread, palette: palette)
+                if selected { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
+            .background(selected ? palette.hover : palette.surface, in: RoundedRectangle(cornerRadius: 11))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(member.name)
+        .accessibilityValue(ChatUnreadBadge.label(unread))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private extension Array where Element == WolfpackMember {
+    var formattedNames: String { map(\.name).formatted(.list(type: .and)) }
+}

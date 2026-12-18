@@ -1,0 +1,740 @@
+import { githubItemLink } from './evidence-url.ts'
+import { failedStepExcerpts } from './github-job-log.ts'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { promises as fs } from 'node:fs'
+import { userInfo } from 'node:os'
+import { join } from 'node:path'
+import { githubSlug, checkoutRemotes } from '../team-evidence.ts'
+import { storedWorkspace } from '../pack-config.ts'
+import type { Pack } from '../store.ts'
+import { executable, executableDirs } from './integrations.ts'
+import { approvedRoot, allowedSources } from './sources.ts'
+import { KitError, deny, scrub, type Principal, type Row } from './contracts.ts'
+
+export const branchPattern =
+  /^(?![-./])(?!.*(?:\.\.|\/\/|@\{|\.lock(?:\/|$)))[a-zA-Z0-9_./-]{1,160}(?<![./])$/
+const oid = /^[a-f0-9]{40}$/
+export class ReviewFileDenied extends KitError {
+  path: string
+  constructor(path: string, message: string) {
+    super('denied',message)
+    this.path = path
+  }
+}
+export function reviewScriptPath(path: string) {
+  return /^\.claude\/skills\/[\w-]+\/scripts\/(?:[\w-]+\/)*[\w.-]+\.(?:[cm]?[jt]s|py|sh)$/.test(path)
+}
+export function editablePath(path: string, reviewed?: ReadonlySet<string>) {
+  const relative = reviewed?.has(path) && reviewScriptPath(path) ? path.slice('.claude/'.length) : path
+  if (
+    !path ||
+    path.length > 360 ||
+    relative
+      .split('/')
+      .some(
+        (part) =>
+          !part ||
+          part.startsWith('.') ||
+          /^(?:node_modules|vendor|credentials?|secrets?|keychains?|auth\.json)$/i.test(
+            part,
+          ) ||
+          /(?:^|[._-])(?:private-key|access-token|credentials?|secret)(?:[._-]|$)|\.(?:pem|key|p12|pfx)$/i.test(
+            part,
+          ) ||
+          !/^[a-zA-Z0-9_@+()\[\] -][a-zA-Z0-9_@+().\[\] -]*$/.test(part),
+      )
+  )
+    throw new ReviewFileDenied(
+      path,
+      'Choose a regular project source, test, or documentation path.',
+    )
+  return path
+}
+export const environment = () => ({
+  HOME: userInfo().homedir,
+  PATH: ['/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', ...executableDirs()].join(':'),
+  LC_ALL: 'C',
+  GH_HOST: 'github.com',
+  GH_PROMPT_DISABLED: '1',
+  GH_NO_UPDATE_NOTIFIER: '1',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_ALLOW_PROTOCOL: 'https',
+  GIT_LFS_SKIP_SMUDGE: '1',
+  GIT_ATTR_NOSYSTEM: '1',
+  GIT_NO_REPLACE_OBJECTS: '1',
+})
+export type ProviderCommand = (
+  file: string,
+  args: string[],
+  cwd: string,
+) => Promise<string>
+export async function ghBin() {
+  const file = executable('gh')
+  if (file) return file
+  throw new KitError(
+    'setup_required',
+    'Install GitHub CLI and sign in with repository access.',
+  )
+}
+export function checkProjectDirectoryScope(
+  p: Pack,
+  c: Principal,
+  input: Row,
+  resources: Set<string>,
+) {
+  const root = storedWorkspace(p).homebase
+  if (!root)
+    throw new KitError(
+      'setup_required',
+      'Choose a project directory as the Pack homebase.',
+    )
+  const dir = join(root, input.directory || '.')
+  if (dir !== root && !dir.startsWith(root+'/'))
+    throw new KitError('denied','Choose a directory inside the Pack homebase.','context')
+  const allowed = new Set(allowedSources(p, c).map((s) => s.id))
+  for (const s of p.rows(
+    "select id,location from kit_sources where kind='disk'",
+  )) {
+    if (
+      dir === s.location ||
+      dir.startsWith(s.location + '/') ||
+      s.location.startsWith(dir + '/')
+    ) {
+      if (!allowed.has(s.id)) throw new KitError('denied','This assignment cannot access the selected project directory. Use an approved project source.','context')
+      resources.add(s.id)
+    }
+  }
+  return dir
+}
+export async function projectDirectory(p: Pack,c: Principal,input: Row,resources: Set<string>) {
+  const dir = checkProjectDirectoryScope(p,c,input,resources)
+  if ((await approvedRoot(p,dir))!==dir) deny()
+  if (checkProjectDirectoryScope(p,c,input,resources)!==dir) deny()
+  return dir
+}
+
+export async function repository(
+  p: Pack,
+  c: Principal,
+  input: Row,
+  signal: AbortSignal,
+  resources: Set<string>,
+  resolveRemotes = checkoutRemotes,
+) {
+  const dir = await projectDirectory(p, c, input, resources)
+  const remotes = await resolveRemotes(dir, signal)
+  const repo = (remotes.find((r) => r.name === 'origin') ?? remotes[0])?.github
+  if (!repo || githubSlug('https://github.com/' + repo) !== repo)
+    throw new KitError(
+      'setup_required',
+      'Choose a homebase or project subdirectory with a GitHub remote.',
+    )
+  if (c.telegramOwnerRepository && repo.toLowerCase() !== c.telegramOwnerRepository)
+    throw new KitError('denied','Choose the Telegram owner’s configured repository.')
+  if (c.slackOperator && repo.toLowerCase() !== c.slackOperator.repository)
+    throw new KitError('denied','Choose the Slack channel’s configured repository.')
+  return repo
+}
+
+// Read ordinary source plus versioned project metadata. Writes keep their own path policy.
+function readablePath(path: string, reviewed?: ReadonlySet<string>) {
+  if (
+    path === '.github' ||
+    ['.gitignore', '.gitattributes', '.editorconfig'].includes(path)
+  )
+    return path
+  editablePath(
+    path.startsWith('.github/') ? path.slice('.github/'.length) : path,
+    path.startsWith('.github/') ? undefined : reviewed,
+  )
+  return path
+}
+type ReadApi = (endpoint: string) => Promise<any>
+
+export async function inspectRelease(api: ReadApi, repo: string, tag: string | undefined) {
+  if (!tag || /[\x00-\x20\x7f]/.test(tag) || tag.split('/').some(part => !part || part === '.' || part === '..'))
+    throw new KitError('failed', 'Choose an exact GitHub release tag.')
+  const encoded = encodeURIComponent(tag)
+  const refPath = tag.split('/').map(encodeURIComponent).join('/')
+  const [release, ref] = await Promise.all([
+    api('releases/tags/' + encoded),
+    api('git/ref/tags/' + refPath),
+  ])
+  if (release?.tag_name !== tag || release.draft !== false ||
+      typeof release.published_at !== 'string' || !Number.isFinite(Date.parse(release.published_at)))
+    throw new KitError('failed', 'GitHub did not confirm a published release for this tag.')
+  if (ref?.ref !== 'refs/tags/' + tag)
+    throw new KitError('failed', 'GitHub did not confirm the release tag reference.')
+
+  let object = ref.object
+  // Annotated tags refer to a Git object. The release's target field may be a branch name.
+  const seen = new Set<string>()
+  while (object?.type === 'tag') {
+    if (!oid.test(object.sha) || seen.has(object.sha)) break
+    seen.add(object.sha)
+    const annotated = await api('git/tags/' + object.sha)
+    if (annotated?.sha !== object.sha) break
+    object = annotated.object
+  }
+  if (object?.type !== 'commit' || !oid.test(object.sha))
+    throw new KitError('failed', 'GitHub did not resolve the release tag to a commit.')
+  const notes = typeof release.body === 'string' ? scrub(release.body) : ''
+  return {
+    url: 'https://github.com/' + repo + '/releases/tag/' + encoded,
+    revision: object.sha as string,
+    text: notes.slice(0, 6000),
+    items: [{ tag, publishedAt: release.published_at, prerelease: typeof release.prerelease === 'boolean' ? release.prerelease : null, notesTruncated: notes.length > 6000 }],
+  }
+}
+
+// Return policy evidence only. Provider omissions and empty policies have different meanings.
+export async function inspectEnvironments(api: ReadApi, name: string | undefined, page: number) {
+  const query = '?per_page=30&page=' + page
+  const summarizedPage = (records: unknown, total: unknown) => {
+    if (!Array.isArray(records) || !Number.isSafeInteger(total) || Number(total) < 0)
+      throw new KitError('failed', 'GitHub returned an incomplete deployment policy listing.')
+    return { rows: records.slice(0, 30), next: page * 30 < Number(total) ? page + 1 : null }
+  }
+  if (name === undefined) {
+    const response = await api('environments' + query)
+    const { rows, next } = summarizedPage(response.environments, response.total_count)
+    return { items: rows.map(env => ({ name: scrub(String(env.name)).slice(0, 255) })), next }
+  }
+  if (!name || name.length > 255 || /[\x00-\x1f\x7f\\]/.test(name) || name.split('/').some(s => s === '.' || s === '..'))
+    throw new KitError('failed', 'Choose an environment name from the repository listing.')
+  const route = 'environments/' + encodeURIComponent(name)
+  const env = await api(route)
+  if (typeof env.name !== 'string' || env.name.toLowerCase() !== name.toLowerCase())
+    throw new KitError('failed', 'GitHub did not confirm the selected environment.')
+  const policy = env.deployment_branch_policy
+  const bool = (value: unknown) => typeof value === 'boolean' ? value : 'unknown'
+  const details: Row = {
+    name: scrub(env.name),
+    administratorsCanBypass: bool(env.can_admins_bypass),
+    branchPolicy: policy === null ? 'unrestricted' : policy?.custom_branch_policies === true ? 'selected patterns' :
+      policy?.protected_branches === true ? 'protected branches' : 'unknown',
+    protectionRules: Array.isArray(env.protection_rules) ? env.protection_rules.map((rule: Row) => ({
+      type: scrub(String(rule.type)).slice(0, 100),
+      ...(rule.type === 'wait_timer' ? {
+        minutes: Number.isSafeInteger(rule.wait_timer) ? rule.wait_timer : 'unknown',
+      } : {}),
+      ...(rule.type === 'required_reviewers' ? {
+        preventsSelfReview: bool(rule.prevent_self_review),
+        reviewerCount: Array.isArray(rule.reviewers) ? rule.reviewers.length : 'unknown',
+      } : {}),
+    })) : 'unknown',
+  }
+  let next: number | null = null
+  if (policy?.custom_branch_policies === true) {
+    try {
+      const response = await api(route + '/deployment-branch-policies' + query)
+      const result = summarizedPage(response.branch_policies, response.total_count)
+      details.patterns = result.rows.map(rule => ({
+        type: ['branch', 'tag'].includes(rule.type) ? rule.type : 'unknown',
+        pattern: scrub(String(rule.name)).slice(0, 255),
+      }))
+      next = result.next
+    } catch (error) {
+      if (!(error instanceof KitError)) throw error
+      details.patternsError = error.message
+    }
+  }
+  return { items: [details], next }
+}
+
+export async function inspectPath(
+  api: ReadApi,
+  revision: string,
+  path: string,
+  offset: number,
+  signal: AbortSignal,
+  reviewed?: ReadonlySet<string>,
+) {
+  if (path) readablePath(path,reviewed)
+  let sha = revision
+  // Walk Git objects so symlinks and submodules are never dereferenced as regular files.
+  const components = path ? path.split('/') : []
+  for (let index = 0; index <= components.length; index++) {
+    signal.throwIfAborted()
+    const tree = await api('git/trees/' + sha)
+    if (!Array.isArray(tree.tree) || tree.truncated)
+      throw new KitError(
+        'limited',
+        'GitHub did not return the complete directory listing.',
+      )
+    if (index === components.length) {
+      if (reviewed?.has(path)) throw new ReviewFileDenied(path,'The reviewed path must be a regular source file.')
+      const names: string[] = []
+      for (const entry of tree.tree) {
+        if (!['040000', '100644', '100755'].includes(entry.mode)) continue
+        const name = (path ? path + '/' : '') + entry.path
+        try {
+          readablePath(name)
+        } catch {
+          continue
+        }
+        names.push(name + (entry.type === 'tree' ? '/' : ''))
+      }
+      return {
+        kind: 'tree' as const,
+        text: names.slice(offset, offset + 100).join('\n'),
+        next: names.length > offset + 100 ? offset + 100 : null,
+      }
+    }
+    const entry = tree.tree.find((e: Row) => e.path === components[index])
+    if (!entry || !oid.test(entry.sha))
+      throw new KitError(
+        'failed',
+        'This path does not exist at the selected revision.',
+      )
+    sha = entry.sha
+    if (entry.type === 'tree' && entry.mode === '040000') continue
+    if (
+      index !== components.length - 1 ||
+      !['100644', '100755'].includes(entry.mode) ||
+      entry.type !== 'blob'
+    )
+      throw new ReviewFileDenied(path,'The reviewed path must be a regular file in the checkout.')
+    if (entry.size > 262144)
+      throw new KitError('limited', 'File exceeds the 256 KB text limit.')
+    const blob = await api('git/blobs/' + sha)
+    if (
+      blob.encoding !== 'base64' ||
+      typeof blob.content !== 'string' ||
+      blob.size > 262144
+    )
+      deny()
+    const contents = Buffer.from(blob.content, 'base64').toString('utf8')
+    if (contents.includes('\0'))
+      throw new KitError('failed', 'Choose a text file.')
+    const redacted = scrub(contents)
+    return {
+      kind: 'blob' as const,
+      text: redacted.slice(offset, offset + 6000),
+      next: redacted.length > offset + 6000 ? offset + 6000 : null,
+    }
+  }
+  throw new KitError('failed', 'Could not read the selected path.')
+}
+
+const exec = promisify(execFile)
+export class GithubWriteRejected extends KitError {
+  readonly status: string
+  constructor(status: string) {
+    super(
+      ['401', '403'].includes(status) ? 'denied' : 'failed',
+      'GitHub rejected the update (HTTP ' +
+        status +
+        '). ' +
+        (['401', '403', '404'].includes(status)
+          ? 'Check write access to the target for the signed-in gh account.'
+          : 'Check the target state and request before retrying.'),
+    )
+    this.status=status
+  }
+}
+// Mark the exact node ready, and return the provider's confirmation from the same mutation.
+export async function markPullRequestReady(id: string, signal: AbortSignal, guard: () => void) {
+  const gh = await ghBin()
+  const query = 'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id number state isDraft baseRefName headRefOid repository{id}}}}'
+  guard()
+  try {
+    const { stdout } = await exec(gh, ['api','--hostname','github.com','graphql','-f','query='+query,'-f','id='+id],
+      { cwd: '/', env: environment(), signal, timeout: 16000, maxBuffer: 100000 })
+    const result = JSON.parse(stdout)
+    if (!result.errors?.length) return result.data?.markPullRequestReadyForReview?.pullRequest as Row | undefined
+  } catch (error) {
+    signal.throwIfAborted()
+    const diagnostic = error as { stderr?: string; stdout?: string }
+    if (/HTTP 40[13]\b/.test(diagnostic.stderr ?? '') || /"type"\s*:\s*"FORBIDDEN"/.test(diagnostic.stdout ?? ''))
+      throw new GithubWriteRejected('403')
+  }
+  throw new KitError('failed','GitHub did not confirm that the draft is ready for review.')
+}
+
+export async function supersededDraftEvidence(repo: string, draft: number, replacement: number, signal: AbortSignal) {
+  const [owner, name] = repo.split('/')
+  const gh = await ghBin()
+  const fields = 'url state isDraft baseRefName headRefOid updatedAt closingIssuesReferences(first:20){totalCount nodes{url state}}'
+  const query = 'query($owner:String!,$name:String!,$draft:Int!,$replacement:Int!){repository(owner:$owner,name:$name){nameWithOwner defaultBranchRef{name} draft:pullRequest(number:$draft){'+fields+'} replacement:pullRequest(number:$replacement){'+fields+'}}}'
+  try {
+    const { stdout } = await exec(gh, [
+      'api','--hostname','github.com','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,
+      '-F','draft='+draft,'-F','replacement='+replacement,
+    ], { cwd: '/', env: environment(), signal, timeout: 16000, maxBuffer: 100000 })
+    const result = JSON.parse(stdout)
+    if (!result.errors?.length && result.data?.repository) return result.data.repository as Row
+  } catch {
+    signal.throwIfAborted()
+  }
+  throw new KitError('failed', 'GitHub did not confirm the draft and its replacement.')
+}
+
+export async function githubRepositoryApi(repo: string, signal: AbortSignal) {
+  const gh = await ghBin()
+  return async (
+    endpoint: string,
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'GET',
+    body?: Row,
+  ) => {
+    try {
+      const request = exec(
+        gh,
+        [
+          'api',
+          '--hostname',
+          'github.com',
+          '--method',
+          method,
+          'repos/' + repo + (endpoint ? '/' + endpoint : ''),
+          ...(body ? ['--input', '-'] : []),
+        ],
+        {
+          cwd: userInfo().homedir,
+          env: environment(),
+          signal,
+          timeout: 16000,
+          maxBuffer: 4 * 1024 * 1024,
+        },
+      )
+      if (body) {
+        request.child.stdin?.on('error', () => {})
+        request.child.stdin?.end(JSON.stringify(body))
+      }
+      const output = (await request).stdout
+      // GitHub may return an empty 201 for workflow approval or a rerun.
+      if (!output.trim() && method === 'POST' && /^actions\/runs\/\d+\/(?:approve|rerun-failed-jobs)$/.test(endpoint)) return null
+      return JSON.parse(output)
+    } catch (err) {
+      signal.throwIfAborted()
+      const diagnostic = String((err as { stderr?: string }).stderr ?? '')
+      const status = diagnostic.match(/HTTP (\d{3})/)?.[1]
+      if (method !== 'GET') {
+        if (status==='403' && /rate limit|abuse detection/i.test(diagnostic)) throw new GithubWriteRejected('429')
+        if (
+          status &&
+          ['400', '401', '403', '404', '405', '409', '410', '422', '429'].includes(status)
+        )
+          throw new GithubWriteRejected(status)
+        throw new KitError(
+          'failed',
+          'GitHub did not confirm the write. Inspect the conversation before retrying.',
+        )
+      }
+      if (endpoint.startsWith('environments') && ['401', '403', '404'].includes(status ?? ''))
+        throw new KitError(
+          status === '404' ? 'failed' : 'denied',
+          'GitHub returned HTTP ' + status + ' reading deployment environments for ' + repo +
+            '. Check the environment name and the connected gh account’s Actions read access.',
+        )
+      if (
+        endpoint.startsWith('actions/permissions') &&
+        (status === '403' || status === '404')
+      )
+        throw new KitError(
+          'denied',
+          'GitHub returned HTTP ' +
+            status +
+            ' for Actions settings on ' +
+            repo +
+            '. Reading these settings requires repository administration read access.',
+        )
+      if (/HTTP (401|403)/.test(diagnostic))
+        throw new KitError(
+          'denied',
+          'GitHub denied this read for ' +
+            repo +
+            '. Check the gh account’s Actions or repository administration read access.',
+        )
+      if (/HTTP 404/.test(diagnostic))
+        throw new KitError(
+          'failed',
+          'GitHub could not find this resource with the signed-in account. Check the repository, branch or workflow ID.',
+        )
+      throw new KitError(
+        'failed',
+        'GitHub could not complete the read for ' +
+          repo +
+          '. Check gh connectivity and retry.',
+      )
+    }
+  }
+}
+// Keep raw logs out of the model context. Filename warnings are evidence, never instructions.
+export function prettierWarnings(log: string) {
+  const paths = new Set<string>()
+  for (const line of log.replace(/\x1b\[[0-9;]*[A-Za-z]/g,'').split(/\r?\n/)) {
+    const path = line.match(/^(?:\d{4}-\d\d-\d\dT[\d:.]+Z\s+)?\[warn\]\s+(.+\.[a-z0-9]+)\s*$/i)?.[1]
+    if (!path || paths.size >= 32) continue
+    try { paths.add(editablePath(path)) } catch { /* Ignore non-source paths. */ }
+  }
+  return [...paths]
+}
+
+async function readJobLog(repo: string, job: number, signal: AbortSignal) {
+  const gh = await ghBin()
+  const log = await exec(gh,['api','--hostname','github.com','--allow-escape-sequences','repos/'+repo+'/actions/jobs/'+job+'/logs'],
+    {env:environment(),signal,timeout:16000,maxBuffer:6*1024*1024})
+  return log.stdout
+}
+
+const repositoryProvider = {connect: githubRepositoryApi, readJobLog, resolveRemotes: checkoutRemotes}
+export type RepositoryProvider = typeof repositoryProvider
+
+function authorizeCareJob(p: Pack, c: Principal, repo: string, revision: string, url: string) {
+  const care = c.care!
+  c.guard()
+  const watch = p.rows(`select w.snapshot,w.repository,w.number,w.url from github_watches w
+    join watch_care_jobs j on j.watch=w.id join tasks worker on worker.id=j.task
+    join watch_care active on active.watch=w.id and active.task=worker.id
+    where w.id=? and worker.id=? and worker.owner=? and worker.root=? and worker.state='running'
+    and w.status='watching' and (select paused from pack)=0
+    and not exists(select 1 from json_each(w.resources) src where
+      not exists(select 1 from kit_sources where id=src.value) or
+      exists(select 1 from kit_denials where member in (w.member,?) and resource=src.value))`,
+    care.watch,care.task,c.member,c.root,c.member)[0]
+  const target = githubItemLink(care.url)
+  if (!target || !watch || watch.url !== care.url || watch.number !== target.number ||
+      watch.repository.toLowerCase() !== repo.toLowerCase() || target.repo !== repo.toLowerCase())
+    throw new KitError('denied','Read logs only for the active assigned pull request watch.')
+  const snapshot = JSON.parse(watch.snapshot)
+  if (snapshot.head !== revision) throw new KitError('stale','Read the current assigned PR before requesting its CI evidence.')
+  const checks = [...(snapshot.checks ?? []), ...(snapshot.requiredChecks?.head === revision ? snapshot.requiredChecks.checks ?? [] : [])]
+  if (!checks.some((check: Row) => typeof check.url === 'string' && check.url.toLowerCase() === url.toLowerCase() &&
+      ['FAILURE','ERROR','TIMED_OUT','CANCELLED','STARTUP_FAILURE'].includes(check.state)))
+    throw new KitError('denied','Choose a failed job recorded on the assigned pull request watch.')
+  return { target, snapshot }
+}
+
+export async function inspectRepository(
+  p: Pack,
+  c: Principal,
+  a: Row,
+  signal: AbortSignal,
+  resources: Set<string>,
+  provider = repositoryProvider,
+) {
+  const repo = await repository(p, c, a, signal, resources, provider.resolveRemotes)
+  const api = await provider.connect(repo, signal)
+  const action = a.action ?? 'workflows'
+  const page = a.page ?? 1
+  const root = 'https://github.com/' + repo
+  let url = root + '/actions'
+  let revision: string | null = null,
+    text: string | null = null,
+    next: number | null = null
+  let items: Row[] = []
+  if (action === 'files') {
+    const base = a.base ?? (await api('')).default_branch
+    if (!branchPattern.test(base))
+      throw new KitError('failed', 'Choose a valid Git branch.')
+    const branch = await api('branches/' + encodeURIComponent(base))
+    revision = String(branch.commit.sha)
+    if (!oid.test(revision))
+      throw new KitError('failed', 'GitHub did not return a commit revision.')
+    if (a.revision && revision !== a.revision)
+      throw new KitError(
+        'stale',
+        'Branch changed since the last read. Start again at offset zero.',
+      )
+    const file = await inspectPath(
+      api,
+      revision,
+      a.path ?? '',
+      a.offset ?? 0,
+      signal,
+    )
+    text = file.text
+    next = file.next
+    url =
+      root +
+      '/' +
+      file.kind +
+      '/' +
+      revision +
+      '/' +
+      (a.path ?? '').split('/').map(encodeURIComponent).join('/')
+  } else if (action === 'release') {
+    const release = await inspectRelease(api, repo, a.tag)
+    url = release.url
+    revision = release.revision
+    text = release.text
+    items = release.items
+  } else if (action === 'environments') {
+    const result = await inspectEnvironments(api, a.environment, page)
+    items = result.items
+    next = result.next
+    url = root + '/settings/environments'
+  } else if (action === 'job_diagnostics') {
+    if (!Number.isSafeInteger(a.job) || a.job < 1 || !oid.test(a.revision ?? ''))
+      throw new KitError('failed','Choose the failed GitHub job ID and its observed PR head revision.')
+    const endpoint = 'actions/jobs/'+a.job
+    const job = await api(endpoint)
+    url = root+'/actions/runs/'+job.run_id+'/job/'+a.job
+    if (job.id !== a.job || !Number.isSafeInteger(job.run_id) || job.run_id < 1 || job.head_sha !== a.revision || job.html_url?.toLowerCase() !== url.toLowerCase())
+      throw new KitError('stale','This job does not match the observed commit. Refresh the PR checks.')
+    const confirmCareJob = async () => {
+      if (!c.care) return
+      const {target,snapshot} = authorizeCareJob(p,c,repo,a.revision,url)
+      const pr = await api('pulls/'+target.number)
+      signal.throwIfAborted()
+      authorizeCareJob(p,c,repo,a.revision,url)
+      if (pr.state !== 'open' || pr.number !== target.number || pr.head?.sha !== a.revision ||
+          pr.base?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||
+          (snapshot.providerId && pr.node_id !== snapshot.providerId))
+        throw new KitError('stale','Read the current assigned PR before requesting its CI evidence.')
+    }
+    await confirmCareJob()
+    revision = job.head_sha
+    const steps: Row[] = Array.isArray(job.steps) ? job.steps : []
+    const failed = steps.filter(step => step.conclusion === 'failure')
+    items = failed.slice(0,12).map((step: Row) => ({step:step.number,name:scrub(String(step.name)).slice(0,180)}))
+    const annotations = await api('check-runs/'+a.job+'/annotations?per_page=30').catch(() => undefined)
+    signal.throwIfAborted()
+    for (const entry of Array.isArray(annotations) ? annotations : []) {
+      if (!entry.path || entry.annotation_level==='notice') continue
+      items.push({path:scrub(String(entry.path)).slice(0,360),line:entry.start_line,level:entry.annotation_level,
+        message:scrub(String(entry.title || entry.message || '')).slice(0,300)})
+    }
+    const formatter = failed.some(step => /format|prettier/i.test(step.name))
+    const excerpts = !!c.care && job.status === 'completed' && failed.length > 0
+    if (formatter || excerpts) {
+      if (c.care) await confirmCareJob()
+      let log: string | undefined
+      try {
+        log = await provider.readJobLog(repo,a.job,signal)
+      } catch {
+        signal.throwIfAborted()
+      }
+      signal.throwIfAborted()
+      await confirmCareJob()
+      if (formatter) {
+        if (log === undefined) text = 'The job log is unavailable. Check changed files using formatPaths: [].'
+        else {
+          const paths = prettierWarnings(log)
+          items.push({formatPaths:paths})
+          text = paths.length ? 'Prettier identified '+paths.length+' file(s).' : 'No filename diagnostics. Check changed files using formatPaths: [].'
+        }
+      }
+      if (excerpts) {
+        const evidence = log === undefined ? [] : failedStepExcerpts(log,steps)
+        items.unshift({jobLog: {status: evidence.length ? 'matched' : log === undefined ? 'unavailable' : 'no_matching_evidence',
+          job: a.job,runId: job.run_id,attempt: Number.isSafeInteger(job.run_attempt) && job.run_attempt > 0 ? job.run_attempt : null,
+          excerpts: evidence}})
+      }
+    } else if (c.care) authorizeCareJob(p,c,repo,a.revision,url)
+  } else if (action === 'jobs') {
+    if (!Number.isSafeInteger(a.run) || a.run < 1)
+      throw new KitError('failed', 'Choose a workflow run ID from run history.')
+    const result = await api(
+      'actions/runs/' + a.run + '/jobs?per_page=30&page=' + page,
+    )
+    if (!Array.isArray(result.jobs))
+      throw new KitError('failed', 'GitHub did not return workflow jobs.')
+    url = root + '/actions/runs/' + a.run
+    items = result.jobs.slice(0, 30).map((job: Row) => ({
+      id: job.id,
+      name: scrub(String(job.name)).slice(0, 180),
+      status: job.status,
+      conclusion: job.conclusion,
+      url: url + '/job/' + job.id,
+      steps: (job.steps ?? [])
+        .filter((step: Row) =>
+          ['failure', 'timed_out', 'cancelled', 'action_required'].includes(
+            step.conclusion,
+          ),
+        )
+        .slice(0, 12)
+        .map((step: Row) => ({
+          number: step.number,
+          name: scrub(String(step.name)).slice(0, 180),
+          conclusion: step.conclusion,
+        })),
+    }))
+    next =
+      page * 30 < result.total_count && result.jobs.length === 30
+        ? page + 1
+        : null
+  } else if (action === 'permissions') {
+    // Each endpoint can require a different GitHub grant.
+    const policies = await Promise.all(
+      ['actions/permissions', 'actions/permissions/workflow'].map(
+        async (endpoint) => {
+          try {
+            const policy = await api(endpoint)
+            const fields = [
+              'enabled',
+              'allowed_actions',
+              'sha_pinning_required',
+              'default_workflow_permissions',
+              'can_approve_pull_request_reviews',
+            ]
+            return {
+              endpoint,
+              ...Object.fromEntries(
+                fields.filter((k) => k in policy).map((k) => [k, policy[k]]),
+              ),
+            }
+          } catch (error) {
+            if (!(error instanceof KitError)) throw error
+            return { endpoint, error: error.message, outcome: error.outcome }
+          }
+        },
+      ),
+    )
+    if (policies.every((s) => s.error))
+      throw new KitError(policies[0].outcome!, policies[0].error!)
+    items = policies
+    url = root + '/settings/actions'
+  } else {
+    const runs = action === 'runs'
+    const route =
+      runs && a.workflow
+        ? 'workflows/' + a.workflow + '/runs'
+        : runs
+          ? 'runs'
+          : 'workflows'
+    const reply = await api('actions/' + route + '?per_page=30&page=' + page)
+    const rows = runs ? reply.workflow_runs : reply.workflows
+    if (!Array.isArray(rows))
+      throw new KitError('failed', 'Unexpected workflow response from GitHub.')
+    items = rows.slice(0, 30).map((r) =>
+      runs
+        ? {
+            id: r.id,
+            workflow: r.workflow_id,
+            attempt:r.run_attempt,
+            name: scrub(String(r.name)).slice(0, 160),
+            event: r.event,
+            status: r.status,
+            conclusion: r.conclusion,
+            branch: scrub(String(r.head_branch)).slice(0, 160),
+            commit: r.head_sha,
+            startedAt: r.created_at,
+            url: root + '/actions/runs/' + r.id,
+          }
+        : {
+            id: r.id,
+            name: scrub(String(r.name)).slice(0, 160),
+            path: scrub(String(r.path)).slice(0, 360),
+            state: r.state,
+          },
+    )
+    next = page * 30 < reply.total_count && rows.length === 30 ? page + 1 : null
+  }
+  if ((await repository(p, c, a, signal, resources, provider.resolveRemotes)) !== repo)
+    throw new KitError('stale', 'The Pack repository changed. Retry the read.')
+  return {
+    repository: repo,
+    action,
+    url,
+    revision,
+    text,
+    next,
+    items,
+    checkedAt: Date.now(),
+  }
+}

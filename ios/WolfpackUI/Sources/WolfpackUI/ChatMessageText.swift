@@ -1,0 +1,96 @@
+import SwiftUI
+import WolfpackKit
+
+struct ChatMessageText: View, Equatable {
+    let text: String
+    let markdown: Bool
+    let selectable: Bool
+    let palette: WolfpackPalette
+    let readFull: (@MainActor @Sendable () -> Void)?
+
+    @Environment(\.openURL) private var openURL
+
+    init(text: String, markdown: Bool, selectable: Bool, palette: WolfpackPalette,
+         readFull: (@MainActor @Sendable () -> Void)? = nil) {
+        self.text = text
+        self.markdown = markdown
+        self.selectable = selectable
+        self.palette = palette
+        self.readFull = readFull
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.text == rhs.text && lhs.markdown == rhs.markdown && lhs.selectable == rhs.selectable &&
+            lhs.palette.id == rhs.palette.id && (lhs.readFull == nil) == (rhs.readFull == nil)
+    }
+
+    private var compact: Bool {
+        guard readFull != nil else { return false }
+        return text.count >= 1_100 || text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count > 17
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if markdown {
+                markdownContent
+                    .environment(\.openURL, OpenURLAction { link in
+                        guard LibraryDocumentRoute.webLink(link) else { return .discarded }
+                        openURL(link)
+                        return .handled
+                    })
+            } else {
+                prose(AttributedString(text), lines: compact ? 7 : nil)
+            }
+            if compact, let readFull {
+                Button(action: readFull) {
+                    Label(markdown ? "Read full reply" : "Read full message", systemImage: "arrow.up.right")
+                        .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder private var markdownContent: some View {
+        let blocks = LibraryMarkdown.blocks(in: text, webLinksOnly: true)
+        let visible = compact ? LibraryMarkdown.replyPreview(in: blocks) : blocks
+        if let first = visible.first, visible.count == 1, case .paragraph = first.style {
+            prose(first.text)
+        } else if !visible.isEmpty {
+            WolfpackMarkdown(blocks: visible, palette: palette, chat: true, selectable: selectable)
+        } else if compact, let first = blocks.first {
+            compactBlock(first)
+        } else {
+            prose(AttributedString(text), lines: compact ? 7 : nil)
+        }
+    }
+
+    @ViewBuilder private func compactBlock(_ block: LibraryMarkdown.Block) -> some View {
+        switch block.style {
+        case .table(let rows):
+            Label("Table · \(max(0, rows.count - 1)) rows", systemImage: "tablecells")
+                .font(WolfpackType.font(14, relativeTo: .subheadline))
+                .foregroundStyle(palette.quiet)
+        case .code:
+            Text(verbatim: String(block.text.characters))
+                .font(.system(.footnote, design: .monospaced))
+                .lineLimit(5)
+                .padding(9)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+        default:
+            prose(block.text, lines: 7)
+        }
+    }
+
+    @ViewBuilder private func prose(_ text: AttributedString, lines: Int? = nil) -> some View {
+        let content = Text(text)
+            .font(WolfpackType.font(17, relativeTo: .body))
+            .lineSpacing(3)
+            .lineLimit(lines)
+        if selectable { content.textSelection(.enabled) }
+        else { content }
+    }
+}

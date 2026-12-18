@@ -1,0 +1,26 @@
+export const palettes = [
+  ['light', 'Light', 'light'],
+  ['linen', 'Linen', 'light', ['#fbf3e5', '#ecdec6', '#fff9ee', '#322719', '#66553f', '#d7c4a6', '#f1e2c9', '#e8d5b6', '#794810']],
+  ['mint', 'Mint', 'light', ['#edf8ef', '#d6ebdb', '#f7fff9', '#192d23', '#456150', '#bacebf', '#dfefe3', '#cfe7d6', '#20633f']],
+  ['sky', 'Sky', 'light', ['#eef6ff', '#d8e7f8', '#f9fcff', '#1c2a3e', '#435973', '#bdcfe5', '#e1edfa', '#d1e2f4', '#275990']],
+  ['lilac', 'Lilac', 'light', ['#f6effc', '#e8daf5', '#fcf8ff', '#2e2139', '#615073', '#d7c4e6', '#eee2f7', '#e4d3f1', '#704698']],
+  ['rose', 'Rose', 'light', ['#fcf0f1', '#f2dce1', '#fff9fa', '#382328', '#704e57', '#e4c5cd', '#f6e3e7', '#eed3d9', '#943954']],
+  ['dark', 'Dark', 'dark'],
+  ['coffee', 'Coffee', 'dark', ['#251b15', '#1b130f', '#32251d', '#f7eadf', '#cbb5a0', '#604b3c', '#3a2a20', '#463226', '#eab37b']],
+  ['forest', 'Forest', 'dark', ['#172820', '#111d17', '#22372a', '#e5f5ea', '#acceba', '#415d4b', '#293e31', '#334c3c', '#89dab0']],
+  ['midnight', 'Midnight', 'dark', ['#151e32', '#0e1728', '#1e2a44', '#eef3ff', '#b0c2e0', '#405370', '#253550', '#2c4160', '#a3c8ff']],
+  ['plum', 'Plum', 'dark', ['#251a31', '#1c1327', '#32243f', '#f6ebff', '#d0b7df', '#594466', '#3a2949', '#49345a', '#ddadfb']],
+  ['ember', 'Ember', 'dark', ['#301d23', '#241419', '#3d252d', '#ffedf1', '#dfb5c0', '#684751', '#492d36', '#573744', '#ffacc0']],
+] as const
+
+export const paletteTokens = ['canvas', 'rail', 'surface', 'ink', 'quiet', 'line', 'bubble', 'hover', 'blue'] as const
+export type Theme = 'system' | (typeof palettes)[number][0]
+export type ColorMode = 'system' | 'light' | 'dark'
+
+export function colorMode(theme: Theme): ColorMode {
+  return palettes.find(([id]) => id === theme)?.[2] ?? 'system'
+}
+
+export function selectedTheme(mode: ColorMode, stored: string | null): Theme {
+  return palettes.find(([id, , group]) => id === stored && group === mode)?.[0] ?? mode
+}

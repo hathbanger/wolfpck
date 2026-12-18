@@ -1,0 +1,31 @@
+name: Version
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: version
+  cancel-in-progress: true
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  version:
+    if: ${{ vars.WOLFPACK_VERSION_PRS == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: changesets/action@v2
+        with:
+          version-script: npm run version:apply
+          pr-title: Version Wolfpack
+          commit-message: Version Wolfpack
+          create-github-releases: false
+          push-git-tags: false
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

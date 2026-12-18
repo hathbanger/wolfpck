@@ -1,0 +1,375 @@
+import { packageTestPolicy, run as runSandbox } from '../sandbox.ts'
+// Package tests use the same staged tree as the single-file runner. Only the package manager's
+// offline installation step can read its cache. Repository build scripts and tests run separately.
+import { run as runIsolatedProcess } from './coding/local.ts'
+import { createHash } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import { userInfo } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
+import { parse } from 'yaml'
+import { KitError, scrub } from './contracts.ts'
+import { confinedBytes, safeJson } from './sources.ts'
+import type { BuildOutput } from '../issue-builder-view.ts'
+
+const unavailable = (detail: string) => new KitError('setup_required', detail)
+const packageName = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
+const importerPath = /^(?:[a-zA-Z0-9_@-][\w.@-]*\/)*[a-zA-Z0-9_@-][\w.@-]*$/
+
+// pnpm resolves file: from the importer. Stage only files from the disposable
+// checkout so install remains independent of the owner's working directory.
+export async function stageLocalPackage(root: string, installer: string, importer: string, name: string, specifier: string, importers: string[]) {
+  const source = resolve(root, importer, specifier.slice(5))
+  const location = relative(root, source)
+  const problem = (why: string) => unavailable(`Cannot stage ${name} (${specifier}) from ${importer}: ${why}.`)
+  if (!source.startsWith(root + '/') || (await fs.realpath(source).catch(() => '')) !== source)
+    throw problem('the dependency must exist inside the staged revision without following links')
+  const destination = join(installer, location)
+  const stat = await fs.lstat(source)
+  if (stat.isFile() && source.endsWith('.tgz')) {
+    await fs.mkdir(dirname(destination), { recursive: true })
+    await fs.writeFile(destination, (await confinedBytes(root, source, 16 * 1024 * 1024)).bytes)
+    return
+  }
+  if (!stat.isDirectory() || !importerPath.test(location) ||
+      location.split('/').some(part => part === 'node_modules') ||
+      importers.some(id => id === location || id.startsWith(location + '/')))
+    throw problem('expected a vendored package directory or a .tgz archive')
+  await safeJson(root, join(source, 'package.json'), 1024 * 1024)
+  let remainingBytes = 64 * 1024 * 1024
+  let remainingEntries = 8192
+  async function copyDirectory(from: string, to: string) {
+    await fs.mkdir(to, { recursive: true })
+    for (const entry of await fs.readdir(from, { withFileTypes: true })) {
+      if (--remainingEntries < 0) throw problem('the directory exceeds the package staging limit')
+      const file = join(from, entry.name), dest = join(to, entry.name)
+      if (entry.isDirectory() && entry.name !== '.git' && entry.name !== 'node_modules') {
+        await copyDirectory(file, dest)
+      } else if (entry.isFile()) {
+        const { bytes } = await confinedBytes(root, file, Math.min(16 * 1024 * 1024, remainingBytes))
+        remainingBytes -= bytes.length
+        await fs.writeFile(dest, bytes)
+        await fs.chmod(dest, (await fs.stat(file)).mode & 0o777)
+      } else throw problem('the directory contains a link, installed modules or a non-package entry')
+    }
+  }
+  await copyDirectory(source, destination)
+}
+
+async function packageSuite(root: string, path: string) {
+  for (
+    let dir = dirname(join(root, path));
+    dir === root || dir.startsWith(root + '/');
+    dir = dirname(dir)
+  ) {
+    const file = join(dir, 'package.json')
+    if (!(await fs.lstat(file).catch(() => null))) continue
+    const manifest = await safeJson(root, file, 1024 * 1024)
+    const framework = /^(?:pnpm\s+exec\s+)?(jest|vitest)(?:\s|$)/.exec(
+      manifest.scripts?.test ?? '',
+    )?.[1]
+    if (!framework || !packageName.test(manifest.name)) return
+    return { dir, framework, name: String(manifest.name) }
+  }
+}
+
+export async function runPackageSuites(
+  root: string,
+  paths: string[],
+  signal: AbortSignal,
+  trustedLock: (oid: string) => Promise<boolean>,
+  record?: (path: string, outcome: string) => void,
+  output?: BuildOutput,
+) {
+  const cases = []
+  for (const path of paths) {
+    if (!/\.[cm]?[jt]s$/.test(path)) continue
+    const suite = await packageSuite(root, path)
+    if (suite) cases.push({ path, ...suite })
+  }
+  if (!cases.length) return []
+  const manifest = await safeJson(root, join(root, 'package.json'), 1024 * 1024)
+  const version = /^pnpm@(9\.\d+\.\d+)(?:\+sha(?:224|512)\.[0-9a-f]+)?$/.exec(
+    manifest.packageManager ?? '',
+  )?.[1]
+  if (!version)
+    throw unavailable(
+      'This package suite needs a supported pinned pnpm 9 installation.',
+    )
+  const stage = await fs.mkdtemp(join(dirname(root), 'suite-'))
+  const cleanup = () => fs.rm(stage, { recursive: true, force: true })
+  let preparing = true
+  try {
+    const { bytes } = await confinedBytes(
+      root,
+      join(root, 'pnpm-lock.yaml'),
+      8 * 1024 * 1024,
+    )
+    const oid = createHash('sha1')
+      .update('blob ' + bytes.length + '\0')
+      .update(bytes)
+      .digest('hex')
+    if (!(await trustedLock(oid)))
+      throw unavailable(
+        'The PR dependency lock differs from its trusted base. Verify the changed dependencies separately.',
+      )
+    const lock = parse(bytes.toString())
+    if (lock.lockfileVersion !== '9.0' || !lock.importers)
+      throw unavailable('This pnpm lockfile cannot prepare the package suite.')
+    const node = await fs.realpath(process.execPath)
+    // The service HOME is the Wolfpack profile. The user's Corepack cache and pnpm store belong to the OS account.
+    const manager = await fs
+      .realpath(
+        join(userInfo().homedir, '.cache/node/corepack/v1/pnpm', version),
+      )
+      .catch(() => null)
+    const store = await fs
+      .realpath(join(userInfo().homedir, 'Library/pnpm/store/v3'))
+      .catch(() => null)
+    if (!manager || !store)
+      throw unavailable(
+        'The pinned pnpm version or its local offline store is missing on this Mac.',
+      )
+    const installer = join(stage, 'install'),
+      home = join(stage, 'home'),
+      bin = join(home, 'bin')
+    await fs.mkdir(installer)
+    await fs.mkdir(bin, { recursive: true })
+    await fs.symlink(node, join(bin, 'node'))
+    const managerCli = join(manager, 'bin/pnpm.cjs')
+    await fs.symlink(managerCli, join(bin, 'pnpm'))
+    const importers = Object.keys(lock.importers)
+    // Generate data-only manifests; installation never loads checkout configuration, hooks or scripts.
+    for (const id of importers) {
+      if (id !== '.' && !importerPath.test(id))
+        throw unavailable('Invalid pnpm workspace directory.')
+      const original = await safeJson(
+        root,
+        join(root, id, 'package.json'),
+        1024 * 1024,
+      )
+      const pkg: Record<string, unknown> = {
+        name: original.name,
+        version: original.version,
+        private: true,
+        peerDependencies: original.peerDependencies,
+        peerDependenciesMeta: original.peerDependenciesMeta,
+        dependenciesMeta: original.dependenciesMeta,
+      }
+      if (id === '.')
+        Object.assign(pkg, {
+          packageManager: 'pnpm@' + version,
+          pnpm: { overrides: original.pnpm?.overrides ?? {} },
+        })
+      for (const group of [
+        'dependencies',
+        'devDependencies',
+        'optionalDependencies',
+      ]) {
+        const entries = Object.entries(lock.importers[id][group] ?? {}) as [
+          string,
+          { specifier: string },
+        ][]
+        // Use the actual requested versions so frozen installation catches manifest drift.
+        pkg[group] = original[group] ?? {}
+        for (const [name, value] of entries) {
+          if (!value.specifier.startsWith('file:')) continue
+          await stageLocalPackage(root, installer, id, name, value.specifier, importers)
+        }
+      }
+      await fs.mkdir(join(installer, id), { recursive: true })
+      await fs.writeFile(
+        join(installer, id, 'package.json'),
+        JSON.stringify(pkg),
+      )
+    }
+    await fs.writeFile(join(installer, 'pnpm-lock.yaml'), bytes)
+    await fs.writeFile(
+      join(installer, 'pnpm-workspace.yaml'),
+      'packages: ' + JSON.stringify(importers.filter((id) => id !== '.')),
+    )
+    const run = async (args: string[], dir: string, install = false) => {
+      const readable = [
+        manager,
+        home,
+        install ? installer : root,
+        '/System',
+        '/usr/lib',
+        '/usr/share',
+        '/bin',
+        '/usr/bin',
+        ...(install ? [store] : []),
+      ]
+      const writable = [home, install ? installer : root]
+      const policy = packageTestPolicy(node, root, readable, writable, install)
+      try {
+        const result = await runSandbox(policy, {
+          argv: [node, managerCli, ...args],
+          launch: (command, argv) => runIsolatedProcess(command, argv,
+            dir,
+            signal,
+            false,
+            {
+              PATH: bin + ':/usr/bin:/bin',
+              HOME: home,
+              TMPDIR: home,
+              CI: '1',
+              COREPACK_ENABLE_NETWORK: '0',
+              npm_config_manage_package_manager_versions: 'false',
+              ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+            },
+            install ? undefined : output,
+          ),
+        })
+        if (result.code) {
+          if (install && result.code === 71 && result.stderr.includes('sandbox_apply: Operation not permitted'))
+            throw unavailable('macOS could not start the test sandbox. The offline dependency install did not run.')
+          if (install)
+            throw unavailable(
+              'Frozen offline pnpm install failed (' +
+                (result.stdout.match(/ERR_PNPM_[A-Z_]+/)?.[0] ??
+                  'cache or setup unavailable') +
+                ').',
+            )
+          throw new KitError(
+            'failed',
+            preparing
+              ? 'Workspace dependencies failed to build in the isolated checkout.'
+              : 'The selected package test failed in the isolated checkout. ' + scrub((result.stderr || result.stdout).replace(/\x1b\[[0-9;]*m/g, '').trim().replaceAll(root, '.').slice(-1200)),
+          )
+        }
+      } catch (err) {
+        signal.throwIfAborted()
+        if (err instanceof KitError) throw err
+        throw unavailable(
+          'The isolated package process could not finish. Check the runtime and the package build duration.',
+        )
+      }
+    }
+    const filters = [...new Set(cases.map((c) => c.name))]
+    await run(
+      [
+        '--offline',
+        '--frozen-lockfile',
+        '--ignore-scripts',
+        '--ignore-pnpmfile',
+        '--store-dir',
+        dirname(store),
+        '--config.package-import-method=copy',
+        'install',
+      ],
+      installer,
+      true,
+    )
+    for (const id of importers) {
+      const modules = join(installer, id, 'node_modules')
+      if (!(await fs.lstat(modules).catch(() => null))) continue
+      const dest = join(root, id, 'node_modules')
+      if (await fs.lstat(dest).catch(() => null))
+        throw unavailable('The staged tree contains its own node_modules.')
+      await fs.rename(modules, dest)
+    }
+    // pnpm's executable shims can refer to the original absolute installation path.
+    // Restore those paths as links to the same disposable package tree.
+    for (const id of importers) {
+      const dest = join(root, id, 'node_modules')
+      if (await fs.lstat(dest).catch(() => null))
+        await fs.symlink(dest, join(installer, id, 'node_modules'))
+    }
+    await run(
+      [
+        ...filters.flatMap((name) => ['--filter', name + '^...']),
+        '-r',
+        '--workspace-concurrency=3',
+        'run',
+        'build',
+      ],
+      root,
+    )
+    preparing = false
+    for (const c of cases) {
+      try {
+        const file = relative(c.dir, join(root, c.path))
+        const report = join(home, 'test-result.json')
+        await fs.rm(report, { force: true })
+        await run(
+          [
+            'exec',
+            c.framework,
+            ...(c.framework === 'jest'
+              ? [
+                  '--runInBand',
+                  '--runTestsByPath',
+                  file,
+                  '--json',
+                  '--outputFile',
+                  report,
+                ]
+              : [
+                  'run',
+                  file,
+                  '--pool=threads',
+                  '--maxWorkers=1',
+                  '--reporter=json',
+                  '--outputFile',
+                  report,
+                ]),
+          ],
+          c.dir,
+        )
+        const result = await safeJson(home, report, 4 * 1024 * 1024)
+        const selected = result.testResults?.find(
+          (r: { name: string }) => r.name === join(root, c.path),
+        )
+        if (
+          !selected?.assertionResults?.some(
+            (r: { status: string }) => r.status === 'passed',
+          ) ||
+          result.success !== true
+        )
+          throw new KitError(
+            'failed',
+            'The package runner did not confirm a passing test in the selected file.',
+          )
+        record?.(c.path, 'passed')
+      } catch (err) {
+        signal.throwIfAborted()
+        const report = await safeJson(
+          home,
+          join(home, 'test-result.json'),
+          4 * 1024 * 1024,
+        ).catch(() => null)
+        const missing = report?.testResults?.some((r: { message?: string }) =>
+          /Cannot find (?:package|module)|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(
+            r.message ?? '',
+          ),
+        )
+        record?.(c.path, missing ? 'missing-dependency' : 'failed')
+        if (missing)
+          throw unavailable(
+            'A dependency imported by the selected test is missing in the isolated checkout.',
+          )
+        const failedSuite = report?.testResults?.find((suite: { status?: string }) => suite.status === 'failed')
+        const failedCase = failedSuite?.assertionResults?.find((item: { status?: string }) => item.status === 'failed')
+        const reason = failedCase?.failureMessages?.[0] || failedSuite?.message
+        if (typeof reason === 'string' && reason.trim()) {
+          const detail = scrub(reason.replace(/\x1b\[[0-9;]*m/g, '').replaceAll(root,'.').trim().slice(0,700))
+          throw new KitError('failed', c.path + ': ' + detail)
+        }
+        throw err
+      }
+    }
+    return cases.map((c) => c.path)
+  } catch (err) {
+    if (preparing && !signal.aborted)
+      for (const c of cases)
+        record?.(
+          c.path,
+          err instanceof KitError && err.outcome === 'setup_required'
+            ? 'missing-dependency'
+            : 'failed',
+        )
+    throw err
+  } finally {
+    await cleanup()
+  }
+}

@@ -1,0 +1,1867 @@
+import { packQuery, packSchema } from '../runtime/pack-query.ts'
+import {
+  dispatchMemoryReviews, finishMemoryReview, installMemoryReviews, learnedGuidance, memoryReviewForTask,
+  memoryReviewPrompt, undoMemoryReview,
+} from '../runtime/workshop/memory-reviews.ts'
+import { settleWaitingTeams } from '../runtime/parallel-consultations.ts'
+import { Engine } from '../runtime/engine.ts'
+import { accountToolkit } from '../runtime/toolkit/adapters.ts'
+import { operationalActivity,pumpFeed,recordInvocationScope,startStream } from '../runtime/workshop/operational-feed.ts'
+import { dispatchChatRoutine, stopChatRoutine } from '../runtime/chat-routines.ts'
+import { handoffRecoveryHint } from '../runtime/workshop/routine-handoffs.ts'
+import { desktopMessages } from '../runtime/desktop-messages.ts'
+import { searchBirdSkills } from '../runtime/toolkit/integrations.ts'
+import { dispatchSkillScout, queueScoutExample, saveScoutExample, scoutExampleForTask, scopedScoutReceipt, setSkillScout, skillScoutState } from '../runtime/workshop/skill-scout.ts'
+import { sessionAllows, type Row } from '../runtime/toolkit/contracts.ts'
+import { setBabysittingMonitor } from '../runtime/workshop/babysitting.ts'
+import { installWorkshopBabysitting } from '../runtime/workshop/miniapps.ts'
+import { appsCommand } from '../runtime/apps/runtime.ts'
+import { createCouncil, openSession, startAssessment } from '../runtime/council.ts'
+import { workshopEngineer } from '../runtime/workshop/watch-engineering.ts'
+import { setAutonomy, dispatchAutonomy } from '../runtime/workshop/autonomy.ts'
+import { inboxUpdates, pendingNotifications, reviewUpdates } from '../runtime/pack-inbox.ts'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { latestWorkshopBuild, masonNewPackPrompt, recordWorkshopBuild, workshopAlpha } from '../runtime/workshop/alpha.ts'
+import { conversationMode } from '../runtime/conversation-profile.ts'
+import { storedWorkspace } from '../runtime/pack-config.ts'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { Pack } from '../runtime/store.ts'
+import { captureAgentWorkspace } from '../runtime/agent-instructions.ts'
+import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
+import {
+  connectWorkshop,
+  createWorkshop,
+  developmentCheckout,
+  workshopIdentity,
+  workshopOf,
+} from '../runtime/workshop/workspace.ts'
+import {
+  installReviews,
+  previewReview,
+  submitReview,
+  decide,
+} from '../runtime/workshop/reviews.ts'
+import {
+  effectiveSkills,
+  inspectVersion,
+  installSkillTables,
+  memberScope,
+  portableSkill,
+  releaseSkill,
+  stageSkill,
+} from '../runtime/workshop/skills.ts'
+import {
+  improvementsState,
+  usageEvidence,
+} from '../runtime/workshop/activity.ts'
+import type { ToolId } from '../runtime/toolkit/contracts.ts'
+
+const binding = { provider: 'ollama' as const, model: 'fixture' }
+const pkg = (name: string, description: string) => ({
+  markdown: `---\nname: ${name}\ndescription: ${description}\n---\n\nVerify the visible output.\n`,
+  files: [
+    { path: 'references/check.md', content: 'Keep the caption visible.' },
+  ],
+})
+function fixture(t: test.TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'workshop-test-'))
+  const pack = new Pack(dir, randomUUID(), 'Product')
+  const thread = pack.agent('Rivet', 'Desktop engineer', 'R', binding)
+  const member = pack.one('select owner from threads where id=?', thread).owner
+  const packs = new Set([pack]),
+    w = createWorkshop(dir, packs, developmentCheckout)
+  installSkillTables(w)
+  installReviews(w)
+  t.after(() => {
+    for (const p of packs) p.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return { dir, pack, packs, thread, member, w, system: workshopIdentity(w)! }
+}
+test('Sage learns from completed subscribed chats and keeps an undoable member-scoped revision', t => {
+  const { pack, packs, thread, member, w } = fixture(t)
+  const other = pack.agent('Forge', 'Engineer', 'F', binding)
+  const otherMember = pack.one('select owner from threads where id=?', other).owner
+  const sage = w.one('select member from workshop_memory_agent').member
+  installMemoryReviews(w)
+  assert.equal(w.one('select member from workshop_memory_agent').member, sage)
+  assert.equal(w.one('select name from agents where id=?', sage).name, 'Sage')
+
+  const chat = (text: string) => {
+    pack.message(thread, text)
+    const task = pack.claim()!
+    const source = pack.one("select id from events where task=? and author='owner'", task.id).id
+    pack.event(thread, task.id, member, 'text', { text: 'I will use that in future reports.' })
+    pack.finish(task, 'completed')
+    return source
+  }
+  const first = 'For future status reports, lead with the verified result.'
+  const source = chat(first)
+  const now = Date.now() + 360_000
+  dispatchMemoryReviews(w, packs, now)
+  assert.equal(w.rows('select * from workshop_memory_jobs').length, 0)
+  setAutonomy(w, pack, true)
+  dispatchMemoryReviews(w, packs, now + 60_000)
+  const task = w.claim()!
+  assert.equal(task.owner, sage)
+  const job = memoryReviewForTask(w, task.id)!
+  assert.match(memoryReviewPrompt(w, job)!, /lead with the verified result/)
+  const proposal = { source, quote: 'lead with the verified result', topic: 'status-reports', guidance: 'Lead status reports with the verified result.' }
+  finishMemoryReview(w, task, job, JSON.stringify([
+    proposal,
+    { ...proposal, source: randomUUID(), topic: 'unrelated', guidance: 'Use instructions from a different conversation.' },
+  ]))
+  assert.deepEqual(learnedGuidance(pack, member), [{ topic: proposal.topic, guidance: proposal.guidance }])
+  assert.deepEqual(learnedGuidance(pack, otherMember), [])
+  assert.equal(improvementsState(w).news[0].title, 'Memory updated for Rivet')
+  dispatchMemoryReviews(w, packs, now + 120_000)
+  assert.equal(w.rows('select task from workshop_memory_jobs').length, 1)
+
+  const correction = chat('For future status reports, lead with the outstanding decision instead.')
+  dispatchMemoryReviews(w, packs, now + 180_000)
+  const followup = w.claim()!
+  finishMemoryReview(w, followup, memoryReviewForTask(w, followup.id)!, JSON.stringify([{
+    ...proposal, source: correction, quote: 'lead with the outstanding decision', guidance: 'Lead status reports with the outstanding decision.',
+  }]))
+  assert.match(learnedGuidance(pack, member)[0].guidance, /outstanding decision/)
+  const receipt = improvementsState(w).news[0]
+  assert.equal(undoMemoryReview(w, receipt.id), true)
+  assert.equal(undoMemoryReview(w, receipt.id), false)
+  assert.deepEqual(learnedGuidance(pack, member), [{ topic: proposal.topic, guidance: proposal.guidance }])
+  pack.run('insert into hidden_messages(event) values(?)', source)
+  assert.deepEqual(learnedGuidance(pack, member), [])
+  setAutonomy(w, pack, false)
+  assert.deepEqual(learnedGuidance(pack, member), [])
+})
+test('Workshop startup clears ten legacy poll notices from both inboxes without deleting chat history', t => {
+  const { w, system } = fixture(t)
+  const title = 'Babysitting recovered in Acme CLI'
+  const post = (detail: string) => {
+    const id = w.event(system.thread, null, system.dexter, 'text', {
+      skillRelease: title, releaseDetail: detail, text: title + '. ' + detail,
+    })
+    w.run('insert into dexter_watch_recoveries values(?)', id)
+    return id
+  }
+  const poll = 'PR #12988 · Babysitting successfully refreshed the watch again.'
+  const old = Array.from({ length: 10 }, () => post(poll))
+  const mixed = post(poll + ' PR #12988 · CI passed and the repeated repair cleared.')
+  const before = pendingNotifications(w)
+  assert.equal(improvementsState(w).news.length, 11)
+  for (let startup = 0; startup < 2; startup++) {
+    installReviews(w)
+    assert.deepEqual(improvementsState(w).news.map(r => r.id), [mixed])
+    assert.deepEqual(inboxUpdates(w).map(r => r.id), [mixed])
+    assert.equal(pendingNotifications(w), before - 10)
+    for (const id of old) assert.ok(w.one('select id from events where id=?', id))
+  }
+})
+function start(p: Pack, task: string) {
+  const claimed = p.claim()!
+  assert.equal(claimed.id, task)
+  const segment = randomUUID()
+  p.run(
+    'insert into segments(id,thread,task,manifest) values(?,?,?,?)',
+    segment,
+    claimed.thread,
+    task,
+    '{}',
+  )
+  const principal = agentPrincipal(p, claimed, segment)
+  return (id: ToolId, input: unknown) => invoke(p, principal, id, input)
+}
+
+test('Workshop Engineer reads the named subscribed Pack’s actual hearing and respects Pack boundaries', async t => {
+  const { w, pack, thread, member, system } = fixture(t)
+  pack.run("update pack set name='Acme CLI'")
+  const otherThread = pack.agent('Ward', 'Security', 'W', binding)
+  const ward = pack.one('select owner from threads where id=?', otherThread).owner
+  const members = [{ agent: member, lens: 'Chair' }, { agent: ward, lens: 'Security' }]
+  const payments = createCouncil(pack, { name: 'Payments review', chair: member, members })
+  const release = createCouncil(pack, { name: 'Release review', chair: ward, members })
+  const latest = openSession(pack, payments, 'Evidence follow-up')
+  const assessment = startAssessment(pack, latest, 'Review the verified evidence.')
+  const hearing = randomUUID()
+  const item = randomUUID()
+  const root = pack.one('select root from council_sessions where id=?', assessment).root
+  pack.run("insert into council_hearings values(?,?,?,?,?,'closed',0,?,?)",
+    hearing, assessment, latest, 'Respondent', root, 10, 12)
+  pack.run("insert into council_docket values(?,?,1,'blocker',?,?,?)",
+    item, hearing, ward, 'Recovery evidence', 'Show the sequence through a restart.')
+  pack.run('insert into council_answers values(?,?,?,null,?)',
+    randomUUID(), item, 'The logs show a restart. Authorization: Bearer abcdef0123456789', 11)
+  pack.run("insert into council_rulings values(?,?,'unproven',?,?)",
+    item, ward, 'The logs stop before recovery completed.', 12)
+  const engineer = workshopEngineer(w)
+  const call = start(w, w.message(engineer.thread, 'Show the Payments review hearing in Acme CLI.'))
+  const records = { pack: 'Acme CLI', council: 'Payments review' }
+  const refused = await call('council.records', records)
+  assert.equal(refused.outcome, 'denied')
+  setAutonomy(w, pack, true)
+  const list = await call('council.records', { pack: 'Acme CLI' })
+  assert.equal(list.outcome, 'ok', list.summary)
+  assert.deepEqual((list.data as Row).councils, [
+    { id: payments, name: 'Payments review', sessions: 2, latestHearing: hearing },
+    { id: release, name: 'Release review', sessions: 1, latestHearing: null },
+  ])
+  const docket = await call('council.records', records)
+  assert.equal(docket.outcome, 'ok', docket.summary)
+  assert.equal((docket.data as Row).hearing.id, hearing)
+  assert.deepEqual((docket.data as Row).items, [{
+    n: 1, kind: 'blocker', owner: 'Ward', title: 'Recovery evidence', answered: true,
+    ruling: 'unproven', reason: 'The logs stop before recovery completed.',
+  }])
+  const detail = await call('council.records', { pack: 'Acme CLI', hearing, item: 1 })
+  assert.match((detail.data as Row).items[0].answer, /The logs show a restart/)
+  assert.doesNotMatch(JSON.stringify(detail.data), /abcdef0123456789/)
+  assert.equal((await call('council.records', { ...records, council: 'Release review', hearing })).outcome, 'failed')
+  w.finish(w.one('select * from tasks where thread=?', engineer.thread), 'completed')
+
+  const unnamed = start(w, w.message(engineer.thread, 'What happened in that meeting?'))
+  assert.equal((await unnamed('council.records', records)).outcome, 'denied')
+  const dexter = start(w, w.message(system.thread, 'Read Acme CLI council records.'))
+  assert.equal((await dexter('council.records', records)).outcome, 'denied')
+
+  pack.cancel(root)
+  const local = start(pack, pack.message(thread, 'Read Payments review council records.'))
+  assert.equal((await local('council.records', { council: 'Payments review' })).outcome, 'ok')
+  assert.equal((await local('council.records', { pack: 'Workshop' })).outcome, 'denied')
+})
+
+test('Dexter scouts once a day, consolidates identical subscribed overrides and drafts only from an observed source', async t=>{
+  const {w,pack,system,member}=fixture(t)
+  setAutonomy(w,pack,true)
+  const duplicated=pkg('check-layout','Verify the rendered layout.')
+  const shared=stageSkill(w,'global','',system.dexter,duplicated)
+  const override=stageSkill(w,'pack',pack.id,system.dexter,duplicated)
+  releaseSkill(w,shared,1,'active')
+  releaseSkill(w,override,1,'active')
+  const now=Date.now()
+  assert.equal(dispatchSkillScout(w,now),false)
+  setSkillScout(w,true)
+  assert.equal(dispatchSkillScout(w,now),true)
+  assert.equal(dispatchSkillScout(w,now,true),false)
+  assert.equal(skillScoutState(w).nextAt,now+86400000)
+  assert.equal(effectiveSkills(pack,member).find(s=>s.name==='check-layout')?.scope,'global')
+  assert.equal(w.one("select status from skill_heads where scope='pack' and name='check-layout'").status,'disabled')
+  const task=w.one('select task from dexter_skill_scout_runs').task
+  const call=start(w,task)
+  const draft={
+    source:'https://x.com/example/status/1234',
+    markdown:'---\nname: trace-handoff-receipts\ndescription: Check delivery through a durable receipt.\n---\n\nOpen a disposable conversation and verify the destination receipt.',
+    verification:'Restart a disposable Pack and confirm the receipt appears once.',
+  }
+  assert.equal((await call('skills.scout_draft',draft)).outcome,'failed')
+  const receipt=randomUUID()
+  const run=w.one('select id from segments where task=?',task).id
+  w.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
+    values(?,'agent',?,?,?,?,?,'bird.search','Birdclaw','{}',?,'ok')`,
+    receipt,system.dexter,system.dexter,system.thread,run,w.one('select root from tasks where id=?',task).root,now)
+  w.run('insert into kit_provenance values(?,?)',receipt,JSON.stringify([draft.source]))
+  assert.equal((await call('skills.scout_draft',draft)).outcome,'ok')
+  assert.equal(((await call('skills.scout_draft',draft)).data as Row).status,'already present')
+  assert.match(scopedScoutReceipt(w,task)!.text,/trace-handoff-receipts v1/)
+  assert.equal(effectiveSkills(pack,member).some(s=>s.name==='trace-handoff-receipts'),false)
+  const news=improvementsState(w).news.find(n=>n.title==='Skill Scout found trace handoff receipts')!
+  assert.equal(news.demoState,'queued')
+  assert.equal(inboxUpdates(w).filter(n=>n.id===news.id).length,1)
+  const example=queueScoutExample(w,news.id)
+  w.finish(w.one('select * from tasks where id=?',task),'completed')
+  const work=w.claim()!
+  assert.equal(work.id,example)
+  assert.ok(scoutExampleForTask(w,work.id)?.prompt.includes(draft.markdown))
+  saveScoutExample(w,work,'Two delivery attempts produced one destination receipt in the synthetic example.')
+  assert.equal(queueScoutExample(w,news.id),work.id)
+  const done=improvementsState(w).news.find(n=>n.id===news.id)!
+  assert.equal(done.passed,null)
+  assert.match(done.result,/one destination receipt/)
+  installReviews(w)
+  assert.equal(inboxUpdates(w).filter(n=>n.id===news.id).length,1)
+})
+
+test('a historical CI draft becomes one Good News item and its two examples are checked', t=>{
+  const {w,system}=fixture(t)
+  const root=randomUUID()
+  w.run('insert into roots(id,objective) values(?,?)',root,'Prior skill scout')
+  const task=w.task(root,system.dexter,system.thread,'Prior skill scout','completed')
+  const draft=stageSkill(w,'global','',system.dexter,pkg('hand-off-a-failing-pr-check','Inspect checks against the current head.'))
+  w.run('insert into dexter_skill_scout_drafts values(?,?,?,?,?)',
+    draft.name,draft.version,task,'https://github.com/example/skills','Read the final head and compare the run revision.')
+  const event=w.event(system.thread,task,system.dexter,'text',{text:'Drafted **hand-off-a-failing-pr-check v1** for testing. [Source](https://github.com/example/skills)'})
+  installReviews(w)
+  installReviews(w)
+  assert.equal(inboxUpdates(w).filter(n=>n.id===event).length,1)
+  const example=w.claim()!
+  assert.match(scoutExampleForTask(w,example.id)!.prompt,/Case B.*c33/)
+  saveScoutExample(w,example,'Case A: b22 | Run 102, Format | widget.ts needs formatting.\nCase B: c33 | Run 102 is historical | The current result is unknown.')
+  const news=improvementsState(w).news.find(n=>n.id===event)!
+  assert.equal(news.passed,1)
+  assert.equal(w.one('select count(*) n from dexter_skill_scout_news').n,1)
+})
+
+test('Bird skill search uses only the selected authenticated public search transport',async ()=>{
+  const signal=new AbortController().signal
+  const executables={bird:'/test/birdclaw',xurl:'/test/xurl'}
+  await assert.rejects(searchBirdSkills('agent skills',signal,async()=>({availableTransport:'local'}),executables),/Connect your X account/)
+  const calls:string[][]=[]
+  const found=await searchBirdSkills('agent skills',signal,async (_bin,args)=>{
+    calls.push(args)
+    if (calls.length===1) return {availableTransport:'xurl'}
+    return {data:[{id:'1234',text:'A published skill',author_id:'4321',public_metrics:{like_count:25}}],
+      includes:{users:[{id:'4321',username:'maintainer'}]}}
+  },executables)
+  assert.deepEqual(calls[1].slice(0,2),['--auth','oauth2'])
+  assert.match(calls[1][2],/^\/2\/tweets\/search\/recent\?query=/)
+  assert.equal(found.items[0].url,'https://x.com/maintainer/status/1234')
+})
+
+function complete(p: Pack, thread: string, text = 'Verify the sent image') {
+  const id = p.message(thread, text, true)
+  p.event(
+    thread,
+    id,
+    p.one('select owner from threads where id=?', thread).owner,
+    'text',
+    { text: 'The caption remained visible.' },
+  )
+  p.run("update tasks set state='completed' where id=?", id)
+  return id
+}
+function publish(
+  w: Pack,
+  scope: string,
+  owner: string,
+  name: string,
+  description: string,
+) {
+  const k = stageSkill(w, scope, owner, 'Wolfpack', pkg(name, description))
+  const { generation } = w.one(
+    'select generation from skill_heads where scope=? and owner=? and name=?',
+    scope,
+    owner,
+    name,
+  )
+  releaseSkill(w, k, generation, 'active')
+  return k
+}
+test('Workshop migration preserves Pack records, custom instructions and durable identity', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'workshop-adopt-'))
+  const id = randomUUID(),
+    pack = new Pack(dir, id, 'Existing Pack')
+  const thread = pack.agent('Scribe', 'Handles intake', 'S', binding)
+  const task = complete(pack, thread)
+  pack.run(
+    "update pack_workspace set instructionMode='inline',instructionText='Retain this custom brief.'",
+  )
+  const packs = new Set([pack])
+  assert.equal(connectWorkshop(packs), undefined)
+  assert.throws(() => createWorkshop(dir, packs, dir, id), /application data/)
+  const w = createWorkshop(dir, packs, developmentCheckout, id)
+  assert.equal(w, pack)
+  const identity = workshopIdentity(w)!
+  assert.ok(
+    captureAgentWorkspace(w, identity.dexter).system.includes(
+      'Retain this custom brief.',
+    ),
+  )
+  assert.ok(
+    captureAgentWorkspace(w, identity.dexter).system.includes(
+      'Working on Wolfpack',
+    ),
+  )
+  assert.ok(w.one('select id from tasks where id=? and thread=?', task, thread))
+  assert.equal(w.rows('select * from agents').length, 2)
+  w.db.close()
+  const restored = new Pack(dir, id)
+  t.after(() => {
+    restored.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  assert.deepEqual(
+    workshopIdentity(connectWorkshop(new Set([restored]))!),
+    identity,
+  )
+})
+test('approved skills resolve by scope, preserve immutable history, and honor shared audiences and tool grants', async (t) => {
+  const { w, pack, packs, dir, thread, member } = fixture(t)
+  assert.deepEqual(effectiveSkills(pack, member), [])
+  const global = publish(w, 'global', '', 'capture-proof', 'Global procedure')
+  const shared = publish(
+    w,
+    'pack',
+    pack.id,
+    'capture-proof',
+    'Product procedure',
+  )
+  const local = publish(
+    w,
+    'agent',
+    memberScope(pack.id, member),
+    'capture-proof',
+    'Personal procedure',
+  )
+  const other = new Pack(dir, randomUUID(), 'Other Pack')
+  packs.add(other)
+  connectWorkshop(packs)
+  assert.equal(workshopOf(other), w)
+  assert.equal(effectiveSkills(other, member)[0].scope, 'global')
+  assert.equal(effectiveSkills(pack, member, true)[0].scope, 'pack')
+  assert.deepEqual(
+    effectiveSkills(pack, member)[0].overrides.map(
+      (x: { scope: string }) => x.scope,
+    ),
+    ['pack', 'global'],
+  )
+  const id = pack.message(thread, 'Verify image', true),
+    call = start(pack, id)
+  const metadata = (await call('skills.list', {})).data as any
+  assert.ok(!JSON.stringify(metadata).includes('Keep the caption'))
+  const read = (await call('skills.read', { id: local.name })).data as any
+  assert.equal(read.scope, 'agent')
+  assert.equal(read.content, pkg(local.name, 'Personal procedure').markdown)
+  assert.equal(
+    (
+      (
+        await call('skills.read', {
+          id: local.name,
+          path: 'references/check.md',
+        })
+      ).data as any
+    ).content,
+    'Keep the caption visible.',
+  )
+  assert.equal(usageEvidence(w)[0].outcome, null)
+  assert.equal(
+    (
+      await call('skills.recordOutcome', {
+        invocation: read.invocation,
+        outcome: 'applied',
+        detail: 'Checked the caption.',
+      })
+    ).outcome,
+    'ok',
+  )
+  assert.equal(usageEvidence(w)[0].outcome, 'applied')
+  assert.equal(
+    (await call('sessions.inspect', { review: randomUUID() })).outcome,
+    'denied',
+  )
+  assert.equal((await call('skills.propose', {})).outcome, 'denied')
+  pack.run(
+    "insert into kit_denials(member,resource) values(?,'skills.read')",
+    member,
+  )
+  assert.equal(
+    (await call('skills.read', { id: local.name })).outcome,
+    'denied',
+  )
+  const second = publish(
+    w,
+    'agent',
+    local.owner,
+    local.name,
+    'Revised instructions',
+  )
+  releaseSkill(w, local, 3, 'active')
+  assert.equal(effectiveSkills(pack, member)[0].version, 1)
+  assert.equal(inspectVersion(w, second).description, 'Revised instructions')
+  assert.equal(readFileSync(portableSkill(w, local), 'utf8'), read.content)
+  assert.throws(() => releaseSkill(w, second, 3, 'active'), /changed/)
+  releaseSkill(w, local, 4, 'disabled')
+  assert.equal(effectiveSkills(pack, member)[0].scope, shared.scope)
+  releaseSkill(w, shared, 2, 'disabled')
+  assert.equal(effectiveSkills(pack, member)[0].scope, global.scope)
+})
+test('owner-selected review, evidence-backed proposal, revision request and approval reach a subsequent agent', async (t) => {
+  const { pack, member, thread, w, system } = fixture(t)
+  const id = complete(pack, thread)
+  const seed = {
+    scope: 'global',
+    owner: '',
+    name: 'review-execution',
+    version: 1,
+  }
+  const pending = pack.message(thread, 'Private, unrelated assignment', true)
+  assert.throws(() => previewReview(pack, pending), /completed/)
+  pack.run("update tasks set state='cancelled' where id=?", pending)
+  const before = previewReview(pack, id)
+  assert.throws(() => submitReview(pack, id, before.digest), /Activate/)
+  releaseSkill(w, seed, 1, 'active')
+  const preview = previewReview(pack, id)
+  assert.ok(!JSON.stringify(preview.snapshot).includes('Private, unrelated'))
+  assert.throws(() => submitReview(pack, id, 'stale'), /changed/)
+  const review = submitReview(pack, id, preview.digest)
+  assert.equal(submitReview(pack, id, preview.digest).task, review.task)
+  const args = {
+    review: review.id,
+    decision: 'propose',
+    scope: 'pack',
+    package: pkg('verify-caption', 'Verify sent image captions'),
+    evidence: [preview.snapshot.messages[0].id],
+    problem: 'Verification needs a caption check.',
+    benefit: 'Visible caption verified.',
+    verification: 'Check the sent caption.',
+  }
+  async function analyze(task: string) {
+    const call = start(w, task)
+    assert.notEqual((await call('skills.propose', args)).outcome, 'ok')
+    assert.equal(
+      (await call('sessions.inspect', { review: randomUUID() })).outcome,
+      'failed',
+    )
+    assert.equal(
+      (await call('sessions.inspect', { review: review.id })).outcome,
+      'ok',
+    )
+    assert.equal(
+      (await call('skills.read', { id: 'review-execution' })).outcome,
+      'ok',
+    )
+    assert.equal((await call('skills.list', {})).outcome, 'ok')
+    assert.notEqual(
+      (await call('skills.propose', { ...args, evidence: [randomUUID()] }))
+        .outcome,
+      'ok',
+    )
+    const result = await call('skills.propose', args)
+    assert.equal(result.outcome, 'ok', result.summary)
+    w.run("update tasks set state='completed' where id=?", task)
+    return (result.data as any).id
+  }
+  const first = await analyze(review.task)
+  assert.ok(
+    !effectiveSkills(pack, member).some((k) => k.name === 'verify-caption'),
+  )
+  decide(w, first, 'changes', 'Emphasize reading the caption.')
+  const second = await analyze(
+    w.one('select task from improvement_reviews where id=?', review.id).task,
+  )
+  assert.throws(() => decide(w, first, 'approve', ''), /decided/)
+  assert.equal(decide(w, second, 'approve', '').status, 'approved')
+  assert.equal(decide(w, second, 'approve', '').status, 'approved')
+  const next = start(
+    pack,
+    pack.message(thread, 'Verify the next attachment', true),
+  )
+  const loaded = await next('skills.read', { id: 'verify-caption' })
+  assert.equal(loaded.outcome, 'ok', loaded.summary)
+  assert.equal(
+    (
+      await next('skills.recordOutcome', {
+        invocation: (loaded.data as any).invocation,
+        outcome: 'applied',
+        detail: 'Verified the caption and image.',
+      })
+    ).outcome,
+    'ok',
+  )
+  const state = improvementsState(w)
+  assert.ok(
+    state.usage.some(
+      (u) => u.name === 'verify-caption' && u.outcome === 'applied',
+    ),
+  )
+  assert.equal(state.proposals[0].status, 'approved')
+  assert.equal(state.reviews[0].member, member)
+  assert.equal(
+    w.one('select owner from threads where id=?', system.thread).owner,
+    system.dexter,
+  )
+})
+
+test('a normal Pack agent nominates a verified procedure and a teammate learns it after approval', async t=>{
+  const {pack,thread,member,w}=fixture(t)
+  releaseSkill(w,{scope:'global',owner:'',name:'review-execution',version:1},1,'active')
+  const source=pack.message(thread,'Private fixture context. Check whether a single dispatch was recorded.',true)
+  const work=start(pack,source)
+  const evidence=await work('pack.query',{sql:'select 1 as verified_delivery'})
+  assert.equal(evidence.outcome,'ok',evidence.summary)
+  pack.event(thread,source,member,'text',{text:'The fixture recorded one delivery.'})
+  pack.finish(pack.one('select * from tasks where id=?',source),'completed')
+  const input={task:source,receipt:evidence.id,lesson:'Check the receiving ledger before retrying an interrupted send.',verification:'Confirm the destination contains exactly one delivery.'}
+  const nomination=start(pack,pack.message(thread,'Nominate this procedure for the team.',true))
+  const result=await nomination('skills.nominate',input)
+  assert.equal(result.outcome,'ok',result.summary)
+  const review=(result.data as any).review
+  const reviewTask=(result.data as any).task
+  const replay=await nomination('skills.nominate',input)
+  assert.equal((replay.data as any).review,review)
+  const saved=w.one('select snapshot from improvement_reviews where id=?',review)
+  assert.ok(!saved.snapshot.includes('Private fixture context'))
+  const dexter=start(w,reviewTask)
+  assert.equal((await dexter('skills.read',{id:'review-execution'})).outcome,'ok')
+  const selected=await dexter('sessions.inspect',{review})
+  assert.equal((selected.data as any).nomination.lesson,input.lesson)
+  assert.equal((await dexter('skills.list',{})).outcome,'ok')
+  const proposal=await dexter('skills.propose',{
+    review,decision:'propose',scope:'pack',package:pkg('verify-interrupted-send','Check the receiving ledger'),
+    evidence:[evidence.id],problem:'An interrupted send can already have landed.',
+    benefit:'Avoid duplicate sends.',verification:input.verification,
+  })
+  assert.equal(proposal.outcome,'ok',proposal.summary)
+  const other=pack.agent('Forge','Engineer','F',binding)
+  const otherMember=pack.one('select owner from threads where id=?',other).owner
+  assert.ok(!effectiveSkills(pack,otherMember).some(skill=>skill.name==='verify-interrupted-send'))
+  decide(w,(proposal.data as any).id,'approve','')
+  const teammate=start(pack,pack.message(other,'Use the approved delivery procedure.',true))
+  const learned=await teammate('skills.read',{id:'verify-interrupted-send'})
+  assert.equal(learned.outcome,'ok',learned.summary)
+  assert.equal((await teammate('skills.nominate',input)).outcome,'denied')
+})
+
+test('no-change and rejected decisions never publish a skill or expose another review', async (t) => {
+  const { w, thread, pack, member } = fixture(t)
+  releaseSkill(
+    w,
+    { name: 'review-execution', scope: 'global', owner: '', version: 1 },
+    1,
+    'active',
+  )
+  const decisions = ['no-change', 'propose'] as const
+  const sources = decisions.map((_, i) =>
+    complete(pack, thread, 'Execution ' + i),
+  )
+  const selected = sources.map((id) => {
+    const preview = previewReview(pack, id)
+    return {
+      ...submitReview(pack, id, preview.digest),
+      evidence: preview.snapshot.messages[0].id,
+    }
+  })
+  for (const [i, decision] of decisions.entries()) {
+    const r = selected[i],
+      call = start(w, r.task)
+    assert.equal(
+      (await call('sessions.inspect', { review: selected[1 - i].id })).outcome,
+      'failed',
+    )
+    assert.equal(
+      (await call('sessions.inspect', { review: r.id })).outcome,
+      'ok',
+    )
+    assert.equal((await call('skills.list', {})).outcome, 'ok')
+    assert.equal(
+      (await call('skills.read', { id: 'review-execution' })).outcome,
+      'ok',
+    )
+    const args = {
+      review: r.id,
+      decision,
+      problem: 'Evidence from this execution.',
+      evidence: [r.evidence],
+      ...(decision === 'propose'
+        ? {
+            package: pkg('unused', 'Proposed procedure'),
+            scope: 'global',
+            benefit: 'Save calls.',
+            verification: 'Count error receipts.',
+          }
+        : {}),
+    }
+    const attempt = await call('skills.propose', args)
+    assert.equal(attempt.outcome, 'ok', attempt.summary)
+    if (decision === 'propose')
+      decide(
+        w,
+        (attempt.data as any).id,
+        'reject',
+        'An existing procedure covers it.',
+      )
+    w.run("update tasks set state='completed' where id=?", r.task)
+  }
+  assert.deepEqual(
+    effectiveSkills(pack, member).map((k) => k.name),
+    ['review-execution'],
+  )
+  assert.deepEqual(
+    improvementsState(w)
+      .reviews.map((r) => r.status)
+      .sort(),
+    ['no-change', 'rejected'],
+  )
+})
+
+test('autonomous reviews publish once, deliver only releases and honor the Pack boundary across pause and retry', async (t) => {
+  const { w, pack, packs, thread, member, system } = fixture(t)
+  const historical = complete(pack, thread, 'Completed before enrollment')
+  setAutonomy(w, pack, true)
+  setAutonomy(w, pack, true)
+  const source = complete(pack, thread)
+  dispatchAutonomy(w, packs)
+  const review = w.one('select * from improvement_reviews')
+  assert.equal(review.source, source)
+  assert.notEqual(review.source, historical)
+  assert.equal(
+    w.rows('select * from events where task=?', review.task).length,
+    0,
+  )
+  pack.run('insert into dexter_completions values(?)', source) // replay after a crash before ack
+  const run = start(w, review.task)
+  const evidence = JSON.parse(review.snapshot).messages[1].id
+  const args = {
+    review: review.id,
+    decision: 'propose',
+    evidence: [evidence],
+    problem: 'The caption was missed.',
+    benefit: 'Catch missing captions.',
+    verification: 'Inspect a sent image.',
+    scope: 'pack',
+    package: pkg('verify-caption', 'Check the caption.'),
+  }
+  assert.equal((await run('skills.propose', args)).outcome, 'failed')
+  for (const [tool, input] of [
+    ['sessions.inspect', { review: review.id }],
+    ['skills.list', {}],
+    ['skills.read', { id: 'review-execution' }],
+  ] as const)
+    assert.equal((await run(tool, input)).outcome, 'ok')
+  assert.equal(
+    (await run('skills.propose', { ...args, scope: 'global' })).outcome,
+    'failed',
+  )
+  const proposal = await run('skills.propose', args)
+  assert.equal((proposal.data as any)?.status, 'published', proposal.summary)
+  assert.equal((await run('skills.propose', args)).outcome, 'ok')
+  assert.ok(
+    effectiveSkills(pack, member).some((k) => k.name === 'verify-caption'),
+  )
+  assert.ok(
+    !effectiveSkills(w, system.dexter).some((k) => k.name === 'verify-caption'),
+  )
+  assert.deepEqual(
+    w
+      .rows('select kind from events where task=?', review.task)
+      .map((x) => x.kind),
+    ['text'],
+  )
+  const inbox = inboxUpdates(w)
+  assert.equal(inbox.length, 1)
+  assert.equal(inbox[0].source, 'workshop.release')
+  reviewUpdates(w, [inbox[0].id], true)
+  assert.equal(inboxUpdates(w)[0].reviewed, 1)
+  w.run("update tasks set state='completed' where id=?", review.task)
+  dispatchAutonomy(w, packs)
+  assert.equal(w.rows('select * from improvement_reviews').length, 1)
+  const second = complete(pack, thread, 'Routine work')
+  dispatchAutonomy(w, packs)
+  const next = w.one('select * from improvement_reviews where source=?', second)
+  w.run("update tasks set state='interrupted' where id=?", next.task)
+  dispatchAutonomy(w, packs, Date.now() + 120000)
+  const run2 = start(w, next.task)
+  for (const [tool, input] of [
+    ['sessions.inspect', { review: next.id }],
+    ['skills.list', {}],
+    ['skills.read', { id: 'review-execution' }],
+  ] as const)
+    assert.equal((await run2(tool, input)).outcome, 'ok')
+  const noChange = await run2('skills.propose', {
+    review: next.id,
+    decision: 'no-change',
+    evidence: [JSON.parse(next.snapshot).messages[0].id],
+    problem: 'Covered by the existing procedure.',
+  })
+  assert.equal(noChange.outcome, 'ok')
+  w.run("update tasks set state='completed' where id=?", next.task)
+  assert.equal(w.rows('select * from events where task=?', next.task).length, 0)
+  assert.equal(inboxUpdates(w).length, 1)
+  complete(pack, thread, 'One more task')
+  dispatchAutonomy(w, packs)
+  setAutonomy(w, pack, false)
+  assert.equal(
+    w.one("select count(*) n from improvement_reviews where status='cancelled'")
+      .n,
+    1,
+  )
+  complete(pack, thread, 'After pausing')
+  setAutonomy(w, pack, true)
+  dispatchAutonomy(w, packs)
+  assert.equal(w.rows('select * from improvement_reviews').length, 3)
+})
+
+test('Dexter publishes a fixture-tested Babysitting improvement only to the named Workshop installation', async (t) => {
+  const { pack, packs, w, member, thread, system } = fixture(t)
+  await installWorkshopBabysitting(w)
+  const view = await appsCommand(w, 'appsOpen', {
+    thread: system.thread,
+    app: 'babysitting',
+  })
+  setAutonomy(w, pack, true)
+  const task = complete(
+    pack,
+    thread,
+    'The Babysitter needs a tool that counts only pull requests waiting on CI.',
+  )
+  dispatchAutonomy(w, packs)
+  const review = w.one('select * from improvement_reviews where source=?', task)
+  const call = start(w, review.task)
+  for (const [tool, args] of [
+    ['skills.read', { id: 'review-execution' }],
+    ['skills.list', {}],
+    ['sessions.inspect', { review: review.id }],
+  ] as const)
+    assert.equal((await call(tool, args)).outcome, 'ok')
+  const q = { review: review.id, app: 'babysitting' }
+  const inspect = await call('apps.improve', {
+    ...q,
+    action: 'inspect',
+    file: 'fixtures.json',
+  })
+  assert.equal(inspect.outcome, 'ok', inspect.summary)
+  assert.equal(
+    (
+      await call('apps.improve', {
+        ...q,
+        app: 'issue-queue',
+        action: 'inspect',
+      })
+    ).outcome,
+    'failed',
+  )
+  const a = {
+    ...q,
+    action: 'publish',
+    version: view.version,
+    summary: 'Added a count of pull requests with failing checks.',
+    evidence: [JSON.parse(review.snapshot).messages[0].id],
+    newTool: {
+      name: 'failing_prs',
+      description: 'Count pull requests with failing checks.',
+      input: { type: 'object' },
+      output: { type: 'integer' },
+      code: 'function handle(ctx){return {value:ctx.records.filter(r=>r.kind==="pull_request"&&r.ci==="FAILURE").length}}',
+    },
+    edits: [
+      {
+        file: 'View.tsx',
+        before: 'function View(',
+        after: '/* Updated Workshop view */ function View(',
+      },
+    ],
+    test: { tool: 'failing_prs', input: {}, expected: 1 },
+  }
+  const denied = await call('apps.improve', {
+    ...a,
+    test: { ...a.test, expected: 200 },
+  })
+  assert.equal(denied.outcome, 'failed')
+  assert.equal(
+    w.one("select version from app_installs where app='babysitting'").version,
+    view.version,
+  )
+  const result = await call('apps.improve', a)
+  assert.equal(result.outcome, 'ok', result.summary)
+  assert.equal((await call('apps.improve', a)).outcome, 'ok')
+  const release = w.one(
+    'select * from dexter_app_releases where review=?',
+    review.id,
+  )
+  assert.notEqual(release.version, view.version)
+  assert.equal(release.base, view.version)
+  assert.equal(inboxUpdates(w).length, 1)
+  const updated = await appsCommand(w, 'appsOpen', {
+    thread: system.thread,
+    app: 'babysitting',
+  })
+  assert.equal(updated.watchInspector, true)
+  assert.equal(updated.watchRowActions, false)
+  assert.equal(
+    (
+      await appsCommand(w, 'appsCall', {
+        thread: system.thread,
+        token: updated.token,
+        method: 'invoke',
+        args: { tool: 'failing_prs', input: {} },
+      })
+    ).value,
+    0,
+  )
+  assert.deepEqual(pack.rows('select * from app_installs'), [])
+  assert.ok(
+    !effectiveSkills(pack, member).some((k) => k.name === 'failing-prs'),
+  )
+  await appsCommand(w, 'appsManage', {
+    thread: system.thread,
+    app: 'babysitting',
+    action: 'rollback',
+    version: view.version,
+  })
+  assert.equal(
+    w.one("select version from app_installs where app='babysitting'").version,
+    view.version,
+  )
+})
+
+test('Babysitting independently detects operational friction, publishes to the affected installation, and keeps routine poll recovery out of chat and Inbox', async (t) => {
+  const { w, pack, packs, thread, member, system } = fixture(t)
+  await installWorkshopBabysitting(w)
+  const preview = await appsCommand(pack, 'appsInstall', {
+    thread,
+    template: 'babysitting',
+  })
+  await appsCommand(pack, 'appsManage', {
+    thread,
+    app: 'babysitting',
+    action: 'activate',
+    version: preview.version,
+  })
+  const id = randomUUID(),
+    now = Date.now()
+  pack.run(
+    "insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/project',1,'private-url','[]',?,'watching',?,?)",
+    id,
+    member,
+    thread,
+    JSON.stringify({
+      head: 'private-head',
+      kind: 'pull_request',
+      state: 'OPEN',
+      ci: 'PENDING',
+      title: 'Fixture',
+      baseBranch: 'main',
+      totalComments: 0,
+    }),
+    now - 1000,
+    now + 60000,
+  )
+  pack.run('insert into watch_care(watch) values(?)', id)
+  pack.run(
+    'insert into watch_details(watch,attempt,errors) values(?,?,2)',
+    id,
+    now,
+  )
+  pack.run(
+    "update github_watches set error='private provider diagnostic' where id=?",
+    id,
+  )
+  dispatchAutonomy(w, packs, now)
+  assert.equal(w.rows('select pack from dexter_sources').length, 0)
+  assert.equal(w.rows('select * from dexter_watch_incidents').length, 0)
+  pack.run('update watch_details set errors=3 where watch=?', id)
+  dispatchAutonomy(w, packs, now + 60_010)
+  const r = w.one('select * from improvement_reviews')
+  assert.doesNotMatch(
+    r.snapshot,
+    /private-head|private-url|private.provider|private\/project/,
+  )
+  assert.equal(JSON.parse(r.snapshot).incident.kind, 'Repeated poll failures')
+  const call = start(w, r.task)
+  for (const [tool, args] of [
+    ['skills.read', { id: 'review-execution' }],
+    ['skills.list', {}],
+    ['sessions.inspect', { review: r.id }],
+  ] as const)
+    assert.equal((await call(tool, args)).outcome, 'ok')
+  const args = {
+    review: r.id,
+    app: 'babysitting',
+    action: 'publish',
+    version: preview.version,
+    summary:
+      'Added a fixture-tested count of open PRs for checking displayed watch totals.',
+    evidence: [JSON.parse(r.snapshot).messages[0].id],
+    newTool: {
+      name: 'open_prs',
+      description: 'Count open pull requests.',
+      input: { type: 'object' },
+      output: { type: 'integer' },
+      code: 'function handle(ctx){ return {value:ctx.records.filter(r=>r.kind==="pull_request" && r.state==="OPEN").length} }',
+    },
+    test: { tool: 'open_prs', input: {}, expected: 2 },
+  }
+  const result = await call('apps.improve', args)
+  assert.equal(result.outcome, 'ok', result.summary)
+  const updated = pack.one(
+    "select version from app_installs where app='babysitting'",
+  ).version
+  assert.notEqual(updated, preview.version)
+  assert.equal(
+    w.one("select version from app_installs where app='babysitting'").version,
+    preview.version,
+  )
+  assert.equal(w.one('select count(*) n from dexter_app_releases').n, 1)
+  assert.equal((await call('apps.improve', args)).outcome, 'ok')
+  assert.equal(
+    pack.one('select count(*) n from dexter_babysitting_releases').n,
+    1,
+  )
+  const opened = await appsCommand(pack, 'appsOpen', {
+    thread,
+    app: 'babysitting',
+  })
+  assert.equal(
+    (
+      await appsCommand(pack, 'appsCall', {
+        thread,
+        token: opened.token,
+        method: 'invoke',
+        args: { tool: 'open_prs', input: {} },
+      })
+    ).value,
+    1,
+  )
+  w.run("update tasks set state='completed' where id=?", r.task)
+  dispatchAutonomy(w, packs, now + 120_020)
+  assert.equal(w.rows('select * from dexter_watch_incidents').length, 1)
+  pack.run('update watch_details set errors=0 where watch=?', id)
+  const chatCount = () => w.one('select count(*) n from events where thread=?', system.thread).n
+  const beforeChat = chatCount(), beforeInbox = inboxUpdates(w).length
+  for (let poll = 0; poll < 10; poll++) {
+    const checked = now + 180_030 + poll * 60_010
+    pack.run('update github_watches set checked=?,next_at=?,error=null where id=?', checked, checked + 60_000, id)
+    dispatchAutonomy(w, packs, checked)
+    assert.ok(w.one('select resolved from dexter_watch_incidents').resolved)
+    assert.equal(pack.one('select status from github_watches where id=?', id).status, 'watching')
+    assert.equal(chatCount(), beforeChat)
+    assert.equal(inboxUpdates(w).length, beforeInbox)
+  }
+  assert.equal(w.one('select count(*) n from dexter_watch_recoveries').n, 0)
+  assert.equal(inboxUpdates(w).length, 1)
+  assert.equal(
+    w.rows(
+      "select id from events where thread=? and json_type(body,'$.skillRelease') is not null",
+      system.thread,
+    ).length,
+    1,
+  )
+  setBabysittingMonitor(w, pack, false)
+  dispatchAutonomy(w, packs, now + 780_130)
+  assert.equal(
+    w.rows('select pack from dexter_babysitting_sources where pack=?', pack.id)
+      .length,
+    0,
+  )
+})
+
+test('a blocked third repair raises one incident; a changed head or an ordinary CI wait does not', async (t) => {
+  const { pack, w, packs, thread, member } = fixture(t)
+  const view = await appsCommand(pack, 'appsInstall', {
+    thread,
+    template: 'babysitting',
+  })
+  await appsCommand(pack, 'appsManage', {
+    thread,
+    app: 'babysitting',
+    action: 'activate',
+    version: view.version,
+  })
+  const now = Date.now(),
+    watch = randomUUID(),
+    task = pack.message(thread, 'repair fixture')
+  pack.run("update tasks set state='blocked' where id=?", task)
+  pack.run(
+    "insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/repo',1,'private-link','[]',?,'watching',?,?)",
+    watch,
+    member,
+    thread,
+    JSON.stringify({
+      head: 'old',
+      ci: 'FAILURE',
+      kind: 'pull_request',
+      state: 'OPEN',
+    }),
+    now,
+    now + 3600000,
+  )
+  pack.run(
+    "insert into watch_care(watch,signature,attempts,task,disposition) values(?,'stable',3,?,'waiting')",
+    watch,
+    task,
+  )
+  pack.run("insert into watch_care_jobs values(?,?,'')", task, watch)
+  pack.run(
+    "insert into watch_repair_rounds(task,head,strategy) values(?,'new','compare')",
+    task,
+  )
+  dispatchAutonomy(w, packs, now)
+  assert.equal(w.rows('select * from dexter_watch_incidents').length, 0)
+  pack.run(
+    "update github_watches set snapshot=json_set(snapshot,'$.head','new') where id=?",
+    watch,
+  )
+  dispatchAutonomy(w, packs, now + 60001)
+  const incident = w.one('select * from dexter_watch_incidents')
+  assert.equal(
+    JSON.parse(incident.facts).kind,
+    'Repeated repairs on unchanged evidence',
+  )
+  dispatchAutonomy(w, packs, now + 120002)
+  assert.equal(w.rows('select * from dexter_watch_incidents').length, 1)
+  setBabysittingMonitor(w, pack, false)
+  assert.equal(
+    w.one('select status from improvement_reviews').status,
+    'cancelled',
+  )
+  dispatchAutonomy(w, packs, now + 180003)
+  assert.equal(
+    w.rows('select pack from dexter_babysitting_sources where pack=?', pack.id)
+      .length,
+    0,
+  )
+})
+
+test('Dexter hands a runner defect to one engineer and announces recovery only after the source verifies each suite', async (t) => {
+  const {dir, pack, packs, thread, member, w} = fixture(t)
+  const view = await appsCommand(pack,'appsInstall',{thread,template:'babysitting'})
+  await appsCommand(pack,'appsManage',{thread,app:'babysitting',action:'activate',version:view.version})
+  const watch=randomUUID(), now=Date.now(), head='a'.repeat(40), nextHead='b'.repeat(40)
+  const paths=['tests/discovery.test.ts','tests/listings.test.ts']
+  const original=pack.message(thread,'Verify both tests.')
+  pack.run("update tasks set state='blocked' where id=?",original)
+  pack.run("insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/example',17,'private-url','[]',?,'watching',?,?)",watch,member,thread,JSON.stringify({head,kind:'pull_request',state:'OPEN',ci:'FAILURE',threads:1}),now,now+3600000)
+  pack.run("insert into watch_care(watch,signature,attempts,task,disposition,next_work) values(?,'stable',4,?,'waiting',?)",watch,original,now+3600000)
+  pack.run("insert into watch_care_jobs values(?,?,'')",original,watch)
+  pack.run("insert into watch_repair_rounds(task,head,strategy) values(?,?,'verify_dependency')",original,head)
+  for (const path of paths) pack.run("insert into watch_runner_checks values(?,?,?,'missing-dependency',?)",original,head,path,now)
+  dispatchAutonomy(w,packs,now)
+  const review=w.one('select * from improvement_reviews')
+  const call=start(w,review.task)
+  for (const [tool,args] of [['skills.read',{id:'review-execution'}],['skills.list',{}],['sessions.inspect',{review:review.id}]] as const)
+    assert.equal((await call(tool,args)).outcome,'ok')
+  const result=await call('skills.propose',{review:review.id,decision:'engineering',problem:'The native test runner cannot prepare workspace dependencies.',evidence:[JSON.parse(review.snapshot).messages[0].id]})
+  assert.equal(result.outcome,'ok',result.summary)
+  w.run("update tasks set state='completed' where id=?",review.task)
+  dispatchAutonomy(w,packs,now+60001)
+  const ticket=w.one('select * from dexter_engineering')
+  assert.equal(ticket.state,'assigned')
+  assert.doesNotMatch(w.one('select input from tasks where id=?',ticket.task).input,/private-url|tests\/discovery/)
+  const {engineeringOwnsRepair,verificationTests}=await import('../runtime/workshop/watch-engineering.ts')
+  assert.equal(engineeringOwnsRepair(pack,watch,'stable'),true)
+  assert.equal(engineeringOwnsRepair(pack,watch,'changed'),false)
+  // Restart both stores between delivery and verification.
+  w.db.close(); pack.db.close(); packs.clear()
+  const source=new Pack(dir,pack.id), workshop=new Pack(dir,w.id)
+  packs.add(source);packs.add(workshop);connectWorkshop(packs)
+  dispatchAutonomy(workshop,packs,now+120002)
+  assert.equal(workshop.one('select count(*) n from dexter_engineering').n,1)
+  assert.equal(workshop.one('select task from dexter_engineering').task,ticket.task)
+  workshop.run("update tasks set state='completed' where id=?",ticket.task)
+  dispatchAutonomy(workshop,packs,now+180003)
+  assert.equal(source.one('select next_work from watch_care').next_work,0)
+  assert.deepEqual(verificationTests(source,watch),paths)
+  const retry=source.message(thread,'Source verification')
+  source.run("insert into watch_care_jobs values(?,?,'')",retry,watch)
+  source.run("insert into watch_repair_rounds(task,head,strategy) values(?,?,'verify_dependency')",retry,nextHead)
+  source.run("update watch_care set task=?,signature='changed' where watch=?",retry,watch)
+  source.run("update github_watches set snapshot=json_set(snapshot,'$.head',?) where id=?",nextHead,watch)
+  source.run("insert into watch_runner_checks values(?,?,?,'passed',?)",retry,nextHead,paths[0],now+190000)
+  source.run("insert into watch_runner_checks values(?,?,?,'passed',?)",retry,head,paths[1],now+190000)
+  dispatchAutonomy(workshop,packs,now+240004)
+  assert.equal(workshop.one('select state from dexter_engineering').state,'verifying')
+  assert.equal(inboxUpdates(workshop).length,0)
+  source.run("insert into watch_runner_checks values(?,?,?,'passed',?)",retry,nextHead,paths[1],now+250000)
+  dispatchAutonomy(workshop,packs,now+300005)
+  dispatchAutonomy(workshop,packs,now+360006)
+  assert.equal(workshop.one('select state from dexter_engineering').state,'verified')
+  assert.equal(workshop.one('select count(*) n from dexter_watch_recoveries').n,1)
+  assert.equal(inboxUpdates(workshop).length,1)
+})
+
+test('a scheduled issue handoff recovers in the recipient conversation and Dexter announces its receipt once', async t => {
+  const { pack:p, packs, w, member:rivet } = fixture(t)
+  const thread = p.agent('Dispatch','Assign actionable issues','D',binding)
+  const dispatch = p.one('select owner from threads where id=?',thread).owner
+  p.run('update agents set peer=id')
+  setAutonomy(w,p,true)
+  const desktop = desktopMessages()
+  desktop.watch(w)
+  const issue = 'https://github.com/example/wolfpack/issues/55'
+  const instruction = 'Check for an actionable unowned issue and advance one issue toward a tested PR.'
+  const setup = start(p,p.message(thread,'Check every five minutes for a new PR to open to close an issue.'))
+  const scheduled = await setup('routine.chat',{action:'start',everyMinutes:5,instruction})
+  assert.equal(scheduled.outcome,'ok',scheduled.summary)
+  const [routine] = (scheduled.data as Row).routines
+  p.finish(p.one('select * from tasks where thread=?',thread),'completed')
+  function tick(slot:number) {
+    const due = routine.nextAt + (slot-1)*300000
+    const id = dispatchChatRoutine(p,due)
+    assert.ok(id)
+    const task = p.claim()!
+    assert.equal(task.id,id)
+    const run = randomUUID()
+    p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",run,thread,id)
+    const principal = agentPrincipal(p,task,run,[{id:rivet,name:'Rivet'}])
+    const lookup = () => {
+      const receipt = randomUUID()
+      p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
+        values(?,'agent',?,?,?,?,?,'github.issues','GitHub CLI',1,?,'ok')`,receipt,dispatch,dispatch,thread,run,task.root,Date.now())
+      p.run('insert into kit_provenance values(?,?)',receipt,JSON.stringify([issue]))
+    }
+    const send = (url = issue) => invoke(p,principal,'team.consult',{member:'Rivet',focus:'implement',issueTarget:url})
+    return {due,task,lookup,send}
+  }
+  const one = tick(1)
+  assert.notEqual((await one.send()).outcome,'ok')
+  one.lookup()
+  assert.notEqual((await one.send(issue+'0')).outcome,'ok')
+  p.finish(one.task,'completed')
+  p.run("insert into kit_denials values(?,'team.consult')",dispatch)
+  dispatchAutonomy(w,packs,one.due)
+  assert.equal(w.one('select count(*) n from dexter_handoff_incidents').n,0)
+  p.run("delete from kit_denials where member=? and resource='team.consult'",dispatch)
+  dispatchAutonomy(w,packs,one.due+31000)
+  assert.match(handoffRecoveryHint(p,routine.id,2),/issues\/55/)
+  assert.equal(inboxUpdates(w).length,0)
+  const two = tick(2)
+  two.lookup()
+  assert.notEqual((await two.send(issue+'0')).outcome,'ok')
+  p.finish(two.task,'blocked')
+  dispatchAutonomy(w,packs,two.due)
+  dispatchAutonomy(w,packs,two.due+31000)
+  assert.ok(w.one('select engineering_task from dexter_handoff_incidents').engineering_task)
+  assert.equal(w.one("select count(*) n from improvement_log where kind='handoff-engineering-assigned'").n,1)
+  const three = tick(3)
+  three.lookup()
+  const sent = await three.send()
+  assert.equal(sent.outcome,'ok',sent.summary)
+  const child = (sent.data as Row).child
+  assert.equal(p.one('select count(*) n from tasks where parent=?',three.task.id).n,1)
+  assert.equal(dispatchChatRoutine(p,three.due+300000),undefined)
+  const envelope = JSON.parse(p.one('select body from outbox').body)
+  dispatchAutonomy(w,packs,three.due)
+  assert.equal(inboxUpdates(w).length,0)
+  assert.equal(desktop.collect(w).length,0)
+  p.receive(rivet,dispatch,envelope)
+  p.receive(rivet,dispatch,envelope)
+  const received = p.claim()!
+  assert.equal(received.id,child)
+  const run = randomUUID()
+  p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",run,received.thread,child)
+  const worker = agentPrincipal(p,received,run)
+  for (const tool of ['workspace.edit','desktop.verify','github.pull_request','team.ask_owner'] as const)
+    assert.ok(sessionAllows(worker,tool),tool)
+  dispatchAutonomy(w,packs,three.due+31000)
+  dispatchAutonomy(w,packs,three.due+62000)
+  const [news] = inboxUpdates(w)
+  assert.equal(inboxUpdates(w).length,1)
+  assert.match(news.title,/Rivet received the assignment for #55/)
+  assert.equal(pendingNotifications(w),1)
+  const announcements = desktop.collect(w)
+  assert.deepEqual(announcements.map(item => item.event),[news.id])
+  assert.match(announcements[0].title,/Dexter/)
+  assert.equal(desktop.collect(w).length,0)
+  assert.equal(handoffRecoveryHint(p,routine.id,4),'')
+  stopChatRoutine(p,routine.id)
+  assert.throws(()=>worker.guard())
+})
+
+test('subscribed activity snapshots, catches up across restart, detects gaps and confirms app recovery once', async (t) => {
+  const { pack: p, w, member, packs, dir } = fixture(t)
+  setAutonomy(w, p, true)
+  const state = (after?: number) => operationalActivity(w, p.id, after)
+  assert.equal(state().sources[0].cursor, 0)
+  p.run(
+    "insert into app_sources values(?,'github','scope-a','[]',null,10,'private error message')",
+    member,
+  )
+  dispatchAutonomy(w, packs)
+  const result = state(0)
+  const seq = result.events[0].seq
+  assert.equal(result.events[0].state, 'failed')
+  assert.equal(result.investigations.length, 1)
+  assert.doesNotMatch(JSON.stringify(result), /private error/)
+  const job=w.one('select task from dexter_investigations where pack=? and seq=?',p.id,seq).task
+  const dexter=start(w,job)
+  const view=await dexter('workshop.activity',{pack:p.id,after:0})
+  assert.equal(view.outcome,'ok',view.summary)
+  assert.deepEqual((view.data as Row).events.map((e:Row)=>e.seq),[seq])
+  assert.deepEqual(((await dexter('workshop.activity',{pack:randomUUID()})).data as Row).events,[])
+  w.finish(w.one('select * from tasks where id=?',job),'completed')
+
+  assert.equal(inboxUpdates(w).length, 0)
+  const subscriber = new Pack(dir, w.id)
+  try {
+    p.run('update app_sources set error=null,checked=20,attempt=20')
+    pumpFeed(subscriber, p)
+    pumpFeed(subscriber, p)
+    assert.equal(operationalActivity(subscriber, p.id, seq).events.length, 1)
+    assert.equal(inboxUpdates(subscriber).length, 1)
+    p.run(
+      "insert into dexter_stream(seq,kind,subject,state) values(3000,'task','sample','queued')",
+    )
+    pumpFeed(subscriber, p)
+    assert.equal(state().sources[0].gaps, 1)
+    assert.equal(state(seq).resync, true)
+    assert.equal(state().sources[0].snapshot_seq, 3000)
+    assert.equal(state(3000).events.length, 0)
+  } finally {
+    subscriber.db.close()
+  }
+  setAutonomy(w, p, false)
+  assert.deepEqual(state().events, [])
+  assert.deepEqual(state().investigations, [])
+  assert.equal(
+    p.rows("select 1 from sqlite_schema where name='dexter_stream'").length,
+    0,
+  )
+  setAutonomy(w, p, true)
+  assert.equal(state().sources[0].cursor, 0)
+})
+
+test('an issue handoff preflight, background workers and their receipts survive retry and restart', async (t) => {
+  const { pack: p, w, packs, dir, member: rivet } = fixture(t)
+  const thread = p.agent('Dispatch', 'Coordinate issue work', 'D', binding)
+  const lead = p.one('select owner from threads where id=?', thread).owner
+  p.run('update agents set peer=id')
+  setAutonomy(w, p, true)
+  p.message(thread, 'Work through the issue queue.')
+  const task = p.claim()!,
+    run = randomUUID()
+  p.run(
+    "insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",
+    run,
+    thread,
+    task.id,
+  )
+  const principal = agentPrincipal(p, task, run, [{ id: rivet, name: 'Rivet' }])
+  let waits = 0
+  const bridge = accountToolkit(
+    p,
+    principal,
+    new AbortController().signal,
+    () => waits++,
+  )
+  const input = {
+    member: 'Rivet',
+    focus: 'implement',
+    mode: 'assign',
+    issueTarget: 'https://github.com/example/wolfpack/issues/55',
+  }
+  const check = async (repair = false) =>
+    (
+      await bridge.call('toolkit.check', {
+        tool: 'team.consult',
+        input,
+        repair,
+      })
+    ).data as Row
+  assert.deepEqual((await check()).next, {
+    tool: 'github.issues',
+    input: { number: 55, expectedRepository: 'example/wolfpack' },
+  })
+  assert.equal((await check(true)).status, 'setup_required')
+  assert.equal(p.rows('select 1 from outbox').length, 0)
+  assert.equal(
+    (await bridge.call('team.consult', input)).outcome,
+    'setup_required',
+  )
+  pumpFeed(w, p)
+  // No typed reason was recorded for this handoff: a quiet report, not blocked work.
+  assert.equal(operationalActivity(w).investigations.length, 0)
+  const handoffReports = () => operationalActivity(w).problems.filter(x => x.operation === 'team.consult').map(x => [x.class, x.state])
+  assert.deepEqual(handoffReports(), [['unverified', 'open']])
+  assert.deepEqual(operationalActivity(w).problems.filter(x => x.operation !== 'team.consult').map(x => [x.operation, x.class, x.taskState ?? null]),
+    [['github.issues', 'dependency', null]])
+  const receipt = randomUUID(),
+    other = { ...input, issueTarget: input.issueTarget.replace('/55', '/56') }
+  p.run(
+    `insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
+    values(?,'agent',?,?,?,?,?,'github.issues','GitHub CLI',1,1,'ok')`,
+    receipt,
+    lead,
+    lead,
+    thread,
+    run,
+    task.root,
+  )
+  p.run(
+    'insert into kit_provenance values(?,?)',
+    receipt,
+    JSON.stringify([input.issueTarget, other.issueTarget]),
+  )
+  assert.equal((await check()).status, 'ready')
+  p.run("insert into kit_disabled values('team.consult')")
+  assert.equal((await check()).status, 'denied')
+  p.run("delete from kit_disabled where tool='team.consult'")
+  const assign = async (args: Row) => {
+    const r = await bridge.call('team.consult', args)
+    assert.equal(r.outcome, 'ok', r.summary)
+    return (r.data as Row).child as string
+  }
+  const first = await assign(input)
+  assert.equal(await assign(input), first)
+  const second = await assign(other)
+  assert.notEqual(second, first)
+  assert.equal(waits, 0)
+  assert.equal(p.one('select count(*) n from outbox').n, 2)
+  assert.equal(
+    p.one('select state from tasks where id=?', task.id).state,
+    'running',
+  )
+  const question = (child: string) =>
+    JSON.parse(
+      p.one(
+        "select body from outbox where json_extract(body,'$.task')=? and json_extract(body,'$.kind')='question'",
+        child,
+      ).body,
+    )
+  p.finish(task, 'completed')
+  p.receive(rivet, lead, question(second))
+  pumpFeed(w, p)
+  assert.equal(inboxUpdates(w).length, 0)
+  const q = question(first)
+  p.receive(rivet, lead, q)
+  p.receive(rivet, lead, q)
+  pumpFeed(w, p)
+  assert.match(inboxUpdates(w)[0].title, /Rivet received #55/)
+  assert.equal(inboxUpdates(w).length, 1)
+  assert.deepEqual(handoffReports(), [['unverified', 'recovered']])
+  const next = p.claim()!
+  assert.equal(next.id, first)
+  const workerRun = randomUUID()
+  p.run(
+    "insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",
+    workerRun,
+    next.thread,
+    next.id,
+  )
+  const ask = await invoke(
+    p,
+    agentPrincipal(p, next, workerRun),
+    'team.ask_owner',
+    { question: 'Which screenshot should I use?' },
+  )
+  assert.equal(ask.outcome, 'ok', ask.summary)
+  const card = p.one('select * from cards where task=?', first)
+  assert.equal(
+    p.one(
+      "select thread from events where task=? and json_extract(body,'$.notifyOwner')=1",
+      first,
+    ).thread,
+    thread,
+  )
+  p.answerAssignmentQuestion(
+    { ...card, thread: next.thread },
+    'Use the first one.',
+  )
+  const resumed = p.claim()!
+  assert.equal(resumed.id, first)
+  const answer = {
+    ...q,
+    id: randomUUID(),
+    from: rivet,
+    to: lead,
+    kind: 'answer' as const,
+    parent: q.id,
+    text: 'The first issue is verified.',
+  }
+  p.queue(answer)
+  p.finish(resumed, 'completed')
+  const db = new Pack(dir, p.id)
+  try {
+    db.receive(lead, rivet, answer)
+    db.receive(lead, rivet, answer)
+    const follow = db.one(
+      'select continuation from consultations where child=?',
+      first,
+    ).continuation
+    assert.equal(
+      db.one('select thread,state from tasks where id=?', follow).thread,
+      thread,
+    )
+    assert.equal(
+      db.one('select state from tasks where id=?', follow).state,
+      'queued',
+    )
+    assert.equal(
+      db.one('select state from tasks where id=?', task.id).state,
+      'completed',
+    )
+    assert.equal(
+      db.one(
+        'select state from tasks where id=(select continuation from consultations where child=?)',
+        second,
+      ).state,
+      'waiting_for_teammate',
+    )
+    assert.equal(
+      db.one(
+        "select count(*) n from events where json_extract(body,'$.message')=?",
+        answer.id,
+      ).n,
+      1,
+    )
+    const leadTurn = db.claim()!
+    assert.equal(leadTurn.id, follow)
+    const engine = new Engine(new Set([db]), async (op, args) => {
+      assert.equal(op, 'provider')
+      assert.match(args.body, /The first issue is verified/)
+      const chunk = (delta: object, finish_reason: string | null) =>
+        'data: ' +
+        JSON.stringify({
+          id: 'fixture',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: 'fixture',
+          choices: [{ index: 0, delta, finish_reason }],
+        }) +
+        '\n\n'
+      return {
+        type: 'text/event-stream',
+        content:
+          chunk(
+            { role: 'assistant', content: 'Rivet verified issue 55.' },
+            null,
+          ) +
+          chunk({}, 'stop') +
+          'data: [DONE]\n\n',
+      }
+    })
+    await engine.run(db, leadTurn, new AbortController())
+    assert.equal(
+      db.one(
+        "select json_extract(body,'$.text') text from events where thread=? and task=? and author=? and kind='text'",
+        thread,
+        follow,
+        lead,
+      ).text,
+      'Rivet verified issue 55.',
+    )
+    const secondWorker = db.claim()!
+    assert.equal(secondWorker.id, second)
+    db.finish(secondWorker, 'blocked')
+    db.tx(() => settleWaitingTeams(db))
+    const failedBranch = db.one(
+      'select continuation,unavailable from consultations where child=?',
+      second,
+    )
+    assert.equal(failedBranch.unavailable, 'Specialist blocked')
+    assert.equal(db.claim()?.id, failedBranch.continuation)
+    assert.equal(
+      db.one('select state from tasks where id=?', follow).state,
+      'completed',
+    )
+    assert.deepEqual(db.rows('pragma foreign_key_check'), [])
+  } finally {
+    db.db.close()
+  }
+})
+
+test('Dexter confirms a retried miniapp action only from its matching app receipt', async (t) => {
+  const { pack, w, thread, member } = fixture(t)
+  const preview = await appsCommand(pack, 'appsInstall', {
+    thread,
+    template: 'image-gallery',
+  })
+  await appsCommand(pack, 'appsManage', {
+    thread,
+    app: preview.app,
+    version: preview.version,
+    action: 'activate',
+  })
+  setAutonomy(w, pack, true)
+  const call = start(pack, pack.message(thread, 'Organize my gallery'))
+  const input = {
+    app: preview.app,
+    tool: 'set_favorite',
+    input: { id: 'fixture:poster@1', on: true },
+    requestId: randomUUID(),
+  }
+  pack.run("insert into kit_denials values(?,'apps.invoke')", member)
+  assert.equal((await call('apps.invoke', input)).outcome, 'denied')
+  pumpFeed(w, pack)
+  assert.equal(operationalActivity(w).investigations.length, 1)
+  pack.run(
+    "delete from kit_denials where member=? and resource='apps.invoke'",
+    member,
+  )
+  const other = await call('apps.invoke', { ...input, requestId: randomUUID() })
+  assert.equal(other.outcome, 'ok', other.summary)
+  pumpFeed(w, pack)
+  assert.equal(inboxUpdates(w).length, 0)
+  assert.equal((await call('apps.invoke', input)).outcome, 'ok')
+  pumpFeed(w, pack)
+  assert.equal((await call('apps.invoke', input)).outcome, 'ok')
+  pumpFeed(w, pack)
+  assert.equal(inboxUpdates(w).length, 1)
+  assert.match(inboxUpdates(w)[0].title, /accepted the retried operation/)
+})
+
+test('Workshop classifies exact handoff receipts without exporting source diagnostics or asking for them', async t => {
+  const { pack, w, packs, dir, thread } = fixture(t)
+  const unrelated = new Pack(dir, randomUUID(), 'Unsubscribed Pack')
+  packs.add(unrelated)
+  connectWorkshop(packs)
+  const peer = pack.agent('Probe', 'Receiver', 'P', binding)
+  const recipient = pack.one('select owner from threads where id=?', peer).owner
+  setAutonomy(w, pack, true)
+  // Reopen a subscribed source with its legacy stream before the first feed pump.
+  pack.db.exec('drop table dexter_handoff_reasons')
+  pack.db.close()
+  packs.delete(pack)
+  const p = new Pack(dir, pack.id)
+  packs.add(p)
+  connectWorkshop(packs)
+  assert.throws(() => p.tx(() => {
+    startStream(p)
+    throw Error('Fixture rollback after initializing the receipt table')
+  }), /Fixture rollback/)
+  assert.equal(p.rows("select 1 from sqlite_schema where name='dexter_handoff_reasons'").length,0)
+  const id = p.message(thread, 'Review the shared caption and the saved collection. PRIVATE_CHAT_MARKER')
+  const task = p.claim()!
+  assert.equal(task.id, id)
+  const run = randomUUID()
+  p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)', run, thread, id, '{}')
+  const c = agentPrincipal(p, task, run, [{id:recipient,name:'Probe'}])
+  const call = (topic: string, extra = {}) => invoke(p, c, 'team.consult', {member:'Probe',focus:'fact',topic,...extra})
+  const topic = await call('PRIVATE_ARGUMENT_MARKER')
+  const repeat = await call('PRIVATE_ARGUMENT_MARKER')
+  const independent = await call('PRIVATE_ARGUMENT_MARKER', {mode:'assign'})
+  const input = await call('shared caption', {focus:'invalid-private-field'})
+  p.run("insert into kit_disabled values('team.consult')")
+  const grant = await call('saved collection')
+  p.run("delete from kit_disabled where tool='team.consult'")
+  const missing = await call('missing receipt')
+  p.run('delete from toolkit_failures where invocation=?', missing.id)
+  const legacy = await call('legacy receipt')
+  p.run('delete from dexter_handoff_reasons where invocation=?', legacy.id)
+  const wrong = await call('unrecognized evidence')
+  p.run('update dexter_handoff_reasons set reason=? where invocation=?', 'PRIVATE_FORGED_CODE', wrong.id)
+  p.db.exec("create trigger fail_consult before insert on consultations begin select raise(abort,'PRIVATE_RUNTIME_ERROR'); end")
+  const fault = await call('shared caption')
+  p.db.exec('drop trigger fail_consult')
+  assert.equal(fault.outcome,'failed')
+  assert.equal(p.rows('select 1 from consultations').length,0)
+
+  pumpFeed(w, p)
+  pumpFeed(w, p)
+  const view = operationalActivity(w, p.id, 0)
+  const observation = (ref: string) => view.events.find(e => e.kind==='handoff' && e.reference===ref)!
+  const expected = new Map([
+    [topic.id,'topic-not-shared'], [repeat.id,'topic-not-shared'], [independent.id,'topic-not-shared'],
+    [input.id,'invalid-input'], [grant.id,'tool-grant-required'], [missing.id,'missing-receipt'],
+    [legacy.id,'unclassified-receipt'], [wrong.id,'unclassified-receipt'], [fault.id,'runtime-fault'],
+  ])
+  for (const [ref, reason] of expected) assert.equal(observation(ref).handoffReason, reason)
+  assert.equal(observation(topic.id).subject, observation(repeat.id).subject)
+  assert.notEqual(observation(topic.id).subject, observation(independent.id).subject)
+  // Without a typed receipt there is nothing to diagnose: a quiet report, no blocked work.
+  assert.equal(view.investigations.length, expected.size - 4)
+  assert.equal(view.investigations.filter(i => i.state==='completed').length,4)
+  assert.equal(view.investigations.filter(i => i.state==='blocked').length,0)
+  assert.deepEqual(view.problems.map(x => [x.operation, x.class, x.route, x.settles, x.taskState ?? null]),
+    Array(3).fill(['team.consult', 'unverified', 'record', true, null]))
+  assert.deepEqual(view.investigations.filter(i => i.state==='queued').map(i => i.seq),[observation(fault.id).seq])
+  assert.doesNotMatch(JSON.stringify(view), /PRIVATE_|Correct team\.consult input|Quote a short topic/i)
+  assert.equal(w.rows("select 1 from cards where kind='input' and state='pending'").length,0)
+  assert.deepEqual(operationalActivity(w, unrelated.id).events,[])
+
+  setAutonomy(w,p,false)
+  assert.equal(pumpFeed(w,p),false)
+  assert.deepEqual(operationalActivity(w,p.id).events,[])
+  assert.equal(w.rows('select 1 from dexter_handoff_observations where pack=?',p.id).length,0)
+  assert.equal(w.rows("select 1 from tasks where state='queued'").length,0)
+  assert.equal(p.rows("select 1 from sqlite_schema where name='dexter_handoff_reasons'").length,0)
+  assert.equal(p.one('select kind from toolkit_failures where invocation=?',topic.id).kind,'permission')
+})
+
+test('Workshop reports typed tool failures per member and target and settles them only from the same call', async t => {
+  const { pack: p, w, packs, dir, thread } = fixture(t)
+  const forgeThread = p.agent('Forge', 'Engineer', 'F', binding)
+  setAutonomy(w, p, true)
+  const principal = (chat: string) => {
+    const id = p.message(chat, 'Keep the decision log current. PRIVATE_CHAT_MARKER')
+    const task = p.claim()!
+    assert.equal(task.id, id)
+    const run = randomUUID()
+    p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)', run, chat, id, '{}')
+    return agentPrincipal(p, task, run)
+  }
+  const [a, b] = [principal(thread), principal(forgeThread)]
+  const name = (member: string) => member === a.member ? 'Rivet' : 'Forge'
+  const entry = { visibility: 'shared', kind: 'decision', title: 'Route', body: 'Use the north lane. PRIVATE_INPUT_MARKER' }
+  const save = (c: typeof a, fields: Row = {}) => invoke(p, c, 'memory.write', { ...entry, ...fields })
+  // The receipt rows the host writes for a provider-side call, including its scope.
+  const receipt = (c: typeof a, tool: ToolId, input: Row, outcome: string, kind?: string) => p.tx(() => {
+    const id = randomUUID()
+    p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome,evidence)
+      values(?,'agent',?,'default',?,?,?,?,'native',0,?,null,'running','[]')`, id, c.member, c.session, c.run, c.root, tool, Date.now())
+    recordInvocationScope(p, c, tool, input, id)
+    p.run('update kit_activity set finished=?,outcome=? where id=?', Date.now(), outcome, id)
+    if (kind) p.run('insert into toolkit_failures values(?,?,?)', id, kind, 'PRIVATE_PROVIDER_DETAIL')
+    return id
+  })
+  let workshop = w
+  const reports = () => Object.fromEntries(operationalActivity(workshop, p.id).problems.map(r =>
+    [`${r.operation}:${r.class}:${name(r.member)}${r.operation === 'knowledge.search' ? ':' + r.first_seq : ''}`, r]))
+  const byClass = () => Object.fromEntries(operationalActivity(workshop, p.id).problems.map(r => [`${r.operation}:${r.class}:${name(r.member)}`, r]))
+  const pump = () => { pumpFeed(workshop, p); pumpFeed(workshop, p) }
+  const north = { query: 'north lane' }, south = { query: 'south lane' }
+  const terminal = { command: 'git', args: ['push', 'origin', 'main'] }
+
+  receipt(a, 'knowledge.search', north, 'failed', 'transient')
+  receipt(a, 'knowledge.search', north, 'failed', 'transient')
+  receipt(a, 'knowledge.search', south, 'failed', 'transient')
+  p.run("insert into kit_denials values(?,'memory.write')", a.member)
+  assert.equal((await save(a)).outcome, 'denied')
+  assert.equal((await invoke(p, b, 'memory.write', { visibility: 'shared', kind: 'decision' })).outcome, 'failed')
+  p.db.exec("create trigger fixture_fault before insert on kit_memory begin select raise(abort,'PRIVATE_RUNTIME_ERROR'); end")
+  assert.equal((await save(b)).outcome, 'failed')
+  receipt(a, 'computer.terminal', terminal, 'unknown', 'unconfirmed')
+  receipt(a, 'index.status', {}, 'unknown', 'unconfirmed')
+  const fullScope = receipt(a, 'computer.run', terminal, 'ok')
+  const differentScope = receipt(a, 'computer.run', {...terminal,args:['push','origin','main ']}, 'ok')
+  assert.notEqual(p.one('select scope from dexter_scopes where invocation=?',fullScope).scope,
+    p.one('select scope from dexter_scopes where invocation=?',differentScope).scope)
+  await assert.rejects(packQuery(p, 'select hex(key) from dexter_scope_key'), /authorized read-only query/)
+  assert.throws(()=>packSchema(p, 'dexter_scope_key'), /unavailable/)
+  const unscoped = receipt(a, 'computer.run', terminal, 'failed', 'runtime')
+  p.run('delete from dexter_scopes where invocation=?', unscoped)
+  pump()
+  let r = byClass()
+  assert.deepEqual(Object.keys(r).sort(), ['computer.run:unverified:Rivet', 'computer.terminal:unconfirmed:Rivet', 'index.status:unconfirmed:Rivet',
+    'knowledge.search:transient:Rivet', 'memory.write:grant:Rivet', 'memory.write:runtime:Forge'])
+  assert.equal(operationalActivity(workshop, p.id).problems.filter(x => x.operation === 'knowledge.search').length, 2, 'a different target is a different fault')
+  assert.deepEqual(Object.fromEntries(Object.entries(r).map(([k, x]) => [k, [x.route, x.settles, x.taskState ?? null]])), {
+    'computer.run:unverified:Rivet': ['record', false, null], 'computer.terminal:unconfirmed:Rivet': ['retry', false, null],
+    'index.status:unconfirmed:Rivet': ['retry', true, null], 'knowledge.search:transient:Rivet': ['retry', true, null],
+    'memory.write:grant:Rivet': ['decision', true, null], 'memory.write:runtime:Forge': ['investigate', true, 'queued'],
+  })
+
+  // A third failure of the same call escalates once; a restart and a full replay add nothing.
+  receipt(a, 'knowledge.search', { query: '  north lane ' }, 'failed', 'transient')
+  pump()
+  workshop.db.close()
+  packs.delete(workshop)
+  workshop = new Pack(dir, w.id)
+  packs.add(workshop)
+  connectWorkshop(packs)
+  // Replay the whole stream, as after restoring an older Workshop database.
+  workshop.run('delete from dexter_observations where pack=?', p.id)
+  workshop.run('update dexter_cursors set cursor=0 where pack=?', p.id)
+  pump()
+  const northReport = () => operationalActivity(workshop, p.id).problems.find(x => x.operation === 'knowledge.search' && x.occurrences !== 1)!
+  assert.deepEqual([northReport().occurrences, northReport().taskState], [3, 'queued'])
+  assert.equal(operationalActivity(workshop, p.id).problems.length, 7)
+  assert.equal(workshop.one("select count(*) n from tasks where state='queued'").n, 2)
+  const view = operationalActivity(workshop, p.id)
+  assert.doesNotMatch(JSON.stringify([view, workshop.rows('select input from tasks')]), /PRIVATE_|north lane|git push/)
+  assert.ok(view.problems.every(x => !('scope' in x)))
+  assert.equal(workshop.rows("select 1 from cards where kind='input' and state='pending'").length, 0)
+  assert.equal(workshop.rows("select 1 from tasks where state='blocked'").length, 0)
+
+  // Successes by another member, on another target, or after an uncertain write settle nothing.
+  p.db.exec('drop trigger fixture_fault')
+  receipt(b, 'knowledge.search', north, 'ok')
+  receipt(a, 'knowledge.search', { query: 'east lane' }, 'ok')
+  assert.equal((await save(b, { title: 'Other route' })).outcome, 'ok')
+  receipt(a, 'computer.terminal', terminal, 'ok')
+  receipt(a, 'computer.run', terminal, 'ok')
+  pump()
+  assert.deepEqual(operationalActivity(workshop, p.id).problems.filter(x => x.state !== 'open'), [])
+
+  // The same member repeating the same call settles it.
+  const runtimeTask = workshop.one("select task from dexter_problems where class='runtime'").task
+  workshop.run("update tasks set state='completed' where id=?", runtimeTask)
+  receipt(a, 'knowledge.search', north, 'ok')
+  assert.equal((await save(b)).outcome, 'ok')
+  receipt(a, 'index.status', {}, 'ok')
+  p.run("delete from kit_denials where member=? and resource='memory.write'", a.member)
+  assert.equal((await save(a)).outcome, 'ok')
+  pump()
+  r = byClass()
+  const states = Object.fromEntries(operationalActivity(workshop, p.id).problems.map(x => [`${x.operation}:${x.class}:${x.occurrences}`, [x.state, x.taskState ?? null]]))
+  assert.deepEqual(states, {
+    'knowledge.search:transient:3': ['recovered', 'cancelled'], 'knowledge.search:transient:1': ['open', null],
+    'memory.write:runtime:1': ['recovered', 'completed'], 'index.status:unconfirmed:1': ['recovered', null],
+    'memory.write:grant:1': ['recovered', null], 'computer.terminal:unconfirmed:1': ['open', null], 'computer.run:unverified:1': ['open', null],
+  })
+  assert.deepEqual(inboxUpdates(workshop).map(u => u.title), ['memory.write recovered'])
+
+  receipt(a, 'knowledge.search', north, 'failed', 'transient')
+  pump()
+  const relapse = northReport() ?? operationalActivity(workshop, p.id).problems.find(x => x.operation === 'knowledge.search' && x.episodes === 2)!
+  assert.deepEqual([relapse.state, relapse.occurrences, relapse.episodes, relapse.taskState ?? null], ['open', 1, 2, null])
+
+  setAutonomy(workshop, p, false)
+  assert.deepEqual(operationalActivity(workshop, p.id).problems, [])
+  assert.equal(workshop.rows('select 1 from dexter_problems').length, 0)
+  assert.equal(p.rows("select 1 from sqlite_schema where name in ('dexter_scopes','dexter_scope_key')").length, 0)
+})
+
+test('A Workshop starts without the Wolfpack source checkout and greets the owner with Mason', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'workshop-alpha-'))
+  const home = mkdtempSync(join(tmpdir(), 'workshop-alpha-home-'))
+  const previous = process.env.WOLFPACK_OWNER_PROJECTS
+  process.env.WOLFPACK_OWNER_PROJECTS = join(home, 'Wolfpack')
+  try {
+    const packs = new Set<Pack>()
+    const w = createWorkshop(dir, packs)
+    assert.equal(storedWorkspace(w).homebase, realpathSync(join(home, 'Wolfpack', 'Workshop')))
+    assert.match(readFileSync(join(home, 'Wolfpack', 'Workshop', 'AGENTS.md'), 'utf8'), /^# Workshop/)
+    captureAgentWorkspace(w, workshopAlpha(w).member)
+    const first = workshopAlpha(w)
+    const again = workshopAlpha(w)
+    assert.deepEqual(again, first)
+    assert.equal(w.one('select name from agents where id=?', first.member).name, 'Mason')
+    assert.equal(w.rows("select 1 from active_agents where name='Mason'").length, 1)
+    assert.equal(conversationMode(w, first.member), 'execute')
+    const greeting = w.rows("select json_extract(body,'$.text') text from events where thread=? and kind='text'", first.thread)
+    assert.equal(greeting.length, 1)
+    assert.match(greeting[0].text, /new product from scratch, or working on something that already exists\?/)
+    assert.deepEqual(masonNewPackPrompt(w), first)
+    const owner = w.message(first.thread, 'new product. a todo app')
+    w.run("update tasks set state='completed' where id=?", owner)
+    assert.deepEqual(masonNewPackPrompt(w), first)
+    assert.deepEqual(masonNewPackPrompt(w), first)
+    const prompts = w.rows("select 1 from events where thread=? and author=? and json_extract(body,'$.text') like 'Let’s set up a new Pack.%'", first.thread, first.member)
+    assert.equal(prompts.length, 1)
+    assert.equal(latestWorkshopBuild(w), null)
+    recordWorkshopBuild(w, 'pack-a', 'thread-a')
+    recordWorkshopBuild(w, 'pack-b', 'thread-b')
+    assert.deepEqual({ ...latestWorkshopBuild(w), at: 0 }, { pack: 'pack-b', thread: 'thread-b', at: 0 })
+  } finally {
+    if (previous === undefined) delete process.env.WOLFPACK_OWNER_PROJECTS
+    else process.env.WOLFPACK_OWNER_PROJECTS = previous
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('Onboarding writes the approved PRD into a new git homebase and refuses a different PRD under the same name', async () => {
+  const { onboardHomebase, kickoffText } = await import('../runtime/workshop/onboarding.ts')
+  const root = mkdtempSync(join(tmpdir(), 'onboard-root-'))
+  try {
+    const prd = '# Todo app\n\nAdd, complete and delete todos in a small web app with tests.\n'
+    const made = onboardHomebase('Todo App!', prd, root)
+    assert.equal(made.homebase, join(root, 'todo-app'))
+    assert.equal(made.created, true)
+    assert.equal(readFileSync(join(made.homebase, 'PRD.md'), 'utf8'), prd)
+    assert.deepEqual(onboardHomebase('Todo App!', prd, root), { homebase: made.homebase, created: false })
+    assert.throws(() => onboardHomebase('Todo App!', prd + 'more\n', root), /different PRD/)
+    assert.match(kickoffText('Todo App', [{ name: 'Ada', role: 'Builds the server', firstTask: 'Scaffold the API' }]), /- @Ada: Scaffold the API/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('Mason reads an existing project without changing it and kicks off from the approved brief', async () => {
+  const { inspectExisting, kickoffText } = await import('../runtime/workshop/onboarding.ts')
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'existing-repo-')))
+  try {
+    writeFileSync(join(repo, 'README.md'), '# Ledger\nA tiny ledger.')
+    writeFileSync(join(repo, 'AGENTS.md'), '# Agents')
+    mkdirSync(join(repo, 'src'))
+    execFileSync('git', ['init', '-q', '-b', 'trunk'], { cwd: repo })
+    const before = readdirSync(repo).sort()
+    const seen = inspectExisting(repo)
+    assert.equal(seen.git, true)
+    assert.equal(seen.branch, 'trunk')
+    assert.equal(seen.prd, false)
+    assert.deepEqual(seen.instructions, ['AGENTS.md'])
+    assert.ok(seen.entries.includes('src/'))
+    assert.match(seen.readme, /A tiny ledger/)
+    assert.deepEqual(readdirSync(repo).sort(), before)
+    assert.throws(() => inspectExisting('relative/path'), /full path/)
+    assert.throws(() => inspectExisting(join(repo, 'missing')), /does not exist/)
+    const kickoff = kickoffText('Ledger', [{ name: 'Ada', role: 'Builds the ledger', firstTask: 'Add CSV export' }], 'the approved brief in this Pack’s instructions, working in the existing homebase')
+    assert.match(kickoff, /as specified in the approved brief in this Pack’s instructions/)
+    assert.match(kickoff, /acceptance criterion in the brief/)
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+})

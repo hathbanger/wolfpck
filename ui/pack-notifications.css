@@ -1,0 +1,75 @@
+.pack-notifications[data-desktop] {
+  gap: 20px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pack-notifications[data-desktop] > header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.pack-notifications[data-desktop] h1 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 650;
+}
+.pack-notifications[data-desktop] h1 img { flex: none; }
+.pack-notifications[data-desktop] .pack-notification-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-inline-start: auto;
+  font-size: .85rem;
+  color: var(--quiet);
+}
+.pack-notifications[data-desktop] .pack-notification-counts span:first-child { color: var(--ink); }
+.pack-notifications[data-desktop] .pack-notification-empty {
+  margin-top: 6px;
+  color: var(--quiet);
+  font-size: .85rem;
+}
+.pack-notification-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+}
+.pack-notifications[data-desktop] .pack-notification-decisions ul { display: grid; gap: 8px; }
+.pack-notification-decisions .pack-notification-row {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.pack-notification-avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--bubble);
+  color: var(--quiet);
+}
+.pack-notification-avatar .face { width: 100%; height: 100%; }
+.pack-notification-content { display: grid; gap: 4px; }
+.pack-notification-outcome { color: var(--ink); font-weight: 650; }
+.pack-notification-detail { color: var(--quiet); font-size: .9rem; }
+.pack-notification-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pack-notification-actions .button,
+.pack-notifications[data-desktop] .pack-inbox-heading .button {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: .8rem;
+  white-space: normal;
+  text-align: start;
+}
+.pack-notifications[data-desktop] .pack-inbox-heading { gap: 4px 10px; }
+.pack-notifications[data-desktop] .pack-inbox-heading .button { margin-inline-start: auto; }
+.pack-notifications[data-desktop] button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

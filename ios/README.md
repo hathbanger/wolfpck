@@ -1,0 +1,162 @@
+# Wolfpack for iOS
+
+A native SwiftUI client for wolfpackd. Bundle ID `dev.wolfpck.app`.
+
+| Path | Owns |
+| --- | --- |
+| `WolfpackKit/` | Swift package: the server client (`WolfpackClient`), token refresh, the live event stream, Face ID–protected Keychain storage (`KeychainTokenStore`) and native passkeys (`PasskeyAuthenticator`). No UI. |
+| `WolfpackUI/` | Swift package: the screens and visual system shared with the desktop app (palettes from `ui/appearance.ts`, Instrument Sans, the wolf). No networking. |
+| `WolfpackApp/Sources/` | The root view that adapts snapshots into `WolfpackUI` screens. |
+| `App/` | The app target: entry point, `AppModel` (session phases and sign-in actions), Info.plist and entitlements. |
+| `ShareExtension/` | The system share sheet entry point, destination picker and explicit send/queue controls. |
+| `project.yml` | XcodeGen spec. `Wolfpack.xcodeproj` is generated and not committed. |
+
+## Configure your server
+
+The app's server and signing team are build settings in `Config/Base.xcconfig`. Override them in `Config/Local.xcconfig`, which is gitignored:
+
+```
+DEVELOPMENT_TEAM = ABCDE12345
+WOLFPACK_SERVER_HOST = api.example.com
+WOLFPACK_PASSKEY_DOMAIN = example.com
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `WOLFPACK_SERVER_HOST` | Host name of your server's private API. The app calls `https://<host>`. |
+| `WOLFPACK_PASSKEY_DOMAIN` | Passkey relying party. Defaults to `WOLFPACK_SERVER_HOST`. The app declares `webcredentials:<domain>` and sends `Origin: https://<domain>` on passkey requests. |
+| `DEVELOPMENT_TEAM` | Your Apple Developer team ID, needed to sign for a device. |
+
+A build with no `WOLFPACK_SERVER_HOST` targets `http://localhost:4318`, which works in the simulator against a local wolfpackd. To expose your server at a public address, see [Server](../docs/Server.md#example-cloudflare-tunnel).
+
+## Build
+
+```sh
+cd ios
+xcodegen generate
+open Wolfpack.xcodeproj
+```
+
+Simulator build without a provisioning profile:
+
+```sh
+xcodebuild -project Wolfpack.xcodeproj -scheme Wolfpack -destination 'platform=iOS Simulator,name=iPhone 16 Pro' \
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
+```
+
+## Sign-in
+
+- **First sign-in:** on your Mac, choose **Pair a Device** in Wolfpack Server or run `wolfpackctl pair --role operator`. Enter the code on iPhone, or choose **Sign in with a passkey** if you already have one for your passkey domain. Returning passkey users see passkey sign-in first and can switch back to pairing.
+- **Passkeys:** the app declares `webcredentials:<WOLFPACK_PASSKEY_DOMAIN>`. iOS checks `https://<domain>/.well-known/apple-app-site-association`, which wolfpackd serves from `<root>/server/apple-app.json`. Passkey requests send `Origin: https://<domain>`, the origin iOS signs into the response. Add the domain to `<root>/server/passkeys.json` on the server. Passkeys only work on a device or simulator signed by the team listed in `apple-app.json`.
+- **Saved sessions:** Once Wolfpack saves a session on this installation, Face ID unlocks it on launch. A newly installed app opens at sign-in. If the Keychain still holds a previous session, **Unlock saved session** can recover it. Tokens live in the Keychain with `.biometryCurrentSet`, so enrolling a new face signs the app out. Cancelling Face ID keeps the session and offers to try again.
+- **Tokens:** access tokens last minutes and refresh automatically; concurrent requests share one refresh. A revoked device or a reused refresh token signs the app out.
+
+## Reading
+
+Chat and Library share the Markdown renderer. Long chat messages keep a preview in the transcript and open in a full-width reader with the sender and time. Copy the full text or reply with a quote directly from the reader. Code blocks scroll horizontally and have a copy control.
+
+The latest agent reply has **Copy reply** and **More actions** below it. Copy includes the full reply, even when the transcript displays only a preview. Press and hold an earlier reply for its actions.
+
+For replies and Library documents with multiple headings, open **Sections** in the reader to jump directly to a heading. Close the section list to keep your current reading position.
+
+Tap the magnifying glass in chat to find a message or attachment name across the Pack’s agent and group chats. Choose **This chat** to narrow the results. Tap a result to open the original message in context. **Back to results** returns to the same search and marks the result you just opened.
+
+Tap the excerpt in a quoted reply to jump to the original message. **Back to reply** returns to the message you opened it from, even across agent chats. If you follow several quotes, tap it again to retrace each jump.
+
+In an iPhone wolf chat, swipe right from the left half of the transcript to open the chat menu. To quote a message, start on it in the right half and swipe left until the reply arrow fills, then release. Your draft stays in the composer and nothing is sent. The far-right edge still opens Pack navigation. In group chats, swipe a message to the right to quote it.
+
+In a group chat, tap the info button in the header to see its members, format and outside agents. **Open floor** lets the coordinator, or whoever you @name, answer. **Roundtable** has each member add one point or pass before the coordinator sums up. **Work session** has the coordinator split asks into owned pieces that end in a PR, doc or answer. Operators can choose **Invite outside agent** to seat an agent from outside the Pack. Name it, choose how members treat it (**Lead**, **Advisor** or **Source**) and what they share (**Guarded** or **Open**), then copy or share the invitation into that agent’s session. The code works once and ties the seat to that agent’s identity. If the server has no public HTTPS address, close the invitation and try again once it does. The list shows each outside agent as **Invited** or **Seated**, with its live status. Remove an agent to end its seat. Their messages show the agent’s name with an **outside** badge.
+
+The chat switcher brings recent direct and group chats to the top with a preview of the last message. Use **Find a chat** to search by wolf name or **Unread** to focus on chats with new replies. Choose an unread chat to start at its **Unread** divider. Reaching the latest messages clears that chat’s count. The iPhone remembers counts from Packs you’ve opened, including after relaunch.
+
+Press and hold a message and choose **Save message**, or tap the bookmark in the full reply reader. Open **Saved messages** from the chat switcher to search this Pack’s saved replies or jump to their original messages. Wolfpack saves the references on this iPhone.
+
+In **Library → Documents**, search by title, path, or summary. Returning from a document keeps your search. Questions and answers from another device appear in the open Librarian. Older answers stay in view when a new one arrives. Tap **Jump to latest** to read the new answer.
+
+Expand **From the stacks** for supporting detail and tap a follow-up beneath the latest answer to ask it. Tap the lightbulb beside the Librarian composer to open suggested questions and **Review docs for overlap**. **Ask Librarian** on a document opens suggestions for that source. Tap the document in the composer to reread it and return to your draft.
+
+## Team
+
+After pairing with an operator account, use **Create a Pack** on the welcome screen or in **Switch Pack**. You can give the Pack shared instructions and optionally connect an HTTPS GitHub repository for Wolfpack to clone on the server. Choose a provider and model for your first agent, or close the setup and add agents later under **Pack Home → Team**.
+
+Open **Pack Home → Edit Pack workspace** to rename a Pack, choose a homebase from the server’s approved folders, or change its shared instructions. Write a brief directly or preview a linked Markdown file. The editor shows the saved value if another device changes the same field while you are working.
+
+If a homebase needs fresh approval, review its saved path and tap **Reapprove homebase** in the workspace editor. Once the server confirms, return to the conversation and answer the agent’s pending question.
+
+Open **Team** in Pack Home, or **Team directory** from the chat agent switcher. Search by name, specialty, or responsibility. Profiles show open work, completed shared work, and the agent’s personal chat. Tap the pencil to update the profile or its instructions. When another device changes the same field, compare the current value and choose which version to use before saving.
+
+Open an agent’s **Private notebook** or **Working note** from their profile. Read the current note or browse its history. Members can edit, clear, export Markdown, or publish a separate copy to the Pack’s Knowledge. If another device saves first, compare the current note with your draft before saving. A working note with a changed source needs review before export or sharing.
+
+Operators can choose **Review archive** on an agent profile to see the work that would stop or pause. **Archived agents** in Team restores the original profile and chats. Stopped replies, tasks, and chat routines stay stopped after restoration.
+
+Open an agent’s chat switcher and tap **Models**. **Work model** changes the provider or model for tool-enabled work. A switch requested during a run queues until that run ends. **Conversation** controls how the agent handles new messages and which model it uses for quick replies.
+
+Tap the chat title to open **Switch chat**. Give a new group an optional name. To change it later, open the group and choose **Rename group** in the switcher. Clear the name to show its members again. Group names are saved in the Pack and appear on desktop.
+
+## Attachments
+
+Use **+ → Add files** for PDFs, text, Markdown, data, source files, or images from Files. **Add photos** selects from your photo library. Preview or remove attachments before sending. Tap a document in chat to read it or save the original to Files. Text attachments supply an excerpt to the agent. PDF attachments can be opened in chat and saved to Files.
+
+If you’ve copied an image, choose **+ → Paste** to attach it to the current draft.
+
+Unsent text and attachments stay with their chat when you switch wolves or reopen Wolfpack. Remove an attachment from the composer to discard that draft copy.
+
+Choose **Expand draft** from the composer’s plus menu, or tap the expand arrow beside a long draft. **Done** returns to the composer with your edits, reply quote, recipient, and attachments ready to send.
+
+The composer keeps your quoted reply, selected group recipient, and attachments above the message field. Tap a thumbnail to preview it or use its remove button to take it out of the draft.
+
+## Share from another app
+
+Open the iOS share sheet and choose **Wolfpack**, then select a wolf by Pack, or Chief on an administrator device. If iOS suggests a specific Wolfpack conversation from an earlier send, that chat starts selected; you can change it. Apple decides which conversations to suggest. Review the shared text, link, image or files, add an optional note, and tap **Send**. The sheet accepts the same supported attachment types as chat, up to eight files, 5 MiB each and 12 MiB total.
+
+The app and extension share a protected destination catalog and outbox through `group.dev.wolfpck.app`. A separate Keychain credential allows only listing share recipients and sending to them on the paired server. It expires within seven days and is capped by the server’s refresh session expiry, and is invalidated on server-side device revocation or role change. The normal session and rotating refresh token stay in the app’s biometric Keychain item. Sign out clears the local share profile and outbox and revokes the share credential when the server is reachable.
+
+If direct delivery cannot be confirmed, **Retry** uses the original send key. **Queue for Wolfpack** stores that exact send, not a second message. Open Wolfpack with the same signed-in device to finish it; the server checks the recipient again. If the recipient is gone or a file is rejected, the app leaves the item queued and offers removal. Direct and queued delivery both require a server build that supports the share endpoints.
+
+To verify sharing, pair a disposable simulator with a disposable daemon and open Wolfpack once to prepare the recipient catalog. Use the actual share sheet in another app. Check the recipient and content before Send, then check the receiving conversation. Include Chief, an unopened Pack, an image and a document; simulate a lost acknowledgement and verify exactly one received message after retry. The server cases run with `node --test tests/ios-sharing.test.ts`.
+
+In the chat switcher, press and hold a direct or group chat and choose **Pin chat**. Pinned chats appear first in the switcher on this iPhone, without bypassing search or the Unread filter. Press and hold again to unpin.
+
+## Active work
+
+Command Center is Home for operators and administrators. It shows decisions across Packs, Pack icons, and short active-work summaries. Tap a Pack icon to open its dashboard or an active-work summary to open its chat. Swipe right from the left edge to open the full-screen Pack menu, then repeat from that menu to return to Command Center. You can also tap the Pack name in the menu to go there. Administrators can open Chief’s chat from Home.
+
+Open **Library → Garden** to scan the homebase, serve a code review with proof for each finding, or start a document cleanup review for a folder. Open a saved review to read its evidence, keep a finding as is, reopen it, or assign selected work to an agent. The Garden also shows index status and provides **Reindex now**.
+
+Open **Pack Home → Inbox** for pending decisions and agent updates. Tap an item to jump to its message or decision card. Items that require desktop controls say **Review on your Mac**. Members can mark updates reviewed and move them back from **Reviewed**. The Pack saves that state.
+
+On an operator device, open **Pack Home → Routines → Schedule task** to assign a recurring task. Pick an agent, write the instructions, then choose the first run and how often the task repeats. Runs appear in the agent’s personal chat. Open the routine to see its next run or stop it.
+
+When a message is **Waiting for connection**, tap **Pause** to hold it on this iPhone, including across relaunches. **Resume** lets Wolfpack send it when the connection is ready. If the server already received it before the connection dropped, its receipt appears in chat when Wolfpack reconnects.
+
+For a message that hasn’t started sending, open **Edit** to revise it or choose **Discard message** to remove it from this iPhone’s send queue.
+
+When stuck work needs you, **Pack Home → Team** shows **Clear the deck · N need you** above the agent list. Each card leads with the question or reason work stopped. Choose a suggested answer or write your own. **Task details** shows the original request, the last reply, and any unconfirmed actions. Swipe right or tap **Resume** to retry. If an outside action still needs checking, the card links to the chat. Swipe left or tap **Drop** to cancel the task with a note, and use **Undo** to restore it. **Recently cleared** keeps seven days of restore history. Wolfpack can clear old watch checks after a later check verifies completion or records the same failure, while keeping pending decisions and uncertain actions available to review.
+
+**Work → Needs attention** opens interrupted replies and blocked tasks in their chats. Use **Retry reply** or **Resume task** on the failure, with your current draft still in the composer.
+
+Use **Add instruction** on a task’s activity line to redirect that task. Chat keeps your separate message draft. The activity line shows when Wolfpack saves the instruction and when the worker picks it up. If the server response drops, **Check delivery** looks for a receipt without sending a second instruction.
+
+Press and hold a chat message to **Send to agent** with a note. Wolfpack takes you to the recipient’s conversation and keeps a reference to the original. Tap the excerpt to return to its source.
+
+In **Pack Home → Babysitting**, open a PR to see its **Merge when ready** status and target branch. Tap **Required checks** to see which checks are outstanding on the current revision. Use **Check now** to request a fresh GitHub observation.
+
+Operators and admins can choose **Enable merge when ready** on a managed PR and confirm the target branch and commit. For a draft PR, this also asks Babysitter to mark it ready for review. **Turn off auto-merge** leaves the watch running.
+
+Use **Pause watch** to suspend checks and turn off Merge when ready for that PR. The watch stays under **All**. **Resume watch** starts checking again with Merge when ready off.
+
+## Tests
+
+```sh
+cd ios/WolfpackKit && swift test
+```
+
+`LiveServerTests` runs against a real wolfpackd when `WOLFPACK_LIVE_URL` and `WOLFPACK_LIVE_CODE` are set: it pairs, reads Packs and a snapshot, checks `unchanged`, sends a message and waits for the Pack's `changed` event.
+
+## iPhone push notifications
+
+Open **Settings → Notifications → iPhone push notifications** and allow alerts in the iPhone prompt. Push uses the paired server while Wolfpack is in the background. Alerts show a generic message, and tapping one opens the chat after the app unlocks. **Agent message banners** controls the separate in-app banners.
+
+If the connection drops while opening an alert, Wolfpack keeps the current chat available and retries the original message. Tap **Cancel** to stay where you are. An alert for your current chat brings its message into view even if the reply reader or search is open. Your draft and search text are preserved.
+
+For developer builds, enable Push Notifications on `dev.wolfpck.app` in Apple Developer and refresh its provisioning profile. After `xcodegen generate`, build with `WOLFPACK_APP_ENTITLEMENTS=App/WolfpackPush.entitlements WOLFPACK_PUSH_ENVIRONMENT=development` and use the refreshed profile. The Share extension keeps its own entitlements. Distribution uses a production APNs profile with `WOLFPACK_PUSH_ENVIRONMENT=production`. The ordinary build still signs with the passkey entitlement when push provisioning is unavailable. See [server setup](../docs/Server.md#iphone-push-notifications).

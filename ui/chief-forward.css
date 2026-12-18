@@ -1,0 +1,11 @@
+.chief-forward .copied-quote {
+  max-block-size: min(12rem, 27vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chief-forward label {
+  display: grid;
+  gap: .35rem;
+}

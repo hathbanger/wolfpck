@@ -1,0 +1,29 @@
+.profile-tabs { display: flex; gap: 2px; padding: 4px; margin: 0 12px 8px; background: var(--canvas); border: 1px solid var(--line); border-radius: 12px; }
+.profile-tabs button { flex: 1; padding: 7px 2px; font-size: 12px; border-radius: 8px; color: var(--quiet); }
+.profile-tabs button[aria-selected="true"] { color: var(--ink); background: var(--hover); font-weight: 650; }
+.profile-intro, .profile-story li { line-height: 1.55; overflow-wrap: anywhere; }
+.profile-intro { font-size: 15px; }
+.agent-details .profile-story { border: 1px solid var(--line); padding: 12px 14px; margin: 10px 0; border-radius: 12px; }
+.profile-story ul { padding-left: 1.15em; margin: 6px 0 0; font-size: 13px; }
+.profile-story li + li { margin-top: 4px; }
+.saved-agent-profile > header { justify-content: space-between; }
+.saved-agent-profile > .agent-portrait { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 16px 16px; text-align: center; }
+.saved-agent-profile > .agent-portrait .face { --size: 72px; }
+.saved-agent-profile > .agent-portrait h3 { margin: 0; overflow-wrap: anywhere; }
+.saved-agent-profile .profile-tabs, .saved-agent-profile .profile-tabs button { border-radius: 999px; }
+.saved-agent-profile .saved-profile-activity { display: grid; gap: 8px; }
+.saved-agent-profile .saved-profile-card { min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--canvas); }
+.saved-profile-card h4 { margin: 0; }
+.saved-profile-card small, .profile-card-heading > button { color: var(--quiet); }
+.saved-profile-card .profile-card-heading, .saved-profile-card.profile-integration { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.saved-profile-card .profile-card-heading > button { font-size: 12px; padding: 4px; }
+.saved-profile-card ul { margin: 0; padding: 0; list-style: none; }
+.saved-profile-card .details-link { margin: 0; }
+.saved-profile-card .details-link svg { flex: none; }
+.profile-routine { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-top: 6px; }
+.profile-routine-name { min-width: 0; padding: 4px 0; text-align: left; }
+.profile-routine-name > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.profile-routine .profile-routine-switch { display: grid; align-items: center; justify-items: start; width: 34px; min-height: 22px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--hover); }
+.profile-routine-switch span { width: 14px; height: 14px; border-radius: 50%; background: var(--quiet); }
+.profile-routine .profile-routine-switch[aria-checked='true'] span { justify-self: end; background: var(--ink); }
+.profile-integration > svg { flex: none; color: var(--quiet); }

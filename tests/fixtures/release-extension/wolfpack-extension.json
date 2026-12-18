@@ -1,0 +1,12 @@
+{
+  "id": "release",
+  "name": "Release fixture",
+  "version": "1.0.0",
+  "description": "A neutral release target for core release-goal tests.",
+  "wolfpack": "*",
+  "main": "index.ts",
+  "settings": {
+    "repository": { "type": "string", "label": "Repository", "default": "acme/widgets" },
+    "origin": { "type": "string", "label": "Origin", "default": "https://widgets.example" }
+  }
+}

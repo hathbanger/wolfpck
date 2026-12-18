@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { inboxUpdates, reviewUpdates } from '../runtime/pack-inbox.ts'
+import { Pack } from '../runtime/store.ts'
+import { auditorThread, HomebaseAudits, inspectHomebase, installHomebaseAuditor } from '../runtime/workshop/homebase-audit.ts'
+import { installReviews } from '../runtime/workshop/reviews.ts'
+import { createWorkshop } from '../runtime/workshop/workspace.ts'
+
+test('the Workshop auditor scans every configured folder, batches changed results and scopes draft evidence', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'wolfpack-audit-test-')))
+  const base = join(root, 'profile', 'packs')
+  const checkout = join(root, 'wolfpack')
+  const shared = join(root, 'shared')
+  const missing = join(root, 'unmounted')
+  mkdirSync(join(checkout, 'runtime'), {recursive:true})
+  writeFileSync(join(checkout, 'AGENTS.md'), '# Workshop fixture')
+  writeFileSync(join(checkout, 'runtime/store.ts'), '')
+  writeFileSync(join(checkout, 'package.json'), '{"name":"wolfpack-desktop"}')
+  mkdirSync(shared)
+  writeFileSync(join(shared, 'package-lock.json'), '{}')
+  writeFileSync(join(shared, 'yarn.lock'), '')
+  symlinkSync(checkout, join(shared, 'coverage'))
+  const packs = new Set<Pack>()
+  t.after(() => {
+    for (const pack of packs) pack.db.close()
+    rmSync(root, {recursive:true,force:true})
+  })
+  function source(name: string, home: string) {
+    const pack = new Pack(base, randomUUID(), name)
+    pack.run('update pack_workspace set homebase=?', home)
+    packs.add(pack)
+    return pack
+  }
+  const first = source('Product', shared)
+  source('Design', shared)
+  source('Unconfigured', '')
+  const offline = source('Offline', missing)
+  const recipient = first.agent('Rivet', 'Engineer', 'R', {provider:'ollama',model:'fixture'})
+  const wrongRecipient = offline.agent('Vox', 'Engineer', 'V', {provider:'ollama',model:'fixture'})
+  const workshop = createWorkshop(base, packs, checkout)
+  installReviews(workshop)
+  installHomebaseAuditor(workshop)
+  const auditor = auditorThread(workshop)
+  installHomebaseAuditor(workshop)
+  assert.ok(auditor)
+  assert.equal(auditorThread(workshop), auditor)
+  const audit = new HomebaseAudits()
+  await audit.scan(workshop, packs, false, 100)
+  const firstState = audit.state(workshop, packs)
+  assert.equal(firstState.homes.length, 3)
+  assert.equal(firstState.homes.find(h => h.home === missing)?.report?.findings, null)
+  assert.deepEqual(firstState.homes.find(h => h.home === checkout)?.report?.findings, [])
+  assert.deepEqual(firstState.homes.find(h => h.home === shared)?.packs, ['Product', 'Design'])
+  assert.deepEqual((await inspectHomebase(shared)).map(f => f.title), ['Overlapping package lockfiles'])
+  assert.deepEqual(firstState.homes.find(h => h.home === shared)?.targets.map(t => t.name), ['Rivet'])
+  assert.match(audit.brief(workshop, first, recipient, shared, 100), /package-lock\.json, yarn\.lock/)
+  assert.throws(() => audit.brief(workshop, offline, wrongRecipient, shared, 100), /audit or conversation changed/)
+  const updates = inboxUpdates(workshop)
+  assert.equal(updates.length, 1)
+  assert.equal(updates[0].title, 'Homebase audit')
+  reviewUpdates(workshop, [updates[0].id], true)
+  assert.equal(inboxUpdates(workshop)[0].reviewed, 1)
+  const auditReplies = () => workshop.rows(`select body from events where thread=? and json_extract(body,'$.auditReport')=1 order by rowid`, auditor)
+    .map(row => JSON.parse(row.body))
+  const [firstReply] = auditReplies()
+  assert.match(firstReply.text, /2 of 3 homebases checked.*1 cleanup opportunity.*1 clear/s)
+  assert.match(firstReply.text, /1 homebase was unavailable/)
+
+  const reopened = new HomebaseAudits()
+  assert.deepEqual(reopened.state(workshop, packs), firstState)
+  await reopened.scan(workshop, packs, true, 200)
+  assert.equal(inboxUpdates(workshop).length, 1)
+  const [, repeatedReply] = auditReplies()
+  assert.match(repeatedReply.text, /findings match my last report/)
+  assert.notEqual(repeatedReply.auditOpening, firstReply.auditOpening)
+  const proof = join(shared, '.verify4-abc')
+  mkdirSync(proof)
+  await reopened.scan(workshop, packs, false, 300)
+  assert.equal(inboxUpdates(workshop).length, 1)
+  assert.equal(auditReplies().length, 2)
+  await reopened.scan(workshop, packs, false, 90_000_000)
+  assert.equal(inboxUpdates(workshop).length, 2)
+  assert.throws(() => reopened.brief(workshop, first, recipient, shared, 200), /audit or conversation changed/)
+  assert.match(reopened.brief(workshop, first, recipient, shared, 90_000_000), /Temporary verification directories/)
+  assert.ok((await inspectHomebase(shared)).some(f => f.title === 'Temporary verification directories'))
+  unlinkSync(join(shared, 'yarn.lock'))
+  await reopened.scan(workshop, packs, true, 90_000_001)
+  assert.match(auditReplies().at(-1).text, /1 earlier finding cleared on recheck/)
+  workshop.run('update pack set paused=1')
+  assert.throws(() => reopened.scan(workshop, packs), /Resume Workshop/)
+})

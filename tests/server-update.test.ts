@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { idleCheck, serverUpdates } from '../server/update.ts'
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+
+function fixture(t: test.TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-update-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const origin = join(dir, 'origin.git'), work = join(dir, 'work'), live = join(dir, 'live'), root = join(dir, 'root')
+  git(dir, 'init', '-q', '--bare', '-b', 'main', origin)
+  git(dir, 'clone', '-q', origin, work)
+  writeFileSync(join(work, 'a.txt'), '1')
+  git(work, 'add', '.'); git(work, 'commit', '-qm', 'first'); git(work, 'push', '-q', 'origin', 'HEAD:main')
+  git(dir, 'clone', '-q', origin, live)
+  git(live, 'checkout', '-q', '--detach')
+  mkdirSync(join(root, 'packs'), { recursive: true })
+  const commit = (file: string, text: string, subject: string) => {
+    mkdirSync(dirname(join(work, file)), { recursive: true })
+    writeFileSync(join(work, file), text)
+    git(work, 'add', '.'); git(work, 'commit', '-qm', subject); git(work, 'push', '-q', 'origin', 'HEAD:main')
+    return git(work, 'rev-parse', 'HEAD')
+  }
+  const drains: string[] = []
+  let restarts = 0
+  const make = (build: [string, string[]] = ['true', []], ready = true) => serverUpdates({
+    repo: live, root, supervised: () => true, restart: () => { restarts++ }, poll: 5, drainTimeout: 200, build,
+    command: async (_action, args) => { drains.push(String(args.mode)); return { ready, active: ready ? 0 : 1, expires: 1 } },
+  })
+  return { live, root, commit, make, drains, restarts: () => restarts }
+}
+
+test('reports how far the live checkout is behind main and lists the commits', async (t) => {
+  const f = fixture(t)
+  const u = f.make()
+  assert.equal((await u.check()).behind, 0)
+  f.commit('b.txt', '2', 'Add b')
+  f.commit('c.txt', '3', 'Add c')
+  const s = await u.check()
+  assert.equal(s.behind, 2)
+  assert.equal(s.contained, true)
+  assert.deepEqual(s.commits.map(c => c.subject), ['Add c', 'Add b'])
+  assert.equal(s.dependencies, false)
+})
+
+test('updates through the drain, builds, records the deploy and restarts', async (t) => {
+  const f = fixture(t)
+  const u = f.make()
+  const to = f.commit('b.txt', '2', 'Add b')
+  const { status, done } = await u.start()
+  assert.equal(status.running?.to, to)
+  await done
+  await new Promise(r => setTimeout(r, 300))
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), to)
+  assert.deepEqual(f.drains, ['begin', 'status'])
+  assert.equal(f.restarts(), 1)
+  assert.equal(u.status().last?.ok, true)
+  assert.equal(JSON.parse(readFileSync(join(f.root, 'server', 'update.json'), 'utf8')).to, to)
+  assert.equal(JSON.parse(readFileSync(join(f.root, 'console', 'engineer', 'deploys.jsonl'), 'utf8').trim()).to, to)
+})
+
+test('a failed build puts the checkout back and releases the drain', async (t) => {
+  const f = fixture(t)
+  const from = git(f.live, 'rev-parse', 'HEAD')
+  const u = f.make(['sh', ['-c', `n=$(cat .n 2>/dev/null || echo 0); echo $((n+1)) > .n; [ $n -ge 1 ]`]])
+  f.commit('b.txt', '2', 'Add b')
+  await (await u.start()).done
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), from)
+  assert.equal(u.status().last?.ok, false)
+  assert.match(u.status().last!.error!, /build failed[\s\S]*back on/)
+  assert.deepEqual(f.drains.at(-1), 'cancel')
+  assert.equal(f.restarts(), 0)
+})
+
+test('runs private/deploy.mjs after the build with the server root, and a failing hook rolls back', async (t) => {
+  const f = fixture(t)
+  const u = f.make()
+  const to = f.commit('private/deploy.mjs', "import { writeFileSync } from 'node:fs'\nwriteFileSync(process.env.WOLFPACK_ROOT + '/hook.txt', 'ran')\n", 'Add deploy hook')
+  await (await u.start()).done
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), to)
+  assert.equal(readFileSync(join(f.root, 'hook.txt'), 'utf8'), 'ran')
+  assert.equal(u.status().last?.ok, true)
+  f.commit('private/deploy.mjs', "process.exit(3)\n", 'Break deploy hook')
+  await new Promise(r => setTimeout(r, 300))
+  const broken = f.make()
+  await (await broken.start()).done
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), to)
+  assert.match(broken.status().last!.error!, /private\/deploy\.mjs failed/)
+  assert.equal(f.drains.at(-1), 'cancel')
+})
+
+test('refuses when live has commits main lacks, is dirty, changes dependencies or work does not finish', async (t) => {
+  const f = fixture(t)
+  writeFileSync(join(f.live, 'local.txt'), 'x')
+  git(f.live, 'add', '.'); git(f.live, '-c', 'user.name=t', 'commit', '-qm', 'live only')
+  f.commit('b.txt', '2', 'Add b')
+  await assert.rejects(f.make().start(), /not on origin\/main/)
+  git(f.live, 'checkout', '-q', '--detach', 'origin/main~1')
+  writeFileSync(join(f.live, 'a.txt'), 'dirty')
+  await assert.rejects(f.make().start(), /uncommitted/)
+  git(f.live, 'checkout', '-q', '--', 'a.txt')
+  f.commit('package-lock.json', '{}', 'Bump deps')
+  await assert.rejects(f.make().start(), /npm ci/)
+  git(f.live, 'fetch', '-q', 'origin')
+  git(f.live, 'checkout', '-q', '--detach', 'origin/main')
+  f.commit('c.txt', '3', 'Add c')
+  const before = git(f.live, 'rev-parse', 'HEAD')
+  const busy = f.make(['true', []], false)
+  await (await busy.start()).done
+  assert.match(busy.status().last!.error!, /did not finish in time/)
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), before)
+  assert.equal(f.drains.at(-1), 'cancel')
+})
+
+test('the idle check names Packs with running work', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-idle-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'p1'))
+  const db = new DatabaseSync(join(dir, 'p1', 'state.sqlite'))
+  db.exec("create table pack(name text); insert into pack values('Alpha'); create table tasks(state text); insert into tasks values('running'); create table conversation_turns(state text)")
+  db.close()
+  assert.deepEqual(idleCheck(dir), ['Alpha (1 running)'])
+  assert.equal(existsSync(join(dir, 'missing')), false)
+})

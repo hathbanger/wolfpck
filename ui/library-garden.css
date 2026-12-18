@@ -1,0 +1,503 @@
+.garden-entry,
+.garden-answer,
+.garden-text,
+.garden-original summary,
+.garden-actions button,
+.garden-aside button,
+.garden-disposition button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.library-panel
+  :is(
+    .garden-entry,
+    .garden-answer,
+    .garden-actions button,
+    .garden-aside button
+  ) {
+  background: var(--library-control);
+  color: var(--library-green);
+  border: 1px solid var(--library-rule);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.library-panel .garden-entry {
+  font-weight: 650;
+  white-space: nowrap;
+}
+.library-panel .garden-answer {
+  margin-left: auto;
+  font-size: 12px;
+}
+.garden-heading {
+  margin: 26px 0 30px;
+}
+.garden-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(220px, 0.85fr);
+  align-items: start;
+  gap: clamp(22px, 4cqw, 56px);
+}
+.garden-review,
+.garden-aside {
+  min-width: 0;
+}
+.garden-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.garden-layout h2 {
+  font-size: 20px;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+.garden-review > p,
+.garden-aside p,
+.garden-aside small,
+.garden-count,
+.garden-disposition {
+  color: var(--library-sub);
+  font-size: 13px;
+}
+.library-panel .garden-text,
+.garden-original summary,
+.garden-disposition button {
+  background: transparent;
+  border: 0;
+  color: var(--library-green);
+  cursor: pointer;
+  font-size: 13px;
+}
+.garden-original {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--library-rule);
+}
+.garden-original[open] .desk-sources {
+  margin-bottom: 8px;
+}
+.garden-review .garden-count {
+  margin: 19px 0 10px;
+  font-weight: 650;
+}
+.garden-findings {
+  display: grid;
+  gap: 8px;
+}
+.garden-finding,
+.garden-aside section {
+  background: var(--library-control);
+  border: 1px solid var(--library-rule);
+  border-radius: 12px;
+  padding: 16px;
+}
+.garden-finding.selected {
+  border-color: var(--library-green);
+}
+.garden-finding.settled {
+  background: transparent;
+}
+.garden-finding-title {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.library-panel .garden-finding-title input {
+  appearance: auto;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--library-green);
+}
+.garden-finding-title > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--library-green);
+}
+.garden-finding-title details {
+  min-width: 0;
+  flex: 1;
+}
+.garden-finding-title summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 620;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.garden-finding-title summary svg {
+  flex: none;
+}
+.garden-disposition {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 8px 0 0 28px;
+}
+.garden-actions {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  background: var(--library-control);
+  border: 1px solid var(--library-rule);
+  padding: 16px;
+  border-radius: 12px;
+}
+.garden-actions label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+.garden-actions :is(select, textarea),
+.garden-chooser {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  background: var(--library-bg);
+  color: var(--library-ink);
+  border: 1px solid var(--library-rule);
+  border-radius: 7px;
+  padding: 8px;
+  font: inherit;
+}
+.garden-actions > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.library-panel .garden-actions .garden-primary {
+  background: var(--library-green);
+  color: var(--library-control);
+}
+.garden-aside {
+  display: grid;
+  gap: 12px;
+}
+.garden-aside small {
+  display: block;
+  margin-top: 10px;
+  line-height: 1.5;
+}
+.garden-run {
+  border-top: 1px solid var(--library-rule);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.library-garden button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@container (max-width:760px) {
+  .garden-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .library-tools {
+    flex-wrap: wrap;
+  }
+  .garden-heading {
+    margin: 18px 0;
+  }
+}
+
+.garden-scope {
+  display: block;
+  font-size: 13px;
+  color: var(--library-sub);
+  margin: 12px 0;
+}
+.garden-scope input {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  margin-top: 4px;
+  color: var(--library-ink);
+  background: var(--library-bg);
+  border: 1px solid var(--library-rule);
+  border-radius: 7px;
+  font: inherit;
+}
+
+.garden-motto {
+  margin: 6px 0 0;
+  color: var(--library-sub);
+  font-size: 14px;
+  font-style: italic;
+}
+.garden-tally {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 30px;
+}
+.garden-tally > div {
+  display: grid;
+  gap: 2px;
+  padding: 14px 16px;
+  border: 1px solid var(--library-rule);
+  border-radius: 12px;
+  background: var(--library-control);
+}
+.garden-tally strong {
+  font-size: 28px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--library-green);
+  font-variant-numeric: tabular-nums;
+}
+.garden-tally span {
+  font-weight: 650;
+  font-size: 13px;
+}
+.garden-tally small,
+.garden-quiet {
+  color: var(--library-sub);
+  font-size: 12px;
+}
+.garden-buffet {
+  margin: 0 0 34px;
+}
+.garden-buffet > small {
+  display: block;
+  margin-top: 10px;
+}
+.library-panel .garden-serve {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--library-green);
+  color: var(--library-control);
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.garden-walking {
+  animation: garden-breathe 1.6s ease-in-out infinite;
+}
+@keyframes garden-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+.garden-plates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+  align-items: start;
+}
+.garden-plate {
+  --tone: var(--library-green);
+  border: 1px solid var(--library-rule);
+  border-top: 3px solid var(--tone);
+  border-radius: 12px;
+  background: var(--library-control);
+  padding: 14px;
+  text-align: left;
+  font: inherit;
+  color: var(--library-ink);
+}
+.garden-plate.plate-weed {
+  --tone: #b4793c;
+}
+.garden-plate.plate-till {
+  --tone: #5f8a4e;
+}
+.garden-plate.plate-seed {
+  --tone: #3f8f86;
+}
+.garden-plate.plate-prune {
+  --tone: #9a6a9e;
+}
+.garden-plate.plate-doc {
+  --tone: #5b74a6;
+}
+.garden-plate summary,
+.garden-plate-action {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+}
+.garden-plate summary::-webkit-details-marker {
+  display: none;
+}
+.garden-plate-icon {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+}
+.garden-plate strong {
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.garden-plate-label {
+  font-weight: 650;
+  font-size: 13px;
+}
+.garden-plate small {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  color: var(--library-sub);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.garden-plate[open] {
+  grid-column: 1 / -1;
+}
+.garden-plate ul {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.garden-plate li {
+  display: grid;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--library-rule);
+  font-size: 12px;
+}
+.garden-plate li code {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.garden-plate li span {
+  color: var(--library-sub);
+  overflow-wrap: anywhere;
+}
+.library-panel .garden-plate-action {
+  cursor: pointer;
+}
+.garden-helper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--library-sub);
+}
+.garden-helper select {
+  background: var(--library-control);
+  color: var(--library-ink);
+  border: 1px solid var(--library-rule);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font: inherit;
+}
+.garden-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.library-panel .garden-filters button {
+  border: 1px solid var(--library-rule);
+  background: transparent;
+  color: var(--library-sub);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.library-panel .garden-filters button.active {
+  background: var(--library-green);
+  border-color: var(--library-green);
+  color: var(--library-control);
+}
+.garden-finding {
+  --tone: #5b74a6;
+  border-left: 3px solid var(--tone);
+}
+.garden-finding.finding-weed {
+  --tone: #b4793c;
+}
+.garden-finding.finding-till {
+  --tone: #5f8a4e;
+}
+.garden-finding.finding-seed {
+  --tone: #3f8f86;
+}
+.garden-finding.finding-prune {
+  --tone: #9a6a9e;
+}
+.garden-finding-body {
+  min-width: 0;
+  flex: 1;
+}
+.garden-finding-body .desk-answer {
+  margin-top: 6px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.garden-finding-body .desk-answer ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--library-sub);
+  font-size: 12.5px;
+}
+.garden-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tone);
+}
+.garden-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 0 28px;
+}
+.library-panel .garden-quick button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--library-rule);
+  background: transparent;
+  color: var(--library-green);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.library-panel .garden-quick .garden-primary {
+  background: var(--library-green);
+  border-color: var(--library-green);
+  color: var(--library-control);
+}
+.garden-tray {
+  position: sticky;
+  bottom: 12px;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--library-ink) 14%, transparent);
+}
+@container (max-width:760px) {
+  .garden-tally {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

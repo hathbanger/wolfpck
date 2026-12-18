@@ -1,0 +1,5 @@
+Wolfpack.xcodeproj/
+WolfpackKit/.build/
+WolfpackKit/.swiftpm/
+WolfpackUI/.build/
+WolfpackUI/.swiftpm/

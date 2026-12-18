@@ -1,0 +1,365 @@
+// The Pack supplies built renderer assets. This window has only a fixture data bridge.
+const { BrowserWindow, session } = require('electron')
+const { randomUUID } = require('node:crypto')
+const { extname } = require('node:path')
+const { setTimeout: delay } = require('node:timers/promises')
+
+const origin = 'wolfpack-proof://fixture'
+const width = 1000,
+  height = 720
+const policy =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
+const types = {
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
+}
+
+function fixtureBridge(fixture) {
+  localStorage.setItem('pack', fixture.packs[0].id)
+  const ownerInputs = {}
+  window.wolfpack = Object.freeze({
+    command: async (op, args) => {
+      if (op === 'ownerInputState') return {values: ownerInputs}
+      if (op === 'saveOwnerInput') {
+        if (args.entry.value === null) delete ownerInputs[args.entry.key]
+        else ownerInputs[args.entry.key] = args.entry.value
+        return
+      }
+      if (op === 'packs') return fixture.packs
+      if (op === 'snapshot' && args?.pack === fixture.packs[0].id)
+        return fixture.snapshot
+      if (op === 'readAttachment' && args?.pack === fixture.packs[0].id && fixture.uploads &&
+          args.thread === fixture.uploads.thread && args.event === fixture.uploads.event) {
+        const file = fixture.uploads.files.find(f => f.hash === args.hash)
+        if (file) return file
+      }
+      if (op === 'toolkitState') return fixture.kit
+      if (
+        op === 'discovery' ||
+        op === 'githubLinkStates' ||
+        op === 'toolkitProfiles'
+      )
+        return []
+      throw Error('This control is outside the desktop proof fixture.')
+    },
+  })
+}
+
+// Executed in an isolated renderer world. All observations and mouse coordinates come from the rendered control.
+function inspectAttachments() {
+  const files = document.querySelector('.attachments')
+  const bubble = files?.closest('article')
+  if (!bubble || !bubble.textContent.includes('notes.txt')) return null
+  const img = files.querySelector('img')
+  const box = img?.getBoundingClientRect()
+  const area = (files.closest('.markdown') || bubble).getBoundingClientRect()
+  const file = [...files.querySelectorAll('button')].find(b => b.textContent.includes('notes.txt'))
+  return {
+    measurements: {imageWidth: box?.width ?? 0, imageHeight: box?.height ?? 0},
+    checks: {
+      inlineImage: !!img?.complete && img.naturalWidth === 160 && img.naturalHeight === 80 && box.width > 0 && box.height > 0,
+      fitsMessage: !!box && box.left >= area.left - 1 && box.right <= area.right + 1 && Math.abs(box.width - 2 * box.height) <= 2,
+      captionVisible: bubble.innerText.includes('Review the attached pattern.'),
+      fileAvailable: !!file && !file.disabled,
+    },
+  }
+}
+
+function inspectSidebar() {
+  const button = document.querySelector(
+    '.rail button[aria-label="Chat with Rivet"]',
+  )
+  const image = button?.querySelector('.wolf-still')
+  if (
+    !image?.complete ||
+    !image.naturalWidth ||
+    document.fonts.status !== 'loaded'
+  )
+    return null
+  const wolf = image.getBoundingClientRect(),
+    row = button.getBoundingClientRect()
+  const rail = button.closest('.rail').getBoundingClientRect()
+  const round = (n) => Math.round(n * 100) / 100
+  const x = row.x + row.width / 2,
+    y = row.y + row.height / 2
+  return {
+    x,
+    y,
+    selected: button.classList.contains('selected'),
+    chat: !!document.querySelector(
+      'h1[aria-label="Chat with Rivet"],h2[aria-label="Chat with Rivet"]',
+    ),
+    hit: button.contains(document.elementFromPoint(x, y)),
+    fits:
+      wolf.width > 0 &&
+      wolf.height > 0 &&
+      wolf.left >= row.left - 0.5 &&
+      wolf.right <= row.right + 0.5 &&
+      wolf.top >= row.top - 0.5 &&
+      wolf.bottom <= row.bottom + 0.5 &&
+      row.left >= rail.left - 0.5 &&
+      row.right <= rail.right + 0.5,
+    measurements: {
+      wolfWidth: round(wolf.width),
+      wolfHeight: round(wolf.height),
+      buttonWidth: round(row.width),
+      buttonHeight: round(row.height),
+    },
+    viewport: { width: innerWidth, height: innerHeight, zoom: 1 },
+  }
+}
+
+// Resolve exact visible labels without exposing selectors, script execution or the owner's desktop.
+function locateControl(role, name) {
+  const selector =
+    role === 'button'
+      ? 'button,[role="button"]'
+      : 'h1,h2,h3,h4,h5,h6,[role="heading"]'
+  const matches = [...document.querySelectorAll(selector)].filter((el) => {
+    if (
+      !el.checkVisibility({ visibilityProperty: true }) ||
+      el.closest('[inert],[aria-hidden="true"]')
+    )
+      return false
+    const ids = (el.getAttribute('aria-labelledby') || '')
+      .split(/\s+/)
+      .filter(Boolean)
+    const label =
+      ids.map((id) => document.getElementById(id)?.textContent).join(' ') ||
+      el.getAttribute('aria-label') ||
+      el.textContent ||
+      el.title
+    return label?.trim().replace(/\s+/g, ' ') === name
+  })
+  if (matches.length !== 1) return null
+  const el = matches[0]
+  if (role === 'heading') return true
+  if (el.disabled || el.getAttribute('aria-disabled') === 'true') return null
+  el.scrollIntoView({
+    block: 'nearest',
+    inline: 'nearest',
+    behavior: 'instant',
+  })
+  const r = el.getBoundingClientRect(),
+    x = r.x + r.width / 2,
+    y = r.y + r.height / 2
+  return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+}
+
+exports.captureDesktop = async function captureDesktop(build, signal) {
+  const ses = session.fromPartition('desktop-proof-' + randomUUID(), {
+    cache: false,
+  })
+  const html =
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/assets/' +
+    build.css +
+    '"><script src="/fixture.js"></script><script type="module" src="/assets/' +
+    build.js +
+    '"></script></head><body><div id="root"></div></body></html>'
+  const bridge =
+    '(' + fixtureBridge.toString() + ')(' + JSON.stringify(build.fixture) + ')'
+  ses.protocol.handle('wolfpack-proof', (request) => {
+    const url = new URL(request.url)
+    if (request.method !== 'GET' || url.host !== 'fixture')
+      return new Response(null, { status: 403 })
+    const path = url.pathname.slice(1)
+    const headers = {
+      'Content-Security-Policy': policy,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    }
+    if (!path)
+      return new Response(html, {
+        headers: { ...headers, 'Content-Type': 'text/html' },
+      })
+    if (path === 'fixture.js')
+      return new Response(bridge, {
+        headers: { ...headers, 'Content-Type': 'text/javascript' },
+      })
+    if (!Object.hasOwn(build.files, path))
+      return new Response(null, { status: 404 })
+    return new Response(Buffer.from(build.files[path], 'base64'), {
+      headers: { ...headers, 'Content-Type': types[extname(path)] },
+    })
+  })
+  ses.setPermissionRequestHandler((_wc, _perm, reply) => reply(false))
+  ses.setPermissionCheckHandler(() => false)
+  ses.on('will-download', (event) => event.preventDefault())
+  ses.webRequest.onBeforeRequest((details, reply) =>
+    reply({
+      cancel:
+        !details.url.startsWith(origin + '/') &&
+        !details.url.startsWith('data:image/'),
+    }),
+  )
+  const win = new BrowserWindow({
+    width,
+    height,
+    useContentSize: true,
+    show: false,
+    frame: false,
+    paintWhenInitiallyHidden: true,
+    webPreferences: {
+      session: ses,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      backgroundThrottling: false,
+      offscreen: true,
+      disableDialogs: true,
+      devTools: false,
+    },
+  })
+  const wc = win.webContents
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+  wc.on('will-navigate', (e) => e.preventDefault())
+  wc.on('will-frame-navigate', (e) => e.preventDefault())
+  const close = () => {
+    if (!win.isDestroyed()) win.destroy()
+  }
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(16000)])
+  deadline.addEventListener('abort', close, { once: true })
+  let stage = 'open the disposable window'
+  try {
+    deadline.throwIfAborted()
+    stage = 'load the isolated renderer'
+    await win.loadURL(origin + '/')
+    stage = 'attach the window input driver'
+    wc.debugger.attach()
+    stage = 'set the window appearance'
+    await wc.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      features: [
+        { name: 'prefers-reduced-motion', value: 'reduce' },
+        { name: 'prefers-color-scheme', value: 'light' },
+      ],
+    })
+    wc.setZoomFactor(1)
+    const inspect = () =>
+      wc.executeJavaScriptInIsolatedWorld(1001, [
+        { code: '(' + inspectSidebar.toString() + ')()' },
+      ])
+    const waitFor = async (condition, probe = inspect) => {
+      const until = Date.now() + 5000
+      do {
+        deadline.throwIfAborted()
+        const state = await probe()
+        if (state && condition(state)) return state
+        await delay(50, undefined, { signal: deadline })
+      } while (Date.now() < until)
+    }
+    stage = 'find Rivet’s sidebar wolf'
+    const start = await waitFor(() => true)
+    if (!start)
+      return {
+        problem:
+          'The built renderer did not show Rivet’s sidebar wolf in the disposable Pack.',
+      }
+    // Start on Scout even when the database returns Rivet’s thread first.
+    const click = async (x, y) => {
+      for (const type of ['mousePressed', 'mouseReleased'])
+        await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type,
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        })
+    }
+    if (start.selected) {
+      const scout = await wc.executeJavaScriptInIsolatedWorld(1001, [
+        {
+          code: `(() => {
+        const r=document.querySelector('.rail button[aria-label="Chat with Scout"]')?.getBoundingClientRect()
+        return r && [r.x+r.width/2,r.y+r.height/2]
+      })()`,
+        },
+      ])
+      if (!scout)
+        return {
+          problem: 'The disposable Pack did not show its starting teammate.',
+        }
+      await click(...scout)
+      if (!(await waitFor((s) => !s.selected)))
+        return { problem: 'The starting teammate could not be selected.' }
+    }
+    let checks,
+      measurements = {}
+    if (build.scene === 'sent-attachments') {
+      stage = 'inspect the sent attachments'
+      await click(start.x,start.y)
+      const inspect = () => wc.executeJavaScriptInIsolatedWorld(1001,[{code:'(' + inspectAttachments.toString() + ')()'}])
+      const state = await waitFor(s => s.checks.inlineImage, inspect) || await inspect()
+      if (!state) return {problem:'The fixture did not display its sent message.'}
+      checks = state.checks
+      measurements = state.measurements
+    } else if (build.flow) {
+      stage = 'exercise the requested controls'
+      const locate = (role, name) =>
+        wc.executeJavaScriptInIsolatedWorld(1001, [
+          {
+            code:
+              '(' +
+              locateControl.toString() +
+              ')(' +
+              JSON.stringify(role) +
+              ',' +
+              JSON.stringify(name) +
+              ')',
+          },
+        ])
+      let count = 0
+      for (const button of build.flow.buttons) {
+        const point = await waitFor(Boolean, () => locate('button', button))
+        if (!point) break
+        await click(point.x, point.y)
+        count++
+      }
+      const reached =
+        count === build.flow.buttons.length &&
+        !!(await waitFor(Boolean, () => locate('heading', build.flow.heading)))
+      checks = {
+        buttonsClicked: count === build.flow.buttons.length,
+        headingVisible: reached,
+      }
+      measurements = { buttonsClicked: count }
+    } else {
+      stage = 'test the sidebar control'
+      await click(start.x, start.y)
+      const selected = await waitFor((s) => s.selected && s.chat)
+      const state = selected || (await inspect()) || start
+      checks = {
+        opensRivetChat: !!selected,
+        wolfFitsButton: state.fits,
+        buttonHitTarget: state.hit,
+      }
+      measurements = state.measurements
+    }
+    const native = await wc.capturePage(undefined, { stayHidden: true })
+    const png = native.resize({ width, height, quality: 'best' }).toPNG()
+    if (native.isEmpty() || png.length > 2_000_000)
+      return { problem: 'Electron could not capture the disposable window.' }
+    return {
+      png: png.toString('base64'),
+      viewport: start.viewport,
+      measurements,
+      checks,
+      electron: process.versions.electron,
+    }
+  } catch {
+    if (signal.aborted) throw signal.reason
+    return {
+      problem:
+        'The desktop proof could not ' +
+        stage +
+        '. Check the homebase renderer build and retry.',
+    }
+  } finally {
+    deadline.removeEventListener('abort', close)
+    close()
+    ses.protocol.unhandle('wolfpack-proof')
+    await ses.clearStorageData()
+  }
+}

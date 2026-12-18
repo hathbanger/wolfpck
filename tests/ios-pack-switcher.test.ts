@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+const chat = readFileSync(new URL('../ios/WolfpackUI/Sources/WolfpackUI/WolfpackChat.swift', import.meta.url), 'utf8')
+const directory = readFileSync(new URL('../ios/WolfpackUI/Sources/WolfpackUI/WolfpackChatDirectory.swift', import.meta.url), 'utf8')
+const root = readFileSync(new URL('../ios/WolfpackApp/Sources/WolfpackRootView.swift', import.meta.url), 'utf8')
+const picker = readFileSync(new URL('../ios/WolfpackUI/Sources/WolfpackUI/WolfpackPackPicker.swift', import.meta.url), 'utf8')
+
+// Source-level guard for the drawer wiring; gesture and presentation need an iOS run.
+test('the full-width iPhone Pack menu uses the Pack heading and opens Command Center on the next left-edge swipe', () => {
+  const start = chat.indexOf('private func agentDrawer')
+  const end = chat.indexOf('private func face', start + 1)
+  assert.ok(start >= 0 && end > start, 'the Switch chat panel exists')
+  const drawer = chat.slice(start, end)
+  assert.match(drawer, /choosePack: actions\.choosePack,/)
+  assert.match(directory, /Button\(action: choosePack\) \{ packHeading \}[\s\S]*?\.accessibilityLabel\("Switch Pack"\)/)
+  assert.match(directory, /PackHeaderIcon\(url: packIconURL\)[\s\S]*?Text\(packName\)/)
+  assert.match(drawer, /actions\.selectMember\(item\)/)
+  assert.doesNotMatch(drawer, /MemberPanel|Text\("Switch chat"\)/)
+  assert.match(root, /choosePack: showingChatPreview \? nil : openGlobalMenu/)
+  assert.match(chat, /WolfpackPanel\(isPresented: switcherPresented[\s\S]*?maxWidth: sizeClass == \.compact \? \.infinity : 360[\s\S]*?\} else \{\s+agentDrawer/)
+  assert.match(root, /WolfpackLeadingSwipe\(enabled: sizeClass == \.compact && allowsPackNavigation\s*&& \(homePack != nil \|\| showsChatDirectory\), action: moveUpPackNavigation\)/)
+  assert.match(root, /func moveUpPackNavigation\(\) \{\s*if homePack != nil \{\s*if let parent = homePage\.parent \{ homePage = parent \}\s*else \{ homePack = nil \}\s*\} else if showsChatDirectory \{\s*openGlobalMenu\(\)/)
+  assert.match(root, /get: \{ showsCommandCenter && canCreatePack \}[\s\S]*?maxWidth: \.infinity, inset: 0\) \{ commandCenterSurface \}/)
+  assert.match(root, /close: \{ showsPacks = false \}, select: requestPackSwitch/)
+  assert.match(root, /snapshot\(pack: id, rev: nil\)[\s\S]*?guard !Task\.isCancelled, openingPack == id[\s\S]*?selectPack\(id, initialSnapshot: value\)[\s\S]*?finishPackSwitch\(pack\)/)
+  assert.match(root, /finishPackSwitch[\s\S]*?showsCommandCenter = false\s+canReturnFromHome = false\s+openPackHome\(pack\)/)
+  assert.match(root, /PackOpeningView\(name: pack\.name[\s\S]*?close: dismissPackOpening/)
+  assert.match(root, /func dismissPackOpening\(\) \{\s*cancelPackSwitch\(\)\s*showsPacks = false/)
+  assert.match(root, /private func openCenterChat[\s\S]*?cancelPackSwitch\(\)[\s\S]*?let attempt = packSwitchAttempt[\s\S]*?snapshot\(pack: target\.pack\)[\s\S]*?guard !Task\.isCancelled, packSwitchAttempt == attempt[\s\S]*?openChat\(member: thread\.owner/)
+})
+
+test('Switch Pack lists each Pack with its Home icon and preserves the row controls', () => {
+  const wiring = root.slice(root.indexOf('private var packPicker'), root.indexOf('private func openPackHome'))
+  assert.match(wiring, /packs\.map \{ pack in\s*\.init\(id: pack\.id, name: pack\.name, unread: unreadLedger\?\.count\(pack: pack\.id\) \?\? 0,\s*iconURL: PackHome\.iconURL\(icon: pack\.icon, server: model\.client\.config\.api\)\)/)
+  assert.match(wiring, /createPack: canCreatePack \?/)
+  assert.doesNotMatch(picker, /openWork|Text\("Work"\)/)
+  assert.match(picker, /ScrollView \{\s*VStack\(alignment: \.leading, spacing: 16\) \{\s*VStack\(spacing: 0\) \{\s*ForEach\(packs\)[\s\S]*?if let createPack/)
+  assert.match(picker, /PackHeaderIcon\(url: pack\.iconURL\)[^\n]*\n\s*Text\(pack\.name\)/)
+  assert.match(picker, /Button \{ select\(pack\.id\) \}[\s\S]*?row\(pack, opening: pack\.id == openingPack, checked: pack\.id == selectedPack/)
+  assert.match(picker, /ChatUnreadBadge\(count: pack\.unread[\s\S]*?if opening \{\s*WolfpackLoadingDots[\s\S]*?else if checked \{\s*Image\(systemName: "checkmark"\)/)
+})
+
+test('Settings owns the staged theme and confirmed sign-out; Retry restarts the existing watch', () => {
+  const settings = readFileSync(new URL('../ios/WolfpackApp/Sources/WolfpackSettings.swift', import.meta.url), 'utf8')
+  const header = chat.slice(chat.indexOf('private func header'), chat.indexOf('private func memberPill'))
+  assert.match(header, /iconButton\("Settings", icon: "gearshape"/)
+  assert.match(root, /openSettings: \{\s+settingsPage = \.settings\s+settingsPreview = nil\s+showsSettings = true\s+\}/)
+  assert.match(settings, /route\("Appearance"[\s\S]*?preview = theme\s+page = \.appearance/)
+  assert.match(settings, /option\("Follow iPhone", id: "system", fill: nil\)/)
+  assert.match(settings, /Button\("Apply"\) \{ theme = preview \}/)
+  assert.equal(settings.match(/\btheme = /g)?.length, 1)
+  assert.doesNotMatch(picker, /setTheme|App Icon|Add a passkey|Sign out/)
+  assert.match(settings, /route\("App Icon"[\s\S]*?page = \.appIcon/)
+  assert.match(settings, /Toggle\("Agent message banners", isOn: \$agentMessageBanners\)/)
+  assert.match(settings, /guard let desktopConnected else \{ return "Connection not checked yet" \}/)
+  assert.match(root, /private func retryWatch\(\) \{\s+guard !retryingConnection else \{ return \}\s+retryingConnection = true\s+connectionAttempt \+= 1\s+\}/)
+  assert.doesNotMatch(root, /desktopConnected = nil/)
+  assert.match(settings, /await model\.addPasskey\(\)/)
+  assert.match(settings, /if confirmsSignOut \{[\s\S]*?Button\("Cancel"\) \{ confirmsSignOut = false \}[\s\S]*?Button\("Confirm sign out", role: \.destructive\) \{ Task \{ await model\.signOut\(\)/)
+  assert.match(settings, /deviceButton\("Sign out"[^\n]*\{ confirmsSignOut = true \}/)
+})

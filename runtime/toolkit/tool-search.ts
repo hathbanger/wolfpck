@@ -1,0 +1,62 @@
+import type { ToolId } from './contracts.ts'
+import { extensionTool } from '../extensions/registry.ts'
+import { requestsCurrentBrowserPage } from '../browser-intent.ts'
+
+type SearchableTool = { id: string; d: { category: string; provider: string; description: string } }
+
+const commonWords = new Set([
+  'about', 'and', 'can', 'could', 'do', 'does', 'every', 'exist', 'find', 'for', 'from', 'get', 'give',
+  'has', 'have', 'how', 'in', 'into', 'is', 'it', 'its', 'me', 'my', 'of', 'on', 'or', 'please', 'see',
+  'show', 'some', 'that', 'the', 'their', 'this', 'to', 'up', 'use', 'was', 'were', 'what', 'when',
+  'where', 'whether', 'which', 'will', 'with', 'would', 'you',
+])
+
+const phrases: Partial<Record<ToolId, string[]>> = {
+  'assignment.brief': ['assigned', 'assignment instructions', 'assigned work'],
+  'team.consult': ['coordinate a consultation', 'consult a teammate', 'delegate to a teammate', 'ask a specialist'],
+  'connections.send': ['send telegram message', 'message a contact', 'send slack dm', 'send through connected agent'],
+  'computer.chrome': ['visible browser tab', 'browser screenshot', 'capture chrome'],
+  'computer.run': ['offline terminal', 'execute command', 'run local program'],
+  'computer.tools': ['command installed', 'available commands', 'installed programs'],
+  'github.issue_update': ['pull request diff', 'post review', 'post comment'],
+  'github.issues': ['review comments', 'issue comments', 'review threads'],
+  'github.watch': ['wait ci', 'watch ci', 'ci status changes', 'pr status changes', 'pr checks change'],
+  'knowledge.librarian': ['ask librarian', 'consult librarian', 'pack librarian', 'documentation cleanup'],
+  'knowledge.search': ['pack knowledge', 'search knowledge', 'find facts'],
+  'memory.write': ['save team decision', 'remember for later', 'record decision', 'retain decision', 'write memory'],
+  'pack.query': ['how many tasks', 'count tasks', 'sql query', 'aggregate data'],
+  'pack.schema': ['database tables', 'table columns', 'describe table'],
+  'people.lookup': ['find a person', 'human contact', 'people directory', 'address book', 'contact alias', 'github handle'],
+  'people.suggest': ['remember contact', 'save contact', 'record contact', 'add person'],
+  'pages.list': ['old reports', 'published reports', 'recent reports'],
+  'project.context': ['checkouts', 'working directory', 'project remotes'],
+  'routine.chat': ['schedule every morning', 'schedule run', 'run every morning', 'schedule recurring', 'recurring reminder'],
+  'source.read': ['source file', 'file contents', 'file lines', 'open lines', 'read source', 'read file'],
+}
+
+function words(text: string) {
+  return (text.toLowerCase().match(/[a-z0-9]+/g) ?? [])
+    .filter(word => word.length > 1 && !commonWords.has(word))
+    .map(word => word.length > 4 && word.endsWith('s') && !/(ss|us)$/.test(word) ? word.slice(0, -1) : word)
+}
+
+const phraseIndex = new Map(Object.entries(phrases).map(([id, entries]) => [id, entries!.map(phrase => ' ' + words(phrase).join(' ') + ' ')]))
+const extensionPhrases = (id: string) => extensionTool(id)?.spec.search?.map(phrase => ' ' + words(phrase).join(' ') + ' ')
+
+export function searchTools<T extends SearchableTool>(query: string, tools: readonly T[], limit: number): T[] {
+  const tokens = words(query)
+  const phrase = ' ' + tokens.join(' ') + ' '
+  const terms = new Set(tokens)
+  const browserAction = requestsCurrentBrowserPage(query)
+  return tools.map(tool => {
+    const id = new Set(words(tool.id))
+    const category = new Set(words(tool.d.category + ' ' + tool.d.provider))
+    const description = new Set(words(tool.d.description))
+    const descriptorScore = [...terms].reduce((score, term) =>
+      score + (id.has(term) ? 4 : 0) + (category.has(term) ? 2 : 0) + (description.has(term) ? 1 : 0), 0)
+    const intentMatch = tool.id === 'computer.chrome' && browserAction ||
+      (phraseIndex.get(tool.id) ?? extensionPhrases(tool.id))?.some(entry => phrase.includes(entry))
+    const intentScore = intentMatch ? 16 : 0
+    return { tool, score: descriptorScore + intentScore }
+  }).filter(match => match.score > 0).sort((a, b) => b.score - a.score).slice(0, limit).map(match => match.tool)
+}

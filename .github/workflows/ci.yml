@@ -1,0 +1,95 @@
+name: CI
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      scope: ${{ steps.select.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: select
+        run: |
+          scope=$(node scripts/ci-selection.mjs select)
+          printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
+          printf 'Selected CI checks: %s\n' "$scope"
+  checks:
+    needs: scope
+    if: ${{ needs.scope.outputs.scope != 'docs' }}
+    runs-on: ${{ needs.scope.outputs.scope == 'renderer' && 'ubuntu-latest' || 'macos-15' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - if: ${{ needs.scope.outputs.scope == 'full' }}
+        run: npm ci
+      - if: ${{ needs.scope.outputs.scope != 'full' }}
+        run: npm ci --ignore-scripts
+      - name: Run applicable checks
+        shell: bash
+        env:
+          CI_SCOPE: ${{ needs.scope.outputs.scope }}
+        run: |
+          set -euo pipefail
+          npm run check &
+          types=$!
+          trap 'kill "$types" 2>/dev/null || true' EXIT
+
+          if [[ "$CI_SCOPE" == renderer || "$CI_SCOPE" == full ]]; then
+            npm exec --offline -- vite build
+            npm exec --offline -- vite build --config vite.council-watch.config.ts
+            node scripts/build-app-frame.mjs
+          fi
+
+          case "$CI_SCOPE" in
+            renderer)
+              node --test tests/appearance.test.ts tests/builders-list.test.ts \
+                tests/other-pack-activity.test.ts tests/pack-home.test.ts tests/pack-inbox.test.ts \
+                tests/pasted-message.test.ts tests/reply-format.test.ts tests/sidebar-file-drop.test.ts \
+                tests/stop-reply-icon.test.ts tests/transcript-scroll.test.ts tests/visit-history.test.ts
+              ;;
+            server)
+              npm run test:server
+              ;;
+            full)
+              node scripts/build-codex-guard.mjs
+              npm test
+              ;;
+            *)
+              printf 'Invalid CI scope.\n' >&2
+              exit 1
+              ;;
+          esac
+          wait "$types"
+          trap - EXIT
+  test:
+    needs: [scope, checks]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify CI result
+        env:
+          CI_SCOPE: ${{ needs.scope.outputs.scope }}
+          CI_SELECTION_RESULT: ${{ needs.scope.result }}
+          CI_CHECKS_RESULT: ${{ needs.checks.result }}
+        run: node scripts/ci-selection.mjs verify

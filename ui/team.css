@@ -1,0 +1,238 @@
+.team-review {
+  max-width: 740px;
+  margin: auto;
+  padding-bottom: 20px;
+}
+.team-heading,
+.team-proposal-heading,
+.team-footer,
+.team-evidence > summary,
+.team-evidence section > strong,
+.team-in-pack {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.team-heading {
+  justify-content: space-between;
+  margin: 10px 0 22px;
+}
+.team-heading h2 {
+  font-size: 28px;
+  margin: 0;
+  letter-spacing: -0.05em;
+}
+.team-heading p,
+.team-evidence small,
+.team-proposal-heading small,
+.team-empty p,
+.team-footer span,
+.team-in-pack {
+  color: var(--quiet);
+}
+.team-heading p {
+  margin: 4px 0;
+}
+.team-evidence,
+.team-proposal {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.team-evidence {
+  margin: 0 0 20px;
+}
+.team-evidence > summary {
+  list-style: none;
+  padding: 14px 18px;
+  font-weight: 590;
+}
+.team-evidence summary > span {
+  flex: 1;
+}
+.team-evidence small {
+  display: block;
+  font-size: 12px;
+  font-weight: 450;
+  margin-top: 4px;
+}
+.team-evidence > div {
+  padding: 0 18px 16px;
+  overflow-wrap: anywhere;
+}
+.team-evidence section {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.team-evidence p {
+  margin: 6px 0;
+}
+.team-roster {
+  display: grid;
+  gap: 10px;
+}
+.team-proposal {
+  padding: 16px 18px;
+  overflow-wrap: anywhere;
+}
+.team-proposal-heading .face {
+  width: 30px;
+  height: 36px;
+}
+.team-proposal-heading > div {
+  flex: 1;
+}
+.team-proposal-heading h3,
+.team-empty h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 620;
+}
+.team-proposal-heading input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--ink);
+}
+.team-proposal p {
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 10px 0;
+}
+.team-assignment strong {
+  font-weight: 620;
+  margin-right: 4px;
+}
+.team-proposal details summary {
+  color: var(--quiet);
+  font-size: 12px;
+  cursor: pointer;
+}
+.team-proposal details ul {
+  font-size: 12px;
+  padding-left: 18px;
+}
+.team-proposal label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.team-proposal label input {
+  max-width: 220px;
+}
+.team-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.team-footer span,
+.team-in-pack {
+  font-size: 12px;
+}
+.team-empty {
+  background: var(--bubble);
+  padding: 24px;
+  border-radius: 15px;
+}
+.team-empty > svg {
+  color: var(--quiet);
+  margin-bottom: 10px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .team-spin {
+    animation: team-spin 1.5s linear infinite;
+  }
+  @keyframes team-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+.ceremony-steps {
+  display: flex;
+  gap: 5px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 24px;
+}
+.ceremony-steps li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  padding: 8px 0;
+  border-top: 2px solid var(--line);
+  font-size: 12px;
+  color: var(--quiet);
+}
+.ceremony-steps li[data-done='true'],
+.ceremony-steps li[aria-current='step'] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.ceremony-steps li[aria-current='step'] {
+  font-weight: 650;
+}
+.ceremony-interview {
+  display: grid;
+  gap: 16px;
+  margin: 0 0 24px;
+}
+.ceremony-interview header h3,
+.ceremony-intro h3 {
+  font-size: 22px;
+  letter-spacing: -0.035em;
+  margin: 0;
+}
+.ceremony-interview header p,
+.ceremony-intro p {
+  color: var(--quiet);
+  margin: 5px 0;
+  line-height: 1.5;
+}
+.ceremony-interview label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.ceremony-interview textarea {
+  font: inherit;
+  font-weight: 400;
+  padding: 10px 12px;
+  resize: vertical;
+  width: 100%;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.ceremony-interview button {
+  justify-self: start;
+}
+.ceremony-intro {
+  margin: 0 0 18px;
+}
+
+.first-assignment-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.first-assignment-action small { color: var(--quiet); }
+
+.team-profile-fields {
+  min-width: 0;
+  border: 0;
+  margin: .4rem 0 0;
+  padding: 0;
+}
+.team-profile-fields legend { font-weight: 650; }
+.team-profile-fields > small { color: var(--quiet); }
+.team-profile-fields label { margin-top: .65rem; }
+
+.work-handoff { margin-top: .6rem; font-size: .84em; overflow-wrap: anywhere; }
+.work-handoff summary { width: fit-content; cursor: pointer; color: var(--quiet); }
+.work-handoff dl { margin: .65rem 0 0; padding-inline-start: .75rem; border-inline-start: 2px solid var(--line); }
+.work-handoff dt { margin-top: .55rem; font-weight: 650; }
+.work-handoff dd { margin: .15rem 0 0; }

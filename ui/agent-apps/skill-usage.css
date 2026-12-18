@@ -1,0 +1,20 @@
+.improvements .skill-usage { margin: 20px 0; display: grid; gap: 8px; }
+.skill-usage h3, .usage-identity, .usage-status { display: flex; align-items: center; gap: 7px; }
+.skill-usage h3 { font-weight: 650; }
+.skill-usage .usage-intro, .usage-meta { font-size: .85em; color: var(--muted, #626262); }
+.usage-entry { border: 1px solid var(--line, #ddd); border-radius: 12px; background: var(--bg, white); }
+.improvements .usage-entry > summary { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 8px; align-items: center; padding: 12px 14px; list-style: none; border-radius: inherit; }
+.usage-entry > summary::-webkit-details-marker { display: none; }
+.usage-entry > summary:hover, .usage-entry[open] > summary { background: var(--soft, #f4f4f4); }
+.usage-identity { flex-wrap: wrap; grid-column: 1; }
+.usage-identity small { font-size: .73em; font-weight: 500; }
+.usage-status { justify-self: start; grid-column: 1; border-radius: 20px; padding: 2px 8px; background: var(--soft, #f1f1ef); font-size: .77em; }
+.usage-status[data-result='applied'] { background: #dcf3e9; color: #185741; }
+.usage-status[data-result='failed'] { background: #ffe8de; color: #802e17; }
+.usage-meta { grid-column: 1; font-weight: 400; }
+.usage-chevron { grid-column: 2; grid-row: 1 / 4; }
+.usage-entry[open] > summary .usage-chevron { transform: rotate(90deg); }
+.usage-body { border-top: 1px solid var(--line, #ddd); padding: 12px 14px; display: grid; gap: 6px; font-size: .9em; }
+.usage-body > strong { font-size: .86em; }
+.usage-body p { white-space: pre-line; }
+.usage-history > .usage-entry { margin-top: 8px; }

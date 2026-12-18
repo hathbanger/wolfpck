@@ -1,0 +1,359 @@
+import { createHash } from 'node:crypto'
+import { DatabaseSync, constants } from 'node:sqlite'
+
+type Watched = { id: string; db: DatabaseSync }
+type Mark = { rev: number; version: number; volatile: number; read: ReturnType<typeof observe>; foreign: number; touched: number; dirty?: boolean; sent?: number }
+
+// The tables a snapshot build reads, learned with SQLite's authorizer (views resolve to their tables).
+export function readsDuring<T>(db: DatabaseSync, fn: () => T): { value: T; tables: Set<string> } {
+  const tables = new Set<string>()
+  db.setAuthorizer((code, table, _column, schema) => {
+    if (code === constants.SQLITE_READ && schema !== 'temp' && table) tables.add(table)
+    return constants.SQLITE_OK
+  })
+  try {
+    return { value: fn(), tables }
+  } finally {
+    db.setAuthorizer(null)
+  }
+}
+
+// Temp triggers on the server's own connection count writes to the tables a snapshot reads.
+// The counter is a temp table, so a rolled-back write takes its count back with it.
+function watchTables(db: DatabaseSync, watched: Set<string>, tables: Iterable<string>) {
+  db.exec('create temp table if not exists wolfpack_snapshot_writes(n integer not null); insert into wolfpack_snapshot_writes select 0 where not exists(select 1 from wolfpack_snapshot_writes)')
+  for (const table of tables) {
+    if (watched.has(table)) continue
+    watched.add(table)
+    const row = db.prepare("select sql from main.sqlite_master where type='table' and name=?").get(table) as { sql: string } | undefined
+    if (!row || /^\s*create\s+virtual/i.test(row.sql) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) continue
+    for (const op of ['insert', 'update', 'delete'])
+      db.exec(`create temp trigger if not exists wolfpack_snapshot_${op}_${table} after ${op} on main.${table} begin update wolfpack_snapshot_writes set n=n+1; end`)
+  }
+}
+const touchedCount = (db: DatabaseSync) => (db.prepare('select n from temp.wolfpack_snapshot_writes').get() as { n: number }).n
+const totalChanges = (db: DatabaseSync) => (db.prepare('select total_changes() n').get() as { n: number }).n
+// On the server's own connection data_version moves only when another connection commits.
+const foreignVersion = (db: DatabaseSync) => (db.prepare('select data_version n from pragma_data_version').get() as { n: number }).n
+
+
+// A second, read-only connection sees data_version move exactly when any connection commits, the server's own included.
+// total_changes() would also count rolled-back statements and temp tables, which change nothing a snapshot shows.
+const observe = (db: DatabaseSync) => {
+  const file = db.location()
+  if (!file) return Object.assign(() => 0, { close: () => {} })
+  const watcher = new DatabaseSync(file, { readOnly: true })
+  const read = watcher.prepare('select data_version n from pragma_data_version')
+  return Object.assign(() => (read.get() as { n: number }).n, { close: () => watcher.close() })
+}
+
+// Per-Pack revision numbers that move when a Pack's database commits a write, from this connection or another one.
+export function packRevisions<P extends Watched>(o: {
+  packs: () => Iterable<P>
+  workshop: () => P | undefined
+  publish: (pack: string, rev: number) => void
+  // Called instead of publish when given: the caller decides whether the move changed anything it shows.
+  onMove?: (p: P) => void
+  onOpen?: (p: P) => void
+  volatile?: (pack: string) => number
+  // What other Packs' snapshots read from the workshop. Workshop commits move every Pack only when this value changes.
+  shared?: (workshop: P) => unknown
+  // Any committed write to a Pack, at most once per dataEvery ms: views that read beyond the snapshot refresh on it.
+  data?: (pack: string) => void
+  dataEvery?: number
+  every?: number
+}) {
+  const state = new Map<P, Mark>()
+  const watched = new WeakMap<P, Set<string>>()
+  const touched = (p: P) => (watched.has(p) ? touchedCount(p.db) : -1)
+  const counts = new Map<string, number>()
+  const causes = { commit: 0, memory: 0, workshop: 0, ignored: 0 }
+  const shared = { version: undefined as number | undefined, value: undefined as unknown, rev: 1 }
+
+  const mark = (p: P) => {
+    let m = state.get(p)
+    if (!m) {
+      const read = observe(p.db)
+      state.set(p, (m = { rev: 1, version: read(), volatile: o.volatile?.(p.id) ?? 0, read, foreign: foreignVersion(p.db), touched: -1 }))
+    }
+    return m
+  }
+  // A Pack's own counter moves on a committed write to a table its snapshot reads, a commit from another
+  // connection, or a change to its in-memory snapshot state. Until a build has shown what it reads, every commit counts.
+  function own(p: P) {
+    const m = mark(p)
+    const version = m.read()
+    const volatile = o.volatile?.(p.id) ?? 0
+    let moved = volatile !== m.volatile
+    if (moved) causes.memory++
+    if (version !== m.version) {
+      m.dirty = true
+      const foreign = foreignVersion(p.db)
+      const count = touched(p)
+      const outside = foreign !== m.foreign
+      const relevant = count < 0 || count !== m.touched
+      if (!moved && (outside || relevant)) {
+        causes.commit++
+        moved = true
+      } else if (!moved) causes.ignored++
+      m.foreign = foreign
+      m.touched = count
+    }
+    if (moved) m.rev++
+    m.version = version
+    m.volatile = volatile
+    return m.rev
+  }
+  // Record what a snapshot build read, so later writes to other tables leave the revision alone.
+  function learn(p: P, tables: Iterable<string>) {
+    const set = watched.get(p) ?? new Set<string>()
+    watched.set(p, set)
+    const before = set.size
+    watchTables(p.db, set, tables)
+    if (set.size !== before) {
+      const m = mark(p)
+      m.touched = touched(p)
+      m.foreign = foreignVersion(p.db)
+      m.version = m.read()
+      m.rev++
+      return true
+    }
+    return false
+  }
+  // The part of the workshop every Pack's snapshot shows. Without a shared reader, any workshop commit counts.
+  function workshopRev(w: P) {
+    if (!o.shared) return own(w)
+    const m = mark(w)
+    own(w)
+    if (shared.version === m.version) return shared.rev
+    shared.version = m.version
+    const value = JSON.stringify(o.shared(w))
+    if (shared.value !== undefined && value !== shared.value) {
+      shared.rev++
+      causes.workshop++
+    }
+    shared.value = value
+    return shared.rev
+  }
+  // A Pack's revision is its own counter plus the workshop's shared part.
+  function check(p: P) {
+    const w = o.workshop()
+    return own(p) + (w && w !== p ? workshopRev(w) - 1 : 0)
+  }
+  const forget = (p: P) => {
+    state.get(p)?.read.close?.()
+    state.delete(p)
+  }
+
+  const published = new WeakMap<P, number>()
+  function poll() {
+    const open = new Set(o.packs())
+    const w = o.workshop()
+    if (w) open.add(w)
+    for (const p of state.keys()) if (!open.has(p)) forget(p)
+    for (const p of o.packs()) {
+      let rev: number
+      try {
+        rev = check(p)
+      } catch {
+        continue
+      }
+      const m = state.get(p)
+      if (o.data && m?.dirty && Date.now() - (m.sent ?? 0) >= (o.dataEvery ?? 1000)) {
+        m.dirty = false
+        m.sent = Date.now()
+        o.data(p.id)
+      }
+      if (published.get(p) === undefined) {
+        published.set(p, rev)
+        o.onOpen?.(p)
+        continue
+      }
+      if (published.get(p) === rev) continue
+      published.set(p, rev)
+      counts.set(p.id, (counts.get(p.id) ?? 0) + 1)
+      if (o.onMove) o.onMove(p)
+      else o.publish(p.id, rev)
+    }
+  }
+
+  const timer = setInterval(poll, o.every ?? 250)
+  timer.unref?.()
+  return {
+    current: check,
+    learn,
+    poll,
+    published: () => Object.fromEntries(counts),
+    causes: () => ({ ...causes }),
+    stop: () => {
+      clearInterval(timer)
+      for (const p of [...state.keys()]) forget(p)
+    },
+  }
+}
+
+export type PackRevisions = ReturnType<typeof packRevisions>
+
+// Serves a cached snapshot while the Pack's internal revision has not moved. When it moves the snapshot is rebuilt
+// and hashed; the revision callers see only advances when the content differs, so writes that change nothing
+// shown cost one build and no client fetch.
+export function snapshotCache<P extends Watched, S extends object>(revisions: { current: (p: P) => number; learn?: (p: P, tables: Iterable<string>) => boolean }, build: (p: P) => S) {
+  type Entry = { internal: number | undefined; hash: string; served: number; value: S & { rev: number } }
+  const cache = new WeakMap<P, Entry>()
+  const counts = { unchanged: 0, cache_hit: 0, built: 0, same: 0, warmed: 0, projection_hit: 0, projection_read: 0 }
+  const changed = new Map<string, number>()
+  // The last revision settle announced, kept apart from the cache: a read may rebuild first, and settle still owes the event.
+  const sent = new WeakMap<P, number>()
+
+  function refresh(p: P): { entry: Entry; built: boolean } {
+    let internal = revisions.current(p)
+    const hit = cache.get(p)
+    if (hit && hit.internal === internal) return { entry: hit, built: false }
+    const written = totalChanges(p.db)
+    const read = revisions.learn ? readsDuring(p.db, () => build(p)) : { value: build(p), tables: [] as string[] }
+    // A build that wrote is not trusted under any revision, so the next request builds again.
+    const clean = totalChanges(p.db) === written
+    if (revisions.learn?.(p, read.tables) && clean) internal = revisions.current(p)
+    const hash = createHash('sha1').update(JSON.stringify(read.value)).digest('hex')
+    const served = !hit ? 1 : hit.hash === hash ? hit.served : hit.served + 1
+    const entry: Entry = { internal: clean && revisions.current(p) === internal ? internal : undefined, hash, served, value: { ...read.value, rev: served } }
+    cache.set(p, entry)
+    counts.built++
+    if (hit && hit.served === served) counts.same++
+    if (!hit && !sent.has(p)) sent.set(p, served)
+    return { entry, built: true }
+  }
+
+  return {
+    get(p: P, known?: number): (S & { rev: number }) | { unchanged: true; rev: number } {
+      const { entry, built } = refresh(p)
+      if (known === entry.served) {
+        counts.unchanged++
+        return { unchanged: true, rev: entry.served }
+      }
+      if (!built) counts.cache_hit++
+      return entry.value
+    },
+    // A small read-only view of the same snapshot need not rebuild the whole Pack.
+    // When the full snapshot is not current, cache its equivalent narrow read at the
+    // observed internal revision, not at the last revision published to clients.
+    project<V>(select: (value: S) => V, fallback: (p: P) => V) {
+      const projected = new WeakMap<P, { internal: number; value: V }>()
+      return (p: P) => {
+        const internal = revisions.current(p)
+        const hit = projected.get(p)
+        if (hit?.internal === internal) {
+          counts.projection_hit++
+          return hit.value
+        }
+        const snapshot = cache.get(p)
+        const fresh = snapshot?.internal === internal
+        if (fresh) counts.projection_hit++
+        else counts.projection_read++
+        const value = fresh ? select(snapshot.value) : fallback(p)
+        if (revisions.current(p) === internal) projected.set(p, { internal, value })
+        return value
+      }
+    },
+    warm(p: P) {
+      if (refresh(p).built) counts.warmed++
+    },
+    // Rebuild after the internal revision moved; returns the new revision when the content changed.
+    settle(p: P): number | undefined {
+      const { entry } = refresh(p)
+      const last = sent.get(p)
+      sent.set(p, entry.served)
+      if (last === undefined || last === entry.served) return undefined
+      changed.set(p.id, (changed.get(p.id) ?? 0) + 1)
+      return entry.served
+    },
+    counts: () => ({ ...counts }),
+    changed: () => Object.fromEntries(changed),
+  }
+}
+
+// A busy Pack keeps its own cooldown. Ready rebuilds yield between Packs so
+// one revision poll cannot run every synchronous snapshot before serving I/O.
+export function pacer<K>(fn: (key: K) => void, o: {
+  min?: number
+  max?: number
+  // Rest after background work across all keys, in proportion to its measured cost.
+  restAfter?: number
+  now?: () => number
+  later?: (run: () => void, ms: number) => (() => void) | void
+  defer?: (run: () => void) => (() => void) | void
+} = {}) {
+  const min = o.min ?? 250, max = o.max ?? 5000, now = o.now ?? (() => performance.now())
+  const later = o.later ?? ((run, ms) => {
+    const timer = setTimeout(run, ms).unref()
+    return () => clearTimeout(timer)
+  })
+  const defer = o.defer ?? ((run) => {
+    const immediate = setImmediate(run).unref()
+    return () => clearImmediate(immediate)
+  })
+  const last = new Map<K, { end: number; cost: number }>()
+  const pending = new Map<K, { cancel?: () => void }>()
+  const ready = new Set<K>()
+  let queued = false, stopped = false
+  let restUntil = -Infinity
+  let cancelTurn: (() => void) | void
+
+  const schedule = () => {
+    if (queued || !ready.size) return
+    queued = true
+    const run = () => {
+      queued = false
+      cancelTurn = undefined
+      const next = ready.values().next()
+      if (next.done) return
+      const key = next.value
+      ready.delete(key)
+      const request = pending.get(key)
+      const start = now()
+      try {
+        fn(key)
+      } finally {
+        const end = now()
+        restUntil = end + Math.min(max, (end - start) * (o.restAfter ?? 0))
+        if (pending.get(key) === request) {
+          pending.delete(key)
+          last.set(key, { end, cost: end - start })
+        }
+        schedule()
+      }
+    }
+    const wait = restUntil - now()
+    cancelTurn = wait > 0 ? later(() => { cancelTurn = defer(run) }, wait) : defer(run)
+  }
+  const forget = (key: K) => {
+    pending.get(key)?.cancel?.()
+    pending.delete(key)
+    ready.delete(key)
+    last.delete(key)
+  }
+  return {
+    request(key: K) {
+      if (stopped || pending.has(key)) return
+      const request: { cancel?: () => void } = {}
+      pending.set(key, request)
+      const previous = last.get(key)
+      const wait = previous ? Math.min(max, Math.max(min, 2 * previous.cost)) - (now() - previous.end) : 0
+      const enqueue = () => {
+        if (pending.get(key) !== request) return
+        ready.add(key)
+        schedule()
+      }
+      if (wait <= 0) enqueue()
+      else request.cancel = later(enqueue, wait) || undefined
+    },
+    forget,
+    stop() {
+      stopped = true
+      cancelTurn?.()
+      cancelTurn = undefined
+      for (const key of pending.keys()) forget(key)
+      last.clear()
+    },
+  }
+}

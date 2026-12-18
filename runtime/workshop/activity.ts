@@ -1,0 +1,132 @@
+import { operationalActivity } from './operational-feed.ts'
+import type { Row } from '../toolkit/contracts.ts'
+import type { Pack } from '../store.ts'
+import { workshopIdentity } from './workspace.ts'
+
+export function usageEvidence(w: Pack) {
+  const dexter = workshopIdentity(w)!.dexter
+  const uses = w.rows(
+    `select u.id,u.scope,u.owner,u.name,u.version,u.at,u.outcome,u.detail,u.task,u.pack,u.agent,u.session
+    from skill_uses u join skill_versions v using(scope,owner,name,version)
+    where v.author in (?,'Wolfpack') order by u.at desc`,
+    dexter,
+  )
+  return uses.map((u) => {
+    const feedback = w.rows(
+      'select detail,at from improvement_feedback where invocation=? order by id',
+      u.id,
+    )
+    const after = w.rows(
+      'select snapshot from improvement_reviews where pack=? and source=? order by created desc limit 1',
+      u.pack,
+      u.task,
+    )[0]
+    const current = after && JSON.parse(after.snapshot)
+    const request = current?.messages.find(
+      (m: { author: string }) => m.author === 'owner',
+    )?.text
+    // Compare only owner-shared runs of the same assignment by the same member before activation.
+    const baseline =
+      request &&
+      w.rows(
+        `select snapshot from improvement_reviews where pack=? and member=? and source!=?
+      and json_extract(snapshot,'$.messages[0].text')=? and json_extract(snapshot,'$.messages[0].at') <
+        (select created from skill_versions where scope=? and owner=? and name=? and version=?)
+      order by json_extract(snapshot,'$.messages[0].at') desc limit 1`,
+        u.pack,
+        u.agent,
+        u.task,
+        request,
+        u.scope,
+        u.owner,
+        u.name,
+        u.version,
+      )[0]
+    return {
+      id: u.id,
+      name: u.name,
+      agentId: u.agent,
+      sessionId: u.session,
+      sourceTask: u.task,
+      ...(current && {
+        agentName: current.agentName,
+        packName: current.packName,
+        metrics: current.metrics,
+      }),
+      scope: u.scope,
+      owner: u.owner,
+      version: u.version,
+      at: u.at,
+      outcome: u.outcome,
+      detail: u.detail,
+      feedback,
+      ...(baseline && current
+        ? {
+            comparison: {
+              before: JSON.parse(baseline.snapshot).metrics,
+              after: current.metrics,
+            },
+          }
+        : {}),
+    }
+  })
+}
+export function improvementsState(w: Pack) {
+  const proposals = w
+    .rows(
+      `select p.*,r.source,r.pack,json_extract(r.snapshot,'$.agentName') agent,json_extract(r.snapshot,'$.packName') packName
+    from improvement_proposals p join improvement_reviews r on r.id=p.review order by p.created desc`,
+    )
+    .map((p): Row => ({
+      ...p,
+      package: JSON.parse(p.package),
+      evidence: JSON.parse(p.evidence),
+    }))
+  const reviews = w
+    .rows(
+      `select r.*,e.state engineeringState,et.state engineeringTaskState,engineer.name engineer,i.resolved incidentResolved,(select json_extract(l.detail,'$.reason') from improvement_log l where l.kind in ('no-change','engineering-requested') and l.subject=r.id order by l.id desc limit 1) diagnosis,t.state taskState,j.task is not null automatic from improvement_reviews r join tasks t on t.id=r.task left join dexter_watch_incidents i on i.review=r.id left join dexter_engineering e on e.incident=i.id left join tasks et on et.id=e.task left join agents engineer on engineer.id=et.owner left join dexter_jobs j on j.task=t.id order by r.created desc`,
+    )
+    .map((r): Row => ({ ...r, snapshot: JSON.parse(r.snapshot) }))
+  const skills = w
+    .rows(
+      'select h.*,v.description,v.author,v.ref from skill_heads h join skill_versions v using(scope,owner,name,version) order by name,scope',
+    )
+    .map((k) => ({
+      ...k,
+      versions: w.rows(
+        'select version,created,author from skill_versions where name=? and scope=? and owner=? order by version desc',
+        k.name,
+        k.scope,
+        k.owner,
+      ),
+    }))
+  const activity = w
+    .rows('select * from improvement_log order by id desc limit 250')
+    .map((r): Row => {
+      if (r.kind === 'no-change' || r.kind === 'engineering-requested')
+        return { ...r, detail: JSON.parse(r.detail).reason }
+      if (r.kind === 'active' || r.kind === 'disabled')
+        return { ...r, detail: r.subject + ' · ' + r.detail }
+      return r
+    })
+  return {
+    news: w.rows(`select e.id,coalesce(json_extract(e.body,'$.releaseDetail'),json_extract(e.body,'$.text')) text,json_extract(e.body,'$.skillRelease') title,
+      json_extract(e.body,'$.auditorUpdate') audit,r.event is not null reviewed,
+      scout.scenario,draft.source scoutSource,scout.expected,scout.result,scout.passed,demo.state demoState,
+      memory.task is not null memoryUpdate,
+      exists(select 1 from workshop_memory_versions v where v.task=memory.task and v.dismissed=0) canUndoMemory
+      from workshop_inbox_updates n join events e on e.id=n.event
+      left join workshop_memory_news memory on memory.event=e.id
+      left join dexter_skill_scout_news scout on scout.event=e.id
+      left join dexter_skill_scout_drafts draft using(name,version)
+      left join tasks demo on demo.id=scout.task
+      left join inbox_reviewed r on r.event=e.id where not exists(select 1 from hidden_messages h where h.event=e.id)
+      order by reviewed,e.rowid desc limit 40`),
+    proposals,
+    reviews,
+    skills,
+    operations: operationalActivity(w),
+    usage: usageEvidence(w),
+    activity,
+  }
+}

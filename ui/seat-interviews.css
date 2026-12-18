@@ -1,0 +1,123 @@
+.seat-interviews {
+  max-height: min(86vh, 900px);
+  overflow: auto;
+}
+.seat-interviews h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.seat-interviews section {
+  display: grid;
+  gap: 6px;
+}
+.seat-interview-form,
+.seat-interview-form fieldset {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.seat-interview-form label {
+  display: grid;
+  gap: 4px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.seat-interview-form :is(input, select, textarea) {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.seat-interview-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.seat-interview-name {
+  flex: 1 1 240px;
+}
+.seat-interview-roles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.seat-interview-roles > span {
+  color: var(--quiet);
+  font-size: 12px;
+  margin-right: 2px;
+}
+.seat-interview-roles button {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}
+.seat-interview-roles button:hover {
+  background: var(--hover);
+}
+.seat-interview-roles button[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--blue);
+  color: #fff;
+}
+.seat-interview-roles input {
+  width: 150px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.seat-interview-form fieldset:disabled {
+  opacity: 0.6;
+}
+.seat-interview-result {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.seat-interview-result details > summary {
+  cursor: pointer;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.seat-interview-plan {
+  max-height: 420px;
+  overflow: auto;
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.seat-interview-plan :is(h1, h2, h3) {
+  margin: 12px 0 4px;
+  font-size: 14px;
+}
+.seat-interview-plan table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.seat-interview-plan :is(th, td) {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.seat-interview-list li > span:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.seat-interview-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}

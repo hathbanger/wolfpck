@@ -1,0 +1,66 @@
+name: Merge passing Dependabot updates
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches:
+      - 'dependabot/npm_and_yarn/**'
+      - 'dependabot/cargo/**'
+
+permissions: {}
+
+jobs:
+  merge:
+    # GitHub Actions updates can edit workflow files, which GITHUB_TOKEN cannot do.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Merge the exact tested PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          head=$(jq -er '.workflow_run.head_sha' "$GITHUB_EVENT_PATH")
+          attempt=$(jq -er '.workflow_run.run_attempt' "$GITHUB_EVENT_PATH")
+          run=$(jq -er '.workflow_run.id' "$GITHUB_EVENT_PATH")
+          pr=$(jq -r --arg head "$head" '
+            [.workflow_run.pull_requests[] | select(.base.ref == "main" and .head.sha == $head)]
+            | if length == 1 then .[0].number else empty end
+          ' "$GITHUB_EVENT_PATH")
+          if [[ -z "$pr" ]]; then
+            echo "CI did not identify exactly one main-bound PR at $head."
+            exit 0
+          fi
+
+          run_state=$(gh api "repos/$GH_REPO/actions/runs/$run")
+          if ! jq -e --argjson attempt "$attempt" '
+            .run_attempt == $attempt and .status == "completed" and .conclusion == "success"
+          ' <<< "$run_state" >/dev/null; then
+            echo "CI attempt $attempt is no longer the completed, successful attempt."
+            exit 0
+          fi
+
+          pr_state=$(gh api "repos/$GH_REPO/pulls/$pr")
+          if ! jq -e --arg repo "$GH_REPO" --arg head "$head" '
+            .user.login == "dependabot[bot]" and .state == "open" and .draft == false
+            and .base.ref == "main" and .head.repo.full_name == $repo and .head.sha == $head
+            and (.head.ref | test("^dependabot/(npm_and_yarn|cargo)/"))
+          ' <<< "$pr_state" >/dev/null; then
+            echo "PR #$pr no longer matches the tested Dependabot update."
+            exit 0
+          fi
+
+          gh api --method PUT "repos/$GH_REPO/pulls/$pr/merge" \
+            --raw-field sha="$head" --raw-field merge_method=squash \
+            --jq 'if .merged then .sha else error(.message) end'

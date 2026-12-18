@@ -1,0 +1,385 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
+import { installLaunchAgent, installedRoot, requestSupervisedRestart } from './launch-agent.ts'
+import { supervisorLogs } from './cli-logs.ts'
+
+const help = `wolfpackctl: operate a running wolfpackd
+
+  node server/ctl.ts [--root <dir>] <command>
+
+  import <profile>    Import missing Packs and preferences from a quit desktop.
+  install [--codex-account-home <dir>] [--no-server-helper]
+                      Install the macOS LaunchAgent. Optionally use an existing Codex account directory.
+  status              Show daemon health and the last usable backup.
+  backup              Run a backup now using this root’s backup.json.
+  review-proof <file> Record the outcome of an exact-head native PR check.
+  sentry-review-receipt <pack UUID> <file> Import an explicitly reviewed Sentry PR review receipt into the selected Pack.
+  logs                Print allowlisted events from this root’s supervisor log.
+  restart             Restart the running macOS LaunchAgent for this root.
+  drain <begin|status|cancel>
+                      Let active tasks finish before an update. The hold expires after 45 minutes.
+  pair [--role <r>]   Print a pairing code for a new device (valid 10 minutes). Role: viewer, member, operator (default) or admin.
+  devices             List paired devices and their roles.
+  revoke <id>         Revoke a device token.
+  prune [--idle-days <n>] [--dry-run]
+                      Revoke control credentials an earlier control.token replaced, and with
+                      --idle-days, every other device unused for that many days.
+  role <id> <role>    Change a paired device's role.
+  remote [on|off]     Show or set whether proxied (remote) requests reach the API. Off by default.
+  lockdown [on|off]   Show or set lockdown: only the desktop control credential works, and paired devices' streams close.
+  audit [--verify]    Print recent audit entries, or check the hash chain.
+  invite <name> [--focus <role>]... [--minutes <n>] [--background <text>]
+                      Create a Council seat interview link for a person. With a focus or
+                      background, wolfpackd first writes a plan tailored to them.
+  interviews          List interviews and their links.
+  console [--open]    Print (or open) a signed-in link to the server console.
+  deploy [--check]    Update the live server to the latest main: wait for running work,
+                      fast-forward, build and restart. --check only reports how far behind it is.
+  rollback            Undo the console engineer's last deploy and restart wolfpackd.
+  stop                Stop wolfpackd.
+
+  ext install <source> [--yes] [--sha256 <hex>] [--force]
+                      Install an extension from a folder, .tgz, https:// tarball or git+https://…#ref.
+                      Shows its id, version, source, SHA-256 and permissions and asks to confirm.
+                      Installing the same version and contents again changes nothing.
+  ext list            Installed extensions, versions, enabled state and the Packs using them.
+  ext enable <id> [--pack <uuid>|--all]
+  ext disable <id> [--pack <uuid>|--all]
+                      Server-wide by default; --pack for one Pack; --all for every Pack.
+  ext update <id> [--yes]
+                      Re-fetch from the recorded source; shows permission changes and asks again.
+  ext remove <id> [--purge]
+                      Disable and delete the files. --purge also removes its Pack data.
+  ext settings <id> key=value...
+                      Save extension settings.
+  ext pack <folder> [--out <dir>]
+                      Validate and write <id>-<version>.tgz with its SHA-256, ready to share.
+  ext new <id> [--dir <parent>]
+                      Scaffold a working extension with one tool and a test.
+  ext test <folder>   Run the extension's tests with the wolfpack/extension import available.
+  Extensions run inside wolfpackd with the same authority as Wolfpack itself. Install only code you trust.
+
+  --json is supported by status, logs (JSON Lines), restart, drain, deploy, pair, devices, revoke, prune, and review-proof.
+  --root defaults to the root the loaded LaunchAgent serves, otherwise ~/.wolfpack/server-root,
+  the same default as wolfpackd. install and import always use ~/.wolfpack/server-root unless --root is given.`
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    root: { type: 'string' },
+    name: { type: 'string' },
+    role: { type: 'string' },
+    focus: { type: 'string', multiple: true },
+    minutes: { type: 'string' },
+    background: { type: 'string' },
+    verify: { type: 'boolean', default: false },
+    'idle-days': { type: 'string' },
+    'dry-run': { type: 'boolean', default: false },
+    'codex-account-home': { type: 'string' },
+    'no-server-helper': { type: 'boolean' },
+    help: { type: 'boolean', default: false },
+    json: { type: 'boolean', default: false },
+    open: { type: 'boolean', default: false },
+    check: { type: 'boolean', default: false },
+    yes: { type: 'boolean', default: false },
+    sha256: { type: 'string' },
+    force: { type: 'boolean', default: false },
+    pack: { type: 'string' },
+    all: { type: 'boolean', default: false },
+    purge: { type: 'boolean', default: false },
+    out: { type: 'string' },
+    dir: { type: 'string' },
+  },
+})
+const [command, ...rest] = positionals
+if (values.help || !command) {
+  console.log(help)
+  process.exit(command || values.help ? 0 : 1)
+}
+
+const jsonCommands = new Set(['ext', 'status', 'logs', 'restart', 'drain', 'pair', 'devices', 'revoke', 'prune', 'role', 'remote', 'lockdown', 'audit', 'review-proof', 'deploy'])
+if (values.json && !jsonCommands.has(command)) {
+  console.error(`--json is not supported for ${command}`)
+  process.exit(1)
+}
+if ((values['idle-days'] !== undefined || values['dry-run']) && command !== 'prune') {
+  console.error('--idle-days and --dry-run are supported by prune.')
+  process.exit(1)
+}
+if ((values.focus || values.minutes !== undefined || values.background !== undefined) && command !== 'invite') {
+  console.error('--focus, --minutes and --background are supported by invite.')
+  process.exit(1)
+}
+if ((values.yes || values.sha256 !== undefined || values.force || values.pack !== undefined || values.all || values.purge || values.out !== undefined || values.dir !== undefined) && command !== 'ext') {
+  console.error('--yes, --sha256, --force, --pack, --all, --purge, --out and --dir are supported by ext.')
+  process.exit(1)
+}
+if (values.check && command !== 'deploy') {
+  console.error('--check is supported by deploy.')
+  process.exit(1)
+}
+if (values['codex-account-home'] !== undefined && command !== 'install') {
+  console.error('--codex-account-home is supported by install.')
+  process.exit(1)
+}
+const output = (data: unknown, text: string) => console.log(values.json ? JSON.stringify(data) : text)
+const root = resolve(values.root ?? (command === 'install' || command === 'import' ? undefined : installedRoot()) ?? join(homedir(), '.wolfpack', 'server-root'))
+
+if (command === 'logs') {
+  try {
+    for await (const event of supervisorLogs(root)) {
+      const line = values.json ? JSON.stringify(event) : `${event.at} ${event.event}`
+      await new Promise<void>((done, fail) => process.stdout.write(line + '\n', error => error ? fail(error) : done()))
+    }
+  } catch {
+    console.error(`Cannot read the supervisor stdout log for ${root}`)
+    process.exit(1)
+  }
+  process.exit(0)
+}
+
+if (command === 'import') {
+  try {
+    if (rest.length !== 1) throw Error('Usage: wolfpackctl [--root <dir>] import <profile>')
+    const { runProfileImport } = await import('./profile-import-cli.ts')
+    process.exitCode = runProfileImport(rest[0], root)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
+  process.exit(process.exitCode ?? 0)
+}
+
+if (command === 'install') {
+  try {
+    let helper: string | undefined
+    if (process.platform === 'darwin' && !values['no-server-helper']) {
+      try {
+        const { installServerHelper } = await import('./server-helper.ts')
+        const built = installServerHelper()
+        helper = built.executable
+        console.log(`${built.built ? 'Built' : 'Using'} Wolfpack Server at ${built.app}`)
+      } catch (e) {
+        console.error(`Could not build Wolfpack Server (${e instanceof Error ? e.message : String(e)}). Installing without it: macOS permissions will belong to node.`)
+      }
+    }
+    const { service, plist, stdout, stderr } = installLaunchAgent(root, { codexAccountHome: values['codex-account-home'], helper })
+    console.log(`Loaded ${service} from ${plist}\n  stdout ${stdout}\n  stderr ${stderr}`)
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e))
+    process.exitCode = 1
+  }
+  process.exit(process.exitCode ?? 0)
+}
+
+if (command === 'ext') {
+  try {
+    const { runExtensionCommand } = await import('./ext-cli.ts')
+    process.exitCode = await runExtensionCommand(root, rest, { ...values })
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e))
+    process.exitCode = 1
+  }
+  process.exit(process.exitCode ?? 0)
+}
+
+const dir = join(root, 'server')
+const infoFile = join(dir, 'server.json')
+if (command === 'rollback') {
+  try {
+    const { rollback } = await import('./console/engineer.ts')
+    const r = rollback(root)
+    console.log(`Live checkout moved back from ${r.from} to ${r.to} and rebuilt.`)
+    if (existsSync(infoFile)) {
+      const pid = JSON.parse(readFileSync(infoFile, 'utf8')).pid
+      try {
+        process.kill(pid, 'SIGTERM')
+        console.log(`Restarting wolfpackd (pid ${pid}).`)
+      } catch {}
+    }
+    process.exit(0)
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e))
+    process.exit(1)
+  }
+}
+if (!existsSync(infoFile)) {
+  console.error(`wolfpackd is not running for ${root}`)
+  process.exit(command === 'status' ? 3 : 1)
+}
+const info = JSON.parse(readFileSync(infoFile, 'utf8'))
+const token = readFileSync(join(dir, 'control.token'), 'utf8').trim()
+
+async function call(method: string, path: string, body?: unknown, timeout = 10_000) {
+  const res = await fetch(`http://127.0.0.1:${info.port}${path}`, {
+    method,
+    headers: { authorization: 'Bearer ' + token, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(timeout),
+  })
+  const data = await res.json()
+  if (!res.ok) throw Error(data.error ?? `HTTP ${res.status}`)
+  return data
+}
+
+const when = (t: number | null) => (t ? new Date(t).toLocaleString() : 'never')
+
+try {
+  if (command === 'status') {
+    const health = await (await fetch(`http://127.0.0.1:${info.port}/healthz`, { signal: AbortSignal.timeout(10_000) })).json()
+    const backup = await call('GET', '/v1/backup').catch(() => null)
+    const last = backup?.lastSuccess ? `${when(backup.lastSuccess.at)} (${backup.ageSeconds}s ago; ${backup.lastSuccess.snapshot})` : 'never'
+    const failure = backup?.lastAttempt?.error ? `\n  backup failed ${when(backup.lastAttempt.at)}: ${backup.lastAttempt.error}` : ''
+    const history = backup?.statusError ? `\n  backup status: ${backup.statusError}` : ''
+    const backupLine = backup ? last + (backup.enabled ? '' : ' (disabled)') + failure + history : 'status unavailable'
+    const api = `http://127.0.0.1:${info.port}`
+    output({ ok: health.ok, version: health.version, runtime: health.runtime, uptime: health.uptime, pid: info.pid, api, interviews: info.publicUrl, root: info.root, backup },
+      `wolfpackd ${health.version} ${health.ok ? 'running' : 'up, runtime ' + health.runtime} (pid ${info.pid}, up ${health.uptime}s)\n  api        ${api}\n  interviews ${info.publicUrl}\n  root       ${info.root}\n  backup     ${backupLine}`)
+    if (!health.ok) process.exitCode = 4
+  } else if (command === 'backup') {
+    const { lastSuccess } = await call('POST', '/v1/backup', undefined, 30 * 60_000)
+    console.log(`Backup complete: ${lastSuccess.snapshot}`)
+  } else if (command === 'sentry-review-receipt') {
+    if (rest.length !== 2) throw Error('Usage: wolfpackctl [--root <dir>] sentry-review-receipt <pack UUID> <file>')
+    const [pack, file] = rest
+    const bytes = readFileSync(file)
+    if (bytes.length > 64_000) throw Error('Review receipt exceeds 64 KB.')
+    const receipt: unknown = JSON.parse(bytes.toString('utf8'))
+    const { result } = await call('POST', '/v1/desktop/command', { action: 'importSentryPrReviewReceipt', args: { pack, receipt } }, 15_000)
+    console.log(JSON.stringify(result))
+  } else if (command === 'review-proof') {
+    if (rest.length !== 1) throw Error('Usage: wolfpackctl [--root <dir>] review-proof <file>')
+    let input
+    try { input = JSON.parse(readFileSync(rest[0], 'utf8')) }
+    catch { throw Error('Could not read the review proof JSON file.') }
+    const { result } = await call('POST', '/v1/desktop/command', { action: 'reviewProof', args: input })
+    output(result, `Recorded ${result.result} proof for ${result.target} at ${result.head} (${result.receipts.map((row: {id:string}) => row.id).join(', ')}).`)
+  } else if (command === 'drain') {
+    const [mode] = rest
+    if (rest.length !== 1 || !['begin','status','cancel'].includes(mode)) throw Error('Usage: wolfpackctl drain <begin|status|cancel>')
+    const { result } = await call('POST', '/v1/desktop/command', { action: 'deploymentDrain', args: { mode } })
+    output(result, result.ready ? 'Ready for the update.' : result.expires ? `Finishing ${result.active} active operations.` : 'Work is being admitted normally.')
+  } else if (command === 'deploy') {
+    if (rest.length) throw Error('Usage: wolfpackctl deploy [--check]')
+    const short = (sha: string | null) => (sha ?? '').slice(0, 7)
+    const describe = (s: any) =>
+      s.error ? `Could not check main: ${s.error}` :
+      !s.contained ? `The live server (${short(s.commit)}) has commits that are not on main.` :
+      !s.behind ? `Up to date with main (${short(s.commit)}).` :
+      [`${s.behind} commit${s.behind === 1 ? '' : 's'} behind main (${short(s.commit)} → ${short(s.latest)}):`, ...s.commits.map((c: any) => `  ${c.sha} ${c.subject}`)].join('\n')
+    if (values.check) {
+      const { result } = await call('POST', '/v1/command', { action: 'serverUpdateCheck', args: {} }, 180_000)
+      output(result, describe(result))
+    } else {
+      const { result: begun } = await call('POST', '/v1/command', { action: 'serverUpdateRun', args: {} }, 180_000)
+      const to = begun.running.to as string
+      if (!values.json) console.log(`Updating ${short(begun.running.from)} → ${short(to)}`)
+      const deadline = Date.now() + 40 * 60_000
+      let step = ''
+      let finished: any
+      while (Date.now() < deadline && !finished) {
+        await delay(2000)
+        try {
+          const { result: s } = await call('POST', '/v1/command', { action: 'serverUpdate', args: {} })
+          if (s.running && s.running.step !== step && !values.json) console.log('  ' + (step = s.running.step))
+          if (!s.running && s.last?.to === to && s.last.at >= begun.running.started) finished = s.last
+        } catch { /* wolfpackd restarts at the end of an update */ }
+      }
+      if (!finished) throw Error('The update did not report a result in time. Check `wolfpackctl logs`.')
+      if (!finished.ok) throw Error(finished.error)
+      let commit = ''
+      while (Date.now() < deadline && !to.startsWith(commit || '-')) {
+        await delay(2000)
+        try {
+          const next = JSON.parse(readFileSync(infoFile, 'utf8'))
+          const health = await (await fetch(`http://127.0.0.1:${next.port}/healthz`, { signal: AbortSignal.timeout(2000) })).json()
+          if (health.ok) commit = health.commit ?? ''
+        } catch { /* restarting */ }
+      }
+      if (!to.startsWith(commit || '-')) throw Error(`Built ${short(to)}, but wolfpackd did not come back on it. Check \`wolfpackctl logs\`.`)
+      output({ from: finished.from, to, ok: true }, `wolfpackd is running ${short(to)}. Restart open desktop windows to load it.`)
+    }
+  } else if (command === 'restart') {
+    if (info.root !== root || !Number.isSafeInteger(info.pid) || info.pid <= 0) throw Error('Invalid server identity for this root')
+    requestSupervisedRestart(root, info.pid, undefined, Number.isSafeInteger(info.supervisor) ? info.supervisor : undefined)
+    const deadline = Date.now() + 30_000
+    let pid: number | undefined
+    while (Date.now() < deadline) {
+      try {
+        const next = JSON.parse(readFileSync(infoFile, 'utf8'))
+        if (next.root === root && Number.isSafeInteger(next.pid) && next.pid > 0 && next.pid !== info.pid &&
+            (await fetch(`http://127.0.0.1:${next.port}/healthz`, { signal: AbortSignal.timeout(1000) })).ok) {
+          pid = next.pid
+          break
+        }
+      } catch { /* server.json and the listener can be absent during replacement */ }
+      await delay(200)
+    }
+    if (!pid) throw Error('The replacement wolfpackd did not become ready')
+    output({ pid }, `Restarted wolfpackd (pid ${pid}).`)
+  } else if (command === 'pair') {
+    const { code, expires, role } = await call('POST', '/v1/pairing-codes', values.role ? { role: values.role } : {})
+    output({ code, expires, role }, `Pairing code: ${code}  (${role}; expires ${new Date(expires).toLocaleTimeString()})`)
+  } else if (command === 'devices') {
+    const devices = await call('GET', '/v1/devices')
+    if (values.json) console.log(JSON.stringify(devices))
+    else for (const d of devices)
+      console.log(`${d.id}  ${d.name.padEnd(20)} ${(d.control ? 'control' : d.role).padEnd(9)} last seen ${when(d.lastSeen)}${d.revoked ? '  REVOKED' : ''}`)
+  } else if (command === 'revoke') {
+    await call('DELETE', `/v1/devices/${rest[0]}`)
+    output({ revoked: true }, 'Revoked.')
+  } else if (command === 'prune') {
+    const idleDays = values['idle-days'] === undefined ? undefined : Number(values['idle-days'])
+    if (idleDays !== undefined && !(Number.isFinite(idleDays) && idleDays >= 1)) throw Error('--idle-days must be a number of days, at least 1')
+    const result = await call('POST', '/v1/devices/prune', { idleDays, dryRun: values['dry-run'] })
+    const lines = result.devices.map((d: { id: string; name: string; role: string; lastSeen: number | null; reason: string }) =>
+      `${d.id}  ${d.name.padEnd(20)} ${d.role.padEnd(9)} last seen ${when(d.lastSeen)}  ${d.reason === 'idle' ? 'idle' : 'superseded control credential'}`)
+    const verb = result.revoked ? 'Revoked' : 'Would revoke'
+    const keys = (result.passkeys ?? []).map((k: { id: string; registeredBy: string; kept: boolean }) =>
+      `passkey ${k.id.slice(0, 10)} registered by ${k.registeredBy.slice(0, 8)}: ${k.kept ? 'kept, a device that stays still signs in with it' : result.revoked ? 'revoked' : 'would be revoked'}`)
+    output(result, [...lines, ...keys, `${verb} ${result.devices.length} device${result.devices.length === 1 ? '' : 's'}.`].join('\n'))
+  } else if (command === 'role') {
+    if (!rest[0] || !rest[1]) throw Error('Usage: role <device id> <viewer|member|operator|admin>')
+    const d = await call('PATCH', `/v1/devices/${rest[0]}`, { role: rest[1] })
+    output(d, `${d.name} is now ${d.role}.`)
+  } else if (command === 'remote' || command === 'lockdown') {
+    const value = rest[0]
+    if (value !== undefined && value !== 'on' && value !== 'off') throw Error(`Usage: ${command} [on|off]`)
+    const access = value === undefined ? await call('GET', '/v1/access') : await call('POST', '/v1/access', { [command]: value === 'on' })
+    output(access, `remote ${access.remote ? 'on' : 'off'}, lockdown ${access.lockdown ? 'on' : 'off'}`)
+  } else if (command === 'audit') {
+    const { entries, head, verified } = await call('GET', '/v1/audit?after=0&limit=1000')
+    if (values.verify) output(verified, verified.ok ? `Audit chain intact (${verified.count} entries, head ${head.hash.slice(0, 12)}).` : `Audit chain broken at entry ${verified.seq}.`)
+    else if (values.json) console.log(JSON.stringify(entries))
+    else for (const e of entries.slice(-50))
+      console.log(`${String(e.seq).padStart(5)}  ${new Date(e.at).toLocaleString()}  ${(e.device ?? '-').slice(0, 8)}  ${e.event}  ${JSON.stringify(e.detail)}`)
+    if (values.verify && !verified.ok) process.exitCode = 1
+  } else if (command === 'invite') {
+    const name = rest.join(' ') || values.name
+    if (!name) throw Error('Give the person a name: invite "May"')
+    const setup = {
+      ...(values.focus && { roles: values.focus }),
+      ...(values.minutes !== undefined && { minutes: Number(values.minutes) }),
+      ...(values.background !== undefined && { background: values.background }),
+    }
+    const i = await call('POST', '/v1/interviews', { name, ...setup }, 180_000)
+    if (i.plan) console.log(`${i.plan}\n`)
+    console.log(`${i.name}${i.minutes ? ` (${i.minutes} min)` : ''}: ${i.link}`)
+  } else if (command === 'interviews') {
+    for (const i of await call('GET', '/v1/interviews'))
+      console.log(`${i.name.padEnd(24)} ${i.link}${i.seat ? `\n  seat file: ${i.seat}` : i.started ? '  (in progress)' : ''}`)
+  } else if (command === 'console') {
+    const link = `http://localhost:${info.port}/console/#token=${encodeURIComponent(token)}`
+    if (values.open) (await import('node:child_process')).spawn('open', [link], { stdio: 'ignore', detached: true }).unref()
+    else console.log(link)
+  } else if (command === 'stop') {
+    process.kill(info.pid, 'SIGTERM')
+    console.log(`Stopping wolfpackd (pid ${info.pid}).`)
+  } else throw Error(`Unknown command: ${command}. Run with --help.`)
+} catch (e) {
+  console.error(e instanceof Error ? e.message : String(e))
+  process.exit(1)
+}

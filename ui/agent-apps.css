@@ -1,0 +1,504 @@
+.agent-apps-workspace {
+  display: grid;
+  gap: 16px;
+  max-width: 768px;
+  margin: 0 auto 2rem;
+  width: 100%;
+  min-width: 0;
+}
+.apps-empty,
+.apps-install p,
+.apps-loading {
+  color: var(--quiet);
+  margin: 0;
+}
+.agent-apps-workspace h3 {
+  font-size: 1rem;
+  font-weight: 650;
+  margin: 0 0 5px;
+}
+.agent-apps-workspace h4 {
+  font-size: 0.94rem;
+  letter-spacing: -0.025em;
+  font-weight: 650;
+  margin: 0;
+}
+.panel .apps-thread {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--quiet);
+  font-size: 0.88rem;
+  flex-wrap: wrap;
+}
+.panel .apps-thread select { width: auto; min-width: 8rem; }
+.apps-thread select,
+.apps-install select {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 9px;
+  max-inline-size: 100%;
+}
+.apps-install,
+.apps-build-history {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.apps-install {
+  position: relative;
+}
+.apps-install-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-right: 32px;
+  min-height: 32px;
+}
+.apps-install-row > .apps-actions {
+  margin-left: auto;
+}
+.apps-install-row > h4 {
+  flex: 1 1 8rem;
+}
+.apps-install-settings > summary {
+  position: absolute;
+  top: 7px;
+  right: 0;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.apps-install-settings > summary:hover {
+  background: var(--hover);
+}
+.apps-install-settings > summary svg {
+  width: 15px;
+}
+.apps-install-settings[open] {
+  padding: 6px 0;
+}
+.apps-builds > summary {
+  width: fit-content;
+  font-size: 0.9rem;
+  color: var(--quiet);
+}
+.apps-build-history {
+  padding-block: 9px;
+}
+.apps-build-history > div:first-child,
+.app-host-heading,
+.app-host-heading > div,
+.app-preview-bar,
+.app-action-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.apps-install p {
+  margin: 4px 0 10px;
+}
+.apps-workspace small,
+.apps-build-history small,
+.apps-install small,
+.app-selection small {
+  color: var(--quiet);
+  font-size: 0.82rem;
+}
+.apps-actions,
+.app-host-toolbar,
+.chat-app-list,
+.apps-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.apps-actions .button,
+.apps-install details > .button,
+.app-preview-bar .button {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 0.84rem;
+}
+.apps-install details {
+  margin: 0;
+}
+.apps-build-history details {
+  margin-top: 4px;
+}
+.apps-install summary,
+.apps-build-history summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.86rem;
+  color: var(--quiet);
+  width: max-content;
+  max-width: 100%;
+}
+.apps-install details[open] summary svg {
+  transform: rotate(180deg);
+}
+.apps-install dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 12px 0;
+  font-size: 0.84rem;
+}
+.apps-install dt {
+  color: var(--quiet);
+}
+.apps-install dd {
+  margin: 0;
+}
+.apps-install details .apps-actions,
+.apps-build-history .apps-actions {
+  margin: 8px 0 0;
+}
+.apps-install details .apps-actions + .button {
+  margin-top: 8px;
+}
+.apps-templates {
+  align-items: stretch;
+}
+.apps-templates button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 5px 9px;
+  font-size: 0.86rem;
+  text-align: left;
+}
+.apps-templates button:hover,
+.app-icon-button:hover,
+.app-host-toolbar button:hover,
+.chat-app-list button:hover {
+  background: var(--hover);
+}
+.apps-error,
+.app-action-notice,
+.app-preview-bar,
+.apps-loading {
+  padding: 9px 12px;
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+.apps-error {
+  background: var(--bubble);
+}
+.apps-error button,
+.app-action-notice button {
+  color: var(--blue);
+  margin-inline-start: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.apps-build-history pre {
+  white-space: pre-wrap;
+  max-height: 12rem;
+  overflow: auto;
+  margin: 8px 0;
+  font-size: 0.86rem;
+}
+.agent-app-host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  color: var(--ink);
+  background: var(--surface);
+}
+:root[data-custom-palette] .agent-app-host--babysitting {
+  background-color: var(--rail, var(--surface));
+}
+.app-host-heading {
+  min-height: 38px;
+  gap: 4px;
+  padding: 3px 7px 3px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+.app-host-heading h2 {
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  font-size: 1.05rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.app-host-heading > div {
+  min-width: 0;
+}
+.app-host-heading > div:first-child {
+  flex: 1;
+}
+.app-host-heading > div:first-child > svg {
+  flex: none;
+}
+.app-host-heading h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-host-heading > .app-host-toolbar {
+  flex-wrap: nowrap;
+  gap: 1px;
+}
+.app-host-heading > button {
+  flex: none;
+}
+.app-host-heading svg {
+  width: 17px;
+  height: 17px;
+}
+.app-icon-button {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+}
+.app-host-toolbar button {
+  justify-content: center;
+  min-width: 26px;
+  height: 28px;
+}
+.app-host-toolbar button,
+.chat-app-list button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 0.8rem;
+  color: var(--quiet);
+}
+.app-host-toolbar button svg,
+.chat-app-list button svg {
+  height: 13px;
+  width: 13px;
+}
+.app-host-toolbar button[aria-pressed='true'],
+.chat-app-list button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--bubble);
+}
+.app-preview-bar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--quiet);
+  border-bottom: 1px solid var(--line);
+}
+.app-preview-bar code {
+  font-size: 0.8em;
+}
+.agent-app-frame {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 80px;
+  border: 0;
+  background: var(--surface);
+}
+.app-selection {
+  flex: 0 1 auto;
+  overflow: auto;
+  max-height: 42%;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 0.9rem;
+}
+.app-selection > :is(strong, small) {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.app-selection .apps-actions {
+  margin-top: 8px;
+}
+.app-action-notice {
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+  flex-wrap: wrap;
+}
+.chat-app-list {
+  padding: 0 max(16px, calc((100% - 798px) / 2)) 5px;
+  flex: none;
+}
+.chat-app-list:empty {
+  display: none;
+}
+.agent-app-inline {
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  overflow: hidden;
+  height: min(62dvh, 540px);
+  min-height: 240px;
+  width: 100%;
+  margin: 10px 0;
+  flex-shrink: 0;
+}
+.transcript:has(.intro):has(> .agent-app-inline) {
+  display: block;
+}
+.native-dialog.app-expanded-dialog {
+  margin: auto;
+  width: min(1040px, calc(100vw - 32px));
+  height: min(860px, calc(100dvh - 32px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.app-expanded-dialog > section {
+  height: 100%;
+}
+.apps-history {
+  list-style: none;
+  padding: 8px 0;
+  margin: 8px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.apps-history li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+  padding: 3px 0;
+}
+.apps-history time,
+.app-event-source {
+  color: var(--quiet);
+}
+.app-draft-chip,
+.app-event-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+}
+.app-draft-chip {
+  align-self: flex-start;
+  margin: 0 max(16px, calc((100% - 798px) / 2)) 5px;
+  max-width: calc(100% - 32px);
+  padding: 4px 7px 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--quiet);
+  background: var(--surface);
+}
+.app-draft-chip span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.app-draft-chip button {
+  padding: 0 3px;
+}
+@media (min-width: 981px) {
+  .app.with-details:has(> .workspace-drawer) {
+    grid-template-columns: 78px 228px minmax(0, 1fr) auto;
+  }
+}
+@media (min-width: 941px) and (max-width: 980px) {
+  .app.with-details:has(> .workspace-drawer) {
+    grid-template-columns: 78px minmax(0, 1fr) auto;
+  }
+}
+@media (max-width: 700px) {
+  .agent-app-sidebar {
+    max-width: calc(100vw - 70px);
+  }
+  .app-expanded-dialog {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 16px);
+  }
+}
+.app-recent-work {
+  flex: 0 1 auto;
+  max-height: 28%;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  padding: 8px 12px;
+  font-size: 0.86rem;
+}
+.app-recent-work summary {
+  color: var(--quiet);
+}
+.app-recent-work ul {
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.app-recent-work button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 6px;
+  padding: 5px 2px;
+  text-align: left;
+}
+.agent-app-host .app-watch-add { margin:0; display:flex; align-items:center; gap:6px; padding:9px 14px; border-bottom:1px solid var(--line); }
+.agent-app-host .app-watch-add input { margin:0; padding:5px 6px; flex:1; min-width:0; font:inherit; font-size:.82rem; border:0; background:transparent; color:var(--ink); }
+.app-watch-add button, .watch-more summary { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border:1px solid var(--line); border-radius:8px; font-size:.8rem; cursor:pointer; }
+.agent-app-host .app-watch-add button { margin:0; background:var(--ink); color:var(--surface); }
+.app-poll-settings, .watch-reviewer-evidence { color:var(--muted); font-size:.78rem; }
+.app-poll-settings > summary, .watch-reviewer-evidence > summary { cursor:pointer; }
+.app-poll-cadence { display:inline-flex; align-items:center; gap:3px; flex:none; color:var(--muted); }
+.app-poll-cadence select { width:auto; margin:0; font:inherit; font-size:.78rem; color:var(--ink); background:transparent; border:0; cursor:pointer; }
+.app-watch-add button:disabled { opacity:.55; }
+.watch-more[open] { flex-basis:100%; }
+.watch-more > div { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
+
+/* A short, content-sized watch frame must not pull the PR controls up. */
+.agent-app-sidebar .watch-merge-policy {
+  margin-block-start: auto;
+}
+.watch-merge-policy {
+  border-top: 1px solid var(--line);
+  padding: 7px 12px;
+  flex: none;
+  font-size: .83rem;
+  overflow-wrap: anywhere;
+}
+.watch-merge-policy label, .watch-merge-policy label span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.watch-merge-policy label { justify-content: space-between; cursor: pointer; }
+.watch-merge-policy label span { flex-wrap: wrap; }
+.watch-merge-policy small { color: var(--quiet); font-size: .73rem; }
+.watch-reviewers { display: flex; flex-wrap: wrap; gap: .25rem 1rem; color: var(--quiet); font-size: .74rem; }
+.watch-reviewers strong { color: var(--ink); font-weight: 600; }
+.watch-workflow-link { display: block; margin-bottom: 3px; font: inherit; font-size: .8rem; text-align: left; color: var(--ink); text-decoration: underline; text-underline-offset: .18em; cursor: pointer; }
+.watch-merge-policy input {
+  appearance: none;
+  width: 30px; height: 18px;
+  border: 1px solid var(--quiet); border-radius: 12px;
+  cursor: pointer; background: var(--bubble);
+  position: relative; flex: none; margin: 0;
+}
+.watch-merge-policy input::after {
+  content: ''; position: absolute; top: 2px; left: 2px;
+  width: 12px; height: 12px; background: var(--quiet); border-radius: 50%;
+}
+.watch-merge-policy input:checked { background: var(--ink); border-color: var(--ink); }
+.watch-merge-policy input:checked::after { left: 14px; background: var(--surface); }
+
+.watch-task-error { display:flex; align-items:baseline; flex-wrap:wrap; gap:.5rem; color:var(--ink); }
+.watch-task-error time { font-size:.85em; color:var(--quiet); }
+.watch-task-error button { font-size:.85em; text-decoration:underline; }

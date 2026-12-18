@@ -1,0 +1,518 @@
+import { connectedMessageResolver, connectedMessageSender } from './connected-message.ts'
+import { roomRoutes } from './rooms.ts'
+import { loadExtensions, startExtensionServers } from '../runtime/extensions/registry.ts'
+import { slackBridge } from './slack.ts'
+import { telegramBridge } from './telegram.ts'
+import { iosPush } from './apns.ts'
+import { isLaunchAgentRoot } from './launch-agent.ts'
+import { approvedRoots } from '../runtime/path-policy.ts'
+import { appFrames } from './app-frames.ts'
+import { inspectAppLayout } from '../runtime/apps/layout.ts'
+import { shareAssetRoutes } from './share-metadata.ts'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { broker, brokerOps } from '../runtime/broker.ts'
+import { localHost } from '../runtime/host.ts'
+import { masterKey } from '../runtime/master-key.ts'
+import { secretStore, type SecretStore } from '../runtime/secrets.ts'
+import { apiRoutes } from './api.ts'
+import { passkeys } from './passkeys.ts'
+import { backups } from './backup.ts'
+import { devices as openDevices } from './devices.ts'
+import { audit } from './audit.ts'
+import { limiter } from './limits.ts'
+import { eventHub } from './events.ts'
+import { log, router } from './http.ts'
+import { interviewer } from './interviews/interviewer.ts'
+import { planner } from './interviews/planner.ts'
+import { interviewRoutes } from './interviews/routes.ts'
+import { interviewStore } from './interviews/store.ts'
+import { exclusiveLock } from './lock.ts'
+import { desktopRelay } from './relay.ts'
+import { rendererRoutes } from './renderer.ts'
+import { secretRoutes } from './secrets.ts'
+import { agentMailService } from './agentmail.ts'
+import { AgentMailError } from '../runtime/agentmail.ts'
+import { checkForWake } from './wake.ts'
+import { loadAnthropicCredential } from './credentials.ts'
+import { consoleAgent, type ConsoleAgent } from './console/agent.ts'
+import { serverUpdates } from './update.ts'
+import { engineer } from './console/engineer.ts'
+import { consoleAssets, consoleRoutes, logRing } from './console/routes.ts'
+import { packStats } from './pack-stats.ts'
+import { pageRoutes, pageStore } from './pages/routes.ts'
+import { insights } from './insights.ts'
+import { processMetrics } from './process-metrics.ts'
+import { telemetry } from './telemetry.ts'
+import { councilGuestRoutes } from './council/routes.ts'
+import { councilWatch } from './council/watch.ts'
+import { appleAppRoutes } from './apple-app.ts'
+import { buildInfo } from '../runtime/version.ts'
+import { hostPermissions, registerHostPermissions } from '../runtime/host-permissions.ts'
+import { usageTaps, type UsageEvent } from '../runtime/model-usage.ts'
+
+export type ServerOptions = {
+  root: string
+  host?: string
+  port?: number
+  publicPort?: number
+  tunnel?: boolean
+  funnel?: boolean
+  runtime?: boolean
+  masterKey?: () => Buffer
+}
+
+const build = buildInfo()
+const version = build.version
+
+const listen = (server: Server, port: number, host: string) =>
+  new Promise<number>((ok, bad) => server.once('error', bad).listen(port, host, () => ok((server.address() as AddressInfo).port)))
+
+export async function startServer(o: ServerOptions) {
+  log('start')
+  const root = resolve(o.root)
+  if (process.send && isLaunchAgentRoot(root))
+    throw Error('The Wolfpack LaunchAgent owns this server root.')
+  if (!process.send && existsSync(join(root, '.wolfpack-profile-import-v1'))) {
+    throw Error('A desktop profile cannot be used as a standalone server root')
+  }
+  const dir = join(root, 'server')
+  const serverHelper = process.env.WOLFPACK_SERVER_HELPER?.startsWith('/') ? process.env.WOLFPACK_SERVER_HELPER : undefined
+  delete process.env.WOLFPACK_SERVER_HELPER
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const release = exclusiveLock(join(dir, 'wolfpackd.lock'))
+  await loadExtensions(root).catch((e) => console.error('Extensions:', e instanceof Error ? e.message : 'could not load'))
+  const started = Date.now()
+  const logs = logRing()
+  const t = await telemetry({ version, store: join(dir, 'telemetry.sqlite') })
+  const usageTap = (e: UsageEvent) => {
+    const labels = { provider: e.provider, model: e.model, surface: e.surface, tier: e.tier }
+    t.count('wolfpack.model.calls', { ...labels, outcome: e.outcome }, 1, e.outcome !== 'ok')
+    if (e.ms !== undefined) t.record('wolfpack.model.duration', e.ms, labels, e.outcome !== 'ok')
+    for (const kind of ['input', 'cached', 'output', 'reasoning'] as const)
+      if (e.tokens?.[kind]) t.count('wolfpack.model.tokens', { ...labels, kind }, e.tokens[kind])
+  }
+  usageTaps.add(usageTap)
+  const stopProcessMetrics = processMetrics(t)
+  loadAnthropicCredential()
+  const backup = backups(root)
+  const auditLog = audit(join(dir, 'server.sqlite'))
+  const deviceHooks: { revoked?: (id: string) => void } = {}
+  const devices = openDevices(join(dir, 'server.sqlite'), Date.now, {
+    onEvent: (e) => {
+      const { type, device, ...detail } = e as { type: string; device?: string } & Record<string, string>
+      auditLog.record('device.' + type, device ?? null, detail)
+      if (e.type === 'revoked') deviceHooks.revoked?.(e.device)
+    },
+  })
+  const tokenFile = join(dir, 'control.token')
+  let token = existsSync(tokenFile) ? readFileSync(tokenFile, 'utf8').trim() : ''
+  let controlDeviceId = devices.localControlDevice(token)?.id
+  if (!controlDeviceId) {
+    const control = devices.add('wolfpackctl', 'admin')
+    token = control.token
+    controlDeviceId = control.id
+    writeFileSync(tokenFile, token, { mode: 0o600 })
+    for (const old of devices.prunable(control.id)) if (old.reason === 'superseded_control') devices.revoke(old.id)
+  }
+  devices.setRole(controlDeviceId, 'admin', true)
+  const passkeyStore = passkeys(join(dir, 'server.sqlite'))
+  const limits = limiter()
+  const events = eventHub()
+  const push = iosPush(dir, devices, (event, status) => log(event, status === undefined ? undefined : { status }))
+  const relay = desktopRelay(events.latestDesktop)
+  let sealed: SecretStore | undefined
+  const secrets = () => (sealed ??= secretStore(join(root, 'sealed'), (o.masterKey ?? masterKey)()))
+  const agentMail = agentMailService(join(dir, 'agentmail.sqlite'), secrets)
+  const credential: Parameters<typeof brokerOps>[0] = (a, scope) => secrets().open(a, scope)
+  let runtime: 'starting' | 'ready' | 'failed' = 'starting'
+  const timedOps = <T extends Record<string, (args: any, signal: AbortSignal) => unknown>>(ops: T) =>
+    Object.fromEntries(Object.entries(ops).map(([op, run]) => [op, (args: any, signal: AbortSignal) => t.timed('wolfpack.broker.duration', { op }, () => run(args, signal), 'broker ' + op)])) as T
+  t.gauge('wolfpackd.event_clients', () => events.size, { help: 'Connected event-stream clients' })
+  t.gauge('wolfpackd.runtime_ready', () => (runtime === 'ready' ? 1 : 0), { help: '1 when the runtime is ready' })
+
+  const insight = insights(dir)
+  const watch = councilWatch({ packs: join(root, 'packs'), dist: join(import.meta.dirname, '..', 'dist', 'council-watch'), publicUrl: () => publicUrl, hosts: () => councilHosts(dir), insights: insight })
+  const connections = ()=>[telegram.outbound,slack.outbound]
+  const sendConnected = connectedMessageSender(join(dir,'server.sqlite'),connections,async request=>
+    !!request.authorization && await host.command('connectedMessageGuard',request)===true)
+  const resolveConnected = connectedMessageResolver(connections)
+  const host = localHost({
+    broker: broker(timedOps({
+      ...brokerOps(credential),
+      connectedMessageSend: sendConnected,
+      connectedMessageResolve: resolveConnected,
+      slackOwnerChannel: (args,signal) => slack.ownerChannel?.(args,signal) ??
+        Promise.resolve({failure:'The Pack’s Slack connector is unavailable.'}),
+      agentMailAdmin: agentMail.admin,
+      agentMailUse: async (args,signal) => {
+        try {
+          return await agentMail.use(args,signal)
+        } catch (error) {
+          if (error instanceof AgentMailError) return {failure:'failed',message:error.message}
+          throw error
+        }
+      },
+      desktopCapture: (args, signal) => relay.call('desktopCapture', args, signal),
+      desktopApp: (args, signal) => {
+        const { sealedCredential, ...request } = args
+        const scope = request.action === 'sign_in' ? 'account.x.password'
+          : request.action === 'unlock_chat' ? 'account.x.chat-pin' : undefined
+        const take = request.app === 'x-browser' && request.browser === 'dedicated' && !request.delegation && scope && sealedCredential
+          ? () => credential({pack:request.pack,ref:sealedCredential.ref,member:sealedCredential.member},scope).value : undefined
+        return relay.call('desktopApp', request, signal, take)
+      },
+      appLayout: (args, signal) => inspectAppLayout(args.views, signal),
+    }), () => log('broker.failed')),
+    notice: (notice) => {
+      if (notice.pushOnly !== true) events.notice({ type: 'notice', notice })
+      push.notify(notice)
+    },
+    chiefNotice: (target) => events.chiefNotice({ type: 'chiefNotice', target }),
+    changed: (pack, rev) => {
+      events.publish({ type: 'changed', pack, rev })
+      watch.changed(pack)
+      slack.changed(pack)
+      chiefSlack.changed(pack)
+    },
+    data: (pack) => events.publish({ type: 'data', pack }),
+  })
+  const chatConnectorAllowed = () => {
+    const { remote, lockdown } = devices.settings()
+    return remote && !lockdown
+  }
+  const slack = slackBridge(dir,host.command,chatConnectorAllowed)
+  const telegram = telegramBridge(dir,host.command,chatConnectorAllowed)
+  const chiefSlack = slackBridge(dir,host.command,chatConnectorAllowed,true)
+  const chiefTelegram = telegramBridge(dir,host.command,chatConnectorAllowed,true)
+  if (o.runtime !== false) {
+    const { startRuntime } = await import('../runtime/service.ts')
+    void startRuntime(join(root, 'packs'), host, (code) => log('runtime.child.exit', { code })).catch(() => {
+      runtime = 'failed'
+      log('runtime.failed')
+      process.exitCode = 1
+    })
+  } else host.ready()
+  void host.started.then(() => {
+    if (runtime === 'starting') runtime = 'ready'
+  })
+
+  const wake = setInterval(checkForWake(() => {
+    log('resume')
+    host.resume()
+  }), 5_000)
+  wake.unref()
+
+  const backupTimer = setInterval(() => {
+    if (runtime === 'ready') void backup.run()
+  }, 60_000)
+  backupTimer.unref()
+
+  let publicUrl: string | undefined
+  const interviews = interviewStore(join(root, 'interviews'))
+  const turn = interviewer(interviews, undefined, (i, file) => {
+    log('interview.seat')
+    events.publish({ type: 'seat', interview: i.id, name: i.name, file })
+  })
+
+  const ports = { port: 0, publicPort: 0 }
+  const packs = packStats(join(root, 'packs'))
+  let agent: ConsoleAgent | undefined
+  const consoleApi = consoleRoutes(
+    {
+      root, version, started, telemetry: t, packs, devices, interviews,
+      info: () => ({ pid: process.pid, ...ports, publicUrl }),
+      health: () => runtime,
+      eventClients: () => events.size,
+      command: host.command,
+      resume: host.resume,
+      agent: () => agent!,
+    },
+    logs,
+  )
+  const update = serverUpdates({
+    repo: join(import.meta.dirname, '..'),
+    root,
+    command: host.command,
+    log,
+    supervised: () => (!!process.send && process.connected) || process.env.XPC_SERVICE_NAME === 'com.wolfpack.wolfpackd',
+    restart: () => {
+      log('update.restart')
+      process.kill(process.pid, 'SIGTERM')
+    },
+  })
+  const updateTimer = setInterval(() => void update.check(), 10 * 60_000)
+  updateTimer.unref()
+  setTimeout(() => void update.check(), 20_000).unref()
+  engineer({
+    root,
+    packs: join(root, 'packs'),
+    supervised: () => (!!process.send && process.connected) || process.env.XPC_SERVICE_NAME === 'com.wolfpack.wolfpackd',
+    restart: () => {
+      log('engineer.restart')
+      process.kill(process.pid, 'SIGTERM')
+    },
+  })
+  agent = consoleAgent(join(root, 'console', 'chats'), {
+    telemetry: t, packs,
+    overview: consoleApi.overview,
+    packList: consoleApi.packList,
+    logs: logs.recent,
+  })
+
+  let shuttingDown = false
+  const frames = appFrames()
+  deviceHooks.revoked = (id) => {
+    frames.revoke(id)
+    events.revokeDevice(id)
+    push.remove(id)
+  }
+  const handleApi = router([...consoleAssets(join(import.meta.dirname, '..', 'dist')), ...apiRoutes(
+    { frames, push, version, started, backup, health: () => runtime, devices, controlDeviceId, browseRoots: () => approvedRoots(root), events, relay, interviews, planInterview: planner(), command: host.command, resume: host.resume, publicUrl: () => publicUrl, telemetry: t, audit: auditLog, passkeys: passkeyStore, passkeyDomains: () => passkeyDomains(dir), limits, update },
+    secretRoutes(secrets, host.command, join(root, 'packs'), controlDeviceId),
+    consoleApi.routes,
+  ), ...frames.routes, ...rendererRoutes()], { telemetry: t, name: 'api' })
+  const api = createServer((req, res) => {
+    if (!shuttingDown) return handleApi(req, res)
+    res.writeHead(503, { 'content-type': 'application/json', connection: 'close', 'x-wolfpack-restarting': '1' })
+    res.end(JSON.stringify({ error: 'wolfpackd is restarting' }))
+  })
+  const pages = pageStore(join(root, 'packs'))
+  const site = createServer(router([...shareAssetRoutes(), ...interviewRoutes(interviews, turn, () => publicUrl, insight), ...pageRoutes(pages, () => publicUrl, insight), ...insight.routes, ...councilGuestRoutes(root), ...roomRoutes(host.command, () => publicUrl ?? ''), ...appleAppRoutes(dir), ...watch.routes], { telemetry: t, name: 'public' }))
+  const address = o.host ?? '127.0.0.1'
+  const port = await listen(api, o.port ?? 4318, address)
+  const pinned = o.publicPort === 0 ? savedPublicPort(dir) : undefined
+  const publicPort = pinned
+    ? await listen(site, pinned, '127.0.0.1').catch(() => {
+        log('public_port.unavailable', { port: pinned })
+        return listen(site, 0, '127.0.0.1')
+      })
+    : await listen(site, o.publicPort ?? 4319, '127.0.0.1')
+  publicUrl = `http://127.0.0.1:${publicPort}`
+  Object.assign(ports, { port, publicPort })
+
+  let ngrok: ReturnType<typeof spawn> | undefined
+  const expose = exposure(dir, o)
+  if (expose.url) publicUrl = expose.url
+  else if (expose.mode === 'funnel') {
+    const f = await funnel(publicPort)
+    ngrok = f.process
+    publicUrl = f.url ?? publicUrl
+  } else if (expose.mode === 'ngrok') {
+    const t = await tunnel(publicPort)
+    ngrok = t.process
+    publicUrl = t.url ?? publicUrl
+  }
+  process.env.WOLFPACK_PAGE_BASE = publicUrl
+  const rooms = publicUrl.startsWith('https://') ? startExtensionServers({ command: host.command, publicUrl: () => publicUrl }) : undefined
+  const info = { pid: process.pid, ...(serverHelper && { supervisor: process.ppid }), version, commit: build.commit, dirty: build.dirty, port, publicPort, publicUrl, root }
+  writeFileSync(join(dir, 'server.json'), JSON.stringify(info), { mode: 0o600 })
+  log('listening', { port, publicPort })
+  const permissions = hostPermissions({ helper: serverHelper, file: join(dir, 'permissions.json') })
+  registerHostPermissions(permissions)
+  if (serverHelper) void permissions.start().then(
+    (p) => log('permissions', p.supported ? { missing: p.missing } : { supported: false }),
+    () => log('permissions.failed'),
+  )
+  void host.started.then(() => {
+    if (runtime === 'ready') log('ready')
+  })
+
+  let closing: Promise<void> | undefined
+  const close = () =>
+    (closing ??= (async () => {
+      log('stopping')
+      shuttingDown = true
+      clearInterval(wake)
+      clearInterval(backupTimer)
+      clearInterval(updateTimer)
+      events.close()
+      ngrok?.kill()
+      rooms?.stop()
+      pages.close()
+      watch.close()
+      usageTaps.delete(usageTap)
+      const drained = Promise.all([new Promise((r) => api.close(r)), new Promise((r) => site.close(r))])
+      api.closeIdleConnections()
+      site.closeIdleConnections()
+      await Promise.race([drained, new Promise((r) => setTimeout(r, 2000).unref())])
+      api.closeAllConnections()
+      site.closeAllConnections()
+      await drained
+      slack.close()
+      telegram.close()
+      chiefSlack.close()
+      chiefTelegram.close()
+      await host.shutdown()
+      agentMail.close()
+      push.close()
+      stopProcessMetrics()
+      logs.close()
+      await t.close()
+      devices.close()
+      auditLog.close()
+      rmSync(join(dir, 'server.json'), { force: true })
+      release()
+    })())
+  return { ...info, token, close, command: host.command, started: host.started }
+}
+
+function savedPublicPort(dir: string) {
+  try {
+    const port = JSON.parse(readFileSync(join(dir, 'public.json'), 'utf8')).port
+    return Number.isInteger(port) && port > 0 && port < 65536 ? (port as number) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function exposure(dir: string, o: ServerOptions): { mode: 'off' | 'funnel' | 'ngrok'; url?: string } {
+  const env = process.env.WOLFPACK_PUBLIC_URL?.replace(/\/+$/, '')
+  if (env && /^https?:\/\//.test(env)) return { mode: 'off', url: env }
+  if (o.funnel || process.env.WOLFPACK_FUNNEL === '1') return { mode: 'funnel' }
+  if (o.tunnel) return { mode: 'ngrok' }
+  try {
+    const saved = JSON.parse(readFileSync(join(dir, 'public.json'), 'utf8'))
+    if (typeof saved.url === 'string' && /^https?:\/\//.test(saved.url)) return { mode: 'off', url: saved.url.replace(/\/+$/, '') }
+    if (saved.expose === 'funnel' || saved.expose === 'ngrok') return { mode: saved.expose }
+  } catch {}
+  return { mode: 'off' }
+}
+
+export function funnelUrl(status: { Self?: { DNSName?: string } }) {
+  const name = status.Self?.DNSName?.replace(/\.$/, '')
+  return name ? `https://${name}` : undefined
+}
+
+async function funnel(port: number) {
+  const process = spawn('tailscale', ['funnel', String(port)], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const url = await new Promise<string | undefined>((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), 15_000)
+    const scan = (chunk: Buffer) => {
+      const found = chunk.toString().match(/https:\/\/[a-z0-9.-]+\.ts\.net/i)?.[0]
+      if (found) {
+        clearTimeout(timer)
+        resolve(found)
+      }
+    }
+    process.stdout!.on('data', scan)
+    process.stderr!.on('data', scan)
+    process.on('error', () => resolve(undefined))
+    process.on('exit', () => resolve(undefined))
+  })
+  if (!url) log('funnel.unavailable')
+  return { process, url }
+}
+
+async function tunnel(port: number) {
+  const process = spawn('ngrok', ['http', `127.0.0.1:${port}`, '--log', 'stdout', '--log-format', 'json'], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const url = await new Promise<string | undefined>((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), 15_000)
+    let buffer = ''
+    process.stdout!.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString()
+      for (const line of buffer.split('\n').slice(0, -1)) {
+        try {
+          const url = JSON.parse(line).url
+          if (typeof url === 'string' && url.startsWith('https://')) {
+            clearTimeout(timer)
+            resolve(url)
+          }
+        } catch {}
+      }
+      buffer = buffer.slice(buffer.lastIndexOf('\n') + 1)
+    })
+    process.on('error', () => resolve(undefined))
+    process.on('exit', () => resolve(undefined))
+  })
+  if (!url) log('tunnel.unavailable')
+  return { process, url }
+}
+
+const help = `wolfpackd: the Wolfpack server
+
+  node server/main.ts [--root <dir>] [--port <n>] [--public-port <n>] [--host <addr>] [--funnel | --tunnel]
+
+  --root         Data folder (default ~/.wolfpack/server-root). Packs live in <root>/packs.
+  --port         API port (default 4318). Use 0 for any free port.
+  --public-port  Public port for interview and report pages (default 4319). The only port --funnel or --tunnel exposes.
+  --host         API bind address (default 127.0.0.1).
+  --funnel       Expose the public port through Tailscale Funnel (https://<machine>.<tailnet>.ts.net).
+  --tunnel       Expose the public port through ngrok.
+
+  The public address can also come from WOLFPACK_PUBLIC_URL, WOLFPACK_FUNNEL=1, or
+  <root>/server/public.json: {"expose":"funnel"} or {"url":"https://..."}.
+
+Operate it with: node server/ctl.ts --help`
+
+if (import.meta.main) {
+  const { values } = parseArgs({
+    options: {
+      root: { type: 'string', default: join(homedir(), '.wolfpack', 'server-root') },
+      port: { type: 'string', default: '4318' },
+      'public-port': { type: 'string', default: '4319' },
+      host: { type: 'string', default: '127.0.0.1' },
+      tunnel: { type: 'boolean', default: false },
+      funnel: { type: 'boolean', default: false },
+      help: { type: 'boolean', default: false },
+    },
+  })
+  if (values.help) {
+    console.log(help)
+    process.exit(0)
+  }
+  const { prepareRuntimeProcess } = await import('../runtime/service.ts')
+  prepareRuntimeProcess()
+  const server = await startServer({
+    root: values.root,
+    host: values.host,
+    port: Number(values.port),
+    publicPort: Number(values['public-port']),
+    tunnel: values.tunnel,
+    funnel: values.funnel,
+  })
+  let stopping = false
+  const stop = async () => {
+    if (stopping) return
+    stopping = true
+    await server.close()
+    // Node can block its main thread joining a filesystem worker during exit.
+    // Start the fallback only once the listeners, stores and runtime have closed.
+    const watchdog = spawn(process.execPath, [join(import.meta.dirname, 'exit-watchdog.ts'), String(process.pid)], {
+      env: {},
+      stdio: ['ignore', 'inherit', 'inherit'],
+    })
+    watchdog.unref()
+    watchdog.once('error', (error) => {
+      log('shutdown.watchdog_unavailable', { code: (error as NodeJS.ErrnoException).code })
+      process.exit(0)
+    })
+    watchdog.once('spawn', () => process.exit(0))
+  }
+  process.on('SIGTERM', stop)
+  process.on('SIGINT', stop)
+  if (process.send) process.once('disconnect', stop)
+}
+
+function councilHosts(dir: string): string[] {
+  try {
+    const hosts = JSON.parse(readFileSync(join(dir, 'council.json'), 'utf8')).hosts
+    if (Array.isArray(hosts)) return hosts.filter((h): h is string => typeof h === 'string' && /^(?=.{1,253}$)([a-z0-9-]{1,63}\.)+[a-z]{2,63}$/.test(h))
+  } catch {}
+  return passkeyDomains(dir).map(domain => 'council.' + domain)
+}
+
+// Domains whose HTTPS subdomains may register and use passkeys, from server/passkeys.json. localhost always may.
+function passkeyDomains(dir: string): string[] {
+  try {
+    const domains = JSON.parse(readFileSync(join(dir, 'passkeys.json'), 'utf8')).domains
+    return Array.isArray(domains) ? domains.filter((d): d is string => typeof d === 'string' && /^(?=.{1,253}$)([a-z0-9-]{1,63}\.)+[a-z]{2,63}$/.test(d)) : []
+  } catch {
+    return []
+  }
+}

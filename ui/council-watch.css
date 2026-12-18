@@ -1,0 +1,60 @@
+.council-watch-app {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.council-watch-app > main {
+  flex: 1;
+}
+.council-watch-name {
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.council-watch-name small {
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 400;
+}
+.council-watch-link {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--quiet);
+  font-size: 12px;
+}
+.council-watch-link i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--quiet);
+}
+.council-watch-link[data-link='live'] i {
+  background: #12915a;
+  box-shadow: 0 0 0 3px #12915a22;
+}
+.council-watch-quiet {
+  color: var(--quiet);
+  text-align: center;
+}
+.council-watch-gone {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  height: 100%;
+}
+.council-watch-gone h2,
+.council-watch-gone p {
+  margin: 0;
+}

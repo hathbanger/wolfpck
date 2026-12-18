@@ -1,0 +1,40 @@
+import { z } from 'zod'
+import type { Row } from './contracts.ts'
+
+function fieldPath(schema: Row, path: PropertyKey[]) {
+  let label = ''
+  let current = schema
+  for (const part of path) {
+    if (typeof part === 'number' && current.items && !Array.isArray(current.items)) {
+      label += '[' + part + ']'
+      current = current.items
+    } else if (typeof part === 'string' && current.properties && Object.hasOwn(current.properties,part)) {
+      label += (label ? '.' : '') + part
+      current = current.properties[part]
+    } else break
+  }
+  return label || 'input'
+}
+
+// Zod messages and unknown key names can contain rejected input. Describe only schema facts.
+export function describeInputError(schema: z.ZodType, error: z.ZodError) {
+  const shape = z.toJSONSchema(schema,{unrepresentable:'any'})
+  const issues = error.issues.slice(0,5).map(issue => {
+    const field = fieldPath(shape,issue.path)
+    switch (issue.code) {
+      case 'invalid_type': return field + ' expects ' + issue.expected
+      case 'invalid_value': {
+        const choices = issue.values.filter(value=>typeof value === 'string' || typeof value === 'number')
+        return choices.length && choices.length <= 12
+          ? field + ' accepts ' + choices.join(', ')
+          : field + ' has an unsupported value'
+      }
+      case 'too_big': return field + ' exceeds the limit of ' + issue.maximum
+      case 'too_small': return field + ' requires at least ' + issue.minimum
+      case 'invalid_format': return field + ' expects ' + (issue.format === 'regex' ? 'the documented format' : issue.format + ' format')
+      case 'unrecognized_keys': return field + ' contains unexpected fields'
+      default: return field + ' does not match the documented input'
+    }
+  })
+  return [...new Set(issues)].join('. ').slice(0,285)
+}

@@ -1,0 +1,218 @@
+.interview-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  background: var(--canvas);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 12px;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.interview-entry:hover:enabled {
+  background: var(--bubble);
+  border-color: var(--quiet);
+}
+.interview-entry > svg:first-child {
+  color: var(--blue);
+}
+.interview-entry span {
+  flex: 1;
+  min-width: 0;
+}
+.interview-entry strong,
+.interview-entry small {
+  display: block;
+}
+.interview-entry small,
+.interview-header small,
+.interview-field small {
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 400;
+}
+.interview-saved {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+dialog.agent-interview {
+  width: min(570px, calc(100vw - 32px));
+  max-width: none;
+  padding: 0;
+  border-radius: 18px;
+  overflow: hidden;
+}
+.interview-shell {
+  display: flex;
+  flex-direction: column;
+  max-height: min(760px, 88dvh);
+  background: var(--surface);
+  color: var(--ink);
+}
+.interview-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 17px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.interview-header .face {
+  --size: 33px;
+  flex: none;
+}
+.interview-header h2 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: -0.025em;
+}
+.interview-close {
+  margin-left: auto;
+  align-self: flex-start;
+  color: var(--quiet);
+  padding: 5px;
+}
+.interview-close:hover {
+  color: var(--ink);
+}
+.interview-content {
+  min-height: 0;
+  padding: 20px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.interview-content h3 {
+  font-size: 20px;
+  line-height: 1.24;
+  letter-spacing: -0.035em;
+  margin: 0 0 9px;
+}
+.interview-intro {
+  padding: 12px 0;
+}
+.interview-intro p {
+  color: var(--quiet);
+  margin: 0 0 15px;
+  max-width: 48ch;
+}
+.interview-intro button,
+.interview-review {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 550;
+}
+.interview-turn {
+  width: fit-content;
+  max-width: 95%;
+  margin: 0 0 14px;
+  line-height: 1.55;
+}
+.interview-turn strong {
+  font-size: 11px;
+  color: var(--quiet);
+}
+.interview-turn p,
+.interview-field p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.interview-turn.owner {
+  margin-left: auto;
+  padding: 8px 12px;
+  border-radius: 13px;
+  background: var(--bubble);
+}
+.interview-pending {
+  color: var(--quiet);
+  font-size: 13px;
+}
+.interview-field {
+  margin-top: 16px;
+}
+.interview-field small {
+  display: block;
+}
+.interview-field details {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+}
+.interview-field p {
+  color: var(--quiet);
+}
+.interview-error {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  color: var(--ink);
+}
+.interview-footer {
+  display: grid;
+  gap: 10px;
+  padding: 14px 20px 18px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.interview-footer select {
+  justify-self: start;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--quiet);
+  background: var(--surface);
+}
+.interview-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.interview-tools:empty {
+  display: none;
+}
+.interview-tools button {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.interview-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.interview-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 9px;
+  background: var(--canvas);
+}
+.interview-composer:focus-within {
+  border-color: var(--quiet);
+}
+.agent-interview .interview-composer textarea {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  resize: none;
+  outline: none;
+}
+.interview-composer .button {
+  flex: none;
+  padding: 7px;
+  width: 32px;
+  height: 32px;
+}

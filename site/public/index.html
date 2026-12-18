@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>wolfpck</title>
+<meta name="description" content="Hold still.">
+<link rel="canonical" href="https://wolfpck.app/">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#07090f">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="wolfpck">
+<meta property="og:url" content="https://wolfpck.app/">
+<meta property="og:title" content="wolfpck">
+<meta property="og:description" content="Hold still.">
+<meta property="og:image" content="https://wolfpck.app/og.jpg?v=2">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rings of amber eyes closing in on an empty spot in the dark.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="wolfpck">
+<meta name="twitter:description" content="Hold still.">
+<meta name="twitter:image" content="https://wolfpck.app/og.jpg?v=2">
+<meta name="twitter:image:alt" content="Rings of amber eyes closing in on an empty spot in the dark.">
+<meta name="apple-mobile-web-app-title" content="wolfpck">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,200;0,300;1,200&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --night-high: #07090f;
+    --night-low: #0f1522;
+    --frost: #c4ccd8;
+    --drift: #74839c;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: linear-gradient(to bottom, var(--night-high), var(--night-low));
+    color: var(--frost);
+    font-family: "Spectral", Georgia, serif;
+    font-weight: 300;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .vignette {
+    position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse 75% 70% at 55% 45%, transparent 40%, rgba(3,4,8,.75) 100%);
+  }
+  .grain {
+    position: fixed; inset: 0; pointer-events: none; opacity: .045;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  }
+  main {
+    position: fixed;
+    left: clamp(1.5rem, 6vw, 5.5rem);
+    bottom: clamp(1.75rem, 8vh, 5rem);
+    pointer-events: none;
+  }
+  h1 {
+    font-weight: 200;
+    font-size: clamp(2.6rem, 6.5vw, 5.25rem);
+    letter-spacing: -.025em;
+    line-height: .9;
+    opacity: 0;
+    animation: rise 2.6s cubic-bezier(.16, 1, .3, 1) 3.4s forwards;
+  }
+  p {
+    margin-top: 1.1rem;
+    font-size: clamp(1rem, 1.35vw, 1.2rem);
+    line-height: 1.5;
+    color: var(--drift);
+    max-width: 40ch;
+    opacity: 0;
+    animation: rise 2.6s cubic-bezier(.16, 1, .3, 1) 5s forwards;
+  }
+  #line { display: inline-block; transition: opacity .9s cubic-bezier(.16, 1, .3, 1); }
+  #line.out { opacity: 0; }
+  #since {
+    position: fixed;
+    left: clamp(1.5rem, 6vw, 5.5rem);
+    top: clamp(1.75rem, 8vh, 5rem);
+    max-width: 30ch;
+    font-style: italic;
+    font-weight: 200;
+    font-size: clamp(1rem, 1.35vw, 1.2rem);
+    line-height: 1.5;
+    color: var(--frost);
+    opacity: 0;
+    transition: opacity 3s cubic-bezier(.16, 1, .3, 1);
+    pointer-events: none;
+  }
+  #since.on { opacity: .7; }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(.4em); }
+    to { opacity: 1; transform: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    h1, p { animation: none; opacity: 1; }
+    #since { transition: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="field" aria-hidden="true"></canvas>
+<div class="vignette" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+<div id="since" role="status"></div>
+<main>
+  <h1>wolfpck</h1>
+  <p><span id="line">Hold still.</span></p>
+</main>
+<script>
+(() => {
+  const canvas = document.getElementById("field");
+  const ctx = canvas.getContext("2d");
+  const since = document.getElementById("since");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const TRACK = "112,128,155";
+  const EYES = ["232,180,74", "238,196,96", "226,160,66", "214,198,112", "240,186,88"];
+  const pickEye = () => EYES[Math.floor(Math.random() * EYES.length)];
+  const PACKS = [6, 4, 3];
+  const SPEED = 34;
+  const STRIDE = 15;
+  const LIFE = 55;
+  const METERS_PER_SECOND = 0.26;
+  const KEY = "wolfpck:last";
+
+  let w = 0, h = 0, dpr = 1, K = 1;
+  const prints = [];
+  const lurkers = [];
+  const pointer = { x: -1e4, y: -1e4, movedAt: 0, present: false };
+
+  function resize() {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    w = innerWidth; h = innerHeight;
+    K = Math.max(1, Math.min(1.6, Math.min(w, h) / 620));
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  addEventListener("resize", resize);
+
+  const now = () => performance.now() / 1000;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+  const packs = PACKS.map((n, pi) => {
+    const cx = w * rand(.2, .8), cy = h * rand(.2, .8);
+    const pack = { path: [], turn: 0, wolves: [], radius: 140 + pi * 85, dir: Math.random() < .5 ? 1 : -1 };
+    for (let i = 0; i < n; i++) pack.wolves.push({
+      x: cx + rand(-30, 30), y: cy + rand(-30, 30), a: rand(-Math.PI, Math.PI),
+      lead: i === 0, lag: 22 + i * 18, spread: 0, spreadTarget: 0,
+      walked: 0, side: 1, state: "walk", until: 0, eyes: 0, blink: rand(0, 4), hue: pickEye(), pack,
+    });
+    return pack;
+  });
+  const wolves = packs.flatMap((p) => p.wolves);
+
+  const idle = (t) => pointer.present ? t - pointer.movedAt : 0;
+  const near = (wf, r = 260) => dist(pointer, wf) < Math.min(r * K, Math.max(w, h) * .3);
+
+  function nearestPack() {
+    let best = null, bd = Infinity;
+    for (const p of packs) { const d = dist(pointer, p.wolves[0]); if (d < bd) { bd = d; best = p; } }
+    return best;
+  }
+
+  function steer(pack, dt, orbiting) {
+    const lead = pack.wolves[0];
+    pack.turn += rand(-1, 1) * (orbiting ? .8 : 2.4) * dt;
+    pack.turn *= .97;
+    lead.a += pack.turn * dt;
+    if (orbiting) {
+      const r = pack.radius * K;
+      const d = dist(lead, pointer);
+      const base = Math.atan2(lead.y - pointer.y, lead.x - pointer.x);
+      const want = base + pack.dir * (Math.PI / 2 + clamp((d - r) / r, -.8, 1) * Math.PI * .4);
+      lead.a += wrap(want - lead.a) * 2 * dt;
+      return;
+    }
+    const m = Math.min(w, h) * .12;
+    let ax = 0, ay = 0;
+    if (lead.x < m) ax = 1; else if (lead.x > w - m) ax = -1;
+    if (lead.y < m) ay = 1; else if (lead.y > h - m) ay = -1;
+    if (ax || ay) lead.a += wrap(Math.atan2(ay, ax) - lead.a) * 1.6 * dt;
+  }
+
+  function stamp(wf) {
+    const o = 2.6 * K * wf.side;
+    prints.push({ x: wf.x + Math.cos(wf.a + Math.PI / 2) * o, y: wf.y + Math.sin(wf.a + Math.PI / 2) * o, a: wf.a, born: now(), s: rand(.9, 1.08) });
+    wf.side *= -1;
+    if (prints.length > 2200) prints.splice(0, prints.length - 2200);
+  }
+
+  function move(wf, dt, t, orbiting) {
+    if (wf.state === "watch") {
+      const target = pointer.present ? pointer : { x: w * .5, y: h };
+      wf.a += wrap(Math.atan2(target.y - wf.y, target.x - wf.x) - wf.a) * 3 * dt;
+      if (t > wf.until) wf.state = "walk";
+      return;
+    }
+    const pack = wf.pack;
+    const speed = SPEED * (orbiting ? 1.15 : 1);
+    let step;
+    if (wf.lead) {
+      steer(pack, dt, orbiting);
+      step = speed * dt;
+      wf.x += Math.cos(wf.a) * step;
+      wf.y += Math.sin(wf.a) * step;
+      pack.path.push({ x: wf.x, y: wf.y, a: wf.a });
+      if (pack.path.length > 2400) pack.path.shift();
+    } else {
+      if (Math.random() < dt / 9) wf.spreadTarget = Math.random() < .35 ? rand(-90, 90) : 0;
+      wf.spread += (wf.spreadTarget - wf.spread) * .4 * dt;
+      const idx = Math.max(0, pack.path.length - 1 - Math.round(wf.lag * 60 / SPEED * 1.4));
+      const p = pack.path[idx] || pack.wolves[0];
+      const tx = p.x + Math.cos(p.a + Math.PI / 2) * wf.spread;
+      const ty = p.y + Math.sin(p.a + Math.PI / 2) * wf.spread;
+      const d = Math.hypot(tx - wf.x, ty - wf.y);
+      if (d < .5) return;
+      wf.a += wrap(Math.atan2(ty - wf.y, tx - wf.x) - wf.a) * Math.min(1, 6 * dt);
+      step = Math.min(d, speed * 1.25 * dt);
+      wf.x += Math.cos(wf.a) * step;
+      wf.y += Math.sin(wf.a) * step;
+    }
+    wf.walked += step;
+    if (wf.walked > STRIDE * K) { wf.walked -= STRIDE * K; stamp(wf); }
+  }
+
+  function drawPrint(p, alpha) {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.a + Math.PI / 2);
+    ctx.scale(p.s * K, p.s * K);
+    ctx.fillStyle = `rgba(${TRACK},${alpha})`;
+    ctx.beginPath(); ctx.ellipse(0, 1.6, 2.3, 2, 0, 0, Math.PI * 2); ctx.fill();
+    for (const [x, y, r] of [[-2.1, -1.3, .9], [2.1, -1.3, .9], [-.8, -3, .95], [.8, -3, .95]]) {
+      ctx.beginPath(); ctx.ellipse(x, y, r * .85, r * 1.1, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawEyes(x, y, a, open, seed, t, size = 1, EYE = EYES[0]) {
+    if (open <= .01) return;
+    const k = K * size;
+    const phase = (t + seed) % 4.6;
+    const lid = phase < .16 ? Math.max(.06, 1 - Math.sin(phase / .16 * Math.PI)) : 1;
+    const perp = a + Math.PI / 2;
+    for (const sgn of [-1, 1]) {
+      const ex = x + Math.cos(perp) * 3.2 * k * sgn + Math.cos(a) * 4 * k;
+      const ey = y + Math.sin(perp) * 3.2 * k * sgn + Math.sin(a) * 4 * k;
+      const b = ctx.createRadialGradient(ex, ey, 0, ex, ey, 42 * k);
+      b.addColorStop(0, `rgba(${EYE},${.05 * open * lid})`);
+      b.addColorStop(1, `rgba(${EYE},0)`);
+      ctx.fillStyle = b;
+      ctx.beginPath(); ctx.arc(ex, ey, 42 * k, 0, Math.PI * 2); ctx.fill();
+      const g = ctx.createRadialGradient(ex, ey, 0, ex, ey, 16 * k);
+      g.addColorStop(0, `rgba(${EYE},${.26 * open * (.4 + .6 * lid)})`);
+      g.addColorStop(1, `rgba(${EYE},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(ex, ey, 16 * k, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(${EYE},${open})`;
+      ctx.beginPath(); ctx.ellipse(ex, ey, 1.5 * k, 1.5 * k * lid, a, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function spawnLurker(t, dur = rand(2.5, 5)) {
+    for (let tries = 0; tries < 30; tries++) {
+      const x = w * rand(.04, .96), y = h * rand(.05, .95);
+      const cx = (x / w - .55) / .42, cy = (y / h - .45) / .4;
+      if (cx * cx + cy * cy < 1) continue;
+      if (pointer.present && Math.hypot(x - pointer.x, y - pointer.y) < 180 * K) continue;
+      if (wolves.some((wf) => Math.hypot(x - wf.x, y - wf.y) < 80)) continue;
+      lurkers.push({ x, y, a: Math.PI / 2 + rand(-.3, .3), born: t, dur, seed: rand(0, 4), size: rand(.7, 1), hue: pickEye() });
+      return;
+    }
+  }
+
+  function watch(wf, t, hold) {
+    if (wf.state !== "watch") wf.blink = rand(0, 4);
+    wf.state = "watch";
+    wf.until = Math.max(wf.until, t + hold);
+  }
+
+  const lineEl = document.getElementById("line");
+  let lineText = "Hold still.";
+  function setLine(text) {
+    if (text === lineText) return;
+    lineText = text;
+    lineEl.classList.add("out");
+    clearTimeout(setLine.timer);
+    setLine.timer = setTimeout(() => { lineEl.textContent = text; lineEl.classList.remove("out"); }, 900);
+  }
+  let circledSince = 0;
+
+  const start = now();
+  const AWAKE = start + 5;
+  let last = now();
+  let nextGlance = last + rand(10, 16);
+  let nextLurker = last + rand(5, 9);
+  let chorusAt = last + rand(35, 55);
+  let chorusUntil = 0;
+
+  function frame() {
+    const t = now();
+    const dt = Math.min(.05, t - last);
+    last = t;
+    ctx.clearRect(0, 0, w, h);
+
+    const awake = t > AWAKE;
+    const field = clamp((t - start - 2.6) / 2.8, 0, 1);
+    const quiet = awake ? idle(t) : 0;
+    const closest = pointer.present ? nearestPack() : null;
+    const orbitingPacks = new Set(packs.filter((p) => pointer.present && quiet > 2.5 && (p === closest || quiet > 8)));
+
+    if (orbitingPacks.size === packs.length) circledSince = circledSince || t;
+    else circledSince = 0;
+    if (circledSince && t - circledSince > 12) setLine("Soon.");
+    else if (circledSince && t - circledSince > 1.5) setLine("Good.");
+    else if (quiet < .4 && awake) setLine("Hold still.");
+
+    if (pointer.present && quiet > .9 && quiet < 2.5) {
+      for (const wf of wolves) if (!wf.lead && near(wf)) watch(wf, t, .3);
+    }
+    if (t > nextGlance) {
+      const wf = wolves[Math.floor(Math.random() * wolves.length)];
+      if (!wf.lead && wf.x > 0 && wf.x < w && wf.y > 0 && wf.y < h) watch(wf, t, rand(2.5, 4.5));
+      nextGlance = t + rand(9, 18);
+    }
+    if (awake && t > nextLurker) { spawnLurker(t); nextLurker = t + rand(5, 11); }
+    if (chorusAt && t > chorusAt && !document.hidden) {
+      chorusUntil = t + 3.2;
+      for (let i = 0; i < 7; i++) spawnLurker(t, 3.4);
+      chorusAt = 0;
+    }
+
+    for (const wf of wolves) move(wf, dt, t, orbitingPacks.has(wf.pack));
+
+    let cut = 0;
+    for (const p of prints) {
+      const age = t - p.born;
+      if (age > LIFE) { cut++; continue; }
+      drawPrint(p, field * .36 * Math.min(1, age * 3) * Math.pow(1 - age / LIFE, 1.6));
+    }
+    if (cut) prints.splice(0, cut);
+
+    for (const wf of wolves) {
+      const want = awake && (t < chorusUntil || wf.state === "watch" || (orbitingPacks.has(wf.pack) && near(wf, 360))) ? 1 : 0;
+      wf.eyes += (want - wf.eyes) * Math.min(1, (want ? 1.6 : 3) * dt);
+      drawEyes(wf.x, wf.y, wf.a, wf.eyes, wf.blink, t, 1, wf.hue);
+    }
+
+    for (let i = lurkers.length - 1; i >= 0; i--) {
+      const l = lurkers[i];
+      const age = t - l.born;
+      if (!l.intro && pointer.present && Math.hypot(l.x - pointer.x, l.y - pointer.y) < 150 * K) l.dur = Math.min(l.dur, age + .12);
+      if (age > l.dur) { lurkers.splice(i, 1); continue; }
+      if (age < 0) continue;
+      const open = Math.min(1, age / (l.intro ? 1.6 : 1.1)) * clamp((l.dur - age) / .4, 0, 1);
+      drawEyes(l.x, l.y, l.a, open * (l.intro ? 1 : .85), l.seed, t, l.size, l.hue);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function stillLife() {
+    const t0 = now();
+    for (let i = 0; i < 60 * 40; i++) for (const wf of wolves) move(wf, 1 / 60, t0, false);
+    const t = now();
+    prints.forEach((p, i) => { p.born = t - LIFE * .9 * (1 - i / prints.length); });
+    ctx.clearRect(0, 0, w, h);
+    for (const p of prints) drawPrint(p, .45 * Math.pow(1 - (t - p.born) / LIFE, 1.6));
+    spawnLurker(t); spawnLurker(t);
+    for (const l of lurkers) drawEyes(l.x, l.y, l.a, .8, 1, 1, l.size, l.hue);
+  }
+
+  addEventListener("pointermove", (e) => {
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.present = true;
+    pointer.movedAt = now();
+  });
+  addEventListener("pointerdown", (e) => {
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.present = true;
+    pointer.movedAt = now() - 1;
+  });
+  document.addEventListener("pointerleave", () => { pointer.present = false; });
+
+  function span(ms) {
+    const s = ms / 1000;
+    for (const [n, name] of [[86400, "day"], [3600, "hour"], [60, "minute"], [1, "second"]]) if (s >= n) {
+      const v = Math.floor(s / n);
+      return `${v} ${name}${v === 1 ? "" : "s"}`;
+    }
+    return "a moment";
+  }
+  function distance(ms) {
+    const m = ms / 1000 * METERS_PER_SECOND;
+    return m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km` : `${Math.round(m)} meters`;
+  }
+  function tell(ms) {
+    since.textContent = `You were gone ${span(ms)}. They went another ${distance(ms)}.`;
+    since.classList.remove("on");
+    requestAnimationFrame(() => requestAnimationFrame(() => since.classList.add("on")));
+    clearTimeout(tell.timer);
+    tell.timer = setTimeout(() => since.classList.remove("on"), 9000);
+  }
+
+  let stored = null;
+  try { stored = Number(localStorage.getItem(KEY)) || null; } catch {}
+  const save = () => { try { localStorage.setItem(KEY, String(Date.now())); } catch {} };
+  if (stored && Date.now() - stored > 60000) setTimeout(() => tell(Date.now() - stored), 3200);
+  save();
+  setInterval(save, 15000);
+
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      hiddenAt = Date.now();
+      save();
+      document.title = "they're still out there";
+    } else {
+      document.title = "wolfpck";
+      if (hiddenAt && Date.now() - hiddenAt > 8000) tell(Date.now() - hiddenAt);
+      last = now();
+    }
+  });
+
+  console.log("%c\u25cf \u25cf", "color:#e8b44a;font-size:28px;letter-spacing:6px;text-shadow:0 0 12px #e8b44a");
+  console.log("%cwe see you.", "color:#56647b;font:italic 14px Georgia,serif");
+
+  function prewarm() {
+    for (let i = 0; i < 60 * 25; i++) for (const wf of wolves) move(wf, 1 / 60, start, false);
+    prints.forEach((p, i) => { p.born = start - 25 * (1 - i / prints.length); });
+    const born = start + .8;
+    lurkers.push({ x: w * .56, y: h * .42, a: Math.PI / 2, born, dur: 3, size: 1.8, hue: EYES[0], intro: true, seed: 4.6 - ((born + 1.9) % 4.6) });
+  }
+
+  if (still) stillLife();
+  else { prewarm(); requestAnimationFrame(frame); }
+})();
+</script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "d52a635fbd5941618d90e96622542909"}'></script>
+</body>
+</html>

@@ -1,0 +1,317 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { Pack } from './store.ts'
+
+export const modelUsageSchema = `
+CREATE TABLE IF NOT EXISTS model_usage(
+  id TEXT PRIMARY KEY, at INTEGER NOT NULL, member TEXT, task TEXT, root TEXT,
+  surface TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT,
+  tier TEXT NOT NULL DEFAULT 'standard',
+  input INTEGER NOT NULL DEFAULT 0, cached INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
+  reasoning INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+  ms INTEGER, outcome TEXT NOT NULL, measured INTEGER NOT NULL DEFAULT 1, cost REAL);
+CREATE INDEX IF NOT EXISTS model_usage_at ON model_usage(at);
+CREATE INDEX IF NOT EXISTS model_usage_task ON model_usage(task);
+CREATE TABLE IF NOT EXISTS model_rate_limits(provider TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS task_tiers(task TEXT PRIMARY KEY, tier TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS native_contexts(native TEXT PRIMARY KEY, tokens INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS native_surfaces(native TEXT PRIMARY KEY, surface TEXT NOT NULL, at INTEGER NOT NULL);`
+
+export type Tokens = { input: number; cached: number; output: number; reasoning: number; total: number; cost?: number }
+export type Tier = 'light' | 'standard'
+
+const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0)
+
+export function normalizeUsage(raw: unknown): Tokens | undefined {
+  if (!raw || typeof raw !== 'object') return
+  const u = raw as Record<string, any>
+  const cached = n(u.cachedInputTokens ?? u.cached_input_tokens ?? u.input_tokens_details?.cached_tokens ??
+    u.prompt_tokens_details?.cached_tokens ?? u.cache_read_input_tokens ?? u.cacheRead ?? u.cached)
+  const separate = 'cache_read_input_tokens' in u || 'cache_creation_input_tokens' in u || 'cacheRead' in u || 'cacheWrite' in u
+  const written = separate ? n(u.cache_creation_input_tokens ?? u.cacheWrite) : 0
+  const input = n(u.inputTokens ?? u.input_tokens ?? u.prompt_tokens ?? u.prompt_eval_count ?? u.input) + (separate ? cached + written : 0)
+  const output = n(u.outputTokens ?? u.output_tokens ?? u.completion_tokens ?? u.eval_count ?? u.output)
+  const reasoning = n(u.reasoningOutputTokens ?? u.reasoning_output_tokens ?? u.output_tokens_details?.reasoning_tokens ??
+    u.completion_tokens_details?.reasoning_tokens ?? u.reasoning)
+  const total = n(u.totalTokens ?? u.total_tokens ?? (typeof u.total === 'number' ? u.total : undefined)) || input + output
+  if (!input && !output && !total) return
+  const cost = reportedCost(u)
+  return { input, cached, output, reasoning, total, ...(cost === undefined ? {} : { cost }) }
+}
+
+const usd = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
+
+export function reportedCost(u: Record<string, any>): number | undefined {
+  const cost = usd(u.cost)
+  if (cost === undefined) return
+  if (u.is_byok !== true) return cost
+  const d = u.cost_details
+  const upstream = usd(d?.upstream_inference_cost) ?? (usd(d?.upstream_inference_prompt_cost) !== undefined && usd(d?.upstream_inference_completions_cost) !== undefined
+    ? d.upstream_inference_prompt_cost + d.upstream_inference_completions_cost : undefined)
+  return upstream === undefined ? undefined : cost + upstream
+}
+
+export function streamedCost(content: string): number | undefined {
+  let total: number | undefined
+  for (const line of content.trimStart().startsWith('{') ? [content] : content.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5))) {
+    try {
+      const usage = JSON.parse(line)?.usage
+      const cost = usage && typeof usage === 'object' ? reportedCost(usage) : undefined
+      if (cost !== undefined) total = (total ?? 0) + cost
+    } catch {}
+  }
+  return total
+}
+
+export function addTokens(a: Tokens | undefined, b: Tokens | undefined): Tokens | undefined {
+  if (!a) return b
+  if (!b) return a
+  const cost = a.cost === undefined && b.cost === undefined ? undefined : (a.cost ?? 0) + (b.cost ?? 0)
+  return { input: a.input + b.input, cached: a.cached + b.cached, output: a.output + b.output, reasoning: a.reasoning + b.reasoning, total: a.total + b.total, ...(cost === undefined ? {} : { cost }) }
+}
+
+// Codex app-server reports cumulative thread usage and the latest call's usage.
+// The turn's own usage is the final total minus the total before the turn's first call.
+export function turnUsageTracker() {
+  let baseline: Tokens | undefined
+  let latest: Tokens | undefined
+  let context = 0
+  return {
+    observe(tokenUsage: unknown) {
+      const t = tokenUsage as { total?: unknown; last?: unknown } | undefined
+      const total = normalizeUsage(t?.total)
+      if (!total) return
+      const current = normalizeUsage(t?.last)
+      if (current) context = current.input + current.output
+      if (!baseline) {
+        const last = normalizeUsage(t?.last)
+        baseline = last
+          ? { input: total.input - last.input, cached: total.cached - last.cached, output: total.output - last.output, reasoning: total.reasoning - last.reasoning, total: total.total - last.total }
+          : { input: 0, cached: 0, output: 0, reasoning: 0, total: 0 }
+      }
+      latest = total
+    },
+    usage(): Tokens | undefined {
+      if (!latest || !baseline) return
+      const d = { input: latest.input - baseline.input, cached: latest.cached - baseline.cached, output: latest.output - baseline.output, reasoning: latest.reasoning - baseline.reasoning, total: latest.total - baseline.total }
+      return d.total > 0 ? d : undefined
+    },
+    context(): number | undefined {
+      return context || undefined
+    },
+  }
+}
+
+export const threadRolloverTokens = 48_000
+
+export function recordThreadContext(p: Pack, native: string, tokens: number | undefined) {
+  if (tokens) p.run('insert or replace into native_contexts values(?,?,?)', native, Math.round(tokens), Date.now())
+}
+
+export function recordThreadSurface(p: Pack, native: string, surface: string) {
+  p.run('insert or replace into native_surfaces values(?,?,?)', native, surface, Date.now())
+}
+
+export function threadSurface(p: Pack, native: string | undefined) {
+  return native ? p.rows('select surface from native_surfaces where native=?', native)[0]?.surface as string | undefined : undefined
+}
+
+export function threadOutgrown(p: Pack, native: string | undefined, limit = threadRolloverTokens) {
+  return !!native && (p.rows('select tokens from native_contexts where native=?', native)[0]?.tokens ?? 0) > limit
+}
+
+export type RateLimits = { limitName?: string; planType?: string; windows: { name: string; usedPercent: number; windowMinutes?: number; resetsAt?: number }[] }
+
+export function rateLimitSummary(raw: unknown): RateLimits | undefined {
+  if (!raw || typeof raw !== 'object') return
+  const r = raw as Record<string, any>
+  const windows = (['primary', 'secondary'] as const).flatMap((name) => {
+    const w = r[name]
+    return w && typeof w.usedPercent === 'number'
+      ? [{ name, usedPercent: Math.max(0, Math.min(100, w.usedPercent)), ...(n(w.windowDurationMins) ? { windowMinutes: n(w.windowDurationMins) } : {}), ...(n(w.resetsAt) ? { resetsAt: n(w.resetsAt) } : {}) }]
+      : []
+  })
+  if (!windows.length) return
+  return {
+    ...(typeof r.limitName === 'string' ? { limitName: r.limitName.slice(0, 80) } : {}),
+    ...(typeof r.planType === 'string' ? { planType: r.planType.slice(0, 40) } : {}),
+    windows,
+  }
+}
+
+export function recordRateLimits(p: Pack, provider: string, limits: RateLimits | undefined) {
+  if (limits) p.run('insert or replace into model_rate_limits values(?,?,?)', provider, JSON.stringify(limits), Date.now())
+}
+
+// A stopped or suspended provider turn has still spent tokens. Carry the usage
+// observed so far on the error so metered() records it with that outcome.
+export function carryUsage(error: unknown, usage: Tokens | undefined) {
+  if (usage && error && typeof error === 'object' && Object.isExtensible(error)) {
+    Object.defineProperty(error, 'usage', { value: usage, configurable: true, writable: true })
+  }
+  return error
+}
+
+const carried = (error: unknown) => normalizeUsage((error as { usage?: unknown } | undefined)?.usage)
+export const withCarried = (error: unknown, usage: Tokens | undefined) => carryUsage(error, addTokens(usage, carried(error)))
+
+export type UsageEvent = { provider: string; model: string; surface: string; tier: Tier; outcome: string; ms?: number; tokens?: Tokens }
+export const usageTaps = new Set<(e: UsageEvent) => void>()
+
+export function recordModelUsage(p: Pack, row: {
+  member?: string | null; task?: string | null; root?: string | null; surface: string; provider: string; model: string
+  effort?: string | null; tier?: Tier; tokens?: Tokens; ms?: number; outcome: string
+}) {
+  const t = row.tokens
+  p.run(`insert into model_usage(id,at,member,task,root,surface,provider,model,effort,tier,input,cached,output,reasoning,total,ms,outcome,measured,cost)
+    values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    randomUUID(), Date.now(), row.member ?? null, row.task ?? null, row.root ?? null, row.surface, row.provider, row.model,
+    row.effort ?? null, row.tier ?? 'standard', t?.input ?? 0, t?.cached ?? 0, t?.output ?? 0, t?.reasoning ?? 0, t?.total ?? 0,
+    row.ms === undefined ? null : Math.round(row.ms), row.outcome, t ? 1 : 0, t?.cost ?? null)
+  for (const tap of usageTaps) {
+    try { tap({ provider: row.provider, model: row.model, surface: row.surface, tier: row.tier ?? 'standard', outcome: row.outcome, ms: row.ms, tokens: t }) } catch {}
+  }
+}
+
+export type TierRequest = Tier | 'auto'
+
+export function requestedTier(p: Pack, task: string): TierRequest | undefined {
+  const tier = p.rows('select tier from task_tiers where task=?', task)[0]?.tier
+  return tier === 'light' || tier === 'standard' || tier === 'auto' ? tier : undefined
+}
+
+export function taskTier(p: Pack, task: string, provider?: string): Tier {
+  const tier = requestedTier(p, task)
+  return tier === 'light' || (tier === 'auto' && !!provider && hasLightModel(p, provider)) ? 'light' : 'standard'
+}
+
+export function setTaskTier(p: Pack, task: string, tier: TierRequest | undefined) {
+  if (tier) p.run('insert or replace into task_tiers values(?,?)', task, tier)
+}
+
+export function relayTurn(turn: { followup: boolean; workFollowup: boolean; handoff: boolean; requested?: TierRequest }) {
+  return turn.followup && !turn.workFollowup && !turn.handoff && turn.requested !== 'standard'
+}
+
+const lightFocus = new Set(['fact', 'constraint', 'closeout'])
+
+export function handoffTier(spec: { tier?: Tier; focus?: string; mode?: string; issueTarget?: string; reviewTarget?: string }, mode?: string): TierRequest | undefined {
+  if (spec.tier) return spec.tier
+  if ((spec.mode ?? mode) === 'assign' || spec.issueTarget || spec.reviewTarget) return
+  return spec.focus && lightFocus.has(spec.focus) ? 'auto' : undefined
+}
+
+export async function metered<R>(
+  p: Pack,
+  call: { member?: string | null; task?: string | null; root?: string | null; surface: string; provider: string; model: string; effort?: string | null; tier?: Tier },
+  run: () => Promise<R>,
+  suspended?: () => boolean,
+): Promise<R> {
+  const started = performance.now()
+  const save = (outcome: string, result?: unknown) => {
+    try {
+      const r = result as { usage?: unknown; rateLimits?: RateLimits } | undefined
+      recordModelUsage(p, { ...call, tokens: normalizeUsage(r?.usage), ms: performance.now() - started, outcome })
+      if (r?.rateLimits) recordRateLimits(p, call.provider, r.rateLimits)
+    } catch {}
+  }
+  try {
+    const result = await run()
+    save('ok', result)
+    return result
+  } catch (e) {
+    const aborted = (e as Error)?.name === 'AbortError'
+    save(aborted && suspended?.() ? 'suspended' : aborted ? 'stopped' : 'failed', e)
+    throw e
+  }
+}
+
+const lightKey = (provider: string) => 'light-model:' + provider
+const localLight: Record<string, string> = { ollama: 'llama3.2:3b' }
+
+export function lightModelSetting(p: Pack, provider: string): string | undefined {
+  return p.rows('select value from owner_inputs where key=?', lightKey(provider))[0]?.value
+}
+
+export function hasLightModel(p: Pack, provider: string) {
+  return !!(lightModelSetting(p, provider) ?? localLight[provider])
+}
+
+export function setLightModel(p: Pack, provider: string, model: string | null) {
+  if (model) p.run('insert or replace into owner_inputs(key,value) values(?,?)', lightKey(provider), model)
+  else p.run('delete from owner_inputs where key=?', lightKey(provider))
+}
+
+// A light task keeps the provider and runs on the owner's chosen light model at low effort.
+// Without a choice it stays on the same model, where low effort is most of the saving.
+export function lightBinding<B extends { provider: string; model: string; effort?: string }>(p: Pack, binding: B): B {
+  const model = lightModelSetting(p, binding.provider) ?? localLight[binding.provider]
+  return model && model !== binding.model ? { ...binding, model, effort: undefined } : binding
+}
+
+const dollars = z.number().finite().min(0).max(10_000)
+export const providerId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/)
+export const modelId = z.union([z.literal('*'), z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$/)])
+export const priceSchema = z.strictObject({ input: dollars, cached: dollars, output: dollars })
+export const billingSchema = z.enum(['token', 'subscription'])
+export const pricingSchema = z.strictObject({
+  prices: z.array(priceSchema.extend({ provider: providerId, model: modelId })).max(2000),
+  billing: z.record(providerId, billingSchema),
+}).default({ prices: [], billing: {} })
+export type Price = z.infer<typeof priceSchema>
+export type Billing = z.infer<typeof billingSchema>
+export type Pricing = z.infer<typeof pricingSchema>
+
+const noPricing: Pricing = { prices: [], billing: {} }
+
+function priced(pricing: Pricing, condition: string) {
+  return `with pr(provider, model, pin, pcached, pout) as (select json_extract(value,'$.provider'), json_extract(value,'$.model'),
+      json_extract(value,'$.input'), json_extract(value,'$.cached'), json_extract(value,'$.output') from json_each(?)),
+    bl(provider, billing) as (select key, value from json_each(?)),
+    c as (select u.*, coalesce(b.billing, case when u.provider like '%-account' then 'subscription' else 'token' end) billing,
+      coalesce(u.cost, (max(u.input-u.cached,0)*coalesce(e.pin,w.pin) + u.cached*coalesce(e.pcached,w.pcached) + u.output*coalesce(e.pout,w.pout))/1e6) usd
+      from model_usage u left join pr e on e.provider=u.provider and e.model=u.model
+      left join pr w on w.provider=u.provider and w.model='*' and e.provider is null
+      left join bl b on b.provider=u.provider ${condition})`
+}
+
+const pricingArgs = (pricing: Pricing) => [JSON.stringify(pricing.prices), JSON.stringify(pricing.billing)] as const
+const money = `coalesce(sum(case when u.billing='token' then u.usd end),0) billed, coalesce(sum(case when u.billing='subscription' then u.usd end),0) equivalent,
+  coalesce(sum(case when u.usd is null then u.total end),0) unpriced`
+
+export function spendReport(p: Pack, windows: Record<string, number>, until = Date.now(), pricing: Pricing = noPricing) {
+  return Object.fromEntries(Object.entries(windows).map(([name, since]) =>
+    [name, p.one(`${priced(pricing, 'where u.at>=? and u.at<=?')} select ${money} from c u`, ...pricingArgs(pricing), since, until) as { billed: number; equivalent: number; unpriced: number }]))
+}
+
+export function usageReport(p: Pack, since: number, until = Date.now(), pricing: Pricing = noPricing) {
+  const head = priced(pricing, 'where u.at>=? and u.at<=?')
+  const where = 'from c u'
+  const args = [...pricingArgs(pricing), since, until] as const
+  const totals = p.one(`${head} select count(*) calls, coalesce(sum(input),0) input, coalesce(sum(cached),0) cached, coalesce(sum(output),0) output,
+    coalesce(sum(reasoning),0) reasoning, coalesce(sum(total),0) total, coalesce(sum(measured=0),0) unmeasured,
+    coalesce(sum(outcome not in ('ok','suspended')),0) failed, ${money} ${where}`, ...args)
+  type Group = { key: string; label: string; calls: number; input: number; cached: number; output: number; reasoning: number; total: number; failed: number; billed: number; equivalent: number; unpriced: number }
+  const group = (key: string, label = key, extra = ''): Group[] => p.rows(`${head} select ${key} key, ${label} label${extra}, count(*) calls, sum(input) input, sum(cached) cached,
+    sum(output) output, sum(reasoning) reasoning, sum(total) total, sum(outcome not in ('ok','suspended')) failed, ${money} ${where} group by ${key} order by total desc, calls desc limit 50`, ...args) as Group[]
+  const latency = p.rows(`select model, ms from model_usage where at>=? and at<=? and ms is not null and outcome='ok' order by model, ms`, since, until)
+  const byModelLatency = new Map<string, number[]>()
+  for (const r of latency) byModelLatency.set(r.model, [...(byModelLatency.get(r.model) ?? []), r.ms])
+  const pct = (xs: number[], q: number) => xs.length ? xs[Math.min(xs.length - 1, Math.floor(q * xs.length))] : null
+  const bucket = until - since > 2 * 86_400_000 ? 3_600_000 * 6 : until - since > 6 * 3_600_000 ? 3_600_000 : 300_000
+  return {
+    since, until, bucket, totals,
+    byModel: group("u.provider||':'||u.model", 'u.model', ', u.provider provider, u.model model, max(u.billing) billing').map((r) => ({ ...r, p50: pct(byModelLatency.get(r.label) ?? [], 0.5), p90: pct(byModelLatency.get(r.label) ?? [], 0.9) })),
+    byMember: group('u.member', "coalesce((select name from agents a where a.id=u.member),'Owner and system')"),
+    bySurface: group('u.surface'),
+    byTier: group('u.tier'),
+    series: p.rows(`${head} select (u.at/${bucket})*${bucket} t, u.model model, sum(total) total, sum(output) output, count(*) calls, ${money} ${where} group by 1,2 order by 1`, ...args),
+    topTasks: p.rows(`${head} select u.task, coalesce((select name from agents a where a.id=u.member),'') member, substr(coalesce(t.input,''),1,140) input,
+      count(*) calls, sum(u.total) total, sum(u.output) output, max(u.model) model, max(u.tier) tier, ${money}
+      from c u left join tasks t on t.id=u.task where u.task is not null group by u.task order by billed desc, equivalent desc, total desc limit 25`, ...args),
+    recent: p.rows(`${priced(pricing, 'order by u.at desc limit 60')} select u.at, u.surface, u.provider, u.model, u.effort, u.tier, u.total, u.output, u.ms, u.outcome, u.measured,
+      u.billing, u.usd, coalesce((select name from agents a where a.id=u.member),'') member from c u order by u.at desc`, ...pricingArgs(pricing)),
+    rateLimits: p.rows('select provider, body, at from model_rate_limits').map((r) => ({ provider: r.provider, at: r.at, ...JSON.parse(r.body) })),
+    lightModels: p.rows("select substr(key,13) provider, value model from owner_inputs where key like 'light-model:%'"),
+  }
+}
