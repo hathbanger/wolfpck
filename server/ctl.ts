@@ -41,6 +41,19 @@ const help = `wolfpackctl: operate a running wolfpackd
   rollback            Undo the console engineer's last deploy and restart wolfpackd.
   stop                Stop wolfpackd.
 
+  packs               List Pack ids and names.
+  agent list --pack <id|name>
+                      List the Pack's agents: name, model, personal chat thread and role.
+  agent create --pack <id|name> --name <n> --role <text|@file> [--provider <p>] [--model <m>]
+               [--effort <e>] [--avatar <c>] [--specialties <text|@file>] [--ownership <text|@file>]
+               [--day-to-day <text|@file>] [--description <text|@file>] [--request <uuid>]
+                      Add an agent and print its personal chat thread. Without --provider and --model it
+                      uses the binding most agents in the Pack share (ties go to the newest agent).
+                      Repeating a --request returns the same agent.
+  agent message --pack <id|name> (--thread <id> | --agent <name>) --text <text|@file> [--request <uuid>]
+                      Send a message as the owner. Repeating a --request sends it once.
+  @file reads a value from a file, @- from stdin. Start a value with @@ to pass a literal @.
+
   ext install <source> [--yes] [--sha256 <hex>] [--force]
                       Install an extension from a folder, .tgz, https:// tarball or git+https://…#ref.
                       Shows its id, version, source, SHA-256 and permissions and asks to confirm.
@@ -62,7 +75,7 @@ const help = `wolfpackctl: operate a running wolfpackd
   ext test <folder>   Run the extension's tests with the wolfpack/extension import available.
   Extensions run inside wolfpackd with the same authority as Wolfpack itself. Install only code you trust.
 
-  --json is supported by status, logs (JSON Lines), restart, drain, deploy, pair, devices, revoke, prune, and review-proof.
+  --json is supported by status, logs (JSON Lines), restart, drain, deploy, pair, devices, revoke, prune, review-proof, packs and agent.
   --root defaults to the root the loaded LaunchAgent serves, otherwise ~/.wolfpack/server-root,
   the same default as wolfpackd. install and import always use ~/.wolfpack/server-root unless --root is given.`
 
@@ -92,6 +105,18 @@ const { values, positionals } = parseArgs({
     purge: { type: 'boolean', default: false },
     out: { type: 'string' },
     dir: { type: 'string' },
+    avatar: { type: 'string' },
+    provider: { type: 'string' },
+    model: { type: 'string' },
+    effort: { type: 'string' },
+    specialties: { type: 'string' },
+    ownership: { type: 'string' },
+    'day-to-day': { type: 'string' },
+    description: { type: 'string' },
+    thread: { type: 'string' },
+    agent: { type: 'string' },
+    text: { type: 'string' },
+    request: { type: 'string' },
   },
 })
 const [command, ...rest] = positionals
@@ -100,7 +125,7 @@ if (values.help || !command) {
   process.exit(command || values.help ? 0 : 1)
 }
 
-const jsonCommands = new Set(['ext', 'status', 'logs', 'restart', 'drain', 'pair', 'devices', 'revoke', 'prune', 'role', 'remote', 'lockdown', 'audit', 'review-proof', 'deploy'])
+const jsonCommands = new Set(['ext', 'status', 'logs', 'restart', 'drain', 'pair', 'devices', 'revoke', 'prune', 'role', 'remote', 'lockdown', 'audit', 'review-proof', 'deploy', 'packs', 'agent'])
 if (values.json && !jsonCommands.has(command)) {
   console.error(`--json is not supported for ${command}`)
   process.exit(1)
@@ -113,8 +138,17 @@ if ((values.focus || values.minutes !== undefined || values.background !== undef
   console.error('--focus, --minutes and --background are supported by invite.')
   process.exit(1)
 }
-if ((values.yes || values.sha256 !== undefined || values.force || values.pack !== undefined || values.all || values.purge || values.out !== undefined || values.dir !== undefined) && command !== 'ext') {
-  console.error('--yes, --sha256, --force, --pack, --all, --purge, --out and --dir are supported by ext.')
+if ((values.yes || values.sha256 !== undefined || values.force || values.all || values.purge || values.out !== undefined || values.dir !== undefined) && command !== 'ext') {
+  console.error('--yes, --sha256, --force, --all, --purge, --out and --dir are supported by ext.')
+  process.exit(1)
+}
+if (values.pack !== undefined && command !== 'ext' && command !== 'agent') {
+  console.error('--pack is supported by ext and agent.')
+  process.exit(1)
+}
+const agentFlags = ['avatar', 'provider', 'model', 'effort', 'specialties', 'ownership', 'day-to-day', 'description', 'thread', 'agent', 'text', 'request'] as const
+if (agentFlags.some(flag => values[flag] !== undefined) && command !== 'agent') {
+  console.error(`${agentFlags.map(flag => '--' + flag).join(', ')} are supported by agent.`)
   process.exit(1)
 }
 if (values.check && command !== 'deploy') {
@@ -375,6 +409,13 @@ try {
     const link = `http://localhost:${info.port}/console/#token=${encodeURIComponent(token)}`
     if (values.open) (await import('node:child_process')).spawn('open', [link], { stdio: 'ignore', detached: true }).unref()
     else console.log(link)
+  } else if (command === 'packs') {
+    if (rest.length) throw Error('Usage: wolfpackctl packs')
+    const { runPacksCommand } = await import('./agents-cli.ts')
+    await runPacksCommand(call, values)
+  } else if (command === 'agent') {
+    const { runAgentCommand } = await import('./agents-cli.ts')
+    await runAgentCommand(call, rest, values)
   } else if (command === 'stop') {
     process.kill(info.pid, 'SIGTERM')
     console.log(`Stopping wolfpackd (pid ${info.pid}).`)

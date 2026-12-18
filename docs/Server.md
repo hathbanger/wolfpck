@@ -325,6 +325,10 @@ node server/ctl.ts [--root <dir>] <command>
 | `deploy [--check]` | Update the live server to the latest `origin/main`: hold new work, wait until running work finishes and no Pack has a running task, fast-forward the checkout, build and restart. A failed build puts the checkout back and releases the hold. It refuses when the live commit is not on `main`, the checkout has uncommitted changes, or the update changes `package.json`/`package-lock.json` (run `npm ci` first). `--check` only reports how far behind `main` the server is. |
 | `rollback` | Undo the last deploy, rebuild the live checkout and request a daemon restart if it is running. |
 | `stop` | Send the current daemon a graceful stop signal. A loaded KeepAlive LaunchAgent can start its replacement. |
+| `packs` | List Pack ids and names (the `packs` command). |
+| `agent list --pack <id\|name>` | List the Pack's agents with model, personal chat thread and role, read from the Pack snapshot. |
+| `agent create --pack <id\|name> --name <n> --role <text\|@file> [--provider <p>] [--model <m>] [--effort <e>] [--avatar <c>] [--specialties …] [--ownership …] [--day-to-day …] [--description …] [--request <uuid>]` | Add an agent (the `agent` command) and print its personal chat thread. Without `--provider` and `--model`, it uses the binding most agents in the Pack share; a tie goes to the most recently added agent. With only one of them, it picks the most common match. `--avatar` defaults to the first letter of the name. |
+| `agent message --pack <id\|name> (--thread <id> \| --agent <name>) --text <text\|@file> [--request <uuid>]` | Send a message as the owner (the `message` command with `connectedOwner`). `--agent` picks the agent's personal chat and fails if it has more than one. |
 
 Use `--help` to print the reference.
 
@@ -332,7 +336,9 @@ To use the same Codex sign-in in a supervised local daemon, install with `node s
 
 `wolfpackctl logs` reads only `<root>/server/wolfpackd.stdout.log`, the stdout file configured by `wolfpackctl install`. Every daemon record has a UTC `at` timestamp and a fixed `event`. `start` marks startup; `ready` means the runtime and listeners are up. The text view shows timestamps and allowlisted event names. `logs --json` also includes the HTTP `status` for `command.failed` and `auth.failed` and the exit `code` for `runtime.child.exit` (`null` if signaled). Neither view prints request bodies, authorization values, or exception text. The periodic `Snapshots:` diagnostic goes to stderr.
 
-`status`, `review-proof`, `restart`, `pair`, `devices`, `revoke`, and `prune` each support `--json` for a single result. Treat pairing codes as sensitive in either format.
+`status`, `review-proof`, `restart`, `pair`, `devices`, `revoke`, `prune`, `packs` and `agent` each support `--json` for a single result. Treat pairing codes as sensitive in either format.
+
+`--pack` and `--agent` take a name (case-insensitive) or an id; an ambiguous name fails and lists the ids. A value of `@path` is read from that file, `@-` from stdin, and `@@…` passes text that starts with `@`. `agent create` and `agent message` generate a request id and resend it if the connection fails, so the server applies the call once. Pass the same `--request <uuid>` to make a rerun of the whole command idempotent: `agent create` returns the original thread and `agent message` sends once. The `agent` command refuses a reused request with a different setup, or one whose agent was since removed.
 
 `wolfpackctl restart` requires a running macOS LaunchAgent matching the requested root. It requests graceful shutdown and waits for launchd’s replacement to be ready. It does not restart desktop-managed or manually started servers. `wolfpackctl import <profile>` remains an offline operation: quit the source desktop normally and stop the destination server before importing. It copies missing Packs and preferences, then the Pack secrets: sealed secrets are copied as they are (the login Keychain master key is shared by the profile and the server root on this Mac), and secrets that older desktop versions kept under `secure/` are decrypted with the desktop's protected storage inside the import helper and resealed for the server. A secret already on the server is never replaced. It prints how many secrets moved, were already there and failed, lists each failed one, and exits 2 if any failed (`server/profile-import.ts`).
 
@@ -403,6 +409,7 @@ In a group chat the desktop folds each run of consecutive code-tool results (`co
 | `server/relay.ts` | Desktop-only work, sent to the connected desktop. |
 | `server/lock.ts` | Single-writer lock. |
 | `server/ctl.ts` | `wolfpackctl`. |
+| `server/agents-cli.ts` | `wolfpackctl packs` and `agent`: Pack and agent name resolution, the default binding and idempotent requests. |
 | `server/interviews/` | Seat interview store, interviewer and pages. |
 | `server/pages/` | Page lookup across Packs, the public `/p/` routes and the HTML, Markdown and JSON renderers. |
 | `server/rooms.ts` | The outside-agent seat API and the default agent-key verifier. |
