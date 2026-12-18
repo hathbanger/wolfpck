@@ -65,7 +65,7 @@
     "proof:second-request": "npm run build && node scripts/second-request-desktop-proof.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "0.129.0",
+    "@anthropic-ai/sdk": "1.21.0",
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@fontsource-variable/instrument-sans": "5.3.1",
@@ -86,7 +86,7 @@
     "@simplewebauthn/server": "^14.2.0",
     "class-variance-authority": "0.7.1",
     "d3-force": "^3.0.0",
-    "ignore": "7.0.17",
+    "ignore": "7.0.18",
     "lucide-react": "1.84.0",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm": "3.1.0",
@@ -112,7 +112,7 @@
     "@types/d3-force": "^3.0.10",
     "@types/node": "26.6.11",
     "@types/pdfkit": "0.17.7",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "electron": "45.7.0",
     "prettier": "3.10.1",

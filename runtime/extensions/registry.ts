@@ -10,6 +10,7 @@ import type {
 } from './api.ts'
 import { readManifest, resolveSettings, type ExtensionManifest } from './manifest.ts'
 import { installedStamp, readInstalled, versionDir } from './installed.ts'
+import { roleAliases } from './role-aliases.ts'
 
 export type LoadedExtension = {
   manifest: ExtensionManifest
@@ -133,7 +134,11 @@ export async function loadExtensions(root: string, force = false) {
     catch (error) { failures.push(`${record.id}: ${error instanceof Error ? error.message : String(error)}`) }
   }
   loaded.clear()
-  for (const e of next) loaded.set(e.manifest.id, e)
+  roleAliases.clear()
+  for (const e of next) {
+    loaded.set(e.manifest.id, e)
+    for (const [name, role] of Object.entries(e.definition.roleAliases ?? {})) roleAliases.set(name.toLowerCase(), role.toLowerCase())
+  }
   current = { root, stamp }
   changed()
   for (const failure of failures) console.error('Extension not loaded: ' + failure)

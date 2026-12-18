@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -9,6 +9,8 @@ import test from 'node:test'
 import { browserCache, commandPolicy } from '../runtime/sandbox/seatbelt.ts'
 
 const require = createRequire(import.meta.url)
+const headlessShell = (JSON.parse(readFileSync(join(dirname(require.resolve('playwright-core/package.json')), 'browsers.json'), 'utf8')) as { browsers: { name: string; revision: string }[] }).browsers.find(b => b.name === 'chromium-headless-shell')
+const installedShell = !!headlessShell && existsSync(join(browserCache, `chromium_headless_shell-${headlessShell.revision}`))
 
 test('Agent commands that may write the workspace can reach the network; read-only and default commands cannot', { skip: process.platform !== 'darwin' }, async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'net-root-')))
@@ -49,7 +51,7 @@ test('Workspace-writing commands may serve a local preview; read-only commands m
   }
 })
 
-test('Agent commands that may write the workspace can launch Chromium from the shared browser cache', { skip: process.platform !== 'darwin' || !existsSync(browserCache) }, async () => {
+test('Agent commands that may write the workspace can launch Chromium from the shared browser cache', { skip: process.platform !== 'darwin' || !installedShell }, async () => {
   const root = dirname(dirname(realpathSync(require.resolve('playwright/package.json'))))
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'chromium-scratch-')))
   const node = realpathSync(process.execPath)

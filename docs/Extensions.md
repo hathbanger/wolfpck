@@ -154,6 +154,10 @@ They run once per Pack, when the extension is first used there. Write idempotent
 
 `principal({ p, task, connector, settings })` returns `{ facts, operator?, guard? }`. `facts` land in `Principal.ext[<id>]` and reach `allowed`, `prompt` and `ctx.facts`. `operator: true` marks the requester as a connector operator. `guard` runs before each call and should throw when a grant was revoked.
 
+#### Role aliases
+
+`roleAliases` maps an agent name to a named role in [docs/Wolfpack_Agent_Prompts.md](Wolfpack_Agent_Prompts.md), so an agent with another name gets that role's prompt. For example, `roleAliases: { Nova: 'Juno' }` gives an agent named Nova the coordinator prompt. Names match case-insensitively. A documented role name always wins over an alias.
+
 #### Hooks
 
 | Hook | Called for |

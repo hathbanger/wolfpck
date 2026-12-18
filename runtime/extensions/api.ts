@@ -139,6 +139,7 @@ export type ExtensionDefinition = {
   tools?: Record<string, ExtensionTool>
   migrations?: readonly ExtensionMigration[]
   principal?: (ctx: PrincipalContext) => PrincipalGrant | undefined
+  roleAliases?: Readonly<Record<string, string>>
   hooks?: {
     prompt?: (c: Principal, ctx: ExtensionBase & { p: Pack; facts: Readonly<Record<string, unknown>> }) => string | undefined
     ownerIntents?: readonly OwnerIntent[]
