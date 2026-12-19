@@ -849,17 +849,18 @@ test('verified Slack owner routes one exact PDF and bounded task to a named Pack
   const noReply = target.claim()!
   assert.equal(noReply.id,waiting.task)
   target.finish(noReply,'completed')
-  syncAlphaReceipts(packs)
-  syncAlphaReceipts(packs)
+  const retryAt = Date.now()
+  syncAlphaReceipts(packs,retryAt)
+  syncAlphaReceipts(packs,retryAt)
   assert.deepEqual(slackChannelReplies(p,scope,[retry.origin]).map(reply=>reply.text),['Nova finished the task, but a DM reply is still unconfirmed.'])
   const decoyThread = target.agent('Decoy','Another member','D',{provider:'ollama',model:'fixture'})
   const decoy = target.one('select owner from threads where id=?',decoyThread).owner
   target.event(dest,noReply.id,decoy,'text',{text:'A reply from another member.'})
-  syncAlphaReceipts(packs)
+  syncAlphaReceipts(packs,retryAt+1000)
   assert.equal(slackChannelReplies(p,scope,[retry.origin]).length,1)
   target.event(dest,noReply.id,member,'text',{text:'A late genuine Nova reply.'})
-  syncAlphaReceipts(packs)
-  syncAlphaReceipts(packs)
+  syncAlphaReceipts(packs,retryAt+3000)
+  syncAlphaReceipts(packs,retryAt+3000)
   assert.deepEqual(slackChannelReplies(p,scope,[retry.origin]).map(reply=>reply.text),['Nova finished the task, but a DM reply is still unconfirmed.','Nova replied in the Widgets Pack DM.'])
   const automatic = ownerTurn('Ask Nova for a public capability, then post the actual short answer in this thread.')
   const auto = alphaHandoff(p,automatic.principal,{...request,request:'Verify a public capability',criteria:'One source-linked answer'}) as {task:string;assignment:string}

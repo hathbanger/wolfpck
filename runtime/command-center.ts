@@ -2,7 +2,7 @@ import { requestedReadOnlyScope, strictestReadOnlyScope, type ReadOnlyScope } fr
 import { lookupPeopleBindings } from './people.ts'
 import { addressedAlternatives, asksForAssignmentApproval, ownerCommandText, wantsQuestionDraft } from './consultation.ts'
 import { nativeXHandoffIntent } from './x-dm-intent.ts'
-import { slackAlphaOwner, slackChannelTask } from './slack-channel.ts'
+import { slackAlphaOwner, slackChannelTask, slackOwnerPairing } from './slack-channel.ts'
 import { saveSlackForwards, type SlackForwards } from './slack-forwarding.ts'
 import type { SlackChannelInput } from './slack-attachments.ts'
 import type { ConnectedAssignment } from './connected-message-contract.ts'
@@ -17,7 +17,7 @@ import { JobBudgetError, Pack } from './store.ts'
 import { commandCenterPack } from './command-center-id.ts'
 import { commandCenterDeck } from './command-center-home.ts'
 import { workshopIdentity } from './workshop/workspace.ts'
-import { conversationTasks, trackConversationWork } from './conversation-work.ts'
+import { conversationTask, trackConversationWork } from './conversation-work.ts'
 import { routineTitles } from './routine-kinds.ts'
 import { frontierModel } from './team-tailor.ts'
 import { KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
@@ -49,6 +49,13 @@ const reviewSchema = `
     receipts text not null
   );
   create index if not exists chief_review_turns_lead on chief_review_turns(lead);
+  create table if not exists chief_receipt_summaries(
+    assignment text not null references chief_assignments(id),
+    notice text not null, review text not null references chief_review_turns(task),
+    reply text, attempts integer not null default 0, retry_at integer not null default 0,
+    primary key(assignment,notice)
+  );
+  create index if not exists chief_receipt_summaries_review on chief_receipt_summaries(review) where reply is null;
   create table if not exists chief_followups(
     assignment text primary key references chief_assignments(id),
     review text not null references chief_review_turns(task),
@@ -91,6 +98,17 @@ export function linkCommandCenter(packs: Set<Pack>) {
     center.tx(()=>{
       center.db.exec(briefsSchema)
       center.db.exec(reviewSchema)
+      // Older runtimes marked a receipt noticed at enqueue, not at delivery.
+      // Link the exact saved review and let the normal receiver check settle it.
+      center.run(`insert or ignore into chief_receipt_summaries(assignment,notice,review)
+        select a.id,a.notice,r.task from chief_assignments a join chief_review_turns r on r.lead=a.lead
+        join json_each(r.receipts) j on json_extract(j.value,'$.assignment')=a.id
+        where a.notice=(case when json_extract(j.value,'$.state') in ('completed','cancelled') then 'task-final/'
+          when json_extract(j.value,'$.state') in ('blocked','failed','interrupted') then 'final/' else 'input/' end)
+          ||json_extract(j.value,'$.state')||'/'||coalesce(json_extract(j.value,'$.event'),'undefined')
+        order by r.rowid desc`)
+      center.run(`update chief_assignments set notice='' where exists(select 1 from chief_receipt_summaries s
+        where s.assignment=chief_assignments.id and s.notice=chief_assignments.notice and s.reply is null)`)
       center.db.exec(forwardSchema)
       center.run("update agents set name=? where id=? and name='Chief of Staff'",chiefName,chief.member)
     })
@@ -275,10 +293,12 @@ export function chiefConnectorReplies(p: Pack, source: string, origins: string[]
     from events e left join chief_review_turns review on review.task=e.task
     join conversation_work w on w.task=coalesce(review.lead,e.task)
     join events origin on origin.id=w.origin and json_extract(origin.body,'$.chiefConnector')=?
+    join tasks original on original.id=w.task join roots origin_root on origin_root.id=original.root
     left join cards c on e.kind='card' and c.id=json_extract(e.body,'$.id')
     left join operations o on e.kind='approval' and o.id=json_extract(e.body,'$.id')
     where e.thread=? and w.origin in(select value from json_each(?))
-    and not exists(select 1 from hidden_messages h where h.event=e.id)
+    and not exists(select 1 from hidden_messages h where h.event in (e.id,origin.id))
+    and (review.task is null or (origin_root.cancelled=0 and original.state!='cancelled'))
     and (e.kind!='text' or not exists(select 1 from chief_followups f where f.review=e.task))
     and (e.kind='text' and e.author=? or e.kind='error' and e.author='system'
       or c.state='pending' and c.kind='input' or o.state='pending')
@@ -389,7 +409,7 @@ function destinationState(packs: Set<Pack>, a: Row, full = false) {
     return {state,pack:a.pack,thread:a.thread,task:d.id,result,councils,
       event:undefined,agent:a.member,packName:p.one('select name from pack').name}
   }
-  const task = conversationTasks(p,a.thread,a.member).find(row=>row.id===d.id)
+  const task = conversationTask(p,a.thread,a.member,d.id)
   // A background handoff can finish the lead's first turn before its worker
   // and the lead's continuation finish. The assignment receipt follows the job.
   const background = p.rows(`select distinct t.id,t.state from background_assignments b
@@ -497,13 +517,15 @@ function alphaScope(p: Pack, root: string) {
   const packs = destinationScope.get(p)
   if (!request?.policy || !packs?.has(p) || !slackAlphaOwner(p,request.scope))
     throw new KitError('denied','This Slack request has no active owner-authorized Pack handoff route.')
-  const origin = p.one(`select t.id task,t.thread,t.owner member,t.input,e.id origin,e.body
+  const origin = p.rows(`select t.id task,t.thread,t.owner member,t.input,e.id origin,e.body
     from tasks t join events e on e.task=t.id and e.thread=t.thread
     join roots r on r.id=t.root join slack_conversations s on s.thread=t.thread
     where t.root=? and t.parent is null and r.cancelled=0 and s.home=?
       and e.author='system' and json_type(e.body,'$.slackRequester')='object'
-      and not exists(select 1 from hidden_messages x where x.event=e.id)`,root,request.scope.thread)
-  const leads = (request.policy.alphaHandoffs ?? []).flatMap(route=>{
+      and not exists(select 1 from hidden_messages x where x.event=e.id)`,root,request.scope.thread)[0]
+  if (!origin) throw new KitError('denied','The original Slack request is no longer available for handoff.')
+  const routes = request.policy.alphaHandoffs ?? []
+  const leads = routes.flatMap(route=>{
     const target = lookup(packs,route.pack)
     if (!target || target===p) return []
     const lead = target.rows(`select h.id thread,a.id member,a.name from app_threads h
@@ -512,7 +534,7 @@ function alphaScope(p: Pack, root: string) {
     return lead.length===1 ? [{target,pack:target.id,packName:String(target.one('select name from pack').name),
       member:String(lead[0].member),thread:String(lead[0].thread),name:String(lead[0].name)}] : []
   })
-  return {origin,leads,packs}
+  return {origin,leads,packs,routes}
 }
 
 const alphaJournal = `create table if not exists alpha_handoffs(
@@ -520,6 +542,19 @@ const alphaJournal = `create table if not exists alpha_handoffs(
   pack text not null, member text not null, thread text not null, request text not null,
   criteria text not null, created integer not null, notice text not null default ''
 )`
+
+const alphaReceiptSchedule = `create table if not exists alpha_receipt_schedule(
+  assignment text primary key references alpha_handoffs(id),
+  attempts integer not null, next_at integer, reason text not null
+)`
+const alphaScheduleReady = new WeakSet<Pack>()
+
+function scheduleAlphaReceipt(p:Pack, a:Row, now:number, reason:string, terminal = false) {
+  const attempts = a.reason===reason ? Number(a.attempts)+1 : 1
+  const delay = Math.min(60_000,1000 * 2 ** Math.min(attempts-1,6))
+  p.run(`insert into alpha_receipt_schedule values(?,?,?,?) on conflict(assignment) do update set
+    attempts=excluded.attempts,next_at=excluded.next_at,reason=excluded.reason`,a.id,attempts,terminal ? null : now+delay,reason)
+}
 
 // A completed Pack reply can return automatically when the original verified
 // owner explicitly asked for the result in that same Slack thread.
@@ -686,25 +721,80 @@ export function alphaHandoff(p: Pack,c: Principal,input: Row) {
   return deliverAlpha(p,assignment,scope)
 }
 
-export function syncAlphaReceipts(packs: Set<Pack>) {
+export function syncAlphaReceipts(packs: Set<Pack>, now = Date.now()) {
   for (const p of packs) {
-    if (!p.rows("select 1 from sqlite_master where name='alpha_handoffs'").length) continue
-    for (const a of p.rows("select * from alpha_handoffs where notice in ('','unconfirmed') order by created limit 20")) {
+    if (!alphaScheduleReady.has(p)) {
+      if (!p.rows("select 1 from sqlite_master where name='alpha_handoffs'").length) continue
+      p.db.exec(alphaReceiptSchedule)
+      alphaScheduleReady.add(p)
+    }
+    // New arrivals become due at creation, not at time zero. Otherwise a full
+    // batch of fresh work can indefinitely jump ahead of already-due retries.
+    for (const a of p.rows(`select a.*,s.attempts,s.reason from alpha_handoffs a left join alpha_receipt_schedule s on s.assignment=a.id
+      where a.notice in ('','unconfirmed') and (s.assignment is null or s.next_at<=?)
+      order by coalesce(s.next_at,a.created),a.created,a.id limit 20`,now)) {
+      if (p.rows("select 1 from roots r join tasks t on t.root=r.id where r.id=? and t.id=? and (r.cancelled=1 or t.state='cancelled')",a.root,a.lead).length) {
+        scheduleAlphaReceipt(p,a,now,'origin_cancelled',true)
+        continue
+      }
+      if (!p.rows(`select 1 from events e where e.id=? and e.task=? and e.author='system'
+        and json_type(e.body,'$.slackRequester')='object' and not exists(select 1 from hidden_messages h where h.event=e.id)`,a.origin,a.lead).length) {
+        scheduleAlphaReceipt(p,a,now,'origin_revoked',true)
+        continue
+      }
+      const request = slackChannelTask(p,a.root)
+      if (!request?.policy) {
+        scheduleAlphaReceipt(p,a,now,'origin_unavailable')
+        continue
+      }
+      if (!request.policy.alphaHandoffs?.some(route=>route.pack===a.pack && route.member===a.member)) {
+        scheduleAlphaReceipt(p,a,now,'binding_revoked',true)
+        continue
+      }
+      const pairing = slackOwnerPairing(p,request.scope)
+      if (pairing!=='paired') {
+        scheduleAlphaReceipt(p,a,now,pairing==='revoked' ? 'owner_pairing_revoked' : 'origin_unavailable',pairing==='revoked')
+        continue
+      }
       let scope:ReturnType<typeof alphaScope>
-      try { scope=alphaScope(p,a.root) } catch { continue }
+      try { scope=alphaScope(p,a.root) } catch (error) {
+        if (!(error instanceof KitError) || error.outcome!=='denied') throw error
+        scheduleAlphaReceipt(p,a,now,'origin_unauthorized')
+        continue
+      }
+      if (scope.origin.origin!==a.origin || scope.origin.task!==a.lead) {
+        scheduleAlphaReceipt(p,a,now,'binding_revoked',true)
+        continue
+      }
       const target = lookup(packs,a.pack)
-      if (!target) continue
+      if (!target) {
+        scheduleAlphaReceipt(p,a,now,'destination_unavailable')
+        continue
+      }
+      if (!scope.leads.some(lead=>lead.pack===a.pack && lead.member===a.member && lead.thread===a.thread)) {
+        scheduleAlphaReceipt(p,a,now,'destination_binding_revoked',true)
+        continue
+      }
       if (!target.rows('select 1 from tasks where root=? and parent is null',a.id).length) {
-        try { deliverAlpha(p,a,scope) } catch { continue }
+        try { deliverAlpha(p,a,scope) } catch {
+          scheduleAlphaReceipt(p,a,now,'dispatch_unconfirmed')
+          continue
+        }
       }
       const result = destinationState(packs,a)
-      if (!terminal.has(result.state)) continue
+      if (!terminal.has(result.state)) {
+        scheduleAlphaReceipt(p,a,now,'recipient_pending')
+        continue
+      }
       const verifiedReply = result.state==='completed' && result.event && target.rows(`select e.id from events e
         join tasks t on t.id=e.task and t.thread=e.thread where e.id=? and t.root=?
         and e.thread=? and e.author=? and e.kind='text' and length(trim(json_extract(e.body,'$.text')))>0
         and not exists(select 1 from hidden_messages x where x.event=e.id)`,result.event,a.id,a.thread,a.member)[0]?.id
       const notice = result.state==='completed' && !verifiedReply ? 'unconfirmed' : result.state
-      if (notice===a.notice) continue
+      if (notice===a.notice) {
+        scheduleAlphaReceipt(p,a,now,'reply_unconfirmed')
+        continue
+      }
       const name = target.one('select name from active_agents where id=?',a.member).name
       const text = notice==='completed' ? name+' replied in the '+result.packName+' Pack DM.'
         : notice==='unconfirmed' ? name+' finished the task, but a DM reply is still unconfirmed.'
@@ -714,6 +804,7 @@ export function syncAlphaReceipts(packs: Set<Pack>) {
           const body = {text,conversationTurn:a.origin,alphaHandoffReceipt:{assignment:a.id,task:result.task,event:verifiedReply || undefined,pack:a.pack,thread:a.thread,state:notice}}
           const event = p.event(scope.origin.thread,a.lead,scope.origin.member,'text',body)
           p.run('update alpha_handoffs set notice=? where id=?',notice,a.id)
+          scheduleAlphaReceipt(p,a,now,notice==='unconfirmed' ? 'reply_unconfirmed' : notice,notice!=='unconfirmed')
           if (notice==='completed' && alphaReturnRequested(String(scope.origin.input))) {
             try {
               const reply = alphaResults(p,{root:a.root,member:scope.origin.member,guard:()=>{}},{action:'result',assignment:a.id},scope)
@@ -1071,7 +1162,21 @@ export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:Connect
   if (input.action==='status') {
     const rows = p.rows('select * from chief_assignments where (? is null or id=?) order by created desc limit 16',
       input.assignment ?? null,input.assignment ?? null)
-    return {assignments:rows.map(a=>({assignment:a.id,request:a.request,...destinationState(packs,a)}))}
+    const origin = p.one(`select coalesce((select lead from chief_review_turns where task=?),?) id`,lead.task,lead.task).id
+    const connector = p.rows(`select 1 from events where task=? and author='owner'
+      and json_type(body,'$.chiefConnector')='text'`,origin).length
+    const chief = chiefChat(p)
+    return {assignments:rows.filter(a=>chief && (!connector || a.lead===origin) && chiefSummaryOrigin(p,chief,a.lead)).map(a=>{
+      const recipient = destinationState(packs,a)
+      const summary = p.rows(`select s.review,e.id reply,e.task from chief_receipt_summaries s
+        join chief_review_turns r on r.task=s.review left join events e on e.id=s.reply
+        and not exists(select 1 from hidden_messages h where h.event=e.id)
+        where s.assignment=? and s.notice=? order by r.rowid desc limit 1`,a.id,chiefReceiptNotice(recipient))[0]
+      return {assignment:a.id,request:a.request,...recipient,
+        ...(!('councils' in recipient) && (summary || recipient.state==='completed') && {summary:summary?.reply
+          ? {state:'verified',task:summary.task,event:summary.reply}
+          : {state:'pending',task:summary?.review}})}
+    })}
   }
   const plan = prepareChiefAssignment(p,{packs,lead},input,connected)
   const {id,pack,member,target,dest,request,criteria,origin,review,previous,owner,choice,forwarded} = plan
@@ -1103,16 +1208,88 @@ function chiefFollowupCount(p: Pack, lead: string) {
   return p.one(`select count(*) n from chief_followups f join chief_assignments a on a.id=f.assignment where a.lead=?`,lead).n as number
 }
 
-export function syncChiefReceipts(packs: Set<Pack>) {
+function chiefReceiptNotice(r: {state:string;event?:string|null}) {
+  return (r.state==='completed' || r.state==='cancelled' ? 'task-final/' : terminal.has(r.state) ? 'final/' : 'input/')+r.state+'/'+r.event
+}
+
+function chiefSummaryOrigin(p:Pack, chief:Row, lead:string) {
+  return p.rows(`select 1 from chief_requests q join tasks t on t.id=q.task join roots r on r.id=t.root
+    join conversation_work w on w.task=t.id and w.thread=t.thread
+    join events e on e.id=w.origin and e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
+    where q.task=? and t.thread=? and t.owner=? and t.parent is null and r.cancelled=0 and t.state!='cancelled'
+      and not exists(select 1 from hidden_messages h where h.event=e.id)`,lead,chief.thread,chief.member).length>0
+}
+
+// A review has its own execution root; it does not outlive the owner authority of the originating request.
+export function guardChiefSummaryOrigin(p:Pack, task:string) {
+  if (p.id!==commandCenterPack) return
+  const chief = chiefChat(p)
+  const review = chief && p.rows(`select r.lead from chief_review_turns r where r.task=?
+    and exists(select 1 from chief_receipt_summaries s where s.review=r.task)`,task)[0]
+  if (chief && review && !chiefSummaryOrigin(p,chief,review.lead))
+    throw new KitError('denied','The originating Chief request is no longer authorized.')
+}
+
+function reconcileChiefSummaries(p:Pack, chief:Row, now:number) {
+  for (const review of p.rows(`select r.task,r.lead,t.state,t.root from chief_review_turns r join tasks t on t.id=r.task
+    where t.owner=? and t.thread=? and exists(select 1 from chief_receipt_summaries s where s.review=r.task and s.reply is null)
+    order by r.rowid desc`,chief.member,chief.thread)) {
+    if (!chiefSummaryOrigin(p,chief,review.lead)) continue
+    p.tx(()=>{
+      const followups = p.rows('select assignment,prior from chief_followups where review=?',review.task)
+      // Intermediate text is deliberately withheld from the owner connector if the review requested follow-up.
+      // Such a receipt settles only when the linked follow-up's review has an owner-visible reply.
+      const reply = !followups.length && review.state==='completed' && p.rows(`select e.id from events e
+        where e.task=? and e.thread=? and e.author=? and e.kind='text'
+          and length(trim(json_extract(e.body,'$.text')))>0 and json_type(e.body,'$.chiefReceipt') is null
+          and json_type(e.body,'$.draft') is null and not exists(select 1 from hidden_messages h where h.event=e.id)
+        order by e.rowid desc limit 1`,review.task,chief.thread,chief.member)[0]?.id
+      const pending = p.rows('select assignment,notice,attempts,retry_at from chief_receipt_summaries where review=? and reply is null',review.task)
+      for (const row of pending) {
+        const successors = followups.filter(f=>f.prior===row.assignment)
+        // If a batched review followed up on another receipt, its eventual visible reply covers the batch.
+        const replies = (successors.length ? successors : followups).map(f=>p.rows(`select s.reply
+          from chief_receipt_summaries s join events e on e.id=s.reply
+          where s.assignment=? and s.notice like 'task-final/%' and not exists(select 1 from hidden_messages h where h.event=e.id)
+          order by e.rowid desc limit 1`,f.assignment)[0]?.reply)
+        const visible = reply || (replies.length && replies.every(Boolean) && replies.at(-1))
+        if (!visible) continue
+        p.run('update chief_receipt_summaries set reply=? where assignment=? and notice=?',visible,row.assignment,row.notice)
+        p.run('update chief_assignments set notice=? where id=?',row.notice,row.assignment)
+      }
+      if (followups.length || !['blocked','interrupted'].includes(review.state) || !pending.length ||
+          pending.some(row=>row.retry_at>now)) return
+      // Only the synthesis can retry. If it made a tool call or needs approval, keep it pending
+      // for normal owner reconciliation instead of automatically replaying a possibly uncertain effect.
+      if (p.rows(`select 1 from operations where task=? union all select 1 from kit_activity where root=?
+        union all select 1 from cards where task=? and state='pending' union all select 1 from tasks where parent=?`,
+        review.task,review.root,review.task,review.task).length) return
+      const error = p.rows("select body from events where task=? and kind='error' order by rowid desc limit 1",review.task)[0]
+      if (error) {
+        const reason = JSON.parse(error.body)
+        if (reason.budgetLimit || reason.text==='Root job budget exhausted') return
+      }
+      if (p.one('select cancelled from roots where id=?',review.root).cancelled) return
+      const attempts = Math.max(...pending.map(row=>Number(row.attempts)))+1
+      p.retry(review.task)
+      p.run('update chief_receipt_summaries set attempts=?,retry_at=? where review=? and reply is null',
+        attempts,now+Math.min(300_000,5000*2**Math.min(attempts-1,6)),review.task)
+    })
+  }
+}
+
+export function syncChiefReceipts(packs: Set<Pack>, now = Date.now()) {
   const p = linkCommandCenter(packs)
   const chief = chiefChat(p)
   if (!p || !chief) return
+  reconcileChiefSummaries(p,chief,now)
   const changed = new Map<string,{ notice:string; receipt:Row }[]>()
   for (const a of p.rows(`select a.* from chief_assignments a join tasks lead on lead.id=a.lead
       left join chief_followups f on f.assignment=a.id left join tasks review on review.id=f.review
       where lead.state not in ('queued','running','cancelled') and
         (review.id is null or review.state not in ('queued','running','cancelled'))
         and a.notice not like 'task-final/%' and a.notice not like 'council/final' order by a.created`)) {
+    if (!chiefSummaryOrigin(p,chief,a.lead)) continue
     const r = destinationState(packs,a,true)
     if ('councils' in r && r.councils) {
       const final = terminal.has(r.state) || r.state==='stopped'
@@ -1135,8 +1312,8 @@ export function syncChiefReceipts(packs: Set<Pack>) {
       p.run('update chief_assignments set notice=? where id=?','task-'+a.notice,a.id)
       continue
     }
-    const notice = (r.state==='completed' || r.state==='cancelled' ? 'task-final/' : terminal.has(r.state) ? 'final/' : 'input/')+r.state+'/'+r.event
-    if (notice===a.notice) continue
+    const notice = chiefReceiptNotice(r)
+    if (notice===a.notice || p.rows(`select 1 from chief_receipt_summaries where assignment=? and (notice=? or reply is null)`,a.id,notice).length) continue
     const items = changed.get(a.lead) ?? []
     items.push({notice,receipt:{assignment:a.id,request:a.request,criteria:a.criteria,...r}})
     changed.set(a.lead,items)
@@ -1167,7 +1344,7 @@ export function syncChiefReceipts(packs: Set<Pack>) {
     p.run('insert into chief_requests values(?)',task)
     p.run('insert into chief_review_turns values(?,?,?)',task,lead,JSON.stringify(receipts))
     for (const {notice,receipt} of items)
-      p.run('update chief_assignments set notice=? where id=?',notice,receipt.assignment)
+      p.run('insert into chief_receipt_summaries(assignment,notice,review) values(?,?,?)',receipt.assignment,notice,task)
   })
 }
 

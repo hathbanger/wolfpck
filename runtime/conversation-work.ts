@@ -272,6 +272,15 @@ const projection = `select w.task id,w.thread,w.origin,w.title,w.revision,w.appl
   left join (select id,(select json_object('state',o.state,'detail',o.detail,'updated',o.updated)
     from conversation_delivery_status o where o.task=tracked.id
     order by ${deliveryOrder} limit 1) delivery from tasks tracked) d on d.id=t.id`
+function parseConversationTask(row: Row): Row {
+  return { ...row, updatePayload: JSON.parse(row.updatePayload ?? '{}') }
+}
+
+export function conversationTask(p: Pack, thread: string, member: string, id: string): Row | undefined {
+  const [row] = p.rows(projection + ' where w.task=? and w.thread=? and t.owner=?', id, thread, member)
+  return row && parseConversationTask(row)
+}
+
 export function conversationTasks(
   p: Pack,
   thread?: string,
@@ -284,10 +293,7 @@ export function conversationTasks(
         ' order by w.rowid desc',
       ...(thread ? (member ? [thread, member] : [thread]) : []),
     )
-    .map((row) => ({
-      ...row,
-      updatePayload: JSON.parse(row.updatePayload ?? '{}'),
-    }))
+    .map(parseConversationTask)
 }
 
 const liveTaskState: Record<string, LiveMessageBody['status']> = {

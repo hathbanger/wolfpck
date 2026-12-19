@@ -70,13 +70,18 @@ export function currentSlackChannel(p: Pack, scope: Omit<Scope,'root'>): Policy 
 // The connector's existing paired owner is the only Slack identity allowed to
 // invoke an explicitly configured cross-Pack route. Recheck on every dispatch.
 export function slackPairedOwner(p: Pack, scope: Request) {
+  return slackOwnerPairing(p,scope)==='paired'
+}
+
+export function slackOwnerPairing(p:Pack, scope:Request): 'paired'|'revoked'|'unavailable' {
   const policy = currentSlackChannel(p,scope)
-  if (!policy || policy.app!==scope.app) return false
+  if (!policy) return 'unavailable'
+  if (policy.app!==scope.app) return 'revoked'
   try {
     const db = new DatabaseSync(resolve(p.dir,'../../server/server.sqlite'),{readOnly:true,timeout:1000})
-    try { return db.prepare('select user from slack_owners where team=?').get(scope.team)?.user===scope.user }
+    try { return db.prepare('select user from slack_owners where team=?').get(scope.team)?.user===scope.user ? 'paired' : 'revoked' }
     finally { db.close() }
-  } catch { return false }
+  } catch { return 'unavailable' }
 }
 
 export function slackAlphaOwner(p: Pack, scope: Request) {

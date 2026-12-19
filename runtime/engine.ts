@@ -9,7 +9,7 @@ import { xMessageRecipient } from './x-dm-intent.ts'
 import { lookupPeople, xPersonRequest } from './people.ts'
 import { slackForwardContext } from './slack-forwarding.ts'
 import { extensionPrompts } from './extensions/registry.ts'
-import { chiefLiveStatusInstructions, chiefReviewTurn, chiefSlackContext, chiefPrincipal, chiefDeckReviewIntent, chiefDeckOpening, type chiefDeck } from './command-center.ts'
+import { chiefLiveStatusInstructions, chiefReviewTurn, guardChiefSummaryOrigin, chiefSlackContext, chiefPrincipal, chiefDeckReviewIntent, chiefDeckOpening, type chiefDeck } from './command-center.ts'
 import { deliverCouncilIssue, prepareCouncilOutputs } from './council-outputs.ts'
 import { telegramTaskScope } from './telegram-owner.ts'
 import { slackChannelTask } from './slack-channel.ts'
@@ -703,6 +703,7 @@ export class Engine {
       const telegramContext = telegramTaskScope(p,t.root)
       const telegramRepository = telegramContext?.repository
       const chiefReview = chiefReviewTurn(p,t.id)
+      if (chiefReview) guardChiefSummaryOrigin(p,t.id)
       const chiefSlack = chiefSlackContext(p,t.id)
       const chiefConnector = chiefPrincipal(p,t) && !!p.rows(`select 1 from events where task=coalesce((select lead from chief_review_turns where task=?),?) and author='owner'
         and json_extract(body,'$.chiefConnector') is not null limit 1`,t.id,t.id).length
@@ -2258,6 +2259,7 @@ export class Engine {
             ? agentWorking(p, t, segment, result.text.trim())
             : undefined
           const actions = personal && toolkitAllowed ? replyActions(p, t.id, ch.id, t.owner, segment) : {}
+          if (chiefReview) guardChiefSummaryOrigin(p,t.id)
           const causal = p.event(ch.id, t.id, t.owner, 'text', {
             text: savedWorking ? 'Updated my working note.' : result.text,
             ...(scheduled ? {routineId: scheduled.routine, routine: 'Routine · '+scheduled.slot+(scheduled.occurrences?' of '+scheduled.occurrences:'')} : {}),
