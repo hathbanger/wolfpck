@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -41,11 +42,11 @@ try {
   const report = () => page.getByRole('region', {name:'Homebase audit results',exact:true})
   const composer = () => page.getByRole('textbox', {name:'Message',exact:true})
   await button('Workshop').click()
-  await button('Chat with Auditor').click()
-  await expect(button('Chat with Auditor')).toHaveClass(/selected/)
+  await button('Chat with Sweep').click()
+  await expect(button('Chat with Sweep')).toHaveClass(/selected/)
   await expect(report().getByText('1 opportunity', {exact:true})).toBeVisible()
   await expect(report().getByText('Clear', {exact:true})).toBeVisible()
-  await expect(composer()).toHaveAttribute('placeholder','Message Auditor…')
+  await expect(composer()).toHaveAttribute('placeholder','Message Sweep…')
   const sidebar = page.getByRole('complementary', {name:'Homebase audit',exact:true})
   await expect(sidebar).toBeVisible()
   const sourceDb = new DatabaseSync(join(base, source.id, 'state.sqlite'))
@@ -66,8 +67,8 @@ try {
   await expect(composer()).toBeVisible()
   await transcript.getByRole('button', {name:'Open homebase audit',exact:true}).click()
   await expect(sidebar).toBeVisible()
-  await button('Chat with Auditor').click({button:'right'})
-  const agentMenu = page.getByRole('menu', {name:'Auditor',exact:true})
+  await button('Chat with Sweep').click({button:'right'})
+  const agentMenu = page.getByRole('menu', {name:'Sweep',exact:true})
   await expect(agentMenu).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(agentMenu).toHaveCount(0)
@@ -87,7 +88,7 @@ try {
   app = await launch()
   page = await app.firstWindow()
   await button('Workshop').click()
-  await button('Chat with Auditor').click()
+  await button('Chat with Sweep').click()
   await expect(report().getByText('1 opportunity', {exact:true})).toBeVisible()
   mkdirSync(join(homebase, 'coverage'))
   await button('Scan now').click()
@@ -96,6 +97,18 @@ try {
   await page.setViewportSize({width:480,height:730})
   await button('Review findings for Product fixture').click()
   await expect(button('Prepare cleanup draft')).toBeVisible()
+  // Introduce a real local registry only after the baseline and restart checks.
+  const git = (...args:string[]) => execFileSync('git', ['-C',homebase,...args], {encoding:'utf8'})
+  git('init','-b','main'); git('add','package-lock.json','pnpm-lock.yaml')
+  git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-m','fixture')
+  git('update-ref','refs/remotes/origin/main','HEAD')
+  git('worktree','add','-b','retained',join(homebase,'retained'))
+  const refs = git('show-ref'); const registry = git('worktree','list','--porcelain','-z')
+  await button('Scan now').click()
+  await expect(report().getByRole('heading', {name:'Registered Git worktrees'})).toBeVisible()
+  await expect(report().getByText(/2 registered; 2 shown;.*clean, merged into local origin\/main/)).toBeVisible()
+  await expect(report().getByText(/No deletion is authorized/)).toBeVisible()
+  assert.equal(git('show-ref'),refs); assert.equal(git('worktree','list','--porcelain','-z'),registry)
   console.log('Passed automatic Workshop audit, docked chat and side app, chat receipts and reopen, unsent draft, restart, rescanning, and narrow layout.')
 } finally {
   await app.close()

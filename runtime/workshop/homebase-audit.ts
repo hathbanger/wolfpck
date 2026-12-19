@@ -1,4 +1,5 @@
 import { lstat, opendir, realpath } from 'node:fs/promises'
+import { worktreePreview } from './worktree-preview.ts'
 import { randomInt } from 'node:crypto'
 import { join } from 'node:path'
 import { storedWorkspace } from '../pack-config.ts'
@@ -23,7 +24,7 @@ async function metadata(file: string) {
   }
 }
 
-export async function inspectHomebase(home: string): Promise<CleanupFinding[]> {
+export async function inspectHomebase(home: string, active?: ReadonlySet<string>): Promise<CleanupFinding[]> {
   if (await realpath(home) !== home || !(await lstat(home)).isDirectory())
     throw Error('Homebase is unavailable')
   const findings: CleanupFinding[] = []
@@ -78,6 +79,8 @@ export async function inspectHomebase(home: string): Promise<CleanupFinding[]> {
       next: 'Identify the builds used for rollback or verification before pruning older copies.',
     })
   }
+  const registry = await worktreePreview(home, active)
+  if (registry) findings.push(registry)
   return findings
 }
 
@@ -200,7 +203,7 @@ export class HomebaseAudits {
   private async run(workshop: Pack, packs: Set<Pack>, due: string[], now: number, requested: boolean) {
     for (const home of due) {
       if (workshop.one('select paused from pack').paused || !auditorThread(workshop)) break
-      const findings = await inspectHomebase(home).catch(() => null)
+      const findings = await inspectHomebase(home, new Set(homebases(packs).keys())).catch(() => null)
       if (![...packs].some(pack => storedWorkspace(pack).homebase === home)) continue
       workshop.run(`insert into homebase_audit_reports(home,checked,findings) values(?,?,?)
         on conflict(home) do update set checked=excluded.checked,findings=excluded.findings`,
