@@ -4,6 +4,7 @@ import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { z } from 'zod'
 import type { Pack } from '../store.ts'
 import {
+  KitError,
   packTools,
   sessionAllows,
   toolAudience,
@@ -11,7 +12,7 @@ import {
   type ToolId,
   type Principal,
 } from './contracts.ts'
-import { desktopImageStillShared, invoke, toolPresentation, workspaceToolAccess, type DesktopImageReceipt } from './host.ts'
+import { access, desktopImageStillShared, invoke, toolPresentation, workspaceToolAccess, type DesktopImageReceipt } from './host.ts'
 import { searchTools } from './tool-search.ts'
 import { requestsWindowPilot } from '../browser-intent.ts'
 import { randomUUID } from 'node:crypto'
@@ -57,14 +58,36 @@ export function taskDirectTools(tools: Available, query?: string) {
   return new Set([...general, ...relevant, toolFind, toolCall])
 }
 
-function receipt(outcome: 'ok' | 'denied', summary: string, data: unknown = null): Awaited<ReturnType<typeof invoke>> {
+type ToolReceipt = Awaited<ReturnType<typeof invoke>>
+function receipt(outcome: ToolReceipt['outcome'], summary: string, data: unknown = null): Awaited<ReturnType<typeof invoke>> {
   return { id: randomUUID(), outcome, summary: summary.slice(0, 600), data, provenance: [] as string[], artifacts: [] as string[], next: null }
 }
 function line(description: string) {
   const first = description.split(/(?<=[.!?])\s/)[0]
   return first.length > 140 ? first.slice(0, 137) + '...' : first
 }
-export function findTools(c: Principal, tools: Available, input: unknown) {
+function matchesName(id: string, name: string) { return id === name || id.replaceAll('.', '_') === name }
+
+// Readiness is evaluated for the current Principal with the same authorization
+// check as dispatch. An unavailable tool never receives arguments or a schema.
+function unavailableTool(p: Pack, c: Principal, name: string, known: ReturnType<typeof packTools>) {
+  const id = known.find(([id]) => matchesName(id, name))?.[0]
+  if (!id) return { id: name, outcome: 'denied' as const, reason: 'unknown', detail: 'Use tools.find to see the tools you can run.' }
+  try { access(p, c, id) }
+  catch (error) {
+    if (!(error instanceof KitError)) throw error
+    return { id, outcome: error.outcome, reason: error.reason ?? error.outcome, detail: error.message }
+  }
+  if (isExternal(id) && !p.rows('select 1 from kit_integrations where tool=?', id).length)
+    return { id, outcome: 'setup_required' as const, reason: 'setup', detail: 'Connect this integration in Edit Pack.' }
+  if (id === 'workspace.edit')
+    return { id, outcome: 'denied' as const, reason: 'context', detail: 'This turn lacks an accessible writable homebase. Check the homebase mount and write grant in Toolkit.' }
+  if (suspendsForTeam(id))
+    return { id, outcome: 'denied' as const, reason: 'context', detail: 'This turn cannot suspend for a teammate or owner response. Use an eligible owner assignment.' }
+  return { id, outcome: 'denied' as const, reason: 'context', detail: 'This operation was not offered for this turn. Start a fresh turn if the assignment or access has changed.' }
+}
+
+export function findTools(p: Pack, c: Principal, tools: Available, input: unknown) {
   c.guard()
   const parsed = toolFindInput.safeParse(input)
   if (!parsed.success) return receipt('denied', 'Send query, tools or both.')
@@ -74,13 +97,13 @@ export function findTools(c: Principal, tools: Available, input: unknown) {
     id: t.id, direct: direct.has(t.id), category: t.d.category, description: t.d.description, input,
   })
   const wanted = new Set((named ?? []).map(name => name.trim().replace(/^pack_/, '')))
-  const matchesName = (id: string, name: string) => id === name || id.replaceAll('.', '_') === name
+  const known = packTools(p)
   const queryName = query?.replace(/^pack_/, '')
   // An explicit window request is not a request for Chrome or the terminal.
   // Resolve its tool only against the assignment's available surface.
   const windowQuery = query !== undefined && requestsWindowPilot(query)
   if (windowQuery) wanted.add('computer.window')
-  else if (queryName && (matchesName('computer.window', queryName) || tools.some(t => matchesName(t.id, queryName)))) wanted.add(queryName)
+  else if (queryName && (matchesName('computer.window', queryName) || known.some(([id]) => matchesName(id, queryName)))) wanted.add(queryName)
   const exact = tools.filter(t => [...wanted].some(name => matchesName(t.id, name)))
   const ranked = query && !windowQuery && !wanted.has(queryName ?? '')
     ? searchTools(query, tools.filter(t => !exact.includes(t)), 6)
@@ -98,14 +121,15 @@ export function findTools(c: Principal, tools: Available, input: unknown) {
     return spec
   })]
   const missing = [...wanted].filter(name => !exact.some(t => matchesName(t.id, name)))
+  const unavailable = missing.map(name => unavailableTool(p,c,name,known))
   const matches = [...exact, ...ranked]
   const index = query || wanted.size ? [] : tools.map(matchSummary)
   const summary = matches.length
     ? 'Found ' + matches.map(t => t.id).join(', ') + '. Use tools.find with exact tool IDs for any remaining input schemas, and tools.call to run a discovered tool.'
     : query || wanted.size ? 'No matching tools on this turn. Try a different query, or omit it to list available tools.'
       : 'Listed tools available on this turn. Search by intent or specify tool IDs for full input schemas.'
-  return receipt('ok', summary + (missing.length ? ' Unavailable on this turn: ' + missing.join(', ') + '.' : ''),
-    { tools: results, index, missing })
+  return receipt('ok', summary + (missing.length ? ' Unavailable on this turn: ' + missing.join(', ') + '. ' + unavailable.map(item => item.detail).join(' ') : ''),
+    { tools: results, index, missing, unavailable })
 }
 
 async function callTool(p: Pack, c: Principal, tools: Available, input: unknown, signal: AbortSignal, callId: string | undefined, onConsult?: () => void) {
@@ -113,7 +137,11 @@ async function callTool(p: Pack, c: Principal, tools: Available, input: unknown,
   if (!parsed.success) return receipt('denied', 'Send tool, the tool id from tools.find, and input, its arguments.')
   const name = parsed.data.tool.replace(/^pack_/, '')
   const target = tools.find(t => t.id === name || t.id.replaceAll('.', '_') === name)
-  if (!target) return receipt('denied', parsed.data.tool + ' is not available on this turn. Use tools.find to see the tools you can run.')
+  if (!target) {
+    c.guard()
+    const unavailable = unavailableTool(p,c,name,packTools(p))
+    return receipt(unavailable.outcome, unavailable.id + ' is not available on this turn. ' + unavailable.detail, unavailable)
+  }
   const id = target.id as ToolId
   const r = await invoke(p, c, id, parsed.data.input ?? {}, signal, callId)
   if ((r.outcome === 'ok' && suspendsForTeam(id, r.data)) ||
@@ -146,7 +174,7 @@ export function piToolkit(
     description: m.description,
     parameters: { type: 'object', properties: m.fields } as ToolDefinition['parameters'],
     async execute(callId, args, local) {
-      const result = m.id === toolFind ? findTools(c, tools, args)
+      const result = m.id === toolFind ? findTools(p, c, tools, args)
         : await callTool(p, c, tools, args, local ? AbortSignal.any([local, signal]) : signal, callId, onConsult)
       const {visualImage,...metadata} = result
       return {
@@ -203,7 +231,7 @@ export function accountToolkit(
     desktopImageStillShared: (image: DesktopImageReceipt, caller: AbortSignal) =>
       desktopImageStillShared(p,c,image,AbortSignal.any([signal,caller])),
     async call(id: string, input: unknown, callId?: string) {
-      if (id === toolFind) return withJobBudget(p,c,'native',findTools(c, entries, input))
+      if (id === toolFind) return withJobBudget(p,c,'native',findTools(p, c, entries, input))
       if (id === toolCall) return withJobBudget(p,c,'native',await callTool(p, c, entries, input, signal, callId, onConsult))
       if (suspendsForTeam(id) && !onConsult)
         throw Error('Teammate consultation is unavailable on this turn.')

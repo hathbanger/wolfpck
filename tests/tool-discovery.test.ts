@@ -108,6 +108,38 @@ test('revoked grants and narrow contexts are neither advertised nor callable thr
   }
 })
 
+test('exact unavailable tool discovery provides actionable readiness without dispatch or exposing schemas', async (t) => {
+  const { p, member, principal, close } = setup()
+  t.after(close)
+  p.run('insert into kit_denials(member,resource) values(?,?)', member, 'pages.list')
+  p.run('insert into kit_disabled(tool) values(?)', 'pages.publish')
+  const { kit } = reachable(principal, p)
+  const before = p.one('select count(*) n from kit_activity').n
+  const found = await kit.call(toolFind, { query: 'pack_pages_list', tools: ['pages.publish', 'gog.drive', 'pages.missing'] })
+  const data = found.data as Row
+  assert.deepEqual(data.missing, ['pages.publish', 'gog.drive', 'pages.missing', 'pages_list'])
+  assert.deepEqual(data.tools, [])
+  const reasons = Object.fromEntries(data.unavailable.map((entry: Row) => [entry.id, entry]))
+  assert.equal(reasons['pages.list'].reason, 'grant')
+  assert.match(reasons['pages.list'].detail, /participant.*lacks the pages.list grant/)
+  assert.match(reasons['pages.publish'].detail, /disabled for this Pack/)
+  assert.equal(reasons['gog.drive'].outcome, 'setup_required')
+  assert.match(reasons['gog.drive'].detail, /Connect this integration/)
+  assert.equal(reasons['pages.missing'].reason, 'unknown')
+  assert.ok(data.unavailable.every((entry: Row) => !entry.input && !entry.schema))
+  const setupNeeded = await kit.call(toolCall, { tool: 'gog.drive', input: {} })
+  assert.equal(setupNeeded.outcome, 'setup_required')
+  const denied = await kit.call(toolCall, { tool: 'pages.list', input: {} })
+  assert.equal(denied.outcome, 'denied')
+  assert.equal((denied.data as Row).reason, 'grant')
+  assert.equal(p.one('select count(*) n from kit_activity').n, before, 'preflight executes no tool')
+  const managed = piToolkit(p, principal, signal()).find(tool => tool.name === 'pack_tools_find')!
+  const response = await managed.execute('find-denied', { tools: ['pages.list'] }, undefined, undefined, {} as never)
+  const managedData = JSON.parse((response.content[0] as { text: string }).text).data
+  assert.equal(managedData.unavailable[0].reason, 'grant')
+  assert.equal(p.one('select count(*) n from kit_activity').n, before)
+})
+
 test('PR review discovery, arguments and preflight share the assigned action, PR and head', async (t) => {
   const url = 'https://github.com/example/demo/pull/7'
   const head = 'a'.repeat(40)
