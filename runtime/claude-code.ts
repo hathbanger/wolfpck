@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -197,7 +198,7 @@ async function localClaude(args: string[], signal: AbortSignal, input?: string, 
   } catch (e) {
     throw signal.aborted ? carryUsage(e, [...spent.values()].reduce<Tokens | undefined>(addTokens, undefined)) : e
   } finally {
-    rmSync(cwd, { force: true, recursive: true })
+    await rm(cwd, { force: true, recursive: true })
   }
 }
 

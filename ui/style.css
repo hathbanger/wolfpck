@@ -2283,3 +2283,51 @@ input[type='file'] {
 .path-picker-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; min-height: 40px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; }
 .path-picker-list button:hover, .path-picker-list button.chosen { background: var(--hover, #8881); }
 .path-picker-empty { padding: 12px; opacity: 0.7; }
+
+/* Pack identity colors follow appearance without replacing the global palette. */
+.pack-shell :is(.rail-agent, .identity, .by, .group-room-members) .face:not(:has(.chief-portrait)) {
+  background: var(--pack-avatar, var(--surface));
+  border-radius: 50%;
+}
+.pack-shell .pack-rail-icon.selected,
+.pack-shell .pack-icon-edit {
+  background: var(--pack-avatar, var(--surface));
+}
+.packs-choice[aria-current] {
+  background: color-mix(in srgb, var(--rail) 68%, var(--pack-avatar, var(--surface)));
+  box-shadow: inset 3px 0 var(--pack-accent, var(--blue));
+}
+.pack-color-row { flex-wrap: wrap; }
+.pack-color-current {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--pack-accent);
+  background: var(--pack-avatar);
+}
+.pack-color-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pack-color-choices button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.pack-color-choices button > span {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--pack-accent);
+  background: var(--pack-avatar);
+}
+.pack-color-choices button[aria-pressed=true] {
+  outline: 2px solid var(--pack-accent);
+  outline-offset: -2px;
+}

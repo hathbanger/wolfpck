@@ -1,6 +1,15 @@
 import CoreText
 import SwiftUI
 
+public struct WolfpackPackColor: Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    let light: String
+    let dark: String
+
+    public static var options: [Self] { DesktopAppearance.packColors }
+}
+
 public struct WolfpackPalette: Sendable, Identifiable {
     public let id: String
     public let name: String
@@ -25,6 +34,20 @@ public struct WolfpackPalette: Sendable, Identifiable {
     var bubble: Color { Color(wolfpackRGB: tokens[6]) }
     var hover: Color { Color(wolfpackRGB: tokens[7]) }
     public var accent: Color { Color(wolfpackRGB: tokens[8]) }
+
+    private func packPalette(_ color: String?) -> Self? {
+        guard let choice = WolfpackPackColor.options.first(where: { $0.id == color }),
+              choice.id != "neutral" else { return nil }
+        return Self.options.first { $0.id == (dark ? choice.dark : choice.light) }
+    }
+
+    public func packAvatar(_ color: String?) -> Color {
+        packPalette(color)?.hover ?? surface
+    }
+
+    public func packAccent(_ color: String?) -> Color {
+        packPalette(color)?.accent ?? accent
+    }
 
     public var mine: Color {
         if let ownerBubble { return Color(wolfpackRGB: ownerBubble) }

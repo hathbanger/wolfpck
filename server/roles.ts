@@ -19,7 +19,7 @@ export const readCommands = words(`
 
 // Commands that change how a Pack, its tools or its automation are set up. A member may not send these.
 export const operatorCommands = words(`
-  hostPermissionsCheck hostPermissionsOpen createPack editPack previewPackWorkspace toolkitMount toolkitHomebase toolkitSettings toolkitAccess toolkitRemove
+  hostPermissionsCheck hostPermissionsOpen createPack editPack packAlphaSet packThemeSet previewPackWorkspace toolkitMount toolkitHomebase toolkitSettings toolkitAccess toolkitRemove
   toolkitConfigureIntegration toolkitConnectGoogle toolkitConnector toolkitCodingSave toolkitCodingDecide
   workshopCreate workshopAlpha workshopNewPack workshopLatestBuild workshopDependencyScan workshopDependencySourceSave workshopDependencySourceRemove workshopRelease workshopDecide workshopAutonomy workshopBabysitting resetTeam removeMember
   configureSearch enableLibraryCleanup githubTriageAction repositoryIssueAction issueBatchParallel
@@ -29,6 +29,7 @@ export const operatorCommands = words(`
 `)
 
 export function roleFor(action: string, pack?: unknown): Role {
+  if (action === 'routineLeadershipReports') return 'admin'
   if (action.startsWith('workshopDependency')) return 'admin'
   if (action.startsWith('extension') && !readCommands.has(action)) return 'admin'
   if (action.startsWith('chiefIntake') || (action==='reviewReadySave' || action==='reviewReadyAdopt')) return 'admin'

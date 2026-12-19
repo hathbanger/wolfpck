@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Hammer, PanelLeftClose, PanelLeftOpen, Plus, Radio, Settings2 } from 'lucide-react'
 import type { Row } from './cards'
+import { packColorStyle } from './appearance'
 import { PackIcon } from './PackIcon'
 import { startVisibleInterval } from './visible-interval'
 import './packs-column.css'
@@ -66,10 +67,10 @@ export function PacksColumn({ packs, pack, loading, refresh, create, select, com
       {loading && !hasPacks && <small className={expanded ? undefined : 'sr-only'} role="status">Loading…</small>}
       <ul>
         {packs.map(p => <li key={p.id}>
-          <button type="button" className="packs-choice" data-pack-choice={p.id}
+          <button type="button" className="packs-choice" style={packColorStyle(p.colorTheme)} data-pack-choice={p.id}
             aria-label={p.name} aria-current={p.id === pack ? 'true' : undefined} title={p.name}
             onClick={() => { if (p.id !== pack) select(p.id) }}>
-            <PackIcon name={p.icon} size={22} />
+            <PackIcon name={p.icon} size={22} color={p.colorTheme && p.colorTheme !== 'neutral' ? 'var(--pack-accent)' : undefined} />
             {expanded && <span>{p.name}</span>}
           </button>
           {pending[p.id] > 0 && <button type="button" className="packs-notifications"

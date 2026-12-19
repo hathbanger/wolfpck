@@ -52,6 +52,7 @@ struct PackHomeView: View {
     let retrying: Bool
     let retry: () -> Void
     let close: () -> Void
+    let closeLabel: String
     let signedOut: () async -> Void
     let switchPack: () -> Void
     let openLibrarian: () -> Void
@@ -60,6 +61,9 @@ struct PackHomeView: View {
     let reviewInboxEntry: (PackInbox.Item, Bool) async throws -> Void
     let openTask: (PackWorkItem) -> Void
     let canManagePack: Bool
+    let changeColor: ((String) async throws -> Void)?
+    @State private var changingColor = false
+    @State private var colorError: String?
     let canScheduleTasks: Bool
     let canAuthorizeMerges: Bool
     let refreshPack: () async -> Void
@@ -179,7 +183,7 @@ struct PackHomeView: View {
             } else {
                 PackHeaderIcon(url: PackHome.iconURL(icon: pack.icon, server: client.config.api))
                     .frame(width: 40, height: 40)
-                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .background(palette.packAvatar(pack.colorTheme), in: RoundedRectangle(cornerRadius: 12))
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line) }
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -198,7 +202,7 @@ struct PackHomeView: View {
                 iconButton("Pack Settings", symbol: "gearshape") { page = .settings }
                     .accessibilityIdentifier("pack-home-settings")
             }
-            iconButton("Back to chat", symbol: "xmark", action: close)
+            iconButton(closeLabel, symbol: "xmark", action: close)
                 .accessibilityIdentifier("pack-home-close")
         }
         .padding(.leading, page == .overview ? 16 : 4)
@@ -272,6 +276,10 @@ struct PackHomeView: View {
             VStack(spacing: 12) {
                 VStack(spacing: 0) {
                     settingRow("Switch Pack", icon: "square.stack", action: switchPack)
+                    if let changeColor {
+                        divider
+                        colorPicker(changeColor)
+                    }
                     if let editWorkspace {
                         divider
                         settingRow("Edit Pack workspace", icon: "slider.horizontal.3", action: editWorkspace)
@@ -294,6 +302,52 @@ struct PackHomeView: View {
             .padding(16)
             .frame(maxWidth: 552)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func colorPicker(_ save: @escaping (String) async throws -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Menu {
+                ForEach(WolfpackPackColor.options) { color in
+                    Button {
+                        changingColor = true
+                        colorError = nil
+                        Task {
+                            defer { changingColor = false }
+                            do { try await save(color.id) }
+                            catch { colorError = "Couldn’t save the Pack color. Try again." }
+                        }
+                    } label: {
+                        if color.id == (pack.colorTheme ?? "neutral") {
+                            Label(color.name, systemImage: "checkmark")
+                        } else { Text(color.name) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Circle().fill(palette.packAvatar(pack.colorTheme))
+                        .overlay { Circle().strokeBorder(palette.packAccent(pack.colorTheme), lineWidth: 1) }
+                        .frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
+                    Text("Pack color")
+                    Spacer(minLength: 4)
+                    Text(WolfpackPackColor.options.first { $0.id == pack.colorTheme }?.name ?? "Neutral")
+                        .foregroundStyle(palette.quiet)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption).foregroundStyle(palette.quiet)
+                        .accessibilityHidden(true)
+                }
+                .font(WolfpackType.font(16, relativeTo: .body, weight: .medium))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("pack-color-picker")
+            .disabled(changingColor)
+            if let colorError {
+                Text(colorError).foregroundStyle(palette.quiet).padding(.horizontal, 14)
+            }
         }
     }
 
@@ -414,6 +468,8 @@ struct PackHomeView: View {
                        action: { openTeamChat(wolf.thread, nil) }) {
             WolfpackFace(color: wolf.member.color, glasses: wolf.member.glasses)
                 .frame(width: 33, height: 33)
+                .frame(width: 44, height: 44)
+                .background(palette.packAvatar(pack.colorTheme), in: Circle())
         } trailing: {
             VStack(alignment: .trailing, spacing: 4) {
                 Text(timestamp)

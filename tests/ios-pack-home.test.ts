@@ -5,16 +5,16 @@ import test from 'node:test'
 const read = (file: string) => readFileSync(new URL('../ios/' + file, import.meta.url), 'utf8')
 
 // Source wiring only. Device accessibility and taps still need an iOS run.
-test('the compact Pack icon opens Pack Home without replacing the draft-backed chat', () => {
+test('the chat options open Pack Home without replacing the draft-backed chat', () => {
   const chat = read('WolfpackUI/Sources/WolfpackUI/WolfpackChat.swift')
   const root = read('WolfpackApp/Sources/WolfpackRootView.swift')
-  assert.match(chat, /sizeClass == \.compact, let openPackHome = actions\.openPackHome[\s\S]*?openPackHome\(\)[\s\S]*?PackHeaderIcon\(url: packIconURL\)[\s\S]*?"Open Pack Home for " \+ packName/)
+  assert.match(chat, /if let openPackHome = actions\.openPackHome \{[\s\S]*?Button\("Pack details", systemImage: "square.stack.3d.up"\)[\s\S]*?openPackHome\(\)/)
   assert.match(root, /PackHome\.iconURL\(icon: pack\.icon, server: model\.client\.config\.api\)/)
   assert.match(root, /openPackHome: showingChatPreview \? nil : \{ openPackHome\(pack\) \}/)
   assert.match(root, /openPackTeam: showingChatPreview \? nil : \{ openPackHome\(pack, page: \.team\) \}/)
-  assert.match(root, /page: PackHomeView\.Page = \.overview\) \{\s*homePage = page\s*homePack = pack/)
+  assert.match(root, /page: PackHomeView\.Page = \.overview,\s*returnToHome: Bool = false\) \{\s*homePage = page\s*homePack = pack/)
   assert.match(root, /get: \{ homePack != nil && !showsChatDirectory \}[\s\S]*?maxWidth: \.infinity[\s\S]*?selectedPack\?\.id == pack\.id[\s\S]*?PackHomeView\(pack: pack, client: model.client, snapshot: snapshot/)
-  assert.match(root, /switchPack: \{ showsPacks = true \}/)
+  assert.match(root, /switchPack: \{ homeTab = \.chats; openGlobalMenu\(\) \}/)
   assert.match(root, /openLibrarian: \{ openLibrary\(\.librarian\) \}/)
   assert.match(root, /draft: draftBinding\(pack: pack\.id, thread: timeline\.thread\?\.id\)/)
   assert.match(root, /homePack = nil\s+snapshot = initialSnapshot/)
@@ -46,10 +46,12 @@ test('Pack Home reads the selected Pack’s personal threads and scopes the Pack
   assert.match(network, /moving && scenePhase == \.active && !reduceMotion/)
 })
 
-test('Command Center applies Wolfpack branding and a named initial loading state', () => {
-  const home = read('WolfpackApp/Sources/CommandCenterHomeView.swift')
-  assert.match(home, /else if error == nil \{\s*loading/)
-  assert.match(home, /WolfpackWelcomeBackground\(palette: palette\)/)
-  assert.match(home, /private var title:[\s\S]*?WolfpackFace\(color: "coral"\)[\s\S]*?Text\("Command Center"\)/)
-  assert.match(home, /private var loading:[\s\S]*?WolfpackWelcomeMark\(palette: palette\)[\s\S]*?if !reduceMotion \{[\s\S]*?Text\("Loading Command Center…"\)/)
+test('the global index has branded Chief access and a named initial loading state in each tab', () => {
+  const home = read('WolfpackApp/Sources/MobileHomeView.swift')
+  const activity = read('WolfpackApp/Sources/CommandCenterHomeView.swift')
+  assert.match(home, /WolfpackFace\(color: "coral"\)[\s\S]*?Text\(navigation != nil && directory\.chief == nil \? "Set up Chief" : "Chief"\)/)
+  assert.match(home, /WolfpackLoadingLine\("Loading Packs", palette: palette\)/)
+  assert.match(activity, /else if error == nil \{\s*WolfpackLoadingLine\("Loading activity", palette: palette\)/)
+  assert.match(activity, /deckBanner\(data\.deck\)[\s\S]*?sectionTitle\("Working now"\)[\s\S]*?sectionTitle\("Verified outcomes"\)[\s\S]*?sectionTitle\("Recent routines"\)/)
+  assert.match(activity, /\.refreshable \{ await reload\(\) \}/)
 })

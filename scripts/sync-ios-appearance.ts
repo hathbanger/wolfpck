@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import { packColors } from '../runtime/pack-colors.ts'
 import { palettes, paletteTokens } from '../ui/appearance.ts'
 import { toolPhrases, workingPhrases } from '../ui/activity-phrases.ts'
 import { wolfColors, wolfCrown, wolfRightSide } from '../ui/wolf-shape.ts'
@@ -51,6 +52,9 @@ const generated = [
   '    ]',
   '    static let palettes: [WolfpackPalette] = [',
   ...themeLines,
+  '    ]',
+  '    static let packColors: [WolfpackPackColor] = [',
+  ...packColors.map(color => `        .init(id: "${color.id}", name: "${color.name}", light: "${color.light}", dark: "${color.dark}"),`),
   '    ]',
   '    static let wolfColors: [String: [UInt32]] = [',
   ...swatches,

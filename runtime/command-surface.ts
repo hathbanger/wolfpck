@@ -16,7 +16,7 @@ export const runtimeCommands: ReadonlySet<string> = new Set(
   workshopFeedback workshopInfo workshopCreate workshopAlpha workshopNewPack workshopLatestBuild toolkitCodingSettings toolkitCodingSave
   toolkitCodingCheck toolkitCodingResult toolkitCodingDecide toolkitConnectGoogle
   managementConnection inboxReview githubTriageAction packNotificationCounts chatRoutineStop chatRoutineControl workWatchCheckNow
-  watchStop watchCheck packPullRequestWatches startPullRequestWatch setPullRequestWatchPaused setPullRequestWatchMerge routineState routineSave routineCreate routinePause routineRun packDashboard agentDesign
+  watchStop watchCheck packPullRequestWatches startPullRequestWatch setPullRequestWatchPaused setPullRequestWatchMerge routineState routineLeadershipReports routineSave routineCreate routinePause routineRun packDashboard agentDesign
   agentInterviewState agentInterviewTurn agentInterviewApply resetTeam githubLinkStates deck deckClear deckRestore deckResume enterTeam
   answerTeam retryTeam refreshTeamConnections teamReview refreshTeam addRecommendedTeam
   startFirstAssignment packIcon toolkitHomebase toolkitAutoSearch agentPattern agentGlasses
@@ -24,7 +24,7 @@ export const runtimeCommands: ReadonlySet<string> = new Set(
   toolkitConfigureIntegration workHandoff agentWorkExamples toolkitProfiles toolkitReuse toolkitGraph
   toolkitState toolkitTest toolkitActivity taskTrace toolkitEvidence toolkitCancel toolkitInclude
   toolkitReindex toolkitRemove toolkitAccess toolkitSettings packs version discovery modelOptions register
-  group renameGroup agentInstructionOptions previewAgentInstruction memberInstructions createPack editPack
+  group renameGroup agentInstructionOptions previewAgentInstruction memberInstructions createPack editPack packAlphaSet packThemeSet
   packProjectOverview reviewReadySettings reviewReadySave reviewReadyAdopt issueRemote repositoryIssues repositoryIssueAction repositoryIssueDetail createDesignReview
   repositoryIssueOptions previewPackWorkspace importDesigns snapshot notes readMemory saveMemory
   shareMemory knowledgeList projectDocs projectLibrary runbookPlan libraryRuns startRunbook

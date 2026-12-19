@@ -1639,7 +1639,11 @@ export async function invoke(
           return publishPage(p, c.member, task, a)
         })
         result.data = page
-        result.summary = 'Page published: ' + page.url
+        const leadershipDelivery = p.rows(`select 1 from segments s join chat_routine_ticks x on x.task=s.task
+          join routine_leadership_reports r on r.routine=x.routine and r.enabled=1
+          where s.id=? and x.slot>=r.first_slot`,c.run).length
+        result.summary = 'Page published: ' + page.url + (leadershipDelivery
+          ? ' · Wolfpack will deliver this report to the Pack Alpha and Chief automatically. No additional handoff is needed.' : '')
         result.provenance = [page.url]
       } catch (e) {
         if (e instanceof KitError) throw e

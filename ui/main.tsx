@@ -65,6 +65,7 @@ import { restoreAppearance, Settings } from './Settings'
 import { ServerConnection, ServerConnectionGate, useConnection, useRecheckConnection } from './ServerConnection'
 import { chiefAccessFeedback, commandCenterAccess } from './command-center-access'
 import { WorkspaceDrawer } from './WorkspaceDrawer'
+import { packColorStyle } from './appearance'
 import { PacksColumn } from './PacksColumn'
 import { useLeftMenuLayout } from './LeftMenuResize'
 import { Runbooks } from './Runbooks'
@@ -2081,7 +2082,7 @@ function App() {
     <>
     {connecting && <ConnectModel model={onboard?.stage === 'connect' ? onboard.model : undefined} recheck={() => setOnboardCheck(value => value + 1)} />}
     <OpenItemContext.Provider value={page==='Chats' && agent && !ch?.peer && !group && !details ? apps.openItem : null}>
-    <div className={onboard?.stage === 'alpha' ? 'pack-shell onboarding-focus' : 'pack-shell'} style={onboard?.stage === 'alpha' ? undefined : leftMenus.style} inert={connecting}>
+    <div className={onboard?.stage === 'alpha' ? 'pack-shell onboarding-focus' : 'pack-shell'} style={{...(onboard?.stage === 'alpha' ? {} : leftMenus.style), ...packColorStyle(data?.pack?.id === pack ? data.pack.colorTheme : packs.find(p => p.id === pack)?.colorTheme)}} inert={connecting}>
       <PacksColumn packs={packs} pack={pack} loading={loading} refresh={refreshPackRail}
         resize={leftMenus.packs}
         create={canCreatePack ? () => void newPackWithMason().catch(() => M('New Pack')) : undefined}
@@ -3323,7 +3324,11 @@ function App() {
                 ))}
               </>
             ) : (
-              data && <Settings editPack={()=>goWorkspace('Edit Pack')} editIcon={()=>setPickerPack(pack)} key={pack + (destination.page==='Settings' ? destination.key : '')} initialSection={destination.page==='Settings' && (destination.section==='Agents' || destination.section==='Archived') ? destination.section : 'General'}
+              data && <Settings editPack={()=>goWorkspace('Edit Pack')} editIcon={()=>setPickerPack(pack)}
+                changeColor={async colorTheme => {
+                  await api.command('packThemeSet', {pack, colorTheme})
+                  await Promise.all([directory(), refresh()])
+                }} key={pack + (destination.page==='Settings' ? destination.key : '')} initialSection={destination.page==='Settings' && (destination.section==='Agents' || destination.section==='Archived') ? destination.section : 'General'}
                 archived={archivedRows} restoreArchived={async (kind, row) => {
                   if (await act(kind === 'group' ? 'groupSetArchived' : 'councilSetArchived', { thread: row.id, archived: false })) nav(row.open)
                 }} pack={pack} data={data} act={act} inspect={inspect}

@@ -8,18 +8,16 @@ const panel = read('WolfpackUI/Sources/WolfpackUI/WolfpackPanel.swift')
 const legacy = read('WolfpackUI/Sources/WolfpackUI/LegacyChatPan.swift')
 const root = read('WolfpackApp/Sources/WolfpackRootView.swift')
 const reader = read('WolfpackUI/Sources/WolfpackUI/ChatMessageReader.swift')
+const leading = read('WolfpackUI/Sources/WolfpackUI/WolfpackLeadingSwipe.swift')
 
 // Guards the source wiring. Touch arbitration still needs an iPhone or Simulator.
-test('compact chat routes an inward right-edge drag straight to the Pack picker', () => {
-  assert.match(chat, /canSwipeToPack: Bool \{ sizeClass == \.compact && actions\.choosePack != nil \}/)
-  assert.match(chat, /simultaneousGesture\(packEdgeSwipe, including: canSwipeToPack && !ChatSwipe\.usesLegacyPan \? \.all : \.subviews\)/)
-  const swipe = chat.slice(chat.indexOf('private var packEdgeSwipe:'), chat.indexOf('private func face('))
-  assert.match(swipe, /startsAtRight\(value\.startLocation\.x, width: chatWidth\)/)
-  assert.match(swipe, /isHorizontal\(-value\.translation\.width, vertical: value\.translation\.height\)/)
-  assert.match(swipe, /-value\.translation\.width >= ChatSwipe\.edgeCommitDistance/)
-  assert.match(swipe, /let choosePack = actions\.choosePack else \{ return \}[\s\S]*?choosePack\(\)/)
-  assert.doesNotMatch(swipe, /showsMembers|predictedEnd/)
-  assert.match(root, /choosePack: showingChatPreview \? nil : openGlobalMenu/)
+test('compact chat has one leading-edge return to the same global index as the back button', () => {
+  assert.match(chat, /WolfpackLeadingSwipe\(enabled: sizeClass == \.compact && actions\.choosePack != nil\) \{\s*composerFocused = false\s*actions\.choosePack\?\(\)/)
+  assert.match(leading, /LegacyChatPan\(enabled: enabled, start: \.leading, movesRight: true\)[\s\S]*?distance >= ChatSwipe\.edgeCommitDistance \{ action\(\) \}/)
+  assert.match(chat, /Label\(backTitle, systemImage: "chevron.left"\)[\s\S]*?accessibilityIdentifier\("mobile-back-to-chats"\)/)
+  assert.match(root, /choosePack: openGlobalMenu/)
+  assert.match(root, /func openGlobalMenu\(\) \{[\s\S]*?model\.drafts\.flush\(\)[\s\S]*?showsChatDirectory = false[\s\S]*?homePack = nil[\s\S]*?showsHome = true/)
+  assert.doesNotMatch(chat, /packEdgeSwipe|openPackFromEdge/)
 })
 
 test('a message drag, menu, and reader all quote the same message in the unsent draft', () => {
@@ -40,11 +38,12 @@ test('a message drag, menu, and reader all quote the same message in the unsent 
   assert.match(chat, /iconButton\("Cancel reply"[^\n]*\{ composerDraft\.quote = nil \}/)
 })
 
-test('compact wolf chat opens the drawer from the transcript only, after actual horizontal travel', () => {
+test('compact chats open the local directory explicitly, without a competing transcript navigation drag', () => {
   assert.match(chat, /usesTranscriptSwipes: Bool \{ sizeClass == \.compact && group == nil \}/)
   const transcript = chat.slice(chat.indexOf('private func transcript('), chat.indexOf('private func openSearch('))
-  assert.match(transcript, /LegacyChatPan\(enabled: usesTranscriptSwipes && !switcherPresented\.wrappedValue,\s*start: \.transcriptMenu, movesRight: true,[\s\S]*?distance >= ChatSwipe\.edgeCommitDistance \{ switcherPresented\.wrappedValue = true \}/)
-  assert.match(chat, /openingReveal: usesTranscriptSwipes \? transcriptMenuReveal : nil/)
+  assert.doesNotMatch(transcript, /start: \.transcriptMenu|switcherPresented\.wrappedValue = true/)
+  assert.match(chat, /private func agentPicker[\s\S]*?composerFocused = false\s*showsMembers = true/)
+  assert.match(chat, /WolfpackPanel\(isPresented: switcherPresented[\s\S]*?inset: sizeClass == \.compact \? 0 : 40, edgeSwipe: false/)
   assert.match(panel, /opensFromScreenEdge: Bool \{ edgeSwipe && openingReveal == nil \}/)
   const opening = panel.slice(panel.indexOf('private var openingSwipe:'), panel.indexOf('private var closingSwipe:'))
   assert.match(opening, /opensFromEdge\(value\) && value\.translation\.width >= ChatSwipe\.edgeCommitDistance/)
@@ -63,7 +62,7 @@ test('UIKit checks origin and horizontal travel without restricting long-press',
   assert.match(legacy, /enabled && !covered/)
   assert.match(panel, /transformEnvironment\(\\\.chatGesturesCovered\) \{ \$0 = \$0 \|\| isPresented \}/)
   assert.match(legacy, /cancelsTouchesInView = false/)
-  assert.match(chat, /LegacyChatPan\(enabled: canSwipeToPack && ChatSwipe\.usesLegacyPan,\s*start: \.trailing/)
+  assert.match(leading, /LegacyChatPan\(enabled: enabled, start: \.leading, movesRight: true\)/)
   assert.match(chat, /LegacyChatPan\(enabled: ChatSwipe\.usesLegacyPan, start: start,\s*movesRight: swipeRight,[^\n]*\n\s*held: showActions/)
   assert.match(legacy, /case \.transcriptMenu: ChatSwipe\.startsInMenuHalf\(x, width: width\)/)
   assert.match(legacy, /case \.transcriptReply: ChatSwipe\.startsInReplyHalf\(x, width: width\)/)

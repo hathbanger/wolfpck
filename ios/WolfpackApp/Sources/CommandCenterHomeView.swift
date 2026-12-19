@@ -2,108 +2,93 @@ import SwiftUI
 import WolfpackKit
 import WolfpackUI
 
+/// The owner's live activity feed. Each visible row takes you to the
+/// conversation that produced it; the decision queue stays at the top.
 struct CommandCenterHomeView: View {
     let client: WolfpackClient
     let palette: WolfpackPalette
     let admin: Bool
     let openChat: (CommandCenterHome.Target) async throws -> Void
-    let openPack: (String) -> Void
-    let choosePack: () -> Void
-    let settings: () -> Void
     let signedOut: () async -> Void
-    let back: (() -> Void)?
+    let visible: Bool
     @Binding var peoplePending: Int?
 
     @State private var data: CommandCenterHome?
     @State private var error: String?
+    @State private var checkedAt: Date?
     @State private var showingDeck = false
-    @State private var activeWorkID: String?
     @State private var deckDestination: CommandCenterHome.Target?
-    @State private var opening = false
+    @State private var opening: Task<Void, Never>?
     @Environment(\.scenePhase) private var scene
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                header
-                if let error {
-                    Text(error).font(WolfpackType.font(13, relativeTo: .footnote))
-                        .foregroundStyle(palette.quiet)
-                }
+            LazyVStack(alignment: .leading, spacing: 20) {
+                status
                 if let data {
                     deckBanner(data.deck)
-                    section("Active work", icon: "waveform.path") {
-                        if data.work.isEmpty { empty("No work running or queued.") }
-                        else { workCarousel(data.work) }
-                    }
-                    section("Packs", icon: "square.stack.3d.up") {
-                        if data.packs.isEmpty { empty("No project Packs yet.") }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], alignment: .leading, spacing: 8) {
-                            ForEach(data.packs) { pack in
-                                Button { openPack(pack.id) } label: {
-                                    VStack(spacing: 7) {
-                                        PackHeaderIcon(url: PackHome.iconURL(icon: pack.icon, server: client.config.api), size: 34)
-                                            .frame(width: 56, height: 56)
-                                            .background(palette.canvas, in: RoundedRectangle(cornerRadius: 14))
-                                        Text(pack.name)
-                                            .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
-                                            .multilineTextAlignment(.center)
-                                            .lineLimit(2)
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 84, alignment: .top)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
+                    sectionTitle("Working now")
+                    if data.work.isEmpty { empty("No work running or queued.") }
+                    else {
+                        VStack(spacing: 0) {
+                            ForEach(data.work, id: \.scopedID) { row in
+                                workRow(row)
+                                if row.scopedID != data.work.last?.scopedID { divider }
                             }
                         }
                     }
-                    if let chats = data.recentChats {
-                        section("Recent chats", icon: "bubble.left.and.bubble.right") {
-                            if chats.isEmpty { empty("No recent chats.") }
-                            VStack(spacing: 0) {
-                                ForEach(chats.prefix(5)) { chat in
-                                    if chat.id != chats.first?.id {
-                                        Rectangle().fill(palette.line)
-                                            .frame(height: 1)
-                                            .padding(.leading, 58)
-                                            .accessibilityHidden(true)
-                                    }
-                                    recentChatRow(chat, pack: data.packs.first { $0.id == chat.pack })
-                                }
+                    if let verified = data.verifiedOutcomes, !verified.isEmpty {
+                        sectionTitle("Verified outcomes")
+                        VStack(spacing: 0) {
+                            ForEach(verified) { row in
+                                verifiedOutcomeRow(row)
+                                if row.id != verified.last?.id { divider }
+                            }
+                        }
+                    }
+                    sectionTitle("Recent routines")
+                    if data.outcomes.isEmpty {
+                        empty("No recent routine outcomes.")
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(data.outcomes) { row in
+                                outcomeRow(row, packName: data.packs.first { $0.id == row.pack }?.name)
+                                if row.id != data.outcomes.last?.id { divider }
                             }
                         }
                     }
                 } else if error == nil {
-                    loading
-                } else {
-                    Button("Retry") { Task { await reload() } }
+                    WolfpackLoadingLine("Loading activity", palette: palette)
+                        .padding(.vertical, 30)
+                        .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
             .frame(maxWidth: 620)
             .frame(maxWidth: .infinity)
         }
-        .background { WolfpackWelcomeBackground(palette: palette).ignoresSafeArea() }
+        .background(palette.canvas)
         .foregroundStyle(palette.ink)
         .refreshable { await reload() }
-        .task(id: scene) {
-            guard scene == .active else { return }
+        .accessibilityIdentifier("mobile-activity-feed")
+        .task(id: scene == .active && visible) {
+            guard scene == .active, visible else { return }
             while !Task.isCancelled {
                 if !showingDeck { await reload() }
-                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
+        .onChange(of: visible) { _, isVisible in
+            if !isVisible { opening?.cancel(); opening = nil }
+        }
+        .onDisappear { opening?.cancel() }
         .sheet(isPresented: $showingDeck, onDismiss: {
-            Task {
-                if let target = deckDestination {
-                    deckDestination = nil
-                    await perform { try await openChat(target) }
-                } else {
-                    await reload()
-                }
+            if let target = deckDestination {
+                deckDestination = nil
+                beginOpening(target)
+            } else {
+                Task { await reload() }
             }
         }) {
             if let data {
@@ -118,102 +103,31 @@ struct CommandCenterHomeView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) {
-                    backButton
-                    title.fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 4)
-                    headerActions
+    private var status: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let error {
+                HStack(spacing: 12) {
+                    Text(error).font(WolfpackType.font(14, relativeTo: .subheadline))
+                        .foregroundStyle(palette.quiet)
+                    Spacer(minLength: 0)
+                    Button("Retry") { Task { await reload() } }
+                        .foregroundStyle(palette.accent)
                 }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        backButton
-                        Spacer(minLength: 0)
-                        headerActions
-                    }
-                    title
-                }
-            }
-            .buttonStyle(.plain)
-            if admin, let data {
-                Button {
-                    Task {
-                        await perform {
-                            let target: CommandCenterHome.Target
-                            if let existing = data.chief { target = existing }
-                            else { target = try await client.setupChief() }
-                            try await openChat(target)
-                        }
-                    }
-                } label: {
-                    Label(data.chief == nil ? "Set up Chief" : "Chat with Chief", systemImage: "bubble.left.and.bubble.right")
-                        .font(WolfpackType.font(15, relativeTo: .body, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .foregroundStyle(palette.canvas)
-                        .background(palette.accent, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(opening)
-            }
-        }
-    }
-
-    private var title: some View {
-        HStack(spacing: 11) {
-            WolfpackFace(color: "coral")
-                .frame(width: 27, height: 27)
-                .frame(width: 44, height: 44)
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 13))
-                .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(palette.line) }
-                .accessibilityHidden(true)
-            Text("Command Center")
-                .font(WolfpackType.font(27, relativeTo: .largeTitle, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-        }
-    }
-
-    @ViewBuilder private var backButton: some View {
-        if let back { headerButton("Back to Pack", icon: "chevron.left", action: back) }
-    }
-
-    private var headerActions: some View {
-        HStack(spacing: 2) {
-            headerButton("Switch Pack", icon: "square.stack.3d.up", action: choosePack)
-                .accessibilityIdentifier("command-center-switch-pack")
-            headerButton("Settings", icon: "gearshape", action: settings)
-                .accessibilityIdentifier("command-center-settings")
-        }
-    }
-
-    private var loading: some View {
-        VStack(spacing: 16) {
-            WolfpackWelcomeMark(palette: palette)
-                .accessibilityHidden(true)
-            HStack(spacing: 9) {
-                if !reduceMotion {
-                    ProgressView().tint(palette.accent).accessibilityHidden(true)
-                }
-                Text("Loading Command Center…")
-                    .font(WolfpackType.font(15, relativeTo: .body))
+            } else if let checkedAt {
+                Label("Updated " + checkedAt.formatted(.dateTime.hour().minute()), systemImage: "clock")
+                    .font(WolfpackType.font(13, relativeTo: .caption))
                     .foregroundStyle(palette.quiet)
             }
-            .accessibilityIdentifier("command-center-loading")
+            if opening != nil {
+                HStack {
+                    WolfpackLoadingLine("Opening conversation", palette: palette)
+                    Spacer()
+                    Button("Cancel") { opening?.cancel(); opening = nil }
+                        .frame(minHeight: 44)
+                        .foregroundStyle(palette.accent)
+                }
+            }
         }
-        .multilineTextAlignment(.center)
-        .padding(.vertical, 30)
-        .frame(maxWidth: .infinity, minHeight: 300)
-    }
-
-    private func headerButton(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel(label)
     }
 
     @ViewBuilder private func deckBanner(_ deck: PackDeck) -> some View {
@@ -222,9 +136,9 @@ struct CommandCenterHomeView: View {
         } else {
             Button { showingDeck = true } label: {
                 Label("Clear the deck · You’re caught up", systemImage: "rectangle.stack.badge.person.crop")
-                    .font(WolfpackType.font(15, relativeTo: .body, weight: .semibold))
-                    .padding(14)
-                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .font(WolfpackType.font(16, relativeTo: .body, weight: .semibold))
+                    .padding(16)
+                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
             }
             .buttonStyle(.plain)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
@@ -232,204 +146,129 @@ struct CommandCenterHomeView: View {
         }
     }
 
-    private func section<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label(title, systemImage: icon)
-                .font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.bottom, 6)
-            content()
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.line).allowsHitTesting(false) }
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
     }
 
-    private func workCarousel(_ work: [CommandCenterHome.Activity]) -> some View {
-        let index = work.firstIndex { $0.scopedID == activeWorkID } ?? 0
-        let peek: CGFloat = work.count > 1 ? 24 : 0
-        return VStack(spacing: 4) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(work, id: \.scopedID) { row in
-                        workCard(row)
-                            .containerRelativeFrame(.horizontal) { length, _ in max(0, length - peek) }
-                            .id(row.scopedID)
-                    }
-                }
-                .scrollTargetLayout()
-                .padding(.trailing, peek)
-            }
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-            .scrollPosition(id: $activeWorkID, anchor: .leading)
-            .accessibilityIdentifier("active-work-carousel")
-            .onChange(of: work.map(\.scopedID), initial: true) { previous, ids in
-                guard let first = ids.first else { activeWorkID = nil; return }
-                if let activeWorkID, ids.contains(activeWorkID) { return }
-                if let activeWorkID, let previousIndex = previous.firstIndex(of: activeWorkID) {
-                    self.activeWorkID = ids[min(previousIndex, ids.count - 1)]
-                } else {
-                    activeWorkID = first
-                }
-            }
-            if work.count > 1 {
-                HStack {
-                    workPageButton("Previous work item", icon: "chevron.left", disabled: index == 0) {
-                        moveWork(work, to: index - 1)
-                    }
-                    Text("\(index + 1) of \(work.count)")
-                        .font(WolfpackType.font(12, relativeTo: .caption))
-                        .monospacedDigit()
+    private func workRow(_ row: CommandCenterHome.Activity) -> some View {
+        feedRow(title: row.summary ?? row.title, detail: row.packName + " · " + row.agent,
+                state: row.state == "queued" ? "Queued" : "Working", icon: row.state == "queued" ? "clock" : "waveform.path",
+                date: row.at > 0 ? row.date : nil, target: row.target)
+            .accessibilityIdentifier("active-work-item-" + row.id)
+    }
+
+    private func outcomeRow(_ row: CommandCenterHome.Outcome, packName: String?) -> some View {
+        let title = row.name.range(of: "^[a-z0-9]+(?:[-_][a-z0-9]+)+$", options: .regularExpression) == nil
+            ? row.name
+            : row.name.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ").capitalized
+        return feedRow(title: title, detail: [packName, row.summary].compactMap { $0 }.joined(separator: " · "),
+                state: row.state.replacingOccurrences(of: "_", with: " ").capitalized,
+                icon: ["failed", "blocked", "attention", "cancelled"].contains(row.state) ? "exclamationmark.circle" : "checkmark.circle",
+                date: Date(timeIntervalSince1970: row.at / 1000), target: row.target)
+            .accessibilityIdentifier("activity-outcome-" + row.id)
+    }
+
+    private func color(for pack: String) -> String? {
+        data?.packs.first { $0.id == pack }?.colorTheme
+    }
+
+    private func verifiedOutcomeRow(_ row: CommandCenterHome.VerifiedOutcome) -> some View {
+        Link(destination: row.url) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 21))
+                    .foregroundStyle(palette.packAccent(color(for: row.pack)))
+                    .frame(width: 42, height: 42)
+                    .background(palette.packAvatar(color(for: row.pack)), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(row.title).font(WolfpackType.font(16, relativeTo: .body, weight: .semibold))
+                        .foregroundStyle(palette.ink)
+                    Text(row.packName + " · " + row.reporter)
+                        .font(WolfpackType.font(14, relativeTo: .subheadline))
                         .foregroundStyle(palette.quiet)
-                        .accessibilityIdentifier("active-work-page")
-                    workPageButton("Next work item", icon: "chevron.right", disabled: index == work.count - 1) {
-                        moveWork(work, to: index + 1)
-                    }
-                }
-            }
-        }
-    }
-
-    private func moveWork(_ work: [CommandCenterHome.Activity], to index: Int) {
-        guard work.indices.contains(index) else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-            activeWorkID = work[index].scopedID
-        }
-    }
-
-    private func workPageButton(_ label: String, icon: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-        headerButton(label, icon: icon, action: action)
-            .buttonStyle(.plain)
-            .foregroundStyle(disabled ? palette.quiet : palette.accent)
-            .disabled(disabled)
-    }
-
-    private func workCard(_ row: CommandCenterHome.Activity) -> some View {
-        Button {
-            Task { await perform { try await openChat(row.target) } }
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(row.summary ?? row.title)
-                    .font(WolfpackType.font(15, relativeTo: .body, weight: .semibold))
-                    .lineLimit(2, reservesSpace: true)
-                Text("\(row.packName) · \(row.agent) · \(row.state == "queued" ? "Queued" : "Running")")
-                    .font(WolfpackType.font(12, relativeTo: .caption))
-                    .foregroundStyle(palette.quiet)
-                    .lineLimit(2)
-            }
-            .multilineTextAlignment(.leading)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.canvas, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line).allowsHitTesting(false) }
-            .contentShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
-        .disabled(opening)
-        .accessibilityIdentifier("active-work-item-" + row.id)
-    }
-
-    private func recentChatRow(_ chat: CommandCenterHome.RecentChat, pack: CommandCenterHome.PackCard?) -> some View {
-        let preview = chat.preview.map { text in chat.sender.map { $0 + ": " + text } ?? text }
-        return Button {
-            Task { await perform { try await openChat(chat.target) } }
-        } label: {
-            HStack(alignment: .top, spacing: 11) {
-                Group {
-                    if chat.isGroup == true {
-                        Image(systemName: "person.2.fill")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(palette.accent)
-                    } else {
-                        WolfpackFace(color: chat.color ?? "coral", glasses: chat.glasses ?? false)
-                            .frame(width: 32, height: 32)
-                    }
-                }
-                .frame(width: 46, height: 46)
-                .background(palette.accent.opacity(0.09), in: Circle())
-                .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            recentChatName(chat.title).fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 0)
-                            recentChatTime(chat.date)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            recentChatName(chat.title)
-                            recentChatTime(chat.date)
-                        }
-                    }
-                    HStack(spacing: 5) {
-                        PackHeaderIcon(url: PackHome.iconURL(icon: pack?.icon, server: client.config.api), size: 14)
-                        Text(chat.packName)
-                            .font(WolfpackType.font(12, relativeTo: .caption, weight: .medium))
-                            .lineLimit(dynamicType.isAccessibilitySize ? 2 : 1)
-                    }
-                    .foregroundStyle(palette.quiet)
-                    if let preview, !preview.isEmpty {
-                        Text(verbatim: preview)
-                            .font(WolfpackType.font(14, relativeTo: .subheadline))
-                            .foregroundStyle(palette.quiet)
-                            .lineLimit(dynamicType.isAccessibilitySize ? 2 : 1)
-                    }
+                    Text((row.kind == "sentry.resolved" ? "Sentry resolved" : "Verified") + " · " + row.date.formatted(.relative(presentation: .named)))
+                        .font(WolfpackType.font(12, relativeTo: .caption, weight: .medium))
+                        .foregroundStyle(palette.quiet)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.quiet).accessibilityHidden(true)
             }
-            .padding(.vertical, 10)
-            .frame(minHeight: 58)
-            .multilineTextAlignment(.leading)
+            .padding(.vertical, 12)
+            .frame(minHeight: 66)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(opening)
-        .accessibilityIdentifier("command-center-recent-chat-" + chat.thread)
+        .accessibilityIdentifier("verified-outcome-" + row.id)
     }
 
-    private func recentChatName(_ title: String) -> some View {
-        Text(title)
-            .font(WolfpackType.font(16, relativeTo: .headline, weight: .semibold))
-            .lineLimit(2)
-    }
-
-    @ViewBuilder private func recentChatTime(_ date: Date?) -> some View {
-        if let date {
-            Text(Calendar.current.isDateInToday(date)
-                 ? date.formatted(.dateTime.hour().minute())
-                 : date.formatted(.dateTime.month(.abbreviated).day()))
-                .font(WolfpackType.font(11, relativeTo: .caption2))
-                .foregroundStyle(palette.quiet)
-                .fixedSize(horizontal: true, vertical: false)
+    private func feedRow(title: String, detail: String, state: String, icon: String,
+                         date: Date?, target: CommandCenterHome.Target) -> some View {
+        Button { beginOpening(target) } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(palette.packAccent(color(for: target.pack)))
+                    .frame(width: 42, height: 42)
+                    .background(palette.packAvatar(color(for: target.pack)), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(WolfpackType.font(16, relativeTo: .body, weight: .semibold))
+                        .foregroundStyle(palette.ink)
+                    if !detail.isEmpty {
+                        Text(detail).font(WolfpackType.font(14, relativeTo: .subheadline))
+                            .foregroundStyle(palette.quiet)
+                    }
+                    Text(date.map { state + " · " + $0.formatted(.relative(presentation: .named)) } ?? state)
+                        .font(WolfpackType.font(12, relativeTo: .caption, weight: .medium))
+                        .foregroundStyle(palette.quiet)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.quiet).accessibilityHidden(true)
+                    .padding(.top, 6)
+            }
+            .padding(.vertical, 12)
+            .frame(minHeight: 66)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(opening != nil)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(palette.line).frame(height: 1).padding(.leading, 54).accessibilityHidden(true)
     }
 
     private func empty(_ text: String) -> some View {
-        Text(text).font(WolfpackType.font(13, relativeTo: .subheadline)).foregroundStyle(palette.quiet)
+        Text(text).font(WolfpackType.font(14, relativeTo: .subheadline)).foregroundStyle(palette.quiet)
     }
 
     private func reload() async {
         do {
-            let loaded = try await client.commandCenterHome(admin: admin)
+            let loaded = try await client.commandCenterHome(admin: admin, activityFeed: true)
             guard !Task.isCancelled else { return }
             data = loaded
+            checkedAt = Date()
             if admin { peoplePending = loaded.peoplePending }
             error = nil
         } catch WolfpackError.signedOut {
             if !Task.isCancelled { await signedOut() }
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled { self.error = "Couldn’t refresh activity." }
         }
     }
 
-    private func perform(_ run: () async throws -> Void) async {
-        guard !opening else { return }
-        opening = true
-        defer { opening = false }
-        do { try await run() }
-        catch WolfpackError.signedOut { await signedOut() }
-        catch { self.error = error.localizedDescription }
+    private func beginOpening(_ target: CommandCenterHome.Target) {
+        guard opening == nil else { return }
+        opening = Task {
+            defer { if !Task.isCancelled { opening = nil } }
+            do { try await openChat(target) }
+            catch WolfpackError.signedOut { if !Task.isCancelled { await signedOut() } }
+            catch { if !Task.isCancelled { self.error = "Couldn’t open this conversation. Try again." } }
+        }
     }
 }

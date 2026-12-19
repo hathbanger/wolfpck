@@ -845,9 +845,31 @@ public actor WolfpackClient {
         _ = try await command("cancelCard", ["pack": .string(pack), "id": .string(card), "version": .number(Double(version))])
     }
 
-    public func commandCenterHome(admin: Bool = false) async throws -> CommandCenterHome {
+    public func mobileNavigation(admin: Bool) async throws -> MobileNavigation {
+        let response = try await command(admin ? "commandCenter" : "packs", [
+            "navigationOnly": .bool(true), "home": .bool(true), "recentChats": .bool(true),
+        ])
+        if let navigation = try? decode(MobileNavigation.self, from: response) {
+            return navigation
+        }
+        return try MobileNavigation(legacyPacks: decode([Pack].self, from: response))
+    }
+
+    public func setPackTheme(pack: String, color: String) async throws -> String {
+        try decode(String.self, from: try await command("packThemeSet", [
+            "pack": .string(pack), "colorTheme": .string(color),
+        ]))
+    }
+
+    public func setPackAlpha(pack: String, member: String) async throws -> MobileNavigation.Contact {
+        try decode(MobileNavigation.Contact.self, from: try await command("packAlphaSet", [
+            "pack": .string(pack), "member": .string(member),
+        ]))
+    }
+
+    public func commandCenterHome(admin: Bool = false, activityFeed: Bool = false) async throws -> CommandCenterHome {
         try decode(CommandCenterHome.self, from: try await command(admin ? "commandCenter" : "commandCenterHome", [
-            "home": .bool(true), "workSummaries": .bool(true), "recentChats": .bool(true),
+            "home": .bool(true), "workSummaries": .bool(true), "recentChats": .bool(!activityFeed), "activityFeed": .bool(activityFeed),
         ]))
     }
 

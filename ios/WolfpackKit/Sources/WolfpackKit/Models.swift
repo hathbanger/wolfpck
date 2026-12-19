@@ -5,17 +5,23 @@ public struct Pack: Codable, Hashable, Identifiable, Sendable {
     public let name: String
     public let icon: String?
     public let paused: Int?
+    public let colorTheme: String?
     public var isPaused: Bool { (paused ?? 0) != 0 }
 
-    public init(id: String, name: String, icon: String? = nil, paused: Int? = nil) {
+    public init(id: String, name: String, icon: String? = nil, paused: Int? = nil, colorTheme: String? = nil) {
         self.id = id
         self.name = name
         self.icon = icon
         self.paused = paused
+        self.colorTheme = colorTheme
     }
 
     public func renamed(_ title: String) -> Self {
-        .init(id: id, name: title, icon: icon, paused: paused)
+        .init(id: id, name: title, icon: icon, paused: paused, colorTheme: colorTheme)
+    }
+
+    public func colored(_ color: String) -> Self {
+        .init(id: id, name: name, icon: icon, paused: paused, colorTheme: color)
     }
 }
 

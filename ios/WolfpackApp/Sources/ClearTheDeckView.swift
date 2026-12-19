@@ -9,6 +9,7 @@ struct ClearTheDeckBanner: View {
 
     var body: some View {
         let waiting = deck.needsOwner.count
+        let countLabel = waiting == 1 ? "1 needs you" : "\(waiting) need you"
         let automatic = automaticSummary
         VStack(alignment: .leading, spacing: 6) {
             if waiting > 0 {
@@ -21,7 +22,7 @@ struct ClearTheDeckBanner: View {
                             .background(palette.accent, in: RoundedRectangle(cornerRadius: 11))
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Clear the deck · \(waiting) need you")
+                            Text("Clear the deck · " + countLabel)
                                 .font(WolfpackType.font(16, relativeTo: .headline, weight: .semibold))
                             Text("See what’s blocked and choose what happens next")
                                 .font(WolfpackType.font(13, relativeTo: .subheadline))
@@ -39,7 +40,7 @@ struct ClearTheDeckBanner: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear the deck")
-                .accessibilityValue("\(waiting) need you")
+                .accessibilityValue(countLabel)
             }
             if let automatic {
                 Text(automatic)

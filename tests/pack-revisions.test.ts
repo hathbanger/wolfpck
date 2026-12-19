@@ -241,6 +241,60 @@ test('conversation work lists tasks by root through an index', async (t) => {
   assert.match(plan, /tasks_by_root/)
 })
 
+test('concurrent snapshot misses share the paced rebuild and read the newest committed state', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wp-paced-snapshot-'))
+  const db = new DatabaseSync(join(dir, 'p.sqlite'))
+  db.exec('create table t(x)')
+  const p = { id: 'p', db }
+  const revs = packRevisions({ packs: () => [p], workshop: () => undefined, publish: () => {}, every: 60_000 })
+  const cache = snapshotCache(revs, (pack: typeof p) => ({ count: Number(pack.db.prepare('select count(*) n from t').get()?.n) }))
+  let clock = 0
+  const turns: (() => void)[] = []
+  const timers: { at: number; run: () => void }[] = []
+  const sent: number[] = []
+  const scheduler = cache.schedule({
+    isOpen: () => true,
+    publish: (_pack, rev) => sent.push(rev),
+    onWarm: () => {},
+    onError: error => assert.fail(String(error)),
+    pacing: {
+      now: () => clock,
+      later: (run, ms) => { timers.push({ at: clock + ms, run }) },
+      defer: run => { turns.push(run) },
+    },
+  })
+  t.after(() => { scheduler.stop(); revs.stop(); db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const first = scheduler.read(p)
+  assert.equal(cache.counts().built, 0, 'a cold request does not rebuild inline')
+  turns.shift()?.()
+  assert.deepEqual(await first, { count: 0, rev: 1 })
+  assert.deepEqual(await scheduler.read(p, 1), { unchanged: true, rev: 1 })
+
+  db.exec('insert into t values(1)')
+  const read = scheduler.read(p, 1)
+  const alreadyCurrent = scheduler.read(p, 2)
+  scheduler.request(p, 'settle')
+  db.exec('insert into t values(2)')
+  const anotherClient = scheduler.read(p)
+  assert.equal(cache.counts().built, 1)
+  assert.equal(turns.length, 0)
+  assert.deepEqual(timers.map(timer => timer.at), [250])
+  clock = 250
+  timers.shift()?.run()
+  turns.shift()?.()
+  assert.deepEqual(await read, { count: 2, rev: 2 })
+  assert.deepEqual(await alreadyCurrent, { unchanged: true, rev: 2 })
+  assert.deepEqual(await anotherClient, { count: 2, rev: 2 })
+  assert.deepEqual(sent, [2])
+  assert.equal(cache.counts().built, 2)
+
+  db.exec('insert into t values(3)')
+  const waiting = scheduler.read(p)
+  scheduler.stop()
+  await assert.rejects(waiting, /shutting down/)
+  await assert.rejects(scheduler.read(p), /shutting down/)
+})
+
 test('pacer spaces each Pack by twice its rebuild cost and yields between ready Packs', () => {
   let clock = 0
   const timers: { at: number; run: () => void }[] = []

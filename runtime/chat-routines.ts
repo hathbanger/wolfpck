@@ -68,6 +68,7 @@ export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 1
   return p.rows(
     `select r.id,r.thread,r.member,a.name,r.instruction,coalesce(c.every_minutes,r.every_minutes) everyMinutes,
     r.occurrences,r.next_at nextAt,
+    coalesce((select enabled from routine_leadership_reports where routine=r.id),0) leadershipReport,
     coalesce(c.revision,0) scheduleRevision,c.paused_next pausedNextAt,
     case when r.stopped then 'stopped' when c.paused_next is not null then 'paused'
     when r.next_at is not null then 'scheduled'

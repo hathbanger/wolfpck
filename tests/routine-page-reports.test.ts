@@ -1,0 +1,155 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { Pack } from '../runtime/store.ts'
+import { createOwnerRoutine } from '../runtime/owner-routines.ts'
+import { dispatchChatRoutine, chatRoutineList } from '../runtime/chat-routines.ts'
+import { setPackAlpha } from '../runtime/command-center-home.ts'
+import { chiefChat, setupCommandCenter } from '../runtime/command-center.ts'
+import { publishPage } from '../runtime/pages.ts'
+import { routineLeadershipReports, syncRoutineLeadershipReports } from '../runtime/routine-page-reports.ts'
+import { mayRun } from '../server/roles.ts'
+import { launch, exited, serverEnv } from './fixtures/wolfpackd.ts'
+
+test('owner-enabled report goes exactly once to the current Alpha and Chief, with recovery from an incomplete receipt', t=>{
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-routine-reports-'))
+  const source=new Pack(dir,randomUUID(),'Wolfpack')
+  const binding={provider:'ollama' as const,model:'fixture'}
+  const vesperThread=source.agent('Vesper','Release lead','V',binding)
+  const anvilThread=source.agent('Anvil','Alpha','A',binding)
+  const otherThread=source.agent('Scout','Support','S',binding)
+  const member=(thread:string)=>String(source.one('select owner from threads where id=?',thread).owner)
+  const packs=new Set([source])
+  const center=setupCommandCenter(dir,packs)
+  const chief=chiefChat(center)!
+  t.after(()=>{for(const pack of packs)pack.db.close();rmSync(dir,{recursive:true,force:true})})
+  const now=Date.now()
+  const routine=createOwnerRoutine(source,{member:member(vesperThread),instruction:'Publish a daily release report.',everyMinutes:1440,firstAt:now},now)
+  const task=dispatchChatRoutine(source,now)!
+  const page=publishPage(source,member(vesperThread),task,{title:'Daily release report',summary:'Two verified releases shipped and one is pending.',sections:[{heading:'Release',body:'Verified evidence.'}]})
+  const received=(pack:Pack,thread:string)=>pack.rows("select id,author,body from events where thread=? and json_extract(body,'$.routinePageReport.sourceTask')=?",thread,task)
+  // Publishing alone is insufficient to authorize a cross-Pack delivery.
+  syncRoutineLeadershipReports(packs)
+  assert.equal(received(center,chief.thread).length,0)
+  assert.equal(received(source,anvilThread).length,0)
+  assert.equal(mayRun('operator','routineLeadershipReports',source.id),false)
+  assert.equal(mayRun('admin','routineLeadershipReports',source.id),true)
+  const route=routineLeadershipReports(source,routine.id,true)
+  assert.equal(route.enabled,true)
+  assert.equal(chatRoutineList(source,undefined,routine.id)[0].leadershipReport,1)
+  // Alpha is not designated yet. Chief still gets the report.
+  syncRoutineLeadershipReports(packs)
+  assert.equal(received(center,chief.thread).length,1)
+  setPackAlpha(source,member(anvilThread))
+  syncRoutineLeadershipReports(packs)
+  assert.equal(received(source,anvilThread).length,1)
+  assert.equal(received(source,otherThread).length,0)
+  assert.equal(received(source,anvilThread)[0].author,member(vesperThread))
+  for(const [pack,thread] of [[source,anvilThread],[center,chief.thread]] as const) {
+    const body=JSON.parse(received(pack,thread)[0].body)
+    assert.equal(body.routinePageReport.token,page.token)
+    assert.ok(body.text.includes(page.url))
+    assert.ok(body.text.includes('Vesper · Wolfpack'))
+  }
+  assert.equal(routineLeadershipReports(source,routine.id).receipts.length,2)
+  // Simulate interruption after the target commit but before the source receipt.
+  source.run("delete from routine_leadership_deliveries where task=? and role='chief'",task)
+  syncRoutineLeadershipReports(packs)
+  syncRoutineLeadershipReports(packs)
+  assert.equal(received(center,chief.thread).length,1)
+  assert.equal(routineLeadershipReports(source,routine.id).receipts.length,2)
+  assert.equal(source.rows('select token from pages where task=?',task).length,1)
+  // A later Alpha selection must not resend an already-delivered occurrence.
+  setPackAlpha(source,member(otherThread))
+  syncRoutineLeadershipReports(packs)
+  assert.equal(received(source,otherThread).length,0)
+  source.run("update tasks set state='completed' where id=?",task)
+
+  // A new daily occurrence follows the newly designated Alpha.
+  const next=dispatchChatRoutine(source,now+1440*60000)!
+  const nextPage=publishPage(source,member(vesperThread),next,{
+    title:'Next daily release report',summary:'The next reporting window has one additional release.',
+    sections:[{heading:'Release',body:'New verified evidence.'}],
+  })
+  syncRoutineLeadershipReports(packs)
+  const nextReceipts=routineLeadershipReports(source,routine.id).receipts.filter(row=>row.task===next)
+  assert.equal(nextReceipts.length,2)
+  assert.equal(nextReceipts.find(row=>row.role==='alpha')?.thread,otherThread)
+  assert.ok(nextReceipts.every(row=>row.token===nextPage.token))
+  source.run("update tasks set state='completed' where id=?",next)
+
+  // Disabling the route leaves normal Page publishing available, with no report delivery.
+  routineLeadershipReports(source,routine.id,false)
+  const third=dispatchChatRoutine(source,now+2*1440*60000)!
+  publishPage(source,member(vesperThread),third,{
+    title:'Third release report',summary:'This report was published while the route was disabled.',
+    sections:[{heading:'Release',body:'Evidence for today.'}],
+  })
+  syncRoutineLeadershipReports(packs)
+  assert.equal(routineLeadershipReports(source,routine.id).receipts.some(row=>row.task===third),false)
+})
+
+test('leadership delivery uses the owner command and appears in Alpha and Chief receiving snapshots',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'wolfpack-page-routing-'))
+  const dir=join(root,'packs');mkdirSync(dir)
+  const p=new Pack(dir,randomUUID(),'Wolfpack')
+  const binding={provider:'ollama' as const, model:'fixture'}
+  const thread=p.agent('Vesper','Release lead','V',binding)
+  const alphaThread=p.agent('Anvil','Alpha','A',binding)
+  const member=String(p.one('select owner from threads where id=?',thread).owner)
+  const alphaMember=String(p.one('select owner from threads where id=?',alphaThread).owner)
+  setPackAlpha(p,alphaMember)
+  const packs=new Set([p])
+  const center=setupCommandCenter(dir,packs)
+  const chief=chiefChat(center)!
+  const now=Date.now()
+  const routine=createOwnerRoutine(p,{member,instruction:'Publish release report.',everyMinutes:1440,firstAt:now},now)
+  const task=dispatchChatRoutine(p,now)!
+  const report=publishPage(p,member,task,{title:'Release receipt',summary:'Latest release passed all required hosted checks.',sections:[{heading:'Checks',body:'Exact revision verified.'}]})
+  p.run("update tasks set state='completed' where id=?",task)
+  for(const pack of packs) pack.db.close()
+  const server=launch(root,{...serverEnv,WOLFPACK_PUBLIC_URL:'https://pages.example.test'})
+  t.after(async()=>{server.child.kill('SIGTERM');await exited(server.child);rmSync(root,{recursive:true,force:true})})
+  const {port,publicPort}=await server.listening
+  const url='http://127.0.0.1:'+port
+  const token=readFileSync(join(root,'server/control.token'),'utf8').trim()
+  const post=async(path:string,body:unknown,auth=token)=>fetch(url+path,{method:'POST',
+    headers:{authorization:'Bearer '+auth,'content-type':'application/json'},body:JSON.stringify(body)})
+  const command=async(action:string,args:unknown)=>{
+    const response=await post('/v1/command',{action,args});const body=await response.json()
+    assert.ok(response.ok,JSON.stringify(body));return body.result
+  }
+  const {code}=await (await post('/v1/pairing-codes',{role:'operator'})).json()
+  const paired=await (await post('/v1/pair',{code,name:'Operator phone'},'')).json()
+  const operator=paired.access ?? paired.token
+  assert.equal((await post('/v1/command',{action:'routineLeadershipReports',args:{pack:p.id,id:routine.id,enabled:true}},operator)).status,403)
+  const enabled=await command('routineLeadershipReports',{pack:p.id,id:routine.id,enabled:true})
+  assert.equal(enabled.enabled,true)
+  const first=Date.now()
+  let receipts:any[]=[]
+  while(Date.now()-first<25000){
+    const state=await command('routineLeadershipReports',{pack:p.id,id:routine.id})
+    receipts=state.receipts
+    if(receipts.length===2)break
+    await new Promise(resolve=>setTimeout(resolve,300))
+  }
+  assert.equal(receipts.length,2)
+  const publicBase=JSON.parse(readFileSync(join(root,'server/server.json'),'utf8')).publicUrl
+  const publishedUrl=publicBase+'/p/'+report.token
+  const pageResponse=await fetch('http://127.0.0.1:'+publicPort+'/p/'+report.token)
+  assert.equal(pageResponse.status,200)
+  assert.ok((await pageResponse.text()).includes('Release receipt'))
+  for(const [pack,receivingThread,role] of [[p.id,alphaThread,'alpha'],[center.id,chief.thread,'chief']]){
+    const receipt=receipts.find(r=>r.role===role)
+    assert.equal(receipt.thread,receivingThread)
+    const snapshot=await command('snapshot',{pack})
+    const event=snapshot.events.find((e:{id:string})=>e.id===receipt.event)
+    assert.ok(event,'The report appears in the destination snapshot')
+    assert.equal(event.thread,receivingThread)
+    assert.ok(event.body.text.includes(publishedUrl))
+    assert.ok(event.body.text.includes('Vesper · Wolfpack'))
+  }
+})

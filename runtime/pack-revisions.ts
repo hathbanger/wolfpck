@@ -224,15 +224,90 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
     return { entry, built: true }
   }
 
+  function respond({ entry, built }: { entry: Entry; built: boolean }, known?: number): (S & { rev: number }) | { unchanged: true; rev: number } {
+    if (known === entry.served) {
+      counts.unchanged++
+      return { unchanged: true, rev: entry.served }
+    }
+    if (!built) counts.cache_hit++
+    return entry.value
+  }
+
+  function announce(p: P, entry: Entry): number | undefined {
+    const last = sent.get(p)
+    sent.set(p, entry.served)
+    if (last === undefined || last === entry.served) return undefined
+    changed.set(p.id, (changed.get(p.id) ?? 0) + 1)
+    return entry.served
+  }
+
   return {
-    get(p: P, known?: number): (S & { rev: number }) | { unchanged: true; rev: number } {
-      const { entry, built } = refresh(p)
-      if (known === entry.served) {
-        counts.unchanged++
-        return { unchanged: true, rev: entry.served }
+    get(p: P, known?: number) {
+      return respond(refresh(p), known)
+    },
+    schedule(o: {
+      isOpen: (p: P) => boolean
+      publish: (p: P, rev: number) => void
+      onWarm: (p: P) => void
+      onError: (error: unknown) => void
+      pacing?: Parameters<typeof pacer<P>>[1]
+    }) {
+      type Build = { entry: Entry; built: boolean }
+      type Work = { warm?: boolean; settle?: boolean; read?: PromiseWithResolvers<Build> }
+      const pending = new Map<P, Work>()
+      let stopped = false
+      const queue = pacer((p: P) => {
+        const work = pending.get(p)
+        pending.delete(p)
+        if (!o.isOpen(p)) {
+          work?.read?.reject(Error('Pack is no longer open'))
+          queue.forget(p)
+          return
+        }
+        if (!work) return
+        try {
+          const result = refresh(p)
+          if (work.settle) {
+            const rev = announce(p, result.entry)
+            if (rev !== undefined) o.publish(p, rev)
+          } else if (work.warm && result.built) counts.warmed++
+          work.read?.resolve(result)
+        } catch (error) {
+          work.read?.reject(error)
+          if (work.warm || work.settle) o.onError(error)
+        }
+        if (work.warm) o.onWarm(p)
+      }, { restAfter: 1, ...o.pacing })
+      function workFor(p: P): Work {
+        const work = pending.get(p) ?? {}
+        pending.set(p, work)
+        return work
       }
-      if (!built) counts.cache_hit++
-      return entry.value
+      return {
+        request(p: P, kind: 'warm' | 'settle') {
+          if (stopped) return
+          workFor(p)[kind] = true
+          queue.request(p)
+        },
+        async read(p: P, known?: number) {
+          if (stopped) throw Error('Runtime is shutting down')
+          if (!o.isOpen(p)) throw Error('Pack is no longer open')
+          const hit = cache.get(p)
+          if (hit && hit.internal === revisions.current(p)) return respond({ entry: hit, built: false }, known)
+          // Misses join the same paced rebuild as invalidations. Only a fresh
+          // hit bypasses the queue; never return stale data to satisfy a poll.
+          const work = workFor(p)
+          const read = work.read ??= Promise.withResolvers<Build>()
+          queue.request(p)
+          return respond(await read.promise, known)
+        },
+        stop() {
+          stopped = true
+          queue.stop()
+          for (const work of pending.values()) work.read?.reject(Error('Runtime is shutting down'))
+          pending.clear()
+        },
+      }
     },
     // A small read-only view of the same snapshot need not rebuild the whole Pack.
     // When the full snapshot is not current, cache its equivalent narrow read at the
@@ -260,12 +335,7 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
     },
     // Rebuild after the internal revision moved; returns the new revision when the content changed.
     settle(p: P): number | undefined {
-      const { entry } = refresh(p)
-      const last = sent.get(p)
-      sent.set(p, entry.served)
-      if (last === undefined || last === entry.served) return undefined
-      changed.set(p.id, (changed.get(p.id) ?? 0) + 1)
-      return entry.served
+      return announce(p, refresh(p).entry)
     },
     counts: () => ({ ...counts }),
     changed: () => Object.fromEntries(changed),

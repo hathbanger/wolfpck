@@ -1,3 +1,4 @@
+import { defaultPackColor } from './pack-colors.ts'
 import { recoverSwarmWaits, releaseOrphanSwarmWaits, swarmSchema } from './swarm-state.ts'
 import { reviewReadySchema } from './apps/watch-review-ready.ts'
 import { coordinationMigration } from './job-coordination.ts'
@@ -21,6 +22,7 @@ import { claimConversationWork, conversationHasUnconfirmedEffects, conversationS
 import { taskInboxSchema } from './task-inbox.ts'
 import { watchSignalSchema } from './watch-signals.ts'
 import { pageSchema } from './pages.ts'
+import { routinePageReportsSchema } from './routine-page-report-schema.ts'
 import { councilWatchSchema } from './council-watch.ts'
 import { modelUsageSchema } from './model-usage.ts'
 import { taskTraceSchema } from './task-trace.ts'
@@ -732,6 +734,7 @@ export class Pack {
     if (version < 89) this.tx(() => migrateWorkWatchFacts(this))
     if (version < 90) this.tx(() => this.db.exec(chiefReleaseGoalMigration))
     this.db.exec(chatRoutineControlsSchema)
+    this.db.exec(routinePageReportsSchema)
     if (version < 91 || !this.rows("select 1 from sqlite_master where type='table' and name='work_watch_sources'").length) this.tx(() => migrateWorkWatchSignals(this))
     if (version < 92) this.tx(() => {
       if (!this.rows('pragma table_info(roots)').some(column => column.name === 'read_only_scope'))
@@ -766,6 +769,9 @@ export class Pack {
       this.db.exec('pragma user_version=96')
     })
     if (version < 97) this.tx(() => this.db.exec(packExtensionsSchema+'pragma user_version=97;'))
+    if (!this.rows('pragma table_info(pack)').some(column => column.name === 'colorTheme'))
+      this.db.exec('ALTER TABLE pack ADD COLUMN colorTheme TEXT')
+    this.db.exec('create table if not exists pack_alpha(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
     this.db.exec(packOutcomesSchema)
     this.db.exec(sentryPrReviewSchema)
     this.db.exec(`create table if not exists group_titles(thread text primary key references groups(id), title text not null, initial_title text not null default '')`)
@@ -787,6 +793,7 @@ export class Pack {
     )
     if (!this.rows('select * from pack').length)
       this.run('insert into pack(name) values(?)', name ?? 'Untitled Pack')
+    this.run('update pack set colorTheme=? where colorTheme is null', defaultPackColor(this.id))
     mkdirSync(join(this.dir, 'knowledge'), { recursive: true, mode: 0o700 })
     this.tx(() => {
       this.run("update outbox set state='unknown' where state='attempting'")

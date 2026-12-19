@@ -4,7 +4,7 @@ import { slackChannelInput, slackDMFilesInput } from './slack-attachments.ts'
 import { externalConversations } from './external-conversations.ts'
 import { peopleDirectory, peoplePending, reviewPerson } from './people.ts'
 import { saveSlackForwards, slackForwardsInput } from './slack-forwarding.ts'
-import { commandCenterHome } from './command-center-home.ts'
+import { commandCenterHome, mobileActivityOutcomes, mobileNavigation, setPackAlpha } from './command-center-home.ts'
 import { CommandCenterWork } from './command-center-work.ts'
 import { assertCouncilActive, councilSeriesSettings, saveCouncilSettings, setCouncilArchived } from './council-settings.ts'
 import { councilIssueOutputEnabled, queueCouncilIssuePost, resolveCouncilIssue } from './council-outputs.ts'
@@ -20,6 +20,7 @@ import { actionReceipts } from './orchestration-receipts.ts'
 import { messageReactionRows, setMessageReaction } from './message-reactions.ts'
 import { conversationModes, isPersonalAgentChat, setConversationMode } from './conversation-profile.ts'
 import { remotePathAllowed } from './path-policy.ts'
+import { routineLeadershipReports, syncRoutineLeadershipReports } from './routine-page-reports.ts'
 import { listPages, revokePage } from './pages.ts'
 import { pricingSchema, setLightModel, setTaskTier, spendReport, usageReport } from './model-usage.ts'
 import { taskTrace } from './task-trace.ts'
@@ -36,6 +37,7 @@ import { routeGithubSignal } from './watch-signals.ts'
 import {packResidentState,provisionPackResident,scanPackResident,setPackResidentMonitoring} from './pack-resident.ts'
 import { intakeMessage } from './intake-links.ts'
 import { chiefForwardOptions, chiefForwardReply } from './chief-forward.ts'
+import { validPackColor } from './pack-colors.ts'
 import { chiefIntake, chiefIntakeOptions, chiefIntakeRecovery, chiefIntakeSource } from './chief-intake.ts'
 import { externalForwardOptions, externalForwardSend } from './external-forward.ts'
 import { copiedChatQuote } from './issue-chat-context.ts'
@@ -163,7 +165,7 @@ import { accountModels, assertAccountIdle, guardedCodexVersion } from './codex-a
 import { accountReadUnavailable, canRetryAccountError } from './account-errors.ts'
 import { codexServer, includesInstruction, workspaceFlags } from './codex.ts'
 import { commandError, forkHost, type Host } from './host.ts'
-import { pacer, packRevisions, snapshotCache } from './pack-revisions.ts'
+import { packRevisions, snapshotCache } from './pack-revisions.ts'
 import { snapshotEvents } from './snapshot-events.ts'
 import { volatileGeneration } from './volatile-state.ts'
 import { RuntimeChildren } from './runtime-children.ts'
@@ -201,38 +203,19 @@ const revisions = packRevisions({
   shared: (w: Pack) => workshopNews(w),
   publish: (pack, rev) => host.changed(pack, rev),
   data: (pack) => host.data?.(pack),
-  onOpen: (p: Pack) => requestSnapshot(p, 'warm'),
-  onMove: (p: Pack) => requestSnapshot(p, 'settle'),
+  onOpen: (p: Pack) => refreshing.request(p, 'warm'),
+  onMove: (p: Pack) => refreshing.request(p, 'settle'),
 })
 const projectSnapshotEvents = snapshotEvents<Pack>()
 const snapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p))
 const notificationCount = snapshots.project(snapshot => snapshot.pendingNotificationItems.length, pendingNotifications)
 const remotes = cachedIssueRemote()
-const snapshotWork = new Map<Pack, { warm: boolean; settle: boolean }>()
-function requestSnapshot(p: Pack, kind: 'warm' | 'settle') {
-  const work = snapshotWork.get(p) ?? { warm: false, settle: false }
-  work[kind] = true
-  snapshotWork.set(p, work)
-  refreshing.request(p)
-}
-// Startup warming shares the queue with invalidations. Foreground reads can
-// rebuild directly, and settle still publishes their pending revision once.
-const refreshing = pacer((p: Pack) => {
-  const work = snapshotWork.get(p)
-  snapshotWork.delete(p)
-  if (!work || !packs.has(p)) return refreshing.forget(p)
-  try {
-    if (work.settle) {
-      const rev = snapshots.settle(p)
-      if (rev !== undefined) host.changed(p.id, rev)
-    } else {
-      snapshots.warm(p)
-    }
-  } catch (e) {
-    console.error('Snapshot refresh failed:', e instanceof Error ? e.message : e)
-  }
-  if (work.warm) void remotes.warm(p)
-}, { restAfter: 1 })
+const refreshing = snapshots.schedule({
+  isOpen: p => packs.has(p),
+  publish: (p, rev) => host.changed(p.id, rev),
+  onError: e => console.error('Snapshot refresh failed:', e instanceof Error ? e.message : e),
+  onWarm: p => { void remotes.warm(p) },
+})
 const snapshotLog = setInterval(() => {
   const c = snapshots.counts(), sent = snapshots.changed()
   if (c.built + c.cache_hit + c.unchanged + c.projection_hit + c.projection_read || Object.keys(sent).length) console.error('Snapshots:', JSON.stringify({ ...c, changed: sent, moved: revisions.published(), causes: revisions.causes() }))
@@ -642,6 +625,10 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     return action === 'peopleDirectory' ? peopleDirectory(dirname(base), choices) : reviewPerson(dirname(base),a,choices)
   }
   if (action.startsWith('hostPermissions')) return hostPermissionCommand(action, a)
+  if ((action==='packs' || action==='commandCenter') && a.navigationOnly===true) {
+    const chief = action==='commandCenter' ? chiefChat(commandCenter) : undefined
+    return {...mobileNavigation(releaseProjectPacks()),...(chief && {chief:{pack:commandCenterPack,thread:chief.thread}})}
+  }
   if (action==='commandCenterHome' || action==='commandCenter' && a.home===true) {
     const projects = [...packs].filter(p=>p!==workshop && p.id!==commandCenterPack)
     const summaries = a.workSummaries===true
@@ -651,9 +638,18 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       foreground++
       void active.refresh.finally(()=>{ foreground-- })
     }
+    const rows = summaries && a.activityFeed!==true ? [] : routineOutcomes(projects)
+    const center = commandCenterState(action==='commandCenter' ? commandCenter : undefined,rows)
     return {
-      ...commandCenterState(action==='commandCenter' ? commandCenter : undefined,summaries ? [] : routineOutcomes(projects)),
+      ...center,
       ...home,
+      ...(a.activityFeed===true && {
+        outcomes:center.outcomes.map(outcome=>{
+          const source=rows.find(row=>row.id===outcome.id && row.pack===outcome.pack)
+          return {...outcome,name:outcome.name==='Scheduled routine' ? source?.name ?? outcome.name : outcome.name}
+        }),
+        verifiedOutcomes:mobileActivityOutcomes(projects),
+      }),
       work:active?.work ?? home.work,
       ...(action==='commandCenter' && {externalConversations:true,peoplePending: peoplePending(dirname(base),projects.map(p=>p.id)) }),
     }
@@ -1037,6 +1033,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     return {...routineState(p,a.routine), watches:packWatchList(p), chatRoutines:chatRoutineList(p)}
   }
   if (action === 'workWatchCheckNow') return checkWorkWatchNow(p,uid(a.id),uid(a.thread))
+  if (action === 'routineLeadershipReports') return routineLeadershipReports(p,uid(a.id),z.boolean().optional().parse(a.enabled))
   if (action === 'chatRoutineControl') return controlOwnerRoutine(p,uid(a.id),a.control)
   if (action === 'chatRoutineStop') {stopChatRoutine(p,uid(a.id));return true}
   if (action === 'watchStop') {stopWatch(p,uid(a.id));return true}
@@ -1118,6 +1115,16 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     ])
     if (storedWorkspace(p).homebase !== dir) throw Error('Homebase changed. Refresh project details.')
     return { remotes, facts }
+  }
+  if (action === 'packThemeSet') {
+    if (p === workshop || p.id === commandCenterPack) throw Error('Choose a project Pack.')
+    if (!validPackColor(a.colorTheme)) throw Error('Choose a Pack color from the available palette.')
+    p.run('update pack set colorTheme=?', a.colorTheme)
+    return a.colorTheme
+  }
+  if (action === 'packAlphaSet') {
+    if (p===workshop || p.id===commandCenterPack) throw Error('Choose an Alpha from a project Pack.')
+    return setPackAlpha(p,uid(a.member))
   }
   if (action === 'editPack') {
     if (a.edits !== undefined) {
@@ -1406,7 +1413,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     return workExamples(p, member, [member])
   }
   if (action === 'snapshot') {
-    const snapshot = snapshots.get(p, z.number().int().positive().optional().parse(a.rev))
+    const snapshot = await refreshing.read(p, z.number().int().positive().optional().parse(a.rev))
     // Drain state is process-wide and can change without a Pack revision. Do not cache it.
     return draining() ? { ...snapshot, deploymentMaintenance: true } : snapshot
   }
@@ -2389,10 +2396,16 @@ if ([...packs].some(p=>p.rows("select 1 from active_agents where json_extract(bi
   warmConversationModels()
 const timer = setInterval(() => engine.tick(!draining()), 450)
 const conversationTimer = setInterval(() => conversation.tick(),150)
+let nextLeadershipReportSync = 0
 const indexTimer = setInterval(() => {
   if (draining()) return
   refreshExtensions()
   extensionWork.tick()
+  if (Date.now() >= nextLeadershipReportSync) {
+    nextLeadershipReportSync = Date.now() + 15_000
+    try { syncRoutineLeadershipReports(packs) }
+    catch (error) { console.error('Routine report delivery:', error instanceof Error ? error.message : 'unexpected error') }
+  }
   try { syncAlphaReceipts(packs) }
   catch (error) { console.error('Pack handoff receipts:', error instanceof Error ? error.message : 'unexpected error') }
   if (commandCenter) {
@@ -2430,7 +2443,6 @@ const indexTimer = setInterval(() => {
 async function shutdown() {
   refreshing.stop()
   dependencyWatches.stop()
-  snapshotWork.clear()
   revisions.stop()
   clearInterval(snapshotLog)
   managementServer.close()

@@ -350,6 +350,8 @@ public struct WolfpackChat: View {
     private let model: String?
     private let entries: [WolfpackChatEntry]
     private let theme: String
+    private let packColor: String?
+    private let backTitle: String
     private let canSend: Bool
     private let isReadOnly: Bool
     private let location: WolfpackChatLocation?
@@ -381,7 +383,6 @@ public struct WolfpackChat: View {
     @Environment(\.scenePhase) private var scenePhase
     @Binding private var composerDraft: WolfpackChatDraft
     @State private var chatWidth: CGFloat = 0
-    @State private var transcriptMenuReveal: CGFloat = 0
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var pastedPhotos: [NSItemProvider] = []
     @State private var showsPhotoPicker = false
@@ -449,6 +450,8 @@ public struct WolfpackChat: View {
         entries: [WolfpackChatEntry],
         draft: Binding<WolfpackChatDraft>,
         theme: String = "system",
+        packColor: String? = nil,
+        backTitle: String = "Chats",
         canSend: Bool = true,
         isReadOnly: Bool = false,
         location: WolfpackChatLocation? = nil,
@@ -482,6 +485,8 @@ public struct WolfpackChat: View {
         self.entries = entries
         self._composerDraft = draft
         self.theme = theme
+        self.packColor = packColor
+        self.backTitle = backTitle
         self.canSend = canSend
         self.isReadOnly = isReadOnly
         self.location = location
@@ -571,17 +576,15 @@ public struct WolfpackChat: View {
         .tint(palette.accent)
         .background(palette.canvas.ignoresSafeArea())
         .contentShape(Rectangle())
-        .simultaneousGesture(packEdgeSwipe, including: canSwipeToPack && !ChatSwipe.usesLegacyPan ? .all : .subviews)
-        .modifier(LegacyChatPan(enabled: canSwipeToPack && ChatSwipe.usesLegacyPan,
-                                start: .trailing, movesRight: false) { distance, _ in
-            if distance >= ChatSwipe.edgeCommitDistance { openPackFromEdge() }
+        .modifier(WolfpackLeadingSwipe(enabled: sizeClass == .compact && actions.choosePack != nil) {
+            composerFocused = false
+            actions.choosePack?()
         })
         .coordinateSpace(name: ChatSwipe.space)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chatWidth = $0 }
         .modifier(WolfpackPanel(isPresented: switcherPresented, palette: palette,
                                 maxWidth: sizeClass == .compact ? .infinity : 360,
-                                inset: sizeClass == .compact ? 0 : 40, edgeSwipe: sizeClass == .compact,
-                                openingReveal: usesTranscriptSwipes ? transcriptMenuReveal : nil) {
+                                inset: sizeClass == .compact ? 0 : 40, edgeSwipe: false) {
             if showsPackPicker, let packPicker {
                 packPicker
             } else if let editingGroup, let renameGroup = actions.renameGroup {
@@ -925,29 +928,14 @@ public struct WolfpackChat: View {
 
     private var usesTranscriptSwipes: Bool { sizeClass == .compact && group == nil }
 
-    private var canSwipeToPack: Bool { sizeClass == .compact && actions.choosePack != nil }
-
-    private var packEdgeSwipe: some Gesture {
-        DragGesture(minimumDistance: 24, coordinateSpace: .named(ChatSwipe.space))
-            .onEnded { value in
-                guard ChatSwipe.startsAtRight(value.startLocation.x, width: chatWidth),
-                      ChatSwipe.isHorizontal(-value.translation.width, vertical: value.translation.height),
-                      -value.translation.width >= ChatSwipe.edgeCommitDistance else { return }
-                openPackFromEdge()
-            }
-    }
-
-    private func openPackFromEdge() {
-        guard let choosePack = actions.choosePack else { return }
-        composerFocused = false
-        choosePack()
-    }
-
     @ViewBuilder private func face(_ member: WolfpackMember, size: CGFloat) -> some View {
         if member.isOutsideAgent {
             OutsideAgentFace(palette: WolfpackPalette.resolve(theme, scheme: colorScheme)).frame(width: size, height: size)
         } else {
-            WolfpackFace(color: member.color, glasses: member.glasses).frame(width: size, height: size)
+            WolfpackFace(color: member.color, glasses: member.glasses)
+                .frame(width: size, height: size)
+                .frame(width: size + 8, height: size + 8)
+                .background(WolfpackPalette.resolve(theme, scheme: colorScheme).packAvatar(packColor), in: Circle())
         }
     }
 
@@ -1081,33 +1069,21 @@ public struct WolfpackChat: View {
     }
 
     @ViewBuilder private func packPickerButton() -> some View {
-        if sizeClass == .compact, let openPackHome = actions.openPackHome {
-            Button {
-                composerFocused = false
-                openPackHome()
-            } label: {
-                PackHeaderIcon(url: packIconURL)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Open Pack Home for " + packName)
-            .accessibilityIdentifier("pack-home-button")
-        } else if let choosePack = actions.choosePack {
+        if let choosePack = actions.choosePack {
             Button {
                 composerFocused = false
                 choosePack()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                    if sizeClass != .compact { Text(packName) }
-                }
-                .frame(minWidth: 44, minHeight: 44)
+                Label(backTitle, systemImage: "chevron.left")
+                    .font(WolfpackType.font(15, relativeTo: .body, weight: .semibold))
+                    .foregroundStyle(WolfpackPalette.resolve(theme, scheme: colorScheme).accent)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 6)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Switch Pack, current Pack " + packName)
-        } else if sizeClass != .compact {
-            Label(packName, systemImage: "folder")
+            .accessibilityLabel("Back to " + backTitle)
+            .accessibilityIdentifier("mobile-back-to-chats")
         }
     }
 
@@ -1144,29 +1120,55 @@ public struct WolfpackChat: View {
     }
 
     @ViewBuilder private func headerActions(_ palette: WolfpackPalette) -> some View {
-        if let group, actions.groupRoom != nil {
-            iconButton("Group chat details", icon: "info.circle", palette: palette) {
-                holdComposerFocus()
-                showsGroupRoom = true
-            }
-            .accessibilityValue(group.format.label)
-            .accessibilityIdentifier("group-room-button")
-        }
         iconButton(packSearch == nil ? "Search chat" : "Search messages", icon: "magnifyingglass", palette: palette) {
             openSearch()
         }
-        if let openLibrary = actions.openLibrary {
-            iconButton("Open Library", icon: "books.vertical", palette: palette) {
-                composerFocused = false
-                openLibrary()
+        Menu {
+            if group != nil, actions.groupRoom != nil {
+                Button("Group chat details", systemImage: "info.circle") {
+                    holdComposerFocus()
+                    showsGroupRoom = true
+                }
             }
-        }
-        if let openSettings {
-            iconButton("Settings", icon: "gearshape", palette: palette) {
-                composerFocused = false
-                openSettings()
+            if let openPackHome = actions.openPackHome {
+                Button("Pack details", systemImage: "square.stack.3d.up") {
+                    composerFocused = false
+                    openPackHome()
+                }
             }
+            if let openLibrary = actions.openLibrary {
+                Button("Library", systemImage: "books.vertical") {
+                    composerFocused = false
+                    openLibrary()
+                }
+            }
+            if let openModels = actions.openModels {
+                Button("Models", systemImage: "cpu") {
+                    composerFocused = false
+                    openModels()
+                }
+            }
+            if let openSavedMessages = actions.openSavedMessages {
+                Button("Saved messages", systemImage: "bookmark") {
+                    composerFocused = false
+                    openSavedMessages()
+                }
+            }
+            if let openSettings {
+                Button("Settings", systemImage: "gearshape") {
+                    composerFocused = false
+                    openSettings()
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(palette.quiet)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel("Chat options")
+        .accessibilityIdentifier("mobile-chat-options")
     }
 
     private func memberPill(_ palette: WolfpackPalette, showModel: Bool, picker: Bool = false) -> some View {
@@ -1176,15 +1178,21 @@ public struct WolfpackChat: View {
             if let group {
                 GroupChatFaces(group: group, size: sizeClass == .compact ? 19 : 23, palette: palette)
             } else {
-                face(member, size: 25)
+                face(member, size: 32)
             }
-            Text(group.map { sizeClass == .compact ? $0.compactName : $0.shortName } ?? member.name)
-                .minimumScaleFactor(group == nil ? 1 : 0.9)
-                .font(WolfpackType.font(15, relativeTo: .headline, weight: .semibold))
-                .foregroundStyle(palette.ink)
-                .lineLimit(wrapsName ? nil : 1)
-                .fixedSize(horizontal: false, vertical: wrapsName)
-                .multilineTextAlignment(wrapsName ? .center : .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(group.map { sizeClass == .compact ? $0.compactName : $0.shortName } ?? member.name)
+                    .font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(wrapsName ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: wrapsName)
+                if sizeClass == .compact {
+                    Text(packName)
+                        .font(WolfpackType.font(12, relativeTo: .caption))
+                        .foregroundStyle(palette.quiet)
+                        .lineLimit(wrapsName ? 2 : 1)
+                }
+            }
             if showModel, let model {
                 Text("· " + model).lineLimit(1)
             }
@@ -1309,11 +1317,6 @@ public struct WolfpackChat: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .modifier(LegacyChatPan(enabled: usesTranscriptSwipes && !switcherPresented.wrappedValue,
-                                    start: .transcriptMenu, movesRight: true,
-                                    changed: { transcriptMenuReveal = $0 }) { distance, _ in
-                if distance >= ChatSwipe.edgeCommitDistance { switcherPresented.wrappedValue = true }
-            })
             .accessibilityLabel("Conversation with " + (group?.name ?? member.name))
             .accessibilityIdentifier("chat-transcript")
             .task(id: destination) {

@@ -11,17 +11,17 @@ struct WolfpackRootView: View {
     @State private var packs: [WolfpackKit.Pack] = []
     @State private var selectedPack: WolfpackKit.Pack?
     @State private var selectedMember: String?
-    @State private var lastMemberByPack: [String: String] = [:]
+    @State private var lastThreadByPack: ChatStartupCache.ConversationSelections?
     @State private var selectedWorkThread: String?
     @State private var chatLocation: WolfpackChatLocation?
     @State private var quoteTrail: [ChatPosition] = []
     @State private var searchPreferences = WolfpackPackChatSearch.Preferences()
     @State private var searchResult: ChatPosition?
     @State private var snapshot: PackSnapshot?
-    @State private var showsPacks = false
-    @State private var showsCommandCenter = true
+    @State private var showsHome = true
+    @State private var homeTab = MobileHomeTab.chats
     @State private var externalForwardAttempts: [ExternalForward.Source: ExternalForwardAttempt] = [:]
-    @State private var canReturnFromHome = false
+    @State private var packDetailsReturnToHome = false
     @State private var chiefPack: WolfpackKit.Pack?
     @State private var showsChatDirectory = false
     @State private var showsSavedMessages = false
@@ -74,12 +74,15 @@ struct WolfpackRootView: View {
     @State private var foregroundMessages = ForegroundMessages()
     @State private var messageAlerts: [ForegroundMessages.Alert] = []
     @State private var waitingForNotification: RemoteNotifications.Destination?
+    @State private var notificationError: String?
     @State private var notificationReveal: UUID?
     @State private var unreadLedger: ChatUnreadLedger?
     @State private var readingPositions: ChatStartupCache.ReadingPositions?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private static let chiefPackID = "c65a3e02-37a5-43ad-bd53-805b2135f045"
 
     private var palette: WolfpackPalette { .resolve(theme, scheme: colorScheme) }
     private struct ChatPreviewKey: Equatable {
@@ -124,7 +127,7 @@ struct WolfpackRootView: View {
     }
 
     private var previewKey: ChatPreviewKey? {
-        guard loadedPacks, !showingChatPreview, let snapshot, let selectedPack, let member,
+        guard loadedPacks, !showsHome, homePack == nil, !showsChatDirectory, !showingChatPreview, let snapshot, let selectedPack, let member,
               let thread = PackTimeline(snapshot: snapshot, member: member, selectedThread: selectedWorkThread,
                                         receivedMessages: []).thread else { return nil }
         return .init(pack: selectedPack.id, thread: thread.id, revision: snapshot.rev)
@@ -195,7 +198,7 @@ struct WolfpackRootView: View {
 
     var body: some View {
         @Bindable var model = model
-        chatWorkspace
+        mainSurface
         .preferredColorScheme(theme == "system" ? nil : WolfpackPalette.options.first { $0.id == theme }.map { $0.dark ? .dark : .light })
         .task(id: scenePhase == .active ? session : nil) {
             if scenePhase == .active {
@@ -235,15 +238,16 @@ struct WolfpackRootView: View {
         })
         .task(id: savedLoadAttempt) { await loadSavedMessageRefs() }
         .modifier(WolfpackPanel(isPresented: Binding(
-            get: { homePack != nil && !showsChatDirectory }, set: { if !$0 { homePack = nil } }
+            get: { homePack != nil && !showsChatDirectory }, set: { if !$0 { closePackHome() } }
         ), palette: palette, edge: .trailing, maxWidth: .infinity, inset: 0) {
             if let pack = homePack, selectedPack?.id == pack.id {
                 PackHomeView(pack: pack, client: model.client, snapshot: snapshot, members: members,
                              unread: unreadLedger?.counts(pack: pack.id) ?? [:], palette: palette,
                              reconnecting: streamUnavailable || reconnecting,
-                             retrying: retryingConnection, retry: retryWatch, close: { homePack = nil },
+                             retrying: retryingConnection, retry: retryWatch, close: closePackHome,
+                             closeLabel: packDetailsReturnToHome ? "Back to Chats" : "Back to chat",
                              signedOut: { await model.signOut() },
-                             switchPack: { showsPacks = true },
+                             switchPack: { homeTab = .chats; openGlobalMenu() },
                              openLibrarian: { openLibrary(.librarian) },
                              openExternalConversations: session.device.role == "admin" ? { externalPack = pack } : nil,
                              openInboxEntry: { item in
@@ -265,6 +269,13 @@ struct WolfpackRootView: View {
                                  homePack = nil
                              },
                              canManagePack: ["member", "operator", "admin"].contains(session.device.role),
+                             changeColor: canCreatePack ? { color in
+                                 let saved = try await workspaceCommand {
+                                     try await model.client.setPackTheme(pack: pack.id, color: color)
+                                 }
+                                 guard saved == color else { throw WolfpackError.invalidResponse }
+                                 syncPackColor(saved, pack: pack.id)
+                             } : nil,
                              canScheduleTasks: ["operator", "admin"].contains(session.device.role),
                              canAuthorizeMerges: ["operator", "admin"].contains(session.device.role),
                              refreshPack: {
@@ -318,10 +329,9 @@ struct WolfpackRootView: View {
                     .id(pack.id)
             }
         })
-        .modifier(WolfpackPanel(isPresented: Binding(
-            get: { showsCommandCenter && canCreatePack }, set: { showsCommandCenter = $0 }
-        ), palette: palette, maxWidth: .infinity, inset: 0) { commandCenterSurface })
-        .modifier(WolfpackPanel(isPresented: $showsPacks, palette: palette, maxWidth: .infinity, inset: 0) { packPicker })
+        .alert("Couldn’t open message", isPresented: Binding(
+            get: { notificationError != nil }, set: { if !$0 { notificationError = nil } }
+        )) { Button("OK", role: .cancel) {} } message: { Text(notificationError ?? "") }
         .alert("Chief handoff", isPresented: Binding(
             get: { chiefSourceError != nil }, set: { if !$0 { chiefSourceError = nil } }
         )) { Button("OK", role: .cancel) {} } message: { Text(chiefSourceError ?? "") }
@@ -440,7 +450,7 @@ struct WolfpackRootView: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
             } else if homePack == nil, setup == nil, workspaceEditor == nil, agentNote == nil,
-               !showsChatDirectory, !showsPacks, !showsSavedMessages, model.agentMessageBanners, scenePhase == .active, let alert = messageAlerts.first {
+               !showsChatDirectory, !showsSettings, !showsLibrary, !showsSavedMessages, model.agentMessageBanners, scenePhase == .active, let alert = messageAlerts.first {
                 messageBanner(alert)
                     .id(alert.id)
                     .padding(.horizontal, 12)
@@ -500,6 +510,11 @@ struct WolfpackRootView: View {
                 guard !Task.isCancelled else { return }
                 readingPositions = saved ?? [:]
             }
+            if lastThreadByPack == nil {
+                let selections = await model.startupCache.loadSelections(startupScope)
+                guard !Task.isCancelled else { return }
+                lastThreadByPack = selections ?? [:]
+            }
             guard !Task.isCancelled else { return }
             if loadedPacks, let id = selectedPack?.id {
                 await watch(id)
@@ -515,9 +530,13 @@ struct WolfpackRootView: View {
         .task(id: readingPositions) {
             if let readingPositions { await model.startupCache.saveReading(readingPositions, in: startupScope) }
         }
+        .task(id: lastThreadByPack) {
+            if let lastThreadByPack { await model.startupCache.saveSelections(lastThreadByPack, in: startupScope) }
+        }
         .task(id: previewKey) {
             guard let key = previewKey, let snapshot, let selectedPack,
                   let thread = snapshot.threads.first(where: { $0.id == key.thread }) else { return }
+            if resumableThread(thread.id, in: snapshot) != nil { lastThreadByPack?[selectedPack.id] = thread.id }
             await model.startupCache.save(pack: selectedPack, thread: thread, snapshot: snapshot, in: startupScope)
         }
     }
@@ -528,59 +547,82 @@ struct WolfpackRootView: View {
     }
 
     private var allowsPackNavigation: Bool {
-        !showsPacks && !(showsCommandCenter && canCreatePack) && !showsSettings && !showsLibrary
+        !showsHome && !showsSettings && !showsLibrary
             && !showsSavedMessages && modelTarget == nil && setup == nil && workspaceEditor == nil
             && agentToEdit == nil && agentNote == nil && openingPack == nil
     }
 
-    private var commandCenterSurface: some View {
-        CommandCenterHomeView(client: model.client, palette: palette, admin: session.device.role == "admin",
-                              openChat: openCenterChat, openPack: requestPackSwitch, choosePack: { showsPacks = true },
-                              settings: { settingsPage = .settings; showsSettings = true },
-                              signedOut: { await model.signOut() },
-                              back: canReturnFromHome ? { showsCommandCenter = false } : nil, peoplePending: $peoplePending)
-    }
-
-    private func openPackMenu() {
-        if member != nil { showsChatDirectory = true }
-        else { openGlobalMenu() }
+    private var mainSurface: some View {
+        ZStack {
+            MobileHomeView(client: model.client, palette: palette, admin: session.device.role == "admin",
+                           canManage: canCreatePack, visible: showsHome, cachedPacks: packs,
+                           resumeCachedChat: showingChatPreview && member != nil ? { showsHome = false } : nil,
+                           unread: { pack, thread in unreadLedger?.count(pack: pack, thread: thread) ?? 0 },
+                           openChat: openCenterChat, openPack: requestPackSwitch,
+                           updatePacks: { updated in
+                               packs = updated
+                               if let current = selectedPack, let fresh = updated.first(where: { $0.id == current.id }) {
+                                   selectedPack = fresh
+                               }
+                           },
+                           createPack: { setup = .pack },
+                           settings: { settingsPage = .settings; showsSettings = true },
+                           signedOut: { await model.signOut() }, peoplePending: $peoplePending, tab: $homeTab)
+            .opacity(showsHome ? 1 : 0)
+            .allowsHitTesting(showsHome)
+            .accessibilityHidden(!showsHome)
+            if !showsHome {
+                if member == nil || snapshot == nil {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Button(action: openGlobalMenu) { Label(homeTab.rawValue, systemImage: "chevron.left") }
+                                .frame(minHeight: 44)
+                            Spacer()
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16)
+                        .foregroundStyle(palette.accent)
+                        chatWorkspace
+                    }
+                    .background(palette.canvas)
+                } else {
+                    chatWorkspace
+                }
+            }
+        }
     }
 
     private func moveUpPackNavigation() {
         if homePack != nil {
             if let parent = homePage.parent { homePage = parent }
-            else { homePack = nil }
+            else { closePackHome() }
         } else if showsChatDirectory {
-            openGlobalMenu()
+            showsChatDirectory = false
         }
     }
 
     private func openGlobalMenu() {
-        if canCreatePack {
-            canReturnFromHome = true
-            showsCommandCenter = true
-        } else {
-            showsPacks = true
-        }
+        model.drafts.flush()
+        cancelPackSwitch()
+        cancelNotificationOpening()
+        showsChatDirectory = false
+        showsSavedMessages = false
+        homePack = nil
+        packDetailsReturnToHome = false
+        showsHome = true
     }
 
-    private var packPicker: WolfpackPackPicker {
-        WolfpackPackPicker(
-            packs: packs.map { pack in
-                .init(id: pack.id, name: pack.name, unread: unreadLedger?.count(pack: pack.id) ?? 0,
-                      iconURL: PackHome.iconURL(icon: pack.icon, server: model.client.config.api))
-            },
-            selectedPack: selectedPack?.id,
-            theme: theme, close: { showsPacks = false }, select: requestPackSwitch,
-            openingPack: openingPack, error: packError,
-            createPack: canCreatePack ? { showsPacks = false; setup = .pack } : nil,
-            openHome: canCreatePack ? { showsPacks = false; showsCommandCenter = true } : nil
-        )
+    private func closePackHome() {
+        homePack = nil
+        if packDetailsReturnToHome { openGlobalMenu() }
+        packDetailsReturnToHome = false
     }
 
-    private func openPackHome(_ pack: WolfpackKit.Pack, page: PackHomeView.Page = .overview) {
+    private func openPackHome(_ pack: WolfpackKit.Pack, page: PackHomeView.Page = .overview,
+                              returnToHome: Bool = false) {
         homePage = page
         homePack = pack
+        packDetailsReturnToHome = returnToHome
         showsChatDirectory = false
         showingArchivedAgents = false
         archiveFeedback = nil
@@ -609,7 +651,9 @@ struct WolfpackRootView: View {
         do {
             let receipt = try await model.client.changeAgentRoster(pack: id, member: member, change: change)
             if receipt.status == .archived {
-                if lastMemberByPack[id] == member { lastMemberByPack[id] = nil }
+                if let thread = lastThreadByPack?[id], snapshot?.threads.first(where: { $0.id == thread })?.owner == member {
+                    lastThreadByPack?[id] = nil
+                }
                 if selectedPack?.id == id && self.member?.id == member {
                     selectedMember = members.first(where: { $0.id != member })?.id
                     selectedWorkThread = nil
@@ -656,6 +700,14 @@ struct WolfpackRootView: View {
         return receipt
     }
 
+    private func syncPackColor(_ color: String, pack id: String) {
+        guard let index = packs.firstIndex(where: { $0.id == id }), packs[index].colorTheme != color else { return }
+        let pack = packs[index].colored(color)
+        packs[index] = pack
+        if selectedPack?.id == id { selectedPack = pack }
+        if homePack?.id == id { homePack = pack }
+    }
+
     private func syncPackName(_ name: String, pack id: String) {
         guard let index = packs.firstIndex(where: { $0.id == id }), packs[index].name != name else { return }
         let pack = packs[index].renamed(name)
@@ -686,7 +738,7 @@ struct WolfpackRootView: View {
                 model: group == nil ? timeline.model : nil,
                 entries: timeline.entries(inGroup: group != nil) + outgoingEntries(pack: pack.id, thread: timeline.thread?.id),
                 draft: draftBinding(pack: pack.id, thread: timeline.thread?.id),
-                theme: theme,
+                theme: theme, packColor: pack.colorTheme, backTitle: homeTab.rawValue,
                 canSend: session.device.role != "viewer" && timeline.thread != nil && timeline.thread?.surface == nil && !loadingOutbox,
                 isReadOnly: session.device.role == "viewer",
                 location: chatLocation, notificationReveal: notificationReveal, chatSwitcherEnabled: !showingChatPreview,
@@ -1029,7 +1081,7 @@ struct WolfpackRootView: View {
                 guard let source else { return }
                 openConsultationReply(pack: pack.id, thread: source.id, anchor: anchor, contact: contact)
             } : nil,
-            choosePack: showingChatPreview ? nil : openGlobalMenu,
+            choosePack: openGlobalMenu,
             openSavedMessages: showingChatPreview ? nil : { showsSavedMessages = true },
             openPackHome: showingChatPreview ? nil : { openPackHome(pack) },
             openPackTeam: showingChatPreview ? nil : { openPackHome(pack, page: .team) },
@@ -1183,9 +1235,8 @@ struct WolfpackRootView: View {
         HStack(spacing: 0) {
             Button {
                 showsLibrary = false
-                showsPacks = false
                 showsSettings = false
-                showsCommandCenter = false
+                showsHome = false
                 openChat(member: alert.member, entry: alert.id)
             } label: {
                 HStack {
@@ -1252,9 +1303,11 @@ struct WolfpackRootView: View {
         guard let cached, selectedPack == nil else { return }
         packs = [cached.pack]
         selectedPack = cached.pack
+        if session.device.role == "admin", cached.pack.id == Self.chiefPackID { chiefPack = cached.pack }
         snapshot = cached.snapshot
         selectedMember = cached.thread.owner
         selectedWorkThread = cached.thread.id
+        if lastThreadByPack?[cached.pack.id] == nil { lastThreadByPack?[cached.pack.id] = cached.thread.id }
         chatLocation = readingLocation(pack: cached.pack.id, thread: cached.thread.id)
         showingChatPreview = true
         streamUnavailable = true
@@ -1278,8 +1331,13 @@ struct WolfpackRootView: View {
                 let activePacks = Set(available.map(\.id))
                 unreadLedger?.retain(packs: activePacks)
                 readingPositions = readingPositions?.filter { activePacks.contains($0.key) }
+                lastThreadByPack = lastThreadByPack?.filter {
+                    activePacks.contains($0.key) || (session.device.role == "admin" && $0.key == Self.chiefPackID)
+                }
                 if let selected = selectedPack, let updated = available.first(where: { $0.id == selected.id }) {
                     selectedPack = updated
+                } else if selectedPack?.id == chiefPack?.id, chiefPack != nil, session.device.role == "admin" {
+                    // Chief has his own reserved workspace outside the project directory.
                 } else {
                     await discardChatPreview()
                     guard !Task.isCancelled else { return }
@@ -1340,7 +1398,6 @@ struct WolfpackRootView: View {
                     packs = available
                     loadedPacks = true
                     selectPack(id, initialSnapshot: value)
-                    showsPacks = false
                     setup = .agent(id)
                 } catch WolfpackError.signedOut {
                     throw WolfpackError.signedOut
@@ -1434,17 +1491,14 @@ struct WolfpackRootView: View {
 
     private func dismissPackOpening() {
         cancelPackSwitch()
-        showsPacks = false
     }
 
     private func finishPackSwitch(_ pack: WolfpackKit.Pack) {
         openingPack = nil
         packError = nil
-        showsPacks = false
         showsChatDirectory = false
-        showsCommandCenter = false
-        canReturnFromHome = false
-        openPackHome(pack)
+        showsHome = false
+        openPackHome(pack, returnToHome: true)
     }
 
     private func selectPack(_ id: String, initialSnapshot: PackSnapshot? = nil) {
@@ -1452,7 +1506,12 @@ struct WolfpackRootView: View {
         model.drafts.flush()
         showsChatDirectory = false
         showsSavedMessages = false
-        if let current = selectedPack?.id, let member { lastMemberByPack[current] = member.id }
+        if let current = selectedPack?.id, let snapshot, let member,
+           let thread = PackTimeline(snapshot: snapshot, member: member, selectedThread: selectedWorkThread,
+                                     receivedMessages: []).thread, resumableThread(thread.id, in: snapshot) != nil,
+           !showsHome {
+            lastThreadByPack?[current] = thread.id
+        }
         modelTarget = nil
         workspaceEditor = nil
         homePack = nil
@@ -1462,9 +1521,13 @@ struct WolfpackRootView: View {
             unreadLedger?.receive(pack: id, snapshot: initialSnapshot)
             reconcileOutgoing(pack: id, snapshot: initialSnapshot)
         }
-        selectedMember = lastMemberByPack[id]
-        selectedWorkThread = nil
-        let direct = initialSnapshot.flatMap { value in member.flatMap { personalThreads(in: value)[$0.id]?.id } }
+        let previous = initialSnapshot.flatMap { value in
+            (lastThreadByPack?[id]).flatMap { resumableThread($0, in: value) }
+        }
+        selectedMember = previous?.owner
+        selectedWorkThread = previous?.id
+        if initialSnapshot != nil, previous == nil { lastThreadByPack?[id] = nil }
+        let direct = previous?.id ?? initialSnapshot.flatMap { value in member.flatMap { personalThreads(in: value)[$0.id]?.id } }
         chatLocation = readingLocation(pack: id, thread: direct)
         quoteTrail = []
         searchPreferences = .init()
@@ -1474,6 +1537,14 @@ struct WolfpackRootView: View {
         loadError = nil
         reconnecting = false
         selectedPack = pack
+    }
+
+    private func resumableThread(_ id: String, in value: PackSnapshot) -> ChatThread? {
+        guard let thread = value.threads.first(where: { $0.id == id && $0.peer == nil && $0.surface == nil }),
+              value.agents.contains(where: { $0.id == thread.owner }) else { return nil }
+        if personalThreads(in: value)[thread.owner]?.id == id { return thread }
+        let roster = value.agents.map(WolfpackMember.init(agent:))
+        return PackChatGroups.groups(in: value, members: roster).contains(where: { $0.id == id }) ? thread : nil
     }
 
     private func openCenterChat(_ target: CommandCenterHome.Target) async throws {
@@ -1503,24 +1574,30 @@ struct WolfpackRootView: View {
             reconcileOutgoing(pack: target.pack, snapshot: value)
         } else { selectPack(target.pack, initialSnapshot: value) }
         guard selectedPack?.id == target.pack else { throw WolfpackError.invalidResponse }
-        showsCommandCenter = false
+        showsHome = false
         showsChatDirectory = false
         homePack = nil
-        openChat(member: thread.owner, thread: thread.id, entry: target.event)
+        openChat(member: thread.owner, thread: thread.id, entry: target.event, catchUp: true)
     }
 
     private func openNotification(_ destination: RemoteNotifications.Destination) async {
-        guard packs.contains(where: { $0.id == destination.pack }) else {
-            cancelNotificationOpening()
-            return
-        }
         var delay = 1
         while !Task.isCancelled, model.notifications.destination == destination {
             do {
+                if !packs.contains(where: { $0.id == destination.pack }),
+                   !(session.device.role == "admin" && destination.pack == Self.chiefPackID) {
+                    let available = try await model.client.packs()
+                    guard !Task.isCancelled, model.notifications.destination == destination else { return }
+                    packs = available
+                    guard available.contains(where: { $0.id == destination.pack }) else {
+                        failNotification("This Pack is no longer available on your device.")
+                        return
+                    }
+                }
                 let result = try await model.client.snapshot(pack: destination.pack)
                 guard !Task.isCancelled, model.notifications.destination == destination else { return }
                 guard case .snapshot(let value) = result else {
-                    cancelNotificationOpening()
+                    failNotification("This conversation could not be loaded.")
                     return
                 }
                 openNotificationMessage(destination, in: value)
@@ -1532,7 +1609,7 @@ struct WolfpackRootView: View {
             } catch {
                 guard !Task.isCancelled, model.notifications.destination == destination else { return }
                 guard (error as? WolfpackError)?.isTransientConnectionFailure == true else {
-                    cancelNotificationOpening()
+                    failNotification("This conversation is no longer available. Check Pack access and try again.")
                     return
                 }
                 waitingForNotification = destination
@@ -1542,11 +1619,23 @@ struct WolfpackRootView: View {
         }
     }
 
+    private func failNotification(_ message: String) {
+        cancelNotificationOpening()
+        notificationError = message
+    }
+
     private func openNotificationMessage(_ destination: RemoteNotifications.Destination, in value: PackSnapshot) {
         guard let thread = value.threads.first(where: { $0.id == destination.thread }), thread.peer == nil,
               value.agents.contains(where: { $0.id == thread.owner }) else {
-            cancelNotificationOpening()
+            failNotification("This chat is no longer available.")
             return
+        }
+        if !packs.contains(where: { $0.id == destination.pack }) {
+            guard session.device.role == "admin", value.raw["pack"]?["name"]?.string == "Command Center" else {
+                failNotification("This Pack is no longer available.")
+                return
+            }
+            chiefPack = .init(id: destination.pack, name: "Command Center")
         }
         let entry = value.events.first { $0.id == destination.event && $0.thread == thread.id && $0.hidden != 1 }?.id
         if selectedPack?.id == destination.pack {
@@ -1558,14 +1647,14 @@ struct WolfpackRootView: View {
             selectPack(destination.pack, initialSnapshot: value)
         }
         cancelPackSwitch()
-        showsPacks = false
         showsChatDirectory = false
         showsSettings = false
         homePack = nil
         showsLibrary = false
-        showsCommandCenter = false
+        showsHome = false
         notificationReveal = destination.id
         openChat(member: thread.owner, thread: thread.id, entry: entry, catchUp: true)
+        if entry == nil { notificationError = "This message is no longer visible. Its conversation is open." }
     }
 
     private func cancelNotificationOpening() {
@@ -1618,10 +1707,17 @@ struct WolfpackRootView: View {
                           quoteTrail: [ChatPosition] = [], catchUp: Bool = false, showsConsultationReplies: Bool = false) {
         cancelNotificationOpening()
         model.drafts.flush()
+        showsHome = false
+        packDetailsReturnToHome = false
         showsChatDirectory = false
         showsSavedMessages = false
         selectedMember = member
         selectedWorkThread = thread
+        if let pack = selectedPack?.id, let snapshot,
+           let target = thread ?? personalThreads(in: snapshot)[member]?.id,
+           resumableThread(target, in: snapshot) != nil {
+            lastThreadByPack?[pack] = target
+        }
         if let entry {
             chatLocation = .init(entry: entry, showsConsultationReplies: showsConsultationReplies)
         } else if catchUp, let pack = selectedPack?.id {
@@ -1661,10 +1757,28 @@ struct WolfpackRootView: View {
         let result = try await model.client.snapshot(pack: id, rev: force ? nil : snapshot?.rev)
         guard !Task.isCancelled, selectedPack?.id == id, read == request else { return }
         let openingTranscript = snapshot == nil
+        let wasPreview = showingChatPreview
         if case .snapshot(let value) = result {
             snapshot = value
             showingChatPreview = false
             unreadLedger?.receive(pack: id, snapshot: value)
+            if wasPreview, let thread = selectedWorkThread, resumableThread(thread, in: value) == nil {
+                lastThreadByPack?[id] = nil
+                selectedWorkThread = nil
+                selectedMember = nil
+                if !showsHome {
+                    openGlobalMenu()
+                    notificationError = "The saved conversation is no longer available. Choose another chat."
+                }
+            }
+            if openingTranscript, let saved = lastThreadByPack?[id] {
+                if let previous = resumableThread(saved, in: value) {
+                    selectedMember = previous.owner
+                    selectedWorkThread = previous.id
+                } else {
+                    lastThreadByPack?[id] = nil
+                }
+            }
             if let member, let thread = PackTimeline(snapshot: value, member: member, selectedThread: selectedWorkThread,
                                                      receivedMessages: []).thread {
                 if let position = readingPositions?[id]?[thread.id],
@@ -1677,11 +1791,12 @@ struct WolfpackRootView: View {
                 }
             }
             if let name = value.raw["pack"]?["name"]?.string { syncPackName(name, pack: id) }
+            if let color = value.raw["pack"]?["colorTheme"]?.string { syncPackColor(color, pack: id) }
             reconcileOutgoing(pack: id, snapshot: value)
             if scenePhase == .active {
                 let available = Set(value.events.lazy.filter { $0.hidden != 1 }.map(\.id))
                 let activeMember = member.flatMap { agent -> String? in
-                    guard !showsPacks, !showsLibrary, homePack == nil else { return nil }
+                    guard !showsHome, !showsLibrary, homePack == nil else { return nil }
                     if let thread = selectedWorkThread, value.threads.contains(where: { $0.id == thread && $0.owner == agent.id }),
                        personalThreads(in: value)[agent.id]?.id != thread { return nil }
                     return agent.id
@@ -1703,7 +1818,7 @@ struct WolfpackRootView: View {
     }
 
     private func unreadReadRevision(pack: String, thread: String?, snapshot: PackSnapshot) -> Int? {
-        guard scenePhase == .active, !showingChatPreview, !showsPacks, !showsLibrary, !showsSettings, !showsSavedMessages,
+        guard scenePhase == .active, !showingChatPreview, !showsHome, !showsLibrary, !showsSettings, !showsSavedMessages,
               homePack == nil, modelTarget == nil, agentToEdit == nil, setup == nil, workspaceEditor == nil,
               let thread, (unreadLedger?.count(pack: pack, thread: thread) ?? 0) > 0 else { return nil }
         return snapshot.rev

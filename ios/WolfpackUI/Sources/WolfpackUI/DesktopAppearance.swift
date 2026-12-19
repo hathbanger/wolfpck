@@ -33,6 +33,14 @@ enum DesktopAppearance {
         .init(id: "plum", name: "Plum", dark: true, tokens: [0x251A31, 0x1C1327, 0x32243F, 0xF6EBFF, 0xD0B7DF, 0x594466, 0x3A2949, 0x49345A, 0xDDADFB], ownerBubble: nil),
         .init(id: "ember", name: "Ember", dark: true, tokens: [0x301D23, 0x241419, 0x3D252D, 0xFFEDF1, 0xDFB5C0, 0x684751, 0x492D36, 0x573744, 0xFFACC0], ownerBubble: nil),
     ]
+    static let packColors: [WolfpackPackColor] = [
+        .init(id: "sky", name: "Sky", light: "sky", dark: "midnight"),
+        .init(id: "mint", name: "Mint", light: "mint", dark: "forest"),
+        .init(id: "lilac", name: "Lilac", light: "lilac", dark: "plum"),
+        .init(id: "rose", name: "Rose", light: "rose", dark: "ember"),
+        .init(id: "amber", name: "Amber", light: "linen", dark: "coffee"),
+        .init(id: "neutral", name: "Neutral", light: "light", dark: "dark"),
+    ]
     static let wolfColors: [String: [UInt32]] = [
         "violet": [0x9A6AEF, 0x6942A5, 0xFFFAFF],
         "ice": [0x52C6D5, 0x287D94, 0x102F39],

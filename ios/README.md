@@ -63,7 +63,7 @@ Tap the magnifying glass in chat to find a message or attachment name across the
 
 Tap the excerpt in a quoted reply to jump to the original message. **Back to reply** returns to the message you opened it from, even across agent chats. If you follow several quotes, tap it again to retrace each jump.
 
-In an iPhone wolf chat, swipe right from the left half of the transcript to open the chat menu. To quote a message, start on it in the right half and swipe left until the reply arrow fills, then release. Your draft stays in the composer and nothing is sent. The far-right edge still opens Pack navigation. In group chats, swipe a message to the right to quote it.
+In a wolf chat, tap the labeled back button or swipe right from the left screen edge to return to the Chats or Activity screen you came from. Tap the chat title to switch conversations in that Pack. To quote a direct message, start on it in the right half and swipe left until the reply arrow fills, then release. Your draft stays in the composer and nothing is sent. In group chats, swipe a message to the right to quote it.
 
 In a group chat, tap the info button in the header to see its members, format and outside agents. **Open floor** lets the coordinator, or whoever you @name, answer. **Roundtable** has each member add one point or pass before the coordinator sums up. **Work session** has the coordinator split asks into owned pieces that end in a PR, doc or answer. Operators can choose **Invite outside agent** to seat an agent from outside the Pack. Name it, choose how members treat it (**Lead**, **Advisor** or **Source**) and what they share (**Guarded** or **Open**), then copy or share the invitation into that agent’s session. The code works once and ties the seat to that agent’s identity. If the server has no public HTTPS address, close the invitation and try again once it does. The list shows each outside agent as **Invited** or **Seated**, with its live status. Remove an agent to end its seat. Their messages show the agent’s name with an **outside** badge.
 
@@ -77,7 +77,7 @@ Expand **From the stacks** for supporting detail and tap a follow-up beneath the
 
 ## Team
 
-After pairing with an operator account, use **Create a Pack** on the welcome screen or in **Switch Pack**. You can give the Pack shared instructions and optionally connect an HTTPS GitHub repository for Wolfpack to clone on the server. Choose a provider and model for your first agent, or close the setup and add agents later under **Pack Home → Team**.
+After pairing with an operator account, open **All chats** and choose **Create a Pack**. You can give the Pack shared instructions and optionally connect an HTTPS GitHub repository for Wolfpack to clone on the server. Choose a provider and model for your first agent, or close the setup and add agents later under **Pack Home → Team**.
 
 Open **Pack Home → Edit Pack workspace** to rename a Pack, choose a homebase from the server’s approved folders, or change its shared instructions. Write a brief directly or preview a linked Markdown file. The editor shows the saved value if another device changes the same field while you are working.
 
@@ -119,7 +119,9 @@ In the chat switcher, press and hold a direct or group chat and choose **Pin cha
 
 ## Active work
 
-Command Center is Home for operators and administrators. It shows decisions across Packs, Pack icons, and short active-work summaries. Tap a Pack icon to open its dashboard or an active-work summary to open its chat. Swipe right from the left edge to open the full-screen Pack menu, then repeat from that menu to return to Command Center. You can also tap the Pack name in the menu to go there. Administrators can open Chief’s chat from Home.
+**Chats** is the iPhone's conversation index. Administrators can open Chief in one tap, followed by the Alphas of each Pack and recent conversations. Choose or change an Alpha from a Pack row's options menu. The selection is saved on the server and used by paired iPhones. A Pack with one working agent automatically offers that agent, excluding its background resident from the default choice. An Alpha designation controls navigation and does not change the agent's tool or access permissions. Search the index for a wolf, group or Pack. **All chats** opens an unfiltered directory grouped by Pack; a Pack row also offers a scoped **All chats** and **Pack details**.
+
+The **Activity** tab for operators and administrators shows Clear the deck, current work, verified Pack outcomes such as Sentry resolutions, and recent routine outcomes. It refreshes while visible and supports pull-to-refresh. Tap a work or routine item to open its source conversation, or a verified outcome to open its provider link. Returning from a conversation takes you back to the originating tab. The chat title opens the current Pack's local chat switcher, and the chat options menu opens Pack details, Library, Models, Saved messages, and Settings.
 
 Open **Library → Garden** to scan the homebase, serve a code review with proof for each finding, or start a document cleanup review for a folder. Open a saved review to read its evidence, keep a finding as is, reopen it, or assign selected work to an agent. The Garden also shows index status and provides **Reindex now**.
 

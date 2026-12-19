@@ -102,7 +102,7 @@ final class GroupRoomsTests: XCTestCase {
     }
 
     func testFormatAndTrustCopyMatchesDesktop() {
-        XCTAssertEqual(GroupFormat.allCases.map(\.label), ["Open floor", "Roundtable", "Work session", "Review", "Debate", "Brainstorm", "Standup", "Office hours"])
+        XCTAssertEqual(GroupFormat.allCases.map(\.label), ["Open floor", "Roundtable", "Work session", "Review", "Debate", "Brainstorm", "Standup", "Office hours", "Build"])
         XCTAssertEqual(GroupFormat.allCases.map(\.rawValue), ["open", "roundtable", "work", "review", "debate", "brainstorm", "standup", "office_hours", "build"])
         XCTAssertEqual(GroupGuestTrust.allCases.map(\.label), ["Lead", "Advisor", "Source"])
         XCTAssertEqual(GroupGuestDisclosure.allCases.map(\.label), ["Guarded", "Open"])

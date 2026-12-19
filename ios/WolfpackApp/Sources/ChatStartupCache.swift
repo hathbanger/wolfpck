@@ -11,6 +11,7 @@ actor ChatStartupCache {
         let role: String
         var unreadFile: URL { file.deletingPathExtension().appendingPathExtension("unread.json") }
         var readingFile: URL { file.deletingPathExtension().appendingPathExtension("reading.json") }
+        var selectionsFile: URL { file.deletingPathExtension().appendingPathExtension("selections.json") }
         var savedMessagesFile: URL { file.deletingPathExtension().appendingPathExtension("saved-messages.json") }
 
         init(server: URL, session: DeviceSession) {
@@ -50,6 +51,29 @@ actor ChatStartupCache {
     private struct ReadingRecord: Codable {
         let role: String
         let positions: ReadingPositions
+    }
+
+    typealias ConversationSelections = [String: String]
+
+    private struct SelectionRecord: Codable {
+        let role: String
+        let selections: ConversationSelections
+    }
+
+    func loadSelections(_ scope: Scope) -> ConversationSelections? {
+        guard !cleared.contains(scope.file), let data = try? Data(contentsOf: scope.selectionsFile),
+              let value = try? JSONDecoder().decode(SelectionRecord.self, from: data),
+              value.role == scope.role else { return nil }
+        return value.selections
+    }
+
+    func saveSelections(_ selections: ConversationSelections, in scope: Scope) {
+        guard !Task.isCancelled, !cleared.contains(scope.file) else { return }
+        do {
+            try write(SelectionRecord(role: scope.role, selections: selections), to: scope.selectionsFile)
+        } catch {
+            logger.error("Could not save chat selections.")
+        }
     }
 
     private struct SavedMessagesRecord: Codable {
@@ -157,6 +181,7 @@ actor ChatStartupCache {
             cleared.insert(scope.file)
             remove(scope.unreadFile)
             remove(scope.readingFile)
+            remove(scope.selectionsFile)
             remove(scope.savedMessagesFile)
         }
         remove(scope.file)

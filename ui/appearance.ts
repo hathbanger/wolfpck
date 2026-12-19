@@ -1,3 +1,6 @@
+import type { CSSProperties } from 'react'
+import { packColors } from '../runtime/pack-colors.ts'
+
 export const palettes = [
   ['light', 'Light', 'light'],
   ['linen', 'Linen', 'light', ['#fbf3e5', '#ecdec6', '#fff9ee', '#322719', '#66553f', '#d7c4a6', '#f1e2c9', '#e8d5b6', '#794810']],
@@ -23,4 +26,19 @@ export function colorMode(theme: Theme): ColorMode {
 
 export function selectedTheme(mode: ColorMode, stored: string | null): Theme {
   return palettes.find(([id, , group]) => id === stored && group === mode)?.[0] ?? mode
+}
+
+/** Scoped accents only; text and message surfaces keep the owner's appearance. */
+export function packColorStyle(value: unknown): CSSProperties {
+  const color = packColors.find(option => option.id === value)
+  if (!color || color.id === 'neutral') return {
+    '--pack-avatar': 'var(--surface)', '--pack-accent': 'var(--blue)',
+  } as CSSProperties
+  const light = palettes.find(([id]) => id === color.light)?.[3]
+  const dark = palettes.find(([id]) => id === color.dark)?.[3]
+  if (!light || !dark) return {}
+  return {
+    '--pack-avatar': `light-dark(${light[7]}, ${dark[7]})`,
+    '--pack-accent': `light-dark(${light[8]}, ${dark[8]})`,
+  } as CSSProperties
 }

@@ -52,7 +52,25 @@ This creates the `v<version>` GitHub release if it doesn't exist and uploads the
 
 Versions come from [Changesets](https://github.com/changesets/changesets). A pull request that changes what people get adds a changeset with `npx changeset`: `patch` for fixes, `minor` for features, `major` for changes that break existing Packs, profiles or extensions, plus one line for the changelog ([.changeset/README.md](../.changeset/README.md)).
 
-In a repository whose `WOLFPACK_VERSION_PRS` variable is `true`, the **Version** workflow keeps a **Version Wolfpack** pull request open on every push to `main`. It applies the pending changesets with `npm run version:apply`, which bumps `package.json`, writes `CHANGELOG.md` and refreshes `package-lock.json`. Merging that pull request changes `package.json`, which starts the release below.
+In a repository whose `WOLFPACK_VERSION_PRS` variable is `true`, the **Version** workflow keeps a **Version Wolfpack** pull request open on every push to `main`. It applies the pending changesets with `npm run version:apply`, which bumps `package.json`, writes `CHANGELOG.md` and refreshes `package-lock.json`. Merging that pull request changes `package.json`, which starts the release below. The workflow checks out with the `VERSION_DEPLOY_KEY` deploy key (write access to this repository) and pushes `changeset-release/main` over SSH. GitHub does not start workflows for pushes made with the workflow token, so without the key the required CI checks would never run on the version pull request.
+
+### Approve a held Version CI run
+
+After Version regenerates the pull request, GitHub can hold the deploy-key-triggered CI run with conclusion `action_required`. From the source repository checkout, find the current pull request head and its CI run:
+
+```sh
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+gh pr view changeset-release/main -R "$repo" --json headRefOid,url
+gh run list -R "$repo" --workflow CI --branch changeset-release/main --event pull_request --limit 5 --json databaseId,headSha,status,conclusion,url
+```
+
+If the run for that exact head has conclusion `action_required`, approve it in the Actions UI or by substituting its database ID below. Do not approve a stale run. If it is already queued, running, or complete, no approval is needed.
+
+```sh
+gh api -X POST "repos/$repo/actions/runs/<run-id>/approve"
+```
+
+Wait for all required checks to pass on the current pull request head before merging. Repeat the check if Version regenerates the branch again.
 
 ## Automatic releases
 

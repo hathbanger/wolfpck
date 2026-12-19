@@ -17,6 +17,7 @@ public struct CommandCenterHome: Decodable, Sendable {
         public let id: String
         public let name: String
         public let icon: String?
+        public let colorTheme: String?
         public let paused: Bool
         public let running: Int
         public let queued: Int
@@ -72,6 +73,26 @@ public struct CommandCenterHome: Decodable, Sendable {
         public var target: Target { Target(pack: pack, thread: thread, event: event) }
     }
 
+    public struct VerifiedOutcome: Decodable, Sendable, Identifiable {
+        public let kind: String
+        public let sourceID: String
+        public let pack: String
+        public let packName: String
+        public let url: URL
+        public let title: String
+        public let at: Double
+        public let reporter: String
+
+        public var id: String { pack + "/" + kind + "/" + sourceID }
+        public var date: Date { Date(timeIntervalSince1970: at / 1000) }
+
+        private enum CodingKeys: String, CodingKey {
+            case kind, pack, packName, url, title, at, reporter
+            case sourceID = "id"
+        }
+    }
+
+    public let verifiedOutcomes: [VerifiedOutcome]?
     public let peoplePending: Int?
     public let chief: Target?
     public let deck: PackDeck

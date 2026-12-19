@@ -25,7 +25,8 @@ import { PackIcon } from './PackIcon'
 import { Button } from './Button'
 import { api, type Row } from './cards'
 import './workspace.css'
-import { colorMode, palettes, paletteTokens, selectedTheme, type Theme } from './appearance'
+import { colorMode, palettes, paletteTokens, selectedTheme, packColorStyle, type Theme } from './appearance'
+import { packColors, type PackColor } from '../runtime/pack-colors.ts'
 import './appearance.css'
 import { ServerConnection } from './ServerConnection'
 
@@ -150,7 +151,7 @@ export function Appearance({ fail }: { fail: (message: string) => void }) {
 }
 
 export function Settings({
-  initialSection='General', editPack, editIcon,
+  initialSection='General', editPack, editIcon, changeColor,
   pack,
   data,
   act,
@@ -164,6 +165,7 @@ export function Settings({
 }: {
   editPack: () => void
   editIcon: () => void
+  changeColor: (color: PackColor) => Promise<void>
   initialSection?: Section
   pack: string
   data: Row
@@ -182,6 +184,8 @@ export function Settings({
   const [discoveryError, setDiscoveryError] = useState(false)
   const [restoreId, setRestoreId] = useState('')
   const [restored, setRestored] = useState('')
+  const [colorSaving, setColorSaving] = useState(false)
+  const [colorError, setColorError] = useState('')
   const [pausing, setPausing] = useState(false)
   const tabs = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -269,6 +273,22 @@ export function Settings({
                   <span className="setting-info"><strong>Pack icon</strong></span>
                   <Button onClick={editIcon}>Edit Pack icon</Button>
                 </div>
+                {!data.workshop && <div className="settings-row pack-color-row">
+                  <span className="setting-icon"><span className="pack-color-current" aria-hidden="true" /></span>
+                  <span className="setting-info"><strong>Pack color</strong></span>
+                  <div className="pack-color-choices" role="group" aria-label="Pack color choices">
+                    {packColors.map(color => <button key={color.id} type="button" disabled={colorSaving}
+                      aria-pressed={(data.pack.colorTheme ?? 'neutral') === color.id} style={packColorStyle(color.id)}
+                      onClick={async () => {
+                        setColorSaving(true)
+                        setColorError('')
+                        try { await changeColor(color.id) }
+                        catch (error) { setColorError(error instanceof Error ? error.message : String(error)) }
+                        finally { setColorSaving(false) }
+                      }}><span aria-hidden="true" />{color.name}</button>)}
+                  </div>
+                  {colorError && <p role="alert" className="failure">{colorError}</p>}
+                </div>}
                 <WorkspaceSummary pack={pack} settings={data.pack.workspace} edit={editPack} />
                 <div className="settings-row">
                   <span

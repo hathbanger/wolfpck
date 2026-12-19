@@ -1,6 +1,7 @@
 import { deckState } from './deck.ts'
 import { cachedGithubLinkStates } from './github-link-states.ts'
 import { routineTitles } from './routine-kinds.ts'
+import { dashboardOutcomes } from './pack-outcomes.ts'
 import { scrub } from './toolkit/contracts.ts'
 import type { Pack } from './store.ts'
 
@@ -8,7 +9,7 @@ const label = (value: string) => scrub(value).replace(/\s+/g,' ').trim().slice(0
 
 const recentChatLimit = 5
 
-function recentChats(p: Pack, destination: {pack: string; packName: string}) {
+function recentChats(p: Pack, destination: {pack: string; packName: string}, excludedThread: string | null = null, limit = recentChatLimit) {
   return p.rows(`select h.id thread, e.at, e.kind, e.author, e.body,
     g.id is not null isGroup, a.id avatarKey, a.color, a.glasses, sender.name senderName,
     json_extract(caption.body,'$.text') caption,
@@ -31,10 +32,10 @@ function recentChats(p: Pack, destination: {pack: string; packName: string}) {
     left join events caption on e.kind='upload' and caption.id=json_extract(e.body,'$.captionEvent')
       and caption.thread=e.thread and caption.task is e.task and caption.author=e.author and caption.kind='text'
       and not exists(select 1 from hidden_messages hidden where hidden.event=caption.id)
-    where h.peer is null
+    where h.peer is null and (? is null or h.id<>?)
       and not exists(select 1 from group_archive archived where archived.thread=h.id)
       and not exists(select 1 from councils council where council.id=h.id)
-    order by e.at desc,h.id limit ?`,recentChatLimit).map(({thread,at,title,kind,author,body,caption,isGroup,avatarKey,color,glasses,senderName})=>{
+    order by e.at desc,h.id limit ?`,excludedThread,excludedThread,limit).map(({thread,at,title,kind,author,body,caption,isGroup,avatarKey,color,glasses,senderName})=>{
     const message: { text?: string; guest?: string; files?: Array<{ hash?: string; name?: string } | null> } = JSON.parse(body)
     const fileCount = Array.isArray(message.files)
       ? message.files.filter(file => file?.hash && typeof file.name === 'string' && file.name.trim()).length
@@ -51,6 +52,71 @@ function recentChats(p: Pack, destination: {pack: string; packName: string}) {
       ...(isGroup ? {} : {avatarKey, color, glasses:!!glasses && glasses!=='none'}),
     }
   })
+}
+
+/** Primary owner chats only. An archived lead, connector conversation, or group must never become an Alpha destination. */
+export function packAlphaContacts(p: Pack) {
+  const contacts = p.rows(`select a.id member,h.id thread,a.name,a.color,a.glasses
+    from active_agents a join app_threads h on h.owner=a.id
+    where h.peer is null and not exists(select 1 from groups g where g.id=h.id)
+    and not exists(select 1 from councils c where c.id=h.id)
+    order by a.name collate nocase,a.id,h.id`).map(row=>({
+    member:String(row.member),thread:String(row.thread),name:label(row.name),
+    color:row.color,glasses:!!row.glasses && row.glasses!=='none',
+  }))
+  const saved = p.rows('select member from pack_alpha where singleton=1')[0]?.member
+  const resident = p.rows('select member from pack_resident where id=1')[0]?.member
+  const workingContacts = contacts.filter(contact=>contact.member!==resident)
+  const alpha = contacts.find(contact=>contact.member===saved) ??
+    (!saved && workingContacts.length===1 ? workingContacts[0] : null)
+  return {alpha,contacts}
+}
+
+export function setPackAlpha(p: Pack, member: string) {
+  const choices = packAlphaContacts(p).contacts.filter(contact=>contact.member===member)
+  if (choices.length!==1) throw Error('Choose an active agent with an available personal chat.')
+  p.run('insert into pack_alpha(member,singleton) values(?,1) on conflict(singleton) do update set member=excluded.member',member)
+  return choices[0]
+}
+
+/** All usable rooms, independent of message recency. Alpha selection still uses only personal chats. */
+export function mobileGroupChats(p: Pack) {
+  return p.rows(`select h.id thread,coalesce(nullif(n.title,''), (select group_concat(a.name, ', ' order by roster.key)
+      from json_each(g.members) roster join active_agents a on a.id=roster.value)) name
+    from app_threads h join groups g on g.id=h.id left join group_titles n on n.thread=g.id
+    where h.peer is null
+      and json_array_length(g.members) between 2 and 8
+      and json_extract(g.members,'$[0]')=h.owner
+      and (select count(distinct r.value) from json_each(g.members) r)=json_array_length(g.members)
+      and not exists(select 1 from json_each(g.members) r where not exists(select 1 from active_agents a where a.id=r.value))
+      and not exists(select 1 from group_archive archived where archived.thread=h.id)
+      and not exists(select 1 from councils c where c.id=h.id)
+    order by name collate nocase,h.id`).map(row=>({thread:String(row.thread),name:label(row.name)}))
+}
+
+/** Small, read-only navigation response. Opening a chat does not have to build the work dashboard. */
+export function mobileNavigation(projects: readonly Pack[]) {
+  const rows = projects.map(p=>{
+    const {name,icon,paused,colorTheme} = p.one('select name,icon,paused,colorTheme from pack')
+    const destination = {pack:p.id,packName:String(name)}
+    const directory=packAlphaContacts(p)
+    return {
+      card:{id:p.id,name,icon,colorTheme,paused:!!paused,...directory,groups:mobileGroupChats(p)},
+      chats:recentChats(p,destination,directory.alpha?.thread ?? null,8),
+    }
+  })
+  return {
+    packs:rows.map(row=>row.card).sort((a,b)=>a.name.localeCompare(b.name)),
+    recentChats:rows.flatMap(row=>row.chats)
+      .sort((a,b)=>b.at-a.at||a.pack.localeCompare(b.pack)||a.thread.localeCompare(b.thread)).slice(0,8),
+  }
+}
+
+export function mobileActivityOutcomes(projects: readonly Pack[]) {
+  return projects.flatMap(p=>{
+    const packName=String(p.one('select name from pack').name)
+    return dashboardOutcomes(p).map(outcome=>({...outcome,pack:p.id,packName}))
+  }).sort((a,b)=>b.at-a.at||a.pack.localeCompare(b.pack)||a.id.localeCompare(b.id)).slice(0,20)
 }
 
 async function projectDeck(p: Pack) {
@@ -75,7 +141,7 @@ export async function commandCenterDeck(projects: readonly Pack[]) {
 
 export async function commandCenterHome(projects: readonly Pack[], includeRoutines = true, includeRecentChats = false) {
   const overview = await Promise.all(projects.map(async p => {
-    const {name,icon,paused} = p.one('select name,icon,paused from pack')
+    const {name,icon,paused,colorTheme} = p.one('select name,icon,paused,colorTheme from pack')
     const destination = {pack:p.id,packName:name as string}
     const deck = await projectDeck(p)
     const work = p.rows(`select t.id,t.thread,t.state,coalesce(t.started,0) at,a.name agent,
@@ -99,7 +165,7 @@ export async function commandCenterHome(projects: readonly Pack[], includeRoutin
       from routines r join active_agents a on a.id=r.member where r.enabled=1 and r.next_at is not null
       ) where thread is not null order by at,id limit 8`)
     return {
-      card:{id:p.id,name,icon,paused:!!paused,running:work.filter(row=>row.state!=='queued').length,
+      card:{id:p.id,name,icon,colorTheme,paused:!!paused,running:work.filter(row=>row.state!=='queued').length,
         queued:work.filter(row=>row.state==='queued').length,
         needsOwner:deck.items.filter(item=>item.kind==='question'||item.kind==='decide').length},
       chats:includeRecentChats ? recentChats(p,destination) : [],
