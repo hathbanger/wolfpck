@@ -39,7 +39,7 @@ function modelDelta(items: Observation[], previous: Observation[]) {
       }
     }
   }
-  return [...entries.values()].slice(0, 20)
+  return [...entries.values()]
 }
 
 function registration(p: Pack, lead: string) {
@@ -59,10 +59,23 @@ function registration(p: Pack, lead: string) {
 
 export function queueModelReview(p: Pack, lead: string, checked: number, items: Observation[], previous: Observation[], waitForReply: boolean) {
   if (!p.rows('select 1 from workshop_dependency_watch where id=1 and task=? and checked=? and changes>0', lead, checked).length) return
-  const candidates = modelDelta(items, previous)
-  if (!candidates.length || p.rows("select 1 from events where task=? and author='system' and kind='workshop_model_finding'", lead).length) return
+  const delta = modelDelta(items, previous)
+  if (!delta.length || p.rows("select 1 from events where task=? and author='system' and kind='workshop_model_finding'", lead).length) return
   const registered = registration(p, lead)
   if (!registered || !permitsSharedEvidence(p, [registered.sender, registered.recipient], ['team.consult'])) return
+  // This runs in the watch transaction. Store only validated public observations.
+  p.db.exec(`create table if not exists workshop_model_candidates(sender text not null, recipient text not null,
+    repo text not null collate nocase, pin text not null, source text not null, first_seen integer not null,
+    origin text not null, review text, primary key(sender,recipient,repo,pin))`)
+  for (const c of delta) p.run(`insert into workshop_model_candidates(sender,recipient,repo,pin,source,first_seen,origin)
+    values(?,?,?,?,?,?,?) on conflict(sender,recipient,repo,pin) do nothing`, registered.sender, registered.recipient,
+    c.repo, c.revision ?? '', c.source, checked, lead)
+  const observed = modelDelta(items, items.filter(i => i.key.startsWith('publisher:')).map(i => ({ ...i, state: [] })))
+  const valid = new Set(observed.map(c => c.repo.toLowerCase() + ':' + (c.revision ?? '')))
+  const candidates: Candidate[] = p.rows(`select repo,pin,source from workshop_model_candidates where sender=? and recipient=? and review is null order by first_seen,rowid`, registered.sender, registered.recipient)
+    .filter(row => valid.has(row.repo.toLowerCase() + ':' + row.pin)).slice(0, 20)
+    .map(row => ({ repo: row.repo, revision: row.pin || null, source: row.source }))
+  if (!candidates.length) return
   const task = p.one("select * from tasks where id=? and state='queued'", lead)
   const finding = p.event(task.thread, lead, 'system', 'workshop_model_finding', {
     text: 'Native dependency watch requested a read-only public model review.',
@@ -75,6 +88,7 @@ export function queueModelReview(p: Pack, lead: string, checked: number, items: 
     'Do not install or run candidate models, change any files or bindings, or delegate. Return your assessment to Aegis.\n\n' +
     JSON.stringify({ checked, candidates }), 'Return a read-only model assessment with exact evidence and any evaluation gaps.')
   p.run('insert into consultation_steps(child,lead,fingerprint,read_only) values(?,?,?,1)', child, lead, `workshop-model-review:${finding}`)
+  for (const c of candidates) p.run(`update workshop_model_candidates set review=? where sender=? and recipient=? and repo=? and pin=? and review is null`, child, registered.sender, registered.recipient, c.repo, c.revision ?? '')
   if (waitForReply) p.run("update tasks set state='waiting_for_teammate' where id=?", lead)
   else {
     const followup = p.task(task.root, task.owner, task.thread,
