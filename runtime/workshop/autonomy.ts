@@ -120,12 +120,16 @@ export function dispatchAutonomy(w: Pack, packs: Set<Pack>, now = Date.now()) {
     )
   )
     return
+  // A retained grant is history, not evidence that the same Pack is online.
+  const available = [...packs].filter(p => !p.one('select paused from pack').paused).map(p => p.id)
   const retry = w.rows(
     `select j.task from dexter_jobs j join improvement_reviews r on r.task=j.task
     join dexter_review_access s on s.task=r.task join tasks t on t.id=j.task join roots root on root.id=t.root
     where r.status='submitted' and t.state in ('interrupted','blocked') and root.cancelled=0
-    and j.retries<2 and j.retry_after<=? order by j.retry_after limit 1`,
-    now,
+    and s.pack in (select value from json_each(?))
+    and not exists(select 1 from operations op where op.task=j.task and op.state='unknown')
+    and j.retries<2 and j.retry_after<=? order by j.retry_after,j.task limit 1`,
+    JSON.stringify(available), now,
   )[0]
   if (retry) {
     w.tx(() => {

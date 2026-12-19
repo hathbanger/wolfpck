@@ -271,9 +271,11 @@ export function Improvements({
                       ).finally(() => setPendingSource(null))
                     }}
                   />
-                  {source.name}
+                  {source.name} · <code>{source.id}</code>
                 </label>
               ))}
+              {data.unavailableReviewSources?.map((s: Row) => <p key={s.pack}>Unavailable enrolled Pack: <code>{s.pack}</code>. Its receipts are retained; a replacement requires separate opt-in.</p>)}
+              {data.overdueReviews?.map((r: Row) => <p key={r.id}>Overdue review <code>{r.id}</code> · Pack <code>{r.pack}</code> · {r.state} · {r.retries} of 2 retries used. Inspect the original task before retrying.</p>)}
             </details>
             {seed?.status === 'disabled' &&
               data.sources.some((s: Row) => s.enabled) && (

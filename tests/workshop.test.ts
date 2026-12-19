@@ -696,6 +696,23 @@ test('no-change and rejected decisions never publish a skill or expose another r
   )
 })
 
+test('a same-name replacement cannot resume a missing source review', t => {
+  const { dir, w, pack, packs, thread } = fixture(t)
+  setAutonomy(w, pack, true)
+  complete(pack, thread)
+  dispatchAutonomy(w, packs)
+  const { task } = w.one('select task from improvement_reviews')
+  const replacement = new Pack(dir, randomUUID(), pack.one('select name from pack').name)
+  t.after(() => replacement.db.close())
+  w.run("update tasks set state='interrupted' where id=?", task)
+  const now = Date.now() + 360000
+  dispatchAutonomy(w, new Set([w, replacement]), now)
+  assert.equal(w.one('select state from tasks where id=?', task).state, 'interrupted')
+  assert.equal(w.one('select retries from dexter_jobs where task=?', task).retries, 0)
+  assert.equal(w.rows('select 1 from dexter_sources where pack=?', replacement.id).length, 0)
+  dispatchAutonomy(w, packs, now + 60000)
+  assert.equal(w.one('select retries from dexter_jobs where task=?', task).retries, 1)
+})
 test('autonomous reviews publish once, deliver only releases and honor the Pack boundary across pause and retry', async (t) => {
   const { w, pack, packs, thread, member, system } = fixture(t)
   const historical = complete(pack, thread, 'Completed before enrollment')
