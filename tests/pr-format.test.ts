@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { version as runtimePrettierVersion } from 'prettier-runtime'
 import { prettierWarnings } from '../runtime/toolkit/github-repository.ts'
 import { formatEditedFiles, formatPrFiles } from '../runtime/toolkit/pr-format.ts'
 import { applyEdits } from '../runtime/toolkit/pull-request.ts'
@@ -39,12 +40,17 @@ test('PR formatting honors ignores and refuses executable configs, mismatched ve
 test('a different project-pinned Prettier runs from Homebase in isolation', {skip:process.platform!=='darwin'}, async () => {
   const dir=await fs.realpath(await fs.mkdtemp(join(tmpdir(),'pr-homebase-format-')))
   try {
-    await fs.writeFile(join(dir,'package.json'),'{"devDependencies":{"prettier":"3.10.1"},"prettier":{"semi":false}}')
+    const homebase = process.cwd()
+    const manifest = JSON.parse(await fs.readFile(join(homebase, 'package.json'), 'utf8'))
+    const version = manifest.devDependencies.prettier
+    assert.match(version, /^\d+\.\d+\.\d+$/)
+    assert.notEqual(version, runtimePrettierVersion)
+    await fs.writeFile(join(dir, 'package.json'), JSON.stringify({devDependencies: {prettier: version}, prettier: {semi: false}}))
     await fs.writeFile(join(dir,'test.mjs'),'const x=1\n')
-    const result=await formatPrFiles(dir,[{filename:'test.mjs',status:'modified'}],[],new AbortController().signal,process.cwd())
+    const result=await formatPrFiles(dir,[{filename:'test.mjs',status:'modified'}],[],new AbortController().signal,homebase)
     assert.deepEqual(result.paths,['test.mjs'])
     assert.equal(await fs.readFile(join(dir,'test.mjs'),'utf8'),'const x = 1\n')
-    assert.match(result.checks[0],/3.10.1/)
+    assert.ok(result.checks[0].includes(`Prettier ${version} verified`))
   } finally { await fs.rm(dir,{recursive:true,force:true}) }
 })
 
