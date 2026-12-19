@@ -152,6 +152,19 @@ export function verificationTests(p: Pack, watch: string): string[] {
 // The caller runs inside the Workshop transaction. A source wake-up can safely replay:
 // it is conditional on the original task, after which a new polling task owns the watch.
 export function reconcileWatchEngineering(w: Pack, p: Pack, now: number) {
+  // Only an opted-in source scan calls this function. Do not copy paths, repository
+  // names or source transcripts into the Workshop. A closed watch is not a pass.
+  for (const e of w.rows(`select e.incident,e.origin_task,e.opened,i.watch,i.resolved from dexter_engineering e
+    join dexter_watch_incidents i on i.id=e.incident where i.pack=? and e.state='verifying' and e.checked<=?`,p.id,now-48*3600000)) {
+    const source = p.rows(`select w.status, json_extract(w.snapshot,'$.head') head,
+      (select r.head from watch_repair_rounds r join watch_care_jobs j on j.task=r.task where j.watch=w.id and r.task=?) origin
+      from github_watches w where w.id=?`,e.origin_task,e.watch)[0]
+    const reason = !source?.origin ? 'Recover the original source watch task and revision before replay.'
+      : e.resolved || source.status !== 'watching' ? 'The original watch is no longer active. Recover its receiving receipt or record a supported supersession.'
+      : !source.head || !blockedTests(p,e.watch,e.origin_task,e.opened).length ? 'Recover the original blocked suite and current source revision before replay.'
+      : 'Replay the outstanding suites on the current source head in a different task; retain the receiving results.'
+    w.run(`insert into dexter_replay_blockers values(?,?) on conflict(incident) do update set reason=excluded.reason where reason!=excluded.reason`,e.incident,reason)
+  }
   for (const i of w.rows(
     `select i.*,r.status decision,
       (select json_extract(l.detail,'$.reason') from improvement_log l where l.subject=r.id and l.kind in ('no-change','engineering-requested') order by l.id desc limit 1) reason

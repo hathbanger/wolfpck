@@ -93,7 +93,7 @@ export function improvementsState(w: Pack) {
     }))
   const reviews = w
     .rows(
-      `select r.*,e.state engineeringState,et.state engineeringTaskState,engineer.name engineer,i.resolved incidentResolved,(select json_extract(l.detail,'$.reason') from improvement_log l where l.kind in ('no-change','engineering-requested') and l.subject=r.id order by l.id desc limit 1) diagnosis,t.state taskState,j.task is not null automatic from improvement_reviews r join tasks t on t.id=r.task left join dexter_watch_incidents i on i.review=r.id left join dexter_engineering e on e.incident=i.id left join tasks et on et.id=e.task left join agents engineer on engineer.id=et.owner left join dexter_jobs j on j.task=t.id order by r.created desc`,
+      `select r.*,case when e.state='verifying' then (select b.reason from dexter_replay_blockers b where b.incident=e.incident) end replayBlocker,e.state engineeringState,et.state engineeringTaskState,engineer.name engineer,i.resolved incidentResolved,(select json_extract(l.detail,'$.reason') from improvement_log l where l.kind in ('no-change','engineering-requested') and l.subject=r.id order by l.id desc limit 1) diagnosis,t.state taskState,j.task is not null automatic from improvement_reviews r join tasks t on t.id=r.task left join dexter_watch_incidents i on i.review=r.id left join dexter_engineering e on e.incident=i.id left join tasks et on et.id=e.task left join agents engineer on engineer.id=et.owner left join dexter_jobs j on j.task=t.id order by r.created desc`,
     )
     .map((r): Row => ({ ...r, snapshot: JSON.parse(r.snapshot) }))
   const skills = w

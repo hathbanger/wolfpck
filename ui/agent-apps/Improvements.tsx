@@ -69,7 +69,7 @@ function findingRow(r: Row) {
                         : r.status === 'published'
                           ? 'Fix published'
                           : r.status}</span></summary>
-    <div><time>{new Date(r.created).toLocaleString()}</time><p>{incident.repairAttempts} repair {incident.repairAttempts === 1 ? 'attempt' : 'attempts'} · {incident.consecutivePollFailures} consecutive poll {incident.consecutivePollFailures === 1 ? 'failure' : 'failures'}</p>{r.diagnosis && <p>{r.diagnosis}</p>}</div>
+    <div><time>{new Date(r.created).toLocaleString()}</time><p>{incident.repairAttempts} repair {incident.repairAttempts === 1 ? 'attempt' : 'attempts'} · {incident.consecutivePollFailures} consecutive poll {incident.consecutivePollFailures === 1 ? 'failure' : 'failures'}</p>{r.diagnosis && <p>{r.diagnosis}</p>}{r.replayBlocker && <p><strong>Source verification blocked:</strong> {r.replayBlocker}</p>}</div>
   </details>
 }
 export function Improvements({

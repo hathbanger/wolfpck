@@ -38,6 +38,7 @@ export function installReviews(w: Pack) {
     create table if not exists dexter_watch_incidents(id text primary key, pack text not null, episode text not null, watch text not null, resolved integer, version text not null, facts text not null, detected integer not null, review text unique references improvement_reviews, unique(pack,episode));
     create table if not exists dexter_engineering(incident text primary key references dexter_watch_incidents, task text not null references tasks,
       source_task text, origin_task text, opened integer not null, signature text not null, state text not null, attempts integer not null, checked integer not null);
+    create table if not exists dexter_replay_blockers(incident text primary key references dexter_engineering(incident), reason text not null);
     create table if not exists workshop_engineer(id integer primary key check(id=1), member text not null references agents);
     create table if not exists dexter_jobs(task text primary key references tasks,retries integer not null default 0,retry_after integer not null);
     create table if not exists dexter_news(proposal text primary key references improvement_proposals,event text not null unique references events);
