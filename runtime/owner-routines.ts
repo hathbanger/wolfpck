@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { connectedRoutineIntent } from './connected-message.ts'
 import { chatRoutineList } from './chat-routines.ts'
+import { occurrence } from './routines.ts'
 import type { Pack } from './store.ts'
 export { codeGardenInstruction } from './routine-kinds.ts'
 
@@ -66,11 +67,12 @@ export function controlOwnerRoutine(p: Pack, id: string, raw: unknown, now = Dat
   const request = control.parse(raw)
   return p.tx(() => {
     const row = p.rows(`select r.*,w.status watchStatus,coalesce(c.revision,0) revision,c.paused_next pausedNext,
-      coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,coalesce(c.first_at,r.first_at) scheduleFirst
+      coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,coalesce(c.first_at,r.first_at) scheduleFirst,s.clock,s.zone
       from chat_routines r join active_threads t on t.id=r.thread and t.owner=r.member and t.peer is null
       join active_agents a on a.id=r.member
       left join chat_routine_controls c on c.routine=r.id
       left join work_watches w on w.routine=r.id
+      left join slack_report_routines s on s.routine=r.id
       where r.id=? and r.stopped=0
       and (r.next_at is not null or c.paused_next is not null)
       and (w.status is null or w.status!='done')
@@ -92,6 +94,13 @@ export function controlOwnerRoutine(p: Pack, id: string, raw: unknown, now = Dat
     if (row.watchStatus && p.rows(`select 1 from kit_disabled where tool='work.watch'
       union all select 1 from kit_denials where member=? and resource='work.watch'`, row.member).length)
       throw Error('Work watches are turned off for this agent. Allow work.watch in the Toolkit first.')
+    if (row.clock) {
+      if (request.action === 'edit') throw Error('A Slack report schedule is bound to the owner request. Pause or stop it instead.')
+      const next = occurrence(now, row.clock, row.zone, false)
+      p.run('update chat_routines set next_at=? where id=?', next, id)
+      p.run('update chat_routine_controls set paused_next=null,revision=revision+1,first_at=? where routine=?', next, id)
+      return chatRoutineList(p, undefined, id)[0]
+    }
     const used = p.one('select coalesce(max(slot),0) used from chat_routine_ticks where routine=?', id).used
     const everyMinutes = request.action === 'edit' ? request.everyMinutes ?? row.scheduleMinutes : row.scheduleMinutes
     if (row.occurrences === 1 && everyMinutes !== row.scheduleMinutes) throw Error('Choose a new time for this one-time routine.')

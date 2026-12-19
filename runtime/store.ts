@@ -56,6 +56,7 @@ import { workspaceMigration, migrateWorkspaceLocation } from './pack-config.ts'
 import { readAccountPacket } from './account-packet.ts'
 import { inheritAccess, migrateNestedSourceLineage } from './toolkit/access.ts'
 import { chatRoutineControlsSchema, chatRoutineMigration } from './chat-routines.ts'
+import { slackReportRoutineSchema } from './slack-report-routines.ts'
 import { chiefReleaseGoalMigration, releaseGoalMigration, releaseGoalWakeMigration, wakeReleaseGoalFromTeammate } from './release-goals.ts'
 import { sentryPrReviewSchema } from './sentry-pr-reviews.ts'
 import { packOutcomesSchema } from './pack-outcomes.ts'
@@ -739,6 +740,7 @@ export class Pack {
     if (version < 89) this.tx(() => migrateWorkWatchFacts(this))
     if (version < 90) this.tx(() => this.db.exec(chiefReleaseGoalMigration))
     this.db.exec(chatRoutineControlsSchema)
+    this.db.exec(slackReportRoutineSchema)
     this.db.exec(routinePageReportsSchema)
     if (version < 91 || !this.rows("select 1 from sqlite_master where type='table' and name='work_watch_sources'").length) this.tx(() => migrateWorkWatchSignals(this))
     if (version < 92) this.tx(() => {

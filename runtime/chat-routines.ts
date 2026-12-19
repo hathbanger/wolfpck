@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { connectedScheduleIntent } from './connected-message.ts'
+import { occurrence } from './routines.ts'
+import { slackReportRoutineAllowed, slackReportDestination } from './slack-report-routines.ts'
 import type { Pack } from './store.ts'
 import {
   KitError,
@@ -60,14 +62,17 @@ export function routineHandoffOrigin(p: Pack, task: string, resource: 'team.cons
     and job.context_root=coalesce(source.context_root,source.id) and json_extract(e.body,'$.text')=original.input
     and not exists(select 1 from groups where id=h.id)
     and not exists(select 1 from hidden_messages where event=e.id)
+    and (?!='connections.send' or not exists(select 1 from slack_report_routines where routine=r.id))
     and not exists(select 1 from kit_disabled where tool in ('routine.chat',?))
-    and not exists(select 1 from kit_denials where member=r.member and resource in ('routine.chat',?))`,task,resource,resource)[0]
+    and not exists(select 1 from kit_denials where member=r.member and resource in ('routine.chat',?))`,task,resource,resource,resource)[0]
 }
 
 export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 100) {
   return p.rows(
     `select r.id,r.thread,r.member,a.name,r.instruction,coalesce(c.every_minutes,r.every_minutes) everyMinutes,
     r.occurrences,r.next_at nextAt,
+    s.clock localClock,s.zone timeZone,json_extract(s.destination,'$.name') slackChannel,
+    (select d.state from slack_report_deliveries d where d.tick=last.id) slackDelivery,
     coalesce((select enabled from routine_leadership_reports where routine=r.id),0) leadershipReport,
     coalesce(c.revision,0) scheduleRevision,c.paused_next pausedNextAt,
     case when r.stopped then 'stopped' when c.paused_next is not null then 'paused'
@@ -78,6 +83,7 @@ export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 1
     w.observation watchObservation,w.checked watchCheckedAt,w.evidence watchEvidence
     from chat_routines r join active_agents a on a.id=r.member
     left join chat_routine_controls c on c.routine=r.id
+    left join slack_report_routines s on s.routine=r.id
     left join work_watches w on w.routine=r.id ${lastTick}
     where (? is null or r.thread=?) and (? is null or r.id=?) order by (r.next_at is not null) desc,r.first_at desc limit ?`,
     thread ?? null,
@@ -187,10 +193,12 @@ export function dispatchChatRoutine(p: Pack, now = Date.now()) {
   const r = p.rows(
     `select r.*,src.root,coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,
       coalesce(c.first_at,r.first_at) scheduleFirst,coalesce(c.revision,0) scheduleRevision,
+      s.clock,s.zone,s.owner_event,s.destination,
       exists(select 1 from work_watches w where w.routine=r.id) workWatch
       from chat_routines r join tasks src on src.id=r.request_task
       join active_threads h on h.id=r.thread join active_agents a on a.id=r.member
-      left join chat_routine_controls c on c.routine=r.id,pack
+      left join chat_routine_controls c on c.routine=r.id
+      left join slack_report_routines s on s.routine=r.id,pack
       where r.stopped=0 and r.next_at<=? and pack.paused=0 order by r.next_at,r.id limit 1`,
     now,
   )[0]
@@ -219,8 +227,13 @@ export function dispatchChatRoutine(p: Pack, now = Date.now()) {
       ).length
     )
       return
+    const wall = !!r.clock
+    if (wall && !slackReportRoutineAllowed(p, r.id, r.owner_event, slackReportDestination.parse(JSON.parse(r.destination)))) {
+      p.run('update chat_routines set next_at=? where id=?', occurrence(now, r.clock, r.zone, false), r.id)
+      return
+    }
     const width = r.scheduleMinutes * minute
-    const slot = r.workWatch ? p.one('select coalesce(max(slot),0)+1 slot from chat_routine_ticks where routine=?',r.id).slot
+    const slot = r.workWatch || wall ? p.one('select coalesce(max(slot),0)+1 slot from chat_routine_ticks where routine=?',r.id).slot
       : 1 + Math.floor((now - r.scheduleFirst) / width)
     const end =
       r.occurrences === null ? null : r.scheduleFirst + (r.occurrences - 1) * width
@@ -239,21 +252,31 @@ export function dispatchChatRoutine(p: Pack, now = Date.now()) {
       p.run('update chat_routines set next_at=? where id=?', now + 1500, r.id)
       return
     }
+    const scheduled = wall ? occurrence(now, r.clock, r.zone, false, -1) : r.workWatch ? r.next_at : r.scheduleFirst + (slot - 1) * width
+    if (wall && (scheduled < r.first_at || p.rows(`select 1 from chat_routine_ticks x
+      join chat_routine_tick_schedule s on s.task=x.task where x.routine=? and s.scheduled_at=?`, r.id, scheduled).length)) {
+      p.run('update chat_routines set next_at=? where id=?', occurrence(now, r.clock, r.zone, false), r.id)
+      return
+    }
     const root = randomUUID()
+    const instruction = wall ? `${r.instruction}\n\nScheduled slot: ${new Date(scheduled).toISOString()} UTC; `+
+      `daily at ${r.clock} ${r.zone}. Report window [start inclusive, end exclusive): `+
+      `${new Date(scheduled-24*3600_000).toISOString()} to ${new Date(scheduled).toISOString()}. `+
+      'Use this exact window even if execution started late; never substitute the current time.' : r.instruction
     p.run(
       'insert into roots(id,objective,context_root) values(?,?,(select coalesce(context_root,id) from roots where id=?))',
       root,
-      r.instruction,
+      instruction,
       r.root,
     )
-    const task = p.task(root, r.member, r.thread, r.instruction)
+    const task = p.task(root, r.member, r.thread, instruction)
     p.run('insert into chat_routine_ticks values(?,?,?)', task, r.id, slot)
-    p.run('insert into chat_routine_tick_schedule values(?,?)', task, r.workWatch ? r.next_at : r.scheduleFirst + (slot - 1) * width)
+    p.run('insert into chat_routine_tick_schedule values(?,?)', task, scheduled)
     p.run(
       'update chat_routines set next_at=? where id=?',
       r.workWatch || r.occurrences !== null && slot >= r.occurrences
         ? null
-        : r.scheduleFirst + slot * width,
+        : wall ? occurrence(now, r.clock, r.zone, false) : r.scheduleFirst + slot * width,
       r.id,
     )
     if (r.workWatch) publishWorkWatchStatus(p,r.id,true)

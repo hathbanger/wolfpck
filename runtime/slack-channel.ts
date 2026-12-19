@@ -13,9 +13,8 @@ import { attachConnectorImages, parseChatFiles } from './chat-uploads.ts'
 import { saveSlackForwards } from './slack-forwarding.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 
-export const slackChannelId = z.string().regex(/^[CG][A-Z0-9]+$/)
-export const slackTimestamp = z.string().regex(/^\d{1,20}\.\d{1,10}$/)
-export const slackUser = z.string().regex(/^[UW][A-Z0-9]+$/)
+import { slackChannelId, slackTimestamp, slackUser } from './slack-ids.ts'
+export { slackChannelId, slackTimestamp, slackUser } from './slack-ids.ts'
 export const slackChannelPolicy = z.strictObject({
   id: slackChannelId,
   app: z.string().regex(/^A[A-Z0-9]+$/),

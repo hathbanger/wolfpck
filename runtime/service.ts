@@ -86,6 +86,8 @@ import { dispatchReleaseGoal, isReleaseGoalCommand, releaseGoalCommand } from '.
 import { chatRoutineList, dispatchChatRoutine, stopChatRoutine } from './chat-routines.ts'
 import { checkWorkWatchNow } from './work-watches.ts'
 import { controlOwnerRoutine, createOwnerRoutine } from './owner-routines.ts'
+import { acceptSlackReportRequest, loadSlackReportRecovery, slackReportIngress } from './slack-report-ingress.ts'
+import { settleSlackReport, slackReportConnector, slackReportDestination, slackReportJobs, slackReportOutcome, slackReportQueue } from './slack-report-routines.ts'
 import { githubRoutine, sentryRoutine } from './routine-kinds.ts'
 import { inboxUpdates, pendingNotificationItems, pendingNotifications, reviewUpdates } from './pack-inbox.ts'
 import { taskInboxView } from './task-inbox.ts'
@@ -299,6 +301,7 @@ const engine = makeEngine(packs, broker)
 const packCreations = new Map<string, { fingerprint: string; result: Promise<string> }>()
 let drainExpires = 0
 const draining = () => drainExpires > Date.now()
+const syncSlackReportRequests = slackReportIngress(broker,loadSlackReportRecovery(base),Date.now,()=>!draining())
 const conversation = new FastConversation(packs,broker,(pack,root)=>engine.stop(pack,root),undefined,()=>!draining(),
   (pack,ids)=>engine.stopTaskAttempts(pack,ids))
 const str = (v: unknown, max = 16000) =>
@@ -885,6 +888,13 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       slackWorkspace.optional().parse(a.team),true,a.includeVerdicts===true)
   if (action === 'slackDMVerdict')
     return slackDMVerdict(p,uid(a.thread),slackWorkspace.parse(a.team),uid(a.origin),uid(a.reply),uid(a.report))
+  if (action === 'slackRoutineReportQueue' || action === 'slackRoutineReportClaim' || action === 'slackRoutineReportSettle') {
+    if (p.id === commandCenterPack || workshopIdentity(p)) throw Error('Choose a project Pack.')
+    if (action === 'slackRoutineReportQueue') return slackReportQueue(p,slackReportConnector.parse(a.connector))
+    const target = slackReportDestination.parse(a.destination)
+    if (action === 'slackRoutineReportSettle') return settleSlackReport(p,target,uid(a.tick),z.number().int().min(1).max(5).parse(a.attempt),slackReportOutcome.parse(a.result))
+    return slackReportJobs(p,target,Date.now(),uid(a.tick))
+  }
   if (action === 'slackChannelReports' || action === 'slackChannelReportDelivered') {
     if (p.id === commandCenterPack || workshopIdentity(p)) throw Error('Choose a project Pack.')
     const scope = slackChannelScope.omit({root:true}).parse(a)
@@ -2130,6 +2140,12 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
           return { composerSend: 'rejected-before-acceptance', message: commandError(error) }
         }
         const { selected, replyTo } = validated
+        if (!slack && a.connectedOwner === true && !selected && !a.draft && !a.recipient &&
+            !a.groupRecipient && !replyTo && !a.incomingShare && !a.linkedMessage && !a.copiedQuote &&
+            !isCouncil(p,thread) && !workshopIdentity(p)) {
+          const task = acceptSlackReportRequest(p,thread,key,text)
+          if (task) return task
+        }
         const accepted = acceptConversationMessage(p,thread,key,text,{
           fresh:swarmCommand || a.fresh===true,
           recipient:a.recipient===undefined ? undefined : uid(a.recipient),
@@ -2463,6 +2479,8 @@ const indexTimer = setInterval(() => {
     dispatchRoutine(p)
     dispatchRoutine(p,Date.now(),undefined,githubRoutine)
     dispatchChatRoutine(p)
+    if (p!==workshop && p!==commandCenter)
+      void syncSlackReportRequests(p).catch(()=>console.error('Slack report registration failed.'))
     dispatchReleaseGoal(p)
     dispatchWatch(p)
     try {
