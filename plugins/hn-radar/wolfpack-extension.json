@@ -3,13 +3,6 @@
   "name": "Hacker News radar",
   "version": "0.1.0",
   "description": "What is the internet saying about X? Searches Hacker News for topics and returns top stories, recent comments and the most-replied threads, with links, points, ages and a one-line why-it-matters.",
-  "tagline": "What Hacker News is saying about a topic, with links, points and why it matters.",
-  "tags": [
-    "research",
-    "news",
-    "hacker-news",
-    "community"
-  ],
   "wolfpack": ">=0.1.0",
   "main": "index.ts",
   "permissions": {

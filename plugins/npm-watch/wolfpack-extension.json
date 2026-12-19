@@ -3,13 +3,6 @@
   "name": "npm watch",
   "version": "0.1.0",
   "description": "Dependency intelligence for npm packages: latest version, publish date, deprecation, weekly downloads and known security advisories, with outdated packages highlighted. Reads the homebase package.json when no packages are named.",
-  "tagline": "New versions, deprecations, downloads and security advisories for npm packages.",
-  "tags": [
-    "engineering",
-    "dependencies",
-    "npm",
-    "security"
-  ],
   "wolfpack": ">=0.1.0",
   "main": "index.ts",
   "permissions": {

@@ -27,6 +27,10 @@ const entry = z.object({
   updated: z.string().max(40).optional(),
 })
 export type CatalogEntry = z.infer<typeof entry>
+const listingSchema = z.strictObject({
+  tagline: z.string().trim().max(120).optional(),
+  tags: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,23}$/)).max(8).optional(),
+})
 const catalogSchema = z.object({ name: z.string().max(80).default('Wolfpack plugins'), plugins: z.array(entry).max(500) })
 export type Catalog = z.infer<typeof catalogSchema>
 
@@ -107,9 +111,11 @@ export function catalogEntries(folders: string[], o: { out?: string; baseUrl?: s
   return folders.map(folder => {
     const manifest = readManifest(folder)
     const readmePath = join(folder, 'README.md')
+    const extra = listingSchema.parse(existsSync(join(folder, 'catalog.json')) ? JSON.parse(readFileSync(join(folder, 'catalog.json'), 'utf8')) : {})
+    const tagline = extra.tagline ?? manifest.tagline
     const common = {
       id: manifest.id, name: manifest.name, version: manifest.version, description: manifest.description,
-      ...(manifest.tagline ? { tagline: manifest.tagline } : {}), tags: manifest.tags, permissions: manifest.permissions,
+      ...(tagline ? { tagline } : {}), tags: extra.tags ?? manifest.tags, permissions: manifest.permissions,
       settings: Object.entries(manifest.settings).map(([key, s]) => ({ key, label: s.label, ...(s.secret ? { secret: true } : {}) })),
       ...(existsSync(readmePath) ? { readme: readFileSync(readmePath, 'utf8').slice(0, 20000) } : {}),
     }

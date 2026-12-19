@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
+import { pluginFolders } from '../runtime/extensions/catalog.ts'
 
 const run = promisify(execFile)
 const repo = join(import.meta.dirname, '..')
@@ -14,11 +15,12 @@ function plugin(parent: string, id: string, version: string, greeting: string) {
   const dir = join(parent, id)
   mkdirSync(join(dir, 'test'), { recursive: true })
   writeFileSync(join(dir, 'wolfpack-extension.json'), JSON.stringify({
-    id, name: 'Greeter', version, description: 'Greets people.', tagline: 'Say hello to anyone.', tags: ['demo'], main: 'index.ts',
+    id, name: 'Greeter', version, description: 'Greets people.', main: 'index.ts',
     permissions: { network: ['api.example.com'] }, settings: { greeting: { type: 'string', label: 'Greeting', default: greeting } },
   }))
   writeFileSync(join(dir, 'index.ts'), `import { defineExtension } from 'wolfpack/extension'\nexport default defineExtension({})\n`)
   writeFileSync(join(dir, 'README.md'), `# Greeter\n\n${greeting}\n`)
+  writeFileSync(join(dir, 'catalog.json'), JSON.stringify({ tagline: 'Say hello to anyone.', tags: ['demo'] }))
   return dir
 }
 
@@ -82,4 +84,12 @@ test('a private catalog file is read alongside the public one and lists folder s
   assert.match((await ctl('install', 'secret-tool', '--yes')).stdout, /Installed secret-tool 0\.1\.0/)
   await ctl('registry', 'remove', file)
   assert.deepEqual(JSON.parse((await ctl('registry', '--json')).stdout), ['http://127.0.0.1:9/index.json'])
+})
+
+test('published plugins keep manifests that every released Wolfpack can install', () => {
+  const released = new Set(['id', 'name', 'version', 'description', 'wolfpack', 'main', 'permissions', 'settings', 'links'])
+  for (const folder of pluginFolders(join(repo, 'plugins'))) {
+    const manifest = JSON.parse(readFileSync(join(folder, 'wolfpack-extension.json'), 'utf8'))
+    assert.deepEqual(Object.keys(manifest).filter(k => !released.has(k)), [], `${folder}: put catalog-only fields in catalog.json`)
+  }
 })

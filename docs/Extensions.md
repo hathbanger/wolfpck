@@ -88,8 +88,6 @@ node server/ctl.ts ext enable hello --pack <pack uuid>
   "name": "Hello",
   "version": "0.1.0",
   "description": "Greets people.",
-  "tagline": "Say hello to anyone.",
-  "tags": ["demo"],
   "wolfpack": ">=0.1.0",
   "main": "index.ts",
   "permissions": { "network": ["api.example.com"], "secrets": ["HELLO_TOKEN"], "commands": ["hello-cli"], "files": [] },
@@ -105,7 +103,7 @@ node server/ctl.ts ext enable hello --pack <pack uuid>
 | --- | --- |
 | `id` | 2 to 32 lowercase letters, digits or hyphens, starting with a letter. It may not be a core tool namespace (`github`, `team`, `computer`, …). |
 | `version` | Semantic version. A changed tree needs a new version to update. |
-| `tagline`, `tags` | Optional. A one-line pitch (120 characters) and up to 8 lowercase tags, shown in catalogs and on the plugin grid. |
+| `tagline`, `tags` | Optional. A one-line pitch (120 characters) and up to 8 lowercase tags for catalogs and the plugin grid. For a plugin others will install, put them in a `catalog.json` beside the manifest instead: Wolfpack 0.1.0 rejects manifests with unknown fields, and the catalog build reads `catalog.json` first. |
 | `main` | A relative `.ts`, `.mjs` or `.js` file inside the folder. TypeScript runs through Node's type stripping, so use erasable syntax only. |
 | `permissions` | `network` hosts (`*.domain` or `*` allowed), `secrets` (environment variable names, upper case), `commands`, `files`. Declarative. |
 | `settings` | `string`, `number` or `boolean`, with `label`, optional `description`, `default` and `secret`. Values reach the module as `ctx.settings`. Put owner-specific values here, not in code. |

@@ -3,13 +3,6 @@
   "name": "Uptime",
   "version": "0.1.0",
   "description": "A site pulse: HTTP status, redirect chain, latency, content length and TLS certificate days to expiry for a list of URLs, with flags for bad statuses and certificates that expire soon.",
-  "tagline": "Status, redirects, latency and TLS certificate expiry for your sites.",
-  "tags": [
-    "operations",
-    "monitoring",
-    "tls",
-    "http"
-  ],
   "wolfpack": ">=0.1.0",
   "main": "index.ts",
   "permissions": {
