@@ -65,6 +65,13 @@ test('a published catalog installs plugins by id with their hash pinned, and ref
   assert.match((await ctl('list')).stdout, /greeter\t1\.0\.0\t/)
 
   await assert.rejects(ctl('install', 'nothing-here', '--yes'), /No plugin "nothing-here" in your catalogs/)
+
+  await run(process.execPath, ['scripts/plugins-catalog.ts', '--from', sources, '--out', site], { cwd: repo })
+  rmSync(join(site, 'files', 'greeter-1.0.0.tgz'), { force: true })
+  const updated = await ctl('update', 'greeter', '--yes')
+  assert.match(updated.stdout, /Updated greeter to 1\.1\.0\./)
+  assert.match((await ctl('catalog')).stdout, /greeter\t1\.1\.0\tinstalled\t/)
+  assert.match((await ctl('update', 'greeter', '--yes')).stdout, /greeter 1\.1\.0 is current\./)
 })
 
 test('a private catalog file is read alongside the public one and lists folder sources', async (t) => {

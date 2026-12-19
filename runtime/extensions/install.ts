@@ -188,8 +188,16 @@ function record(root: string, id: string) {
   return r
 }
 
-export async function updateExtension(root: string, id: string, o: Omit<InstallOptions, 'force'>) {
+export async function updateExtension(root: string, id: string, o: Omit<InstallOptions, 'force'> & { latest?: { version: string; source: string; sha256: string } }) {
   const prior = record(root, id)
+  if (o.latest) {
+    if (o.latest.version === prior.version) {
+      if (o.latest.sha256 !== prior.sha256)
+        throw Error(`Hash mismatch for ${id} ${prior.version}: installed ${prior.sha256}, catalog lists ${o.latest.sha256}. The plugin changed without a new version. Nothing changed.`)
+      return { inspection: undefined, record: prior, changed: false }
+    }
+    return installExtension(root, o.latest.source, { ...o, sha256: o.latest.sha256 })
+  }
   const staged = await stage(prior.source, o.cwd)
   try {
     const i = describe(root, staged)

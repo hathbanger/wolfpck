@@ -91,7 +91,10 @@ export async function runExtensionCommand(root: string, argv: string[], flags: F
       return 0
     }
     case 'update': {
-      const result = await updateExtension(root, one(args, 'update'), { confirm: confirmWith(flags) })
+      const id = one(args, 'update')
+      const latest = (await readCatalog(root)).plugins.find(p => p.id === id)
+      if (latest) console.log(`${latest.name} ${latest.version} from ${latest.registry}`)
+      const result = await updateExtension(root, id, { confirm: confirmWith(flags), ...(latest ? { latest } : {}) })
       console.log(result.changed ? `Updated ${result.record.id} to ${result.record.version}.` : `${result.record.id} ${result.record.version} is current.`)
       return 0
     }
