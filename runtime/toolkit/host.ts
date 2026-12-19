@@ -193,11 +193,17 @@ function active(p: Pack, member: string) {
   if (!p.rows('select 1 from active_agents where id=?', member).length) deny()
 }
 // The same resource controls the patch operation and writes from headless commands.
-export function canEditWorkspace(p: Pack, c: Principal) {
-  return !c.telegramOwnerRepository && hasWorkspaceSession(c) && !c.readOnlyTask && !p.rows(
+function workspaceWriteDenied(p:Pack,c:Principal) {
+  return !!p.rows(
     "select 1 from kit_disabled where tool='workspace.edit' union all select 1 from kit_denials where resource='workspace.edit' and member in(select value from json_each(?))",
     JSON.stringify(c.audience),
   ).length
+}
+export function terminalWorkspaceDenied(p:Pack,c:Principal) {
+  return !!storedWorkspace(p).homebase && workspaceWriteDenied(p,c)
+}
+export function canEditWorkspace(p: Pack, c: Principal) {
+  return !c.telegramOwnerRepository && hasWorkspaceSession(c) && !c.readOnlyTask && !workspaceWriteDenied(p,c)
 }
 export function workspaceToolAccess(p: Pack, c: Principal, enabled: ReadonlySet<string>) {
   const home = storedWorkspace(p).homebase
@@ -646,6 +652,10 @@ export function access(p: Pack, c: Principal, t: ToolId, input?: Row) {
       : c.actor === 'owner'
         ? `Owner test blocked: the selected agent lacks the ${t} grant. In Toolkit → Settings → Agent permissions, enable Agent for ${t}, then retry.`
         : 'Access is unavailable because a participant in this assignment lacks the '+t+' grant. Ask the owner to check the participants’ Toolkit access.','grant', t==='team.consult' ? 'tool-grant-required' : undefined)
+  // The unrestricted host terminal cannot enforce a read-only project mount.
+  // Revoking its write grant must prevent a fallback to an unsandboxed command.
+  if (t==='computer.terminal' && terminalWorkspaceDenied(p,c))
+    throw new KitError('denied','Workspace editing is disabled for this assignment. Unrestricted Terminal commands could write to the homebase. Use computer.run for a read-only workspace check, or have the owner restore the workspace.edit grant.','grant','tool-grant-required')
 }
 
 function ownerRequest(p: Pack, c: Principal, denied = 'Send the request from the Wolfpack desktop chat.') {
@@ -712,7 +722,7 @@ export function discover(p: Pack, c: Principal) {
       envelope.extend({ data: toolOutput(id).nullable() }),
     ),
     enabled: (!isExternal(id) || !!p.rows('select 1 from kit_integrations where tool=?',id).length) && !p.rows('select 1 from kit_disabled where tool=?', id).length,
-    allowed: sessionAllows(c, toolId(id)) && !p.rows(
+    allowed: sessionAllows(c, toolId(id)) && (id!=='computer.terminal' || !terminalWorkspaceDenied(p,c)) && !p.rows(
       'select 1 from kit_denials where resource=? and member in(select value from json_each(?))',
       id,
       JSON.stringify(toolAudience(c,id)),
@@ -2948,6 +2958,7 @@ function reconfigure(p: Pack, member?: string, resource?: string) {
         resource === x.source ||
         (isCoding(x.tool) && (resource==='source.read'||!Object.hasOwn(catalog,resource))) ||
         (resource==='github.issues' && x.tool==='github.watch') ||
+        (resource==='workspace.edit' && x.tool==='computer.terminal' && !!storedWorkspace(p).homebase) ||
         ((x.tool==='computer.run' || x.tool==='workspace.edit') && (resource==='workspace.edit' || resource==='computer.run')) ||
         ((x.tool==='computer.run' || x.tool==='workspace.edit' || x.tool==='desktop.verify' || x.tool==='github.pull_request') && !!x.source && (resource==='source.read' || resource==='desktop.verify' || !Object.hasOwn(catalog,resource))) ||
         (!Object.hasOwn(catalog, resource) && ['knowledge.search','project.context','github.issues','github.pull_request','github.watch','github.repository','github.issue_update','github.create_issue','npm.trust'].includes(x.tool)) ||
@@ -2959,7 +2970,9 @@ function reconfigure(p: Pack, member?: string, resource?: string) {
               x.source,
             ).length)))
     )
-      x.abort.abort()
+      x.abort.abort(resource==='workspace.edit' && x.tool==='computer.terminal'
+        ? new KitError('denied','Workspace write permission was revoked.','grant','tool-grant-required')
+        : undefined)
   if (!resource || resource==='source.read' || resource==='coding.serena' || !Object.hasOwn(catalog,resource))void retireSerena(p.id,member)
   if (!resource || resource === 'browser.verify') closeBrowsers(p.id, member)
 }
@@ -3026,7 +3039,9 @@ export function summary(p: Pack, member?: string, prospective = false) {
   const disabled = p.rows('select tool from kit_disabled').map((r) => r.tool)
   const tools = packTools(p).map(([id, t]) => {
     let state = 'ready'
+    const terminalBlocked=id==='computer.terminal' && !!storedWorkspace(p).homebase && (disabled.includes('workspace.edit') || denied.includes('workspace.edit'))
     if (disabled.includes(id)) state = 'disabled'
+    else if (terminalBlocked) state = 'access limited'
     else if (isCoding(id) && id!=='browser.verify') state=p.rows('select state from kit_coding where tool=?',id)[0]?.state??'check connection'
     else if (id==='desktop.verify') {
       const root = storedWorkspace(p).homebase
@@ -3121,7 +3136,7 @@ export function summary(p: Pack, member?: string, prospective = false) {
       state,
       ...(c && { requiresAgentTask: !sessionAllows(c,toolId(id)) }),
       enabled: !disabled.includes(id) && (!isExternal(id) || !!p.rows('select 1 from kit_integrations where tool=?',id).length),
-      allowed: !denied.includes(id),
+      allowed: !denied.includes(id) && !terminalBlocked,
     }
   })
   const { homebase } = storedWorkspace(p)

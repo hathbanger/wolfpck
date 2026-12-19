@@ -20,11 +20,56 @@ import { accountToolkit, piToolkit } from '../runtime/toolkit/adapters.ts'
 import {
   ownerPrincipal,
   agentPrincipal,
+  discover,
   toolkitCommand,
   invoke,
 } from '../runtime/toolkit/host.ts'
 
 const linuxCommandProof = process.platform === 'linux' && process.env.WOLFPACK_BWRAP_PROOF === '1'
+
+test('revoking workspace editing fences unrestricted terminal fallback and stops an in-flight terminal write',async t=>{
+  const dir=await realpath(await mkdtemp(join(tmpdir(),'terminal-workspace-revoke-')))
+  const repo=join(dir,'project'),p=new Pack(join(dir,'profile','packs'),randomUUID(),'Terminal fixture')
+  t.after(async()=>{p.db.close();await rm(dir,{recursive:true,force:true})})
+  await mkdir(repo)
+  await writeFile(join(repo,'readme.txt'),'readable')
+  await mount(p,repo)
+  p.run('update pack_workspace set homebase=? where id=1',repo)
+  const thread=p.agent('Patch','Engineering','P',{provider:'ollama',model:'fixture'})
+  const member=p.one('select owner from threads where id=?',thread).owner
+  const id=p.message(thread,'Update this workspace using the terminal.',true)
+  p.run("update tasks set state='running',epoch=epoch+1 where id=?",id)
+  const segment=randomUUID()
+  p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',segment,thread,id,JSON.stringify({workspace:{homebase:repo}}))
+  const c=agentPrincipal(p,p.one('select * from tasks where id=?',id),segment)
+  const toolkit=()=>accountToolkit(p,c,new AbortController().signal)
+  assert.ok(toolkit().tools.some(tool=>tool.id==='computer.terminal'))
+  const started=join(repo,'terminal-started.txt'),late=join(repo,'terminal-late.txt')
+  const pending=toolkit().call('computer.terminal',{command:'sh',cwd:repo,args:['-c',
+    'printf started > "$1"; trap "" TERM; sleep 1; printf late > "$2"','fixture',started,late]})
+  for(let i=0;i<60;i++){
+    if(await readFile(started,'utf8').catch(()=>''))break
+    await new Promise(resolve=>setTimeout(resolve,10))
+  }
+  assert.equal(await readFile(started,'utf8'),'started')
+  await toolkitCommand(p,'toolkitAccess',{member,resource:'workspace.edit',enabled:false})
+  assert.equal((await pending).outcome,'unknown')
+  assert.ok(!toolkit().tools.some(tool=>tool.id==='computer.terminal'))
+  assert.equal(discover(p,c).find(tool=>tool.id==='computer.terminal')?.allowed,false)
+  const retry=await invoke(p,c,'computer.terminal',{command:'sh',cwd:dir,args:['-c','printf bypass > "$1"','fixture',late]})
+  assert.equal(retry.outcome,'denied')
+  assert.match(retry.summary,/Workspace editing is disabled/)
+  await assert.rejects(readFile(late),{code:'ENOENT'})
+  if(process.platform==='darwin') {
+    const read=await invoke(p,c,'computer.run',{command:'cat',args:['readme.txt'],location:'workspace'})
+    assert.equal(read.outcome,'ok',read.summary)
+    assert.match((read.data as {stdout:string}).stdout,/readable/)
+  }
+  await toolkitCommand(p,'toolkitAccess',{member,resource:'workspace.edit',enabled:true})
+  const restored=await invoke(p,c,'computer.terminal',{command:'sh',cwd:repo,args:['-c','printf restored > "$1"','fixture',late]})
+  assert.equal(restored.outcome,'ok',restored.summary)
+  assert.equal(await readFile(late,'utf8'),'restored')
+})
 
 test('environment evidence resolves named policies, separates unknowns, and paginates both lists', async () => {
   const name = 'QA/West'

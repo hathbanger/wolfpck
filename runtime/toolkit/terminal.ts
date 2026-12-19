@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { cleanCommandOutput, previewCommandOutput, type CommandLog } from './command-output.ts'
+import { KitError } from './contracts.ts'
 
 const outputLimit = 32 * 1024
 const captureLimit = 2 * 1024 * 1024
@@ -70,6 +71,10 @@ export function runTerminal({ command, args = [], cwd, stdin = '' }: TerminalInp
       try { process.kill(-child.pid, name) } catch { /* The process group already exited. */ }
     }
     const abort = () => {
+      if (signal.reason instanceof KitError && signal.reason.reason==='grant') {
+        kill('SIGKILL')
+        return
+      }
       kill('SIGTERM')
       killTimer = setTimeout(() => kill('SIGKILL'), 1500)
       killTimer.unref()

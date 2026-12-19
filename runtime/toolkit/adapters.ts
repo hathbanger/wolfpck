@@ -12,7 +12,7 @@ import {
   type ToolId,
   type Principal,
 } from './contracts.ts'
-import { access, desktopImageStillShared, invoke, toolPresentation, workspaceToolAccess, type DesktopImageReceipt } from './host.ts'
+import { access, desktopImageStillShared, invoke, terminalWorkspaceDenied, toolPresentation, workspaceToolAccess, type DesktopImageReceipt } from './host.ts'
 import { searchTools } from './tool-search.ts'
 import { requestsWindowPilot } from '../browser-intent.ts'
 import { randomUUID } from 'node:crypto'
@@ -28,6 +28,7 @@ function available(p: Pack, c: Principal, onConsult?: () => void) {
     .filter(
       ([id]) =>
         sessionAllows(c, toolId(id)) &&
+        (id!=='computer.terminal' || !terminalWorkspaceDenied(p,c)) &&
         (!isExternal(id) || !!p.rows('select 1 from kit_integrations where tool=?',id).length) &&
         !p.rows('select 1 from kit_disabled where tool=? union all select 1 from kit_denials where resource=? and member in(select value from json_each(?))',id,id,JSON.stringify(toolAudience(c,id))).length && (!suspendsForTeam(id) || !!onConsult),
     )
