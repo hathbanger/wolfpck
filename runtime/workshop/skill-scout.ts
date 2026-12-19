@@ -107,7 +107,13 @@ export function skillScoutState(w:Pack) {
     order by run.started desc,run.rowid desc limit 1`)[0]
   const bird=last && w.rows(`select a.outcome,f.detail from kit_activity a join tasks t on t.root=a.root
     left join toolkit_failures f on f.invocation=a.id where t.id=? and a.tool='bird.search' order by a.rowid desc limit 1`,last.id)[0]
-  return {enabled:!!config.enabled,nextAt:config.next_at,last:last && {state:last.state,started:last.started},bird}
+  // Use durable local proof, not draft counts. A practice pass is not a matched gain.
+  const evaluationCandidates=w.rows(`select n.name,n.version,n.event,n.task as proofTask
+    from dexter_skill_scout_news n join tasks t on t.id=n.task
+    where t.state='completed' and n.passed=1 and n.expected is not null and length(trim(n.result))>0
+    order by n.name,n.version`).map(row=>({pack:w.id,name:row.name,version:row.version,
+      event:row.event,proofTask:row.proofTask,stage:'needs-matched-check' as const}))
+  return {enabled:!!config.enabled,nextAt:config.next_at,last:last && {state:last.state,started:last.started},bird,evaluationCandidates}
 }
 
 function consolidateDuplicates(w:Pack) {
