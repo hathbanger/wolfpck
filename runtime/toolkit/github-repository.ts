@@ -135,6 +135,8 @@ export async function repository(
       'setup_required',
       'Choose a homebase or project subdirectory with a GitHub remote.',
     )
+  if (c.authenticatedIssue && !c.authenticatedIssue.url.toLowerCase().startsWith('https://github.com/'+repo.toLowerCase()+'/issues/'))
+    throw new KitError('denied','Use the exact repository authorized for this issue handoff.')
   if (c.telegramOwnerRepository && repo.toLowerCase() !== c.telegramOwnerRepository)
     throw new KitError('denied','Choose the Telegram owner’s configured repository.')
   if (c.slackOperator && repo.toLowerCase() !== c.slackOperator.repository)

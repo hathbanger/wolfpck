@@ -41,6 +41,7 @@ import { migrateWatchPolling } from './apps/watch-policy.ts'
 import { managedPRWaitSchema } from './apps/managed-pr-wait.ts'
 import { migrateApps, migrateAppAccess, migrateWatchFeedback, migrateWatchCare, migrateWatchMerge } from './apps/schema.ts'
 import { workMigration, captureHandoff, recordWorkReply } from './work-handoffs.ts'
+import { publicIssueHandoffAllowed, publicIssueHandoffSchema } from './public-issue-handoff.ts'
 import { modelReviewStillAuthorized } from './workshop/model-finding.ts'
 import { migrateConsultations, resumeAfterConsultations, settleWaitingTeams } from './parallel-consultations.ts'
 import { profileMigration } from './teammate-profile.ts'
@@ -777,6 +778,7 @@ export class Pack {
     if (!this.rows('pragma table_info(pack)').some(column => column.name === 'colorTheme'))
       this.db.exec('ALTER TABLE pack ADD COLUMN colorTheme TEXT')
     this.db.exec('create table if not exists pack_alpha(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
+    this.db.exec(publicIssueHandoffSchema)
     this.db.exec(packOutcomesSchema)
     this.db.exec(sentryPrReviewSchema)
     this.db.exec(`create table if not exists group_titles(thread text primary key references groups(id), title text not null, initial_title text not null default '')`)
@@ -1938,7 +1940,8 @@ export class Pack {
     if (!ch.peer) this.rememberOwnerContext(ch.owner,ch.name,event,text)
     return task
   }
-  consult(parent: Row, recipient: string, request: string, question: string, success?: string, childLimit?: number) {
+  consult(parent: Row, recipient: string, request: string, question: string, success?: string, childLimit?: number,
+    scope?: { publicIssueOnly: true }) {
     const target = this.one('select * from active_agents where id=?', recipient)
     const child = this.assign(
       parent,
@@ -1949,6 +1952,7 @@ export class Pack {
       undefined,
       !!success,
       childLimit,
+      scope,
     )
     this.run(
       'insert into consultations(child,request,continuation) values(?,?,?)',
@@ -1968,6 +1972,7 @@ export class Pack {
     hold?: Envelope['hold'],
     work = !hold,
     childLimit?: number,
+    scope?: { publicIssueOnly: true },
   ) {
     this.one('select id from active_threads where id=?', parent.thread)
     const pair = this.peerThread(parent, peer)
@@ -1981,10 +1986,14 @@ export class Pack {
       parent.id,
       childLimit,
     )
-    inheritAccess(this, id, [parent.id])
-    rememberSources(this, id, sourcesFor(this, { tasks: [parent.id] }))
+    if (!scope?.publicIssueOnly) {
+      inheritAccess(this, id, [parent.id])
+      rememberSources(this, id, sourcesFor(this, { tasks: [parent.id] }))
+    }
     this.run('update tasks set criteria=? where id=?', criteria, id)
-    if (work) captureHandoff(this, id, parent, peer.id, causal)
+    if (scope?.publicIssueOnly)
+      this.run("insert into work_handoffs(child,request,question,checks) values(?,?,?,'[]')", id, causal, objective)
+    else if (work) captureHandoff(this, id, parent, peer.id, causal)
     this.queue(
       {
         v: 1,
@@ -2091,6 +2100,8 @@ export class Pack {
       )
       if (body.kind === 'question' && t.state === 'awaiting_delivery' && !modelReviewStillAuthorized(this, t.id, body.from, recipient))
         throw Error('The registered model review route is no longer authorized.')
+      if (body.kind === 'question' && t.state === 'awaiting_delivery' && !publicIssueHandoffAllowed(this, t.id))
+        throw Error('The public-issue handoff is no longer authorized.')
       if (
         (body.kind !== 'receipt' && (t.state === 'cancelled' || body.expires <= now())) ||
         this.one('select cancelled from roots where id=?', t.root).cancelled
@@ -2457,6 +2468,7 @@ export class Pack {
     return claimConversationWork(this,claimed)
   }
   guard(t: Row) {
+    if (t.parent && !publicIssueHandoffAllowed(this, t.id)) throw Error('The public-issue handoff is no longer authorized.')
     if (obsoleteConversationAttempt(this,t) || t.parent && this.rows(
       'select 1 from conversation_work w join tasks lead on lead.id=w.task where lead.root=? and w.revision!=w.applied and w.revision>1',t.root,
     ).length) throw Error('Work instructions changed or cancellation was requested')

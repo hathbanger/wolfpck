@@ -235,6 +235,19 @@ export function checkPullRequestScope(p: Pack,c: Principal,input: Row) {
   const target = githubItemLink(input.target)
   if ((input.target || action === 'update') && (target?.kind !== 'PR' || input.base || action === 'open'))
     throw new KitError('failed','Supply the existing pull request URL in the Pack repository for inspect, check or update.')
+  if (c.authenticatedIssue) {
+    const issue=githubItemLink(c.authenticatedIssue.url)
+    if (!issue || issue.kind!=='Issue') throw new KitError('denied','Use the assigned issue.','context')
+    if (c.authenticatedIssue.role==='qa' && !['inspect','check'].includes(action))
+      throw new KitError('denied','The independent QA assignment can inspect or check only.','context')
+    if (target && !p.rows(`select 1 from consultation_pr_targets x join tasks t on t.id=x.task
+      where x.url=? and x.opened=1 and x.home_repo=1 and
+      (x.task=? or (?='qa' and t.parent=(select parent from tasks where id=?)))`,
+      target.url,c.authenticatedIssue.child,c.authenticatedIssue.role,c.authenticatedIssue.child).length)
+      throw new KitError('denied','Use the draft PR created for this issue handoff.','context')
+    if (action==='open' && (input.draft!==true || !new RegExp('^Closes #'+issue.number+'\\s*$', 'im').test(input.body??'')))
+      throw new KitError('denied','Open a draft PR linked to the assigned issue and keep it draft for independent review.','context')
+  }
   if (c.issueBuild) {
     const build = c.issueBuild
     if (build.base && input.base && input.base!==build.base)
@@ -302,6 +315,8 @@ export async function pullRequest(
     throw new KitError('failed','Supply the existing pull request URL in the Pack repository for inspect, check or update.')
   async function pullHead() {
     const pr = await api('pulls/' + target!.number)
+    if (c.authenticatedIssue && action==='update' && pr.draft!==true)
+      throw new KitError('denied','Only the issue handoff’s existing draft may be updated.','context')
     if (pr.number !== target!.number || pr.state !== 'open' ||
         pr.base?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||
         pr.head?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||

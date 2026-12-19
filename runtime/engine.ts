@@ -36,6 +36,7 @@ import { handoffRecoveryHint } from './workshop/routine-handoffs.ts'
 import { runTriage } from './routines.ts'
 import { JobBudgetError } from './store.ts'
 import { workBrief, recordBriefAccess, handoffPrompt, consultationReplies } from './work-handoffs.ts'
+import { publicIssueHandoffAllowed } from './public-issue-handoff.ts'
 import { backgroundRound, roundProgress, settleWaitingTeams } from './parallel-consultations.ts'
 import { teammateDirectory, publicCard, publicRoster, recordDirectorySources } from './teammate-profile.ts'
 import { assignmentBrief, taskAssignment } from './first-assignment.ts'
@@ -232,7 +233,8 @@ export class Engine {
         return
       }
       if (waitForReceipt()) return
-      if (body.kind === 'question' && !modelReviewStillAuthorized(p, body.task, body.from, body.to)) {
+      if (body.kind === 'question' && (!modelReviewStillAuthorized(p, body.task, body.from, body.to) ||
+          !publicIssueHandoffAllowed(p, body.task))) {
         p.run("update outbox set state='expired' where id=? and state='attempting'", row.id)
         return
       }
@@ -551,7 +553,8 @@ export class Engine {
       const workshopModelReview = t.parent ? nativeModelReview(p, t.id) : undefined
       if (workshopModelReview && !modelReviewStillAuthorized(p, t.id, ch.peer, t.owner))
         throw Error('The registered model review route is no longer authorized.')
-      const workspace = workshopModelReview
+      const publicIssueOnly = !!t.parent && !!p.rows('select 1 from public_issue_handoffs where child=?', t.id).length
+      const workspace = workshopModelReview || publicIssueOnly
         ? { manifest: resolveWorkspace({}, dirname(p.dir)).manifest, context: '', files: [], system: '' }
         : captureAgentWorkspace(p, t.owner)
       const assignment = taskAssignment(p, t.id)
@@ -559,7 +562,7 @@ export class Engine {
         throw new PackSetupError('This assignment belongs to a different homebase. Restore its homebase in Edit Pack, then resume the task.')
       const buildConsultation = t.buildConsultation === true
       const currentSwarmRole = swarmRole(p,t.root,t.id)
-      const taskScopedContext = !!currentSwarmRole || !!workshopModelReview
+      const taskScopedContext = !!currentSwarmRole || !!workshopModelReview || publicIssueOnly
       const isolatedAccount = taskScopedContext || t.issueBuild === true || t.scopedReview === true || buildConsultation
       assertAccountIdle(p.dir, t.owner, isolatedAccount ? t.id : undefined)
       reconcileSources(p)
@@ -617,7 +620,7 @@ export class Engine {
       const grouped = responses.length > 1
       function unavailable(r: Row) {
         if (r.unavailable) return r.unavailable
-        if (!modelReviewStillAuthorized(p, r.answerTask, t.owner, r.member)) return 'Access unavailable'
+        if (!modelReviewStillAuthorized(p, r.answerTask, t.owner, r.member) || !publicIssueHandoffAllowed(p, r.answerTask)) return 'Access unavailable'
         if (
           (grouped || r.goalConsultation) &&
           p.rows(
@@ -814,7 +817,7 @@ export class Engine {
       const chiefAssignment = !!p.rows(`select 1 from events e join tasks lead on lead.id=e.task
         where lead.root=? and lead.owner=? and lead.thread=? and e.author='system' and json_extract(e.body,'$.chiefAssignment')=lead.root`,t.root,t.owner,t.thread).length
       const shareableRequest = canContact && (chiefAssignment ? chiefHandoff?.brief : consultationBrief(t.input, agent.name))
-      const dependency = toolkitAllowed && !followup && briefForPeer ? dependencyTurn(p,t.id) : undefined
+      const dependency = toolkitAllowed && !publicIssueOnly && !followup && briefForPeer ? dependencyTurn(p,t.id) : undefined
       const buildReview = toolkitAllowed ? backlogReviewTurn(p,t.id) : undefined
       const peerDirectory = groupMembers ? teammateDirectory(p, t.owner).filter(member => groupMembers.includes(member.id))
         : personalWork || handoffContinuation ? teammateDirectory(p, t.owner) : namedDelegate && canContact ? teammateDirectory(p,t.owner).filter(m=>m.id===namedDelegate) : dependency

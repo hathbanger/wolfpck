@@ -195,7 +195,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         const input = args && typeof args === 'object' ? args : {}
         // Set by this authenticated boundary, not by the requesting client.
         if (action === 'ownerPageRead') input.ownerPageDeviceRead = !control
-        if (action === 'message' || action === 'chiefMessage') input.connectedOwner = control || device.role==='admin'
+        if (action === 'message' || action === 'chiefMessage' || action === 'answerInput') input.connectedOwner = control || device.role==='admin'
         if (action === 'message') {
           input.peopleOwner = control || device.role === 'admin'
           if (input.client === 'ios') input.desktopConnected = !!d.events.latestDesktop()

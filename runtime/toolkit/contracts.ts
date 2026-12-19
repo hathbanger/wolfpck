@@ -613,6 +613,8 @@ export type Principal = {
   nativeXHandoff?: { requestKey: string; leadThread: string; task: string; member: string; account: string; target: string; contact: string; query: string; context: string; instruction: string; literal?: string; chief?: import('../command-center.ts').ChiefNativeXBinding }
   draftRequested?: boolean
   workspaceAssignment?: boolean
+  publicIssueOnly?: boolean
+  authenticatedIssue?: { child: string; url: string; role: 'engineering' | 'qa' }
   goalRecipient?: boolean
   handoffMembers?: ReadonlyArray<{ id: string; name: string }>
   consultationMembers?: ReadonlyArray<{ id: string; name: string }>
@@ -698,6 +700,8 @@ const teammateReviewTools = new Set<ToolId>([
 const modelReviewTools = new Set<ToolId>(['toolkit.list', 'toolkit.check'])
 
 export function sessionAllows(c: Principal, t: ToolId): boolean {
+  if (c.authenticatedIssue && !['toolkit.list','toolkit.check','github.issue_update','github.repository','github.pull_request'].includes(t)) return false
+  if (c.publicIssueOnly && ['pack.query','pack.schema','work.artifact_read','work.artifact_publish','team.ask_owner','team.consult'].includes(t)) return false
   if (c.workshopModelReview && !modelReviewTools.has(t)) return false
   if (c.readOnlyScope === 'task' && readOnlyBlockedTools.has(t)) return false
   if (c.teammateChoiceReview && !teammateReviewTools.has(t)) return false
@@ -801,6 +805,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (t === 'work.brief') return c.actor === 'agent' && c.privateAccess && !c.goalRecipient && !c.council
   if (t === 'github.watch') return true // Shared sessions can only start a watch with a named assignee.
   if (t === 'github.create_issue') return c.privateAccess && !c.goalRecipient && !c.scheduled && !c.prReview
+  if (t === 'github.issue_update' && c.authenticatedIssue) return c.actor === 'agent' && c.publicIssueOnly === true
   if (t === 'github.issue_update' && c.prReview && c.goalRecipient) return true
   if (t === 'github.pull_request' && c.workHandoff) return !c.readOnlyTask
   if (t === 'github.issue_update' || t === 'github.pull_request') return c.privateAccess && !c.goalRecipient

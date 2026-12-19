@@ -66,6 +66,7 @@ import { checkProjectScope, projectLookup } from './project.ts'
 import { assignmentBrief } from '../first-assignment.ts'
 import { contextPage } from '../managed-context.ts'
 import { MissingIssueLookup } from '../work-handoffs.ts'
+import { authenticatedIssueHandoff, publicIssueHandoffAllowed } from '../public-issue-handoff.ts'
 import { chiefConsultation, consultTeammate, prepareConsultation, leaveOriginalMessage } from '../goal-consultation.ts'
 import { recordAssignmentLaunch, stageAssignmentApproval } from '../assignment-approval.ts'
 import { lookupPeople, lookupPeopleBindings, recordPersonSuggestion } from '../people.ts'
@@ -469,6 +470,8 @@ export function agentPrincipal(
     monitorAssist:!!p.rows('select 1 from watch_events e join tasks t on t.id=e.task where t.root=? limit 1',c.root).length,
     consultationMembers,
     workHandoff:!!handoff,
+    authenticatedIssue: c.parent ? authenticatedIssueHandoff(p, c.id) : undefined,
+    publicIssueOnly: !!c.parent && !!p.rows('select 1 from public_issue_handoffs where child=?', c.id).length,
     draftRequested:!!handoff && /\bdraft (?:pr|pull request)\b/i.test(handoff.instruction),
     handoffMembers,
     member: c.owner,
@@ -618,6 +621,8 @@ function consultationContextError(p: Pack, c: Principal) {
 
 export function access(p: Pack, c: Principal, t: ToolId, input?: Row) {
   c.guard()
+  if (c.authenticatedIssue && !publicIssueHandoffAllowed(p,c.authenticatedIssue.child))
+    throw new KitError('denied','The issue handoff scope is no longer authorized.','grant')
   if (!isCoreTool(t) && !extensionEnabledFor(p,t.split('.',1)[0]))
     throw new KitError('denied',t+' is not enabled for this Pack.','grant')
   if (input) checkHostAction(c,t,input)
@@ -850,6 +855,9 @@ function consultInputHint(c: Principal, error: z.ZodError) {
 // arguments, including the host-owned destination normalization, without provider calls.
 function checkHostAction(c: Principal, t: ToolId, a: Row) {
   checkReadOnlyAction(c,t,a)
+  if (c.authenticatedIssue && t === 'github.issue_update' &&
+      ((a.action ?? 'inspect') !== 'inspect' || a.target !== c.authenticatedIssue.url || a.directory))
+    throw new KitError('denied','This assignment may inspect only its exact GitHub issue.','context')
   if (c.slackOperator && t==='github.issue_update') {
     const target = githubItemLink(a.target), action = a.action ?? 'inspect'
     if (target?.repo!==c.slackOperator.repository)

@@ -98,6 +98,7 @@ import { archivedGroups, endGroupGuest, formats as groupFormats, onBuildProgress
 import { recoverRoutines, dispatchRoutine, routineState, routineChatState, saveRoutine, pauseRoutine } from './routines.ts'
 import { actOnGithubFinding, githubTriageReceipts } from './github-triage-actions.ts'
 import { workBrief, publicBrief } from './work-handoffs.ts'
+import { answerPublicIssue, isPublicIssueAnswer } from './public-issue-handoff.ts'
 import { finishWithReplies } from './parallel-consultations.ts'
 import { catalog as toolCatalog, toolId } from './toolkit/contracts.ts'
 import { patchAgentProfile, saveTeammateProfile, workExamples } from './teammate-profile.ts'
@@ -1827,6 +1828,10 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
         p.applySwitch(ch, JSON.stringify(b))
       }
     })
+  }
+  if (action === 'answerInput' && typeof a.answer === 'string' && isPublicIssueAnswer(a.answer)) {
+    if (a.connectedOwner !== true) throw Error('Only the authenticated owner can authorize or recover an issue-scoped handoff.')
+    return answerPublicIssue(p, uid(a.id), z.number().int().parse(a.version), str(a.answer, 2000))
   }
   if (action === 'message' && typeof a.text === 'string' && typeof a.thread === 'string') {
     await attachCouncilIssues(p, a.thread, a.text)
