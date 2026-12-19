@@ -344,7 +344,7 @@ export function Improvements({
                   </small>
                   <h3>{p.name}</h3>
                   <p>{p.problem}</p>
-                  {p.canary && <details><summary>Independent canary required</summary><p>{p.canaryState ? `Gauge evaluation: ${p.canaryState.replaceAll('_',' ')}.` : 'Waiting for Gauge evaluation.'} Verify the paired fixture readbacks and rollback before attaching the reviewed receipt.</p><pre>{JSON.stringify({proposal:p.id,...p.canary},null,2)}</pre><label>Reviewed canary receipt JSON<textarea maxLength={8192} value={canaries[p.id] ?? ''} onChange={e=>setCanaries({...canaries,[p.id]:e.target.value})}/></label></details>}
+                  {p.canary && <details><summary>Independent canary required</summary><p>{p.canaryReceipt ? 'Gauge’s result reached Dexter.' : p.canaryState ? `Gauge evaluation: ${p.canaryState.replaceAll('_',' ')}.` : 'Waiting for Gauge evaluation.'} Verify the paired fixture readbacks and rollback before attaching the reviewed receipt.</p><pre>{JSON.stringify({proposal:p.id,...p.canary},null,2)}</pre><label>Reviewed canary receipt JSON<textarea maxLength={8192} value={canaries[p.id] ?? ''} onChange={e=>setCanaries({...canaries,[p.id]:e.target.value})}/></label></details>}
                   <h4>Expected benefit</h4>
                   <p>{p.benefit}</p>
                   <h4>Verification</h4>

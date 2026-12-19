@@ -9,6 +9,7 @@ import { createWorkshop, developmentCheckout, workshopIdentity } from '../runtim
 import { installReviews } from '../runtime/workshop/reviews.ts'
 import { installSkillTables, stageSkill } from '../runtime/workshop/skills.ts'
 import { dispatchSkillScout, saveScoutExample, setSkillScout, skillScoutState } from '../runtime/workshop/skill-scout.ts'
+import { relayWorkshopEvaluationResults } from '../runtime/workshop/evaluation-results.ts'
 
 test('Scout practice pass survives reopen as a local candidate, not an accepted gain', t=>{
   const dir=mkdtempSync(join(tmpdir(),'scout-intake-'))
@@ -53,4 +54,31 @@ test('Scout practice pass survives reopen as a local candidate, not an accepted 
   assert.equal(w.rows('select * from dexter_skill_scout_evaluations').length,1)
   assert.deepEqual(skillScoutState(w).evaluationCandidates,[{pack:id,name,version:draft.version,event,proofTask:example.id,
     stage:'needs-matched-check',evaluationTask:job.task,evaluationState:'queued'}])
+  w.run("update tasks set state='running' where id=?",job.task)
+  w.event(receiver.thread,job.task,gauge,'text',{text:'Preparing the evaluation.'})
+  relayWorkshopEvaluationResults(w,[w.id])
+  assert.equal(w.rows('select * from workshop_evaluation_receipts').length,0)
+  const final=w.event(receiver.thread,job.task,gauge,'text',{text:'The result is unmeasured. The draft stays unpublished.',defaultView:'full'})
+  w.run("update tasks set state='completed' where id=?",job.task)
+  w.run('insert into kit_denials(member,resource) values(?,?)',gauge,'team.consult')
+  relayWorkshopEvaluationResults(w,[w.id])
+  assert.equal(w.rows('select * from workshop_evaluation_receipts').length,0)
+  w.run('delete from kit_denials where member=? and resource=?',gauge,'team.consult')
+  w.run('insert into hidden_messages(event) values(?)',final)
+  relayWorkshopEvaluationResults(w,[w.id])
+  assert.equal(w.rows('select * from workshop_evaluation_receipts').length,0)
+  w.run('delete from hidden_messages where event=?',final)
+  relayWorkshopEvaluationResults(w,[w.id])
+  const receipt=w.one('select * from workshop_evaluation_receipts')
+  const delivered=w.one('select thread,author,body from events where id=?',receipt.destination_event)
+  assert.equal(receipt.source_event,final)
+  assert.equal(delivered.thread,system.thread)
+  assert.equal(delivered.author,gauge)
+  assert.match(JSON.parse(delivered.body).text,/unmeasured/)
+  assert.equal(JSON.parse(delivered.body).workshopEvaluationResult.sourceEvent,final)
+  w.db.close(); w=new Pack(dir,id)
+  relayWorkshopEvaluationResults(w,[w.id])
+  assert.equal(w.rows('select * from workshop_evaluation_receipts').length,1)
+  assert.equal(skillScoutState(w).evaluationCandidates[0].evaluationReceipt,receipt.destination_event)
+  assert.equal(w.one('select status from skill_heads where scope=? and owner=? and name=?','global','',name).status,'draft')
 })

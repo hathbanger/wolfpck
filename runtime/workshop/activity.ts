@@ -87,9 +87,10 @@ export function improvementsState(w: Pack) {
   const proposals = w
     .rows(
       `select p.*,r.source,r.pack,json_extract(r.snapshot,'$.agentName') agent,json_extract(r.snapshot,'$.packName') packName,
-      j.task as canaryTask,t.state as canaryState
+      j.task as canaryTask,t.state as canaryState,result.destination_event as canaryReceipt
     from improvement_proposals p join improvement_reviews r on r.id=p.review
     left join skill_canary_jobs j on j.proposal=p.id left join tasks t on t.id=j.task
+    left join workshop_evaluation_receipts result on result.task=j.task
     order by p.created desc`,
     )
     .map((p): Row => ({

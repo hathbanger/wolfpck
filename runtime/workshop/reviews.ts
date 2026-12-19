@@ -36,6 +36,8 @@ export function installReviews(w: Pack) {
     create table if not exists skill_canary_receipts(proposal text primary key references improvement_proposals, receipt text not null);
     create table if not exists skill_canary_jobs(proposal text primary key references improvement_proposals,
       task text not null unique references tasks, baseline text, candidate text not null, created integer not null);
+    create table if not exists workshop_evaluation_receipts(task text primary key references tasks,
+      source_event text not null references events, destination_event text not null references events);
     create table if not exists dexter_sources(pack text primary key);
     create table if not exists dexter_babysitting_paused(pack text primary key);
     create table if not exists dexter_babysitting_sources(pack text primary key, next_scan integer not null default 0, checked integer);

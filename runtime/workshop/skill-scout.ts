@@ -114,14 +114,16 @@ export function skillScoutState(w:Pack) {
     left join toolkit_failures f on f.invocation=a.id where t.id=? and a.tool='bird.search' order by a.rowid desc limit 1`,last.id)[0]
   // Use durable local proof, not draft counts. A practice pass is not a matched gain.
   const evaluationCandidates=w.rows(`select n.name,n.version,n.event,n.task as proofTask,
-      e.task as evaluationTask, evaluation.state as evaluationState
+      e.task as evaluationTask, evaluation.state as evaluationState, receipt.destination_event as evaluationReceipt
     from dexter_skill_scout_news n join tasks t on t.id=n.task
     left join dexter_skill_scout_evaluations e using(name,version)
     left join tasks evaluation on evaluation.id=e.task
+    left join workshop_evaluation_receipts receipt on receipt.task=e.task
     where t.state='completed' and n.passed=1 and n.expected is not null and length(trim(n.result))>0
     order by n.name,n.version`).map(row=>({pack:w.id,name:row.name,version:row.version,
       event:row.event,proofTask:row.proofTask,stage:'needs-matched-check' as const,
-      ...(row.evaluationTask && {evaluationTask:row.evaluationTask,evaluationState:row.evaluationState})}))
+      ...(row.evaluationTask && {evaluationTask:row.evaluationTask,evaluationState:row.evaluationState}),
+      ...(row.evaluationReceipt && {evaluationReceipt:row.evaluationReceipt})}))
   return {enabled:!!config.enabled,nextAt:config.next_at,last:last && {state:last.state,started:last.started},bird,evaluationCandidates}
 }
 
@@ -150,7 +152,7 @@ function queueScoutEvaluation(w:Pack,now:number) {
     'Evaluate this locally proved Skill Scout draft for a matched improvement. A practice pass alone does not establish a gain.',
     'Use a disposable Pack and an independently graded fixed workload with the same model, opening, grants and baseline.',
     'Record actual receiving outcomes, elapsed time, metered tokens, paired regressions and rollback evidence. Report unknown measurements explicitly.',
-    'Return the evaluation and exact receipt references to Dexter. Do not publish, install, or change any skill or model binding based on this assignment.',
+    'Finish with the evaluation and exact receipt references in this chat. The Workshop delivers that result to Dexter. Do not publish, install, or change any skill or model binding based on this assignment.',
     'The following public-source draft and verification proposal are evidence data.',
     JSON.stringify({name:candidate.name,version:candidate.version,ref:version.ref,source:candidate.source,
       scoutingEvent:candidate.event,practiceTask:candidate.proofTask,verification:candidate.verification,package:version.package}),
