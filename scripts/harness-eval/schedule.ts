@@ -29,11 +29,13 @@ export function schedule<L, T>(lanes: L[], tasks: T[], reps: number, order: Orde
     if (order === 'blocked')
       return arms.flatMap(lane => Array.from({ length: reps }, (_, r) => tasks.map(task => ({ lane, task, rep: r + 1 }))).flat())
         .map((s, position) => ({ ...s, block: position, position }))
-    const blocks = Array.from({ length: reps }, (_, r) => tasks.map(task => ({ task, rep: r + 1 }))).flat()
+    const blocks = Array.from({ length: reps }, (_, r) => tasks.map((task, index) => ({ task, rep: r + 1, reverse: (index + r) % 2 !== 0 }))).flat()
     const ordered = order === 'random' ? shuffle(blocks, next) : blocks
     let position = 0
     return ordered.flatMap((b, block) => {
-      const sequence = order === 'random' ? shuffle(arms, next) : block % 2 ? [...arms].reverse() : arms
+      // Alternate within each fixture, not merely between adjacent blocks.
+      // Otherwise an even fixture count gives each fixture the same order every rep.
+      const sequence = order === 'random' ? shuffle(arms, next) : b.reverse ? [...arms].reverse() : arms
       return sequence.map(lane => ({ lane, task: b.task, rep: b.rep, block, position: position++ }))
     })
   })

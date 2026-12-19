@@ -283,7 +283,7 @@ test('paired comparison counts per task and rep, ignoring unmatched and unavaila
 function gateFixture(): Results {
   const tasks = suites.release.map(task => task.id)
   const arms = [{ name: 'b', role: 'baseline', sha: 'baseline-sha' }, { name: 'c', role: 'candidate', sha: 'candidate-sha' }]
-  const meta = { arms, tasks, suite: 'release', reps: 3, prompt: 'terse', order: 'interleaved', providers: [{ spec: 'p:m', available: true }] }
+  const meta = { arms, tasks, suite: 'release', reps: 3, prompt: 'terse', order: 'interleaved', seed: 1, providers: [{ spec: 'p:m', available: true }] }
   const slots = schedule(arms, tasks, meta.reps, 'interleaved', 1, () => 'p:m')[0]
   const trials = slots.map(({ lane, task, rep, block, position }) => ({
     arm: lane.name, sha: lane.sha, provider: 'p', model: 'm', task, rep, state: 'completed', correct: true,
@@ -294,6 +294,21 @@ function gateFixture(): Results {
   }))
   return { meta, trials }
 }
+
+test('release gate requires per-fixture crossover and rejects a different received schedule', () => {
+  const results = gateFixture()
+  const firstTwo = (task: string) => results.trials.filter(t => t.task === task && t.rep <= 2).map(t => t.arm).join('')
+  assert.equal(firstTwo(results.meta.tasks[0]), 'bccb')
+  assert.equal(firstTwo(results.meta.tasks[1]), 'cbbc')
+  assert.equal(releaseGate(results, 'b', 'c', 'p:m').status, 'pass')
+  const [a, b] = results.trials
+  const firstPosition = a.config.position
+  a.config.position = b.config.position
+  b.config.position = firstPosition
+  const result = releaseGate(results, 'b', 'c', 'p:m')
+  assert.equal(result.status, 'unmeasured')
+  assert.ok(result.unknown.some(reason => reason.startsWith('interleaved schedule mismatch')))
+})
 
 test('release gate rejects a paired loss even with more wins and lower cost', () => {
   const results = gateFixture()
@@ -361,7 +376,7 @@ test('schedule interleaves arms per task and rep and is deterministic for a seed
   const show = (q: ReturnType<typeof schedule<typeof lanes[number], string>>) => q.map(queue => queue.map(s => `${s.lane.arm}:${s.task}#${s.rep}`))
   const inter = schedule(lanes, tasks, 2, 'interleaved', 1, l => l.provider)
   assert.equal(inter.length, 2)
-  assert.deepEqual(show(inter)[0], ['base:t1#1', 'cand:t1#1', 'cand:t2#1', 'base:t2#1', 'base:t1#2', 'cand:t1#2', 'cand:t2#2', 'base:t2#2'])
+  assert.deepEqual(show(inter)[0], ['base:t1#1', 'cand:t1#1', 'cand:t2#1', 'base:t2#1', 'cand:t1#2', 'base:t1#2', 'base:t2#2', 'cand:t2#2'])
   assert.deepEqual(inter[0].map(s => s.position), [0, 1, 2, 3, 4, 5, 6, 7])
   const random = show(schedule(lanes, tasks, 3, 'random', 42, l => l.provider))
   assert.deepEqual(random, show(schedule(lanes, tasks, 3, 'random', 42, l => l.provider)))

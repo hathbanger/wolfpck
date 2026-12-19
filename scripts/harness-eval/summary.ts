@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { heldoutTasks } from './heldout.ts'
 import { claimsSuccess } from './record.ts'
 import { suites } from './suites.ts'
+import { schedule, type Slot } from './schedule.ts'
 
 type Trial = Record<string, any> & { arm: string; provider: string; model: string; task: string; state: string; correct: boolean }
 export type Results = { meta: Record<string, any>; trials: Trial[] }
@@ -82,6 +83,14 @@ export function releaseGate(results: Results, baseline: string, candidate: strin
   const planned = Array.isArray(meta.tasks) && Number.isInteger(meta.reps) && meta.reps > 0
     ? meta.tasks.flatMap((id: string) => Array.from({ length: meta.reps }, (_, i) => `${id}#${i + 1}`)) : []
   if (!planned.length || new Set(planned).size !== planned.length) unknown.push('missing or duplicate planned trials')
+  const arms: string[] = Array.isArray(meta.arms) ? meta.arms.map(arm => arm?.name) : []
+  const expected = new Map<string, Slot<string, string>>()
+  if (planned.length && meta.order === 'interleaved' && Number.isInteger(meta.seed) &&
+      arms.includes(baseline) && arms.includes(candidate) && arms.every(name => typeof name === 'string' && name) && new Set(arms).size === arms.length) {
+    for (const slot of schedule(arms, meta.tasks as string[], meta.reps, 'interleaved', meta.seed, () => provider)[0]) {
+      expected.set(`${slot.lane}|${slot.task}#${slot.rep}`, slot)
+    }
+  } else unknown.push('missing or ambiguous interleaved schedule')
   const buckets = new Map<string, Trial[]>()
   for (const t of relevant) {
     const key = `${t.arm}|${t.task}#${t.rep}`
@@ -89,6 +98,10 @@ export function releaseGate(results: Results, baseline: string, candidate: strin
     rows.push(t)
     buckets.set(key, rows)
     if (!planned.includes(`${t.task}#${t.rep}`)) unknown.push(`unexpected trial ${key}`)
+    const slot = expected.get(key)
+    if (!slot || t.config?.seed !== meta.seed || t.config?.block !== slot.block || t.config?.position !== slot.position) {
+      unknown.push(`interleaved schedule mismatch ${key}`)
+    }
   }
   for (const key of planned) {
     const a = buckets.get(`${baseline}|${key}`) ?? [], b = buckets.get(`${candidate}|${key}`) ?? []

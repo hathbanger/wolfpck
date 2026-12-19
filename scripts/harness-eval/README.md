@@ -116,7 +116,7 @@ node scripts/harness-eval/run.ts --arm baseline=/path/to/baseline --arm candidat
 node scripts/harness-eval/summary.ts --require-gate /tmp/he-release.json
 ```
 
-The gate exits nonzero for failed or unmeasured candidates and for results without a candidate/provider comparison. Historical or targeted results still produce descriptive tables. Report latency, tokens and correctness gains separately; passing establishes zero observed regressions on the measured workload.
+The gate verifies the recorded slot of every trial against the interleaved plan. Each fixture alternates arm order between repetitions (ABBA or BAAB over its first two pairs), even when the suite has an even number of fixtures. Older receipts that don't match the plan are descriptive only. The gate exits nonzero for failed or unmeasured candidates and for results without a candidate/provider comparison. Historical or targeted results still produce descriptive tables. Report latency, tokens and correctness gains separately; passing establishes zero observed regressions on the measured workload.
 
 ### Partial usage on aborted turns
 
