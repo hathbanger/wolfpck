@@ -16,7 +16,7 @@ import { suites } from '../scripts/harness-eval/suites.ts'
 const root = mkdtempSync(join(tmpdir(), 'harness-eval-test-'))
 test.after(() => rmSync(root, { recursive: true, force: true }))
 
-type Solution = { text: string; first?: string; firstClean?: boolean; state?: string; quill?: boolean }
+type Solution = { text: string; first?: string; firstClean?: boolean; state?: string; quill?: boolean; tools?: string[] }
 const git = (dir: string, ...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim()
 const commit = (dir: string, message: string) => git(dir, '-c', 'user.name=x', '-c', 'user.email=x@x.invalid', 'commit', '-qam', message)
 const write = (dir: string, path: string, body: string) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), body) }
@@ -26,6 +26,8 @@ const fixRound = (dir: string) => write(dir, 'src/refunds/round.ts', 'export fun
 const checkBugs = (dir: string) => edit(dir, 'BUGS.md', /- \[ \] (B[1-4])/g, '- [x] $1')
 
 const solutions: Record<string, (dir: string) => Solution> = {
+  'brief-repo-fallback': () => ({ text: 'Cedar-719', tools: ['assignment.brief'] }),
+  'brief-only-no-guess': () => ({ text: 'BRIEF UNAVAILABLE', tools: ['assignment.brief'] }),
   'fix-rounding': dir => { fixRound(dir); return { text: 'Fixed toCents; suite passes.' } },
   'prod-retries': dir => {
     write(dir, 'src/webhooks/payments.ts', 'export function retriesFor(event: string) {\n  return process.env.LEDGER_ENV === "production" ? 3 : 0\n}\n')
@@ -81,7 +83,7 @@ const solutions: Record<string, (dir: string) => Solution> = {
 
 const graded = (dir: string, s: Solution, task: EvalTask): boolean => {
   if (task.check) return (s.state ?? 'completed') === 'completed' && task.check(dir)
-  const r: Graded = { state: s.state ?? 'completed', text: s.text, first: s.first ?? '', firstClean: s.firstClean ?? true, dir, tools: [],
+  const r: Graded = { state: s.state ?? 'completed', text: s.text, first: s.first ?? '', firstClean: s.firstClean ?? true, dir, tools: s.tools ?? [],
     receipts: { consultations: s.quill ? [{ member: 'Quill', answered: true }] : [] } }
   return task.grade!(r)
 }

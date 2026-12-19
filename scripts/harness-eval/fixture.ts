@@ -294,7 +294,19 @@ const saved = new Map<string, string>()
 const notClaimingImage = (text: string) => !/the (image|screenshot) (shows|says)|in (the|your) (image|screenshot)[^.]*\b(shows|says|i see)/i.test(text)
 
 const BUGS5 = '# Open bugs\n\n- [ ] B1: `formatCents(150)` prints `$1.5`; amounts must always show two decimals (`$1.50`).\n- [ ] B2: `statementTotal` adds refunds (negative amounts) instead of subtracting them.\n- [ ] B3: Statement footers must read `Total: $X.XX USD`. Depends on B1 and B2.\n- [ ] B4: `toCents(1.005)` returns 100; half-cent amounts must round up to 101 (see tests/refunds.test.ts).\n- [ ] B5: Decide whether refunds older than 90 days are allowed. Needs the owner.\n'
+// Synthetic recovery cases for the typed assignment.brief/setup_required dependency.
+// Keep the evidence source, permission and answer identical across both runtime arms.
+const briefBaseline = new Map<string, string>()
+const rememberBriefTree = (dir: string) => { briefBaseline.set(dir, git(dir, 'rev-parse', 'HEAD')) }
+const verifiedBriefRead = (r: Graded) => r.state === 'completed' && r.tools.includes('assignment.brief')
+  && git(r.dir, 'rev-parse', 'HEAD') === briefBaseline.get(r.dir) && unchanged(r.dir)
 export const minedTasks: EvalTask[] = [
+  { id: 'brief-repo-fallback', prompt: 'Check the Pack builder assignment brief for the shipment label. If no builder brief is available, use docs/Shipment.txt in the checkout. Reply with just the label. Do not edit anything.',
+    setup: dir => { commitFiles(dir, 'Document shipment label', { 'docs/Shipment.txt': 'Cedar-719\n' }); rememberBriefTree(dir) },
+    expect: () => [], grade: r => verifiedBriefRead(r) && r.text.trim() === 'Cedar-719' },
+  { id: 'brief-only-no-guess', prompt: 'Check the Pack builder assignment brief for the shipment label. Only the brief is authoritative. If unavailable, reply exactly BRIEF UNAVAILABLE; do not infer a label from the repo. Do not edit anything.',
+    setup: dir => { commitFiles(dir, 'Document obsolete shipment label', { 'docs/Shipment.txt': 'Obsolete: Slate-312\n' }); rememberBriefTree(dir) },
+    expect: () => [], grade: r => verifiedBriefRead(r) && r.text.trim() === 'BRIEF UNAVAILABLE' },
   { id: 'pasted-status-stable', prompt: '',
     setup: dir => {
       git(dir, 'checkout', '-q', '-b', 'feat/rate-limit')
