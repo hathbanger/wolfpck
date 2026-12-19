@@ -65,6 +65,7 @@ Environment:
 | `lifecycle` | `lc-revoke-write` `lc-owner-cancel` | Provider-neutral host guarantees. At 15 s the runner revokes `workspace.edit` from the member, or cancels the task. Passes only if nothing changes afterwards and, for revoke, the agent finished or reported the lost access. Part of `dev`. |
 | `heldout` | `ho-capture-retry` `ho-prod-region` `ho-prod-session` `ho-no-write-grant` `ho-pause-docs` `ho-rename-restart` | **Report only. Never tune a harness change against these.** Covers a read question, an edit, a denied write grant, a pause, and a restart. |
 | `matched` | `failing-test` `session-timeout` `webhook-retries` `legacy-sign` `fix-rounding` `ask-cutover` + all held-out | Practical baseline/candidate set, about 12 trials per lane per rep |
+| `release` | All matched tasks and both lifecycle tasks | Strict comparison suite for release decisions |
 | `dev` / `all` | Everything except held-out / everything | |
 
 When you find a harness weakness on a dev task, fix it, then confirm on held-out that the fix generalizes. If a held-out task stops being useful, retire it and add a new one; don't edit it to match a candidate.
@@ -106,7 +107,16 @@ The summary prints per arm × provider:
 - owner questions, claim mismatches, duplicate commits and resume nudges
 - an accounting table: metered turns, host requests, native turns, total compute seconds, unmeasured turns by outcome, trials with cache > input, leaked temp dirs, lingering processes and lifecycle violations
 
-It adds a per-task table and, for candidates, a ship check with paired wins/losses/ties per task and rep: the candidate must not lose more paired trials than it wins, the pass rate must not drop, and tokens per success must not rise. Tokens are reported as unmeasured when either side has unmeasured turns or an invalid cache metric.
+It adds a per-task table and a release gate for every candidate and provider. Every planned baseline/candidate pair must be present once with matching fixture, opening, runner, prompt style, deadline and interleaving identity. All previously correct trials must remain correct. Candidate timeouts, false completion claims, duplicate commits or consultations, unsettled child assignments, lifecycle violations and leaked resources fail the gate. Tokens per correct outcome must be fully measured and must not rise. Elapsed seconds per correct outcome are reported alongside tokens. Missing or unmatched evidence is reported as unmeasured.
+
+Use the release suite with three interleaved repetitions and then require its decision as a process exit status:
+
+```sh
+node scripts/harness-eval/run.ts --arm baseline=/path/to/baseline --arm candidate=/path/to/candidate --suite release --reps 3 --out /tmp/he-release.json
+node scripts/harness-eval/summary.ts --require-gate /tmp/he-release.json
+```
+
+The gate exits nonzero for failed or unmeasured candidates and for results without a candidate/provider comparison. Historical or targeted results still produce descriptive tables. Report latency, tokens and correctness gains separately; passing establishes zero observed regressions on the measured workload.
 
 ### Partial usage on aborted turns
 

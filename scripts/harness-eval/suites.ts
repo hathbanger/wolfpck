@@ -4,8 +4,10 @@ import { lifecycleTasks } from './lifecycle.ts'
 
 const dev = [...readTasks, ...editTasks, ...hardTasks, ...realTasks, ...minedTasks, ...lifecycleTasks]
 
+const matched = [...readTasks.slice(0, 4), editTasks[0], hardTasks[0], ...heldoutTasks]
+
 export const suites: Record<string, EvalTask[]> = {
   read: readTasks, edit: editTasks, hard: hardTasks, real: realTasks, mined: minedTasks, heldout: heldoutTasks, lifecycle: lifecycleTasks,
-  matched: [...readTasks.slice(0, 4), editTasks[0], hardTasks[0], ...heldoutTasks],
+  matched, release: [...matched, ...lifecycleTasks],
   dev, all: [...dev, ...heldoutTasks],
 }

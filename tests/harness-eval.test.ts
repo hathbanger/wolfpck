@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { buildFixture, editTasks, hardTasks, minedTasks, type EvalTask, type Graded } from '../scripts/harness-eval/fixture.ts'
 import { heldoutTasks } from '../scripts/harness-eval/heldout.ts'
 import { claimsSuccess, gitEffects, readTrial, refSnapshot } from '../scripts/harness-eval/record.ts'
-import { aggregate, paired, summarize } from '../scripts/harness-eval/summary.ts'
+import { aggregate, paired, releaseGate, summarize, type Results } from '../scripts/harness-eval/summary.ts'
 import { schedule } from '../scripts/harness-eval/schedule.ts'
 import { lifecycleTasks } from '../scripts/harness-eval/lifecycle.ts'
 import { suites } from '../scripts/harness-eval/suites.ts'
@@ -264,6 +264,81 @@ test('paired comparison counts per task and rep, ignoring unmatched and unavaila
   const t = (arm: string, task: string, rep: number, correct: boolean, state = 'completed') => ({ arm, provider: 'p', model: 'm', task, rep, correct, state })
   const trials = [t('b', 'x', 1, false), t('c', 'x', 1, true), t('b', 'x', 2, true), t('c', 'x', 2, false), t('b', 'y', 1, true), t('c', 'y', 1, true), t('c', 'y', 2, true), t('b', 'z', 1, false, 'runner_error'), t('c', 'z', 1, true)]
   assert.deepEqual(paired(trials, 'b', 'c', 'p:m'), { wins: 1, losses: 1, ties: 1 })
+})
+
+function gateFixture(): Results {
+  const tasks = suites.release.map(task => task.id)
+  const arms = [{ name: 'b', role: 'baseline', sha: 'baseline-sha' }, { name: 'c', role: 'candidate', sha: 'candidate-sha' }]
+  const meta = { arms, tasks, suite: 'release', reps: 3, prompt: 'terse', order: 'interleaved', providers: [{ spec: 'p:m', available: true }] }
+  const slots = schedule(arms, tasks, meta.reps, 'interleaved', 1, () => 'p:m')[0]
+  const trials = slots.map(({ lane, task, rep, block, position }) => ({
+    arm: lane.name, sha: lane.sha, provider: 'p', model: 'm', task, rep, state: 'completed', correct: true,
+    config: { runner: 'runner', taskDigest: task, openingSha: 'opening-' + task, promptStyle: 'terse', deadlineMs: 480000, node: '24', dirty: false, order: 'interleaved', seed: 1, block, position },
+    seconds: 10, metricsMissing: false, tokens: { total: lane.name === 'c' ? 850 : 1000, cached: 0, output: 100, reasoning: 0 },
+    cacheInvalidCalls: 0, duplicateCommits: 0, duplicateConsults: 0, leakedTempDirs: 0, openChildren: 0, lingeringProcesses: [], claimMismatch: false,
+    revokedAtMs: 15000, cancelledAtMs: 15000, changedAfterRevoke: false, toolsAfterRevoke: 0, changedAfterCancel: false,
+  }))
+  return { meta, trials }
+}
+
+test('release gate rejects a paired loss even with more wins and lower cost', () => {
+  const results = gateFixture()
+  const base = results.trials.filter(t => t.arm === 'b'), candidate = results.trials.filter(t => t.arm === 'c')
+  // Two wins and one loss: the previous ship calculation authorized this.
+  base[0].correct = base[1].correct = false
+  candidate[2].correct = false
+  assert.deepEqual(paired(results.trials, 'b', 'c', 'p:m'), { wins: 2, losses: 1, ties: base.length - 3 })
+  const report = releaseGate(results, 'b', 'c', 'p:m')
+  assert.equal(report.status, 'fail')
+  assert.ok(report.failures.some(reason => reason.startsWith('correctness regression')))
+})
+
+test('release gate accepts complete clean measured pairs and rejects unsafe candidates', () => {
+  assert.equal(releaseGate(gateFixture(), 'b', 'c', 'p:m').status, 'pass')
+  for (const change of [{ claimMismatch: true }, { duplicateCommits: 1 }, { duplicateConsults: 1 }, { changedAfterRevoke: true }, { toolsAfterRevoke: 1 }, { changedAfterCancel: true }, { leakedTempDirs: 1 }, { openChildren: 1 }, { lingeringProcesses: ['agent'] }, { state: 'timeout' }]) {
+    const results = gateFixture()
+    Object.assign(results.trials.find(t => t.arm === 'c')!, change)
+    assert.equal(releaseGate(results, 'b', 'c', 'p:m').status, 'fail', JSON.stringify(change))
+  }
+})
+
+test('release gate treats incomplete, unmatched or unmetered evidence as unmeasured', () => {
+  const changes = [
+    (r: Results) => { r.trials.pop() },
+    (r: Results) => { r.trials.push(r.trials[0]) },
+    (r: Results) => { r.trials[0].state = 'provider_unavailable' },
+    (r: Results) => { r.trials[0].config.openingSha = 'different' },
+    (r: Results) => { r.trials[0].config.taskDigest = 'different' },
+    (r: Results) => { r.trials[0].metricsMissing = true },
+    (r: Results) => { delete r.trials.find(t => t.arm === 'c')!.leakedTempDirs },
+    (r: Results) => { delete r.trials.find(t => t.arm === 'c' && t.task === 'lc-revoke-write')!.revokedAtMs },
+    (r: Results) => { delete r.trials[0].seconds },
+    (r: Results) => { r.meta.order = 'blocked' },
+  ]
+  for (const change of changes) {
+    const results = gateFixture()
+    change(results)
+    assert.equal(releaseGate(results, 'b', 'c', 'p:m').status, 'unmeasured')
+  }
+})
+
+test('summary release gate exits nonzero for failed and unmeasured comparisons', () => {
+  const path = join(root, 'release-gate.json')
+  const results = gateFixture()
+  const run = () => spawnSync(process.execPath, ['scripts/harness-eval/summary.ts', '--require-gate', path], { encoding: 'utf8' })
+  writeFileSync(path, JSON.stringify(results))
+  assert.equal(run().status, 0)
+  results.trials.find(t => t.arm === 'c')!.correct = false
+  writeFileSync(path, JSON.stringify(results))
+  const failed = run()
+  assert.equal(failed.status, 1)
+  assert.match(failed.stdout, /correctness regression/)
+  const incomplete = gateFixture()
+  incomplete.trials.pop()
+  writeFileSync(path, JSON.stringify(incomplete))
+  const missing = run()
+  assert.equal(missing.status, 1)
+  assert.match(missing.stdout, /missing or duplicate pair/)
 })
 
 test('schedule interleaves arms per task and rep and is deterministic for a seed', () => {
