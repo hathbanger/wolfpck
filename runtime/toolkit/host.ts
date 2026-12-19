@@ -2305,13 +2305,34 @@ export async function invoke(
         result.data = page
         result.next = page.next
       } else {
-        const text = c.care ? p.one('select input from tasks where id=? and thread=? and owner=?',c.care.task,c.session,c.member).input :
-          c.actor==='owner' ? p.rows("select a.brief from first_assignments a where a.member=?",c.member)[0]?.brief : assignmentBrief(p,c.member,p.one('select task from segments where id=?',c.run).task,c.session)
-        if(!text) throw new KitError('setup_required','There is no Pack builder assignment in this session.')
+        const task = c.actor==='agent' ? p.rows(`select t.id from segments s join tasks t on t.id=s.task and t.thread=s.thread
+          where s.id=? and t.thread=? and t.root=? and t.owner=? and t.state='running'
+          and not exists(select 1 from segments newer where newer.task=t.id and newer.rowid>s.rowid)`,c.run,c.session,c.root,c.member)[0] : undefined
+        if(c.actor==='agent' && !task) throw new KitError('stale','Use the current assignment run to read its brief.')
+        let text = c.care ? p.one('select input from tasks where id=? and thread=? and owner=?',c.care.task,c.session,c.member).input :
+          c.actor==='owner' ? p.rows("select a.brief from first_assignments a where a.member=?",c.member)[0]?.brief : assignmentBrief(p,c.member,task!.id,c.session)
+        let origin: {task:string;thread:string;events:{id:string;author:string}[]} | undefined
+        if (!text && task && c.privateAccess) {
+          // A normal owner request also has a brief. Recover only the visible
+          // directive in the currently running conversation, never earlier chat
+          // history, a hidden request, or an unselected source attachment.
+          const events = p.rows(`select id,author,json_extract(body,'$.text') text from events
+            where task=? and thread=? and kind='text' and json_type(body,'$.text')='text'
+            and not exists(select 1 from hidden_messages h where h.event=events.id)
+            and (author='owner' or (author='system' and (json_type(body,'$.chiefAssignment') is not null
+              or json_type(body,'$.alphaAssignment') is not null or json_extract(body,'$.workBrief')=1)))
+            order by rowid`,task.id,c.session)
+          text = events.map(event=>event.text).join('\n\n')
+          if (text) {
+            origin={task:task.id,thread:c.session,events:events.map(event=>({id:event.id,author:event.author}))}
+            result.summary='Read the current visible directive. There is no Pack builder assignment brief in this session.'
+          }
+        }
+        if(!text) throw new KitError('setup_required','There is no visible assignment brief in this session. Use a named section offered in the current prompt, or request the missing directive.')
         const page = contextPage(text,a.offset??0,a.size??4000)
         result.next=page.next
         const build=c.issueBuild && activeIssueBuild(p,c.issueBuild.task)
-        result.data={...page,...(build && {
+        result.data={...page,...(origin && {origin}),...(build && {
           build:{task:build.task,url:build.url,repository:build.repository,base:build.base,assignee:build.assignee,epoch:build.epoch},
         })}
       }
