@@ -8,7 +8,7 @@ import { Pack } from '../runtime/store.ts'
 import { createWorkshop, developmentCheckout, workshopIdentity } from '../runtime/workshop/workspace.ts'
 import { installReviews } from '../runtime/workshop/reviews.ts'
 import { installSkillTables, stageSkill } from '../runtime/workshop/skills.ts'
-import { saveScoutExample, skillScoutState } from '../runtime/workshop/skill-scout.ts'
+import { dispatchSkillScout, saveScoutExample, setSkillScout, skillScoutState } from '../runtime/workshop/skill-scout.ts'
 
 test('Scout practice pass survives reopen as a local candidate, not an accepted gain', t=>{
   const dir=mkdtempSync(join(tmpdir(),'scout-intake-'))
@@ -30,4 +30,27 @@ test('Scout practice pass survives reopen as a local candidate, not an accepted 
   const state=skillScoutState(w)
   assert.equal(state.enabled,false)
   assert.deepEqual(state.evaluationCandidates,[{pack:id,name,version:draft.version,event,proofTask:example.id,stage:'needs-matched-check'}])
+  dispatchSkillScout(w,100)
+  assert.equal(w.rows('select * from dexter_skill_scout_evaluations').length,0)
+  setSkillScout(w,true)
+  w.run('update dexter_skill_scout set next_at=1000 where id=1')
+  const gauge=w.one('select member from workshop_engineer where id=1').member
+  w.run('insert into kit_denials(member,resource) values(?,?)',gauge,'team.consult')
+  dispatchSkillScout(w,200)
+  assert.equal(w.rows('select * from dexter_skill_scout_evaluations').length,0)
+  w.run('delete from kit_denials where member=? and resource=?',gauge,'team.consult')
+  dispatchSkillScout(w,201)
+  const job=w.one('select * from dexter_skill_scout_evaluations')
+  const receiver=w.one('select owner,thread,state,input from tasks where id=?',job.task)
+  assert.equal(receiver.owner,gauge)
+  assert.equal(receiver.state,'queued')
+  assert.match(receiver.input,/Do not publish/)
+  const received=JSON.parse(w.one("select body from events where task=? and thread=? and kind='text'",job.task,receiver.thread).body)
+  assert.deepEqual(received.workshopScoutEvaluation,{name,version:draft.version,ref:job.ref,proofTask:example.id,event})
+  assert.equal(w.one('select status from skill_heads where scope=? and owner=? and name=?','global','',name).status,'draft')
+  w.db.close(); w=new Pack(dir,id)
+  dispatchSkillScout(w,202)
+  assert.equal(w.rows('select * from dexter_skill_scout_evaluations').length,1)
+  assert.deepEqual(skillScoutState(w).evaluationCandidates,[{pack:id,name,version:draft.version,event,proofTask:example.id,
+    stage:'needs-matched-check',evaluationTask:job.task,evaluationState:'queued'}])
 })

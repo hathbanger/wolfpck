@@ -4,6 +4,7 @@ import { chiefChat } from '../command-center.ts'
 import { commandCenterPack } from '../command-center-id.ts'
 import type { Pack } from '../store.ts'
 import { workshopOf } from './workspace.ts'
+import { workshopAlphaThread } from './alpha.ts'
 
 const day = 86_400_000
 const week = 7 * day
@@ -103,7 +104,10 @@ export function syncImpactReports(w: Pack, packs: Iterable<Pack>, now=Date.now()
     if (!source || source.one('select paused from pack').paused) continue
     if (!w.rows('select 1 from workshop_impact_reports where pack=? and period=?',source.id,period).length)
       w.run('insert into workshop_impact_reports values(?,?,?)',source.id,period,report(w,source,period))
-    const alpha=packAlphaContacts(source).alpha
+    const directory=packAlphaContacts(source)
+    const alpha=source===w
+      ? directory.contacts.find(contact=>contact.thread===workshopAlphaThread(w))
+      : directory.alpha
     const destinations=[{role:'alpha',pack:source,thread:alpha?.thread,member:alpha?.member},
       {role:'chief',pack:center,thread:chief?.thread,member:chief?.member}]
     for (const target of destinations) {

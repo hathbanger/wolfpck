@@ -11,6 +11,7 @@ import { installSkillTables } from '../runtime/workshop/skills.ts'
 import { setAutonomy } from '../runtime/workshop/autonomy.ts'
 import { impactMetrics, impactReportRoutes, setImpactReport, syncImpactReports } from '../runtime/workshop/impact-reports.ts'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
+import { workshopAlpha } from '../runtime/workshop/alpha.ts'
 import { chiefChat, setupCommandCenter } from '../runtime/command-center.ts'
 import { defineDurableGoal, recordDurableGoalCheck } from '../runtime/durable-goals.ts'
 import { mayRun } from '../server/roles.ts'
@@ -34,6 +35,20 @@ function setup(t:test.TestContext) {
 function messages(p:Pack,thread:string) {
   return p.rows("select id,body from events where thread=? and json_type(body,'$.workshopImpactReport')='object'",thread)
 }
+
+test('Workshop reports wait for its own registered Alpha and deliver once after setup',t=>{
+  const {w,packs,center,chief}=setup(t)
+  setAutonomy(w,w,true)
+  setImpactReport(w,w,true)
+  syncImpactReports(w,packs,now)
+  assert.equal(impactReportRoutes(w).find(row=>row.pack===w.id)?.alphaDelivered,0)
+  const mason=workshopAlpha(w)
+  syncImpactReports(w,packs,now)
+  syncImpactReports(w,packs,now)
+  assert.equal(impactReportRoutes(w).find(row=>row.pack===w.id)?.alphaDelivered,1)
+  assert.equal(messages(w,mason.thread).length,1)
+  assert.equal(messages(center,chief.thread).length,1)
+})
 
 test('weekly Workshop report uses explicit opt-in, current Alpha and Chief, with restart-safe receiving receipts',t=>{
   const {p,other,thread,otherThread,packs,center,w,chief}=setup(t)

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import { withNpmDiskReserve } from '../runtime/toolkit/pr-npm-tests.ts'
 import {
   mkdtemp,
   realpath,
@@ -27,6 +29,27 @@ import {
 import { scrub } from '../runtime/toolkit/contracts.ts'
 import { mount, tick } from '../runtime/toolkit/sources.ts'
 import { manageWatches, stopWatch } from '../runtime/github-watches.ts'
+
+test('isolated npm installs stop when the host runs low on disk during extraction',async t=>{
+  let free=2*1024*1024*1024
+  t.mock.method(fs,'statfs',async()=>({bavail:free,bsize:1}))
+  let started=false
+  const pending=withNpmDiskReserve(tmpdir(),AbortSignal.timeout(5000),signal=>new Promise<void>((_,reject)=>{
+    started=true
+    signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+    free=120*1024*1024
+  }))
+  await assert.rejects(pending,/isolated npm install was stopped/)
+  assert.equal(started,true)
+  await assert.rejects(withNpmDiskReserve(tmpdir(),new AbortController().signal,async()=>assert.fail('install must not start')),/low on disk/)
+  free=2*1024*1024*1024
+  await assert.rejects(withNpmDiskReserve(tmpdir(),new AbortController().signal,async()=>{
+    free=120*1024*1024
+    return 'installed'
+  }),/low on disk/)
+  free=2*1024*1024*1024
+  assert.equal(await withNpmDiskReserve(tmpdir(),new AbortController().signal,async()=> 'installed'),'installed')
+})
 
 test('isolated checks name test files missing from the exact checkout', { skip: process.platform !== 'darwin' }, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pr-missing-test-')))

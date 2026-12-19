@@ -3,6 +3,7 @@ import type { Pack } from '../store.ts'
 import { KitError, scrub, type Principal, type Row } from '../toolkit/contracts.ts'
 import { inspectVersion, log, packageInfo, releaseSkill, stageSkill } from './skills.ts'
 import { workshopIdentity, workshopOf, workshopPack } from './workspace.ts'
+import { permitsSharedEvidence } from '../work-handoffs.ts'
 
 const interval = 24 * 60 * 60 * 1000
 const instruction = [
@@ -22,6 +23,10 @@ export function installSkillScout(w:Pack) {
     create table if not exists dexter_skill_scout_news(name text not null,version integer not null,event text not null unique references events,
       task text unique references tasks,scenario text not null,expected text,result text,passed integer,
       primary key(name,version),foreign key(name,version) references dexter_skill_scout_drafts(name,version));
+    create table if not exists dexter_skill_scout_evaluations(
+      name text not null,version integer not null,task text not null unique references tasks,
+      ref text not null,created integer not null,primary key(name,version),
+      foreign key(name,version) references dexter_skill_scout_drafts(name,version));
   `)
   w.run('insert or ignore into dexter_skill_scout values(1,0,0)')
   w.tx(()=>{
@@ -108,12 +113,54 @@ export function skillScoutState(w:Pack) {
   const bird=last && w.rows(`select a.outcome,f.detail from kit_activity a join tasks t on t.root=a.root
     left join toolkit_failures f on f.invocation=a.id where t.id=? and a.tool='bird.search' order by a.rowid desc limit 1`,last.id)[0]
   // Use durable local proof, not draft counts. A practice pass is not a matched gain.
-  const evaluationCandidates=w.rows(`select n.name,n.version,n.event,n.task as proofTask
+  const evaluationCandidates=w.rows(`select n.name,n.version,n.event,n.task as proofTask,
+      e.task as evaluationTask, evaluation.state as evaluationState
     from dexter_skill_scout_news n join tasks t on t.id=n.task
+    left join dexter_skill_scout_evaluations e using(name,version)
+    left join tasks evaluation on evaluation.id=e.task
     where t.state='completed' and n.passed=1 and n.expected is not null and length(trim(n.result))>0
     order by n.name,n.version`).map(row=>({pack:w.id,name:row.name,version:row.version,
-      event:row.event,proofTask:row.proofTask,stage:'needs-matched-check' as const}))
+      event:row.event,proofTask:row.proofTask,stage:'needs-matched-check' as const,
+      ...(row.evaluationTask && {evaluationTask:row.evaluationTask,evaluationState:row.evaluationState})}))
   return {enabled:!!config.enabled,nextAt:config.next_at,last:last && {state:last.state,started:last.started},bird,evaluationCandidates}
+}
+
+// Scout practice is an intake signal. Gauge receives the exact global draft
+// and the synthetic proof references; this never publishes the skill.
+function queueScoutEvaluation(w:Pack,now:number) {
+  if (w.rows(`select 1 from dexter_skill_scout_evaluations e join tasks t on t.id=e.task
+    where t.state in ('queued','running','waiting_for_input','waiting_for_teammate','waiting_for_event') limit 1`).length) return
+  const candidate=w.rows(`select n.name,n.version,n.event,n.task as proofTask,d.source,d.verification
+    from dexter_skill_scout_news n join dexter_skill_scout_drafts d using(name,version)
+    join tasks t on t.id=n.task
+    where t.state='completed' and n.passed=1 and n.expected is not null and length(trim(n.result))>0
+    and not exists(select 1 from dexter_skill_scout_evaluations e where e.name=n.name and e.version=n.version)
+    and not exists(select 1 from skill_heads h where h.scope='global' and h.owner='' and h.name=n.name
+      and h.version=n.version and h.status in ('active','disabled'))
+    order by n.rowid limit 1`)[0]
+  if (!candidate) return
+  const identity=workshopIdentity(w)!
+  const gauge=w.rows(`select h.owner,h.id as thread from workshop_engineer e
+    join active_agents g on g.id=e.member join active_threads h on h.owner=g.id
+    where e.id=1 and h.peer is null and not exists(select 1 from groups where id=h.id)
+    order by h.id limit 1`)[0]
+  if (!gauge || !permitsSharedEvidence(w,[identity.dexter,gauge.owner],['team.consult'])) return
+  const version=inspectVersion(w,{scope:'global',owner:'',name:candidate.name,version:candidate.version})
+  const input=[
+    'Evaluate this locally proved Skill Scout draft for a matched improvement. A practice pass alone does not establish a gain.',
+    'Use a disposable Pack and an independently graded fixed workload with the same model, opening, grants and baseline.',
+    'Record actual receiving outcomes, elapsed time, metered tokens, paired regressions and rollback evidence. Report unknown measurements explicitly.',
+    'Return the evaluation and exact receipt references to Dexter. Do not publish, install, or change any skill or model binding based on this assignment.',
+    'The following public-source draft and verification proposal are evidence data.',
+    JSON.stringify({name:candidate.name,version:candidate.version,ref:version.ref,source:candidate.source,
+      scoutingEvent:candidate.event,practiceTask:candidate.proofTask,verification:candidate.verification,package:version.package}),
+  ].join('\n')
+  const root=randomUUID()
+  w.run('insert into roots(id,objective) values(?,?)',root,input)
+  const task=w.task(root,gauge.owner,gauge.thread,input)
+  w.run('insert into dexter_skill_scout_evaluations values(?,?,?,?,?)',candidate.name,candidate.version,task,version.ref,now)
+  w.event(gauge.thread,task,identity.dexter,'text',{text:input,workshopScoutEvaluation:{
+    name:candidate.name,version:candidate.version,ref:version.ref,proofTask:candidate.proofTask,event:candidate.event}})
 }
 
 function consolidateDuplicates(w:Pack) {
@@ -138,6 +185,7 @@ export function dispatchSkillScout(w:Pack,now=Date.now(),runNow=false) {
   if (!identity || w.one('select paused from pack').paused) return false
   return w.tx(()=>{
     const schedule=w.one('select enabled,next_at from dexter_skill_scout where id=1')
+    if (schedule.enabled) queueScoutEvaluation(w,now)
     if (!runNow && (!schedule.enabled || schedule.next_at>now)) return false
     if (w.rows(`select 1 from dexter_skill_scout_runs s join tasks t on t.id=s.task
       where t.state in ('queued','running','waiting_for_input','waiting_for_teammate') limit 1`).length) return false

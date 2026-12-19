@@ -15,6 +15,28 @@ const entries = (versions: Record<string, string> = {}) => Object.entries(versio
 const subpath = (path: string) => '(subpath ' + JSON.stringify(path) + ')'
 const literal = (path: string) => '(literal ' + JSON.stringify(path) + ')'
 
+// A disposable install must leave room for the daemon database and its receipts.
+// Check during the install as different locks expand to very different sizes.
+export async function withNpmDiskReserve<T>(directory:string,signal:AbortSignal,install:(signal:AbortSignal)=>Promise<T>) {
+  const space=new AbortController()
+  const inspect=async()=>{
+    const disk=await fs.statfs(directory).catch(()=>null)
+    if (disk && disk.bavail*disk.bsize<768*1024*1024)
+      space.abort(unavailable('The Mac is low on disk space. The isolated npm install was stopped before the runtime could run out of space. Free disk space and retry this check.'))
+  }
+  await inspect()
+  const combined=AbortSignal.any([signal,space.signal])
+  combined.throwIfAborted()
+  const timer=setInterval(()=>void inspect(),500)
+  try {
+    const result=await install(combined)
+    await inspect()
+    combined.throwIfAborted()
+    return result
+  }
+  finally { clearInterval(timer) }
+}
+
 export async function stageNpmTestDependencies(root: string, signal: AbortSignal, trustedLock: TrustedPackageLock) {
   const target = join(root, 'node_modules')
   if (await fs.lstat(target).catch(() => null))
@@ -56,14 +78,14 @@ export async function stageNpmTestDependencies(root: string, signal: AbortSignal
       ' ' + [node, '/dev/null', '/dev/urandom'].map(literal).join(' ') + ')' +
       '(allow file-write* ' + subpath(stage) + ' (literal "/dev/null"))' +
       '(allow process-exec ' + literal(node) + ')'
-    const result = await run('/usr/bin/sandbox-exec', ['-p', policy, node, cli,
+    const result = await withNpmDiskReserve(stage,signal,installSignal=>run('/usr/bin/sandbox-exec', ['-p', policy, node, cli,
       'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
       '--userconfig=' + join(stage, 'empty-user'), '--globalconfig=' + join(stage, 'empty-global'),
       '--cache=' + dirname(cache), '--logs-max=0', '--no-update-notifier',
-    ], stage, signal, false, {
+    ], stage, installSignal, false, {
       HOME: stage, TMPDIR: stage, PATH: '/usr/bin:/bin', CI: '1',
       ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-    })
+    }))
     if (result.code)
       throw unavailable('Locked offline npm install failed. Check this Mac’s npm cache and setup.')
     await fs.rename(join(stage, 'node_modules'), target)

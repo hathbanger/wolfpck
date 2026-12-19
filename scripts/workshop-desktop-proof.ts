@@ -83,7 +83,7 @@ try {
   await expect(button('Disable skill')).toBeVisible()
   await button('Desktop team').click()
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', id)
-  await button('Chat with Rivet').click()
+  await page.getByRole('complementary',{name:'Pack sidebar'}).getByRole('button',{name:'Chat with Rivet',exact:true}).click()
   const reply = page.locator('.transcript').getByText('The image loaded. The caption was obscured.', { exact: true })
   await expect(reply).toBeVisible()
   await reply.hover()

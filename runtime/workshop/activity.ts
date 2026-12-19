@@ -4,7 +4,7 @@ import { packageInfo } from './skills.ts'
 import { operationalActivity } from './operational-feed.ts'
 import type { Row } from '../toolkit/contracts.ts'
 import type { Pack } from '../store.ts'
-import { workshopIdentity } from './workspace.ts'
+import { workshopIdentity, workshopPack } from './workspace.ts'
 
 export function usageEvidence(w: Pack) {
   const dexter = workshopIdentity(w)!.dexter
@@ -86,8 +86,11 @@ export function guidanceAdoption(w: Pack) {
 export function improvementsState(w: Pack) {
   const proposals = w
     .rows(
-      `select p.*,r.source,r.pack,json_extract(r.snapshot,'$.agentName') agent,json_extract(r.snapshot,'$.packName') packName
-    from improvement_proposals p join improvement_reviews r on r.id=p.review order by p.created desc`,
+      `select p.*,r.source,r.pack,json_extract(r.snapshot,'$.agentName') agent,json_extract(r.snapshot,'$.packName') packName,
+      j.task as canaryTask,t.state as canaryState
+    from improvement_proposals p join improvement_reviews r on r.id=p.review
+    left join skill_canary_jobs j on j.proposal=p.id left join tasks t on t.id=j.task
+    order by p.created desc`,
     )
     .map((p): Row => ({
       ...p,
@@ -99,7 +102,10 @@ export function improvementsState(w: Pack) {
     .rows(
       `select r.*,case when e.state='verifying' then (select b.reason from dexter_replay_blockers b where b.incident=e.incident) end replayBlocker,e.state engineeringState,et.state engineeringTaskState,engineer.name engineer,i.resolved incidentResolved,(select json_extract(l.detail,'$.reason') from improvement_log l where l.kind in ('no-change','engineering-requested') and l.subject=r.id order by l.id desc limit 1) diagnosis,t.state taskState,j.task is not null automatic from improvement_reviews r join tasks t on t.id=r.task left join dexter_watch_incidents i on i.review=r.id left join dexter_engineering e on e.incident=i.id left join tasks et on et.id=e.task left join agents engineer on engineer.id=et.owner left join dexter_jobs j on j.task=t.id order by r.created desc`,
     )
-    .map((r): Row => ({ ...r, snapshot: JSON.parse(r.snapshot) }))
+    .map((r): Row => ({ ...r,
+      ...(r.engineeringState==='verifying' && !workshopPack(w,r.pack) &&
+        {replayBlocker:'The original source Pack is unavailable. Restore its exact identity or record a supported supersession.'}),
+      snapshot: JSON.parse(r.snapshot) }))
   const skills = w
     .rows(
       'select h.*,v.description,v.author,v.ref from skill_heads h join skill_versions v using(scope,owner,name,version) order by name,scope',

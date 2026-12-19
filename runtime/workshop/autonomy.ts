@@ -6,6 +6,7 @@ import type { Pack } from '../store.ts'
 import { previewReview, submitReview } from './reviews.ts'
 import { releaseSkill, skillCatalog, log } from './skills.ts'
 import { workshopIdentity, workshopOf } from './workspace.ts'
+import { dispatchSkillCanaries } from './skill-canary.ts'
 
 export function setAutonomy(w: Pack, source: Pack, enabled: boolean) {
   if (workshopOf(source) !== w) throw Error('Choose a Pack in this Workshop.')
@@ -91,6 +92,7 @@ export function dispatchAutonomy(w: Pack, packs: Set<Pack>, now = Date.now()) {
       changed = true
   }
   scanRoutineHandoffs(w, packs, sources, now, changed)
+  dispatchSkillCanaries(w,[...packs].filter(p=>!p.one('select paused from pack').paused).map(p=>p.id),now)
   if (
     w.rows(
       `select 1 from dexter_jobs j join tasks t on t.id=j.task where t.state in ('running','queued') limit 1`,
