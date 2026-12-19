@@ -66,10 +66,12 @@ jobs:
               ;;
             server)
               npm run test:server
+              npm run test:plugins
               ;;
             full)
               node scripts/build-codex-guard.mjs
               npm test
+              npm run test:plugins
               ;;
             *)
               printf 'Invalid CI scope.\n' >&2
