@@ -39,6 +39,7 @@ import { reportRunbookStep } from '../library-runs.ts'
 import { readSkill, recordOutcome, skillCatalog } from '../workshop/skills.ts'
 import { verifyDesktop, desktopPublication } from './desktop-proof.ts'
 import { toolCallActivity } from './schema.ts'
+import { jobToolAllowance, jobToolkitCalls } from '../job-budget-renewals.ts'
 import { checkIssueCreateInput, createIssue } from './create-issue.ts'
 import { rememberReviewTarget } from '../pr-review-handoff.ts'
 import { githubItemLink } from './evidence-url.ts'
@@ -1180,10 +1181,11 @@ export async function invoke(
     provenance: [],
     next: null,
   }
+  const allowance = jobToolAllowance(p,c.root)
   // Only service-derived identity is persisted. No parameters, URLs, payloads or upstream errors.
   active(p, c.member)
   p.run(
-    "insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+    "insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome,job_allowance) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
     key,
     c.actor,
     c.member,
@@ -1196,6 +1198,7 @@ export async function invoke(
     settings.revision,
     Date.now(),
     'queued',
+    allowance,
   )
   recordInvocationScope(p, c, t, input, key)
   let browserReceipt: string | undefined
@@ -1226,19 +1229,13 @@ export async function invoke(
     signal.throwIfAborted()
     if (
       (!t.startsWith('council.') || t === 'council.records' || t === 'council.convene') &&
-      p.one(
-        `select count(*) n from kit_activity k where root=? and outcome not in ('limited','denied')
-          and (tool not like 'council.%' or tool in ('council.records','council.convene')) and (? is null or member=?)
-          and ${toolCallActivity}`,
-        c.root,
-        c.council ? c.member : null,
-        c.council ? c.member : null,
-      ).n > settings.budget
-    )
-      throw new KitError(
-        'limited',
-        'Toolkit call budget reached. Inspect usage in Settings.',
-      )
+      jobToolkitCalls(p,c.root,allowance,c.council ? c.member : null) > settings.budget
+    ) {
+      if (c.actor==='agent') p.run(`update segments set manifest=json_set(manifest,'$.jobToolkitLimit',1)
+        where id=? and exists(select 1 from tasks t where t.id=segments.task and t.root=?
+          and t.thread=? and t.owner=? and t.state='running')`,c.run,c.root,c.session,c.member)
+      throw new KitError('limited','Toolkit call budget reached. Continue the blocked task with an owner-authorized allowance.')
+    }
     if (isCoding(t) && c.actor==='agent') {
       codingTask=p.one('select task from segments where id=? and thread=?',c.run,c.session).task
       for(const old of running.values())

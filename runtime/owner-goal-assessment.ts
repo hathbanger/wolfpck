@@ -22,7 +22,6 @@ export function captureGoalReceipt(p:Pack, task:string, thread:string, run:strin
   if (!goalReceiptTool(tool,input)) return
   const goal = goalForTask(p,task)
   if (!goal || goal.state==='done' || data==null) return
-  if (p.rows("select 1 from events where task=? and kind='goal_receipt' limit 1 offset 63",task).length) return
   const payload = JSON.stringify({input,data})
   if (Buffer.byteLength(payload)>6000 || scrub(payload)!==payload) return
   const artifact = randomUUID()

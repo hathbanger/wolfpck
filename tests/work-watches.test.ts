@@ -506,6 +506,6 @@ test('a watch receipt wakes the original owner goal once across restart; a verdi
   assert.equal(pack.one("select count(*) n from events where task=? and kind='goal_evidence'",id).n,1)
   assert.equal(goalForTask(pack,id)?.state,'waiting')
   pack.tx(() => pack.finish(resumed,finishOwnerGoalTurn(pack,id)))
-  assert.equal(pack.one('select state from tasks where id=?',id).state,'waiting_for_event')
+  assert.equal(pack.one('select state from tasks where id=?',id).state,'blocked')
   assert.equal(pack.claim(),undefined)
 })

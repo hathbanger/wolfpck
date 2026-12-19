@@ -1,3 +1,5 @@
+import { resumeSteeredConversation } from './conversation-work.ts'
+import type { Row } from './toolkit/contracts.ts'
 import { limits, type Pack } from './store.ts'
 import { catalog } from './toolkit/contracts.ts'
 
@@ -30,11 +32,36 @@ export function migrateConsultations(p: Pack) {
 }
 
 export function resumeAfterConsultations(p: Pack, lead: string) {
+  if (!p.rows(`select 1 from tasks t join roots r on r.id=t.root
+    where t.id=? and t.state='waiting_for_teammate' and r.cancelled=0
+    and not exists(select 1 from consultations where continuation=t.id and answer is null and unavailable is null)`, lead).length) return
+  if (!resumeSteeredConversation(p, lead))
+    p.run("update tasks set state='queued',started=null where id=?", lead)
+}
+
+function retire(p: Pack, branch: Row, reason: string) {
+  if (!p.run('update consultations set unavailable=? where child=? and unavailable is null and answer is null', reason, branch.child).changes) return
+  if (branch.state === 'running') p.finish({ ...branch, id: branch.child }, 'cancelled')
+  p.run("update tasks set state='cancelled',started=null where id=? and state not in ('completed','cancelled')", branch.child)
+  p.run("update cards set state='cancelled' where task=? and state='pending'", branch.child)
+  p.run("update operations set state='cancelled' where task=? and state='pending'", branch.child)
   p.run(
-    `update tasks set state='queued' where id=? and state='waiting_for_teammate'
-    and not exists(select 1 from consultations where continuation=tasks.id and answer is null and unavailable is null)`,
-    lead,
+    `update outbox set state=case when tries=0 then 'cancelled' else 'unknown' end,tries=max(tries,?)
+    where json_extract(body,'$.task')=? and json_extract(body,'$.kind') in ('question','answer')
+    and state not in ('persisted','expired','cancelled')`,
+    limits.retries + 1,
+    branch.child,
   )
+}
+
+// A revision supersedes only questions joined to the selected continuation.
+export function retireSupersededConsultationQuestions(p: Pack, root: string, lead: string) {
+  const branches = p.rows(`select c.child,t.state,t.epoch,t.root
+    from consultations c join tasks t on t.id=c.child
+    where t.root=? and c.continuation=? and c.unavailable is null and c.answer is null
+      and t.state in ('waiting_for_input','waiting_for_approval')`, root, lead)
+  for (const branch of branches) retire(p, branch, 'Specialist question retired by revised owner instruction')
+  return branches.map(branch => branch.child as string)
 }
 
 // Called inside the host transaction. Keep the scope to one lead and retire only its pending branches.
@@ -56,7 +83,8 @@ function settle(p: Pack, lead: string, finishEarly: boolean) {
   )
   for (const branch of pending) {
     if (!finishEarly && !branch.removed && !branch.denied && !branch.undelivered &&
-      branch.state==='interrupted' && branch.read_only && branch.epoch===1 && !p.rows(`
+      branch.state==='interrupted' && branch.read_only && branch.epoch===1 &&
+      p.rows('select 1 from tasks t join active_threads h on h.id=t.thread where t.id=?', branch.child).length && !p.rows(`
         select 1 from kit_activity a join segments s on s.id=a.run where s.task=? and a.tool not in (select value from json_each(?))
         union all select 1 from operations where task=?
         union all select 1 from consultations where continuation=?
@@ -77,24 +105,7 @@ function settle(p: Pack, lead: string, finishEarly: boolean) {
               ? 'Owner finished the consultation early'
               : undefined
     if (!reason) continue
-    p.run(
-      'update consultations set unavailable=? where child=?',
-      reason,
-      branch.child,
-    )
-    if (branch.state === 'running')
-      p.finish({ ...branch, id: branch.child }, 'cancelled')
-    p.run(
-      "update tasks set state='cancelled' where id=? and state not in ('completed','cancelled')",
-      branch.child,
-    )
-    p.run(
-      `update outbox set state=case when tries=0 then 'cancelled' else 'unknown' end,tries=max(tries,?)
-      where json_extract(body,'$.task')=? and json_extract(body,'$.kind') in ('question','answer')
-      and state not in ('persisted','expired','cancelled')`,
-      limits.retries + 1,
-      branch.child,
-    )
+    retire(p, branch, reason)
   }
   resumeAfterConsultations(p, lead)
 }
@@ -102,9 +113,9 @@ function settle(p: Pack, lead: string, finishEarly: boolean) {
 export function settleWaitingTeams(p: Pack) {
   for (const {
     id,
-  } of p.rows(`select t.id from tasks t where state='waiting_for_teammate'
-    and ((select count(*) from consultations where continuation=t.id)>1 or exists(
-      select 1 from consultations c join work_handoffs w on w.child=c.child where c.continuation=t.id and c.answer is null))`))
+  } of p.rows(`select t.id from tasks t join roots r on r.id=t.root
+    where t.state='waiting_for_teammate' and r.cancelled=0 and exists(
+      select 1 from consultations c where c.continuation=t.id)`))
     settle(p, id, false)
 }
 

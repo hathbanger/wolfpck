@@ -2233,12 +2233,12 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       }
       case 'retry': {
         const id = uid(a.id)
-        if (a.attempt === undefined) return p.retry(id)
+        if (a.attempt === undefined) return p.retry(id,true)
         const thread = uid(a.thread), attempt = z.number().int().nonnegative().parse(a.attempt)
         if (!p.rows(`select 1 from tasks t join roots r on r.id=t.root
           where t.id=? and t.thread=? and t.epoch=? and t.state in ('interrupted','blocked') and r.cancelled=0`,
           id, thread, attempt).length) return false
-        p.retry(id)
+        p.retry(id,true)
         return true
       }
       case 'cancelSwitch': {

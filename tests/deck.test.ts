@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { clearDeckItem, deckState, restoreDeckItem, resumeDeckItem, sweepDeck } from '../runtime/deck.ts'
 import { Pack } from '../runtime/store.ts'
@@ -41,7 +41,7 @@ test('the deck sorts stuck work into finished, retry, decide and question', asyn
   const merged = work(`Babysit ${pr(1)} until it merges.`, 'blocked', [['agent', 'error', { text: 'This task reached its budget.' }]])
   const mixed = work(`Review ${pr(1)} and ${pr(2)}.`, 'interrupted')
   const closed = work(`Fix ${pr(3)}.`, 'blocked')
-  const flaky = work('Implement the importer.', 'blocked', [['agent', 'error', { text: 'Codex is finishing a previous turn. Try again when it stops.' }]])
+  const flaky = work('Implement the importer.', 'blocked', [['system', 'error', { text: 'Codex is finishing a previous turn. Try again when it stops.' }]])
   const ask = work('can we add 3 more wolf animations?', 'interrupted', [['owner', 'text', { text: 'can we add 3 more wolf animations?' }], ['agent', 'text', { text: 'Starting on the SVGs.' }]])
   const question = work('Get notifications working.', 'waiting_for_input')
   p.run("insert into cards(id,task,kind,scope,state) values('card-1',?,'input',?,'pending')", question.task, JSON.stringify({ question: 'What does Settings show?' }))
@@ -52,8 +52,8 @@ test('the deck sorts stuck work into finished, retry, decide and question', asyn
   const { items } = await deckState(p, links)
   const kind = (r: string) => items.find((i) => i.root === r)?.kind
   assert.equal(items.length, 6, 'cancelled roots and roots with live work stay off the deck')
-  assert.equal(kind(merged.root), 'finished')
-  assert.equal(kind(closed.root), 'finished')
+  assert.equal(kind(merged.root), 'decide', 'a merged link is not a receipt for the task')
+  assert.equal(kind(closed.root), 'decide', 'closing a linked PR does not complete the task')
   assert.equal(kind(mixed.root), 'decide', 'one open PR keeps it on the deck')
   assert.equal(kind(flaky.root), 'retry')
   assert.equal(kind(ask.root), 'decide')
@@ -64,6 +64,84 @@ test('the deck sorts stuck work into finished, retry, decide and question', asyn
   assert.deepEqual(items.find((i) => i.root === question.root)!.question, { card: 'card-1', version: 1, text: 'What does Settings show?' })
   assert.deepEqual(items.find((i) => i.root === merged.root)!.refs, [{ url: pr(1), label: 'PR #1', state: 'Merged' }])
   assert.deepEqual(items.map((i) => i.kind).slice(0, 2), ['decide', 'decide'], 'your decisions come first')
+})
+
+test('exact observation duplicates group without hiding permission, uncertain, exhausted or different-head work', async (t) => {
+  const { p, agent, thread, work } = fixture(t)
+  const head = 'a'.repeat(40), watch = randomUUID()
+  p.run("insert into github_watches(id,member,thread,repository,number,url,status,generation,snapshot,resources,checked,next_at) values(?,?,?,?,?,?,'watching',2,?,'[]',1,1)",
+    watch, agent, thread, 'acme/app', 2, pr(2), JSON.stringify({ head }))
+  const add = (sha = head, generation = 2, state = 'blocked') => {
+    const job = work('Check GitHub #2', state, [['system', 'error', { text: 'GitHub read timed out.' }]])
+    const run = randomUUID()
+    p.run('insert into github_watch_checks values(?,?,?)', job.task, watch, generation)
+    p.run("insert into segments(id,thread,task,binding,manifest) values(?,?,?,'{}',?)", run, thread, job.task,
+      JSON.stringify({ githubWatch: watch, deckObservation: { head: sha, generation } }))
+    return { ...job, run }
+  }
+  const original = add(), duplicate = add(), representative = add(), changed = add('b'.repeat(40)), otherGeneration = add(head, 1)
+  const approval = add(), uncertain = add(), exhausted = add(), denied = add(), cancelled = add()
+  p.run("insert into cards(id,task,kind,scope,state) values(?,?,'input',?,'pending')", randomUUID(), approval.task, '{}')
+  p.run("insert into operations(id,task,kind,args,state) values(?,?,'send','{}','unknown')", randomUUID(), uncertain.task)
+  p.run('update roots set request_limit=1,requests=1 where id=?', exhausted.root)
+  const activity = (job: ReturnType<typeof add>, outcome: string, receipt = randomUUID()) =>
+    p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
+      values(?,'agent',?,'p',?,?,?,'github.issues','codex',1,1,?)`, receipt, agent, thread, job.run, job.root, outcome)
+  activity(denied, 'denied')
+  p.run('update roots set cancelled=1 where id=?', cancelled.root)
+  const before = await deckState(p, links)
+  assert.deepEqual(before.superseded.map(row => row.root).sort(), [original.root, duplicate.root].sort())
+  assert.ok(before.superseded.every(row => row.replacementTask === representative.task && !row.receipt))
+  assert.deepEqual(new Set(before.items.map(item => item.root)), new Set([representative, changed, otherGeneration, approval, uncertain, exhausted, denied].map(job => job.root)))
+  const accepted = add(head, 2, 'completed'), receipt = randomUUID()
+  activity(accepted, 'ok', receipt)
+  p.run("update segments set manifest=json_set(manifest,'$.deckObservation.receipt',?) where id=?", receipt, accepted.run)
+  const after = await deckState(p, links)
+  assert.deepEqual(after.superseded.map(row => row.root).sort(), [original.root, duplicate.root, representative.root].sort())
+  assert.ok(after.superseded.every(row => row.replacementTask === accepted.task && row.receipt === receipt))
+  assert.deepEqual(await sweepDeck(p, () => assert.fail('observation replayed'), links), { cleared: 0, retried: 0 })
+  assert.equal(p.one('select cancelled from roots where id=?', original.root).cancelled, 0)
+  assert.equal(p.one('select state from tasks where id=?', original.task).state, 'blocked')
+})
+
+test('the deck rechecks cancellation after an asynchronous provider result', async (t) => {
+  const { p, work } = fixture(t)
+  const item = work(`Check ${pr(2)}.`, 'blocked', [['system', 'error', { text: 'initialize timed out' }]])
+  let received = 0
+  const deck = await deckState(p, async (_p, urls) => {
+    assert.deepEqual(urls, [pr(2)])
+    p.cancel(item.root)
+    received++
+    return { [pr(2)]: { state: 'Open' } }
+  })
+  assert.equal(received, 1)
+  assert.equal(deck.items.some(row => row.root === item.root), false)
+  assert.throws(() => resumeDeckItem(p, item.root, () => assert.fail('cancelled work retried')), /no longer waiting/)
+  assert.deepEqual(await sweepDeck(p, () => assert.fail('cancelled work retried'), links), { cleared: 0, retried: 0 })
+})
+
+test('manual deck resume refuses missing prerequisites or depleted budgets without effects', async (t) => {
+  const { p, agent, work } = fixture(t)
+  const needed = work('Record the push receipt.', 'blocked', [['system', 'error', { text: '409: missing accepted-push evidence' }]])
+  const denied = work('Read the source.', 'blocked')
+  p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
+    values(?,'agent',?,'p','s','r',?,'github.issues','codex',1,1,'denied')`, randomUUID(), agent, denied.root)
+  const exhausted = work('Recheck the outcome.', 'blocked')
+  p.run('update roots set request_limit=1,requests=1 where id=?', exhausted.root)
+  const ready = work('Continue the review.', 'blocked')
+  const originalGrants = p.rows('select * from grants')
+  const { items } = await deckState(p, links)
+  for (const [job, reason] of [[needed, /accepted-push/], [denied, /access or setup prerequisite/], [exhausted, /job budget is exhausted/]] as const) {
+    assert.equal(items.find(item => item.root === job.root)?.canResume, false)
+    assert.throws(() => resumeDeckItem(p, job.root), reason)
+    assert.equal(p.one('select state from tasks where id=?', job.task).state, 'blocked')
+    assert.equal(p.one('select budget_windows from roots where id=?', job.root).budget_windows, 1)
+  }
+  assert.deepEqual(p.rows('select * from grants'), originalGrants)
+  assert.equal(p.rows('select 1 from outbox union all select 1 from operations').length, 0)
+  assert.equal(items.find(item => item.root === ready.root)?.canResume, true)
+  assert.equal(resumeDeckItem(p, ready.root), true)
+  assert.equal(p.one('select state from tasks where id=?', ready.task).state, 'queued')
 })
 
 test('dropping and restoring a question brings back the same pending input', async (t) => {
@@ -158,27 +236,18 @@ test('a repeating watch keeps its latest matching blocker and retains a differen
   assert.match(after.cleared.find(item => item.root === first.root)?.note ?? '', /newer check.*same reason/)
 })
 
-test('sweeping clears finished work with a note, retries a flaky failure once, and restore brings work back', async (t) => {
-  const { p, work, thread } = fixture(t)
-  const merged = work(`Babysit ${pr(1)}.`, 'blocked', [], ['interrupted'])
-  const flaky = work('Implement it.', 'blocked', [['agent', 'error', { text: 'initialize timed out' }]])
+test('sweeping does not cancel a parent objective merely because its linked PR merged', async (t) => {
+  const { p, work } = fixture(t)
+  const merged = work(`Verify live delivery after ${pr(1)}.`, 'blocked', [], ['interrupted'])
+  const flaky = work('Implement it.', 'blocked', [['system', 'error', { text: 'initialize timed out' }]])
   const retried: string[] = []
-  assert.deepEqual(await sweepDeck(p, (task) => retried.push(task), links), { cleared: 1, retried: 1 })
-  assert.deepEqual([...retried], [String(flaky.task)])
-  assert.deepEqual(p.rows('select state from tasks where root=? order by depth', merged.root).map((r) => r.state), ['cancelled', 'cancelled'])
-  const note = p.rows("select body from events where thread=? and author='system' and kind='outcome'", thread).map((e) => JSON.parse(e.body).text)
-  assert.deepEqual(note, ['Cleared automatically: PR #1 merged. Restore it from Clear the deck if it still matters.'])
-  assert.deepEqual(await sweepDeck(p, (task) => retried.push(task), links), { cleared: 0, retried: 0 }, 'a flaky failure is retried only once')
-
-  const { cleared } = await deckState(p, links)
-  assert.equal(cleared.length, 1)
-  assert.equal(cleared[0].automatic, true)
-  assert.equal(restoreDeckItem(p, merged.root), true)
+  assert.deepEqual(await sweepDeck(p, (task) => retried.push(task), links), { cleared: 0, retried: 1 })
+  assert.deepEqual(retried, [flaky.task])
+  assert.deepEqual(await sweepDeck(p, () => assert.fail('replayed'), links), { cleared: 0, retried: 0 })
   assert.deepEqual(p.rows('select state from tasks where root=? order by depth', merged.root).map((r) => r.state), ['blocked', 'interrupted'])
   assert.equal(p.one('select cancelled from roots where id=?', merged.root).cancelled, 0)
-  assert.deepEqual(await sweepDeck(p, () => {}, links), { cleared: 0, retried: 0 }, 'restored work is not cleared again automatically')
-  assert.equal(clearDeckItem(p, merged.root, 'Dropped.'), true, 'you can still clear it yourself')
-  assert.equal(clearDeckItem(p, merged.root, 'Dropped.'), false, 'clearing twice is a no-op')
+  assert.equal(clearDeckItem(p, merged.root, 'Dropped.'), true)
+  assert.equal(restoreDeckItem(p, merged.root), true)
 })
 
 test('a transient error does not replay a task while an earlier send is unconfirmed', async (t) => {
@@ -198,7 +267,7 @@ test('clearing refuses work that is running again', (t) => {
   assert.throws(() => clearDeckItem(p, live.root, 'x'), /running again/)
 })
 
-test('resuming from the deck acknowledges interrupted tool calls and tells the agent to check them', async (t) => {
+test('resuming from the deck preserves interrupted call evidence and requires reconciliation', async (t) => {
   const { p, agent, work } = fixture(t)
   const kit = (root: string, tool: string, outcome: string) =>
     p.run(
@@ -212,15 +281,87 @@ test('resuming from the deck acknowledges interrupted tool calls and tells the a
   const item = (await deckState(p, links)).items.find((i) => i.root === stuck.root)!
   assert.deepEqual(item.unconfirmed, [{ tool: 'github.issues', count: 2 }])
 
-  assert.throws(() => resumeDeckItem(p, stuck.root, () => { throw Error('nope') }), /nope/)
-  assert.equal(p.one("select count(*) n from kit_activity where root=? and outcome='interrupted'", stuck.root).n, 2, 'a failed resume leaves the flags')
+  assert.equal(item.canResume, false)
+  assert.throws(() => resumeDeckItem(p, stuck.root, () => assert.fail('Unexpected retry')), /original receiving side/)
+  assert.equal(p.one('select state from tasks where id=?', stuck.task).state, 'interrupted')
+  assert.equal(p.one("select count(*) n from kit_activity where root=? and outcome='interrupted'", stuck.root).n, 2)
+})
 
-  assert.equal(resumeDeckItem(p, stuck.root), true)
-  assert.equal(p.one('select state from tasks where id=?', stuck.task).state, 'queued')
-  assert.equal(p.one("select count(*) n from kit_activity where root=? and outcome='stale'", stuck.root).n, 2)
-  const note = JSON.parse(p.one("select body from events where task=? and kind='outcome' order by rowid desc limit 1", stuck.task).body)
-  assert.match(note.text, /2 github\.issues calls stopped before their result was confirmed\. Check whether they took effect/)
-  assert.throws(() => resumeDeckItem(p, stuck.root), /no longer waiting on you/)
+test('a missing accepted-push receipt and a pending scoped sharing approval stay stopped', async (t) => {
+  const { p, agent, work } = fixture(t)
+  const required = work(`Publish a receipt for ${pr(1)}.`, 'blocked', [['system', 'error', { text: '409: missing accepted-push evidence; submit timed out' }]])
+  const share = work('Ask for a review of the private memo.', 'waiting_for_input')
+  p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
+    values(?,'agent',?,'p','s','r',?,'team.consult','codex',1,1,'denied')`, randomUUID(), agent, share.root)
+  const question = 'May Iris receive only the release summary from memo M-4?'
+  const card = p.askOwner(p.one('select * from tasks where id=?', share.task), question, ['Approve this scope', 'Do not share'])
+  const grants = p.rows('select * from grants')
+  const { items } = await deckState(p, links)
+  const prerequisite = items.find(item => item.root === required.root)!
+  assert.equal(prerequisite.kind, 'decide')
+  assert.match(prerequisite.reason, /Missing prerequisite: accepted-push evidence/)
+  assert.match(prerequisite.reason, /attempt count is unknown/i)
+  const approval = items.find(item => item.root === share.root)!
+  assert.equal(approval.kind, 'question')
+  assert.equal(approval.canResume, false)
+  assert.equal(approval.question?.card, card)
+  assert.equal(approval.question?.text, question)
+  assert.equal(approval.question?.choices?.[1].answer, 'Do not share')
+  assert.match(approval.reason, /exact recipients.*exact material/)
+  assert.deepEqual(await sweepDeck(p, () => assert.fail('Unexpected retry'), links), { cleared: 0, retried: 0 })
+  assert.deepEqual(p.rows('select * from grants'), grants)
+  assert.equal(p.rows('select 1 from tasks where root=? and depth>0', share.root).length, 0)
+  assert.equal(p.rows("select 1 from outbox where json_extract(body,'$.root')=?", share.root).length, 0)
+  p.answerAssignmentQuestion(p.one('select c.*,t.thread from cards c join tasks t on t.id=c.task where c.id=?', card), 'Do not share')
+  assert.deepEqual(p.rows('select * from grants'), grants)
+  assert.equal(p.rows('select 1 from tasks where root=? and depth>0', share.root).length, 0)
+  assert.equal(p.rows("select 1 from outbox where json_extract(body,'$.root')=?", share.root).length, 0)
+})
+
+test('safe startup retry queues once while completed effects and untrusted errors are not replayed', async (t) => {
+  const { p, agent, work } = fixture(t)
+  const error: [string, string, Record<string, unknown>] = ['system', 'error', { text: 'initialize timed out' }]
+  const safe = work('Gather the current status.', 'blocked', [error])
+  const prior = work('Send a message.', 'blocked', [error])
+  const budget = work('Check the branch.', 'blocked', [error])
+  p.run('update roots set request_limit=1,requests=1 where id=?', budget.root)
+  work('Agent text is not a trusted failure.', 'blocked', [['agent', 'error', error[2]]])
+  p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
+    values(?,'agent',?,'p','s','r',?,'connections.send','codex',1,1,'ok')`, randomUUID(), agent, prior.root)
+  const sweep = () => sweepDeck(p, id => { assert.equal(id, safe.task); p.retry(id) }, links)
+  const passes = await Promise.all([sweep(), sweep()])
+  assert.equal(passes.reduce((n, pass) => n + pass.retried, 0), 1)
+  assert.equal(p.one('select state from tasks where id=?', safe.task).state, 'queued')
+  assert.equal(p.one('select budget_windows from roots where id=?', safe.root).budget_windows, 1)
+  p.run("update tasks set state='blocked' where id=?", safe.task)
+  const reopened = new Pack(dirname(p.dir), p.id)
+  try {
+    assert.deepEqual(await sweepDeck(reopened, () => assert.fail('Unexpected retry after reopening the Pack'), links), { cleared: 0, retried: 0 })
+    assert.equal(reopened.one("select count(*) n from deck_actions where root=? and action='auto_retried'", safe.root).n, 1)
+  } finally {
+    reopened.db.close()
+  }
+  const { items } = await deckState(p, links)
+  const retry = items.find(item => item.root === safe.root)!
+  assert.match(retry.reason, /one automatic retry has been used.*1 queued/)
+  assert.match(items.find(item => item.root === budget.root)!.reason, /job budget is exhausted/)
+  assert.equal(p.rows("select 1 from deck_actions where action='auto_retried'").length, 1)
+})
+
+test('an unverified delivery or prior native session fences off automatic replay', async (t) => {
+  const { p, thread, work } = fixture(t)
+  const error: [string, string, Record<string, unknown>] = ['system', 'error', { text: 'initialize timed out' }]
+  const delivery = work('Deliver the update.', 'blocked', [error])
+  const native = work('Do the native work.', 'blocked', [error])
+  p.run("insert into conversation_deliveries(task,operation,state,detail,updated) values(?,'send','unverified','Missing acknowledgement',1)", delivery.task)
+  p.run("insert into segments(id,thread,task,native,manifest) values(?,?,?,?, '{}')", randomUUID(), thread, native.task, 'existing-native-session')
+  assert.deepEqual(await sweepDeck(p, () => assert.fail('Unexpected retry'), links), { cleared: 0, retried: 0 })
+  const { items } = await deckState(p, links)
+  assert.match(items.find(item => item.root === delivery.root)!.reason, /original receiving side/)
+  assert.throws(() => resumeDeckItem(p, delivery.root, () => assert.fail('Unexpected manual retry')), /original receiving side/)
+  p.run("update conversation_deliveries set state='verified' where task=?", delivery.task)
+  assert.deepEqual(await sweepDeck(p, () => assert.fail('Unexpected replay after delivery was verified'), links), { cleared: 0, retried: 0 })
+  assert.equal(p.one('select state from conversation_deliveries where task=?', delivery.task).state, 'verified')
 })
 
 test('the deck distinguishes Codex setup, ambiguous dispatch, and exhausted retry', async (t) => {
@@ -239,6 +380,8 @@ test('the deck distinguishes Codex setup, ambiguous dispatch, and exhausted retr
   assert.deepEqual(await Promise.all([collide(), collide()]), [{ cleared: 0, retried: 0 }, { cleared: 0, retried: 0 }])
   assert.deepEqual(attempted, [account.task], 'Only the failed connection was eligible for automatic recovery')
   assert.equal((await lookup(account.root)).kind, 'decide', 'A failed recovery remains visible to the owner')
+  assert.match((await lookup(account.root)).reason, /1 queue attempt failed; no retry was queued/)
+  assert.equal((await lookup(dispatch.root)).canResume, false)
   assert.equal(JSON.parse(p.one("select detail from deck_actions where root=? and action='auto_retried'", account.root).detail).status, 'failed')
 })
 

@@ -5,6 +5,7 @@ import {
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Pack } from './store.ts'
+import { retireSupersededConsultationQuestions } from './parallel-consultations.ts'
 import type { Row } from './toolkit/contracts.ts'
 
 export const conversationSchema = `
@@ -227,7 +228,10 @@ function unconfirmedEffects(root: 't.root' | 'scope.root') {
   return `exists(select 1 from operations o join tasks prior on prior.id=o.task
       where prior.root=${root} and o.state in ('unknown','executing'))
     or exists(select 1 from kit_activity k where k.root=${root} and k.outcome in ('unknown','running','interrupted'))
-    or exists(select 1 from outbox o where json_extract(o.body,'$.root')=${root} and o.state in ('unknown','attempting','awaiting_receipt'))
+    or exists(select 1 from outbox o where json_extract(o.body,'$.root')=${root} and o.state in ('unknown','attempting','awaiting_receipt')
+      and not (json_extract(o.body,'$.kind')='answer' and exists(
+        select 1 from consultations c join events e on e.id=c.answer join inbox i on i.id=o.id
+        where c.child=json_extract(o.body,'$.task') and json_extract(e.body,'$.message')=o.id)))
     or exists(select 1 from tasks pending join conversation_deliveries d on d.task=pending.id
       where pending.root=${root} and d.state='unverified')`
 }
@@ -398,24 +402,22 @@ function target(p: Pack, thread: string, id: string) {
   )
 }
 
-function closePending(p: Pack, root: string) {
+function closePending(p: Pack, root: string, tasks?: string[]) {
+  const scope = tasks ? JSON.stringify(tasks) : null
+  const pendingTasks = 'select id from tasks where root=?1 and (?2 is null or id in (select value from json_each(?2)))'
+  p.run(`update cards set state='cancelled' where state='pending' and task in (${pendingTasks})`, root, scope)
+  p.run(`update operations set state='cancelled' where state='pending' and task in (${pendingTasks})`, root, scope)
+  const activityScope = `root=?1 and (?2 is null or run in (
+    select id from segments where task in (select value from json_each(?2))))`
   p.run(
-    "update cards set state='cancelled' where state='pending' and task in (select id from tasks where root=?)",
-    root,
+    `update kit_coding_edits set state='stale' where state='pending'
+    and id in (select id from kit_activity where ${activityScope})`,
+    root, scope,
   )
   p.run(
-    "update operations set state='cancelled' where state='pending' and task in (select id from tasks where root=?)",
-    root,
-  )
-  p.run(
-    "update kit_coding_edits set state='stale' where state='pending' and id in (select id from kit_activity where root=?)",
-    root,
-  )
-  p.run(
-    `update kit_activity set outcome='stale',finished=? where root=? and outcome='waiting_for_authorization'
+    `update kit_activity set outcome='stale',finished=?3 where ${activityScope} and outcome='waiting_for_authorization'
     and id in (select id from kit_coding_edits where state='stale')`,
-    Date.now(),
-    root,
+    root, scope, Date.now(),
   )
 }
 
@@ -431,11 +433,16 @@ function sideEffects(p: Pack, root: string) {
 }
 
 function settleRevision(p: Pack, work: Row, task: Row) {
-  const other = p.rows(
-    'select id from tasks where root=? and id!=? limit 1',
-    task.root,
-    task.id,
-  ).length
+  if (p.rows('select 1 from consultations where continuation=? and answer is null and unavailable is null', task.id).length) {
+    p.run("update tasks set state='waiting_for_teammate',started=null where id=?", task.id)
+    return
+  }
+  // Other tracked continuations own their joins. Unattributed work and
+  // unconfirmed effects still fence a revised attempt.
+  const other = p.rows(`with recursive joined(id) as (
+    select t.id from tasks t join conversation_work w on w.task=t.id where t.root=?
+    union select c.child from consultations c join joined j on c.continuation=j.id
+  ) select 1 from tasks where root=? and id not in (select id from joined) limit 1`, task.root, task.root).length
   const effects = sideEffects(p, task.root)
   if (other || effects.uncertain) {
     const detail = effects.uncertain
@@ -453,6 +460,14 @@ function settleRevision(p: Pack, work: Row, task: Row) {
     return
   }
   p.run("update tasks set state='queued',started=null where id=?", task.id)
+}
+
+export function resumeSteeredConversation(p: Pack, lead: string) {
+  const work = p.rows(`select w.*,t.root,t.epoch,t.owner from conversation_work w join tasks t on t.id=w.task
+    where w.task=? and w.revision>w.applied and w.cancel_requested is null`, lead)[0]
+  if (!work) return false
+  settleRevision(p, work, { ...work, id: lead })
+  return true
 }
 
 export function steerConversationWork(
@@ -482,7 +497,8 @@ export function steerConversationWork(
     text,
   )
   p.run('update conversation_work set revision=? where task=?', revision, id)
-  closePending(p, work.root)
+  const retired = retireSupersededConsultationQuestions(p, work.root, id)
+  closePending(p, work.root, [id, ...retired])
   record(
     p,
     { ...work, revision },
@@ -555,17 +571,18 @@ export function reconcileConversationCancellation(p: Pack, root: string) {
 }
 
 export function switchWaitingConversationWork(p: Pack, thread: string, owner: string, from: string, to: string) {
-  // Carry a waiting clarification or an explicit provider-quota stop forward.
-  const waiting = p.rows(`select t.id,t.root from conversation_work w
+  // Rebinding stopped work does not enqueue it or bypass Retry reconciliation.
+  const waiting = p.rows(`select t.id,t.root,t.state from conversation_work w
     join tasks t on t.id=w.task join roots r on r.id=t.root
     join app_threads h on h.id=w.thread and h.owner=t.owner and h.peer is null
-    where w.thread=? and t.thread=w.thread and t.owner=? and w.binding=? and w.cancel_requested is null
+    where w.thread=? and t.thread=w.thread and t.owner=? and w.cancel_requested is null
     and t.parent is null and r.cancelled=0 and not exists(select 1 from groups g where g.id=w.thread)
     and not exists(select 1 from team_message_batches b where b.task=t.id)
-    and (t.state='blocked' and 'antigravity'=(
-      select json_extract(e.body,'$.providerLimit') from events e
-      where e.task=t.id and e.kind='error' order by e.rowid desc limit 1
-    ) or exists(select 1 from cards c where c.task=t.id and c.kind='input'
+    and (t.state in ('blocked','interrupted') or t.state='queued' and (
+      select e.kind from conversation_work_events e where e.task=t.id and e.revision=w.revision
+      order by e.seq desc limit 1
+    ) in ('failed','interrupted') or w.binding=? and exists(
+      select 1 from cards c where c.task=t.id and c.kind='input'
       and coalesce(json_extract(c.scope,'$.behaviorDecision'),0)=0
       and (t.state='waiting_for_input' and c.state='pending'
         or t.state='queued' and c.state='submitted' and c.id=(
@@ -573,7 +590,8 @@ export function switchWaitingConversationWork(p: Pack, thread: string, owner: st
           from events e where e.task=t.id order by e.rowid desc limit 1
         ))))`, thread, owner, from)
   for (const task of waiting) {
-    if (!conversationHasUnconfirmedEffects(p, task.root))
+    if (task.state === 'blocked' || task.state === 'interrupted' ||
+      !conversationHasUnconfirmedEffects(p, task.root))
       p.run('update conversation_work set binding=? where task=?',to,task.id)
   }
 }
@@ -637,6 +655,17 @@ export function retainLateResult(p: Pack, task: Row, text: string) {
 export function finishConversationWork(p: Pack, task: Row, state: string) {
   const work = workForTask(p, task.id)
   if (!work) return
+  if ((state === 'blocked' || state === 'interrupted') && work.cancel_requested === null &&
+    (!task.conversationRevision || work.revision === task.conversationRevision)) {
+    // The owner may have changed the selection after this attempt was claimed.
+    const selected = p.rows(`select h.binding from app_threads h
+      join tasks t on t.thread=h.id and t.owner=h.owner join roots r on r.id=t.root
+      where t.id=? and h.id=? and h.peer is null and t.parent is null and r.cancelled=0
+      and not exists(select 1 from groups g where g.id=h.id)
+      and not exists(select 1 from team_message_batches b where b.task=t.id)`, task.id, work.thread)[0]
+    if (selected && selected.binding !== work.binding)
+      p.run('update conversation_work set binding=? where task=?', selected.binding, task.id)
+  }
   if (work.cancel_requested !== null) {
     p.run("update tasks set state='waiting_for_teammate' where id=?", task.id)
     reconcileConversationCancellation(p, task.root)

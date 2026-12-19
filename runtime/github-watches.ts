@@ -1078,6 +1078,9 @@ export async function runWatchCheck(
   const homebase = storedWorkspace(p).homebase
   const started = Date.now()
   const observationOnly = t.observationOnly === true
+  const startingHead = JSON.parse(w.snapshot).head
+  const deckObservation = observationOnly && typeof startingHead === 'string' && /^[a-f0-9]{40}$/i.test(startingHead)
+    ? { head: startingHead, generation: w.generation } : undefined
   let observedMergeStatus: string | undefined
   const seg = randomUUID()
   p.run(
@@ -1086,7 +1089,7 @@ export async function runWatchCheck(
     t.thread,
     t.id,
     p.one('select binding from threads where id=?', t.thread).binding,
-    JSON.stringify({ githubWatch: w.id }),
+    JSON.stringify({ githubWatch: w.id, deckObservation }),
   )
   const c = agentPrincipal(p, t, seg)
   const resolvedFeedback = new Set<string>()
@@ -1263,6 +1266,9 @@ export async function runWatchCheck(
         return
       }
       const now=Date.now(),d=watchPolicy(p,w.id),previous=JSON.parse(w.snapshot)
+      if (deckObservation && state?.head === deckObservation.head && !failure && observationRead) {
+        p.run("update segments set manifest=json_set(manifest,'$.deckObservation.receipt',?) where id=?", observationRead, seg)
+      }
       if (observedMergeStatus && state)
         p.run('update watch_merge set detail=?,checked=?,head=? where watch=? and consent=?',observedMergeStatus,now,state.head,w.id,startingConsent)
       if(state?.providerId){

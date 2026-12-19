@@ -22,7 +22,9 @@ const omitted = new Set(['node_modules', 'target', 'dist', 'build', 'coverage'])
 const maxLockSize = 12 * 1024 * 1024
 
 type Coverage = { pack: string; name: string; home: string | null; locks: number; dependencies: number; issue?: string }
-type DependencyItem = { key: string; title: string; packs: string[]; state: unknown; evidence: string; issue?: string }
+type FieldFreshness = { checked: number | null; stale: boolean }
+type RegistryFreshness = Record<'latest' | 'advisories', FieldFreshness>
+type DependencyItem = { key: string; title: string; packs: string[]; state: unknown; evidence: string; issue?: string; freshness?: RegistryFreshness }
 export type DependencyScan = { checked: number; coverage: Coverage[]; items: DependencyItem[] }
 export type DependencyWatchState = {
   checked: number | null
@@ -297,8 +299,32 @@ function counts(scan: DependencyScan) {
     })).size }
 }
 
+function registryState(item: DependencyItem | undefined) {
+  const state = item?.state
+  if (!state || typeof state !== 'object' || !('latest' in state || ('advisories' in state && !('head' in state)))) return undefined
+  return state as { latest?: string | null; advisories?: { id: string }[] | null }
+}
+
+function retainRegistryFields(item: DependencyItem, before: DependencyItem | undefined, checked: number, previousChecked: number | null): DependencyItem {
+  const observed = registryState(item)
+  const prior = registryState(before)
+  if (!observed && !(item.issue && item.state === null && prior)) return item
+  const latest = observed?.latest
+  const advisories = observed?.advisories
+  return {
+    ...item, state: { latest: latest !== undefined ? latest : prior?.latest, advisories: advisories ?? prior?.advisories ?? null },
+    freshness: {
+      latest: { checked: latest !== undefined ? checked : before?.freshness?.latest.checked ?? (prior?.latest !== undefined ? previousChecked : null), stale: latest === undefined },
+      advisories: { checked: advisories != null ? checked : before?.freshness?.advisories.checked ?? (prior?.advisories != null ? previousChecked : null), stale: advisories == null },
+    },
+  }
+}
+
 function material(item: DependencyItem) {
-  return digest([item.key, item.packs, item.key.startsWith('subject:') ? (item.state as { revision?: string } | null)?.revision : item.state, !!item.issue])
+  const registry = registryState(item)
+  const state = item.key.startsWith('subject:') ? (item.state as { revision?: string } | null)?.revision
+    : registry ? { latest: registry.latest ?? undefined, advisories: registry.advisories ?? null } : item.state
+  return digest([item.key, item.packs, state])
 }
 
 export class DependencyWatches {
@@ -375,16 +401,21 @@ export class DependencyWatches {
       const thread = aegisThread(workshop)
       if (this.stopped || !thread || workshop.one('select paused from pack').paused) return
       const previous: DependencyItem[] = prior ? JSON.parse(prior.inventory) : []
+      const priorItems = new Map(previous.map(item => [item.key, item]))
       const old = new Map(previous.map(item => [item.key, material(item)]))
+      scan.items = scan.items.map(item => retainRegistryFields(item, priorItems.get(item.key), scan.checked, prior?.checked ?? null))
       const unavailable = new Set(scan.coverage.filter(entry => entry.issue && entry.locks === 0).map(entry => entry.name))
       const currentKeys = new Set(scan.items.map(item => item.key))
       for (const before of previous) {
-        if (!currentKeys.has(before.key) && before.packs.some(pack => unavailable.has(pack)) && !before.key.startsWith('coverage:'))
-          scan.items.push({ ...before, issue: 'Last observation retained; current source coverage is unavailable.' })
+        if (!currentKeys.has(before.key) && before.packs.some(pack => unavailable.has(pack)) && !before.key.startsWith('coverage:')) {
+          const issue = 'Last observation retained; current source coverage is unavailable.'
+          const retained = retainRegistryFields({ ...before, state: null, issue }, before, scan.checked, prior?.checked ?? null)
+          scan.items.push(retained.state === null ? { ...before, issue } : retained)
+        }
       }
       const current = new Map(scan.items.map(item => [item.key, material(item)]))
-      const changes = prior?.checked ? [...scan.items.filter(item => old.get(item.key) !== material(item)),
-        ...previous.filter(item => !current.has(item.key)).map(item => ({ ...item, title: item.title + ' removed from observed inventory' }))] : []
+      const changes = prior?.checked ? [...scan.items.filter(item => !item.key.startsWith('coverage:') && old.get(item.key) !== material(item)),
+        ...previous.filter(item => !item.key.startsWith('coverage:') && !current.has(item.key)).map(item => ({ ...item, title: item.title + ' removed from observed inventory' }))] : []
       const summary = { coverage: scan.coverage, counts: counts(scan) }
       workshop.tx(() => {
         const committed = workshop.rows('select checked,inventory from workshop_dependency_watch where id=1')[0]

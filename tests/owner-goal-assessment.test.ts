@@ -9,7 +9,7 @@ import { Engine } from '../runtime/engine.ts'
 import { Pack } from '../runtime/store.ts'
 import { packQuery, packSchema } from '../runtime/pack-query.ts'
 
-test('Engine goal turn rejects a worker claim, waits without a watch and closes on new scoped evidence after reopen', async t=>{
+test('Engine goal turn rejects a worker claim, blocks visibly without a watch and closes on new scoped evidence after reopen', async t=>{
   const dir = mkdtempSync(join(tmpdir(),'owner-goal-assessment-')), packId = randomUUID()
   let p = new Pack(dir,packId,'Goal assessment')
   t.after(()=>{p.db.close();rmSync(dir,{recursive:true,force:true})})
@@ -59,13 +59,13 @@ test('Engine goal turn rejects a worker claim, waits without a watch and closes 
     const task = p.claim()!
     assert.equal(task.id,goal)
     await engine.run(p,task,new AbortController())
-    assert.equal(p.rows("select body from events where task=? and kind='error'",goal).length,0,
+    assert.equal(p.rows("select body from events where task=? and kind='error' and json_extract(body,'$.text') not like 'Goal not yet verified,%'",goal).length,0,
       JSON.stringify(p.rows("select body from events where task=? and kind='error'",goal)))
   }
   turn++
   await run()
   assert.equal(assessments,1)
-  assert.equal(p.one('select state from tasks where id=?',goal).state,'waiting_for_event')
+  assert.equal(p.one('select state from tasks where id=?',goal).state,'blocked')
   assert.equal(goalForTask(p,goal)?.state,'waiting')
   assert.equal(p.claim(),undefined)
   p.db.close();p = new Pack(dir,packId)

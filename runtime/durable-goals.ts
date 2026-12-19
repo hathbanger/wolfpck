@@ -39,6 +39,12 @@ create table if not exists durable_goal_wakes (
   event text not null references events(id),
   consumed integer not null default 0,
   primary key(task,receipt)
+);
+create index if not exists durable_goal_pending on durable_goal_wakes(task) where consumed=0;
+create table if not exists durable_goal_claims (
+  task text primary key references durable_goal_tasks(task),
+  epoch integer not null,
+  through integer not null
 );`
 
 export type GoalCheck = { id:string; kind:'deterministic'|'judgment' }
@@ -100,7 +106,8 @@ export function registerOwnerGoal(p: Pack, task: string, text: string) {
   const criteria = swarm ?? /^\s*\/goal\s+([\s\S]+)$/i.exec(text)?.[1]?.trim()
   if (!criteria || /^release:/i.test(criteria)) return
   const lead = p.rows(`select t.root from tasks t join app_threads h on h.id=t.thread and h.owner=t.owner
-    where t.id=? and t.parent is null and t.input=? and t.state='queued'
+    where t.id=? and h.peer is null and t.parent is null and t.input=? and t.state='queued'
+    and not exists(select 1 from groups where id=h.id)
     and exists(select 1 from events e where e.task=t.id and e.author='owner' and e.kind='text' and json_extract(e.body,'$.text')=?)`,task,text,text)[0]
   if (!lead || p.rows('select 1 from durable_goal_tasks where root=?',lead.root).length) return
   defineDurableGoal(p,lead.root,criteria,[{id:'owner-criteria',kind:'judgment'}])
@@ -112,24 +119,88 @@ export function goalForTask(p: Pack, task: string) {
   return p.rows('select g.* from durable_goal_tasks l join durable_goals g on g.root=l.root where l.task=?',task)[0]
 }
 
+// Persist authorized receipts without bounding the lifetime of a goal. At most
+// one batch of eight references is in flight on the original task at any time.
+const batchSize = 8
+const evidenceBlock = `exists(select 1 from events e where e.task=t.id and e.kind='goal_wait_blocked'
+  and json_extract(e.body,'$.epoch')=t.epoch)`
+
 export function signalOwnerGoal(p: Pack, task: string, receipt: string, text: string) {
-  const lead = p.rows(`select t.thread,t.state from durable_goal_tasks l join durable_goals g on g.root=l.root
-    join tasks t on t.id=l.task join roots r on r.id=t.root
-    where l.task=? and r.cancelled=0 and g.state!='done' and t.state in ('running','queued','waiting_for_event')
-    and (select count(*) from durable_goal_wakes where task=l.task)<8
-    and not exists(select 1 from durable_goal_wakes where task=l.task and receipt=?)`,task,receipt)[0]
-  if (!lead) return
-  const event = p.event(lead.thread,task,'system','task_continuation',{text,receipt})
-  p.run('insert into durable_goal_wakes(task,receipt,event) values(?,?,?)',task,receipt,event)
-  if (lead.state==='waiting_for_event') p.run("update tasks set state='queued' where id=?",task)
-  return event
+  return goalTx(p,()=>{
+    const lead = p.rows(`select t.thread,t.state,${evidenceBlock} as evidence_block from durable_goal_tasks l join durable_goals g on g.root=l.root
+      join tasks t on t.id=l.task join roots r on r.id=t.root
+      where l.task=? and r.cancelled=0 and g.state!='done'
+      and t.state in ('running','queued','waiting_for_event','blocked','interrupted')
+      and not exists(select 1 from durable_goal_wakes where task=l.task and receipt=?)`,task,receipt)[0]
+    if (!lead) return
+    const event = p.event(lead.thread,task,'system','task_continuation',{text,receipt})
+    p.run('insert into durable_goal_wakes(task,receipt,event) values(?,?,?)',task,receipt,event)
+    if (lead.state==='waiting_for_event' || lead.state==='blocked' && lead.evidence_block)
+      p.run("update tasks set state='queued' where id=?",task)
+    return event
+  })
 }
 
+export function hasPendingOwnerGoalWake(p:Pack, task:string) {
+  return !!p.rows('select 1 from durable_goal_wakes where task=? and consumed=0 limit 1',task).length
+}
+
+export function claimOwnerGoalWakes(p:Pack, task:string, epoch:number) {
+  if (p.run('update durable_goal_claims set epoch=? where task=?',epoch,task).changes) return
+  const through = p.one(`select max(rowid) as id from (select rowid from durable_goal_wakes
+    where task=? and consumed=0 order by rowid limit ?)`,task,batchSize).id
+  if (through !== null) p.run(`insert into durable_goal_claims values(?,?,?)
+    on conflict(task) do update set epoch=excluded.epoch,through=excluded.through`,task,epoch,through)
+}
+
+export function ownerGoalContinuations(p:Pack, task:string, epoch:number) {
+  return p.rows(`select e.id,json_extract(e.body,'$.text') text from durable_goal_claims c
+    join durable_goal_wakes w on w.task=c.task and w.rowid<=c.through and w.consumed=0
+    join events e on e.id=w.event and e.task=c.task
+    where c.task=? and c.epoch=? order by w.rowid`,task,epoch)
+}
+
+const liveProducer = `(
+  exists(select 1 from work_handoffs h join tasks child on child.id=h.child
+    left join consultations c on c.child=child.id
+    where child.parent=t.id and h.answer is null and c.unavailable is null
+      and child.state not in ('completed','cancelled','blocked','interrupted'))
+  or exists(select 1 from durable_goal_watches l join work_watches w on w.routine=l.routine
+    join chat_routines r on r.id=l.routine
+    where l.task=t.id and w.status!='done' and r.stopped=0 and r.thread=t.thread and r.member=t.owner)
+)`
+
+function blockForEvidence(p:Pack, task:string, thread:string, epoch:number) {
+  p.event(thread,task,'system','goal_wait_blocked',{epoch})
+  p.event(thread,task,'system','error',{text:'Goal not yet verified, and no active evidence producer remains. '
+    + 'Add evidence in this chat with /goal evidence '+task+' <evidence> to resume the same goal.'})
+}
+
+export function recoverOwnerGoalWaits(p:Pack) {
+  for (const t of p.rows(`select t.id,t.thread,t.epoch from durable_goal_tasks l join tasks t on t.id=l.task
+    join roots r on r.id=t.root join durable_goals g on g.root=l.root
+    where t.state='waiting_for_event' and r.cancelled=0 and g.state!='done' and not ${liveProducer}`)) {
+    if (hasPendingOwnerGoalWake(p,t.id)) p.run("update tasks set state='queued' where id=?",t.id)
+    else {
+      blockForEvidence(p,t.id,t.thread,t.epoch)
+      p.run("update tasks set state='blocked' where id=?",t.id)
+    }
+  }
+}
+
+// Called in the same transaction that persists the successful turn outcome.
 export function finishOwnerGoalTurn(p: Pack, task: string) {
   const goal = goalForTask(p,task)
-  if (!goal || goal.state==='done') return 'completed'
-  if (p.rows('select 1 from durable_goal_wakes where task=? and consumed=0 limit 1',task).length) return 'queued'
-  return 'waiting_for_event'
+  if (!goal) return 'completed'
+  const t = p.one(`select t.*, ${liveProducer} as producer from tasks t where t.id=?`,task)
+  p.run(`update durable_goal_wakes set consumed=1 where task=? and consumed=0 and rowid<=
+    (select through from durable_goal_claims where task=? and epoch=?)`,task,task,t.epoch)
+  p.run('delete from durable_goal_claims where task=? and epoch=?',task,t.epoch)
+  if (goal.state==='done') return 'completed'
+  if (hasPendingOwnerGoalWake(p,task)) return 'queued'
+  if (t.producer) return 'waiting_for_event'
+  blockForEvidence(p,task,t.thread,t.epoch)
+  return 'blocked'
 }
 
 // A worker can nominate receipts, never write an assessment.
@@ -153,9 +224,10 @@ export function continueOwnerGoal(p:Pack, thread:string, task:string, key:string
     }
     const goal = p.rows(`select 1 from durable_goal_tasks g join tasks t on t.id=g.task
       join roots r on r.id=t.root join app_threads h on h.id=t.thread and h.owner=t.owner
-      where t.id=? and t.thread=? and t.state='waiting_for_event' and r.cancelled=0`,task,thread)[0]
+      where t.id=? and t.thread=? and h.peer is null and r.cancelled=0
+        and (t.state='waiting_for_event' or t.state='blocked' and ${evidenceBlock})`,task,thread)[0]
     if (!goal || !signalOwnerGoal(p,task,key,note))
-      throw Error('This goal is not waiting for evidence in this chat, or its continuation limit was reached.')
+      throw Error('This goal is not waiting for evidence in this chat.')
     p.run('insert into commands values(?,?)',key,task)
     return task
   })

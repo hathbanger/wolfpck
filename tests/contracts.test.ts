@@ -1146,13 +1146,26 @@ test('owner requests in one chat get independent allowances and explicit retry r
   assert.throws(() => p.reserve(run), /allowance/)
   p.finish(run,'blocked')
   p.event(a,run.id,'system','error',{text:'Root job budget exhausted'})
-  p.tx(() => p.retry(run.id))
-  assert.throws(() => p.tx(() => p.retry(run.id)))
+  const overlappingRoot = p.one('select root from tasks where id=?', overlapping).root
+  const budget = (root: string) => p.one('select requests, ms, budget_windows from roots where id=?', root)
+  const originalBudget = budget(task.root)
+  const overlappingBudget = budget(overlappingRoot)
+  const exhaustedBudget = budget(run.root)
+  assert.throws(() => p.tx(() => p.retry(run.id)), /Only the owner/)
+  assert.deepEqual(budget(run.root), exhaustedBudget)
+  assert.equal(p.one('select count(*) n from job_budget_renewals').n, 0)
+
+  // The authenticated retry command passes this flag after checking access.
+  p.tx(() => p.retry(run.id, true))
+  assert.throws(() => p.tx(() => p.retry(run.id, true)))
   const resumed = p.claim()!
   assert.equal(resumed.id, run.id)
+  assert.equal(resumed.root, run.root)
   p.reserve(resumed)
-  assert.equal(p.one('select requests from roots where id=?', resumed.root).requests,limits.requests+2)
-  assert.equal(p.one('select budget_windows from roots where id=?', task.root).budget_windows,1)
+  assert.equal(budget(run.root).requests, limits.requests + 2)
+  assert.equal(budget(run.root).budget_windows, 2)
+  assert.deepEqual(budget(task.root), originalBudget)
+  assert.deepEqual(budget(overlappingRoot), overlappingBudget)
 })
 
 test('v45 personal chat roots migrate with their usage, while background roots keep their limit', t => {

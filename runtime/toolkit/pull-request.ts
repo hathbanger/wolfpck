@@ -517,7 +517,7 @@ export async function pullRequest(
     if (action==='open') checkpoint?.({repository:repo,base,revision:sha,branch:result.branch,stage,head})
   }
   note('checkout')
-  const workspace = openPrJobWorkspace(p.dir, {
+  const workspace = await openPrJobWorkspace(p.dir, {
     pack: p.id, repository: repo, task: draftTask ?? c.run, branch: result.branch,
     revision: sha, baseRevision: input.baseRevision, publication: !!publication,
   })
@@ -921,7 +921,7 @@ export async function pullRequest(
     try {
       if (savedEdits && draftScope && !result.draftSaved)
         p.run('delete from pr_job_drafts where task=? and repository=? and target=? and branch=? and revision=? and base_revision=? and edits=?',...draftScope,savedEdits)
-      workspace.close()
+      await workspace.close()
     } finally {
       if (publication && ownsPublication) activePublications.delete(publication)
     }

@@ -1,7 +1,9 @@
 import { z } from 'zod'
-import { settleClearedConversationWork } from './conversation-work.ts'
+import { conversationHasUnconfirmedEffects, settleClearedConversationWork } from './conversation-work.ts'
+import { taskExpired } from './source-context.ts'
 import { githubLinkStates } from './github-link-states.ts'
-import type { Pack } from './store.ts'
+import { accountReadUnavailable, accountSignInExpired, accountSignInNeeded, accountTurnBusy } from './account-errors.ts'
+import { limits, type Pack } from './store.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { scrub } from './toolkit/contracts.ts'
 
@@ -37,19 +39,13 @@ type LinkStates = (p: Pack, urls: string[]) => Promise<Record<string, { state: s
 
 const stuck = ['blocked', 'interrupted', 'waiting_for_input']
 const busy = ['running', 'queued', 'waiting_for_teammate']
-const transient = [
-  /Codex is finishing a previous turn/i,
-  /initialize timed out/i,
-  /couldn.t read the account from Codex/i,
-  /Specialist evidence changed during this turn/i,
-]
-const done = new Set(['Merged', 'Closed'])
+const preDispatchFailures = new Set([accountTurnBusy, accountReadUnavailable, 'initialize timed out'])
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
 const plain = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 function eventBody(body: string | null) {
   try {
-    return (JSON.parse(body ?? '{}') ?? {}) as { text?: unknown; codexRpcTimeout?: unknown }
+    return (JSON.parse(body ?? '{}') ?? {}) as { text?: unknown; codexRpcTimeout?: unknown; budgetLimit?: unknown; providerLimit?: unknown; repairAgent?: unknown; repairWorkspace?: unknown }
   } catch {
     return {}
   }
@@ -60,15 +56,13 @@ function text(body: string | null) {
   return typeof value === 'string' ? value : ''
 }
 
-function codexRecovery(method: unknown, reason: string, attempted: boolean) {
+function codexRecovery(method: unknown, reason: string) {
   if (method === 'thread/start' || reason === 'thread/start timed out')
     return 'Codex didn’t confirm it opened a chat. This attempt stopped before sending the task.'
   if (method === 'thread/resume' || reason === 'thread/resume timed out')
     return 'Codex didn’t confirm it reopened the chat. This attempt stopped before sending the task.'
   if (method === 'initialize' || reason === 'initialize timed out' || /couldn.t read the account from Codex/i.test(reason))
-    return attempted
-      ? 'Codex still couldn’t connect after Wolfpack tried to recover.'
-      : 'Wolfpack couldn’t connect to Codex.'
+    return 'Wolfpack couldn’t connect to Codex.'
 }
 
 function questionFromCard(card: { id: string; version: number; scope: string }) {
@@ -112,19 +106,12 @@ function candidates(p: Pack) {
 }
 
 export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStates): Promise<DeckItem[]> {
-  const rows = candidates(p)
-  const refsByRoot = new Map(rows.map((r) => [r.root, refsIn(String(r.input ?? ''))]))
-  const urls = [...new Set([...refsByRoot.values()].flat().map((r) => r.url))]
+  const initial = candidates(p)
+  const urls = [...new Set(initial.flatMap(r => refsIn(String(r.input ?? '')).map(ref => ref.url)))]
   const states: Record<string, { state: string; checked?: number }> = {}
   for (let i = 0; i < urls.length; i += 32) Object.assign(states, await linkStates(p, urls.slice(i, i + 32)).catch(() => ({})))
-  return rows.map((r) => {
-    const last = p.rows(
-      `select e.kind,e.body,e.at,e.author from events e join tasks t on t.id=e.task
-        where t.root=? and e.kind in ('error','outcome') and json_extract(e.body,'$.deckCleared') is null
-          and json_extract(e.body,'$.deckRestored') is null and json_extract(e.body,'$.deckResumed') is null
-        order by e.rowid desc limit 1`,
-      r.root,
-    )[0]
+  return (urls.length ? candidates(p) : initial).map((r) => {
+    const last = latestStop(p, r.root)
     const at = p.rows('select max(e.at) at from events e join tasks t on t.id=e.task where t.root=?', r.root)[0]?.at ?? 0
     const fromOwner = p.rows(
       "select 1 from events e join tasks t on t.id=e.task where t.root=? and e.author='owner' and e.kind='text' limit 1",
@@ -140,24 +127,35 @@ export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStat
         where t.root=? and e.kind='text' and e.author=t.owner order by e.rowid desc limit 1`,
       r.root,
     )[0]
-    const refs = (refsByRoot.get(r.root) ?? []).map((ref) => ({ ...ref, state: states[ref.url]?.state ?? 'Unknown',
+    const refs = refsIn(String(r.input ?? '')).map((ref) => ({ ...ref, state: states[ref.url]?.state ?? 'Unknown',
       ...(states[ref.url]?.checked !== undefined && {checked:states[ref.url].checked}) }))
     const reason = plain(text(last?.body ?? null))
-    const attempted = automaticRetryRecorded(p, r.root)
+    const retry = retryRecord(p, r.root)
     const codexMessage = last?.kind === 'error' && last.author === 'system'
-      ? codexRecovery(eventBody(last.body).codexRpcTimeout, reason, attempted)
+      ? codexRecovery(eventBody(last.body).codexRpcTimeout, reason)
       : undefined
     const uncertain = unconfirmed(p, r.root)
-    const canResume = !resumeBlocked(p, r.root) && !hasPendingDecision(p, r.root)
-    const safeToAutomate = canResume && !uncertain.length
-    const watchResolved = safeToAutomate && supersededWatchCheck(p, r.root)
+    const reconcile = conversationHasUnconfirmedEffects(p, r.root) || ambiguousDispatch(last)
+    const prerequisite = missingPrerequisite(p, r.root, last)
+    const exhausted = !!eventBody(last?.body ?? null).budgetLimit || !retryBudgetAvailable(p, r.root)
+    const canResume = r.state !== 'waiting_for_input' && !reconcile && !hasPendingDecision(p, r.root) && !prerequisite && !exhausted
+    const watchResolved = canResume && supersededWatchCheck(p, r.root)
+    const eligible = r.state === 'blocked' && safeStartupFailure(last, r.id)
+    const safeReplay = canResume && eligible && !retry && noPriorEffects(p, r.root)
     const kind: DeckKind = card
       ? 'question'
-      : safeToAutomate && (watchResolved || refs.length && refs.every((ref) => done.has(ref.state)))
+      : watchResolved
         ? 'finished'
-        : safeToAutomate && !attempted && transient.some((t) => t.test(reason))
+        : safeReplay
           ? 'retry'
           : 'decide'
+    const recovery = reconcile ? 'Reconcile the original receiving side before retrying.'
+      : prerequisite ?? (exhausted ? 'The existing job budget is exhausted.'
+        : eligible && retry === 'queued' ? 'The one automatic retry has been used.'
+          : eligible && !retry && !safeReplay ? 'Prior work is recorded; Wolfpack will not replay the whole task automatically.' : undefined)
+    const attempt = retry === 'queued' ? 'Automatic retry record: 1 queued; this does not confirm execution.'
+      : retry === 'failed' ? 'Automatic retry record: 1 queue attempt failed; no retry was queued.'
+        : 'Total attempt count is unknown.'
     return {
       root: r.root,
       task: r.id,
@@ -168,7 +166,11 @@ export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStat
       fromOwner,
       canResume,
       ask: clip(plain(String(r.input ?? '')), 400),
-      reason: watchResolved || codexMessage || clip(reason || (r.state === 'interrupted' ? 'The task stopped before it finished.' : 'The task stopped.'), 400),
+      reason: watchResolved || [
+        recovery,
+        clip(scrub(codexMessage || reason || (r.state === 'interrupted' ? 'The task stopped before it finished.' : 'The task stopped.')), 400),
+        ...(kind !== 'finished' ? [attempt] : []),
+      ].filter(Boolean).join(' '),
       ...(codexMessage && reason && { technicalReason: clip(reason, 400) }),
       said: clip(plain(text(said?.body ?? null)), 400),
       refs,
@@ -185,15 +187,52 @@ function unconfirmed(p: Pack, root: string): DeckUnconfirmed[] {
     .map((r) => ({ tool: String(r.tool), count: Number(r.n) }))
 }
 
-const plural = (u: DeckUnconfirmed) => (u.count === 1 ? `a ${u.tool} call` : `${u.count} ${u.tool} calls`)
+function latestStop(p: Pack, root: string) {
+  return p.rows(`select e.task,e.kind,e.body,e.author from events e join tasks t on t.id=e.task
+    where t.root=? and e.kind in ('error','outcome') and json_extract(e.body,'$.deckCleared') is null
+      and json_extract(e.body,'$.deckRestored') is null and json_extract(e.body,'$.deckResumed') is null
+    order by e.rowid desc limit 1`, root)[0]
+}
 
-function resumeBlocked(p: Pack, root: string) {
-  return p.rows(
-    `select 1 from operations o join tasks t on t.id=o.task where t.root=? and o.state in ('unknown','executing')
-      union all select 1 from outbox where json_extract(body,'$.root')=? and state in ('unknown','attempting','awaiting_receipt')
-      union all select 1 from kit_activity where root=? and outcome='running' limit 1`,
-    root, root, root,
-  ).length > 0
+type Stop = ReturnType<typeof latestStop> | undefined
+
+function safeStartupFailure(stop: Stop, task: string) {
+  return stop?.task === task && stop.author === 'system' && stop.kind === 'error' &&
+    preDispatchFailures.has(plain(text(stop.body))) && !eventBody(stop.body).budgetLimit && !ambiguousDispatch(stop)
+}
+
+function ambiguousDispatch(stop: Stop) {
+  return stop?.author === 'system' && stop.kind === 'error' &&
+    (eventBody(stop.body).codexRpcTimeout === 'turn/start' || plain(text(stop.body)) === 'turn/start timed out')
+}
+
+function missingPrerequisite(p: Pack, root: string, stop: Stop) {
+  const reason = plain(text(stop?.body ?? null))
+  const data = eventBody(stop?.body ?? null)
+  if (/accepted[- ]push evidence/i.test(reason) && /\b(missing|required|409)\b/i.test(reason))
+    return 'Missing prerequisite: accepted-push evidence. Do not retry until it is available.'
+  if (stop?.author === 'system' && (data.repairAgent || data.repairWorkspace || data.providerLimit ||
+    [accountSignInNeeded, accountSignInExpired].some(message => reason.startsWith(message))))
+    return 'A setup or access prerequisite needs to be restored before retrying.'
+  if (stop?.task && taskExpired(p, stop.task)) return 'A referenced source changed or lost access. Obtain fresh authorized evidence before retrying.'
+  if (p.rows('select 1 from task_pauses a join tasks t on t.id=a.task where t.root=? limit 1', root).length)
+    return 'Work is paused. Resume it explicitly before any automatic recovery.'
+  if (p.rows("select 1 from kit_activity where root=? and outcome in ('denied','setup_required','waiting_for_authorization') limit 1", root).length)
+    return 'An access or setup prerequisite was not met. If sharing is needed, ask the owner privately which exact recipients may receive which exact material; do not include private material in the request or send anything without approval and a current grant.'
+}
+
+function noPriorEffects(p: Pack, root: string) {
+  return !p.rows(`select 1 from kit_activity where root=?
+    union all select 1 from operations o join tasks t on t.id=o.task where t.root=?
+    union all select 1 from outbox where json_extract(body,'$.root')=?
+    union all select 1 from segments s join tasks t on t.id=s.task where t.root=?
+    union all select 1 from conversation_deliveries d join tasks t on t.id=d.task where t.root=?
+    union all select 1 from tasks where root=? and depth>0 limit 1`, root, root, root, root, root, root).length
+}
+
+function retryBudgetAvailable(p: Pack, root: string) {
+  return p.rows(`select 1 from roots where id=? and ms<budget_windows*?
+    and (request_limit is null or requests<budget_windows*request_limit)`, root, limits.computeMs).length > 0
 }
 
 function hasPendingDecision(p: Pack, root: string) {
@@ -205,11 +244,11 @@ function hasPendingDecision(p: Pack, root: string) {
 }
 
 function automationBlocked(p: Pack, root: string) {
-  return resumeBlocked(p, root) || unconfirmed(p, root).length > 0 || hasPendingDecision(p, root)
+  return conversationHasUnconfirmedEffects(p, root) || hasPendingDecision(p, root)
 }
 
-function automaticRetryRecorded(p: Pack, root: string) {
-  return p.rows("select 1 from deck_actions where root=? and action='auto_retried'", root).length > 0
+function retryRecord(p: Pack, root: string) {
+  return p.rows("select coalesce(json_extract(detail,'$.status'),'unknown') status from deck_actions where root=? and action='auto_retried'", root)[0]?.status as 'queued' | 'failed' | 'unknown' | undefined
 }
 
 function supersededWatchCheck(p: Pack, root: string) {
@@ -242,7 +281,7 @@ function supersededWatchCheck(p: Pack, root: string) {
     where t.root=? and e.kind='error' and e.author='system'
       and not exists(select 1 from segments where task=t.id)
     order by e.rowid desc limit 1`, root)[0]
-  if (failed && codexRecovery(eventBody(failed.body).codexRpcTimeout, plain(text(failed.body)), false))
+  if (failed && codexRecovery(eventBody(failed.body).codexRpcTimeout, plain(text(failed.body))))
     return 'A later check of ' + name + ' recorded current evidence.'
 }
 
@@ -252,23 +291,17 @@ export function resumeDeckItem(p: Pack, root: string, retry: (task: string) => v
   if (!item) throw Error('This work is no longer waiting on you.')
   if (item.state === 'waiting_for_input') throw Error('Answer the question to continue this work.')
   if (hasPendingDecision(p, id)) throw Error('Open the chat to review the pending decision before continuing.')
-  if (resumeBlocked(p, id))
-    throw Error('A message or outside action from this work is still unconfirmed. Open the chat to check it.')
-  const pending = unconfirmed(p, id)
-  const flagged = p.rows("select id,outcome,finished from kit_activity where root=? and outcome in ('unknown','interrupted')", id)
-  p.run("update kit_activity set outcome='stale',finished=coalesce(finished,?) where root=? and outcome in ('unknown','interrupted')", Date.now(), id)
-  try {
-    retry(item.id)
-  } catch (e) {
-    for (const k of flagged) p.run('update kit_activity set outcome=?,finished=? where id=?', k.outcome, k.finished, k.id)
-    throw e
-  }
+  const stop = latestStop(p, id)
+  if (conversationHasUnconfirmedEffects(p, id) || ambiguousDispatch(stop))
+    throw Error('A prior attempt is still unconfirmed. Check the original receiving side before retrying.')
+  const prerequisite = missingPrerequisite(p, id, stop)
+  if (prerequisite) throw Error(`${prerequisite} Open the original chat to continue once it is resolved.`)
+  if (eventBody(stop?.body ?? null).budgetLimit || !retryBudgetAvailable(p, id))
+    throw Error('The existing job budget is exhausted. Open the original chat to review it.')
+  retry(item.id)
   p.run("delete from deck_actions where root=? and action='restored'", id)
-  const one = pending.length === 1 && pending[0].count === 1
   p.event(item.thread, item.id, 'system', 'outcome', {
-    text: pending.length
-      ? `Resumed from Clear the deck. ${pending.map(plural).join(' and ')} stopped before ${one ? 'its' : 'their'} result was confirmed. Check whether ${one ? 'it' : 'they'} took effect before repeating ${one ? 'it' : 'them'}.`
-      : 'Resumed from Clear the deck.',
+    text: 'Resumed from Clear the deck.',
     deckResumed: id,
   })
   return true
@@ -325,9 +358,6 @@ export function recentlyCleared(p: Pack, since = Date.now() - 7 * 86_400_000): D
     }))
 }
 
-export const finishedNote = (refs: DeckRef[]) =>
-  `Cleared automatically: ${refs.map((r) => `${r.label} ${r.state === 'Merged' ? 'merged' : 'closed'}`).join(', ')}. Restore it from Clear the deck if it still matters.`
-
 export async function sweepDeck(p: Pack, retry: (task: string) => void, linkStates: LinkStates = githubLinkStates) {
   const items = await deckItems(p, linkStates)
   let cleared = 0,
@@ -335,38 +365,93 @@ export async function sweepDeck(p: Pack, retry: (task: string) => void, linkStat
   for (const item of items) {
     if ((item.kind === 'finished' || item.kind === 'retry') && automationBlocked(p, item.root)) continue
     if (item.kind === 'finished') {
+      const stop = latestStop(p, item.root)
+      if (ambiguousDispatch(stop) || missingPrerequisite(p, item.root, stop)) continue
       if (p.rows("select 1 from deck_actions where root=? and action='restored'", item.root).length) continue
       const superseded = supersededWatchCheck(p, item.root)
-      const note = superseded
-        ? superseded + ' Restore this check from Clear the deck if it still matters.'
-        : item.refs.length && item.refs.every(ref => done.has(ref.state)) ? finishedNote(item.refs) : undefined
-      if (note && clearDeckItem(p, item.root, note, true)) cleared++
+      if (superseded && clearDeckItem(p, item.root, superseded + ' Restore this check from Clear the deck if it still matters.', true)) cleared++
     } else if (item.kind === 'retry') {
       const record = (status: 'queued' | 'failed') => p.run(
         "insert into deck_actions(root,action,at,detail) values(?,'auto_retried',?,?)",
         item.root, Date.now(), JSON.stringify({ task: item.task, reason: item.technicalReason ?? item.reason, status }),
       )
+      let queueAttempted = false
       try {
         retried += Number(p.tx(() => {
-          if (automaticRetryRecorded(p, item.root) || automationBlocked(p, item.root)) return false
+          const stop = latestStop(p, item.root)
+          if (retryRecord(p, item.root) || automationBlocked(p, item.root) || missingPrerequisite(p, item.root, stop) ||
+            !safeStartupFailure(stop, item.task) || !retryBudgetAvailable(p, item.root) || !noPriorEffects(p, item.root)) return false
           if (!p.rows(`select 1 from tasks t join roots r on r.id=t.root
-            where t.id=? and t.state in ('blocked','interrupted') and r.cancelled=0
+            join active_agents a on a.id=t.owner join active_threads h on h.id=t.thread
+            where t.id=? and t.state='blocked' and r.cancelled=0
               and not exists(select 1 from tasks busy where busy.root=r.id
                 and busy.state in ('running','queued','waiting_for_teammate'))`, item.task).length) return false
+          queueAttempted = true
           retry(item.task)
           record('queued')
           return true
         }))
-      } catch {
-        if (!automaticRetryRecorded(p, item.root)) record('failed')
+      } catch (error) {
+        if (!queueAttempted) throw error
+        if (!retryRecord(p, item.root)) record('failed')
       }
     }
   }
   return { cleared, retried }
 }
 
+function reconcileObservations(p: Pack, items: DeckItem[]) {
+  const eligible = items.flatMap(item => {
+    if (item.kind !== 'decide' || !item.canResume || item.fromOwner || item.unconfirmed.length) return []
+    const stop = latestStop(p, item.root)
+    if (stop?.task !== item.task || stop.author !== 'system' || stop.kind !== 'error' ||
+      eventBody(stop.body).budgetLimit || missingPrerequisite(p, item.root, stop) || !retryBudgetAvailable(p, item.root) ||
+      p.rows(`select 1 from cards c join tasks t on t.id=c.task where t.root=?
+        union all select 1 from operations o join tasks t on t.id=o.task where t.root=?
+        union all select 1 from tasks where root=? and depth>0
+        union all select 1 from deck_actions where root=? and action='restored' limit 1`, item.root, item.root, item.root, item.root).length) return []
+    const observation = p.rows(`select s.rowid sequence,x.watch,x.generation,w.url,
+        json_extract(s.manifest,'$.deckObservation.head') head
+      from segments s join github_watch_checks x on x.task=s.task
+      join github_watches w on w.id=x.watch and w.generation=x.generation
+      where s.task=? and json_extract(s.manifest,'$.githubWatch')=x.watch
+        and json_extract(s.manifest,'$.deckObservation.generation')=x.generation
+        and json_extract(s.manifest,'$.deckObservation.head')=json_extract(w.snapshot,'$.head')
+        and w.member=? and w.thread=? and w.status in ('watching','finished')
+        and not exists(select 1 from kit_denials d where d.member=w.member and
+          (d.resource in ('github.watch','github.issues') or d.resource in (select value from json_each(w.resources))))
+      order by s.rowid desc limit 1`, item.task, item.agent.id, item.thread)[0]
+    return observation?.head ? [{ item, stop, observation }] : []
+  }).sort((a, b) => b.observation.sequence - a.observation.sequence)
+  const hidden = new Set<string>()
+  const newest = new Map<string, DeckItem>()
+  const superseded: { root: string; task: string; thread: string; watch: string; url: string; head: string; replacementTask: string; receipt?: string }[] = []
+  for (const { item, stop, observation: o } of eligible) {
+    const success = p.rows(`select s.task,k.id receipt from segments s
+      join github_watch_checks x on x.task=s.task join tasks t on t.id=s.task and t.state='completed'
+      join roots r on r.id=t.root and r.cancelled=0
+      join kit_activity k on k.id=json_extract(s.manifest,'$.deckObservation.receipt')
+        and k.run=s.id and k.tool='github.issues' and k.outcome='ok'
+      where x.watch=? and x.generation=? and s.rowid>?
+        and json_extract(s.manifest,'$.githubWatch')=x.watch
+        and json_extract(s.manifest,'$.deckObservation.generation')=x.generation
+        and json_extract(s.manifest,'$.deckObservation.head')=?
+      order by s.rowid desc limit 1`, o.watch, o.generation, o.sequence, o.head)[0]
+    const key = JSON.stringify([o.watch, o.generation, o.head, stop.body])
+    const duplicate = newest.get(key)
+    if (!success && !duplicate) {
+      newest.set(key, item)
+      continue
+    }
+    hidden.add(item.root)
+    superseded.push({ root: item.root, task: item.task, thread: item.thread, watch: o.watch, url: o.url, head: o.head,
+      replacementTask: success?.task ?? duplicate!.task, ...(success && { receipt: success.receipt }) })
+  }
+  return { items: items.filter(item => !hidden.has(item.root)), superseded }
+}
+
 export async function deckState(p: Pack, linkStates: LinkStates = githubLinkStates) {
-  const items = (await deckItems(p, linkStates)).sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at)
-  return { items, cleared: recentlyCleared(p) }
+  const deck = reconcileObservations(p, await deckItems(p, linkStates))
+  return { ...deck, items: deck.items.sort((a, b) => order[a.kind] - order[b.kind] || b.at - a.at), cleared: recentlyCleared(p) }
 }
 const order: Record<DeckKind, number> = { decide: 0, question: 1, retry: 2, finished: 3 }

@@ -2,7 +2,8 @@ import { defaultPackColor } from './pack-colors.ts'
 import { recoverSwarmWaits, releaseOrphanSwarmWaits, swarmSchema } from './swarm-state.ts'
 import { reviewReadySchema } from './apps/watch-review-ready.ts'
 import { coordinationMigration } from './job-coordination.ts'
-import { durableGoalSchema, signalOwnerGoal } from './durable-goals.ts'
+import { jobToolAllowance, jobToolkitCalls, migrateJobBudgetRenewals } from './job-budget-renewals.ts'
+import { claimOwnerGoalWakes, durableGoalSchema, goalForTask, hasPendingOwnerGoalWake, recoverOwnerGoalWaits, signalOwnerGoal } from './durable-goals.ts'
 import { requestedReadOnlyScope } from './read-only.ts'
 import { nativeXHandoffIntent, requestsNativeX } from './x-dm-intent.ts'
 import { connectedMessageIntent, connectedScheduleIntent } from './connected-message.ts'
@@ -746,6 +747,7 @@ export class Pack {
       this.db.exec('pragma user_version=93')
     })
     this.db.exec(durableGoalSchema)
+    migrateJobBudgetRenewals(this)
     this.db.exec(swarmSchema)
     this.db.exec(coordinationMigration)
     if (version < 94) this.tx(() => this.db.exec(`
@@ -804,7 +806,12 @@ export class Pack {
       for (const t of this.rows("select * from tasks where state='running'")) {
         const pending = this.rows(`select 1 from swarm_wakes w join roots r on r.id=?
           where w.task=? and w.consumed=0 and r.cancelled=0 limit 1`,t.root,t.id).length
-        this.finish(t,pending ? 'queued' : 'interrupted',false)
+        const goal = goalForTask(this,t.id)
+        const goalWake = goal && !this.one('select cancelled from roots where id=?',t.root).cancelled &&
+          (goal.state==='done' || hasPendingOwnerGoalWake(this,t.id))
+        const uncertain = goalWake && conversationHasUnconfirmedEffects(this,t.root)
+        this.finish(t,pending || goalWake && !uncertain ? 'queued' : 'interrupted',false)
+        if (uncertain) this.event(t.thread,t.id,'system','error',{text:'Goal wake retained. Reconcile unconfirmed actions before retrying.'})
       }
       recoverSwarmWaits(this)
       for (const op of this.rows(
@@ -1215,7 +1222,8 @@ export class Pack {
     )
     return id
   }
-  retry(id: string) {
+  retry(id: string, ownerRetry = false): string | undefined {
+    if (!this.db.isTransaction) return this.tx(()=>this.retry(id,ownerRetry))
     const t = this.one(
       "select t.*,h.peer,a.name from tasks t join active_threads h on h.id=t.thread join agents a on a.id=t.owner join roots r on r.id=t.root where t.id=? and r.cancelled=0 and t.state in ('interrupted','blocked')",
       id,
@@ -1244,12 +1252,34 @@ export class Pack {
       throw Error('The teammate has not returned an answer yet.')
     if (
       this.rows("select 1 from operations where task=? and state='unknown'", id).length ||
-      (this.rows('select 1 from conversation_work where task=?', id).length &&
+      ((goalForTask(this,id) || this.rows('select 1 from conversation_work where task=?', id).length) &&
         conversationHasUnconfirmedEffects(this, t.root))
     ) throw Error('Reconcile unconfirmed actions before retrying.')
     const previousError = this.rows("select body from events where task=? and kind='error' order by rowid desc limit 1", id)[0]
     const reason = previousError && JSON.parse(previousError.body)
-    if (reason?.budgetLimit || reason?.text === 'Root job budget exhausted') {
+    const modelStopped = reason?.budgetLimit || reason?.text === 'Root job budget exhausted'
+    const privateTask = !!this.rows(`select 1 from app_threads h where h.id=? and h.owner=? and h.peer is null
+      and not exists(select 1 from groups where id=h.id)
+      and not exists(select 1 from issue_build_tasks where task=?)`,t.thread,t.owner,id).length && !t.parent
+    if (privateTask) {
+      const root = this.one('select * from roots where id=?',t.root)
+      const allowance = jobToolAllowance(this,t.root)
+      const toolsExhausted = jobToolkitCalls(this,t.root,allowance) >= this.one('select budget from kit_settings').budget
+      const modelExhausted = root.request_limit!==null && root.requests>=root.budget_windows*root.request_limit
+        || root.ms>=root.budget_windows*limits.computeMs
+      const currentModelStop = modelStopped && reason.budgetEpoch===t.epoch
+      if (toolsExhausted || modelExhausted || currentModelStop) {
+        if (!ownerRetry) throw Error('Only the owner can Continue this private task with a fresh allowance.')
+        if (conversationHasUnconfirmedEffects(this,t.root)) throw Error('Reconcile unconfirmed actions before renewing the allowance.')
+        if (this.rows("select 1 from tasks where root=? and state='running' limit 1",t.root).length)
+          throw Error('Wait for the other active work on this job before renewing its allowance.')
+        this.run('insert into job_budget_renewals values(?,?,?,?,?,?,?)',t.root,allowance+1,id,t.epoch,Date.now(),root.ms,root.requests)
+        // If only Toolkit is exhausted, keep the already usable model allowance.
+        // Never stack unused model windows through repeated Toolkit exhaustion.
+        if (modelExhausted || currentModelStop)
+          this.run('update roots set ms=min(ms,budget_windows*?),budget_windows=budget_windows+1 where id=?',limits.computeMs,t.root)
+      }
+    } else if (modelStopped) {
       // A suspended Mac can return after the whole window has expired. Charge
       // at most that window so one retry grants one usable window.
       this.run(`update roots set ms=min(ms,budget_windows*?),budget_windows=budget_windows+1
@@ -1267,7 +1297,7 @@ export class Pack {
         id,
         t.input,
       )[0]
-    if (request && !this.personalLibrarianRequest(t.thread,t.input,t.name,!!this.rows("select 1 from events where task=? and author='owner' and json_extract(body,'$.slackOwnerDM')=1",id).length)) {
+    if (request && !goalForTask(this,id) && !this.personalLibrarianRequest(t.thread,t.input,t.name,!!this.rows("select 1 from events where task=? and author='owner' and json_extract(body,'$.slackOwnerDM')=1",id).length)) {
       const ask = consultation(
         t.input,
         this.rows('select id,name from roster_agents') as {
@@ -2015,6 +2045,25 @@ export class Pack {
         ...(body.hold ? { heldLabel: body.hold.label } : {}),
       })
   }
+  hasPeerInbox(body: Envelope) {
+    // receive() admits only the exact stored envelope to its addressed member.
+    // The inbox key binds that immutable envelope ID to the verified sender peer.
+    return body.pack === this.id && this.rows(
+      `select 1 from inbox i join agents a on a.peer=i.sender
+       join outbox o on o.id=i.id where a.id=? and i.id=? and o.body=?`,
+      body.from, body.id, JSON.stringify(body),
+    ).length > 0
+  }
+  peerReceiptParent(body: Envelope): Envelope | undefined {
+    if (body.kind !== 'receipt' || body.pack !== this.id) return
+    const row = this.rows("select body from outbox where id=? and state!='cancelled'", body.parent)[0]
+    if (!row) return
+    const sent = envelope.parse(JSON.parse(row.body))
+    if (sent.kind !== 'receipt' && sent.from === body.to && sent.to === body.from &&
+        sent.pack === body.pack && sent.task === body.task && sent.root === body.root &&
+        sent.thread === body.thread && sent.expires === body.expires && this.hasPeerInbox(sent))
+      return sent
+  }
   receive(recipient: string, peer: string, body: Envelope) {
     return this.tx(() => {
       if (
@@ -2027,7 +2076,7 @@ export class Pack {
         this.one('select id from active_threads where id=?', body.thread)
       if (body.kind === 'note' && !canSendTeamNote(this,body.from,body.to))
         throw Error('This teammate is unavailable for Pack messages.')
-      const original = this.one('select body from outbox where id=?', body.id)
+      const original = this.one('select body,state from outbox where id=?', body.id)
       if (original.body !== JSON.stringify(envelope.parse(body)))
         throw Error('Unexpected message body')
       const t = this.one(
@@ -2039,11 +2088,15 @@ export class Pack {
       if (body.kind === 'question' && t.state === 'awaiting_delivery' && !modelReviewStillAuthorized(this, t.id, body.from, recipient))
         throw Error('The registered model review route is no longer authorized.')
       if (
-        (body.kind !== 'receipt' && t.state === 'cancelled') ||
-        body.expires <= now() ||
+        (body.kind !== 'receipt' && (t.state === 'cancelled' || body.expires <= now())) ||
         this.one('select cancelled from roots where id=?', t.root).cancelled
       )
         throw Error('Expired or stopped assignment')
+      if (body.kind === 'receipt' && body.expires <= now()) {
+        this.one('select id from active_agents where id=?', body.from)
+        this.one('select id from active_agents where id=?', body.to)
+        this.one('select id from active_threads where id=?', body.thread)
+      }
       if (body.artifact) {
         const report = this.one(
           'select content from reports where id=? and version=? and task=?',
@@ -2055,21 +2108,17 @@ export class Pack {
           throw Error('Artifact changed')
       }
       if (body.kind === 'receipt') {
-        const sent: Envelope = JSON.parse(
-          this.one('select body from outbox where id=?', body.parent).body,
-        )
-        if (
-          sent.from !== recipient ||
-          sent.to !== body.from ||
-          sent.task !== t.id
-        )
-          throw Error('Unmatched receipt')
-        this.run(
-          "update outbox set state='persisted',confirmed_at=coalesce(confirmed_at,cast(unixepoch('subsec')*1000 as integer)) where id in (?,?)",
+        const sent = this.peerReceiptParent(body)
+        if (!sent || original.state === 'cancelled') throw Error('Unmatched receipt')
+        const confirmed = this.run(
+          "update outbox set state='persisted',confirmed_at=coalesce(confirmed_at,cast(unixepoch('subsec')*1000 as integer)) where id=? and state!='persisted'",
           sent.id,
+        ).changes
+        this.run(
+          "update outbox set state='persisted',confirmed_at=coalesce(confirmed_at,cast(unixepoch('subsec')*1000 as integer)) where id=? and state!='persisted'",
           body.id,
         )
-        if (sent.kind === 'question' && sent.hold) {
+        if (confirmed && sent.kind === 'question' && sent.hold) {
           const h = this.one(
             'select h.task,t.thread from message_handoffs h join held_messages m on h.child=m.child join tasks t on t.id=h.task where h.child=? and h.recipient=?',
             sent.task,
@@ -2201,7 +2250,7 @@ export class Pack {
       )[0]
       if (prior)
         this.run(
-          "update outbox set state='queued',tries=0,next=0 where id=?",
+          "update outbox set state='queued',tries=0,next=0 where id=? and state not in ('persisted','cancelled')",
           prior.id,
         )
       else
@@ -2273,8 +2322,10 @@ export class Pack {
     return event
   }
 
-  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true) {
+  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true): Row | undefined {
+    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds))
     if (this.one('select paused from pack').paused) return
+    recoverOwnerGoalWaits(this)
     // Ordinary work and repairs can share the watcher with a read-only poll.
     // Review requests, draft promotion and merge require an exclusive poll.
     // Read-only Builder consultations have isolated provider sessions and cannot write to GitHub.
@@ -2390,8 +2441,8 @@ export class Pack {
       now(),
       t.id,
     )
-    this.run('update durable_goal_wakes set consumed=1 where task=? and consumed=0',t.id)
     const claimed = this.one('select * from tasks where id=?', t.id)
+    claimOwnerGoalWakes(this,t.id,claimed.epoch)
     this.run('update swarm_wakes set claim_epoch=? where task=? and consumed=0',claimed.epoch,t.id)
     this.run('delete from swarm_waits where task=?',t.id)
     if (t.observation_during_repair || t.observation_during_work) claimed.observationOnly = true

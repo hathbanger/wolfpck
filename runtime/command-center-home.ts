@@ -125,6 +125,7 @@ async function projectDeck(p: Pack) {
   return {
     items:deck.items.map(item=>({...item,...destination})),
     cleared:deck.cleared.map(item=>({...item,...destination})),
+    superseded:deck.superseded.map(item=>({...item,...destination})),
   }
 }
 
@@ -132,6 +133,7 @@ function combineDecks(rows: Awaited<ReturnType<typeof projectDeck>>[]) {
   return {
     items:rows.flatMap(row=>row.items).sort((a,b)=>a.at===b.at ? a.root.localeCompare(b.root) : b.at-a.at),
     cleared:rows.flatMap(row=>row.cleared).sort((a,b)=>b.at-a.at).slice(0,40),
+    superseded:rows.flatMap(row=>row.superseded),
   }
 }
 
@@ -171,6 +173,7 @@ export async function commandCenterHome(projects: readonly Pack[], includeRoutin
       chats:includeRecentChats ? recentChats(p,destination) : [],
       items:deck.items,
       cleared:deck.cleared,
+      superseded:deck.superseded,
       work:work.slice(0,8).map(({id,thread,state,at,agent,title})=>({
         ...destination,id,thread,state,at:Number(at),agent,title:label(title) || 'Open work',
       })),
