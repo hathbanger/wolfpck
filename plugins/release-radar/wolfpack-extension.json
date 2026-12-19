@@ -1,0 +1,26 @@
+{
+  "id": "release-radar",
+  "name": "Release radar",
+  "version": "0.1.0",
+  "description": "What upstream projects shipped recently: GitHub releases from the last N days per repository, with highlights from the notes, the latest release overall and a flag when the notes mention breaking changes, migrations, removals or deprecations.",
+  "wolfpack": ">=0.1.0",
+  "main": "index.ts",
+  "permissions": {
+    "network": [
+      "api.github.com"
+    ],
+    "secrets": [
+      "GITHUB_TOKEN"
+    ],
+    "commands": [],
+    "files": []
+  },
+  "settings": {
+    "repos": {
+      "type": "string",
+      "label": "Default repositories",
+      "description": "Comma- or space-separated owner/repo names release-radar.check uses when an agent does not pass any.",
+      "default": "openai/codex, electron/electron, nodejs/node"
+    }
+  }
+}

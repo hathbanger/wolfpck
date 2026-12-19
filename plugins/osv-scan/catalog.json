@@ -1,0 +1,9 @@
+{
+  "tagline": "Known vulnerabilities and fixed versions for your lockfiles, across npm, Rust, Go and Python.",
+  "tags": [
+    "security",
+    "dependencies",
+    "vulnerabilities",
+    "engineering"
+  ]
+}

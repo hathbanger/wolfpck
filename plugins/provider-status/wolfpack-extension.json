@@ -1,0 +1,29 @@
+{
+  "id": "provider-status",
+  "name": "Provider status",
+  "version": "0.1.0",
+  "description": "Current status of the services agents depend on (OpenAI, Anthropic, GitHub, Cloudflare, npm and Fly.io) from their public status pages: overall indicator, degraded components, active incidents and maintenance in progress or due within 24 hours.",
+  "wolfpack": ">=0.1.0",
+  "main": "index.ts",
+  "permissions": {
+    "network": [
+      "status.openai.com",
+      "status.claude.com",
+      "www.githubstatus.com",
+      "www.cloudflarestatus.com",
+      "status.npmjs.org",
+      "status.flyio.net"
+    ],
+    "secrets": [],
+    "commands": [],
+    "files": []
+  },
+  "settings": {
+    "providers": {
+      "type": "string",
+      "label": "Default providers",
+      "description": "Comma- or space-separated providers provider-status.check reads when an agent does not name any: openai, anthropic, github, cloudflare, npm, fly. Empty means all of them.",
+      "default": ""
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "osv-scan",
+  "name": "OSV vulnerability scan",
+  "version": "0.1.0",
+  "description": "Known vulnerabilities for exact dependency versions across npm, crates.io, Go, PyPI, RubyGems and Maven, from the free OSV.dev database: advisory ids, CVE and GHSA aliases, severity and the first fixed version. Reads the homebase lockfiles when no packages are named.",
+  "wolfpack": ">=0.1.0",
+  "main": "index.ts",
+  "permissions": {
+    "network": [
+      "api.osv.dev"
+    ],
+    "secrets": [],
+    "commands": [],
+    "files": [
+      "<homebase>/package-lock.json",
+      "<homebase>/Cargo.lock",
+      "<homebase>/go.sum",
+      "<homebase>/requirements.txt"
+    ]
+  },
+  "settings": {}
+}

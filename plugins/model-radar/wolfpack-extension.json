@@ -1,0 +1,24 @@
+{
+  "id": "model-radar",
+  "name": "Model radar",
+  "version": "0.1.0",
+  "description": "New and retiring LLMs on OpenRouter, and side-by-side comparisons: context length, price per 1M input and output tokens, modalities, and tool, reasoning and structured output support, or the cheapest models that meet your needs.",
+  "wolfpack": ">=0.1.0",
+  "main": "index.ts",
+  "permissions": {
+    "network": [
+      "openrouter.ai"
+    ],
+    "secrets": [],
+    "commands": [],
+    "files": []
+  },
+  "settings": {
+    "providers": {
+      "type": "string",
+      "label": "Default providers",
+      "description": "Comma- or space-separated OpenRouter id prefixes model-radar.new and model-radar.compare use when an agent does not name any, for example: openai, anthropic, google. Empty means every provider.",
+      "default": ""
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "tagline": "Your domains' DNS as two public resolvers see it, with propagation, DNSSEC, SPF and DMARC checks.",
+  "tags": [
+    "operations",
+    "dns",
+    "domains",
+    "email"
+  ]
+}

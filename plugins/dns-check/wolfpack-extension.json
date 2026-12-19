@@ -1,0 +1,25 @@
+{
+  "id": "dns-check",
+  "name": "DNS check",
+  "version": "0.1.0",
+  "description": "DNS records for your domains as Cloudflare and Google public resolvers see them, side by side: answers, TTLs, DNSSEC, NXDOMAIN, propagation disagreements, SPF and DMARC, and assertions for expected values such as an IP or a verification token.",
+  "wolfpack": ">=0.1.0",
+  "main": "index.ts",
+  "permissions": {
+    "network": [
+      "cloudflare-dns.com",
+      "dns.google"
+    ],
+    "secrets": [],
+    "commands": [],
+    "files": []
+  },
+  "settings": {
+    "domains": {
+      "type": "string",
+      "label": "Default domains",
+      "description": "Comma- or space-separated domains dns-check.lookup uses when an agent does not pass any. A URL is reduced to its host.",
+      "default": ""
+    }
+  }
+}
