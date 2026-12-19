@@ -11,7 +11,7 @@ permissions:
   contents: write
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       created: ${{ steps.tag.outputs.created }}
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ vars.CI_RUNNER == '' && 'npm' || '' }}
       - run: npm ci
       - name: Import Developer ID certificate
         if: ${{ env.MAC_CERT_P12 != '' }}

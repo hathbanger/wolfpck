@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   scope:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 3
     outputs:
       scope: ${{ steps.select.outputs.scope }}
@@ -27,7 +27,7 @@ jobs:
   checks:
     needs: scope
     if: ${{ needs.scope.outputs.scope != 'docs' }}
-    runs-on: ${{ needs.scope.outputs.scope == 'renderer' && 'ubuntu-latest' || 'macos-15' }}
+    runs-on: ${{ vars.CI_RUNNER || (needs.scope.outputs.scope == 'renderer' && 'ubuntu-latest' || 'macos-15') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ vars.CI_RUNNER == '' && 'npm' || '' }}
       - if: ${{ needs.scope.outputs.scope == 'full' }}
         run: npm ci
       - if: ${{ needs.scope.outputs.scope != 'full' }}
@@ -83,7 +83,7 @@ jobs:
   test:
     needs: [scope, checks]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7

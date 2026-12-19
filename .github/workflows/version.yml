@@ -12,15 +12,19 @@ permissions:
 jobs:
   version:
     if: ${{ vars.WOLFPACK_VERSION_PRS == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
+      - name: Keep credentials out of the runner's home
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          printf 'HOME=%s\n' "$RUNNER_TEMP/home" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           ssh-key: ${{ secrets.VERSION_DEPLOY_KEY }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ vars.CI_RUNNER == '' && 'npm' || '' }}
       - run: npm ci --ignore-scripts
       - uses: changesets/action@v2
         with:

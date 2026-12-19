@@ -91,3 +91,20 @@ curl -fsSL https://wolfpck.app/releases/latest.json
 WOLFPACK_NO_OPEN=1 sh -c "$(curl -fsSL https://wolfpck.app/install)"
 wolfpack --help
 ```
+
+## Running workflows on a self-hosted runner
+
+Every workflow job (except the signed Mac release) runs on `${{ vars.CI_RUNNER || <GitHub-hosted default> }}`. Set the repository variable `CI_RUNNER` to a self-hosted runner label to run CI, versioning, the public sync and releases on your own machine without using Actions minutes. Delete the variable to go back to GitHub-hosted runners. Nothing else changes: the `test` check the `main` ruleset requires still comes from GitHub Actions.
+
+Register a runner on macOS:
+
+```sh
+mkdir ~/actions-runner-wolfpack && cd ~/actions-runner-wolfpack
+curl -fsSL -o runner.tgz https://github.com/actions/runner/releases/download/v<version>/actions-runner-osx-arm64-<version>.tar.gz
+tar xzf runner.tgz && rm runner.tgz
+./config.sh --url https://github.com/<owner>/<repo> --token "$(gh api -X POST repos/<owner>/<repo>/actions/runners/registration-token -q .token)" --labels wolfpack-local --unattended
+./svc.sh install && ./svc.sh start
+gh variable set CI_RUNNER --body wolfpack-local
+```
+
+Jobs run as your user, with PR code from the owner, agents and Dependabot. While `CI_RUNNER` is set, `setup-node` skips the Actions npm cache: the runner keeps its own `~/.npm`, and uploading it can mean many gigabytes. The version and public sync jobs point `HOME` at the job's temporary folder, so deploy keys and git identity never touch your own `~/.ssh` or `~/.gitconfig`. Stop with `./svc.sh stop`, and remove with `./svc.sh uninstall` and `./config.sh remove --token <removal token>`.
