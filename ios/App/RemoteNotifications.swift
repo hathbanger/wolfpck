@@ -130,8 +130,13 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        // Reports deserve their own alert even when the owner is in another chat.
+        if let data = notification.request.content.userInfo["wolfpack"] as? [String: String], data["kind"] == "report",
+           await MainActor.run(body: { RemoteNotifications.shared.enabled }) {
+            return [.banner, .list, .sound]
+        }
         // Open chats already use the app's in-conversation and cross-chat feedback.
-        []
+        return []
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

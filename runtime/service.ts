@@ -12,6 +12,7 @@ import { telegramOwnerAnswer, telegramOwnerMessage, telegramOwnerReplies, telegr
 import { commandCenterPack } from './command-center-id.ts'
 import { deploymentDrainMessage } from './deployment-maintenance.ts'
 import { chiefNotifications } from './chief-notifications.ts'
+import { reportNotifications } from './report-notifications.ts'
 import { alphaReplyAccess, chiefChat, chiefConnectorMessage, chiefConnectorReplies, chiefTelegramAnswer, chiefMessage, linkCommandCenter, commandCenterState, refreshCommandCenterBrief, routineOutcomes, setupCommandCenter, syncAlphaReceipts, syncChiefReceipts } from './command-center.ts'
 import { answerSlackQuestion, slackConversation, slackDMReplies, slackDMVerdict } from './slack-dm.ts'
 import { acknowledgeSlackChannelReport, slackChannelMessage, slackChannelReplies, slackChannelReports, slackChannelScope, slackUser } from './slack-channel.ts'
@@ -252,6 +253,8 @@ for (const p of packs) {
 }
 const desktopFeed = desktopMessages()
 const chiefFeed = chiefNotifications()
+const reportFeed = reportNotifications()
+for (const p of packs) reportFeed.watch(p)
 for (const p of packs) if (p !== commandCenter) desktopFeed.watch(p)
 if (commandCenter) chiefFeed.watch(commandCenter)
 if (workshop) {installSkillTables(workshop);installReviews(workshop);installHomebaseAuditor(workshop)}
@@ -686,6 +689,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   if (action === 'commandCenterSetup') {
     commandCenter = setupCommandCenter(base,packs)
     chiefFeed.watch(commandCenter)
+    reportFeed.watch(commandCenter)
     return {pack:commandCenterPack,thread:chiefChat(commandCenter)!.thread}
   }
   if (action === 'chiefForwardOptions') return chiefForwardOptions(commandCenter,releaseProjectPacks(),a)
@@ -730,6 +734,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     if (!workshop) {
       workshop = createWorkshop(base,packs)
       desktopFeed.watch(workshop)
+      reportFeed.watch(workshop)
       installSkillTables(workshop)
       installReviews(workshop)
       installHomebaseAuditor(workshop)
@@ -745,6 +750,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     if (source && !remotePathAllowed(existsSync(source) ? realpathSync(source) : source)) throw Error('This location is outside the folders this server lets browsers and phones use.')
     workshop = createWorkshop(base,packs,source,a.adopt ? uid(a.adopt) : undefined)
     desktopFeed.watch(workshop)
+    reportFeed.watch(workshop)
     installSkillTables(workshop)
     installReviews(workshop)
     installHomebaseAuditor(workshop)
@@ -833,6 +839,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       }
       packs.add(p)
       desktopFeed.watch(p)
+      reportFeed.watch(p)
       connectWorkshop(packs)
       provisionPackResident(p)
       await syncHomebase(p)
@@ -2437,7 +2444,15 @@ const indexTimer = setInterval(() => {
     dependencyWatches.dispatch(workshop,packs)
   }
   for (const p of packs) {
-    for (const notice of p===commandCenter ? [] : desktopFeed.collect(p)) {
+    const reportEvents = new Set<string>()
+    try {
+      for (const {token,notice} of reportFeed.collect(p)) {
+        host.notice(notice)
+        reportFeed.acknowledge(p,token)
+        reportEvents.add(notice.event)
+      }
+    } catch (error) { console.error('Report notification:', error instanceof Error ? error.message : 'unexpected error') }
+    for (const notice of p===commandCenter ? [] : desktopFeed.collect(p, reportEvents)) {
       host.notice(notice)
     }
     dispatchRoutine(p)

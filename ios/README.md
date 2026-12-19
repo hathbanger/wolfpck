@@ -157,7 +157,7 @@ cd ios/WolfpackKit && swift test
 
 ## iPhone push notifications
 
-Open **Settings → Notifications → iPhone push notifications** and allow alerts in the iPhone prompt. Push uses the paired server while Wolfpack is in the background. Alerts show a generic message, and tapping one opens the chat after the app unlocks. **Agent message banners** controls the separate in-app banners.
+Open **Settings → Notifications → iPhone push notifications** and allow alerts in the iPhone prompt. Push uses the paired server while Wolfpack is in the background. New reports also alert the owner's registered phone while Wolfpack is open. Alerts show a generic message, and tapping one opens the receiving chat after the app unlocks. **Agent message banners** controls the separate in-app banners.
 
 If the connection drops while opening an alert, Wolfpack keeps the current chat available and retries the original message. Tap **Cancel** to stay where you are. An alert for your current chat brings its message into view even if the reply reader or search is open. Your draft and search text are preserved.
 

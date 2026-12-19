@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync, verify } from 'node:crypto'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
-import { connect, createServer } from 'node:http2'
+import { connect, createServer, type ServerHttp2Stream } from 'node:http2'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -131,4 +131,63 @@ test('APNs provider delivers a signed and private alert for eligible live events
   assert.equal(Buffer.concat(chunks).toString(), pushPayload(destination).body)
   await delay(15)
   assert.deepEqual(errors, [])
+})
+
+test('report alerts are distinct, owner-only, and retry a transient failure across restart without resending accepted reports', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'wolfpack-report-push-'))
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  writeFileSync(join(root, 'apns-key.p8'), privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 })
+  writeFileSync(join(root, 'apns.json'), JSON.stringify({ teamId: 'DEMO123456', keyId: 'DEMO654321' }))
+  const http = createServer()
+  const listening = once(http, 'listening')
+  http.listen(0, '127.0.0.1')
+  await listening
+  const port = (http.address() as { port: number }).port
+  const d = devices(join(root, 'server.sqlite'))
+  const errors: string[] = []
+  const start = () => iosPush(root,d,event=>errors.push(event),()=>connect('http://127.0.0.1:'+port))
+  let push = start()
+  t.after(()=>{push.close();d.close();http.close();rmSync(root,{recursive:true,force:true})})
+  const admin = d.add('Owner phone','admin'), other = d.add('Operator phone','operator')
+  d.configure({remote:true})
+  push.register(admin.id,'ab'.repeat(32),'development')
+  push.register(other.id,'cd'.repeat(32),'development')
+  const first = {pack:'pack',thread:'thread',event:'first',report:'a'.repeat(64),title:'Private report',body:'Private contents'}
+  const second = {...first,event:'second',report:'b'.repeat(64)}
+  const seen: {event:string;collapse:string;path:string;body:string;expiration:number}[] = []
+  http.on('stream',async(stream:ServerHttp2Stream,headers)=>{
+    const chunks:Buffer[]=[]
+    for await(const chunk of stream)chunks.push(chunk)
+    const body=Buffer.concat(chunks).toString()
+    const event=JSON.parse(body).wolfpack.event
+    seen.push({event,collapse:String(headers['apns-collapse-id']),path:String(headers[':path']),body,
+      expiration:Number(headers['apns-expiration'])})
+    const fail=event==='second' && seen.filter(row=>row.event==='second').length===1
+    stream.respond({':status':fail?503:200});stream.end()
+  })
+  const until=async(predicate:()=>boolean)=>{
+    const deadline=Date.now()+9000
+    while(!predicate()&&Date.now()<deadline)await delay(25)
+    assert.ok(predicate(),'Expected a report delivery receipt')
+  }
+  push.notify(first);push.notify(second);push.notify(first)
+  await until(()=>seen.length===2 && errors.length===1)
+  push.close()
+  push=start()
+  // Replaying the same source pages after a restart must preserve the receipts.
+  push.notify(first);push.notify(second)
+  await until(()=>seen.length===3)
+  await delay(50)
+  assert.deepEqual(seen.map(r=>r.event),['first','second','second'])
+  assert.notEqual(seen[0].collapse,seen[1].collapse)
+  assert.equal(seen[1].collapse,seen[2].collapse)
+  assert.ok(seen.every(r=>r.path==='/3/device/'+'ab'.repeat(32)))
+  assert.ok(seen.every(r=>r.expiration-Math.floor(Date.now()/1000)>86_380))
+  const body=JSON.parse(seen[0].body)
+  assert.equal(body.aps.alert.body,'A report is ready.')
+  assert.deepEqual(body.wolfpack,{pack:'pack',thread:'thread',event:'first',kind:'report'})
+  assert.ok(!seen[0].body.includes('Private'))
+  push.notify(first);push.notify(second)
+  await delay(100)
+  assert.equal(seen.length,3)
 })

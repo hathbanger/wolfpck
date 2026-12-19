@@ -9,13 +9,15 @@ export function desktopMessages() {
   function watch(p: Pack) {
     if (!cursors.has(p)) cursors.set(p, latest(p))
   }
-  function collect(p: Pack) {
+  function collect(p: Pack, reportEvents = new Set<string>()) {
     const after = cursors.get(p)
     const end = latest(p)
     if (after === undefined || after === end) return []
     const rows = p.rows(
-      `select e.id event,e.thread,h.peer,a.name agent,a.portrait_index,a.color,a.pattern,a.glasses,a.avatar,(select name from pack) packName,
-              json_extract(e.body,'$.text') text, json_extract(e.body,'$.acknowledgment') acknowledgment
+      `select e.id event,e.thread,e.task,e.author,h.peer,a.name agent,a.portrait_index,a.color,a.pattern,a.glasses,a.avatar,(select name from pack) packName,
+              json_extract(e.body,'$.text') text, json_extract(e.body,'$.acknowledgment') acknowledgment,
+              json_extract(e.body,'$.pageReportNotification') pageReport, json_extract(e.body,'$.routinePageReport.token') routineReport,
+              json_extract(e.body,'$.ownerPage') ownerPage
        from events e join app_threads h on h.id=e.thread
        join active_agents a on a.id=e.author
        where e.rowid>? and e.rowid<=? and (
@@ -37,15 +39,20 @@ export function desktopMessages() {
       after, end,
     )
     const attention = new Map(pendingDecisions(p, { after, end }).map(item => [item.id, item]))
+    const reportReceipts = p.rows("select 1 from sqlite_master where type='table' and name='report_push_notified'").length>0
     const notices: (Record<string, unknown> & { title: string; body: string })[] = rows.flatMap(r => {
       const preview = r.text.replace(/\[([^\]\n]+)\]\(https?:\/\/[^)\s]+\)/g, '$1')
         .replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
       if (!preview) return []
       const chars = Array.from(preview)
       const needsAttention = attention.delete(r.event)
+      const containsPublication = reportReceipts && [...r.text.matchAll(/\/p\/([a-f0-9]{48})(?![a-f0-9])/g)].some(([,token]) =>
+        p.rows('select 1 from pages join report_push_notified using(token) where token=? and member=? and task is ? and revoked is null',token,r.author,r.task).length>0)
+      const ownerPage = reportReceipts && r.ownerPage && p.rows('select 1 from report_push_notified where token=?',r.ownerPage).length>0
+      const report = reportEvents.has(r.event) || !!r.pageReport || !!r.routineReport || containsPublication || ownerPage
       return [{ pack: p.id, thread: r.thread, event: r.event, title: r.agent + ' · ' + r.packName,
         ...(needsAttention ? { attention: true } : {}),
-        ...(r.acknowledgment === 1 || r.peer != null ? { push: false } : {}),
+        ...(r.acknowledgment === 1 || r.peer != null || report && !needsAttention ? { push: false } : {}),
         sender: { name: r.agent, portrait_index: r.portrait_index, color: r.color, pattern: r.pattern, glasses: r.glasses, avatar: r.avatar },
         body: chars.length > 160 ? chars.slice(0, 159).join('').trimEnd() + '…' : preview }]
     })

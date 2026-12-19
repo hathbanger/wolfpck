@@ -13,6 +13,8 @@ import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { captureOwnerReportReply, readOwnerReportPage } from '../runtime/owner-report-page.ts'
 import { packQuery } from '../runtime/pack-query.ts'
 import { listPages, publishPage } from '../runtime/pages.ts'
+import { reportNotifications } from '../runtime/report-notifications.ts'
+import { desktopMessages } from '../runtime/desktop-messages.ts'
 import { apiRoutes } from '../server/api.ts'
 import { router, type Req, type Res } from '../server/http.ts'
 
@@ -44,6 +46,8 @@ test('owner Page completion preserves the entire result and one chat reply in th
   const outside = new Pack(dir, uuid(), 'Unrelated Pack')
   t.after(() => { p.db.close(); outside.db.close(); rmSync(dir,{recursive:true,force:true}) })
   const thread = p.agent('New Agent','Assistant','A',binding)
+  const reportFeed=reportNotifications(), messages=desktopMessages()
+  reportFeed.watch(p);messages.watch(p)
   const request = 'Give me a report on yesterday’s rollout.'
   const original = p.tx(() => acceptConversationMessage(p,thread,uuid(),request,{connectedOwner:true}))
   assert.equal(original.worker,true)
@@ -68,6 +72,15 @@ test('owner Page completion preserves the entire result and one chat reply in th
   assert.equal(page.result,full)
   assert.equal(readOwnerReportPage(outside,reply.ownerPage),undefined)
   assert.deepEqual(listPages(p),[])
+  const delivery=reportFeed.collect(p)
+  assert.equal(delivery.length,1)
+  assert.equal(delivery[0].token,page.id)
+  assert.equal(delivery[0].notice.thread,thread)
+  assert.equal(delivery[0].notice.event,p.one("select id from events where task=? and author=? and kind='text'",task.id,task.owner).id)
+  assert.ok(!JSON.stringify(delivery[0].notice).includes(page.id))
+  reportFeed.acknowledge(p,page.id)
+  assert.equal(messages.collect(p).find(n=>n.event===delivery[0].notice.event)?.push,false)
+  assert.deepEqual(reportNotifications().collect(p),[])
   await assert.rejects(packQuery(p,'select result from owner_report_pages'),/authorized read-only query/)
 
   const scope = { thread }
@@ -119,6 +132,7 @@ for (const fixture of [{authorized:true,exact:true},{authorized:true,exact:false
     const p = new Pack(dir, uuid(), 'Public fixture')
     t.after(() => { p.db.close(); rmSync(dir,{recursive:true,force:true}) })
     const thread = p.agent('Worker','Assistant','W',binding)
+    const reportFeed=reportNotifications();reportFeed.watch(p)
     const accepted = p.tx(() => acceptConversationMessage(p,thread,uuid(),'Give me a report on yesterday on a public Wolfpack Page.',{connectedOwner:fixture.authorized}))
     const task = p.tx(()=>p.claim())!
     assert.equal(task.id,accepted.id)
@@ -137,6 +151,10 @@ for (const fixture of [{authorized:true,exact:true},{authorized:true,exact:false
     if (fixture.authorized && fixture.exact) {
       assert.equal(status,'completed')
       assert.equal(result.text,`Nine fixtures passed. [Open the full report on Wolfpack Pages](${url}).`)
+      const deliveries=reportFeed.collect(p)
+      assert.equal(deliveries.length,1)
+      assert.ok(url.includes(deliveries[0].token))
+      assert.notEqual(deliveries[0].token,result.ownerPage)
     } else {
       assert.equal(status,fixture.authorized?'blocked':'completed')
       assert.ok(!result.text.includes(url))
