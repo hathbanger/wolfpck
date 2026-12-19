@@ -3,7 +3,7 @@ export { commandCenterPack } from './command-center-id.ts'
 // Commands a trusted client may send to the runtime. The desktop shell and wolfpackd both enforce this list.
 export const runtimeCommands: ReadonlySet<string> = new Set(
   `
-  hostPermissions hostPermissionsCheck hostPermissionsOpen
+  hostPermissions hostPermissionsCheck hostPermissionsOpen ownerPageRead
   commandCenter commandCenterHome commandCenterSetup commandCenterBrief chiefMessage chiefForwardOptions chiefForwardReply peopleDirectory peopleReview externalConversations externalForwardOptions externalForwardSend
   chiefIntakeOptions chiefIntakeSend chiefIntakeSource chiefIntakeStatus chiefIntakeCancel
   council councilAssess councilReport councilSession councilIssue councilSeat councilHearing councilSettingsSave councilSetArchived groupSetArchived councilIssueRun councilIssuePost

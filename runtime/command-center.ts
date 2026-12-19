@@ -221,7 +221,7 @@ function staffDirectory(center: Pack, packs: Set<Pack>) {
 type ChiefTeammateChoice = { choices:{ pack:string; member:string }[]; review?:string }
 
 export function chiefMessage(p: Pack, thread: string, key: string, text: string,
-  {replyTo,fresh,slackThread,ownerComposer}: {replyTo?:string;fresh?:boolean;slackThread?:string;ownerComposer?:boolean} = {}) {
+  {replyTo,fresh,slackThread,ownerComposer,reportAuthorized}: {replyTo?:string;fresh?:boolean;slackThread?:string;ownerComposer?:boolean;reportAuthorized?:boolean} = {}) {
   const chief = chiefChat(p)
   if (!chief || chief.thread!==thread) throw Error('Open Chief’s chat from Command Center.')
   const prior = p.rows('select task from chief_requests where task=(select result from commands where id=?)',key)[0]
@@ -247,6 +247,7 @@ export function chiefMessage(p: Pack, thread: string, key: string, text: string,
     ...(alternative.readOnly && {review:alternative.scope}),
   } : undefined
   const origin = p.event(thread,task,'owner','text',{text,requestKey:key,
+    ...(ownerComposer && reportAuthorized && !replyTo && !slackThread && {ownerReportAuthorized:1}),
     ...(chiefTeammateChoice && {chiefTeammateChoice}),
     ...(quote?.text && {quote:{id:replyTo,author:quote.author,text:String(quote.text).slice(0,160)}})})
   p.run('insert into commands values(?,?)',key,task)

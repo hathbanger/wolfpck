@@ -6,22 +6,26 @@ struct ChatMessageText: View, Equatable {
     let markdown: Bool
     let selectable: Bool
     let palette: WolfpackPalette
+    let openOwnerPage: (@MainActor @Sendable (String) -> Void)?
     let readFull: (@MainActor @Sendable () -> Void)?
 
     @Environment(\.openURL) private var openURL
 
     init(text: String, markdown: Bool, selectable: Bool, palette: WolfpackPalette,
+         openOwnerPage: (@MainActor @Sendable (String) -> Void)? = nil,
          readFull: (@MainActor @Sendable () -> Void)? = nil) {
         self.text = text
         self.markdown = markdown
         self.selectable = selectable
         self.palette = palette
+        self.openOwnerPage = openOwnerPage
         self.readFull = readFull
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.text == rhs.text && lhs.markdown == rhs.markdown && lhs.selectable == rhs.selectable &&
-            lhs.palette.id == rhs.palette.id && (lhs.readFull == nil) == (rhs.readFull == nil)
+            lhs.palette.id == rhs.palette.id && (lhs.readFull == nil) == (rhs.readFull == nil) &&
+            (lhs.openOwnerPage == nil) == (rhs.openOwnerPage == nil)
     }
 
     private var compact: Bool {
@@ -34,6 +38,10 @@ struct ChatMessageText: View, Equatable {
             if markdown {
                 markdownContent
                     .environment(\.openURL, OpenURLAction { link in
+                        if let openOwnerPage, let id = WolfpackOwnerPage.id(for: link) {
+                            openOwnerPage(id)
+                            return .handled
+                        }
                         guard LibraryDocumentRoute.webLink(link) else { return .discarded }
                         openURL(link)
                         return .handled
@@ -55,7 +63,7 @@ struct ChatMessageText: View, Equatable {
     }
 
     @ViewBuilder private var markdownContent: some View {
-        let blocks = LibraryMarkdown.blocks(in: text, webLinksOnly: true)
+        let blocks = LibraryMarkdown.blocks(in: text, webLinksOnly: true, ownerPageLinks: openOwnerPage != nil)
         let visible = compact ? LibraryMarkdown.replyPreview(in: blocks) : blocks
         if let first = visible.first, visible.count == 1, case .paragraph = first.style {
             prose(first.text)

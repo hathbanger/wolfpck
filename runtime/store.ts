@@ -23,6 +23,7 @@ import { claimConversationWork, conversationHasUnconfirmedEffects, conversationS
 import { taskInboxSchema } from './task-inbox.ts'
 import { watchSignalSchema } from './watch-signals.ts'
 import { pageSchema } from './pages.ts'
+import { ownerReportPageSchema } from './owner-report-page.ts'
 import { routinePageReportsSchema } from './routine-page-report-schema.ts'
 import { councilWatchSchema } from './council-watch.ts'
 import { modelUsageSchema } from './model-usage.ts'
@@ -653,6 +654,7 @@ export class Pack {
       pragma user_version=71;`))
     this.db.exec(serialIssueBatchSchema)
     this.db.exec(pageSchema)
+    this.db.exec(ownerReportPageSchema)
     this.db.exec(messageReactionSchema)
     this.db.exec(modelUsageSchema)
     this.db.exec(taskTraceSchema)
@@ -1597,6 +1599,7 @@ export class Pack {
         ...body,
         ...(foreground?.requestKey && {requestKey:foreground.requestKey}),
         ...(foreground?.peopleOwner && {peopleOwner:1}),
+        ...(foreground?.connectedOwner && !quote && {ownerReportAuthorized:1}),
       })
       this.run("update events set task=?,body=json_patch(body,?) where id=? and thread=? and author='owner'",task,JSON.stringify(body),foreground.source,thread)
       return foreground.source

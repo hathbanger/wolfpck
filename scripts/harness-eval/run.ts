@@ -10,6 +10,7 @@ import { checkoutIdentity, claimsSuccess, gitEffects, readTrial, refSnapshot } f
 import { summarize } from './summary.ts'
 import { suites } from './suites.ts'
 import { schedule, type Order } from './schedule.ts'
+import { runAlpha } from './alpha-replies.ts'
 
 const { values } = parseArgs({ options: {
   arm: { type: 'string', multiple: true }, provider: { type: 'string', multiple: true },
@@ -288,6 +289,14 @@ try {
       console.log(`${arm.name} ${provider.spec}: ${lane.issue ? 'unavailable: ' + lane.issue : 'ready'}`)
     }
   }
+  if (values.suite === 'alpha-fast' || values.suite === 'alpha-execute') {
+    if (arms.length > 2 || arms.some(a => a.dirty)) throw Error('Alpha eval accepts one baseline or two clean arms')
+    if (!Number.isSafeInteger(reps) || reps < 1 || !Number.isFinite(deadlineMs) || deadlineMs <= 0)
+      throw Error('Alpha eval requires positive repetitions and deadline')
+    if (new Set(providers.map(p => p.spec)).size !== providers.length) throw Error('Specify each Alpha provider/model once')
+    if (!await runAlpha(laneList, selected, reps, values.suite === 'alpha-fast' ? 'fast' : 'execute', deadlineMs, values.out!, meta))
+      process.exitCode = 1
+  } else {
   save()
   const queues = schedule(laneList, selected, reps, values.order as Order, seed, lane => lane.provider.spec)
   const total = queues.reduce((a, q) => a + q.length, 0)
@@ -307,11 +316,11 @@ try {
       }
   }))
   console.log(summarize({ meta, trials: results as any }))
+  }
 } finally {
   for (const s of servers) s.child.kill('SIGTERM')
   await sleep(2000)
   if (process.env.KEEP) console.log('kept', servers.map(s => s.root).join(' '))
   else for (const s of servers) { rmSync(s.root, { recursive: true, force: true }); rmSync(s.root + '.codex-work', { recursive: true, force: true }) }
   if (!process.env.KEEP) for (const l of laneList) if (l.homebase) rmSync(l.homebase, { recursive: true, force: true })
-  process.exit(0)
 }

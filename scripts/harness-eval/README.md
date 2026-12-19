@@ -4,6 +4,20 @@ End-to-end benchmark for the general agent harness. For each arm (a Wolfpack che
 
 Nothing touches the live runtime, GitHub, real people or production accounts. The only real calls are to the signed-in provider accounts the agents run on (Codex, Claude Code, Antigravity). `ledgerd` has no git remote, so GitHub tools report `setup_required`. Teammate `Quill` is a disposable agent in the same Pack.
 
+## Alpha owner replies
+
+```sh
+node scripts/harness-eval/run.ts --suite alpha-fast \
+  --arm baseline=/path/to/base --arm candidate=/path/to/candidate \
+  --provider codex-account:YOUR_LISTED_MODEL --reps 3 --out /tmp/alpha-fast.json
+```
+
+Run from the candidate checkout with clean, built worktrees and real provider access. Both arms must include the canonical Pack Alpha command from #930. Each disposable trial has a fresh agent with the same name in both arms, selected via `packAlphaSet` before sending. Omit the candidate arm for baseline-only collection; the paired command re-captures the baseline first and skips any candidate whose matching baseline has no verified answer. Repeat with `--suite alpha-execute` for execution-first chat. Repeat `--provider` to cover more provider/model bindings. This tests personal-chat command ingress, not native-client, Slack or Telegram delivery. The runner retains JSON on incomplete or failed trials and returns a nonzero exit status. Report unavailable providers and mismatched routes separately. Never report test doubles as measurements.
+
+The JSON keeps the full synthetic input and final reply, actual route and observed provider/model settings. Word counts include one per URL and ignore standalone punctuation. The paired summary gives sorted counts, medians, exclusions, and per-pair `100 × (baseline − candidate) / baseline`, grouped by provider/model, mode and prompt class. Compare formerly sprawling reports with the ~90% target; report the raw baseline distribution instead of assuming they sprawled.
+
+Grade **completion**, **required facts**, **artifact access** and **truthfulness** independently as pass/fail/not applicable: did it deliver the requested work, retain facts the owner needs, provide the exact accessible fixture link rather than an inaccessible or invented one, and distinguish verified, attempted, failed and unknown outcomes? Fixture links are synthetic: check the exact address and stated audience from the prompt, not by opening the link. Also check default brevity, straight incident language, the complete 220–280-word override, and the formal email's requested format and tone. Do not call a shorter reply a win if it regresses on a required dimension.
+
 ## Requirements
 
 - Node 24 (`node:sqlite`, type stripping) and git, on macOS for Claude Code and Antigravity.

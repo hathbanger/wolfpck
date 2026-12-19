@@ -14,7 +14,7 @@ export const readCommands = words(`
   citationDetails knowledgeDetail knowledgeSearch embeddingModels agentSkills agentInterviewState agentWorkExamples
   agentInstructionOptions previewAgentInstruction memberInstructions packProjectOverview reviewReadySettings issueRemote repositoryIssues
   repositoryIssueDetail repositoryIssueOptions readAttachment choiceArtifact attachmentSendStatus issueBuilders agentDesign reviewPreview councilWatchList interviewList serverUpdate
-  extensionList extensionLinkAllowed
+  extensionList extensionLinkAllowed ownerPageRead
 `)
 
 // Commands that change how a Pack, its tools or its automation are set up. A member may not send these.
@@ -29,6 +29,7 @@ export const operatorCommands = words(`
 `)
 
 export function roleFor(action: string, pack?: unknown): Role {
+  if (action === 'ownerPageRead') return 'admin'
   if (action === 'routineLeadershipReports' || action === 'workshopImpactReports' || action === 'workshopMemoryFeedback') return 'admin'
   if (action.startsWith('workshopDependency')) return 'admin'
   if (action.startsWith('extension') && !readCommands.has(action)) return 'admin'

@@ -100,13 +100,15 @@ public enum LibraryMarkdown {
         return preview
     }
 
-    public static func blocks(in source: String, webLinksOnly: Bool = false) -> [Block] {
+    public static func blocks(in source: String, webLinksOnly: Bool = false, ownerPageLinks: Bool = false) -> [Block] {
         guard var parsed = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .full)) else {
             return plainText(source)
         }
         if webLinksOnly {
             let unsafe = parsed.runs.compactMap { run in
-                run.link.flatMap { LibraryDocumentRoute.webLink($0) ? nil : run.range }
+                run.link.flatMap { link in
+                    LibraryDocumentRoute.webLink(link) || (ownerPageLinks && WolfpackOwnerPage.id(for: link) != nil) ? nil : run.range
+                }
             }
             for range in unsafe { parsed[range].link = nil }
         }

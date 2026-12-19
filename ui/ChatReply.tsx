@@ -43,6 +43,7 @@ export function ChatReply({
   const readOnly = useCouncilReadOnly()
   const [expanded, setExpanded] = useState(initiallyExpanded),
     [memory, setMemory] = useState<Row>(),
+    [ownerPage, setOwnerPage] = useState<{ id: string; result: string }>(),
     id = useId()
   const preview = useMemo(
     () => (agentReply && !full ? replyPreview(text) : undefined),
@@ -67,8 +68,15 @@ export function ChatReply({
     }
   }
   // Snapshot refreshes must preserve mounted links and their visibility observers.
-  const actions = useRef({ openMemory, onError })
-  actions.current = { openMemory, onError }
+  async function openOwnerPage(ref: string) {
+    try {
+      const page = await api.command('ownerPageRead', { pack, id: ref })
+      if (page?.id !== ref || typeof page.result !== 'string') throw Error()
+      setOwnerPage(page)
+    } catch { onError('This Page is only available to the authenticated Wolfpack owner.') }
+  }
+  const actions = useRef({ openMemory, openOwnerPage, onError })
+  actions.current = { openMemory, openOwnerPage, onError }
   const components = useMemo<Components>(
     () => ({
       a: ({ href, children }) => {
@@ -76,6 +84,9 @@ export function ChatReply({
           return href && /^https:\/\//i.test(href)
             ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a>
             : <>{children}</>
+        const pageRef = agentReply && !sharedOnly && href?.match(/^#owner-page\/([\da-f]{48})$/u)
+        if (pageRef) return <button type="button" className="reply-memory"
+          onClick={() => void actions.current.openOwnerPage(pageRef[1])}>{children}</button>
         const ref =
           agentReply &&
           href?.match(/^#pack-memory\/([\da-f-]{36})\/([1-9]\d{0,8})$/i)
@@ -112,7 +123,7 @@ export function ChatReply({
         return <>{children}</>
       },
     }),
-    [agentReply, member, pack, readOnly],
+    [agentReply, member, pack, readOnly, sharedOnly],
   )
   const visibleText = preview && !expanded ? preview : text
   const markdown = useMemo(() => (
@@ -145,6 +156,14 @@ export function ChatReply({
           {expanded ? 'Show less' : 'Read full reply'}
         </button>
       )}
+      {ownerPage && <section className="reply-memory-detail" aria-label="Owner-only Wolfpack Page">
+        <header><strong>Wolfpack Page · Owner only</strong>
+          <button type="button" onClick={() => setOwnerPage(undefined)}>Close Page</button>
+        </header>
+        <Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img', 'input']} unwrapDisallowed>
+          {ownerPage.result}
+        </Markdown>
+      </section>}
       {memory && (
         <section className="reply-memory-detail" aria-label="Saved memory">
           <header>

@@ -95,6 +95,8 @@ import {
 import { captureAgentWorkspace, AgentSetupError } from './agent-instructions.ts'
 import { PackSetupError, resolveWorkspace } from './pack-config.ts'
 import { instructions } from './prompts.ts'
+import { ownerConversationReplyStyle } from './conversation-profile.ts'
+import { matchingPublicReportPage, ownerPageOutcome, ownerReportDelivery, saveOwnerReportPage, substantialOwnerOutput } from './owner-report-page.ts'
 import { followThrough, followThroughNote, promisesFollowUp, unbackedPromise } from './follow-through.ts'
 import { hasLightModel, lightBinding, metered, recordRateLimits, recordThreadContext, recordThreadSurface, relayTurn, requestedTier, taskTier, threadOutgrown, threadSurface } from './model-usage.ts'
 import { toolSurface } from './toolkit/native-wire.ts'
@@ -1547,6 +1549,21 @@ export class Engine {
       const forwardedContext = readForwarded()
       const providerTurnsRemaining = root.request_limit === null ? Infinity :
         p.one('select budget_windows*request_limit-requests remaining from roots where id=?',t.root).remaining - (consultation ? 2 : 0)
+      if (personalWorkContext && !assignment && !careJob && !selectedReview && !buildChat &&
+          !principal.scheduled && !editing && !composeWorking) {
+        const origin = p.rows(`select json_extract(e.body,'$.slackOwnerDM') slackOwnerDM from events e
+          where e.task=? and e.thread=? and e.author='owner' and e.kind in ('text','upload')
+            and (json_extract(e.body,'$.slackOwnerDM')=1 or not exists(select 1 from slack_conversations s where s.thread=e.thread))
+          order by e.rowid limit 1`, t.id, ch.id)[0]
+        if (origin) sys += ownerConversationReplyStyle(p, t.owner, ch.id, origin.slackOwnerDM === 1 || !!telegramContext)
+      }
+      const ownerPageEligible = personal && !t.parent && !principal.externalConversation && !sender && !assignment && !scheduled
+      const reportTask = {id:t.id,root:t.root,thread:t.thread,owner:t.owner}
+      const reportDirective = ownerPageEligible ? ownerReportDelivery(p,reportTask) : undefined
+      if (reportDirective) {
+        sys += '\nGive the complete requested result, with sources and any limits, in your final answer. For reports start it with a short `Outcome: ...` line and a blank line. The host stores reports and substantial results as authenticated owner Pages and sends the link unless the owner explicitly requests detail in chat. Do not publish private content. Do not add a greeting, process narration, or a duplicate acknowledgement.'
+        if (reportDirective.format === 'public') sys += '\nThe owner requested a public Page for this specific report. Use pages.publish only for information cleared to share publicly. Save its full Markdown in sections, then return the exact same section bodies separated by blank lines as your final answer. A partial Page cannot satisfy the request.'
+      }
       const nativeInputLimit = !nativeToolkit || providerTurnsRemaining <= 1 ? undefined
         : claudeMode && process.env.WOLFPACK_EXPERIMENT_NATIVE_CLAUDE !== '0' ? claudeInputBytes
         : antigravityMode && !attachments.images.length && process.env.WOLFPACK_EXPERIMENT_NATIVE_GEMINI !== '0' ? antigravityInputBytes : undefined
@@ -2260,8 +2277,20 @@ export class Engine {
             : undefined
           const actions = personal && toolkitAllowed ? replyActions(p, t.id, ch.id, t.owner, segment) : {}
           if (chiefReview) guardChiefSummaryOrigin(p,t.id)
+          const delivery = ownerPageEligible && !savedWorking && !draft ? ownerReportDelivery(p,reportTask) : undefined
+          const needsPage = delivery && delivery.format !== 'chat' &&
+            (delivery.format === 'page' || delivery.format === 'public' || substantialOwnerOutput(result.text))
+          const actionBlocked = 'replyBlocked' in actions && actions.replyBlocked === true
+          const page = needsPage && !actionBlocked ? saveOwnerReportPage(p,reportTask,segment,delivery.source,result.text) : undefined
+          const publicPage = page && delivery?.format === 'public' ? matchingPublicReportPage(p,reportTask,result.text) : undefined
+          const publicBlocked = !!page && delivery?.format === 'public' && !publicPage
+          const pageBlocked = !!needsPage && !actionBlocked && !page
           const causal = p.event(ch.id, t.id, t.owner, 'text', {
-            text: savedWorking ? 'Updated my working note.' : result.text,
+            text: savedWorking ? 'Updated my working note.' : publicPage ?
+              `${ownerPageOutcome(result.text)}[Open the full report on Wolfpack Pages](${publicPage}).` : page ?
+              `${publicBlocked ? 'Full public publication could not be verified. ' : ownerPageOutcome(result.text)}[Open the full result on your Wolfpack Page](#owner-page/${page}).` : pageBlocked ?
+              'The full result could not be saved to an authenticated Wolfpack Page. No report was delivered.' : result.text,
+            ...(page ? { ownerPage: page } : {}),
             ...(scheduled ? {routineId: scheduled.routine, routine: 'Routine · '+scheduled.slot+(scheduled.occurrences?' of '+scheduled.occurrences:'')} : {}),
             defaultView: 'full',
             ...(workForTask(p,t.id) ? {} : conversationDelivery(p,t.id)),
@@ -2281,7 +2310,7 @@ export class Engine {
               (select 1 from work_handoffs w join tasks child on child.id=w.child where child.parent=?)
               on conflict(task) do update set event=excluded.event`,
               t.id, causal, t.id)
-          if ('replyBlocked' in actions && actions.replyBlocked) {
+          if (actionBlocked || pageBlocked || publicBlocked) {
             p.finish(t, 'blocked')
             return
           }

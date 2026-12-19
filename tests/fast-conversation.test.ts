@@ -31,6 +31,7 @@ import { ownerReplyStyle } from '../runtime/prompts.ts'
 import { copiedChatQuote, issueContextForTask } from '../runtime/issue-chat-context.ts'
 import { requestsLibrarian } from '../runtime/consultation.ts'
 import { slackConversation } from '../runtime/slack-dm.ts'
+import { ownerReportPreference } from '../runtime/report-intent.ts'
 
 const binding = {
   provider: 'ollama',
@@ -1367,4 +1368,88 @@ test('a chat model switch carries a pending or just answered clarification on th
   assert.deepEqual({...saved(queued)}, {binding: next, state: 'queued', thread})
   for (const id of [ordinary, decision, uncertain]) assert.equal(saved(id).binding, initial)
   assert.equal(pack.one('select count(*) n from tasks where owner=?', member).n, 5)
+})
+
+
+test('owner reports and standing delivery directives enter real tracked work, not foreground chat', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-report-ingress-'))
+  const p = new Pack(dir, uuid(), 'Report ingress')
+  t.after(() => { p.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const thread = p.agent('Ari', 'Assistant', 'A', binding)
+  for (const text of [
+    'Brother!! Will you give me a report on issues closed in the last 24 hrs',
+    'Please prepare a detailed report on the rollout, in chat only.',
+    'Could you draft an incident write-up?',
+    'Hey you should ALWAYS do reports with Wolfpack pages.',
+    'Going forward, publish reports as a private page.',
+  ]) {
+    const key = uuid()
+    const accepted = p.tx(() => acceptConversationMessage(p,thread,key,text,{}))
+    assert.equal(accepted.worker,true,text)
+    assert.equal(p.one('select input from tasks where id=? and thread=?',accepted.id,thread).input,text)
+    assert.equal(p.rows('select id from conversation_turns where id=?',key).length,0)
+  }
+  for (const text of [
+    'What is a report?',
+    'What are Wolfpack Pages?',
+    'What does “Always put reports in a Wolfpack Page” mean?',
+    'Do not publish a report on a page.',
+    'Do this one in a page plz.', // resolve the antecedent in foreground steering
+  ]) {
+    const accepted = p.tx(() => acceptConversationMessage(p,thread,uuid(),text,{}))
+    assert.equal(accepted.worker,false,text)
+  }
+})
+
+
+test('a late report-format instruction stays in the original root without a second task or model reply', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-report-steering-'))
+  const p = new Pack(dir, uuid(), 'Report steering')
+  t.after(() => { p.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const thread = p.agent('Ari', 'Assistant', 'A', binding)
+  const report = 'Give me a report on yesterday’s rollout.'
+  const first = p.tx(() => acceptConversationMessage(p,thread,uuid(),report,{}))
+  p.tx(() => trackConversationWork(p,thread,first.id,report))
+  const root = p.one('select root from tasks where id=?',first.id).root
+  const text = 'Do this one in a page plz.'
+  const late = p.tx(() => acceptConversationMessage(p,thread,uuid(),text,{}))
+  assert.equal(late.worker,false)
+  const instruction = p.one('select task,text from conversation_instructions where event=?',late.id)
+  assert.equal(instruction.task,first.id)
+  assert.equal(instruction.text,text)
+  assert.equal(p.one('select task from events where id=?',late.id).task,first.id)
+  assert.equal(p.one('select root from tasks where id=?',first.id).root,root)
+  assert.equal(p.rows('select id from tasks where thread=?',thread).length,1)
+  assert.equal(p.rows('select id from conversation_turns where id=?',late.id).length,0)
+
+  const second = p.tx(() => acceptConversationMessage(p,thread,uuid(),report,{}))
+  p.tx(() => trackConversationWork(p,thread,second.id,report))
+  const ambiguous = p.tx(() => acceptConversationMessage(p,thread,uuid(),text,{}))
+  assert.equal(ambiguous.worker,false)
+  assert.equal(p.rows('select id from conversation_turns where id=?',ambiguous.id).length,1)
+  assert.equal(p.rows('select task from conversation_instructions where event=?',ambiguous.id).length,0)
+})
+
+
+test('authenticated report preference survives restart, is Pack-scoped and not teammate guidance', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-report-preference-'))
+  const id = uuid()
+  let p = new Pack(dir,id,'Preference')
+  const outside = new Pack(dir,uuid(),'Other Pack')
+  t.after(() => { p.db.close(); outside.db.close(); rmSync(dir,{recursive:true,force:true}) })
+  const thread = p.agent('Ari','Assistant','A',binding)
+  const text = 'Hey you should ALWAYS do reports with Wolfpack pages.'
+  p.tx(() => acceptConversationMessage(p,thread,uuid(),text,{}))
+  assert.equal(ownerReportPreference(p),undefined)
+  const key = uuid()
+  const result = p.tx(() => acceptConversationMessage(p,thread,key,text,{connectedOwner:true}))
+  const source = p.one("select id from events where task=? and json_extract(body,'$.requestKey')=?",result.id,key).id
+  assert.deepEqual(ownerReportPreference(p),{format:'page',source})
+  p.db.close()
+  p = new Pack(dir,id)
+  const next = p.agent('Bo','Assistant','B',binding)
+  const newAgent = p.one('select owner from threads where id=?',next).owner
+  assert.deepEqual(ownerReportPreference(p),{format:'page',source})
+  assert.deepEqual(p.guidance(newAgent,'Could you give me a report?'),[])
+  assert.equal(ownerReportPreference(outside),undefined)
 })

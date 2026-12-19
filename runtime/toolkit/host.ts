@@ -130,6 +130,7 @@ import { checkCodeSource, checkDocsSource, inspectCode, lookupDocs } from './wor
 import { holdForSource, legacySourceCards, recordSourceFailure, recoverLegacySourceCards, recoverSourceWaits } from './source-recovery.ts'
 import { knowledgeGraph } from './graph.ts'
 import { listPages, publishPage } from '../pages.ts'
+import { ownerReportDelivery } from '../owner-report-page.ts'
 import { packQuery, packQueryRepair, packSchema, QueryError } from '../pack-query.ts'
 import { readCouncilRecords } from '../council-records.ts'
 import { readCheckoutRevision } from '../team-evidence.ts'
@@ -1648,8 +1649,13 @@ export async function invoke(
       try {
         const page = p.tx(() => {
           c.guard()
-          const task = p.rows("select t.id from tasks t join segments s on s.task=t.id where s.id=?", c.run)[0]?.id ?? null
-          return publishPage(p, c.member, task, a)
+          const task = p.rows("select t.id,t.root,t.thread,t.owner from tasks t join segments s on s.task=t.id where s.id=?", c.run)[0]
+          if (task && !c.externalConversation) {
+            const report = ownerReportDelivery(p,{ id:task.id,root:task.root,thread:task.thread,owner:task.owner })
+            if (report && report.format !== 'public')
+              throw new KitError('denied','This report is not authorized for a public Page. Return the full result for authenticated delivery instead.')
+          }
+          return publishPage(p, c.member, task?.id ?? null, a)
         })
         result.data = page
         const leadershipDelivery = p.rows(`select 1 from segments s join chat_routine_ticks x on x.task=s.task

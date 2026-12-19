@@ -1009,6 +1009,17 @@ struct WolfpackRootView: View {
         let source = timeline.thread
         let chatReturn = quoteReturnAction(pack: pack.id, snapshot: timeline.snapshot)
         let chiefHandoff = prepareChiefHandoff(pack: pack.id, thread: source?.id)
+        let ownerPage: (@MainActor (String) async throws -> WolfpackOwnerPage)?
+        if session.device.role == "admin", !isGroup, let source, source.peer == nil, source.surface == nil {
+            ownerPage = { id in
+                guard selectedPack?.id == pack.id else { throw WolfpackError.invalidResponse }
+                return try await workspaceCommand {
+                    try await model.client.ownerPage(pack: pack.id, thread: source.id, id: id)
+                }
+            }
+        } else {
+            ownerPage = nil
+        }
         return .init(
             selectMember: {
                 homePack = nil
@@ -1073,6 +1084,7 @@ struct WolfpackRootView: View {
                 if selectedPack?.id == pack.id { openChat(member: recipient.id, thread: destination.id) }
                 return true
             } : nil,
+            readOwnerPage: ownerPage,
             prepareChiefHandoff: chiefHandoff,
             openQuote: { openForwardedQuote($0, reply: $1, pack: pack.id, sourceThread: source?.id) },
             returnToReply: chatReturn?.action,

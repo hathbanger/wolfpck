@@ -24,6 +24,7 @@ struct ChatMessageReader: View {
     let setSaved: (() -> Void)?
     let saving: Bool
     let saveError: String?
+    let openOwnerPage: (@MainActor @Sendable (String) -> Void)?
     let close: () -> Void
 
     @Environment(\.openURL) private var openURL
@@ -81,7 +82,10 @@ struct ChatMessageReader: View {
         .task(id: message.quote.text) {
             guard message.author != nil else { return }
             let text = message.quote.text
-            let parsed = await Task.detached { LibraryMarkdown.blocks(in: text, webLinksOnly: true) }.value
+            let ownerPageLinks = openOwnerPage != nil
+            let parsed = await Task.detached {
+                LibraryMarkdown.blocks(in: text, webLinksOnly: true, ownerPageLinks: ownerPageLinks)
+            }.value
             if !Task.isCancelled { document = parsed }
         }
     }
@@ -104,6 +108,10 @@ struct ChatMessageReader: View {
         } else if let document {
             WolfpackMarkdown(blocks: document, palette: palette, chat: true, lazy: true)
                 .environment(\.openURL, OpenURLAction { link in
+                    if let openOwnerPage, let id = WolfpackOwnerPage.id(for: link) {
+                        openOwnerPage(id)
+                        return .handled
+                    }
                     guard LibraryDocumentRoute.webLink(link) else { return .discarded }
                     openURL(link)
                     return .handled

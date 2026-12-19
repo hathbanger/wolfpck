@@ -170,6 +170,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       const { action, args } = await readJson(req, 64_000_000)
       if (typeof action !== 'string' || !commands.has(action)) throw new HttpError(403, 'Unavailable operation')
       const control = device.id === d.controlDeviceId
+      if (action === 'ownerPageRead') res.setHeader('cache-control', 'no-store')
       if (!control && action === 'message' && ownerIntent(undefined, args?.text)?.adminOnly && device.role !== 'admin')
         deny(403, 'Only the owner can start this request.')
       if (!control && action === 'toolkitTest' && (args?.tool === 'agentmail.read' || args?.tool === 'agentmail.send'))
@@ -192,6 +193,8 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       }
       try {
         const input = args && typeof args === 'object' ? args : {}
+        // Set by this authenticated boundary, not by the requesting client.
+        if (action === 'ownerPageRead') input.ownerPageDeviceRead = !control
         if (action === 'message' || action === 'chiefMessage') input.connectedOwner = control || device.role==='admin'
         if (action === 'message') {
           input.peopleOwner = control || device.role === 'admin'

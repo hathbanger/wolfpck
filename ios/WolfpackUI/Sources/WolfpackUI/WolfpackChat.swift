@@ -212,6 +212,7 @@ public struct WolfpackChat: View {
             }
         }
         public typealias PrepareChief = @MainActor (WolfpackChatEntry.Quote) async throws -> ChiefHandoff?
+        let readOwnerPage: (@MainActor (String) async throws -> WolfpackOwnerPage)?
         let prepareChiefHandoff: PrepareChief?
         let openQuote: ((WolfpackChatEntry.Quote, String) -> Void)?
         let returnToReply: (() -> Void)?
@@ -255,6 +256,7 @@ public struct WolfpackChat: View {
             askTeammate: ((String, WolfpackMember, String?) async throws -> Void)? = nil,
             handoffRecipients: [WolfpackMember] = [],
             handoff: ((WolfpackChatEntry.Quote, String, WolfpackMember) async throws -> Bool)? = nil,
+            readOwnerPage: (@MainActor (String) async throws -> WolfpackOwnerPage)? = nil,
             prepareChiefHandoff: PrepareChief? = nil,
             openQuote: ((WolfpackChatEntry.Quote, String) -> Void)? = nil,
             returnToReply: (() -> Void)? = nil,
@@ -308,6 +310,7 @@ public struct WolfpackChat: View {
             self.askTeammate = askTeammate
             self.handoffRecipients = handoffRecipients
             self.handoff = handoff
+            self.readOwnerPage = readOwnerPage
             self.prepareChiefHandoff = prepareChiefHandoff
             self.openQuote = openQuote
             self.returnToReply = returnToReply
@@ -391,6 +394,15 @@ public struct WolfpackChat: View {
     @State private var loadingAttachments = false
     @State private var attachmentError: String?
     @State private var openContent: ChatContentPreview?
+
+    private var ownerPageOpener: (@MainActor @Sendable (String) -> Void)? {
+        guard actions.readOwnerPage != nil else { return nil }
+        return { id in
+            composerFocused = false
+            openContent = .ownerPage(id)
+        }
+    }
+
     @State private var queuedEdit: WolfpackQueuedEdit?
     @State private var showsDraftEditor = false
     @State private var designReview: DesignReviewDraft?
@@ -767,6 +779,10 @@ public struct WolfpackChat: View {
                     ChatDocumentReader(file: file, palette: palette, read: attachmentReader(file, event: event),
                                        close: { openContent = nil })
                         .id(file.id)
+                case .ownerPage(let id):
+                    ChatOwnerPageReader(id: id, palette: palette, read: actions.readOwnerPage,
+                                        close: { openContent = nil })
+                        .id(id)
                 case .message(let message):
                     ChatMessageReader(message: message, palette: palette, reply: canSend && message.canReply ? {
                         openContent = nil
@@ -776,6 +792,7 @@ public struct WolfpackChat: View {
                                       saving: changingSavedMessages.contains(message.quote.id),
                                       saveError: messageSaveFeedback?.message == message.quote.id && messageSaveFeedback?.failed == true
                                         ? messageSaveFeedback?.title : nil,
+                                      openOwnerPage: ownerPageOpener,
                                       close: { openContent = nil })
                         .id(message.quote.id)
                 case .photos(let files, let opened, let data, let event):
@@ -1768,7 +1785,8 @@ public struct WolfpackChat: View {
                         quotePreview(quote, palette: palette)
                     }
                 }
-                ChatMessageText(text: text, markdown: !mine, selectable: selectable, palette: palette) {
+                ChatMessageText(text: text, markdown: !mine, selectable: selectable, palette: palette,
+                                openOwnerPage: mine ? nil : ownerPageOpener) {
                     composerFocused = false
                     openContent = .message(.init(entry: entry, text: text, author: author, canReply: replyGesture != nil))
                 }
@@ -2391,6 +2409,7 @@ private enum ChatMenu {
 
 private enum ChatContentPreview {
     case photos([WolfpackChatAttachment], opened: WolfpackChatAttachment, data: Data, event: String?)
+    case ownerPage(String)
     case document(WolfpackChatAttachment, event: String?)
     case message(ChatMessageReader.Message)
     case design(PackDesignDecision, opened: PackDesignDecision.Variant, data: Data)

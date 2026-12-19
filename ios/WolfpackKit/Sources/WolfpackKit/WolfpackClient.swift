@@ -625,6 +625,15 @@ public actor WolfpackClient {
         try decode(ProjectLibrary.self, from: try await command("projectLibrary", ["pack": .string(pack)]))
     }
 
+    public func ownerPage(pack: String, thread: String, id: String) async throws -> WolfpackOwnerPage {
+        guard WolfpackOwnerPage.isValidID(id) else { throw WolfpackError.invalidResponse }
+        let page = try decode(WolfpackOwnerPage.self, from: try await command("ownerPageRead", [
+            "pack": .string(pack), "thread": .string(thread), "id": .string(id),
+        ]))
+        guard page.id == id, !page.source.isEmpty else { throw WolfpackError.invalidResponse }
+        return page
+    }
+
     public func libraryDocument(pack: String, path: String) async throws -> LibraryDocument {
         try decode(LibraryDocument.self, from: try await command("libraryDocument", ["pack": .string(pack), "path": .string(path)]))
     }

@@ -1,7 +1,7 @@
 import type { CopiedChatQuote } from './issue-chat-context.ts'
 import { guidanceContext, type learnedGuidance } from './workshop/memory-reviews.ts'
 import { lightModelSetting, metered } from './model-usage.ts'
-import { conversationMode, isPersonalAgentChat } from './conversation-profile.ts'
+import { ownerConversationReplyStyle, conversationMode, isPersonalAgentChat } from './conversation-profile.ts'
 import { conversationInspector, inspectAction } from './conversation-inspection.ts'
 import { packResidentContext } from './pack-resident.ts'
 import { issueBatchRequest, issueBuildSupervisorContext, issueQueueReplyContext, issueQueueReplyGuidance } from './issue-batches.ts'
@@ -31,6 +31,8 @@ import {
 import type { Row } from './toolkit/contracts.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { requestsCurrentBrowserPage, requestsWindowPilot } from './browser-intent.ts'
+import { ownerReportIntent, saveOwnerReportPreference } from './report-intent.ts'
+import { captureOwnerReportReply, ownerReportDirective, substantialOwnerOutput } from './owner-report-page.ts'
 
 type Binding = z.infer<typeof bindingSchema>
 type Broker = (op: string, args: Row, signal?: AbortSignal) => Promise<any>
@@ -102,7 +104,37 @@ export function acceptConversationMessage(
   options: MessageOptions,
   forceWork = false,
 ) {
+  if (options.connectedOwner && options.replyTo && !options.copiedQuote && !options.draft && !forceWork &&
+      !options.fresh && !options.recipient && !options.groupRecipient && isPersonalAgentChat(p,thread) &&
+      ownerReportIntent(text) === 'format' && ownerReportDirective(text) === 'page') {
+    const recovered = captureOwnerReportReply(p,thread,options.replyTo)
+    if (recovered) {
+      const id = p.event(thread,recovered.task,'owner','text',{text,requestKey:key,selectedResult:recovered.source},key)
+      p.event(thread,recovered.task,recovered.owner,'text',{
+        text:`[Open the selected result on your Wolfpack Page](#owner-page/${recovered.page}).`,
+        ownerPage:recovered.page,selectedResult:recovered.source,
+      })
+      return {id,worker:false}
+    }
+  }
+  const report = !options.replyTo && !options.copiedQuote && isPersonalAgentChat(p,thread)
+    ? ownerReportIntent(text) : undefined
+  const chatFormat = !options.replyTo && !options.copiedQuote && ownerReportDirective(text) === 'chat' &&
+    /\b(?:put|deliver|write|give|send|keep)\b[^\n]{0,80}\b(?:it|this|that|the (?:full )?report)\b/iu.test(text)
+  if ((report === 'format' || chatFormat) && isPersonalAgentChat(p,thread) && !forceWork && !options.fresh && !options.draft && !options.recipient && !options.groupRecipient) {
+    const candidates = p.rows(`select t.id,t.input from conversation_work w join tasks t on t.id=w.task
+      where w.thread=? and w.cancel_requested is null and t.state in ('queued','running')`,thread)
+    if (candidates.length === 1 && ownerReportIntent(candidates[0].input) === 'request') {
+      const task = candidates[0].id
+      // The service deduplicates command keys before calling ingress. Associate
+      // the instruction and its original text with the same task and root.
+      const event = p.event(thread,task,'owner','text',{text,requestKey:key,...(options.connectedOwner && {ownerReportAuthorized:1})},key)
+      steerConversationWork(p,thread,task,text,event)
+      return {id:event,worker:false}
+    }
+  }
   if (
+    report === 'request' || report === 'preference' ||
     !fastConversationEnabled() ||
     usesAntigravity(p,thread) ||
     /^\/goal\s/i.test(text) ||
@@ -116,22 +148,23 @@ export function acceptConversationMessage(
     ((parseChatMergeIntent(text) || (!options.replyTo && !options.copiedQuote && wantsAgentCoordination(text))) &&
       isPersonalAgentChat(p,thread)) ||
     isAccountTeammateDraft(p, thread, text)
-  )
-    return {
-      id: p.message(
-        thread,
-        text,
-        options.fresh,
-        options.recipient,
-        options.draft,
-        undefined,
-        options.replyTo,
-        options.copiedQuote,
+  ) {
+    const id = p.message(
+      thread,
+      text,
+      options.fresh,
+      options.recipient,
+      options.draft,
+      undefined,
+      options.replyTo,
+      options.copiedQuote,
       { requestKey: key, teamMessages: options.teamMessages, connectedOwner: options.connectedOwner, peopleOwner: options.peopleOwner },
-        options.groupRecipient,
-      ),
-      worker: true,
-    }
+      options.groupRecipient,
+    )
+    if (report === 'preference' && options.connectedOwner && !forceWork && !options.draft && !options.recipient && !options.groupRecipient)
+      saveOwnerReportPreference(p,thread,id,key)
+    return {id,worker:true}
+  }
   p.db.exec('savepoint conversation_ingress')
   try {
     const id = p.message(
@@ -280,7 +313,7 @@ export function retryConversationTurn(p: Pack, id: string, thread: string, attem
 const rules = `You are the same Wolfpack agent the owner selected, answering in a conversation independently of your existing worker.
 Reply in character. Return exactly one JSON object.
 {"action":"reply","text":"..."} for greetings, conversation, grounded status, simple questions, or one essential clarification.
-{"action":"work","text":"..."} for a clear request to take action, use tools, or do research or substantial work, including a request for a report, write-up, breakdown or shareable page: tracked work can publish it as a page with pages.publish. Natural language is sufficient to start tracked work. The worker receives the original message and will reply here. In text, tell the owner in one short sentence what happens next: what you will check, or which teammates you will ask, for example "On it. I'll ask Cairn about the layout and Rex about the animations." Never claim a result or that anything is already done. Leave text empty when there is nothing useful to add. Do not promise dispatch inside a reply.
+{"action":"work","text":"..."} for a clear request to take action, use tools, or do research or substantial work, including a request for a report, write-up, breakdown or page. A late instruction to put an identifiable active report on a page is steering, not a second assignment or a conversational acknowledgement. Never infer authorization for a public page from a request for a page. Natural language is sufficient to start tracked work. The worker receives the original message and will reply here. In text, tell the owner in one short sentence what happens next: what you will check, or which teammates you will ask, for example "On it. I'll ask Cairn about the layout and Rex about the animations." Never claim a result or that anything is already done. Leave text empty when there is nothing useful to add. Do not promise dispatch inside a reply.
 {"action":"steer","task":"UUID"} when the owner corrects, narrows, or adds a requirement to one identifiable open task. Short follow-ups such as "keep this to diagnosis" can update the current task when the context identifies it. Conditional instructions such as "wait for CI before merging" steer the task without pausing it.
 {"action":"pause","task":"UUID"} when the owner explicitly asks to wait, hold, or temporarily stop one identifiable open task. This durably pauses the task and its descendants.
 {"action":"resume","task":"UUID"} when the owner explicitly asks to release the pause on one identifiable paused task. Do not start new work for this.
@@ -773,6 +806,10 @@ export class FastConversation {
       const { binding, profile } = await untilAborted(signal, () => selectBinding(p, turn.member, existing))
       const linked = linkedOwnerContext(p, turn.thread, text, turn.id)
       const issueQueue = issueQueueReplyContext(p,turn.member,turn.thread)
+      const slack = isSlackConversation(p, turn.thread)
+      const slackOwnerDM = slack && JSON.parse(turn.body).slackOwnerDM === 1
+      const alphaReply = personal && (!slack || slackOwnerDM)
+        ? ownerConversationReplyStyle(p, turn.member, turn.thread, slackOwnerDM) : ''
       const system =
         (process.env.WOLFPACK_EXPERIMENT_COMPACT_PROMPT !== '0'
           ? 'Use reply only for straightforward conversation or a response fully supported by the supplied context. For requests needing execution, research, fresh state, delegation or any uncertain capability, use work. Preserve typed steer and cancel for existing tasks.\n' : '') +
@@ -786,7 +823,7 @@ export class FastConversation {
           dayToDay: agent.dayToDay,
         }) +
         '\n' +
-        rules + slackReplyGuidance(p, turn.thread) +
+        rules + slackReplyGuidance(p, turn.thread) + alphaReply +
         (JSON.parse(turn.body).slackOwnerDM ? slackOwnerActionGuidance + ' Return {"action":"work"} for an alert lookup, reaction or Librarian consultation.' : '') +
         groupRoomContext(p, turn.thread, turn.member) +
         (issueQueue ? '\n' + issueQueueReplyGuidance : '') +
@@ -938,6 +975,10 @@ export class FastConversation {
           turn.member,
         ).length)
           decision = { action: 'work' }
+        if (personal && decision.action === 'reply' && ownerReportDirective(text) !== 'chat' && substantialOwnerOutput(decision.text)) {
+          p.run("update events set body=json_set(body,'$.ownerPageRequired',1) where id=? and thread=? and author='owner'",turn.id,turn.thread)
+          decision = { action: 'work' }
+        }
         const say = (reply: string, task: string | null = null, extra: Row = {}) =>
           p.event(turn.thread, task, turn.member, 'text', {
             text: reply,

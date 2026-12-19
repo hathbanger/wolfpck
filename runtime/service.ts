@@ -22,6 +22,7 @@ import { conversationModes, isPersonalAgentChat, setConversationMode } from './c
 import { remotePathAllowed } from './path-policy.ts'
 import { routineLeadershipReports, syncRoutineLeadershipReports } from './routine-page-reports.ts'
 import { listPages, revokePage } from './pages.ts'
+import { readOwnerReportPage } from './owner-report-page.ts'
 import { pricingSchema, setLightModel, setTaskTier, spendReport, usageReport } from './model-usage.ts'
 import { taskTrace } from './task-trace.ts'
 import { quietWatchCheck, visibleTask } from './task-visibility.ts'
@@ -717,6 +718,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     return center.tx(()=>{
       const task = chiefMessage(center,thread,uid(a.key),text,{
         replyTo,fresh:a.fresh===true,ownerComposer:a.incomingShare !== true && !selected && !a.copiedQuote && !a.linkedMessage && !a.draft,
+        reportAuthorized:a.connectedOwner === true,
       })
       if (selected) saveMessageSelection(center,thread,task,selected)
       return task
@@ -846,6 +848,12 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   if (action.startsWith('extension'))
     return extensionServiceCommand(action,a,{root:join(base,'..'),packs:()=>packs,findPack})
   const p = findPack(uid(a.pack))
+  if (action === 'ownerPageRead') {
+    const scope = a.ownerPageDeviceRead === true ? { thread: uid(a.thread) } : undefined
+    const page = readOwnerReportPage(p, z.string().regex(/^[\da-f]{48}$/u).parse(a.id), scope)
+    if (!page) throw Error('This owner Page is unavailable.')
+    return page
+  }
   if (action === 'telegramOwnerMessage' || action === 'telegramOwnerReplies' || action === 'telegramOwnerAnswer') {
     if (p.id === commandCenterPack || workshopIdentity(p)) throw Error('Choose a project Pack.')
     const scope = {

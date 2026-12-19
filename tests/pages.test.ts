@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { loadImage } from '@napi-rs/canvas'
 import { Pack } from '../runtime/store.ts'
+import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { listPages, publishPage, revokePage } from '../runtime/pages.ts'
 import { sessionAllows, type Principal } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
@@ -217,7 +218,7 @@ test('an owner-chat agent publishes through the toolkit and reads the page back 
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
   t.after(() => { server.close(); store.close(); p.db.close(); rmSync(root, { recursive: true, force: true }) })
   const thread = p.one('select id from threads where owner=? and peer is null', member).id
-  const task = p.message(thread, 'What happened with failed builds in the last day? Write it up.')
+  const task = p.tx(()=>acceptConversationMessage(p,thread,randomUUID(),'Publish a public Wolfpack Page about yesterday’s failed builds.',{connectedOwner:true})).id
   p.run("update tasks set state='running',epoch=epoch+1 where id=?", task)
   const segment = randomUUID()
   p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", segment, thread, task)

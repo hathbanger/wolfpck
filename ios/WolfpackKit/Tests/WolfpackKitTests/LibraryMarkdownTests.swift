@@ -107,4 +107,22 @@ final class LibraryMarkdownTests: XCTestCase {
         let document = try XCTUnwrap(LibraryMarkdown.blocks(in: source).first)
         XCTAssertTrue(document.text.runs.contains { $0.link?.relativeString == "docs/README.md" })
     }
+
+    func testOwnerPageLinksAreOptInAndDoNotChangePublicPages() throws {
+        let id = String(repeating: "1a", count: 24)
+        let privateLink = "#owner-page/" + id
+        let publicLink = "https://wolfpck.app/p/report"
+        let source = "[Private](\(privateLink)) [Public](\(publicLink)) [Bad](#owner-page/short) [Other](#heading)"
+        let ordinary = try XCTUnwrap(LibraryMarkdown.blocks(in: source, webLinksOnly: true).first)
+        let owner = try XCTUnwrap(LibraryMarkdown.blocks(in: source, webLinksOnly: true, ownerPageLinks: true).first)
+        XCTAssertEqual(ordinary.text.runs.compactMap(\.link?.absoluteString), [publicLink])
+        XCTAssertEqual(owner.text.runs.compactMap(\.link?.absoluteString), [privateLink, publicLink])
+        XCTAssertEqual(owner.text.runs.compactMap { $0.link.flatMap(WolfpackOwnerPage.id(for:)) }, [id])
+        for target in [privateLink + "/extra", "#OWNER-PAGE/" + id, "#owner-page/" + id.uppercased(),
+                       "https://example.test/" + privateLink, "//example.test/" + privateLink] {
+            XCTAssertNil(WolfpackOwnerPage.id(for: try XCTUnwrap(URL(string: target))))
+        }
+        XCTAssertNil(WolfpackOwnerPage.id(for: try XCTUnwrap(URL(string: privateLink, relativeTo: URL(string: publicLink)))))
+    }
+
 }
