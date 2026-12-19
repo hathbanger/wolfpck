@@ -4,6 +4,8 @@ import { chiefChat } from './command-center.ts'
 import { commandCenterPack } from './command-center-id.ts'
 import { pageBody, pageLinks } from './pages.ts'
 import type { Pack } from './store.ts'
+import { workshopAlphaThread } from './workshop/alpha.ts'
+import { workshopIdentity } from './workshop/workspace.ts'
 
 export function routineLeadershipReports(p: Pack, routine: string, enabled?: boolean) {
   if (p.id === commandCenterPack) throw Error('Choose a project Pack report routine.')
@@ -41,7 +43,10 @@ export function syncRoutineLeadershipReports(packs: Iterable<Pack>) {
   const chief = chiefChat(center)
   for (const source of projects) {
     if (source === center || !source.rows('select 1 from routine_leadership_reports where enabled=1 limit 1').length) continue
-    const alpha = packAlphaContacts(source).alpha
+    const directory = packAlphaContacts(source)
+    const alpha = workshopIdentity(source)
+      ? directory.contacts.find(contact => contact.thread === workshopAlphaThread(source))
+      : directory.alpha
     const destinations = [
       {role:'alpha' as const,pack:source,member:alpha?.member,thread:alpha?.thread},
       {role:'chief' as const,pack:center,member:chief?.member,thread:chief?.thread},

@@ -10,6 +10,8 @@ import { dispatchChatRoutine, chatRoutineList } from '../runtime/chat-routines.t
 import { setPackAlpha } from '../runtime/command-center-home.ts'
 import { chiefChat, setupCommandCenter } from '../runtime/command-center.ts'
 import { publishPage } from '../runtime/pages.ts'
+import { createWorkshop, workshopIdentity } from '../runtime/workshop/workspace.ts'
+import { workshopAlpha } from '../runtime/workshop/alpha.ts'
 import { routineLeadershipReports, syncRoutineLeadershipReports } from '../runtime/routine-page-reports.ts'
 import { mayRun } from '../server/roles.ts'
 import { launch, exited, serverEnv } from './fixtures/wolfpackd.ts'
@@ -90,6 +92,48 @@ test('owner-enabled report goes exactly once to the current Alpha and Chief, wit
   })
   syncRoutineLeadershipReports(packs)
   assert.equal(routineLeadershipReports(source,routine.id).receipts.some(row=>row.task===third),false)
+})
+
+test('Workshop routine pages wait for Mason and deliver each occurrence exactly once', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-workshop-routine-reports-'))
+  const packs = new Set<Pack>()
+  const center = setupCommandCenter(dir, packs)
+  const source = createWorkshop(dir, packs, process.cwd())
+  const dexter = workshopIdentity(source)!
+  const chief = chiefChat(center)!
+  t.after(() => {
+    for (const pack of packs) pack.db.close()
+    rmSync(dir, {recursive: true, force: true})
+  })
+  const now = Date.now()
+  const routine = createOwnerRoutine(source, {
+    member: dexter.dexter, instruction: 'Publish an improvement pulse.', everyMinutes: 1440, firstAt: now,
+  }, now)
+  const task = dispatchChatRoutine(source, now)!
+  const page = publishPage(source, dexter.dexter, task, {
+    title: 'Workshop improvement pulse', summary: 'The current report includes aggregate evidence.',
+    sections: [{heading: 'Checks', body: 'Fresh evidence.'}],
+  })
+  routineLeadershipReports(source, routine.id, true)
+  const received = (pack: Pack, thread: string) => pack.rows(
+    "select id,body from events where thread=? and json_extract(body,'$.routinePageReport.sourceTask')=?", thread, task,
+  )
+  syncRoutineLeadershipReports(packs)
+  assert.equal(received(center, chief.thread).length, 1)
+  assert.equal(received(source, dexter.thread).length, 0)
+  assert.equal(routineLeadershipReports(source, routine.id).receipts.length, 1)
+  const mason = workshopAlpha(source)
+  syncRoutineLeadershipReports(packs)
+  syncRoutineLeadershipReports(packs)
+  assert.equal(received(source, mason.thread).length, 1)
+  assert.equal(received(center, chief.thread).length, 1)
+  assert.equal(received(source, dexter.thread).length, 0)
+  assert.equal(JSON.parse(received(source, mason.thread)[0].body).routinePageReport.token, page.token)
+  assert.equal(routineLeadershipReports(source, routine.id).receipts.length, 2)
+  source.run("delete from routine_leadership_deliveries where task=? and role='alpha'", task)
+  syncRoutineLeadershipReports(packs)
+  assert.equal(received(source, mason.thread).length, 1)
+  assert.equal(routineLeadershipReports(source, routine.id).receipts.length, 2)
 })
 
 test('leadership delivery uses the owner command and appears in Alpha and Chief receiving snapshots',async t=>{
