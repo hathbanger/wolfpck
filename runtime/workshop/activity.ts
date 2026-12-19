@@ -1,3 +1,5 @@
+import { canaryShapes } from './skill-canary.ts'
+import { packageInfo } from './skills.ts'
 import { operationalActivity } from './operational-feed.ts'
 import type { Row } from '../toolkit/contracts.ts'
 import type { Pack } from '../store.ts'
@@ -88,6 +90,7 @@ export function improvementsState(w: Pack) {
     )
     .map((p): Row => ({
       ...p,
+      ...(canaryShapes(p.name) && {canary:{fixtures:canaryShapes(p.name),candidate:packageInfo(JSON.parse(p.package)).ref,baseline:w.rows('select v.ref from skill_heads h join skill_versions v using(scope,owner,name,version) where h.scope=? and h.owner=? and h.name=? and h.generation=?',p.scope,p.owner,p.name,p.base)[0]?.ref ?? null}}),
       package: JSON.parse(p.package),
       evidence: JSON.parse(p.evidence),
     }))

@@ -713,6 +713,32 @@ test('a same-name replacement cannot resume a missing source review', t => {
   dispatchAutonomy(w, packs, now + 60000)
   assert.equal(w.one('select retries from dexter_jobs where task=?', task).retries, 1)
 })
+test('targeted automatic proposals require a bound independent canary and allow rollback', async t => {
+  const {w,pack,packs,thread,system}=fixture(t), name='verify-candidate-review-handoff'
+  setAutonomy(w,pack,true)
+  const first=stageSkill(w,'pack',pack.id,system.dexter,pkg(name,'Original handoff.')); releaseSkill(w,first,1,'active')
+  complete(pack,thread); dispatchAutonomy(w,packs)
+  const r=w.one('select * from improvement_reviews'), run=start(w,r.task)
+  for(const [tool,args] of [['sessions.inspect',{review:r.id}],['skills.list',{}],['skills.read',{id:'review-execution'}]] as const) assert.equal((await run(tool,args)).outcome,'ok')
+  const proposed=await run('skills.propose',{review:r.id,decision:'propose',scope:'pack',package:pkg(name,'Updated handoff.'),benefit:'Require independent readback.',verification:'Replay both fixture shapes.',problem:'Missing receiving readback.',evidence:[JSON.parse(r.snapshot).messages[1].id]})
+  assert.equal((proposed.data as Row)?.status,'pending',proposed.summary)
+  const p=improvementsState(w).proposals[0], gauge=workshopEngineer(w)
+  const trials=p.canary.fixtures.map((fixture:string)=>({fixture,fixtureRef:'d'.repeat(64),model:'fixture',opening:'e'.repeat(40),baseline:{pass:true,receipt:randomUUID()},candidate:{pass:true,receipt:randomUUID()}}))
+  const receipt={proposal:p.id,baseline:first.ref,candidate:p.canary.candidate,reviewer:gauge.owner,trials,rollback:{restored:first.ref,receipt:randomUUID()},receiving:randomUUID()}
+  assert.throws(()=>decide(w,p.id,'approve',''),/independently reviewed/)
+  assert.throws(()=>decide(w,p.id,'approve','',receipt),/confirmed Gauge/)
+  const {canaryProofTarget}=await import('../runtime/workshop/skill-canary.ts')
+  const {publishNativeLiveMessage}=await import('../runtime/live-messages.ts')
+  // Disposable host fixture: stand in for the independent evaluator's proof, not a provider measurement.
+  const proof=publishNativeLiveMessage(w,'work-proof/'+randomUUID(),gauge.thread,gauge.owner,'Verification',{title:canaryProofTarget(receipt),summary:'Fixture receiving result.',status:'succeeded',rows:[{label:'Evidence',value:'fixture readback'}]})
+  receipt.receiving=proof.id
+  receipt.trials[0].candidate.pass=false; assert.throws(()=>decide(w,p.id,'approve','',receipt),/losing trials/); receipt.trials[0].candidate.pass=true
+  assert.throws(()=>decide(w,p.id,'approve','',{...receipt,candidate:'a'.repeat(64)}),/identities/)
+  const head=()=>w.one('select * from skill_heads where scope=? and owner=? and name=?','pack',pack.id,name)
+  assert.equal(head().version,1); decide(w,p.id,'approve','',receipt); assert.equal(head().version,2)
+  assert.equal(w.one('select count(*) n from skill_canary_receipts').n,1)
+  releaseSkill(w,first,head().generation,'active'); assert.equal(head().version,1)
+})
 test('autonomous reviews publish once, deliver only releases and honor the Pack boundary across pause and retry', async (t) => {
   const { w, pack, packs, thread, member, system } = fixture(t)
   const historical = complete(pack, thread, 'Completed before enrollment')

@@ -1,3 +1,4 @@
+import { canaryShapes, recordSkillCanary } from './skill-canary.ts'
 import { installAegis } from './crew.ts'
 import { workshopEngineer } from './watch-engineering.ts'
 import { installFeed } from './operational-feed.ts'
@@ -32,6 +33,7 @@ export function installReviews(w: Pack) {
   w.db.exec(`
     create table if not exists improvement_reviews(id text primary key, pack text not null, source text not null, member text not null, digest text not null, snapshot text not null, task text not null references tasks, status text not null, created integer not null, unique(pack,source,digest));
     create table if not exists improvement_proposals(id text primary key, review text not null references improvement_reviews, task text not null unique, problem text not null, evidence text not null, package text not null, scope text not null, owner text not null, name text not null, base integer not null, benefit text not null, verification text not null, status text not null, created integer not null, resolved integer);
+    create table if not exists skill_canary_receipts(proposal text primary key references improvement_proposals, receipt text not null);
     create table if not exists dexter_sources(pack text primary key);
     create table if not exists dexter_babysitting_paused(pack text primary key);
     create table if not exists dexter_babysitting_sources(pack text primary key, next_scan integer not null default 0, checked integer);
@@ -478,7 +480,7 @@ export function propose(w: Pack, c: Principal, a: Row) {
     )
     w.run("update improvement_reviews set status='proposed' where id=?", r.id)
     log(w, 'proposed', id, name)
-    if (automatic) {
+    if (automatic && !canaryShapes(name)) {
       if (!w.rows('select 1 from dexter_sources where pack=?', r.pack).length)
         throw Error('Autonomous releases are paused for this Pack.')
       const proposal = w.one(
@@ -534,6 +536,7 @@ export function decide(
   id: string,
   action: 'approve' | 'reject' | 'changes',
   note: string,
+  canary?: unknown,
 ) {
   return w.tx(() => {
     const p = w.one('select * from improvement_proposals where id=?', id)
@@ -548,6 +551,8 @@ export function decide(
       throw Error('This proposal has already been decided.')
     const identity = workshopIdentity(w)!
     if (action === 'approve') {
+      if (canaryShapes(p.name) && w.rows('select 1 from dexter_jobs where task=?',p.task).length && !w.rows('select 1 from dexter_review_access where task=?',p.task).length) throw Error('The review source is no longer enrolled.')
+      recordSkillCanary(w,p,canary)
       publishProposal(w, p, identity.dexter)
     }
     if (action === 'changes') {

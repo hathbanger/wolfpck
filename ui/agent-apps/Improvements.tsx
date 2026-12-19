@@ -87,6 +87,7 @@ export function Improvements({
     [data, setData] = useState<Row | null>(null),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
+  const [canaries, setCanaries] = useState<Record<string,string>>({})
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [pendingMonitor, setPendingMonitor] = useState<{
     id: string
@@ -310,6 +311,7 @@ export function Improvements({
                     id: p.id,
                     decision,
                     note: notes[p.id] ?? '',
+                    ...(p.canary && decision === 'approve' && {canary:JSON.parse(canaries[p.id] || 'null')}),
                   }),
                 )
               return (
@@ -319,6 +321,7 @@ export function Improvements({
                   </small>
                   <h3>{p.name}</h3>
                   <p>{p.problem}</p>
+                  {p.canary && <details><summary>Independent canary required</summary><p>Verify Gauge’s paired fixture readbacks and rollback before attaching the reviewed receipt. This does not run a canary.</p><pre>{JSON.stringify({proposal:p.id,...p.canary},null,2)}</pre><label>Reviewed canary receipt JSON<textarea maxLength={8192} value={canaries[p.id] ?? ''} onChange={e=>setCanaries({...canaries,[p.id]:e.target.value})}/></label></details>}
                   <h4>Expected benefit</h4>
                   <p>{p.benefit}</p>
                   <h4>Verification</h4>

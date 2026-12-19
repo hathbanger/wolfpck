@@ -957,7 +957,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       case 'workshopScoutExample':
         return queueScoutExample(p,uid(a.event))
       case 'workshopDecide':
-        return decide(p, uid(a.id), z.enum(['approve', 'reject', 'changes']).parse(a.decision), z.string().max(1200).parse(a.note ?? ''))
+        return decide(p, uid(a.id), z.enum(['approve', 'reject', 'changes']).parse(a.decision), z.string().max(1200).parse(a.note ?? ''), a.canary)
       case 'workshopInspect':
         return inspectVersion(p, a.key)
       case 'workshopPackage':
