@@ -60,6 +60,7 @@ import { installWorkshopBabysitting } from './workshop/miniapps.ts'
 import { setBabysittingMonitor } from './workshop/babysitting.ts'
 import { dispatchMemoryReviews, undoMemoryReview } from './workshop/memory-reviews.ts'
 import { dispatchAutonomy, setAutonomy } from './workshop/autonomy.ts'
+import { impactReportRoutes, setImpactReport, syncImpactReports } from './workshop/impact-reports.ts'
 import { dispatchSkillScout, queueScoutExample, setSkillScout, skillScoutState } from './workshop/skill-scout.ts'
 import { DependencyWatches, aegisThread } from './workshop/dependency-watches.ts'
 import { HomebaseAudits, auditorThread, installHomebaseAuditor } from './workshop/homebase-audit.ts'
@@ -935,13 +936,15 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       throw Error('Open Improvements in Dexter’s Workshop conversation.')
     switch (action) {
       case 'workshopState':
-        return {...improvementsState(p), unavailableReviewSources:p.rows('select pack from dexter_sources order by pack').filter(row=>![...packs].some(source=>source.id===row.pack)), overdueReviews:p.rows(`select r.id,r.pack,t.state,j.retries from improvement_reviews r join dexter_jobs j on j.task=r.task join tasks t on t.id=r.task where r.status='submitted' and r.created<=? and t.state in ('blocked','interrupted') order by r.created,r.id`,Date.now()-48*3600000), scout:skillScoutState(p), monitorPaused:!!p.one('select paused from pack').paused, sources:[...packs].filter(source=>source!==commandCenter).map(source => ({
+        return {...improvementsState(p), impactReports:impactReportRoutes(p), unavailableReviewSources:p.rows('select pack from dexter_sources order by pack').filter(row=>![...packs].some(source=>source.id===row.pack)), overdueReviews:p.rows(`select r.id,r.pack,t.state,j.retries from improvement_reviews r join dexter_jobs j on j.task=r.task join tasks t on t.id=r.task where r.status='submitted' and r.created<=? and t.state in ('blocked','interrupted') order by r.created,r.id`,Date.now()-48*3600000), scout:skillScoutState(p), monitorPaused:!!p.one('select paused from pack').paused, sources:[...packs].filter(source=>source!==commandCenter).map(source => ({
           id:source.id,name:source===p?'Workshop':source.one('select name from pack').name,
           babysitting:source.rows("select enabled,version from app_installs where app='babysitting' and version is not null")[0],
           monitor:p.rows('select checked from dexter_babysitting_sources where pack=?',source.id)[0],
           paused:!!source.one('select paused from pack').paused,
           enabled:!!p.rows('select 1 from dexter_sources where pack=?',source.id).length,
         }))}
+      case 'workshopImpactReports':
+        return setImpactReport(p,findPack(uid(a.source)),z.boolean().parse(a.enabled))
       case 'workshopBabysitting':
         setBabysittingMonitor(p,findPack(uid(a.source)),z.boolean().parse(a.enabled))
         return true
@@ -2405,6 +2408,8 @@ const indexTimer = setInterval(() => {
     nextLeadershipReportSync = Date.now() + 15_000
     try { syncRoutineLeadershipReports(packs) }
     catch (error) { console.error('Routine report delivery:', error instanceof Error ? error.message : 'unexpected error') }
+    try { if (workshop) syncImpactReports(workshop,packs) }
+    catch (error) { console.error('Workshop impact report delivery:', error instanceof Error ? error.message : 'unexpected error') }
   }
   try { syncAlphaReceipts(packs) }
   catch (error) { console.error('Pack handoff receipts:', error instanceof Error ? error.message : 'unexpected error') }

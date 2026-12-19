@@ -97,6 +97,7 @@ export function Improvements({
     id: string
     enabled: boolean
   } | null>(null)
+  const [pendingImpact, setPendingImpact] = useState<{ id:string; enabled:boolean } | null>(null)
   const [revision, setRevision] = useState<Row | null>(null)
   const seq = useRef(0)
   const call = useCallback(
@@ -272,11 +273,28 @@ export function Improvements({
                       ).finally(() => setPendingSource(null))
                     }}
                   />
-                  {source.name} · <code>{source.id}</code>
+                  <span>{source.name}</span> <small>· <code>{source.id}</code></small>
                 </label>
               ))}
               {data.unavailableReviewSources?.map((s: Row) => <p key={s.pack}>Unavailable enrolled Pack: <code>{s.pack}</code>. Its receipts are retained; a replacement requires separate opt-in.</p>)}
               {data.overdueReviews?.map((r: Row) => <p key={r.id}>Overdue review <code>{r.id}</code> · Pack <code>{r.pack}</code> · {r.state} · {r.retries} of 2 retries used. Inspect the original task before retrying.</p>)}
+            </details>
+            <details className="autonomy-sources">
+              <summary>Weekly impact reports · {(data.impactReports ?? []).filter((row: Row) => row.enabled).length} enabled</summary>
+              <p>Send a scoped weekly comparison of verified goals, reviews, observable friction and skill use to each subscribed Pack’s Alpha and Chief.</p>
+              {data.sources.filter((source: Row) => source.enabled).map((source: Row) => {
+                const route=data.impactReports?.find((row: Row) => row.pack===source.id)
+                return <label key={source.id}>
+                  <input type="checkbox" checked={pendingImpact && pendingImpact.id===source.id ? pendingImpact.enabled : !!route?.enabled} disabled={busy}
+                    onChange={event => {
+                      const enabled=event.target.checked
+                      setPendingImpact({id:source.id,enabled})
+                      void act(() => call('workshopImpactReports',{source:source.id,enabled})).finally(()=>setPendingImpact(null))
+                    }} />
+                  {source.name}
+                  {route?.lastPeriod && <small>{new Date(route.lastPeriod).toISOString().slice(0,10)} · {route.alphaDelivered ? 'Alpha received' : 'Alpha pending'} · {route.chiefDelivered ? 'Chief received' : 'Chief pending'}</small>}
+                </label>
+              })}
             </details>
             {seed?.status === 'disabled' &&
               data.sources.some((s: Row) => s.enabled) && (
