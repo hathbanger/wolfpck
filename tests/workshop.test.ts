@@ -106,7 +106,12 @@ test('Sage learns from completed subscribed chats and keeps an undoable member-s
   dispatchMemoryReviews(w, packs, now)
   assert.equal(w.rows('select * from workshop_memory_jobs').length, 0)
   setAutonomy(w, pack, true)
+  const busy = w.agent('Busy', 'Unrelated work', 'B', binding)
+  w.message(busy, 'Work on an unrelated task.')
+  const unrelated = w.claim()!
   dispatchMemoryReviews(w, packs, now + 60_000)
+  assert.equal(w.rows('select task from workshop_memory_jobs').length, 1, 'eligible review dispatched while unrelated work runs')
+  w.finish(unrelated, 'completed')
   const task = w.claim()!
   assert.equal(task.owner, sage)
   const job = memoryReviewForTask(w, task.id)!
@@ -123,7 +128,12 @@ test('Sage learns from completed subscribed chats and keeps an undoable member-s
   assert.equal(w.rows('select task from workshop_memory_jobs').length, 1)
 
   const correction = chat('For future status reports, lead with the outstanding decision instead.')
+  const sageThread = w.one('select thread from workshop_memory_agent').thread
+  w.message(sageThread, 'Answer the owner first.')
   dispatchMemoryReviews(w, packs, now + 180_000)
+  assert.equal(w.rows('select task from workshop_memory_jobs').length, 1)
+  w.finish(w.claim()!, 'completed')
+  dispatchMemoryReviews(w, packs, now + 240_000)
   const followup = w.claim()!
   finishMemoryReview(w, followup, memoryReviewForTask(w, followup.id)!, JSON.stringify([{
     ...proposal, source: correction, quote: 'lead with the outstanding decision', guidance: 'Lead status reports with the outstanding decision.',

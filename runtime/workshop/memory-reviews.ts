@@ -108,7 +108,7 @@ export function dispatchMemoryReviews(w: Pack, packs: Set<Pack>, now = Date.now(
   nextScan.set(w, now + scanEvery)
   if (w.one('select paused from pack').paused) return
   const sage = w.rows('select m.* from workshop_memory_agent m join active_agents a on a.id=m.member join active_threads h on h.id=m.thread')[0]
-  if (!sage || w.rows("select 1 from tasks where state in ('queued','running') limit 1").length) return
+  if (!sage || w.rows("select 1 from tasks where owner=? and state in ('queued','running') limit 1", sage.member).length) return
 
   const retry = w.rows(`select j.* from workshop_memory_jobs j join tasks t on t.id=j.task join roots r on r.id=t.root
     join dexter_sources d on d.pack=j.pack
@@ -125,19 +125,22 @@ export function dispatchMemoryReviews(w: Pack, packs: Set<Pack>, now = Date.now(
     return
   }
 
-  let next: { p: Pack; member: Row; evidence: Row[]; at: number } | undefined
+  let next: { p: Pack; member: Row; evidence: Row[]; served: number; at: number } | undefined
   for (const p of packs) {
     if (!subscribed(w, p) || p.one('select paused from pack').paused) continue
     for (const member of p.rows('select id,name from roster_agents')) {
       if (p === w && member.id === sage.member) continue
-      const last = w.rows(`select j.cursor,t.state from workshop_memory_jobs j join tasks t on t.id=j.task
+      const last = w.rows(`select j.cursor,j.rowid served,t.state from workshop_memory_jobs j join tasks t on t.id=j.task
         where j.pack=? and j.member=? and t.state!='cancelled' order by j.rowid desc limit 1`, p.id, member.id)[0]
       if (last && last.state !== 'completed') continue
       const replies = recentReplies(p, member.id, last?.cursor ?? 0)
       const recentAt = replies.findIndex(reply => reply.at > now - quietFor)
       const batch = recentAt < 0 ? replies : replies.slice(0, recentAt)
       if (!batch.length) continue
-      if (!next || batch[0].at < next.at) next = { p, member, evidence: batch, at: batch[0].at }
+      const served = last?.served ?? 0
+      if (!next || served < next.served || (served === next.served && batch[0].at < next.at)) {
+        next = { p, member, evidence: batch, served, at: batch[0].at }
+      }
     }
   }
   if (!next) return
