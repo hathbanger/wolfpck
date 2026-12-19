@@ -119,6 +119,7 @@ export function previewReview(p: Pack, source: string) {
   const recorded = manifests
     .map((m) => ({
       run: m.id,
+      ...(JSON.parse(m.manifest ?? '{}')?.skillGuidanceVersion === 1 && {ranked:true}),
       skills: JSON.parse(m.manifest ?? '{}')?.effectiveSkills,
     }))
     .filter((x) => Array.isArray(x.skills))

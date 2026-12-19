@@ -71,6 +71,15 @@ export function usageEvidence(w: Pack) {
     }
   })
 }
+// Count only recorded recommendations from authorized review snapshots, never a reconstructed catalog.
+export function guidanceAdoption(w: Pack) {
+  return w.rows(`with opportunities as (select distinct r.pack,r.member,r.source,
+    s.value->>'scope' scope,s.value->>'owner' owner,s.value->>'name' name,s.value->>'version' version
+    from improvement_reviews r,json_each(r.snapshot,'$.recorded') run,json_each(run.value,'$.skills') s where run.value->>'ranked'=1)
+    select o.scope,o.owner,o.name,o.version,count(*) opportunities,sum(exists(select 1 from skill_uses u
+    where u.pack=o.pack and u.agent=o.member and u.task=o.source and u.scope=o.scope and u.owner=o.owner and u.name=o.name and u.version=o.version)) loaded
+    from opportunities o group by o.scope,o.owner,o.name,o.version`)
+}
 export function improvementsState(w: Pack) {
   const proposals = w
     .rows(
@@ -126,6 +135,7 @@ export function improvementsState(w: Pack) {
     reviews,
     skills,
     operations: operationalActivity(w),
+    guidance: guidanceAdoption(w),
     usage: usageEvidence(w),
     activity,
   }

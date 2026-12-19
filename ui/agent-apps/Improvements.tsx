@@ -422,6 +422,7 @@ export function Improvements({
                   generation: k.generation,
                 }),
               )
+            const opportunity = data.guidance?.find((g: Row) => g.name === k.name && g.version === k.version && g.scope === k.scope && g.owner === k.owner)
             const loads = data.usage.filter(
               (u: Row) =>
                 u.scope === k.scope &&
@@ -433,7 +434,7 @@ export function Improvements({
               <article key={[k.scope, k.owner, k.name].join('/')}>
                 <details className="skill-entry">
                   <SkillPitch name={k.name} description={k.description} status={k.status} version={k.version} loads={loads.length} applied={loads.filter((u: Row) => u.outcome === 'applied').length} />
-                  <div className="skill-controls"><small>{k.name} · {k.scope}</small><p>{k.description}</p><SkillStats uses={loads} label={`Version ${k.version} stats`} />
+                  <div className="skill-controls"><small>{k.name} · {k.scope}</small><p>{k.description}</p><SkillStats uses={loads} label={`Version ${k.version} stats`} /><small>{opportunity ? `${opportunity.loaded} of ${opportunity.opportunities} recommended reviewed tasks loaded this version.` : "No measured recommendations on reviewed tasks."}</small>
                 <div className="actions">
                   {k.versions.map((v: Row) => (
                     <Button
