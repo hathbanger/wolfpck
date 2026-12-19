@@ -2,6 +2,30 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defineExtension, KitError, storedWorkspace, z, type ToolContext } from 'wolfpack/extension'
 
+export const summaryLimit = 600
+
+export function fitSummary(lines: string[], max = summaryLimit) {
+  const cut = (text: string, room: number) => {
+    let out = ''
+    for (const ch of text) {
+      if (out.length + ch.length > room - 1) return out.trimEnd() + '…'
+      out += ch
+    }
+    return out
+  }
+  let out = ''
+  for (let i = 0; i < lines.length; i++) {
+    const rest = lines.length - i - 1
+    const tail = rest ? `\n…${rest} more in data.` : ''
+    const next = out ? out + '\n' + lines[i] : lines[i]
+    if (next.length + tail.length <= max) { out = next; continue }
+    const more = `\n…${lines.length - i} more in data.`
+    if (out && out.length + more.length <= max) return out + more
+    return cut(next, max)
+  }
+  return out
+}
+
 const registry = 'https://registry.npmjs.org'
 const downloadsApi = 'https://api.npmjs.org'
 const maxPackages = 50
@@ -307,7 +331,7 @@ export default defineExtension({
           ...(skipped.length ? [`Skipped ${skipped.length} non-registry ${skipped.length === 1 ? 'dependency' : 'dependencies'}: ${skipped.map(s => s.name).join(', ')}.`] : []),
         ]
         return {
-          summary: lines.join('\n'),
+          summary: fitSummary(lines),
           data: { source, checked: reports.length, needAttention: flagged.length, truncated, advisoriesError, packages: reports, skipped },
           provenance: reports.filter(r => r.latest).slice(0, 10).map(r => `https://www.npmjs.com/package/${r.name}`),
         }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { z } from 'wolfpack/extension'
-import extension, { behind, compactCount, compareVersions, fromPackageJson, minVersion, parseSpec } from '../index.ts'
+import extension, { fitSummary, summaryLimit, behind, compactCount, compareVersions, fromPackageJson, minVersion, parseSpec } from '../index.ts'
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
 
@@ -165,4 +165,16 @@ test('version helpers', () => {
   const { wanted, skipped } = fromPackageJson({ dependencies: { alias: 'npm:real-pkg@^1.2.0', any: '*' } }, true)
   assert.deepEqual(wanted.map(w => [w.name, w.current]), [['real-pkg', '1.2.0'], ['any', null]])
   assert.deepEqual(skipped, [])
+})
+
+test('summaries stay within the host limit, ending with a count of the lines left in data', () => {
+  assert.equal(fitSummary(['one', 'two']), 'one\ntwo')
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i} ` + '🐺 x'.repeat(10))
+  const fitted = fitSummary(lines)
+  assert.ok(fitted.length <= summaryLimit)
+  assert.match(fitted, /\n…\d+ more in data\.$/)
+  const single = fitSummary(['🐺'.repeat(400)])
+  assert.ok(single.length <= summaryLimit)
+  assert.ok(single.endsWith('…'))
+  assert.doesNotMatch(single, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
 })

@@ -11,7 +11,7 @@ import { currentTelegramGuestLevel, currentTelegramOwner, manageTelegramGuest } 
 import { slackChannelTask, slackPairedOwner } from '../slack-channel.ts'
 import { currentSlackOwnerDM } from '../slack-dm.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
-import { extensionEnabledFor, extensionPrincipal, extensionTool, ownerExtensionFacts } from '../extensions/registry.ts'
+import { extensionEnabledFor, extensionPrincipal, extensionSummary, extensionTool, ownerExtensionFacts } from '../extensions/registry.ts'
 import type { ConnectorScope, ToolContext } from '../extensions/api.ts'
 import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefLibrarians, chiefDeck, chiefPrincipal, checkChiefStaff, chiefStaff, chiefNativeX, chiefNativeXDestination } from '../command-center.ts'
 import { conveneCouncil } from '../council-convene.ts'
@@ -2288,7 +2288,7 @@ export async function invoke(
       const out = await run.spec.run(a,extensionToolContext(p,c,t,signal))
       access(p,c,t)
       result.data = out.data
-      result.summary = out.summary
+      result.summary = extensionSummary(out.summary)
       if (out.provenance) result.provenance = out.provenance
       if (out.outcome === 'failed') result.outcome = 'failed'
     } else if (t === 'project.context' || t === 'github.issues') {

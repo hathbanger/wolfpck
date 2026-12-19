@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { z } from 'wolfpack/extension'
-import extension, { certificate, cleanError, isPrivateAddress, normalizeUrl, probe, urlsFrom, type Deps } from '../index.ts'
+import extension, { fitSummary, summaryLimit, certificate, cleanError, isPrivateAddress, normalizeUrl, probe, urlsFrom, type Deps } from '../index.ts'
 
 async function listen(server: Server) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -167,4 +167,16 @@ test('OpenSSL errors are shortened to their reason', () => {
 test('private address ranges', () => {
   for (const ip of ['10.0.0.1', '127.0.0.1', '169.254.169.254', '172.16.0.1', '172.31.255.255', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1']) assert.ok(isPrivateAddress(ip), ip)
   for (const ip of ['8.8.8.8', '172.32.0.1', '93.184.215.14', '2606:4700::1111', '::ffff:1.1.1.1']) assert.ok(!isPrivateAddress(ip), ip)
+})
+
+test('summaries stay within the host limit, ending with a count of the lines left in data', () => {
+  assert.equal(fitSummary(['one', 'two']), 'one\ntwo')
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i} ` + '🐺 x'.repeat(10))
+  const fitted = fitSummary(lines)
+  assert.ok(fitted.length <= summaryLimit)
+  assert.match(fitted, /\n…\d+ more in data\.$/)
+  const single = fitSummary(['🐺'.repeat(400)])
+  assert.ok(single.length <= summaryLimit)
+  assert.ok(single.endsWith('…'))
+  assert.doesNotMatch(single, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
 })

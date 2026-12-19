@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { z } from 'wolfpack/extension'
-import extension, { age, itemId, kindOf, plainText, topicsFrom, whyItMatters } from '../index.ts'
+import extension, { fitSummary, summaryLimit, age, itemId, kindOf, plainText, topicsFrom, whyItMatters } from '../index.ts'
 
 const now = Math.floor(Date.now() / 1000)
 
@@ -113,4 +113,16 @@ test('helpers', () => {
   assert.match(whyItMatters('New thing', 100, 5, now - 3600, now), /climbing fast/)
   assert.equal(itemId('123'), '123')
   assert.deepEqual(topicsFrom(['a', 'a', ' b '], 'ignored'), ['a', 'b'])
+})
+
+test('summaries stay within the host limit, ending with a count of the lines left in data', () => {
+  assert.equal(fitSummary(['one', 'two']), 'one\ntwo')
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i} ` + '🐺 x'.repeat(10))
+  const fitted = fitSummary(lines)
+  assert.ok(fitted.length <= summaryLimit)
+  assert.match(fitted, /\n…\d+ more in data\.$/)
+  const single = fitSummary(['🐺'.repeat(400)])
+  assert.ok(single.length <= summaryLimit)
+  assert.ok(single.endsWith('…'))
+  assert.doesNotMatch(single, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
 })

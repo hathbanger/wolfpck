@@ -144,7 +144,7 @@ export default defineExtension({
 | `group`, `label`, `verb`, `description` | How the tool is listed to agents and in Toolkit settings. `verb` is `read`, `write`, `operate` or similar. |
 | `input` | A zod shape. Core wraps it in a strict object, so unknown fields are refused. |
 | `output` | A zod schema. Core validates `data` against it before it reaches the agent. |
-| `run(args, ctx)` | Returns `{ summary, data, provenance?, outcome? }`. Throw `KitError(kind, message)` for refusals (`denied`, `setup_required`, `failed`, `unknown`). |
+| `run(args, ctx)` | Returns `{ summary, data, provenance?, outcome? }`. Keep `summary` to 600 characters: put the full result in `data`, and end the summary with a count of what was left out. Wolfpack cuts longer summaries; Wolfpack 0.1.0 fails the call instead. Throw `KitError(kind, message)` for refusals (`denied`, `setup_required`, `failed`, `unknown`). |
 | `allowed(c, { settings, facts })` | Principal gate. Without it the tool follows core's default rules for an unlisted tool. |
 | `preflight(args, ctx)` | Checks that run before dispatch, for example that the request actually asked for a write. |
 | `timeoutMs` | Default 25 seconds. |

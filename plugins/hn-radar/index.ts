@@ -1,5 +1,29 @@
 import { defineExtension, KitError, z, type ToolContext } from 'wolfpack/extension'
 
+export const summaryLimit = 600
+
+export function fitSummary(lines: string[], max = summaryLimit) {
+  const cut = (text: string, room: number) => {
+    let out = ''
+    for (const ch of text) {
+      if (out.length + ch.length > room - 1) return out.trimEnd() + '…'
+      out += ch
+    }
+    return out
+  }
+  let out = ''
+  for (let i = 0; i < lines.length; i++) {
+    const rest = lines.length - i - 1
+    const tail = rest ? `\n…${rest} more in data.` : ''
+    const next = out ? out + '\n' + lines[i] : lines[i]
+    if (next.length + tail.length <= max) { out = next; continue }
+    const more = `\n…${lines.length - i} more in data.`
+    if (out && out.length + more.length <= max) return out + more
+    return cut(next, max)
+  }
+  return out
+}
+
 const api = 'https://hn.algolia.com/api/v1'
 const discussionUrl = (id: string | number) => `https://news.ycombinator.com/item?id=${id}`
 
@@ -238,7 +262,7 @@ export default defineExtension({
             : `"${r.topic}": no stories with at least ${minPoints} points in the last ${days} days.`
         })
         return {
-          summary: `Hacker News, last ${days} days:\n${lines.join('\n')}`,
+          summary: fitSummary([`Hacker News, last ${days} days:`, ...lines]),
           data: { since: new Date(since * 1000).toISOString(), days, minPoints, topics: results },
           provenance: results.flatMap(r => r.stories.slice(0, 1).map(s => s.discussion)),
         }
@@ -293,7 +317,7 @@ export default defineExtension({
         }
         const lead = top[0] ? ` Most-replied: ${top[0].author} (${top[0].replies} replies): "${clip(top[0].text, 160)}"` : ' No comments yet.'
         return {
-          summary: `"${title}": ${data.points} points, ${data.comments} comments, ${data.age} old. ${data.discussion}${lead}`,
+          summary: fitSummary([`"${title}": ${data.points} points, ${data.comments} comments, ${data.age} old. ${data.discussion}${lead}`]),
           data,
           provenance: [data.discussion],
         }

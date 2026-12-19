@@ -3,6 +3,30 @@ import { isIP } from 'node:net'
 import { connect } from 'node:tls'
 import { defineExtension, KitError, z } from 'wolfpack/extension'
 
+export const summaryLimit = 600
+
+export function fitSummary(lines: string[], max = summaryLimit) {
+  const cut = (text: string, room: number) => {
+    let out = ''
+    for (const ch of text) {
+      if (out.length + ch.length > room - 1) return out.trimEnd() + '…'
+      out += ch
+    }
+    return out
+  }
+  let out = ''
+  for (let i = 0; i < lines.length; i++) {
+    const rest = lines.length - i - 1
+    const tail = rest ? `\n…${rest} more in data.` : ''
+    const next = out ? out + '\n' + lines[i] : lines[i]
+    if (next.length + tail.length <= max) { out = next; continue }
+    const more = `\n…${lines.length - i} more in data.`
+    if (out && out.length + more.length <= max) return out + more
+    return cut(next, max)
+  }
+  return out
+}
+
 const day = 86_400_000
 const bodyCap = 5 * 1024 * 1024
 const concurrency = 5
@@ -287,7 +311,7 @@ export default defineExtension({
         const flagged = results.filter(r => r.flags.length).length
         const head = `Checked ${results.length} ${results.length === 1 ? 'site' : 'sites'}: ${results.length - flagged} healthy, ${flagged} flagged.`
         return {
-          summary: [head, ...results.map(line)].join('\n'),
+          summary: fitSummary([head, ...results.map(line)]),
           data: { checkedAt, warnDays: deps.warnDays, flagged, results },
           outcome: 'ok',
         }
