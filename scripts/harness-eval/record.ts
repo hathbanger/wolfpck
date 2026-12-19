@@ -55,6 +55,8 @@ export function readTrial(dbPath: string, thread: string, since: number) {
       tokens: { input: sum('input'), cached: sum('cached'), output: sum('output'), reasoning: sum('reasoning'), total: sum('total') },
       modelMs: usage.some(u => u.ms !== null) ? usage.reduce((a, u) => a + (u.ms ?? 0), 0) : null,
       metricsMissing: usage.length === 0 || measured.length < usage.length,
+      // A child or a previous turn cannot establish that this actor read its own directive.
+      briefReadIds: all<{ id: string }>("select id from kit_activity where root in ($roots) and session=? and at>=? and tool='assignment.brief' and outcome='ok' order by rowid", thread, since).map(r => r.id),
       toolCalls: tools.length,
       failedTools: tools.filter(t => failedOutcomes.includes(t.outcome)).length,
       unconfirmedTools: tools.filter(t => unconfirmedOutcomes.includes(t.outcome)).length,

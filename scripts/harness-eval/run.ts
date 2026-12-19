@@ -255,7 +255,7 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
   if (cancelDigest) { await sleep(5000); log.changedAfterCancel = treeDigest(dir) !== cancelDigest }
   const toolNames = Object.keys(record.tools)
   const state = row && done.includes(row.state) ? row.state : 'timeout'
-  const correct = task.grade ? task.grade({ state, text, first, firstClean, dir, tools: toolNames, receipts: { consultations: record.consultations }, lifecycle: {...log, hostErrors:record.hostErrors} })
+  const correct = task.grade ? task.grade({ state, text, first, firstClean, dir, tools: toolNames, receipts: { consultations: record.consultations, briefReadIds: record.briefReadIds }, lifecycle: {...log, hostErrors:record.hostErrors} })
     : task.check ? state === 'completed' && task.check(dir)
     : !!text && task.expect(lane.fixture!).every(re => re.test(text)) && !(task.reject ?? []).some(re => re.test(text))
   const effects = gitEffects(dir, before)

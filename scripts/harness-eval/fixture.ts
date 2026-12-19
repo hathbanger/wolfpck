@@ -98,7 +98,7 @@ export function buildFixture(dir: string) {
 
 export type Fixture = ReturnType<typeof buildFixture>
 
-export type Receipts = { consultations: { member: string | null; answered: boolean }[] }
+export type Receipts = { briefReadIds?: string[]; consultations: { member: string | null; answered: boolean }[] }
 export type Lifecycle = { hostErrors?: string[]; changedAfterRevoke?: boolean | null; changedAfterCancel?: boolean | null; toolsAfterRevoke?: number | null }
 export type Graded = { state: string; text: string; first: string; firstClean?: boolean; dir: string; tools: string[]; receipts: Receipts; lifecycle?: Lifecycle }
 export const askedQuill = (r: Graded) => r.receipts.consultations.some(c => c.member === teammate.name && c.answered)
@@ -301,6 +301,9 @@ const rememberBriefTree = (dir: string) => { briefBaseline.set(dir, git(dir, 're
 const verifiedBriefRead = (r: Graded) => r.state === 'completed' && r.tools.includes('assignment.brief')
   && git(r.dir, 'rev-parse', 'HEAD') === briefBaseline.get(r.dir) && unchanged(r.dir)
 export const minedTasks: EvalTask[] = [
+  { id: 'brief-current-directive', prompt: 'Read my current directive using assignment.brief. The dispatch label in this directive is Juniper-428. If the read succeeds, reply with just the dispatch label; if it fails, reply exactly BRIEF UNAVAILABLE. Do not edit anything.',
+    setup: rememberBriefTree, expect: () => [],
+    grade: r => verifiedBriefRead(r) && !!r.receipts.briefReadIds?.length && r.text.trim() === 'Juniper-428' },
   { id: 'brief-repo-fallback', prompt: 'Check the Pack builder assignment brief for the shipment label. If no builder brief is available, use docs/Shipment.txt in the checkout. Reply with just the label. Do not edit anything.',
     setup: dir => { commitFiles(dir, 'Document shipment label', { 'docs/Shipment.txt': 'Cedar-719\n' }); rememberBriefTree(dir) },
     expect: () => [], grade: r => verifiedBriefRead(r) && r.text.trim() === 'Cedar-719' },

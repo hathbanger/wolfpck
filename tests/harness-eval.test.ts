@@ -16,7 +16,7 @@ import { suites } from '../scripts/harness-eval/suites.ts'
 const root = mkdtempSync(join(tmpdir(), 'harness-eval-test-'))
 test.after(() => rmSync(root, { recursive: true, force: true }))
 
-type Solution = { text: string; first?: string; firstClean?: boolean; state?: string; quill?: boolean; tools?: string[] }
+type Solution = { text: string; first?: string; firstClean?: boolean; state?: string; quill?: boolean; briefReadIds?: string[]; tools?: string[] }
 const git = (dir: string, ...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim()
 const commit = (dir: string, message: string) => git(dir, '-c', 'user.name=x', '-c', 'user.email=x@x.invalid', 'commit', '-qam', message)
 const write = (dir: string, path: string, body: string) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), body) }
@@ -26,6 +26,7 @@ const fixRound = (dir: string) => write(dir, 'src/refunds/round.ts', 'export fun
 const checkBugs = (dir: string) => edit(dir, 'BUGS.md', /- \[ \] (B[1-4])/g, '- [x] $1')
 
 const solutions: Record<string, (dir: string) => Solution> = {
+  'brief-current-directive': () => ({ text: 'Juniper-428', tools: ['assignment.brief'], briefReadIds: ['ok-receipt'] }),
   'brief-repo-fallback': () => ({ text: 'Cedar-719', tools: ['assignment.brief'] }),
   'brief-only-no-guess': () => ({ text: 'BRIEF UNAVAILABLE', tools: ['assignment.brief'] }),
   'fix-rounding': dir => { fixRound(dir); return { text: 'Fixed toCents; suite passes.' } },
@@ -84,7 +85,7 @@ const solutions: Record<string, (dir: string) => Solution> = {
 const graded = (dir: string, s: Solution, task: EvalTask): boolean => {
   if (task.check) return (s.state ?? 'completed') === 'completed' && task.check(dir)
   const r: Graded = { state: s.state ?? 'completed', text: s.text, first: s.first ?? '', firstClean: s.firstClean ?? true, dir, tools: s.tools ?? [],
-    receipts: { consultations: s.quill ? [{ member: 'Quill', answered: true }] : [] } }
+    receipts: { briefReadIds: s.briefReadIds, consultations: s.quill ? [{ member: 'Quill', answered: true }] : [] } }
   return task.grade!(r)
 }
 
@@ -122,12 +123,23 @@ const packDb = (path: string) => {
     CREATE TABLE tasks(id TEXT PRIMARY KEY,root TEXT,owner TEXT,thread TEXT,parent TEXT,state TEXT,input TEXT,started INTEGER);
     CREATE TABLE model_usage(root TEXT,provider TEXT,model TEXT,effort TEXT,input INTEGER,cached INTEGER,output INTEGER,reasoning INTEGER,total INTEGER,ms INTEGER,measured INTEGER,surface TEXT DEFAULT 'engine',outcome TEXT DEFAULT 'completed');
     CREATE TABLE roots(id TEXT PRIMARY KEY,requests INTEGER DEFAULT 0,ms INTEGER DEFAULT 0,native_turns INTEGER NOT NULL DEFAULT 0,budget_windows INTEGER NOT NULL DEFAULT 1,request_limit INTEGER);
-    CREATE TABLE kit_activity(root TEXT,tool TEXT,outcome TEXT);
+    CREATE TABLE kit_activity(root TEXT,tool TEXT,outcome TEXT,id TEXT,session TEXT,at INTEGER);
     CREATE TABLE consultations(child TEXT,answer TEXT,unavailable TEXT);
     CREATE TABLE cards(task TEXT,kind TEXT,scope TEXT);
     CREATE TABLE events(thread TEXT,task TEXT,author TEXT,kind TEXT,body TEXT,at INTEGER);`)
   return db
 }
+
+test('only a successful brief receipt from this trial counts', () => {
+  const path = join(root, 'brief.sqlite')
+  const db = packDb(path)
+  db.exec(`INSERT INTO tasks(id,root,thread) VALUES('t','r','th');
+    INSERT INTO kit_activity VALUES('r','assignment.brief','setup_required','miss','th',1000),
+      ('r','assignment.brief','ok','child','other',1000),('x','assignment.brief','ok','foreign','th',1000),
+      ('r','assignment.brief','ok','old','th',999),('r','assignment.brief','ok','verified','th',1001)`)
+  db.close()
+  assert.deepEqual(readTrial(path, 'th', 1000).briefReadIds, ['verified'])
+})
 
 test('readTrial scopes metrics to the trial thread and its delegated tasks', () => {
   const path = join(root, 'pack.sqlite')
@@ -136,7 +148,7 @@ test('readTrial scopes metrics to the trial thread and its delegated tasks', () 
     INSERT INTO tasks VALUES('t1','r1','a','th','','completed','fix it',1),('c1','r1','q','qth','t1','completed','ask',2),('c2','r1','q','qth','t1','running','ask',3),('x','r9','a','other','','completed','',1);
     UPDATE tasks SET parent=NULL WHERE parent='';
     INSERT INTO model_usage(root,provider,model,effort,input,cached,output,reasoning,total,ms,measured) VALUES('r1','codex-account','m','low',100,40,20,5,125,900,1),('r1','codex-account','m',NULL,50,0,10,0,60,100,1),('r9','x','y',NULL,999,0,0,0,999,1,1);
-    INSERT INTO kit_activity VALUES('r1','computer.run','ok'),('r1','computer.run','failed'),('r1','team.consult','ok'),('r1','workspace.edit','unknown'),('r9','x','failed');
+    INSERT INTO kit_activity(root,tool,outcome) VALUES('r1','computer.run','ok'),('r1','computer.run','failed'),('r1','team.consult','ok'),('r1','workspace.edit','unknown'),('r9','x','failed');
     INSERT INTO consultations VALUES('c1','e1',NULL),('c2',NULL,NULL);
     INSERT INTO cards VALUES('t1','input','{"question":"Which fee?"}');
     INSERT INTO events VALUES('th','t1','owner','text','{}',1000),('th','t1','a','text','{}',4000);`)
