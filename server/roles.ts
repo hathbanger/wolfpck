@@ -29,7 +29,7 @@ export const operatorCommands = words(`
 `)
 
 export function roleFor(action: string, pack?: unknown): Role {
-  if (action === 'routineLeadershipReports' || action === 'workshopImpactReports') return 'admin'
+  if (action === 'routineLeadershipReports' || action === 'workshopImpactReports' || action === 'workshopMemoryFeedback') return 'admin'
   if (action.startsWith('workshopDependency')) return 'admin'
   if (action.startsWith('extension') && !readCommands.has(action)) return 'admin'
   if (action.startsWith('chiefIntake') || (action==='reviewReadySave' || action==='reviewReadyAdopt')) return 'admin'

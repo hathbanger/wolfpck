@@ -225,8 +225,13 @@ export function Improvements({
         {data && tab === 'Activity' && monitorPanel}
         {data && tab === 'Inbox' && (
           <>
+            {data.blockedMemory?.length > 0 && <details><summary>Memory reviews awaiting attention ({data.blockedMemory.length})</summary>
+              <p>These reviews need attention before they can continue.</p>
+              {data.blockedMemory.map((job:Row) => <p key={job.task}><code>{job.task}</code> · {job.state} · {job.reason === 'reconciliation' ? 'reconcile the unconfirmed operation' : `retry limit reached (${job.retries})`}</p>)}
+            </details>}
             <ImprovementNews key={pack} news={data.news} busy={busy} openAudit={openAudit}
               showExample={event=>void act(()=>call('workshopScoutExample',{event}))}
+              memoryFeedback={(event,version,verdict)=>void act(()=>call('workshopMemoryFeedback',{event,version,verdict}))}
               undoMemory={event=>void act(()=>call('workshopUndoMemory',{event}))} review={(ids, reviewed) => void act(async () => {
               for (let i = 0; i < ids.length; i += 25)
                 await call('inboxReview', {events: ids.slice(i, i + 25), reviewed})

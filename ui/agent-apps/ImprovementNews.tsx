@@ -20,9 +20,10 @@ function describe(n: Row) {
   return { headline, category: skill ? 'New skill' : app ? app[1] : 'Workshop update', Icon: skill ? BookOpen : Newspaper }
 }
 
-export function ImprovementNews({ news, busy, review, openAudit, showExample, undoMemory }: {
+export function ImprovementNews({ news, busy, review, openAudit, showExample, undoMemory, memoryFeedback }: {
   news: Row[]; busy: boolean; review: (ids: string[], read: boolean) => void; openAudit?: () => void
   showExample?: (event:string)=>void
+  memoryFeedback?: (event:string,version:string,verdict:string)=>void
   undoMemory?: (event:string)=>void
 }) {
   const [read, setRead] = useState(false)
@@ -52,6 +53,12 @@ export function ImprovementNews({ news, busy, review, openAudit, showExample, un
             {purpose && <div><dt>Purpose</dt><dd>{purpose}</dd></div>}
           </dl> : <><strong>{n.title}</strong><p>{n.text}</p></>}
           {n.scoutSource && <a href={n.scoutSource} target="_blank" rel="noreferrer">Original source</a>}
+          {n.versions?.map((v:Row) => <fieldset key={v.id} disabled={busy}><legend>{v.topic}</legend>
+            <small>Owner message <code>{v.source}</code></small>
+            <Button disabled={busy || v.helpful} onClick={()=>memoryFeedback?.(n.id,v.id,'helpful')}>{v.helpful ? 'Marked helpful' : 'Helpful'}</Button>
+            <Button onClick={()=>memoryFeedback?.(n.id,v.id,'incorrect')}>Dismiss as incorrect</Button>
+            <Button onClick={()=>memoryFeedback?.(n.id,v.id,'one-off')}>Dismiss as one-off</Button>
+          </fieldset>)}
           <div className="news-tools">
             {n.scenario && <Button variant="outline" disabled={busy} aria-expanded={example===n.id} onClick={()=>{
               setExample(n.id)

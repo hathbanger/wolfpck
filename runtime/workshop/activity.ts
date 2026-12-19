@@ -1,3 +1,4 @@
+import { memoryControls } from './memory-reviews.ts'
 import { canaryShapes } from './skill-canary.ts'
 import { packageInfo } from './skills.ts'
 import { operationalActivity } from './operational-feed.ts'
@@ -133,7 +134,11 @@ export function improvementsState(w: Pack) {
       left join dexter_skill_scout_drafts draft using(name,version)
       left join tasks demo on demo.id=scout.task
       left join inbox_reviewed r on r.event=e.id where not exists(select 1 from hidden_messages h where h.event=e.id)
-      order by reviewed,e.rowid desc limit 40`),
+      order by reviewed,e.rowid desc limit 40`).map(n => n.memoryUpdate ? { ...n, versions:memoryControls(w,n.id) } : n),
+    blockedMemory: w.rows(`select j.task,t.state,j.retries,case when exists(
+      select 1 from operations o where o.task=j.task and o.state='unknown') then 'reconciliation' else 'exhausted' end reason from workshop_memory_jobs j join tasks t on t.id=j.task
+      join dexter_sources d on d.pack=j.pack join roots r on r.id=t.root where t.state in ('blocked','interrupted')
+      and r.cancelled=0 and (j.retries>=2 or exists(select 1 from operations o where o.task=j.task and o.state='unknown')) order by j.rowid desc limit 50`),
     proposals,
     reviews,
     skills,

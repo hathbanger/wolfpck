@@ -26,6 +26,9 @@ export function installMemoryReviews(w: Pack) {
     create table if not exists workshop_memory_versions(
       id text primary key, task text not null references workshop_memory_jobs, pack text not null, member text not null,
       topic text not null, source text not null, guidance text not null, dismissed integer not null default 0, unique(task,topic));
+    create table if not exists workshop_memory_feedback(
+      version text not null references workshop_memory_versions, verdict text not null check(verdict in ('helpful','incorrect','one-off')),
+      at integer not null, primary key(version,verdict));
     create index if not exists workshop_memory_version_topic on workshop_memory_versions(pack,member,topic);
     create table if not exists workshop_memory_news(task text primary key references workshop_memory_jobs,event text not null unique references events);
   `)
@@ -141,6 +144,7 @@ export function dispatchMemoryReviews(w: Pack, packs: Set<Pack>, now = Date.now(
   const retry = w.rows(`select j.* from workshop_memory_jobs j join tasks t on t.id=j.task join roots r on r.id=t.root
     join dexter_sources d on d.pack=j.pack
     where t.state in ('interrupted','blocked') and r.cancelled=0 and j.retries<2 and j.retry_at<=?
+    and not exists(select 1 from operations o where o.task=j.task and o.state='unknown')
     order by j.retry_at`, now).find(job => {
       const p = workshopPack(w, job.pack)
       return p && !p.one('select paused from pack').paused
@@ -245,4 +249,31 @@ export function finishMemoryReview(w: Pack, task: Row, job: Row, answer: string)
 export function undoMemoryReview(w: Pack, event: string) {
   return !!w.run(`update workshop_memory_versions set dismissed=1 where dismissed=0 and task=(
     select task from workshop_memory_news where event=?)`, event).changes
+}
+
+export const memoryVerdict = z.enum(['helpful','incorrect','one-off'])
+
+// A receipt is not a capability: recheck the active topic head and the original source.
+export function memoryControls(w: Pack, event: string) {
+  return w.rows(`select v.id,v.topic,v.source,v.member,v.pack,
+    exists(select 1 from workshop_memory_feedback f where f.version=v.id and f.verdict='helpful') helpful
+    from workshop_memory_news n join workshop_memory_versions v on v.task=n.task
+    join dexter_sources d on d.pack=v.pack where n.event=? and v.dismissed=0
+    and not exists(select 1 from hidden_messages where event=n.event)
+    and not exists(select 1 from workshop_memory_versions newer where newer.pack=v.pack and newer.member=v.member
+      and newer.topic=v.topic and newer.dismissed=0 and newer.rowid>v.rowid) order by v.rowid`, event)
+    .flatMap(v => {
+      const p = workshopPack(w,v.pack)
+      return p && !p.one('select paused from pack').paused && ownerEvidence(p,v.member,v.source)
+        ? [{ id:v.id, topic:v.topic, source:v.source, helpful:!!v.helpful }] : []
+    })
+}
+
+export function recordMemoryFeedback(w: Pack,event: string,version: string,verdict: z.infer<typeof memoryVerdict>) {
+  return w.tx(() => {
+    if (!memoryControls(w,event).some(v => v.id===version)) return false
+    const result = w.run('insert or ignore into workshop_memory_feedback values(?,?,?)',version,verdict,Date.now())
+    if (verdict!=='helpful') w.run('update workshop_memory_versions set dismissed=1 where id=?',version)
+    return !!result.changes
+  })
 }

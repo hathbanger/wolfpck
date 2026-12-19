@@ -58,7 +58,7 @@ import { projectDocs } from './project-docs.ts'
 import { interviewState, interviewTurn, applyInterview } from './agent-interview.ts'
 import { installWorkshopBabysitting } from './workshop/miniapps.ts'
 import { setBabysittingMonitor } from './workshop/babysitting.ts'
-import { dispatchMemoryReviews, undoMemoryReview } from './workshop/memory-reviews.ts'
+import { dispatchMemoryReviews, memoryVerdict, recordMemoryFeedback, undoMemoryReview } from './workshop/memory-reviews.ts'
 import { dispatchAutonomy, setAutonomy } from './workshop/autonomy.ts'
 import { impactReportRoutes, setImpactReport, syncImpactReports } from './workshop/impact-reports.ts'
 import { dispatchSkillScout, queueScoutExample, setSkillScout, skillScoutState } from './workshop/skill-scout.ts'
@@ -955,6 +955,8 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
         if (a.run===true) return dispatchSkillScout(p,Date.now(),true)
         setSkillScout(p,z.boolean().parse(a.enabled))
         return true
+      case 'workshopMemoryFeedback':
+        return recordMemoryFeedback(p,uid(a.event),uid(a.version),memoryVerdict.parse(a.verdict))
       case 'workshopUndoMemory':
         return undoMemoryReview(p, uid(a.event))
       case 'workshopScoutExample':

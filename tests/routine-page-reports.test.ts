@@ -126,6 +126,7 @@ test('leadership delivery uses the owner command and appears in Alpha and Chief 
   const paired=await (await post('/v1/pair',{code,name:'Operator phone'},'')).json()
   const operator=paired.access ?? paired.token
   assert.equal((await post('/v1/command',{action:'routineLeadershipReports',args:{pack:p.id,id:routine.id,enabled:true}},operator)).status,403)
+  assert.equal((await post('/v1/command',{action:'workshopMemoryFeedback',args:{pack:p.id}},operator)).status,403)
   const enabled=await command('routineLeadershipReports',{pack:p.id,id:routine.id,enabled:true})
   assert.equal(enabled.enabled,true)
   const first=Date.now()
