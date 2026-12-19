@@ -1148,6 +1148,24 @@ export function Toolkit({
                 <FolderOpen size={14} /> Reapprove homebase
               </Button>
             )}
+            {s.homebase?.recovery?.cards.length > 0 && (
+              <details>
+                <summary>Review obsolete source questions</summary>
+                <form onSubmit={event => {
+                  event.preventDefault()
+                  const cards = new FormData(event.currentTarget).getAll('card').map(String)
+                  if (cards.length) act('toolkitHomebase', { expected: s.homebase.path, recovery: { identity: s.homebase.recovery.identity, cards } })
+                }}>
+                  <p>Select only questions about this approved homebase. This does not answer other questions or approve any external action.</p>
+                  {s.homebase.recovery.cards.map((card: {id:string;version:number;task:string;question:string}) => (
+                    <div key={`${card.id}:${card.version}`}>
+                      <label><input type="checkbox" name="card" value={`${card.id}:${card.version}`} /> {card.task.slice(0,8)} · {card.question}</label>
+                    </div>
+                  ))}
+                  <Button type="submit">Resume selected tasks</Button>
+                </form>
+              </details>
+            )}
             <Button onClick={() => act('toolkitPick')}>
               <Plus size={14} /> Add source
             </Button>

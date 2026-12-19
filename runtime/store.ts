@@ -480,6 +480,7 @@ export class Pack {
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_roots ON roots(coalesce(context_root,id));
         CREATE VIEW IF NOT EXISTS conversation_roots_view AS SELECT id,coalesce(context_root,id) context FROM roots;
         CREATE TABLE IF NOT EXISTS kit_homebase_index(id INTEGER PRIMARY KEY CHECK(id=1),path TEXT NOT NULL,source TEXT REFERENCES kit_sources ON DELETE SET NULL,automatic INTEGER NOT NULL DEFAULT 0,excluded INTEGER NOT NULL DEFAULT 0,issue TEXT);
+        CREATE TABLE IF NOT EXISTS kit_source_failures(invocation TEXT PRIMARY KEY, task TEXT NOT NULL, source TEXT NOT NULL, path TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL, tool TEXT NOT NULL, audience TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS kit_graph_snapshot(source TEXT PRIMARY KEY REFERENCES kit_sources ON DELETE CASCADE,signature TEXT NOT NULL,revision TEXT NOT NULL,model TEXT,files INTEGER NOT NULL,embedded INTEGER NOT NULL,projects TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS kit_graph_failures(source TEXT PRIMARY KEY REFERENCES kit_sources ON DELETE CASCADE,issue TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS kit_graph_edges(source TEXT REFERENCES kit_sources ON DELETE CASCADE,a TEXT NOT NULL,b TEXT NOT NULL,relation TEXT NOT NULL,origin TEXT NOT NULL,detail TEXT NOT NULL);
@@ -2307,7 +2308,7 @@ export class Pack {
     return token
   }
 
-  continueTaskFromEvent(id: string, token: string, text: string) {
+  continueTaskFromEvent(id: string, token: string, text: string, author: 'owner' | 'system' = 'owner') {
     const wait = this.rows(`select w.event,t.state,t.thread,r.cancelled,json_extract(e.body,'$.text') text
       from task_event_waits w join tasks t on t.id=w.task join roots r on r.id=t.root
       left join events e on e.id=w.event where w.token=? and w.task=?`, token, id)[0]
@@ -2316,7 +2317,7 @@ export class Pack {
       return wait.event as string
     }
     if (!wait || wait.cancelled || wait.state !== 'waiting_for_event') throw Error('Task is not waiting for this event')
-    const event = this.event(wait.thread, id, 'owner', 'task_continuation', { token, text })
+    const event = this.event(wait.thread, id, author, 'task_continuation', { token, text })
     this.run('update task_event_waits set event=? where token=?', event, token)
     this.run("update tasks set state='queued' where id=?", id)
     return event

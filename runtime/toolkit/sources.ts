@@ -116,9 +116,18 @@ export async function confinedBytes(root: string, file: string, max: number) {
   }
 }
 const replacedMount = 'The mount was replaced. Review its approval in Toolkit → Sources.'
+const missingMount = 'The approved mount is unavailable. Restore it in Toolkit → Sources.'
+export class SourceMountUnavailable extends KitError {
+  readonly source: Row
+  constructor(source: Row, message = replacedMount) {
+    super('stale', message)
+    this.source = { ...source }
+  }
+}
 
 export async function mount(p: Pack, path: string, current = () => true, options: { reapprove?: boolean } = {}) {
   const root = await approvedRoot(p, path)
+  if (options.reapprove && root !== path) throw Error('A linked directory cannot be reapproved as the homebase.')
   if (!inManagedHomebase(root, storedManagedHomebase(p))) checkRemotePath(root)
   const identity = await fs.stat(root)
   if (!current()) stale()
@@ -137,7 +146,7 @@ export async function mount(p: Pack, path: string, current = () => true, options
         throw Error('Wait for indexing to finish, then reapprove the homebase.')
       p.run("update kit_sources set device=?,state='queued',issue=null where id=?", identity.dev, prior.id)
       const job = queue(p, prior.id)
-      const receipt = { source: prior.id, path: root, device: identity.dev, inode: identity.ino, job }
+      const receipt = { source: prior.id, path: root, previousDevice: prior.device, device: identity.dev, inode: identity.ino, job }
       p.run(
         'insert into kit_receipts values(?,?,?,?,?,?,?)',
         'owner', 'toolkit', prior.id, randomUUID(), hash(JSON.stringify(receipt)), 'toolkit.homebase.reapprove', JSON.stringify(receipt),
@@ -258,14 +267,17 @@ export function queue(p: Pack, source: string) {
 }
 
 export async function mountedRoot(p: Pack, s: Row) {
-  const root = await approvedRoot(p, s.location),
-    stat = await fs.stat(root)
-  if (root !== s.location || stat.dev !== s.device || stat.ino !== s.inode)
-    throw new KitError(
-      'stale',
-      replacedMount,
-    )
-  return root
+  try {
+    const root = await approvedRoot(p, s.location)
+    const stat = await fs.stat(root)
+    if (root !== s.location || stat.dev !== s.device || stat.ino !== s.inode)
+      throw new SourceMountUnavailable(s)
+    return root
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+      throw new SourceMountUnavailable(s, missingMount)
+    throw error
+  }
 }
 export async function gitRevision(root: string) {
   // Read Git metadata as data. No repository hooks, configs or filters are executed.
@@ -756,6 +768,8 @@ export function sourceUnavailable(): never {
 export function getSource(p: Pack, c: Principal, id: string, pinnedRead = false) {
   const s = allowedSources(p, c).find((x) => x.id === id)
   if (!s) sourceUnavailable()
+  if (s.kind === 'disk' && ['failed','stale'].includes(s.state) && [replacedMount,missingMount].includes(s.issue))
+    throw new SourceMountUnavailable(s,s.issue)
   if (!['ready', 'degraded'].includes(s.state) && !(pinnedRead && ['queued','indexing'].includes(s.state)))
     throw new KitError(
       'stale',
@@ -859,7 +873,13 @@ export async function readFile(
       const item = (await inventory(p, s)).files.find((f) => f.path === path)
       if (item) current = await item.load()
     }
-  } catch {}
+  } catch (error) {
+    if (error instanceof SourceMountUnavailable) {
+      c.guard()
+      checkIndexedFile(p,c,s,path,row.hash,resources)
+      throw error
+    }
+  }
   c.guard()
   checkIndexedFile(p,c,s,path,row.hash,resources)
   if (!current || hash(current.body) !== row.hash) {

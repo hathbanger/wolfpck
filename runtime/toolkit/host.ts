@@ -127,6 +127,7 @@ import {
   knownFreshness,
 } from './sources.ts'
 import { checkCodeSource, checkDocsSource, inspectCode, lookupDocs } from './workspace.ts'
+import { holdForSource, legacySourceCards, recordSourceFailure, recoverLegacySourceCards, recoverSourceWaits } from './source-recovery.ts'
 import { knowledgeGraph } from './graph.ts'
 import { listPages, publishPage } from '../pages.ts'
 import { packQuery, packQueryRepair, packSchema, QueryError } from '../pack-query.ts'
@@ -1346,6 +1347,11 @@ export async function invoke(
     }
     if (t === 'team.ask_owner') {
       const task=p.one("select t.* from tasks t join segments s on s.task=t.id where s.id=? and t.state='running'",c.run)
+      if (a.sourceBlocker) {
+        result.data = p.tx(() => { c.guard(); return holdForSource(p,task,c,a.sourceBlocker) })
+        result.summary = 'Waiting for the approved homebase through Toolkit → Sources. No chat approval is needed.'
+        return result
+      }
       if (c.issueBuild && c.consultationMembers?.length) {
         try {
           access(p,c,'team.consult')
@@ -2857,6 +2863,8 @@ export async function invoke(
       if (target?.kind === 'PR')
         p.run("update segments set manifest=json_set(manifest,'$.pendingReview',?) where id=? and thread=?",target.url,c.run,c.session)
     }
+    if (result.outcome==='stale' && recordSourceFailure(p,c,key,t,e))
+      result.summary += ' To wait for this approved homebase, use team.ask_owner with sourceBlocker set to this invocation ID.'
     result.data = null
     result.artifacts = []
     result.provenance = []
@@ -3179,6 +3187,7 @@ export function summary(p: Pack, member?: string, prospective = false) {
     homebase: homebase
       ? { label: basename(homebase), path: homebase, mounted: !!mounted,
           needsApproval: !!mounted && mounted.issue?.startsWith('The mount was replaced.') === true,
+          recovery: legacySourceCards(p),
           issue: p.rows('select issue from kit_homebase_index where path=?',homebase)[0]?.issue,
           upstream: mounted ? freshnessFact(knownFreshness(mounted)) || null : null }
       : null,
@@ -3368,6 +3377,10 @@ export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<an
         'The Pack homebase changed. Review the current folder in Toolkit.',
       )
     const reapprove = z.boolean().optional().parse(a.reapprove)
+    if (a.recovery !== undefined) {
+      const selection = z.strictObject({ identity: z.string().min(1).max(4096), cards: z.array(z.string().regex(/^[0-9a-f-]{36}:\d+$/i)).min(1).max(100) }).parse(a.recovery)
+      return recoverLegacySourceCards(p, selection, task => agentPrincipal(p,p.one('select * from tasks where id=?',task),'').audience)
+    }
     const id = await mount(p, selected, () => storedWorkspace(p).homebase === expected, { reapprove })
     p.run('insert or replace into kit_homebase_index(id,path,source,automatic) values(1,?,?,1)', expected, id)
     p.run('update kit_settings set revision=revision+1')
@@ -3562,5 +3575,7 @@ export function maintain(p: Pack) {
     ))
       queue(p, s.id)
   }
-  return tick(p)
+  return tick(p).then(async () => {
+    await recoverSourceWaits(p, task => agentPrincipal(p,p.one('select * from tasks where id=?',task),'').audience)
+  })
 }
