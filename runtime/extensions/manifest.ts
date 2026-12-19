@@ -17,6 +17,8 @@ export const manifestSchema = z.strictObject({
   name: z.string().trim().min(1).max(80),
   version: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'Use a semantic version such as 1.0.0.'),
   description: z.string().max(400).default(''),
+  tagline: z.string().trim().max(120).optional(),
+  tags: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,23}$/, 'Use lowercase tags of up to 24 letters, digits or hyphens.')).max(8).default([]),
   wolfpack: z.string().max(40).default('*'),
   main: z.string().regex(/^(?!\/)(?!.*\.\.)[\w./-]+\.(?:ts|mjs|js)$/, 'main must be a relative .ts, .mjs or .js file inside the extension.'),
   permissions: z.strictObject({

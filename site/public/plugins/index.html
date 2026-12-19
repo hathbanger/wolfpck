@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wolfpack plugins</title>
+<meta name="description" content="Plugins that give your Wolfpack agents new tools. Install any of them with one command.">
+<link rel="canonical" href="https://wolfpck.app/plugins/">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#07090f">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="wolfpck">
+<meta property="og:url" content="https://wolfpck.app/plugins/">
+<meta property="og:title" content="Wolfpack plugins">
+<meta property="og:description" content="New tools for your agent team, one command each.">
+<meta property="og:image" content="https://wolfpck.app/og.jpg?v=2">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,200;0,300;0,400;1,200&display=swap" rel="stylesheet">
+<style>
+  :root { --night-high: #07090f; --night-low: #0f1522; --frost: #c4ccd8; --drift: #74839c; --amber: #e0a85a; --line: #1d2638; --card: #0b101b; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { background: var(--night-low); }
+  body {
+    min-height: 100vh;
+    background: linear-gradient(to bottom, var(--night-high), var(--night-low)) fixed;
+    color: var(--frost);
+    font-family: "Spectral", Georgia, serif;
+    font-weight: 300;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 72rem; margin: 0 auto; padding: clamp(3rem, 10vh, 6rem) clamp(1.25rem, 5vw, 3rem) 5rem; }
+  a { color: var(--frost); }
+  .home { color: var(--drift); text-decoration: none; font-size: 1rem; letter-spacing: .02em; }
+  h1 { margin-top: 2.5rem; font-weight: 200; font-size: clamp(2.6rem, 6vw, 4rem); letter-spacing: -.025em; line-height: 1; }
+  .lede { margin-top: 1rem; color: var(--drift); font-size: 1.15rem; line-height: 1.55; max-width: 52ch; }
+  .tools { margin-top: 2.5rem; display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+  input[type=search] {
+    flex: 1 1 16rem; font: inherit; font-size: 1rem; color: var(--frost); background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; padding: .7rem 1rem; outline: none;
+  }
+  input[type=search]:focus { border-color: var(--drift); }
+  .tags { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .tag {
+    font: inherit; font-size: .85rem; cursor: pointer; color: var(--drift); background: transparent;
+    border: 1px solid var(--line); border-radius: 999px; padding: .25rem .7rem;
+  }
+  .tag[aria-pressed=true] { color: var(--amber); border-color: var(--amber); }
+  .grid { margin-top: 1.75rem; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+  .card {
+    display: flex; flex-direction: column; gap: .7rem; background: var(--card);
+    border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem 1.25rem 1.1rem;
+  }
+  .card:hover { border-color: #2a3650; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
+  .name { font-size: 1.35rem; font-weight: 400; }
+  .version { color: var(--drift); font-size: .85rem; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .tagline { color: var(--drift); line-height: 1.5; }
+  .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .chip { font-size: .78rem; color: var(--drift); border: 1px solid var(--line); border-radius: 6px; padding: .1rem .45rem; }
+  .chip.perm { color: #b9c3d4; }
+  .chip.warn { color: var(--amber); border-color: #5a4426; }
+  .command {
+    margin-top: auto; display: flex; align-items: center; gap: .6rem;
+    border: 1px solid var(--line); border-radius: 10px; padding: .55rem .6rem .55rem .85rem; background: #080c15;
+  }
+  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .84rem; color: var(--frost); overflow-x: auto; white-space: nowrap; flex: 1; }
+  button.copy {
+    font: inherit; font-size: .85rem; cursor: pointer; border: 1px solid var(--amber); color: var(--amber);
+    background: transparent; border-radius: 7px; padding: .3rem .7rem;
+  }
+  button.copy:hover { background: #e0a85a1a; }
+  details { color: var(--drift); font-size: .92rem; }
+  summary { cursor: pointer; }
+  details pre {
+    margin-top: .6rem; white-space: pre-wrap; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .78rem;
+    line-height: 1.5; color: #a9b3c4; max-height: 22rem; overflow: auto; border-top: 1px solid var(--line); padding-top: .6rem;
+  }
+  .empty { margin-top: 2rem; color: var(--drift); }
+  h2 { margin-top: 4rem; font-weight: 300; font-size: 1.4rem; }
+  .step { margin-top: .6rem; color: var(--drift); line-height: 1.6; max-width: 60ch; }
+  .block {
+    margin-top: 1rem; border: 1px solid var(--line); border-radius: 10px; padding: .9rem 1rem; background: var(--card);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .85rem; line-height: 1.7; white-space: pre; overflow-x: auto;
+  }
+  footer { margin-top: 4rem; color: var(--drift); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <a class="home" href="/">wolfpck</a>
+  <h1>Plugins</h1>
+  <p class="lede">New tools for your agent team. Each plugin is pinned by its SHA-256, shows exactly which hosts, secrets and commands it can use, and installs with one command.</p>
+
+  <div class="tools">
+    <input type="search" id="q" placeholder="Search plugins" aria-label="Search plugins">
+    <div class="tags" id="tags"></div>
+  </div>
+  <div class="grid" id="grid" aria-live="polite"></div>
+  <p class="empty" id="empty" hidden>No plugins match.</p>
+
+  <h2>Install</h2>
+  <p class="step">With Wolfpack installed, run the command on a plugin's card. Wolfpack shows its permissions, checks the hash and asks before installing. Then turn it on for a Pack in Settings → Extensions, or from the terminal:</p>
+  <div class="block">wolfpack ext catalog
+wolfpack ext install uptime
+wolfpack ext enable uptime --all</div>
+
+  <h2>Make your own</h2>
+  <p class="step">A plugin is a folder with a manifest and one TypeScript module. Scaffold one, test it, and share the tarball or a git URL. Others can add your catalog with <code style="white-space:normal">wolfpack ext registry add &lt;url&gt;</code>.</p>
+  <div class="block">wolfpack ext new my-plugin
+wolfpack ext test my-plugin
+wolfpack ext pack my-plugin</div>
+  <p class="step"><a href="https://github.com/hathbanger/wolfpck/blob/main/docs/Extensions.md">Read the plugin guide</a> · <a href="https://github.com/hathbanger/wolfpck/tree/main/plugins">Browse plugin sources</a></p>
+
+  <footer>Plugins run inside your Wolfpack server with its authority. Install only plugins you trust. <a href="/plugins/index.json">Catalog JSON</a></footer>
+</main>
+<script>
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+  const state = { plugins: [], q: '', tag: '' }
+  const grid = document.getElementById('grid'), empty = document.getElementById('empty'), tagBox = document.getElementById('tags')
+
+  function permissions(p) {
+    const out = []
+    for (const h of p.permissions.network) out.push(`<span class="chip perm${h === '*' ? ' warn' : ''}" title="Network access">${h === '*' ? 'any host' : esc(h)}</span>`)
+    for (const s of p.permissions.secrets) out.push(`<span class="chip warn" title="Secret">${esc(s)}</span>`)
+    for (const c of p.permissions.commands) out.push(`<span class="chip warn" title="Runs a command">runs ${esc(c)}</span>`)
+    for (const f of p.permissions.files) out.push(`<span class="chip warn" title="Files">${esc(f)}</span>`)
+    return out.length ? out.join('') : '<span class="chip perm">no network</span>'
+  }
+
+  function card(p) {
+    const cmd = `wolfpack ext install ${p.id}`
+    return `<article class="card">
+      <div class="head"><span class="name">${esc(p.name)}</span><span class="version">${esc(p.version)}</span></div>
+      <p class="tagline">${esc(p.tagline || p.description)}</p>
+      ${p.tags.length ? `<div class="chips">${p.tags.map(t => `<span class="chip">#${esc(t)}</span>`).join('')}</div>` : ''}
+      <div class="chips">${permissions(p)}</div>
+      ${p.readme ? `<details><summary>Details</summary><pre>${esc(p.readme)}</pre></details>` : ''}
+      <div class="command"><code>${esc(cmd)}</code><button type="button" class="copy" data-cmd="${esc(cmd)}">Copy</button></div>
+    </article>`
+  }
+
+  function render() {
+    const q = state.q.toLowerCase()
+    const shown = state.plugins.filter(p =>
+      (!state.tag || p.tags.includes(state.tag)) &&
+      (!q || [p.id, p.name, p.tagline, p.description, ...p.tags].join(' ').toLowerCase().includes(q)))
+    grid.innerHTML = shown.map(card).join('')
+    empty.hidden = shown.length > 0
+  }
+
+  function renderTags() {
+    const tags = [...new Set(state.plugins.flatMap(p => p.tags))].sort()
+    tagBox.innerHTML = tags.map(t => `<button type="button" class="tag" data-tag="${esc(t)}" aria-pressed="${state.tag === t}">${esc(t)}</button>`).join('')
+  }
+
+  document.getElementById('q').addEventListener('input', e => { state.q = e.target.value; render() })
+  tagBox.addEventListener('click', e => {
+    const t = e.target.closest('.tag'); if (!t) return
+    state.tag = state.tag === t.dataset.tag ? '' : t.dataset.tag
+    renderTags(); render()
+  })
+  grid.addEventListener('click', async e => {
+    const b = e.target.closest('.copy'); if (!b) return
+    await navigator.clipboard.writeText(b.dataset.cmd)
+    b.textContent = 'Copied'
+    setTimeout(() => { b.textContent = 'Copy' }, 1600)
+  })
+
+  fetch('/plugins/index.json').then(r => r.ok ? r.json() : { plugins: [] }).then(c => {
+    state.plugins = c.plugins || []
+    renderTags(); render()
+  }).catch(() => { empty.hidden = false; empty.textContent = 'The plugin catalog could not be loaded.' })
+</script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "d52a635fbd5941618d90e96622542909"}'></script>
+</body>
+</html>

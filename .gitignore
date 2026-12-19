@@ -21,3 +21,5 @@ graphify-out/
 /wolfpack-proof-*/
 /issue-*.patch
 .wrangler/
+/site/public/plugins/files/
+/site/public/plugins/index.json

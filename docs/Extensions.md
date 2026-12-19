@@ -26,7 +26,9 @@ Install only code you trust, the same way you would treat an editor plugin.
 
 | Command | Does |
 | --- | --- |
-| `ext install <source> [--yes] [--sha256 <hex>] [--force]` | Install from a folder, a `.tgz`, an `https://` tarball or `git+https://…#ref`. Installing the same version and contents again does nothing. `--sha256` pins the expected tree hash. `--force` replaces the same version with different contents. |
+| `ext catalog [--json]` | Plugins in your catalogs, with installed and update-available state. See [Catalogs](#catalogs). |
+| `ext registry [list \| add <url\|file> \| remove <url\|file>]` | Manage the catalogs `ext catalog` and `ext install <id>` read. |
+| `ext install <id\|source> [--yes] [--sha256 <hex>] [--force]` | An id installs from your catalogs with its hash pinned. Otherwise install from a folder, a `.tgz`, an `https://` tarball or `git+https://…#ref`. Installing the same version and contents again does nothing. `--sha256` pins the expected tree hash. `--force` replaces the same version with different contents. |
 | `ext list [--json]` | Installed extensions, versions, hashes, enabled state and the Packs using them. |
 | `ext enable <id> [--pack <uuid> \| --all]` | No flag: enable server-wide. `--pack`: enable for one Pack. `--all`: enable for every Pack that has not turned it off. |
 | `ext disable <id> [--pack <uuid> \| --all]` | The reverse. Disabling server-wide unloads it everywhere. |
@@ -49,6 +51,19 @@ Install only code you trust, the same way you would treat an editor plugin.
 | `<root>/extensions/<id>/<version>/` | The installed copy. Wolfpack imports from here, never from the source. |
 | `pack_extensions` (per Pack) | Explicit per-Pack enablement. Without a row, the all-Packs flag decides. |
 | `ext_migrations` (per Pack) | Which extension migrations ran in that Pack. |
+
+### Catalogs
+
+`wolfpack ext catalog` lists the plugins in your catalogs with their install and update state, and `wolfpack ext install <id>` installs one by id with the catalog's tree SHA-256 pinned. A tampered or swapped archive fails the hash check and nothing changes.
+
+| Catalog | Where |
+| --- | --- |
+| Public | `https://wolfpck.app/plugins/index.json`, shown as a grid at [wolfpck.app/plugins](https://wolfpck.app/plugins/). Built from `plugins/*` in this repository by `npm run plugins:catalog`. `WOLFPACK_PLUGIN_REGISTRY` overrides it (empty turns it off). |
+| Added | `wolfpack ext registry add <https url or file>` saves more catalogs in `<root>/extensions/registries.json`. Earlier catalogs win when two list the same id. A file catalog can list folder sources, which suits plugins you keep private. |
+
+Build a private catalog of your own folders with `node scripts/plugins-catalog.ts --private --from <folder> --out <file>` and add it with `ext registry add <file>`.
+
+A catalog entry carries the manifest's `name`, `version`, `description`, optional `tagline` and `tags`, `permissions`, setting labels, the README, the archive `source` (relative to the catalog) and its tree `sha256`.
 
 ### Sharing
 
@@ -73,6 +88,8 @@ node server/ctl.ts ext enable hello --pack <pack uuid>
   "name": "Hello",
   "version": "0.1.0",
   "description": "Greets people.",
+  "tagline": "Say hello to anyone.",
+  "tags": ["demo"],
   "wolfpack": ">=0.1.0",
   "main": "index.ts",
   "permissions": { "network": ["api.example.com"], "secrets": ["HELLO_TOKEN"], "commands": ["hello-cli"], "files": [] },
@@ -88,6 +105,7 @@ node server/ctl.ts ext enable hello --pack <pack uuid>
 | --- | --- |
 | `id` | 2 to 32 lowercase letters, digits or hyphens, starting with a letter. It may not be a core tool namespace (`github`, `team`, `computer`, …). |
 | `version` | Semantic version. A changed tree needs a new version to update. |
+| `tagline`, `tags` | Optional. A one-line pitch (120 characters) and up to 8 lowercase tags, shown in catalogs and on the plugin grid. |
 | `main` | A relative `.ts`, `.mjs` or `.js` file inside the folder. TypeScript runs through Node's type stripping, so use erasable syntax only. |
 | `permissions` | `network` hosts (`*.domain` or `*` allowed), `secrets` (environment variable names, upper case), `commands`, `files`. Declarative. |
 | `settings` | `string`, `number` or `boolean`, with `label`, optional `description`, `default` and `secret`. Values reach the module as `ctx.settings`. Put owner-specific values here, not in code. |

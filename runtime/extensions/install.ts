@@ -66,7 +66,7 @@ async function stage(source: string, cwd = process.cwd()): Promise<Staged> {
       rmSync(join(out, '.git'), { recursive: true, force: true })
       return { dir: out, cleanup, source }
     }
-    if (/^https:\/\//.test(source)) {
+    if (/^https:\/\//.test(source) || /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//.test(source)) {
       const res = await fetch(source, { redirect: 'follow', signal: AbortSignal.timeout(60_000) })
       if (!res.ok) throw Error(`Could not download ${source}: HTTP ${res.status}.`)
       const data = Buffer.from(await res.arrayBuffer())

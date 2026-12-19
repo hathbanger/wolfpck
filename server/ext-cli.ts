@@ -8,11 +8,12 @@ import {
   scaffoldExtension, setPackEnabled, setServerEnabled, updateExtension, type Inspection,
 } from '../runtime/extensions/install.ts'
 import { readInstalled, versionDir } from '../runtime/extensions/installed.ts'
-import { readManifest } from '../runtime/extensions/manifest.ts'
+import { extensionIdPattern, readManifest } from '../runtime/extensions/manifest.ts'
+import { addRegistry, readCatalog, registries, removeRegistry, resolvePlugin } from '../runtime/extensions/catalog.ts'
 
 type Flags = { yes?: boolean; sha256?: string; force?: boolean; pack?: string; all?: boolean; purge?: boolean; out?: string; dir?: string; json?: boolean }
 
-const usage = 'Usage: wolfpackctl ext <install|list|enable|disable|update|remove|settings|pack|new|test> …'
+const usage = 'Usage: wolfpackctl ext <catalog|install|list|enable|disable|update|remove|settings|registry|pack|new|test> …'
 
 async function ask(question: string) {
   if (!process.stdin.isTTY) throw Error('Confirmation needed. Re-run with --yes to accept.')
@@ -26,16 +27,45 @@ const confirmWith = (flags: Flags) => async (i: Inspection) => {
 }
 
 function one(args: string[], name: string) {
-  if (args.length !== 1) throw Error(`Usage: wolfpackctl ext ${name} <${name === 'pack' || name === 'test' ? 'folder' : name === 'install' ? 'source' : 'id'}>`)
+  if (args.length !== 1) throw Error(`Usage: wolfpackctl ext ${name} <${name === 'pack' || name === 'test' ? 'folder' : name === 'install' ? 'id|source' : 'id'}>`)
   return args[0]
 }
 
 export async function runExtensionCommand(root: string, argv: string[], flags: Flags): Promise<number> {
   const [sub, ...args] = argv
-  if (flags.json && sub !== 'list') throw Error('--json is supported by ext list.')
+  if (flags.json && sub !== 'list' && sub !== 'catalog' && sub !== 'registry') throw Error('--json is supported by ext list, ext catalog and ext registry.')
   switch (sub) {
+    case 'catalog': {
+      const { plugins, failures } = await readCatalog(root)
+      if (flags.json) { console.log(JSON.stringify({ plugins: plugins.map(({ readme, ...p }) => p), failures })); return 0 }
+      for (const f of failures) console.error(`Could not read ${f}`)
+      if (!plugins.length) { console.log('No plugins in your catalogs.'); return failures.length ? 1 : 0 }
+      for (const p of plugins)
+        console.log(`${p.id}\t${p.version}\t${p.installed ? p.update ? `installed ${p.installed}, update available` : 'installed' : 'available'}\t${p.tagline ?? p.description}`)
+      console.log('\nInstall one with: wolfpackctl ext install <id>')
+      return 0
+    }
+    case 'registry': {
+      const [action, location] = args
+      if (action === 'add' && location) { console.log(`Added catalog ${addRegistry(root, location)}.`); return 0 }
+      if (action === 'remove' && location) { removeRegistry(root, location); console.log(`Removed catalog ${location}.`); return 0 }
+      if (action === undefined || action === 'list') {
+        const list = registries(root)
+        console.log(flags.json ? JSON.stringify(list) : list.join('\n'))
+        return 0
+      }
+      throw Error('Usage: wolfpackctl ext registry [list|add <url|file>|remove <url|file>]')
+    }
     case 'install': {
-      const result = await installExtension(root, one(args, 'install'), { confirm: confirmWith(flags), sha256: flags.sha256, force: flags.force })
+      let target = one(args, 'install'), pinned = flags.sha256
+      if (extensionIdPattern.test(target) && !existsSync(target)) {
+        const plugin = await resolvePlugin(root, target)
+        if (pinned && pinned !== plugin.sha256) throw Error(`The catalog lists ${plugin.id} ${plugin.version} as ${plugin.sha256}, not ${pinned}. Nothing changed.`)
+        console.log(`${plugin.name} ${plugin.version} from ${plugin.registry}`)
+        target = plugin.source
+        pinned = plugin.sha256
+      }
+      const result = await installExtension(root, target, { confirm: confirmWith(flags), sha256: pinned, force: flags.force })
       const r = result.record
       console.log(result.changed ? `Installed ${r.id} ${r.version} (${r.sha256}).` : `${r.id} ${r.version} is already installed (${r.sha256}).`)
       if (result.changed) console.log(`Enable it for a Pack with: wolfpackctl ext enable ${r.id} --pack <uuid>, or --all.`)

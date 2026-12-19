@@ -78,7 +78,10 @@ const help = `wolfpackctl: operate a running wolfpackd
                       Send any action and print its result as JSON. Values parse as JSON when they can.
   @file reads a value from a file, @- from stdin. Start a value with @@ to pass a literal @.
 
-  ext install <source> [--yes] [--sha256 <hex>] [--force]
+  ext catalog [--json] Plugins in your catalogs (wolfpck.app/plugins plus any you added), with install and update state.
+  ext registry [list|add <url|file>|remove <url|file>]
+                      Manage the catalogs ext catalog and ext install <id> read.
+  ext install <id|source> [--yes] [--sha256 <hex>] [--force]
                       Install an extension from a folder, .tgz, https:// tarball or git+https://…#ref.
                       Shows its id, version, source, SHA-256 and permissions and asks to confirm.
                       Installing the same version and contents again changes nothing.
