@@ -18,7 +18,7 @@ import { deliverCouncilRequests } from './council-convene.ts'
 import { inspectionHandoff } from './conversation-inspection.ts'
 import {packResidentContext} from './pack-resident.ts'
 import { activeIssueBuild, consultedIssueBuild, issueBuilderChatContext } from './issue-builder-view.ts'
-import { finishMemoryReview, learnedGuidance, learnedGuidanceVersion, memoryReviewForTask, memoryReviewPrompt } from './workshop/memory-reviews.ts'
+import { finishMemoryReview, guidanceContext, learnedGuidanceVersion, memoryReviewForTask, memoryReviewPrompt } from './workshop/memory-reviews.ts'
 import { saveScoutExample, scoutExampleForTask, scopedScoutReceipt } from './workshop/skill-scout.ts'
 import { issueCheckpointContext } from './issue-autonomy.ts'
 import { conversationDelivery, obsoleteConversationAttempt, reconcileConversationCancellation, retainLateResult, switchWaitingConversationWork, trackConversationMerges, workForTask } from './conversation-work.ts'
@@ -732,8 +732,7 @@ export class Engine {
       const personalContext = personal && !taskScopedContext
       const profile = taskScopedContext ? [] : p.profileFacts(t.owner, t.input)
       const memory = taskScopedContext || telegramRepository ? {} : notebook(p, t.owner)
-      const learned = personalContext && !telegramRepository ? learnedGuidance(p, t.owner) : []
-      const learnedVersion = learnedGuidanceVersion(learned)
+      const { learned, learnedVersion } = personalContext && !telegramRepository ? guidanceContext(p,t.owner,t.input) : { learned:[], learnedVersion:null }
       const personalWork = personal && !followup && !t.parent
       const personalWorkContext = personalWork && personalContext
       const handoffContinuation = personal && !t.parent && !!workFollowup
@@ -890,7 +889,7 @@ export class Engine {
         ...(handoffMembers.length ? ['handoff', handoffMembers] : []),
         personal ? 'personal' : 'team',
         personal ? memory.id : null,
-        ...(learnedVersion ? ['learned-guidance', learnedVersion] : []),
+        ...(learnedVersion ? ['learned-guidance', learnedVersion, learnedGuidanceVersion(learned) ?? 'none'] : []),
         ...(workingRevision ? [workingRevision] : []),
         ...(composeWorking ? ['writing-working-note'] : []),
         ...(profile.length

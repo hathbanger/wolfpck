@@ -53,6 +53,7 @@ function ownerEvidence(p: Pack, member: string, event: string) {
     and json_extract(e.body,'$.workingRequest') is null
     and json_extract(e.body,'$.relayReceipt') is null
     and not exists(select 1 from working_writes where task=e.task)
+    and not exists(select 1 from expired_source_tasks where task=e.task)
   `, member, event)[0]
 }
 
@@ -63,14 +64,41 @@ function subscribed(w: Pack, p: Pack) {
 function latestVersions(w: Pack, pack: string, member: string) {
   return w.rows(`select v.* from workshop_memory_versions v where v.pack=? and v.member=? and v.dismissed=0
     and v.rowid=(select max(n.rowid) from workshop_memory_versions n where n.pack=v.pack and n.member=v.member
-      and n.topic=v.topic and n.dismissed=0) order by v.rowid desc limit 12`, pack, member)
+      and n.topic=v.topic and n.dismissed=0) order by v.rowid desc`, pack, member)
 }
 
-export function learnedGuidance(p: Pack, member: string) {
+// Only use topical words to match; generic request language is not evidence of relevance.
+function terms(text: string) {
+  const skip = new Set('a an the and or to in for from of with on by is are i we me my your this that it you please can could would should check show give use include future request requests'.split(' '))
+  return new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(word => !skip.has(word)))
+}
+
+function oneOff(text: string) {
+  return /\b(?:just this once|this time only|for (?:this|the current) [^.!?\n]{1,48}? only|for today only|one[- ]off)\b/i.test(text)
+}
+
+// History is valid for a set of visible source versions, not just for the current search terms.
+export function guidanceContext(p: Pack, member: string, context?: string) {
   const w = workshopOf(p)
-  if (!w || !w.rows("select 1 from sqlite_master where name='workshop_memory_versions'").length || !subscribed(w, p)) return []
-  return latestVersions(w, p.id, member).filter(v => ownerEvidence(p, member, v.source))
-    .slice(0, 5).map(v => ({ topic: v.topic, guidance: v.guidance }))
+  if (!w || !w.rows("select 1 from sqlite_master where name='workshop_memory_versions'").length || !subscribed(w, p)) return { learned:[], learnedVersion:null }
+  const words = context === undefined ? undefined : terms(context)
+  const visible = latestVersions(w, p.id, member).flatMap(v => {
+    const source = ownerEvidence(p, member, v.source)
+    return source && !oneOff(source.text) ? [{ v, source }] : []
+  })
+  const learnedVersion = visible.length ? createHash('sha256').update(JSON.stringify(visible.map(({v}) => [v.id,v.source]))).digest('hex') : null
+  const ranked = visible.flatMap(({v,source}) => {
+    const topic = terms(v.topic), detail = terms(v.guidance)
+    let score = 0
+    for (const word of words ?? []) score += topic.has(word) ? 3 : detail.has(word) ? 1 : 0
+    if (words && !score && !/\b(?:in|for) (?:every|all) (?:reply|replies|responses)\b/i.test(source.text)) return []
+    return [{ v, score }]
+  }).sort((a,b) => b.score - a.score)
+  return { learned:ranked.slice(0,5).map(({v}) => ({topic:v.topic,guidance:v.guidance})), learnedVersion }
+}
+
+export function learnedGuidance(p: Pack, member: string, context?: string) {
+  return guidanceContext(p,member,context).learned
 }
 
 export function learnedGuidanceVersion(guidance: ReturnType<typeof learnedGuidance>) {
@@ -178,7 +206,7 @@ export function memoryReviewPrompt(w: Pack, job: Row) {
   if (!p || !subscribed(w, p) || p.one('select paused from pack').paused) return
   const conversations = readEvidence(p, job)
   if (!conversations.length) return
-  return JSON.stringify({ existing: learnedGuidance(p, job.member), conversations })
+  return JSON.stringify({ existing: learnedGuidance(p, job.member, conversations.map(v => v.owner).join(' ')), conversations })
 }
 
 export function finishMemoryReview(w: Pack, task: Row, job: Row, answer: string) {
@@ -193,7 +221,7 @@ export function finishMemoryReview(w: Pack, task: Row, job: Row, answer: string)
     const saved = []
     for (const item of proposals) {
       const source = evidence.find(v => v.source === item.source && v.owner.includes(item.quote))
-      if (!source || scrub(item.guidance) !== item.guidance || /\[redacted\]/i.test(item.quote + item.guidance)
+      if (!source || oneOff(source.owner) || scrub(item.guidance) !== item.guidance || /\[redacted\]/i.test(item.quote + item.guidance)
         || topics.has(item.topic) || versions.some(v => v.guidance === item.guidance)) continue
       topics.add(item.topic)
       w.run('insert into workshop_memory_versions(id,task,pack,member,topic,source,guidance) values(?,?,?,?,?,?,?)',

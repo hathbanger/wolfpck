@@ -1,5 +1,5 @@
 import type { CopiedChatQuote } from './issue-chat-context.ts'
-import { learnedGuidance, learnedGuidanceVersion } from './workshop/memory-reviews.ts'
+import { guidanceContext, type learnedGuidance } from './workshop/memory-reviews.ts'
 import { lightModelSetting, metered } from './model-usage.ts'
 import { conversationMode, isPersonalAgentChat } from './conversation-profile.ts'
 import { conversationInspector, inspectAction } from './conversation-inspection.ts'
@@ -314,8 +314,7 @@ function assembleContext(p: Pack, turn: Row, text: string): AssistantContext {
       turn.member,
     ).length > 0
   const privateNote = privateChat ? notebook(p, turn.member) : undefined
-  const learned = privateChat ? learnedGuidance(p, turn.member) : []
-  const learnedVersion = learnedGuidanceVersion(learned)
+  const { learned, learnedVersion } = privateChat ? guidanceContext(p,turn.member,text) : { learned:[], learnedVersion:null }
   const history = p
     .rows(
       `select e.id,e.author,coalesce(a.name,e.author) speaker,substr(json_extract(e.body,'$.text'),1,1800) text
