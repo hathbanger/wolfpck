@@ -1,0 +1,34 @@
+{
+  "id": "uptime",
+  "name": "Uptime",
+  "version": "0.1.0",
+  "description": "A site pulse: HTTP status, redirect chain, latency, content length and TLS certificate days to expiry for a list of URLs, with flags for bad statuses and certificates that expire soon.",
+  "wolfpack": ">=0.1.0",
+  "main": "index.ts",
+  "permissions": {
+    "network": ["*"],
+    "secrets": [],
+    "commands": [],
+    "files": []
+  },
+  "settings": {
+    "urls": {
+      "type": "string",
+      "label": "Default URLs",
+      "description": "Comma- or space-separated URLs uptime.check uses when an agent does not pass any. A bare host means https://host/.",
+      "default": ""
+    },
+    "warnDays": {
+      "type": "number",
+      "label": "Certificate warning (days)",
+      "description": "Flag certificates that expire in fewer than this many days.",
+      "default": 14
+    },
+    "allowPrivate": {
+      "type": "boolean",
+      "label": "Allow private hosts",
+      "description": "Let agents check localhost, private and link-local addresses. Off by default so the tool cannot be used to probe the server's own network.",
+      "default": false
+    }
+  }
+}

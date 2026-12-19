@@ -1,0 +1,22 @@
+{
+  "id": "hn-radar",
+  "name": "Hacker News radar",
+  "version": "0.1.0",
+  "description": "What is the internet saying about X? Searches Hacker News for topics and returns top stories, recent comments and the most-replied threads, with links, points, ages and a one-line why-it-matters.",
+  "wolfpack": ">=0.1.0",
+  "main": "index.ts",
+  "permissions": {
+    "network": ["hn.algolia.com"],
+    "secrets": [],
+    "commands": [],
+    "files": []
+  },
+  "settings": {
+    "topics": {
+      "type": "string",
+      "label": "Default topics",
+      "description": "Comma-separated topics hn-radar.search uses when an agent does not name any, for example: sqlite, rust, local-first.",
+      "default": ""
+    }
+  }
+}
