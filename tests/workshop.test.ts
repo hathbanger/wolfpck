@@ -1157,7 +1157,7 @@ test('a blocked third repair raises one incident; a changed head or an ordinary 
   )
 })
 
-test('Dexter hands a runner defect to one engineer and announces recovery only after the source verifies each suite', async (t) => {
+for (const archived of [false, true]) test(`Dexter hands a runner defect to one engineer and verifies every source suite (archived=${archived})`, async (t) => {
   const {dir, pack, packs, thread, member, w} = fixture(t)
   const view = await appsCommand(pack,'appsInstall',{thread,template:'babysitting'})
   await appsCommand(pack,'appsManage',{thread,app:'babysitting',action:'activate',version:view.version})
@@ -1203,10 +1203,11 @@ test('Dexter hands a runner defect to one engineer and announces recovery only a
   source.run("update github_watches set snapshot=json_set(snapshot,'$.head',?) where id=?",nextHead,watch)
   source.run("insert into watch_runner_checks values(?,?,?,'passed',?)",retry,nextHead,paths[0],now+190000)
   source.run("insert into watch_runner_checks values(?,?,?,'passed',?)",retry,head,paths[1],now+190000)
+  if (archived) source.run("update github_watches set status='stopped' where id=?",watch)
   const overdue = now + 49*3600000
   dispatchAutonomy(workshop,packs,overdue)
   assert.equal(workshop.one('select state from dexter_engineering').state,'verifying')
-  assert.match(improvementsState(workshop).reviews[0].replayBlocker,/Replay the outstanding suites/)
+  assert.match(improvementsState(workshop).reviews[0].replayBlocker,archived ? /no longer active/ : /Replay the outstanding suites/)
   assert.equal(inboxUpdates(workshop).length,0)
   source.run("insert into watch_runner_checks values(?,?,?,'passed',?)",retry,nextHead,paths[1],overdue+10000)
   dispatchAutonomy(workshop,packs,overdue+60001)
