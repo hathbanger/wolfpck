@@ -1,5 +1,16 @@
 # wolfpack-desktop
 
+## 0.2.4
+
+### Patch Changes
+
+- ba321ee: Keep cached cost and usage reports accurate when a time window moves, including exact report timestamps, chart resolution, renamed members and revised task descriptions. Reuse priced results when indexed checks confirm the requested rows remain the same.
+- 5be73b0: `wolfpackctl` Pack commands read the small list snapshot instead of the full Pack history, and `wolfpackctl snapshot` makes one windowed read by default, with `--history full` for every message.
+- a067721: Speed up the server's slowest SQL. Cost and spend reports build their price lists once per query and are reused until a model call is recorded, pricing changes or a window edge reaches the next minute. Conversation work reads each delivery status and latest update once per query. Dexter's canary dispatch now looks only at pending proposals, and the skill activity baseline uses an index instead of parsing every review snapshot.
+- 275ed1d: Open known iPhone chats immediately using available, device-scoped history and refresh messages in the background. Restore the saved Chats directory on launch, let network requests finish within their actual deadlines, and show a small progress spinner while opening a conversation.
+- 3689d98: Stop the task activity panel from re-reading the Pack snapshot in a loop, share identical in-flight snapshot reads, and back off with jitter when reconnecting to wolfpackd or polling during a deployment drain.
+- 16f221e: A follow-up message routed into open tracked work now shows that task's current status beside it on desktop and iPhone. Tasks started from the operator lane keep their Queued or Working status inside the folded operator row.
+
 ## 0.2.3
 
 ### Patch Changes
