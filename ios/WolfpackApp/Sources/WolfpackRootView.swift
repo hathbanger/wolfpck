@@ -794,6 +794,7 @@ struct WolfpackRootView: View {
             let unread = unreadLedger?.counts(pack: pack.id) ?? [:]
             let direct = personalThreads(in: snapshot)
             let unreadMembers = direct.compactMapValues { unread[$0.id] }
+            let previewNeedsMessages = snapshot.raw["history"]?.string == "list"
             WolfpackChat(
                 packName: pack.name, packIconURL: PackHome.iconURL(icon: pack.icon, server: model.client.config.api),
                 members: members, member: member,
@@ -822,9 +823,10 @@ struct WolfpackRootView: View {
                 packSearch: showingChatPreview ? nil : packChatSearch(pack: pack, thread: timeline.thread?.id, snapshot: snapshot),
                 earlier: showingChatPreview ? nil : earlierMessages(pack: pack.id, thread: timeline.thread?.id, in: snapshot),
                 notice: loadError ?? outboxLoadError ?? (showingChatPreview ?
-                    (snapshot.raw["history"]?.string == "list" ? "Loading messages…" : "Showing recent messages") :
+                    (previewNeedsMessages ? "Loading messages…" : (showsRecovery ? "Reconnecting…" : nil)) :
                     reconnecting ? (showsRecovery ? "Reconnecting…" : nil) : model.error)
-                    ?? (timeline.thread?.surface == "slack" ? "Slack conversation" : nil),
+                    ?? (!showingChatPreview && timeline.thread?.surface == "slack" ? "Slack conversation" : nil),
+                preservesCachedPreviewGap: showingChatPreview && !previewNeedsMessages,
                 retryConnection: showsRecovery || loadError != nil || outboxLoadError != nil ? { retryWatch() } : nil,
                 showsChatDirectory: $showsChatDirectory,
                 openSettings: {

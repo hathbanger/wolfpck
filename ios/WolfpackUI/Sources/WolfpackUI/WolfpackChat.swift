@@ -409,6 +409,8 @@ public struct WolfpackChat: View {
     private let firstUnread: String?
     private let readRevision: Int?
     private let notice: String?
+    private let preservesCachedPreviewGap: Bool
+    @ScaledMetric(relativeTo: .footnote) private var cachedPreviewGap: CGFloat = 36
     private let retryConnection: (() -> Void)?
     private let actions: Actions
 
@@ -522,6 +524,7 @@ public struct WolfpackChat: View {
         packSearch: WolfpackPackChatSearch? = nil,
         earlier: (() async -> Void)? = nil,
         notice: String? = nil,
+        preservesCachedPreviewGap: Bool = false,
         retryConnection: (() -> Void)? = nil,
         showsChatDirectory: Binding<Bool>,
         showsPackPicker: Binding<Bool> = .constant(false),
@@ -561,6 +564,7 @@ public struct WolfpackChat: View {
         self.packSearch = packSearch
         self.earlier = earlier
         self.notice = notice
+        self.preservesCachedPreviewGap = preservesCachedPreviewGap
         self.retryConnection = retryConnection
         self._showsMembers = showsChatDirectory
         self._showsPackPicker = showsPackPicker
@@ -596,7 +600,13 @@ public struct WolfpackChat: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                if let notice { connectionNotice(notice, palette: palette) }
+                if let notice {
+                    connectionNotice(notice, palette: palette)
+                } else if preservesCachedPreviewGap {
+                    Color.clear.frame(height: max(36, cachedPreviewGap))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 if let lastHiddenMessage, hiddenMessages.contains(where: { $0.id == lastHiddenMessage }) {
                     HStack {
                         Text("Message hidden").foregroundStyle(palette.quiet)

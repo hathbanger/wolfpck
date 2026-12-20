@@ -21,6 +21,24 @@ test('Chats and Activity use a compact accessible full-width bar with a continuo
   assert.match(nav, /\.clipped\(\)\s*\.background\(alignment: \.bottomLeading\) \{[\s\S]*?Color.clear.frame\(width: visibleMenuWidth, height: 1\)[\s\S]*?menuBottomSurface.ignoresSafeArea\(\.container, edges: \.bottom\)/)
 })
 
+test('cached chat previews reserve composer spacing without showing a status strip', () => {
+  const workspace = root.slice(root.indexOf('private var chatWorkspace:'), root.indexOf('private func chatProfileAction('))
+  assert.doesNotMatch(workspace, /Showing recent messages/)
+  assert.match(workspace, /let previewNeedsMessages = snapshot\.raw\["history"\]\?\.string == "list"/)
+  assert.match(workspace, /showingChatPreview \?\s*\(previewNeedsMessages \? "Loading messages…" : \(showsRecovery \? "Reconnecting…" : nil\)\)/)
+  assert.match(workspace, /preservesCachedPreviewGap: showingChatPreview && !previewNeedsMessages/)
+  assert.match(chat, /@ScaledMetric\(relativeTo: \.footnote\) private var cachedPreviewGap: CGFloat = 36/)
+  assert.match(chat, /if let notice \{\s*connectionNotice\(notice, palette: palette\)\s*\} else if preservesCachedPreviewGap \{\s*Color\.clear\.frame\(height: max\(36, cachedPreviewGap\)\)[\s\S]*?\.allowsHitTesting\(false\)\s*\.accessibilityHidden\(true\)\s*\}/)
+})
+
+test('earlier history is still an action in the transcript only when the thread has an older cursor', () => {
+  assert.match(root, /earlier: showingChatPreview \? nil : earlierMessages\(/)
+  const earlier = root.slice(root.indexOf('private func earlierMessages('), root.indexOf('private func historyTarget('))
+  assert.match(earlier, /guard let thread, current\.olderCursors\[thread\] != nil else \{ return nil \}/)
+  assert.match(earlier, /await model\.client\.olderMessages\(pack: pack, thread: thread\)[\s\S]*?snapshot = value/)
+  assert.match(chat, /if let earlier \{\s*earlierButton\(earlier, anchor:/)
+})
+
 test('the chat stack leaves bottom avoidance to SwiftUI on iPhone without shrinking Send', () => {
   const dock = chat.slice(chat.indexOf('private func composerDock('), chat.indexOf('private func composerContext('))
   const composer = chat.slice(chat.indexOf('private func composer('), chat.indexOf('private func pickPhotos('))
