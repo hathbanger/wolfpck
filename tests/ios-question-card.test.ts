@@ -26,8 +26,9 @@ test('only the activated action shows pending feedback, and retry reuses the cap
 
 test('answered state comes from the matching submitted card, not from local button state', () => {
   const submit = root.slice(root.indexOf('private func answerQuestion('), root.indexOf('private func stopQuestion('))
-  assert.match(submit, /answerInput\(pack: pack, card: question\.id, version: question\.version, answer: answer\)/)
-  assert.match(submit, /refresh\(pack, force: true\)[\s\S]*?\$0\["id"\]\?\.string == question\.id && \$0\["state"\]\?\.string == "submitted"[\s\S]*?guard recorded == answer/)
+  assert.match(submit, /answerQuestion\(card: question\.id, version: question\.version, answer: answer, pack: pack\)/)
+  assert.match(submit, /answerInput\(pack: pack, card: card, version: version, answer: answer\)/)
+  assert.match(submit, /refresh\(pack, force: true\)[\s\S]*?\$0\["id"\]\?\.string == card && \$0\["state"\]\?\.string == "submitted"[\s\S]*?guard recorded == answer/)
   assert.match(card, /question\.recordedAnswer != nil \{ return "Answer recorded" \}/)
   assert.doesNotMatch(card, /"Answer sent"/)
   assert.match(presentation, /case "submitted":\s+\/\/[^\n]+\n\s+guard let answer = card\["answer"\]\?\["answer"\]\?\.string, !answer\.isEmpty else \{ return nil \}\s+self = \.answered\(answer\)/)
