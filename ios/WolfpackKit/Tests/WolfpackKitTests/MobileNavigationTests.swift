@@ -11,7 +11,9 @@ final class MobileNavigationTests: XCTestCase {
         "chief":{"pack":"chief-pack","thread":"chief-chat"},
         "recentChats":[{"pack":"support","packName":"Support","thread":"chat-tr","title":"Scout","preview":"Working"}]}
         """
-        let data = try JSONDecoder().decode(MobileNavigation.self, from: Data(json.utf8))
+        let received = try JSONDecoder().decode(MobileNavigation.self, from: Data(json.utf8))
+        // The on-device directory cache must preserve the exact Pack/thread targets.
+        let data = try JSONDecoder().decode(MobileNavigation.self, from: JSONEncoder().encode(received))
         let delivery = try XCTUnwrap(data.packs.first)
         let alpha = try XCTUnwrap(delivery.alpha)
         XCTAssertEqual(delivery.target(for: alpha), .init(pack:"delivery",thread:"chat-lead"))

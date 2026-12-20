@@ -1,7 +1,7 @@
 import Foundation
 
 public struct CommandCenterHome: Decodable, Sendable {
-    public struct Target: Decodable, Sendable, Equatable {
+    public struct Target: Codable, Sendable, Equatable {
         public let pack: String
         public let thread: String
         public let event: String?
@@ -41,7 +41,7 @@ public struct CommandCenterHome: Decodable, Sendable {
         public var scopedID: String { pack + "/" + id }
     }
 
-    public struct RecentChat: Decodable, Sendable, Identifiable {
+    public struct RecentChat: Codable, Sendable, Identifiable {
         public let pack: String
         public let packName: String
         public let thread: String

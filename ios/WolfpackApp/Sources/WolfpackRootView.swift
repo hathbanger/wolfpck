@@ -580,6 +580,12 @@ struct WolfpackRootView: View {
     private var globalMenu: some View {
         MobileHomeView(client: model.client, palette: palette, admin: session.device.role == "admin",
                        canManage: canCreatePack, visible: showsHome, canNavigate: { showsHome && !pushMenuInMotion }, cachedPacks: packs,
+                       startupCache: model.startupCache, startupScope: startupScope,
+                       restoreCachedPacks: { cached in
+                           guard !loadedPacks else { return }
+                           let existing = Set(packs.map(\.id))
+                           packs.append(contentsOf: cached.filter { !existing.contains($0.id) })
+                       },
                        resumeCachedChat: showingChatPreview && member != nil ? { navigate(to: .chat) } : nil,
                        backToConversation: navigationRoute == .home ? nil : { pushMenuRequest = .init(destination: .close) },
                        unread: { pack, thread in unreadLedger?.count(pack: pack, thread: thread) ?? 0 },
@@ -802,7 +808,8 @@ struct WolfpackRootView: View {
                 readRevision: unreadReadRevision(pack: pack.id, thread: timeline.thread?.id, snapshot: snapshot),
                 packSearch: showingChatPreview ? nil : packChatSearch(pack: pack, thread: timeline.thread?.id, snapshot: snapshot),
                 earlier: showingChatPreview ? nil : earlierMessages(pack: pack.id, thread: timeline.thread?.id, in: snapshot),
-                notice: loadError ?? outboxLoadError ?? (showingChatPreview ? "Showing recent messages" :
+                notice: loadError ?? outboxLoadError ?? (showingChatPreview ?
+                    (snapshot.raw["history"]?.string == "list" ? "Loading messages…" : "Showing recent messages") :
                     reconnecting ? (showsRecovery ? "Reconnecting…" : nil) : model.error)
                     ?? (timeline.thread?.surface == "slack" ? "Slack conversation" : nil),
                 retryConnection: showsRecovery || loadError != nil || outboxLoadError != nil ? { retryWatch() } : nil,
@@ -1432,7 +1439,7 @@ struct WolfpackRootView: View {
         guard !Task.isCancelled, !checkedChatPreview else { return }
         checkedChatPreview = true
         guard let cached, selectedPack == nil else { return }
-        packs = [cached.pack]
+        if !packs.contains(where: { $0.id == cached.pack.id }) { packs.append(cached.pack) }
         selectedPack = cached.pack
         if session.device.role == "admin", cached.pack.id == Self.chiefPackID { chiefPack = cached.pack }
         let full = await model.startupCache.loadSnapshot(pack: cached.pack.id, in: startupScope)
@@ -1587,8 +1594,7 @@ struct WolfpackRootView: View {
                 first = try? await model.client.chatList(pack: id)
             }
             if let first, !Task.isCancelled, openingPack == id, packSwitchAttempt == attempt, id != selectedPack?.id {
-                selectPack(id, initialSnapshot: first)
-                showingChatPreview = true
+                selectPack(id, initialSnapshot: first, initialPreview: true)
                 finishPackSwitch(pack)
                 return
             }
@@ -1647,7 +1653,7 @@ struct WolfpackRootView: View {
         openPackHome(pack, returnToHome: true)
     }
 
-    private func selectPack(_ id: String, initialSnapshot: PackSnapshot? = nil) {
+    private func selectPack(_ id: String, initialSnapshot: PackSnapshot? = nil, initialPreview: Bool = false) {
         guard selectedPack?.id != id, let pack = packs.first(where: { $0.id == id }) ?? (chiefPack?.id == id ? chiefPack : nil) ?? (workshopCostPack?.id == id ? workshopCostPack : nil) else { return }
         model.drafts.flush()
         showsChatDirectory = false
@@ -1662,8 +1668,8 @@ struct WolfpackRootView: View {
         workspaceEditor = nil
         homePack = nil
         snapshot = initialSnapshot
-        showingChatPreview = false
-        if let initialSnapshot {
+        showingChatPreview = initialPreview
+        if let initialSnapshot, !initialPreview {
             unreadLedger?.receive(pack: id, snapshot: initialSnapshot)
             reconcileOutgoing(pack: id, snapshot: initialSnapshot)
         }
@@ -1672,7 +1678,7 @@ struct WolfpackRootView: View {
         }
         selectedMember = previous?.owner
         selectedWorkThread = previous?.id
-        if initialSnapshot != nil, previous == nil { lastThreadByPack?[id] = nil }
+        if !initialPreview, initialSnapshot != nil, previous == nil { lastThreadByPack?[id] = nil }
         let direct = previous?.id ?? initialSnapshot.flatMap { value in member.flatMap { personalThreads(in: value)[$0.id]?.id } }
         chatLocation = readingLocation(pack: id, thread: direct)
         quoteTrail = []
@@ -1699,8 +1705,34 @@ struct WolfpackRootView: View {
         let attempt = packSwitchAttempt
         let openingTab = homeTab
         let result: SnapshotResult
+        var preview = false
+        // An ordinary menu selection can use the authorized, locally available
+        // transcript immediately. Deep links and special evidence destinations
+        // continue to validate their exact destination with a live response.
+        let previewAllowed = animateMenuSelection && target.event == nil && loadError == nil &&
+            (packs.contains { $0.id == target.pack } ||
+             (session.device.role == "admin" && target.pack == Self.chiefPackID))
         do {
-            result = try await model.client.snapshot(pack: target.pack)
+            if previewAllowed, selectedPack?.id == target.pack, let current = snapshot,
+               resumableThread(target.thread, in: current) != nil {
+                result = .snapshot(current)
+                preview = showingChatPreview
+            } else if previewAllowed,
+                      let cached = await model.startupCache.loadSnapshot(pack: target.pack, in: startupScope),
+                      resumableThread(target.thread, in: cached) != nil {
+                result = .snapshot(cached)
+                preview = true
+            } else {
+                try Task.checkCancellation()
+                if previewAllowed, let list = try await model.client.chatList(pack: target.pack, timeout: 15),
+                   resumableThread(target.thread, in: list) != nil {
+                    result = .snapshot(list)
+                    preview = true
+                } else {
+                    try Task.checkCancellation()
+                    result = try await model.client.snapshot(pack: target.pack)
+                }
+            }
         } catch {
             if animateMenuSelection, packSwitchAttempt != attempt || homeTab != openingTab { throw CancellationError() }
             guard !Task.isCancelled, packSwitchAttempt == attempt else { return }
@@ -1730,10 +1762,16 @@ struct WolfpackRootView: View {
         }
         if selectedPack?.id == target.pack {
             snapshot = value
-            showingChatPreview = false
-            unreadLedger?.receive(pack: target.pack, snapshot: value)
-            reconcileOutgoing(pack: target.pack, snapshot: value)
-        } else { selectPack(target.pack, initialSnapshot: value) }
+            showingChatPreview = preview
+            if preview {
+                retryWatch()
+            } else {
+                unreadLedger?.receive(pack: target.pack, snapshot: value)
+                reconcileOutgoing(pack: target.pack, snapshot: value)
+            }
+        } else {
+            selectPack(target.pack, initialSnapshot: value, initialPreview: preview)
+        }
         guard selectedPack?.id == target.pack else { throw WolfpackError.invalidResponse }
         homePack = nil
         openChat(member: thread.owner, thread: thread.id, entry: target.event, catchUp: true, updateNavigationRoute: false)

@@ -39,13 +39,14 @@ test('Recent chats use the matching Pack badge while preserving a single labeled
   assert.match(row, /selectChat\(row, name: chat\.title, target: chat\.target\)/)
 })
 
-test('fast opens keep the idle symbol; slow and failed opens use the same static slot and announce the action', () => {
+test('fast opens keep the idle symbol; slow opens show a spinner in the same slot and announce the action', () => {
   assert.match(home, /var phase = ChatOpeningPhase\.waiting/)
   assert.match(home, /Task\.sleep\(for: \.milliseconds\(250\)\)[\s\S]*?attempt\.id == id, opening != nil[\s\S]*?chatOpening\?\.phase = \.loading/)
-  assert.match(indicator, /case nil, \.waiting: "chevron\.right"/)
-  assert.match(indicator, /case \.loading: "stop\.circle"\s*case \.failed: "arrow\.clockwise\.circle"/)
+  assert.match(indicator, /case nil, \.waiting, \.loading: "chevron\.right"/)
+  assert.match(indicator, /case \.failed: "arrow\.clockwise\.circle"/)
+  assert.match(indicator, /if phase == \.loading \{\s*ProgressView\(\)/)
   assert.match(indicator, /Image\(systemName: symbol\)[\s\S]*?\.frame\(width: 22, height: 22\)/)
-  assert.doesNotMatch(indicator, /ProgressView|symbolEffect|animation/)
+  assert.doesNotMatch(indicator, /stop\.circle/)
   assert.match(home, /\.accessibilityHint\(phase\?\.hint/)
   assert.match(home, /UIAccessibility\.post\(notification: \.announcement, argument: "Opening /)
   assert.match(home, /"Cancel opening this chat"/)
@@ -59,7 +60,9 @@ test('cancel invalidates the task; failure and timeout retry the captured Pack a
   assert.match(selection, /cancelOpening\(\)\s*let attempt = ChatOpening\(row: row, name: name, target: destination\)/)
   assert.match(selection, /if let target = attempt\.target \{ resolved = target \}[\s\S]*?guard !Task\.isCancelled, chatOpening\?\.id == attempt\.id else \{ return \}\s*guard canNavigate\(\), visible, tab == row\.tab else \{ throw CancellationError\(\) \}\s*chatOpening\?\.target = resolved\s*\/\/[^\n]+\n\s*try await openChat\(resolved\)/)
   assert.match(selection, /catch \{\s*guard !Task\.isCancelled else \{ return \}\s*failOpening\(attempt\.id\)/)
-  assert.match(home, /Task\.sleep\(for: \.milliseconds\(7_750\)\)[\s\S]*?failOpening\(id\)/)
+  const watchdog = home.slice(home.indexOf('private func watchOpening'), home.indexOf('private func failOpening'))
+  assert.doesNotMatch(watchdog, /failOpening\(|7_750/)
+  assert.match(selection, /catch \{\s*guard !Task\.isCancelled else \{ return \}\s*failOpening\(attempt\.id\)/)
   assert.match(home, /private func failOpening[\s\S]*?attempt\.id == id[\s\S]*?opening\?\.cancel\(\)[\s\S]*?chatOpening\?\.phase = \.failed/)
   assert.match(home, /private func cancelOpening\(\) \{\s*opening\?\.cancel\(\)\s*opening = nil\s*chatOpening = nil/)
   const route = root.slice(root.indexOf('private func openCenterChat'), root.indexOf('private func openNotification('))
@@ -106,4 +109,28 @@ test('Activity reuses Chats row selection and does not change feed layout to sho
 test('Recent uses the same plaintext excerpt for display and VoiceOver', () => {
   assert.match(home, /let preview = chat\.plainPreview\.map[\s\S]*?let spokenLabel = \[chat\.title, chat\.packName, timestamp, preview\]/)
   assert.match(home, /if let preview \{\s*Text\(preview\)/)
+})
+
+
+test('known chat rows use available history before requesting a fresh Pack and validate preview before sending', () => {
+  const route = root.slice(root.indexOf('private func openCenterChat'), root.indexOf('private func openNotification('))
+  assert.match(route, /let previewAllowed = animateMenuSelection && target\.event == nil/)
+  assert.match(route, /selectedPack\?\.id == target\.pack, let current = snapshot,\s*resumableThread\(target\.thread, in: current\) != nil[\s\S]*?result = \.snapshot\(current\)/)
+  assert.match(route, /loadSnapshot\(pack: target\.pack, in: startupScope\),\s*resumableThread\(target\.thread, in: cached\) != nil[\s\S]*?result = \.snapshot\(cached\)\s*preview = true/)
+  assert.match(route, /chatList\(pack: target\.pack, timeout: 15\)[\s\S]*?result = \.snapshot\(list\)\s*preview = true/)
+  assert.match(route, /selectPack\(target\.pack, initialSnapshot: value, initialPreview: preview\)/)
+  assert.match(root, /showingChatPreview = initialPreview\s*if let initialSnapshot, !initialPreview/)
+  assert.match(root, /private var connectionReadyForSends: Bool \{\s*!showingChatPreview/)
+  assert.match(root, /if !alreadyLoaded \{ try await refresh\(id, force: showingChatPreview\) \}/)
+})
+
+
+test('cold Chats index restores the device-scoped directory before the live refresh', () => {
+  const cache = readFileSync(new URL('ChatStartupCache.swift', app), 'utf8')
+  assert.match(home, /if navigation == nil, let saved = await startupCache\.loadNavigation\(startupScope\)[\s\S]*?navigation = saved[\s\S]*?restoreCachedPacks[\s\S]*?await reload\(\)/)
+  assert.match(root, /restoreCachedPacks: \{ cached in\s*guard !loadedPacks else \{ return \}/)
+  assert.match(home, /await startupCache\.saveNavigation\(result, in: startupScope\)/)
+  assert.match(cache, /record\.role == scope\.role/)
+  assert.match(cache, /remove\(scope\.navigationFile\)/)
+  assert.match(cache, /\.completeFileProtection/)
 })

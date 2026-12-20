@@ -14,6 +14,7 @@ actor ChatStartupCache {
         var readingFile: URL { file.deletingPathExtension().appendingPathExtension("reading.json") }
         var selectionsFile: URL { file.deletingPathExtension().appendingPathExtension("selections.json") }
         var savedMessagesFile: URL { file.deletingPathExtension().appendingPathExtension("saved-messages.json") }
+        var navigationFile: URL { file.deletingPathExtension().appendingPathExtension("navigation.json") }
         var packsFolder: URL { file.deletingPathExtension().appendingPathExtension("packs").appendingPathComponent(role, isDirectory: true) }
 
         init(server: URL, session: DeviceSession) {
@@ -74,6 +75,29 @@ actor ChatStartupCache {
         } catch {
             logger.error("Could not save the Pack view.")
         }
+    }
+
+    private struct NavigationRecord: Codable {
+        let role: String
+        let navigation: MobileNavigation
+    }
+
+    func loadNavigation(_ scope: Scope) -> MobileNavigation? {
+        guard !cleared.contains(scope.file), let data = try? Data(contentsOf: scope.navigationFile),
+              let record = try? JSONDecoder().decode(NavigationRecord.self, from: data),
+              record.role == scope.role else { return nil }
+        return record.navigation
+    }
+
+    func saveNavigation(_ navigation: MobileNavigation, in scope: Scope) {
+        guard !Task.isCancelled, !cleared.contains(scope.file) else { return }
+        do {
+            try write(NavigationRecord(role: scope.role, navigation: navigation), to: scope.navigationFile)
+        } catch { logger.error("Could not save the chat directory.") }
+    }
+
+    func clearNavigation(_ scope: Scope) {
+        remove(scope.navigationFile)
     }
 
     private struct UnreadRecord: Codable {
@@ -221,6 +245,7 @@ actor ChatStartupCache {
             remove(scope.file.deletingPathExtension().appendingPathExtension("packs"))
             packSaves = [:]
         }
+        remove(scope.navigationFile)
         remove(scope.file)
     }
 

@@ -846,8 +846,8 @@ public actor WolfpackClient {
         try SyncDelta.decode(data)
     }
 
-    public func chatList(pack: String) async throws -> PackSnapshot? {
-        let data = try await commandData("snapshot", ["pack": .string(pack), "history": .string("list")], timeout: 8)
+    public func chatList(pack: String, timeout: TimeInterval = 8) async throws -> PackSnapshot? {
+        let data = try await commandData("snapshot", ["pack": .string(pack), "history": .string("list")], timeout: timeout)
         guard case .snapshot(let value) = try await Self.decodeSnapshot(data),
               value.raw["history"]?.string == "list" else { return nil }
         return value

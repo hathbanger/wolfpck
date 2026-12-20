@@ -1,9 +1,9 @@
 import Foundation
 
-/// A lightweight directory for the iPhone's Chats screen. Targets are always
-/// validated against a fresh snapshot before a conversation is opened.
-public struct MobileNavigation: Decodable, Sendable {
-    public struct Contact: Decodable, Identifiable, Equatable, Sendable {
+/// A lightweight directory for the iPhone's Chats screen. Known conversations
+/// may open from a scoped read-only preview while the live snapshot refreshes.
+public struct MobileNavigation: Codable, Sendable {
+    public struct Contact: Codable, Identifiable, Equatable, Sendable {
         public let member: String
         public let thread: String
         public let name: String
@@ -13,13 +13,13 @@ public struct MobileNavigation: Decodable, Sendable {
         public var id: String { member }
     }
 
-    public struct Group: Decodable, Identifiable, Equatable, Sendable {
+    public struct Group: Codable, Identifiable, Equatable, Sendable {
         public let thread: String
         public let name: String
         public var id: String { thread }
     }
 
-    public struct Project: Decodable, Identifiable, Sendable {
+    public struct Project: Codable, Identifiable, Sendable {
         public let id: String
         public let name: String
         public let icon: String?

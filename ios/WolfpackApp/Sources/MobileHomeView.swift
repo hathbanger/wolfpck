@@ -15,6 +15,9 @@ struct MobileHomeView: View {
     let visible: Bool
     let canNavigate: () -> Bool
     let cachedPacks: [WolfpackKit.Pack]
+    let startupCache: ChatStartupCache
+    let startupScope: ChatStartupCache.Scope
+    let restoreCachedPacks: ([WolfpackKit.Pack]) -> Void
     let resumeCachedChat: (() -> Void)?
     let backToConversation: (() -> Void)?
     let unread: (String, String) -> Int
@@ -83,6 +86,13 @@ struct MobileHomeView: View {
         }
         .task(id: scene == .active && tab == .chats && visible) {
             guard scene == .active, tab == .chats, visible else { return }
+            if navigation == nil, let saved = await startupCache.loadNavigation(startupScope),
+               !Task.isCancelled, navigation == nil {
+                navigation = saved
+                restoreCachedPacks(saved.packs.map {
+                    .init(id: $0.id, name: $0.name, icon: $0.icon, paused: $0.paused == true ? 1 : 0, colorTheme: $0.colorTheme)
+                })
+            }
             while !Task.isCancelled {
                 await reload()
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
@@ -640,8 +650,14 @@ struct MobileHomeView: View {
                 .init(id: $0.id, name: $0.name, icon: $0.icon, paused: $0.paused == true ? 1 : 0, colorTheme: $0.colorTheme)
             })
             error = nil
+            await startupCache.saveNavigation(result, in: startupScope)
         } catch WolfpackError.signedOut {
             if !Task.isCancelled { await signedOut() }
+        } catch WolfpackError.server(403, _) {
+            guard !Task.isCancelled else { return }
+            navigation = nil
+            await startupCache.clearNavigation(startupScope)
+            if opening == nil { error = "Couldn’t refresh chats. Check your Pack access." }
         } catch {
             if !Task.isCancelled, opening == nil { self.error = "Couldn’t refresh chats. Your Packs are still available." }
         }
@@ -702,9 +718,8 @@ struct MobileHomeView: View {
         guard !Task.isCancelled, let attempt = chatOpening, attempt.id == id, opening != nil else { return }
         chatOpening?.phase = .loading
         UIAccessibility.post(notification: .announcement, argument: "Opening \(attempt.name). Activate again to cancel.")
-        do { try await Task.sleep(for: .milliseconds(7_750)) } catch { return }
-        guard !Task.isCancelled else { return }
-        failOpening(id)
+        // The request owns its timeout. Keep the row cancellable while it is
+        // waiting for the server, including on a slow cellular connection.
     }
 
     private func failOpening(_ id: UUID) {
@@ -755,7 +770,7 @@ enum ChatOpeningRow: Equatable {
     }
 }
 
-enum ChatOpeningPhase {
+enum ChatOpeningPhase: Equatable {
     case waiting, loading, failed
 
     var status: String {
@@ -782,18 +797,25 @@ struct ChatOpeningIndicator: View {
 
     private var symbol: String {
         switch phase {
-        case nil, .waiting: "chevron.right"
-        case .loading: "stop.circle"
+        case nil, .waiting, .loading: "chevron.right"
         case .failed: "arrow.clockwise.circle"
         }
     }
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle((phase?.status.isEmpty ?? true) ? palette.quiet : palette.accent)
-            .frame(width: 22, height: 22)
-            .accessibilityHidden(true)
+        Group {
+            if phase == .loading {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(palette.accent)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle((phase?.status.isEmpty ?? true) ? palette.quiet : palette.accent)
+            }
+        }
+        .frame(width: 22, height: 22)
+        .accessibilityHidden(true)
     }
 }
 
