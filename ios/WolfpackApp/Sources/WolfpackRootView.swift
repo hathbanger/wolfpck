@@ -2961,16 +2961,18 @@ private struct PackTimeline {
             // summary above is independent of loaded message history and task provenance.
             activity.removeAll()
             if let request = humanRequest {
+                let anchor = PersonalChatProvenance.activityAnchor(for: request,
+                                                                  acknowledgement: acknowledgments[request.id], member: member.id)
                 if let id = TaskFollowUps.task(of: request) ?? request.task,
                    let task = tasks[id], task.owner == member.id,
                    PersonalChatProvenance.ownsActivity(request, task: task, origin: details[id]?["origin"]?.string),
                    !tasksWithQuestions.contains(id), !tasksWithApprovals.contains(id),
                    let progress = progress(task, detail: details[id]) {
-                    activity[request.id] = .init(id: id, content: .task(member, progress))
+                    activity[anchor] = .init(id: id, content: .task(member, progress))
                 } else if let turn = snapshot.raw["conversationTurns"]?.array?.first(where: {
                     $0["id"]?.string == request.id && $0["thread"]?.string == thread.id && $0["member"]?.string == member.id
                 }), let state = turn["state"]?.string, state == "queued" || state == "running" {
-                    activity[request.id] = .init(id: "preparing-" + request.id,
+                    activity[anchor] = .init(id: "preparing-" + request.id,
                                                  content: .preparing(member, .init(status: state == "queued" ? .queued : .working)))
                 }
             }

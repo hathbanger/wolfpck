@@ -1,3 +1,4 @@
+import { deckQuestionReceipt, reconcileDeckQuestion, restoreDeckQuestion, type QuestionBinding } from './deck-question-reconciliation.ts'
 import { requestedReadOnlyScope, strictestReadOnlyScope, type ReadOnlyScope } from './read-only.ts'
 import { lookupPeopleBindings } from './people.ts'
 import { addressedAlternatives, asksForAssignmentApproval, ownerCommandText, wantsQuestionDraft } from './consultation.ts'
@@ -16,13 +17,13 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { JobBudgetError, Pack } from './store.ts'
 import { commandCenterPack } from './command-center-id.ts'
-import { commandCenterDeck } from './command-center-home.ts'
+import { commandCenterDeck, packAlphaContacts } from './command-center-home.ts'
 import { workshopIdentity } from './workshop/workspace.ts'
 import { conversationTask, trackConversationWork } from './conversation-work.ts'
 import { applyChiefOwnerTaskAmendment } from './chief-owner-task-amendment.ts'
 import { routineTitles } from './routine-kinds.ts'
 import { frontierModel } from './team-tailor.ts'
-import { isCoreTool, KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
+import { isCoreTool, KitError, readOnlyEffects, scrub, type Principal, type Row } from './toolkit/contracts.ts'
 import { toolGrantDenial } from './toolkit/access.ts'
 import { ownerIntent, startOwnerIntent } from './extensions/registry.ts'
 
@@ -920,6 +921,33 @@ function checkDeckReader(p:Pack,c:Principal,task:string) {
     throw new KitError('denied','Review the private Clear the deck queue in Chief’s Wolfpack Mac or iPhone chat.')
 }
 
+export function chiefDeckQuestion(p: Pack,c: Principal,input: Row,check=false) {
+  const {packs,lead} = staffScope(p,c)
+  checkDeckReader(p,c,lead.task)
+  const {pack,root,task,card,event,version,evidence,disposition}=input
+  if (!pack || !root || !task || !card || !event || !version)
+    throw new KitError('failed','Specify the exact Pack, root, task, card, event and version.')
+  const target=[...packs].find(project=>project.id===pack && project!==p && !workshopIdentity(project))
+  if (!target) throw new KitError('denied','That Pack is outside this deck.')
+  const key: QuestionBinding={pack,root,task,card,event,version}
+  if (input.action==='question_receipt') return check ? undefined : deckQuestionReceipt(target,key)
+  const restore=input.action==='restore_question'
+  if (!evidence || (!restore && !disposition)) throw new KitError('failed','Specify the exact evidence and disposition.')
+  if (c.readOnlyTask || readOnlyEffects(c) || c.scheduled || c.externalConversation)
+    throw new KitError('denied','This context cannot change a question.')
+  const command=`${restore?'Restore':'Reconcile'} deck question ${card} version ${version} event ${event} task ${task} root ${root} pack ${pack}${restore?'':` as ${disposition}`} using ${evidence}`
+  const origins=p.rows(`select e.id from events e join tasks t on t.id=e.task join commands cmd on cmd.id=t.root and cmd.result=t.id
+    where e.task=? and e.thread=? and e.kind='text' and e.author='owner'
+      and json_extract(e.body,'$.requestKey')=cmd.id and json_extract(e.body,'$.chiefDirectOwnerAmendment')=1
+      and json_extract(e.body,'$.text')=? and json_extract(e.body,'$.lane') is null
+      and not exists(select 1 from hidden_messages h where h.event=e.id) limit 2`,lead.task,c.session,command)
+  if (origins.length!==1) throw new KitError('denied','Only the exact direct native owner instruction authorizes this card write.')
+  c.guard()
+  if (check) return
+  const actor={pack:p.id,member:c.member,run:c.run,origin:origins[0].id}
+  return restore ? restoreDeckQuestion(target,key,evidence,actor) : reconcileDeckQuestion(target,key,{evidence,disposition},actor)
+}
+
 export async function chiefDeck(p:Pack,c:Principal,input:Row) {
   const {packs,lead} = staffScope(p,c)
   checkDeckReader(p,c,lead.task)
@@ -933,7 +961,12 @@ export async function chiefDeck(p:Pack,c:Principal,input:Row) {
   const offset = Number(input.offset ?? 0), limit = Number(input.limit ?? 5)
   return {readAt:new Date().toISOString(),total:all.length,matching:items.length,offset,nextOffset:offset+limit<items.length?offset+limit:null,
     items:items.slice(offset,offset+limit).map(item=>({
-      ...item,ask:scrub(item.ask),reason:scrub(item.reason),said:scrub(item.said),
+      ...item,
+      handling:item.question ? 'owner_question' : 'pack_operations',
+      ...(item.question && item.event && {questionTask:projects.find(project=>project.id===item.pack)?.rows(
+        "select task from events where id=? and kind='card'",item.event)[0]?.task}),
+      ...(!item.question && {route:packAlphaContacts(projects.find(project=>project.id===item.pack)!).alpha?.member ?? null}),
+      ask:scrub(item.ask),reason:scrub(item.reason),said:scrub(item.said),
       ...(item.technicalReason && {technicalReason:scrub(item.technicalReason)}),
     }))}
 }
@@ -946,13 +979,13 @@ export function chiefDeckOpening(data:Awaited<ReturnType<typeof chiefDeck>>) {
     'There '+(data.total===1?'is 1 item':'are '+data.total+' items')+' in Clear the deck. Let’s work through them together.',
     '**First up — '+item.packName+' · '+item.agent.name+'**',
     item.ask,
-    '**Why it needs you** — '+item.reason,
+    (item.question ? '**Pending owner decision** — ' : '**Pack blocker** — ')+item.reason,
     ...(item.said ? ['**Latest reply** — '+item.said] : []),
     ...(item.unconfirmed.length ? ['**Unconfirmed actions** — '+item.unconfirmed.map(call=>call.tool+' × '+call.count).join(', ')+'.'] : []),
     ...(item.question ? ['**Pending question** — '+item.question.text,...(item.question.choices?.length ? ['Available answers: '+item.question.choices.map(choice=>choice.label).join(', ')+'.'] : [])] : []),
     ...(item.refs.length ? ['**References** — '+item.refs.map(ref=>'['+ref.label+']('+ref.url+') ('+ref.state+(ref.checked ? ', checked '+new Date(ref.checked).toISOString() : ', no current check')+')').join(', ')] : []),
     ...(item.unconfirmed.length ? ['I would check the original receiving side for the unconfirmed actions before retrying.'] : []),
-    'How would you like this case handled, and what should Wolfpack learn for similar cases? We can discuss the preferred policy before taking action.',
+    item.question ? 'Use the original question in its personal chat to decide.' : 'This is for the Pack lead to investigate, not an owner decision.',
   ]
   return lines.join('\n\n')
 }
@@ -1210,6 +1243,7 @@ export function checkChiefStaff(p: Pack,c: Principal,input: Row) {
     prepareChiefLibrary(staff,input)
     return
   }
+  if (['reconcile_question','restore_question','question_receipt'].includes(input.action)) { chiefDeckQuestion(p,c,input,true); return }
   if (input.action==='deck') return checkDeckReader(p,c,staff.lead.task)
   if (['directory','status','brief'].includes(input.action)) return
   checkChiefAssignmentBudget(p,prepareChiefAssignment(p,staff,input))

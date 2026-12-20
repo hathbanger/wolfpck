@@ -23,6 +23,19 @@ public enum PersonalChatProvenance {
         isOperational(request) || request.id != latestHumanRequest
     }
 
+    /// Place active work after the member's visible acknowledgement of this
+    /// exact request, or beside the request until the acknowledgement arrives.
+    public static func activityAnchor(for request: ChatEvent, acknowledgement: ChatEvent?, member: String) -> String {
+        guard let acknowledgement, acknowledgement.author == member,
+              acknowledgement.thread == request.thread, acknowledgement.kind == "text",
+              acknowledgement.hidden != 1, acknowledgement.text?.isEmpty == false,
+              acknowledgement.body["acknowledgment"]?.bool == true,
+              acknowledgement.body["conversationTurn"]?.string == request.id,
+              acknowledgement.at >= request.at,
+              !isOperational(acknowledgement, origin: request) else { return request.id }
+        return acknowledgement.id
+    }
+
     public static func ownsActivity(_ event: ChatEvent, task: WorkTask, origin: String?) -> Bool {
         isHumanRequest(event) && task.parent == nil && event.thread == task.thread
             && (event.task ?? event.body["steeredTask"]?.string) == task.id

@@ -1,3 +1,4 @@
+import { recordedQuestionAnswers } from '../deck-question-reconciliation.ts'
 import { swarmBoard } from '../swarm-board.ts'
 import { retryReviewRun } from '../apps/watch-review-retry.ts'
 import { jobCoordination } from '../job-coordination.ts'
@@ -13,7 +14,7 @@ import { currentSlackOwnerDM } from '../slack-dm.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
 import { extensionEnabledFor, extensionPrincipal, extensionSummary, extensionTool, ownerExtensionFacts } from '../extensions/registry.ts'
 import type { ConnectorScope, ToolContext } from '../extensions/api.ts'
-import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefLibrarians, chiefDeck, chiefPrincipal, checkChiefStaff, chiefStaff, chiefStaffOwnerAmendment, chiefNativeX, chiefNativeXDestination, chiefAssignmentOrigin } from '../command-center.ts'
+import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefLibrarians, chiefDeck, chiefDeckQuestion, chiefPrincipal, checkChiefStaff, chiefStaff, chiefStaffOwnerAmendment, chiefNativeX, chiefNativeXDestination, chiefAssignmentOrigin } from '../command-center.ts'
 import { conveneCouncil } from '../council-convene.ts'
 import { agentLiveMessage } from '../live-messages.ts'
 import { isPackResident } from '../pack-resident.ts'
@@ -1541,11 +1542,8 @@ export async function invoke(
         if (a.answerLabels && (a.answerLabels.length !== a.answers?.length ||
             new Set(a.answers).size !== a.answers.length || new Set(a.answerLabels).size !== a.answerLabels.length))
           throw new KitError('failed', 'Supply one distinct label for each distinct answer.')
-        const answered = p.rows(`select id from cards where task=? and kind='input' and state='submitted'
-          and json_extract(scope,'$.assignmentQuestion')=1 and json_extract(scope,'$.question')=?
-          and coalesce(json_extract(scope,'$.context'),'')=?
-          and coalesce(json_extract(scope,'$.answers'),'[]')=?
-          order by rowid desc limit 1`, task.id, a.question, a.context ?? '', JSON.stringify([...new Set<string>(a.answers ?? [])]))[0]
+        const matches = recordedQuestionAnswers(p,{ id:task.id,thread:task.thread },a)
+        const answered = matches.length === 1 ? matches[0] : undefined
         if (answered) return { card: answered.id, alreadyAnswered: true }
         if (a.answer) {
           const target = p.ownerQuestionTarget(task)
@@ -2797,6 +2795,10 @@ export async function invoke(
         result.data = chiefStaffOwnerAmendment(p,c,a)
         result.summary = a.action==='find_task' ? 'Resolved the original tasks named in the current owner instruction.' :
           'The original task recorded the amendment. This receipt does not confirm execution.'
+      } else if (['reconcile_question','restore_question','question_receipt'].includes(a.action)) {
+        access(p,c,t,a)
+        result.data = chiefDeckQuestion(p,c,a)
+        result.summary = a.action==='question_receipt' ? 'Read receiving Pack question receipt.' : 'Reconciled the exact question without changing the original task.'
       } else if (a.action==='deck') {
         result.data = await chiefDeck(p,c,a)
         access(p,c,t,a)

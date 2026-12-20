@@ -1,5 +1,13 @@
 # wolfpack-desktop
 
+## 0.2.5
+
+### Patch Changes
+
+- 4a5d8ff: Desktop personal chats group adjacent operator requests, status, failures and linked receipts into a compact Work updates row. Expand it to see the original messages and controls; human conversation and decisions stay in the chat.
+- 2d775b6: Reduce chat snapshot work by driving publication receipt queries from actual Pages and materializing the active conversation set for historical consultation receipts.
+- 564e87c: Keep iPhone personal chats focused on the human conversation. Group background assignments, instructions and older recoveries into a single expandable work summary with meaningful counts and direct task controls.
+
 ## 0.2.4
 
 ### Patch Changes

@@ -1252,3 +1252,80 @@ test('Native X Chief uses a local attestation and exactly one tracked destinatio
   reviewPerson(root,{action:'delete',id:contact.id,version:1},[])
   assert.equal(agentPrincipal(team,row,run).nativeXHandoff,undefined)
 })
+
+test('Chief reconciles only exact proven question versions and reads the destination receipt',async t=>{
+  const {dir,packs,team}=fixture(t)
+  const thread=team.agent('Keeper','Review operational blockers','K',binding)
+  const center=setupCommandCenter(dir,packs),chief=chiefChat(center)!
+  center.applySwitch(center.one('select * from threads where id=?',chief.thread),JSON.stringify(binding))
+  async function call(input:Record<string,unknown>, text='Review the deck.') {
+    const task=center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),text,{ownerComposer:true,authenticatedDirectOwner:true}))
+    const work=center.claim()!,run=randomUUID()
+    assert.equal(work.id,task)
+    center.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,chief.thread,task,'{}')
+    const result=await invoke(center,agentPrincipal(center,work,run),'chief.staff',input)
+    center.finish(work,'completed')
+    return result
+  }
+  function pair(later:boolean, privileged=false) {
+    const id=team.message(thread,'Check the receiving evidence.')
+    const task=team.one('select * from tasks where id=?',id)
+    const question=privileged?'Should I approve the payment?':'Which read-only check should I inspect?'
+    const answers=privileged?['Approve','Decline']:['Read tests','Read logs']
+    const labels=[...answers]
+    const scope={question,answers,answerLabels:labels,assignmentQuestion:true,originThread:thread}
+    function pending() {
+      const card=team.card(task,'input',scope)
+      const event=team.one("select id from events where task=? and kind='card' and json_extract(body,'$.id')=?",id,card).id
+      return {pack:team.id,root:task.root,task:id,card,event,version:1}
+    }
+    let target=later?pending():undefined
+    const original=pending()
+    team.run("update tasks set state='waiting_for_input' where id=?",id)
+    team.tx(()=>team.answerAssignmentQuestion({...original,id:original.card,thread},answers[0]))
+    const receipt=team.one("select id from events where task=? and kind='text' and json_extract(body,'$.request')=?",id,original.card).id
+    target??=pending()
+    team.run("update tasks set state='waiting_for_input' where id=?",id)
+    return {key:target,receipt,answers,labels}
+  }
+  const command=(input:any, action='Reconcile')=>`${action} deck question ${input.card} version ${input.version} event ${input.event} task ${input.task} root ${input.root} pack ${input.pack}${action==='Restore'?'':` as ${input.disposition}`} using ${input.evidence}`
+  const prior=pair(false), later=pair(true), genuine=pair(false,true)
+  const before=await commandCenterHome([...packs])
+  assert.ok(before.deck.items.some(item=>item.question?.card===genuine.key.card))
+  for (const [fixture,disposition] of [[prior,'answered'],[later,'superseded']] as const) {
+    const input={action:'reconcile_question',...fixture.key,evidence:fixture.receipt,disposition}
+    assert.equal((await call(input)).outcome,'denied')
+    const stale={...input,version:2}
+    assert.equal((await call(stale,command(stale))).outcome,'conflict')
+    const wrong={...input,root:randomUUID()}
+    assert.equal((await call(wrong,command(wrong))).outcome,'conflict')
+    const ambiguous={...input,evidence:genuine.receipt}
+    assert.equal((await call(ambiguous,command(ambiguous))).outcome,'conflict')
+    const result=await call(input,command(input))
+    assert.equal(result.outcome,'ok',result.summary)
+    const read=await call({action:'question_receipt',...fixture.key})
+    const data=read.data as any
+    assert.equal(read.outcome,'ok',read.summary)
+    assert.equal(data.receipt.disposition,disposition)
+    assert.equal(data.receipt.evidence,fixture.receipt)
+    assert.equal(data.receipt.actor.member,chief.member)
+    assert.equal(data.receipt.taskState,'waiting_for_input')
+    assert.deepEqual({...data.current},{state:'cancelled',version:1,taskState:'waiting_for_input',cancelled:0})
+    assert.equal(data.receipt.choice,disposition==='answered'?'Read tests':undefined)
+    assert.equal(((await call(input,command(input))).data as any).status,'already_recorded')
+    assert.equal(team.one("select count(*) n from events where task=? and kind='deck_question_receipt'",fixture.key.task).n,1)
+    const deck=await commandCenterHome([...packs])
+    assert.ok(!deck.deck.items.some(item=>item.question?.card===fixture.key.card))
+    if (disposition==='superseded') {
+      const restore={action:'restore_question',...fixture.key,evidence:data.receipt.receipt}
+      assert.equal((await call(restore,command(restore,'Restore'))).outcome,'ok')
+      assert.equal((await call(input,command(input))).outcome,'conflict')
+      assert.equal(team.one('select version from cards where id=?',fixture.key.card).version,2)
+    }
+  }
+  const privileged={action:'reconcile_question',...genuine.key,evidence:genuine.receipt,disposition:'answered'}
+  assert.equal((await call(privileged,command(privileged))).outcome,'denied')
+  const after=await commandCenterHome([...packs])
+  assert.deepEqual(after.deck.items.find(item=>item.question?.card===genuine.key.card)?.question,
+    before.deck.items.find(item=>item.question?.card===genuine.key.card)?.question)
+})

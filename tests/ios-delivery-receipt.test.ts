@@ -39,6 +39,12 @@ test('personal chat keeps conversation order, groups work, and reveals an exact 
   assert.match(root, /origin: event.body\["conversationTurn"\]/)
 })
 
+test('personal chat places the current activity below the correlated acknowledgement', () => {
+  assert.match(root, /PersonalChatProvenance\.activityAnchor\(for: request,\s+acknowledgement: acknowledgments\[request\.id\], member: member\.id\)/)
+  assert.match(root, /activity\[anchor\] = \.init\(id: id, content: \.task\(member, progress\)\)/)
+  assert.match(root, /activity\[anchor\] = \.init\(id: "preparing-" \+ request\.id/)
+})
+
 test('The delivery receipt animates only while waiting and settles with a check, respecting Reduce Motion', () => {
   assert.match(chat, /if state == \.waiting \{\s+WolfpackLoadingDots\(palette: palette\)[\s\S]+?else if state == \.replied \{\s+Image\(systemName: "checkmark"\)/)
   assert.match(chat, /animation\(reduceMotion \? nil : .*value: state\)/)

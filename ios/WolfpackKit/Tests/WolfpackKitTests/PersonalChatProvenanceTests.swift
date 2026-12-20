@@ -35,6 +35,19 @@ final class PersonalChatProvenanceTests: XCTestCase {
         XCTAssertTrue(PersonalChatProvenance.isHumanRequest(latest))
     }
 
+    func testActivityFollowsOnlyTheVisibleCorrelatedAcknowledgement() {
+        let request = event("request", task: "task")
+        let match = event("ack", author: "cleo", fields: ["acknowledgment": .bool(true), "conversationTurn": .string(request.id)])
+        let otherTurn = event("other", author: "cleo", fields: ["acknowledgment": .bool(true), "conversationTurn": .string("previous")])
+        let otherAuthor = event("peer", author: "anvil", fields: ["acknowledgment": .bool(true), "conversationTurn": .string(request.id)])
+        let operational = event("operator-ack", author: "cleo", fields: ["acknowledgment": .bool(true), "conversationTurn": .string(request.id), "lane": .string("operator")])
+        XCTAssertEqual(PersonalChatProvenance.activityAnchor(for: request, acknowledgement: nil, member: "cleo"), request.id)
+        XCTAssertEqual(PersonalChatProvenance.activityAnchor(for: request, acknowledgement: match, member: "cleo"), match.id)
+        XCTAssertEqual(PersonalChatProvenance.activityAnchor(for: request, acknowledgement: otherTurn, member: "cleo"), request.id)
+        XCTAssertEqual(PersonalChatProvenance.activityAnchor(for: request, acknowledgement: otherAuthor, member: "cleo"), request.id)
+        XCTAssertEqual(PersonalChatProvenance.activityAnchor(for: request, acknowledgement: operational, member: "cleo"), request.id)
+    }
+
     func testOnlyExactTopLevelRequestCanAnchorActivity() {
         let task = WorkTask(id: "task", root: "root", owner: "cleo", thread: "cleo", parent: nil,
                             depth: 0, state: "queued", input: "Fixture", started: nil, epoch: 1)

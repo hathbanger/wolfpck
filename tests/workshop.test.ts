@@ -706,11 +706,21 @@ test('a same-name replacement cannot resume a missing source review', t => {
   t.after(() => replacement.db.close())
   w.run("update tasks set state='interrupted' where id=?", task)
   const now = Date.now() + 360000
+  const rows = w.rows.bind(w)
+  const retryPlans: string[] = []
+  w.rows = (query, ...args) => {
+    if (query.includes('j.retry_after<=?')) {
+      retryPlans.push(...rows('explain query plan ' + query, ...args).map(row => row.detail))
+    }
+    return rows(query, ...args)
+  }
   dispatchAutonomy(w, new Set([w, replacement]), now)
   assert.equal(w.one('select state from tasks where id=?', task).state, 'interrupted')
   assert.equal(w.one('select retries from dexter_jobs where task=?', task).retries, 0)
   assert.equal(w.rows('select 1 from dexter_sources where pack=?', replacement.id).length, 0)
   dispatchAutonomy(w, packs, now + 60000)
+  w.rows = rows
+  assert.ok(retryPlans.some(step => step.includes('SEARCH t USING INDEX tasks_by_state')), retryPlans.join('\n'))
   assert.equal(w.one('select retries from dexter_jobs where task=?', task).retries, 1)
 })
 test('targeted automatic proposals require a bound independent canary and allow rollback', async t => {
