@@ -111,6 +111,7 @@ import { liveMessageSlot } from './live-message-slot'
 import { duplicateSignInNotices } from './chat-notices'
 import { GroupChatIcon } from './GroupChatIcon'
 import {
+  ArrowDown,
   ArrowUp,
   ArrowUpRight,
   ArrowLeft,
@@ -3145,11 +3146,13 @@ function App() {
                 <div className="chat-composer-dock">
                 <div className="chat-footer-rows">
                 {(!followingLatest || jumpingToLatest) && timeline.length > 0 && ch.surface !== 'slack' && (
-                  <button type="button" className="chat-jump-latest" aria-label="Jump to latest message"
+                  <button type="button" className="chat-jump-latest" aria-label="Jump to latest" title="Jump to latest"
                     onClick={() => {
                       jumpToLatest()
                       composer.current?.focus({ preventScroll: true })
-                    }}>↓ Jump to latest</button>
+                    }}>
+                    <ArrowDown size={16} aria-hidden="true" />
+                  </button>
                 )}
                 {status && !directRuntimeReply && !(directWork && (status === 'Working' || status === 'Pack paused')) &&
                   (!pendingReply || teamWaiting || data?.pack.paused) && (

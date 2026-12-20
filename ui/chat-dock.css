@@ -1,7 +1,24 @@
 .chat-composer-dock { --dock-width: min(798px, calc(100% - 32px)); align-items: center; margin-top: 6px; min-width: 0; }
 .chat-composer-dock > :is(.chat-footer-rows, .chat-app-list, .composer) { width: var(--dock-width); min-width: 0; }
 .chat-composer-dock > .chat-footer-rows { max-block-size: min(20dvh, 9rem); padding-inline: 5px; margin-block-end: 4px; }
-.chat-footer-rows > .chat-jump-latest { position: static; translate: none; align-self: center; min-height: 30px; padding-inline: 8px; color: var(--quiet); font-size: 12px; border-radius: 8px; }
+/* Paint the dock and its top gap with the same opaque surface as the transcript. */
+.chat-composer-dock:has(> .chat-footer-rows > .chat-jump-latest) {
+  margin-top: 0;
+  padding-top: 6px;
+  background-color: var(--canvas);
+}
+.chat-footer-rows > .chat-jump-latest {
+  position: static;
+  translate: none;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  /* Keep the width of the former text control, including its padding. */
+  inline-size: min(100%, 8rem);
+  min-height: 30px;
+  color: var(--quiet);
+  border-radius: 8px;
+}
 .chat-composer-dock > .chat-app-list { padding: 0 5px 4px; gap: 2px 6px; max-block-size: min(16dvh, 7rem); overflow: auto; }
 .chat-app-list > button { min-width: 0; max-width: 100%; min-height: 30px; text-align: start; overflow-wrap: anywhere; }
 .chat-app-list > button > svg { flex: none; }
