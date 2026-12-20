@@ -83,7 +83,8 @@ const help = `wolfpackctl: operate a running wolfpackd
   snapshot --pack <id|name> [--only <key,key>] [--history window|list|full]
                       Print the Pack read model the desktop renders, as JSON: recent history per chat by default,
                       the latest message per chat with list, or every message with full.
-  workshop [info|create [--homebase <dir>]|state]
+  workshop [info|create [--homebase <dir>]|state|feed [<pack name>] [--kind <kind>] [--search <text>] [--limit <n>] [--before <ms>]]
+                      feed prints what the Workshop crew did, newest first.
   actions             List every action wolfpackd accepts, its minimum role and its route.
   run <action> [--pack <id|name>] [--arg key=value]... [--json-args <json|@file|->] [--timeout <s>]
                       Send any action and print its result as JSON. Values parse as JSON when they can.
@@ -169,6 +170,10 @@ const { values, positionals } = parseArgs({
     wait: { type: 'boolean' },
     watch: { type: 'boolean' },
     timeout: { type: 'string' },
+    kind: { type: 'string' },
+    search: { type: 'string' },
+    limit: { type: 'string' },
+    before: { type: 'string' },
   },
 })
 const [command, ...rest] = positionals

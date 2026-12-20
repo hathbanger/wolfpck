@@ -78,11 +78,12 @@ import { installPermissionsResident, permissionsResident } from './workshop/perm
 import { installModelAdvisor } from './workshop/model-advisor.ts'
 import { installReviews, previewReview, submitReview, decide } from './workshop/reviews.ts'
 import { improvementsState } from './workshop/activity.ts'
+import { crewFeed, crewKinds } from './workshop/crew-feed.ts'
 import { skillCatalog, inspectVersion, releaseSkill, portableSkill } from './workshop/skills.ts'
 import { installSkillTables } from './workshop/skills.ts'
 import { latestWorkshopBuild, masonNewPackPrompt, workshopAlpha, workshopAlphaThread } from './workshop/alpha.ts'
 import { setOnboardingHost } from './workshop/onboarding.ts'
-import { connectWorkshop, createWorkshop, developmentCheckout, sourceCheckout, workshopOf, workshopIdentity } from './workshop/workspace.ts'
+import { connectWorkshop, createWorkshop, developmentCheckout, sourceCheckout, workshopOf, workshopIdentity, workshopPacks } from './workshop/workspace.ts'
 import { bindAppLayout, appsCommand, messageAppSelection, saveMessageSelection, startPullRequestWatch } from './apps/runtime.ts'
 import { packGuide, guideSource } from './knowledge-guide.ts'
 import { githubLinkStates } from './github-link-states.ts'
@@ -1291,6 +1292,12 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
           paused:!!source.one('select paused from pack').paused,
           enabled:!!p.rows('select 1 from dexter_sources where pack=?',source.id).length,
         }))}
+      case 'workshopCrewFeed': {
+        const o = z.object({ before:z.number().int().nonnegative().optional(), since:z.number().int().nonnegative().optional(), limit:z.number().int().min(1).max(200).optional(),
+          kind:z.enum(crewKinds).optional(), pack:z.string().max(200).optional(), q:z.string().max(200).optional(), offset:z.number().int().min(-1440).max(1440).optional() }).parse({
+          before:a.before, since:a.since, limit:a.limit, kind:a.kind||undefined, pack:a.team||undefined, q:a.q||undefined, offset:a.offset })
+        return crewFeed(p, workshopPacks(p).filter(source=>source!==commandCenter), o)
+      }
       case 'workshopImpactReports':
         return setImpactReport(p,findPack(uid(a.source)),z.boolean().parse(a.enabled))
       case 'workshopBabysitting':

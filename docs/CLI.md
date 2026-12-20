@@ -29,7 +29,7 @@
 | `trace <task id> --pack <p>` | The task's steps, tool calls and model usage (`taskTrace`). |
 | `group list\|create\|message --pack <p>` | List groups, create one with `--members a,b[,…] [--title t]`, or post to one with `--group <title\|id> --text <t>`. |
 | `snapshot --pack <p> [--only agents,tasks,…] [--history window\|list\|full]` | The Pack read model the desktop renders: recent history per chat by default, the latest message per chat with `list`, or every message with `full`. The other Pack commands read the `list` view. |
-| `workshop [info\|create [--homebase <dir>]\|state]` | The Workshop's id and thread, create it, or read its Improvements state. |
+| `workshop [info\|create [--homebase <dir>]\|state\|feed]` | The Workshop's id and thread, create it, read its Improvements state, or read the crew feed. `feed [<pack name>] [--kind lesson\|fix\|watch\|app\|auto\|skill\|garden\|therapy] [--search <text>] [--limit <n>] [--before <ms>]` prints what the Workshop crew did, newest first, and the `--before` value for the next page. |
 
 `chat --wait` exits with a code a script can branch on:
 

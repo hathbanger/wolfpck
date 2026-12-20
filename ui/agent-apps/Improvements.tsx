@@ -2,9 +2,10 @@ import { startVisibleInterval } from '../visible-interval'
 import { SkillUsage } from './SkillUsage'
 import { SkillPitch } from './SkillPitch'
 import { ImprovementNews } from './ImprovementNews'
+import { CrewFeed } from './CrewFeed'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import './activity.css'
-import { Activity, BookOpen, GitPullRequest, Inbox, Radio, X } from 'lucide-react'
+import { Activity, BookOpen, GitPullRequest, Inbox, Newspaper, Radio, X } from 'lucide-react'
 import { api, type Row } from '../cards'
 import { Button } from '../Button'
 import { RightSidebar } from '../RightSidebar'
@@ -213,15 +214,16 @@ export function Improvements({
         </button>
       </header>
       <nav aria-label="Improvement views">
-        {['Inbox', 'Skills', 'Activity'].map((t) => (
+        {['Inbox', 'Crew feed', 'Skills', 'Activity'].map((t) => (
           <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
-            {t === 'Activity' ? <Activity /> : t === 'Skills' ? <BookOpen /> : <Inbox />}{t}
+            {t === 'Activity' ? <Activity /> : t === 'Skills' ? <BookOpen /> : t === 'Crew feed' ? <Newspaper /> : <Inbox />}{t}
           </button>
         ))}
       </nav>
       <section className="improvement-scroll" data-view={tab}>
         {error && <p role="alert">{error}</p>}
-        {!data && <p>Loading…</p>}
+        {!data && tab !== 'Crew feed' && <p>Loading…</p>}
+        {tab === 'Crew feed' && <CrewFeed call={call} />}
         {data && tab === 'Activity' && monitorPanel}
         {data && tab === 'Inbox' && (
           <>

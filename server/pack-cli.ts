@@ -19,6 +19,10 @@ export type PackFlags = AgentFlags & {
   wait?: boolean
   watch?: boolean
   timeout?: string
+  kind?: string
+  search?: string
+  limit?: string
+  before?: string
 }
 
 export type Client = { call: Call; events: (signal: AbortSignal) => Promise<Response> }
@@ -292,7 +296,25 @@ async function runWorkshop(call: Call, argv: string[], flags: PackFlags) {
     console.log(JSON.stringify(state, null, flags.json ? 0 : 2))
     return 0
   }
-  throw Error('Usage: wolfpackctl workshop [info|create [--homebase <dir>]|state]')
+  if (sub === 'feed') {
+    const info = await command(call, 'workshopInfo', {})
+    if (!info.id) throw Error('No Workshop. Run wolfpackctl workshop create.')
+    const feed = await command(call, 'workshopCrewFeed', {
+      pack: info.id, thread: info.thread,
+      ...(flags.kind && { kind: flags.kind }),
+      ...(flags.search && { q: flags.search }),
+      ...(flags.limit && { limit: Number(flags.limit) }),
+      ...(flags.before && { before: Number(flags.before) }),
+      ...(argv[1] && { team: argv.slice(1).join(' ') }),
+    })
+    output(flags, feed, [
+      ...feed.items.map((item: { at: number; title: string; what: string; pack: string; agent?: string }) =>
+        `${new Date(item.at).toLocaleString()}  ${item.title}\n  ${item.what}\n  ${item.agent ? `For ${item.agent} in ${item.pack}` : item.pack}`),
+      feed.next ? `More: wolfpackctl workshop feed --before ${feed.next}` : '',
+    ].filter(Boolean).join('\n'))
+    return 0
+  }
+  throw Error('Usage: wolfpackctl workshop [info|create [--homebase <dir>]|state|feed [<pack name>] [--kind <kind>] [--search <text>] [--limit <n>] [--before <ms>]]')
 }
 
 export function actionList() {

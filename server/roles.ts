@@ -5,7 +5,7 @@ const words = (s: string) => new Set(s.split(/\s+/).filter(Boolean))
 
 // Read-only runtime commands. A viewer may send only these.
 export const readCommands = words(`
-  hostPermissions snapshot sync history messageSearch taskHistory packs commandCenter chiefForwardOptions peopleDirectory externalConversations externalForwardOptions version discovery modelOptions conversationState ownerInputState workshopState workshopInfo agentArchiveImpact
+  hostPermissions snapshot sync history messageSearch taskHistory packs commandCenter chiefForwardOptions peopleDirectory externalConversations externalForwardOptions version discovery modelOptions conversationState ownerInputState workshopState workshopCrewFeed workshopInfo agentArchiveImpact
   chiefIntakeOptions chiefIntakeSource chiefIntakeStatus
   workshopInspect workshopAuditState workshopDependencyState workshopDependencyItems routineState packPullRequestWatches packDashboard packNotificationCounts githubLinkStates deck
   toolkitState toolkitActivity taskTrace taskFeedActivity toolkitEvidence toolkitProfiles toolkitGraph toolkitIntegrations toolkitCodingSettings
