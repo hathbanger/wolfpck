@@ -98,7 +98,7 @@ try {
     await expect(chat.getByText('Operator: Build desk').first()).toBeVisible()
     await expect(retry).toBeVisible()
     await expect(chat.getByRole('button', { name: /Check-in scheduled/ })).toBeVisible()
-    await expect(chat.getByRole('button', { name: 'View task', exact: true }).first()).toBeVisible()
+    await expect(chat.locator('.conversation-task .task-activity-current').first()).toBeVisible()
     if (capture) await page.screenshot({ path: `${capture}-expanded.png` })
     await folds.click()
     await expect(retry).toBeHidden()

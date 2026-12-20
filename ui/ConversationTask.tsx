@@ -1,7 +1,7 @@
-import { Check } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import type { TaskFeedItem } from '../runtime/task-trace'
-import { publicReplyProgress, taskBreadcrumbs } from './task-feed-activity'
+import { ArrowUpRight, Check, CircleAlert, CircleCheck, CircleHelp, CirclePause, Clock3, Code2, FileText, FolderOpen, GitPullRequest, Globe, ListChecks, Mail, MessageSquare, Monitor, Search, Send, Terminal, Users, Wrench } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { TaskFeedCursor, TaskFeedHistoryItem, TaskFeedItem, TaskFeedPage } from '../runtime/task-trace'
+import { orderTaskFeedHistory, publicReplyProgress, taskBreadcrumbs, taskFeedLabel } from './task-feed-activity'
 import { Button } from './Button'
 import { api, type Row } from './cards'
 import { displayTime } from './display-time'
@@ -43,7 +43,7 @@ function useTaskFeed(pack: string, task: string, running: boolean, version: numb
       window.clearInterval(timer)
     }
   }, [pack, task, running, version, visible])
-  return { target, items, state }
+  return { target, visible, items, state }
 }
 
 const state: Record<string, string> = {
@@ -54,6 +54,7 @@ const state: Record<string, string> = {
   waiting_for_user: 'Needs your input',
   cancelling: 'Stopping',
   completed: 'Replied',
+  replied: 'Replied',
   failed: 'Couldn’t finish',
   cancelled: 'Stopped',
   interrupted: 'Interrupted',
@@ -102,6 +103,98 @@ function Elapsed({ startedAt }: { startedAt: number }) {
   return <time className="task-elapsed" dateTime={'PT' + seconds + 'S'} aria-hidden="true">{clock}</time>
 }
 
+const actionIcons = {
+  browser: Globe, computer: Terminal, desktop: Monitor, github: GitPullRequest,
+  knowledge: Search, source: FileText, team: Users, work: ListChecks,
+  pages: FileText, slack: Send, telegram: Send, agentmail: Mail, chat: MessageSquare,
+  code: Code2, coding: Code2, workspace: FolderOpen, routine: Clock3, docs: FileText,
+}
+
+function HistoryRow({ item }: { item: TaskFeedItem }) {
+  if (item.kind === 'update') return <li className="task-history-item"><MessageSquare className="task-history-kind" size={13} aria-hidden="true" /><span>{item.text}</span></li>
+  const group = item.tool.split('.')[0] as keyof typeof actionIcons
+  const ActionIcon = Object.hasOwn(actionIcons, group) ? actionIcons[group] : Wrench
+  const Outcome = item.outcome === 'ok' ? CircleCheck
+    : ['queued', 'running', 'waiting_for_authorization'].includes(item.outcome) ? Clock3
+    : ['cancelled', 'interrupted'].includes(item.outcome) ? CirclePause
+    : item.outcome === 'unknown' ? CircleHelp : CircleAlert
+  return <li className="task-history-item" data-outcome={item.outcome}>
+    <ActionIcon className="task-history-kind" size={13} aria-hidden="true" /><span>{taskFeedLabel(item)}</span>
+    <Outcome className="task-history-outcome" size={13} aria-hidden="true" />
+  </li>
+}
+
+function PublicActivity({ pack, task, details, running, version, visible, id }: {
+  pack: string; task: string; details: () => void; running: boolean; version: number; visible: boolean; id: string
+}) {
+  const [items, setItems] = useState<TaskFeedHistoryItem[]>([])
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const history = useRef(new Map<string, TaskFeedHistoryItem>())
+  const cursor = useRef<TaskFeedCursor | null>(null)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    let live = true
+    let loading = false
+    const load = async () => {
+      if (loading || document.hidden) return
+      loading = true
+      try {
+        let hasMore = true
+        while (live && hasMore) {
+          const page: TaskFeedPage = await api.command('taskFeedActivity', {
+            pack, task, history: cursor.current ? { after: cursor.current } : {},
+          })
+          if (!live) break
+          cursor.current = page.cursor
+          if (page.items.length) {
+            for (const item of page.items) history.current.set(item.id, item)
+            setItems(orderTaskFeedHistory(history.current.values()))
+          }
+          hasMore = page.hasMore
+        }
+        const pending = [...history.current.values()].filter(item => item.kind === 'tool' && item.pending)
+        for (let i = 0; live && i < pending.length; i += 64) {
+          const batch = pending.slice(i, i + 64)
+          const refreshed: TaskFeedHistoryItem[] = await api.command('taskFeedActivity', {
+            pack, task, history: { refresh: batch.map(item => item.id.slice('tool:'.length)) },
+          })
+          if (!live) break
+          for (const item of batch) history.current.delete(item.id)
+          for (const item of refreshed) history.current.set(item.id, item)
+          setItems(orderTaskFeedHistory(history.current.values()))
+        }
+        if (live) setState('ready')
+      } catch {
+        if (live) setState('failed')
+      } finally { loading = false }
+    }
+    // Expansion loads the recorded history once. While the task runs, fetch only
+    // the tail and unresolved tool IDs, independent of the collapsed preview.
+    void load()
+    document.addEventListener('visibilitychange', load)
+    const timer = running && visible ? window.setInterval(load, 3000) : undefined
+    return () => {
+      live = false
+      document.removeEventListener('visibilitychange', load)
+      window.clearInterval(timer)
+    }
+  }, [pack, task, running, version, visible, retry])
+  const taskLink = () => <a className="task-view" href={'#task-' + task} onClick={event => {
+    event.preventDefault()
+    details()
+  }}>View task <ArrowUpRight size={13} aria-hidden="true" /></a>
+  return <div id={id} className="reply-public-activity">
+    {taskLink()}
+    {!!items.length && <ol className="task-history-rows" aria-label="Activity history">
+      {items.map(item => <HistoryRow key={item.id} item={item} />)}
+    </ol>}
+    {state === 'loading' && <p role="status">Loading activity…</p>}
+    {state === 'ready' && !items.length && <p>No public updates yet.</p>}
+    {state === 'failed' && <p>Couldn’t load activity. <Button onClick={() => { setState('loading'); setRetry(value => value + 1) }}>Retry</Button></p>}
+    {taskLink()}
+  </div>
+}
+
 export function ConversationTask({
   pack,
   task,
@@ -114,6 +207,8 @@ export function ConversationTask({
   paused,
   execution,
   switchModel,
+  expanded,
+  setExpanded,
 }: {
   pack: string
   task: Row
@@ -126,25 +221,63 @@ export function ConversationTask({
   paused?: boolean
   execution?: Row
   switchModel?: () => void
+  expanded: boolean
+  setExpanded: (expanded: boolean) => void
 }) {
   const open = ['queued', 'running', 'waiting_for_user'].includes(task.state)
   const saved = open && task.revision > task.appliedRevision && task.revision > 1
   const description = error || task.updatePayload?.detail
   const activity = replyComplete ? 'replied' : task.state !== 'running' ? task.state :
     paused ? 'paused' : execution?.state === 'waiting_for_teammate' ? 'waiting_for_teammate' : 'running'
-  const { target, items, state: feedState } = useTaskFeed(pack, task.id, activity === 'running', task.updatedAt)
-  const crumbs = taskBreadcrumbs(items)
-  const progress = liveReply && !replyComplete ? publicReplyProgress(items) : undefined
+  const { target, visible, items, state: feedState } = useTaskFeed(pack, task.id, activity === 'running', task.updatedAt)
+  const historyId = useId()
+  const current = useRef<HTMLButtonElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
+  useLayoutEffect(() => {
+    // A docked card remounts beside its final reply. Recover the keyboard
+    // position if the removed card had focus, leaving the composer alone.
+    if (expanded && document.activeElement === document.body)
+      current.current?.focus({ preventScroll: true })
+  }, [])
+  const showCurrent = activity === 'running'
+  const progress = liveReply && !replyComplete ? publicReplyProgress(items, showCurrent) : undefined
+  const previous = progress?.recent ?? (!liveReply && showCurrent ? taskBreadcrumbs(items) : [])
+  const currentLabel = showCurrent ? progress?.label : undefined
   const startedAt = typeof execution?.started === 'number' && execution.started > 0 ? execution.started : undefined
+  const toggle = (trigger: HTMLButtonElement) => {
+    if (!expanded) opener.current = trigger
+    setExpanded(!expanded)
+  }
+  useLayoutEffect(() => {
+    if (!opener.current) return
+    if (expanded) current.current?.focus({ preventScroll: true })
+    else {
+      const restore = opener.current.isConnected ? opener.current : current.current
+      restore?.focus({ preventScroll: true })
+      opener.current = null
+    }
+  }, [expanded])
   return (
-    <section ref={target} className="conversation-task" aria-label={liveReply ? 'Reply activity' : 'Task: ' + task.title} data-activity={activity}>
-      {!!progress?.recent.length && (
-        <ol className="task-crumbs" aria-label="Recent progress">
-          {progress.recent.map(item => <li key={item.id}>{item.text}</li>)}
+    <section ref={target} className="conversation-task" aria-label={liveReply ? 'Reply activity' : 'Task: ' + task.title} data-activity={activity}
+      onKeyDown={event => {
+        if (expanded && event.key === 'Escape' && !event.defaultPrevented) {
+          event.preventDefault()
+          setExpanded(false)
+        }
+      }}>
+      {!!previous.length && (
+        <ol className="task-crumbs" aria-label="Recent progress" hidden={expanded}>
+          {previous.map(item => <li key={item.id}>
+            <button type="button" className="task-activity-trigger" aria-expanded={expanded} aria-controls={historyId}
+              onClick={event => toggle(event.currentTarget)}>{item.text}</button>
+          </li>)}
         </ol>
       )}
       <div className="task-status-row">
-        {!replyComplete && <ActivityPhrase activity={activity} progress={activity === 'running' ? progress?.label : undefined} />}
+        <button ref={current} type="button" className="task-activity-trigger task-activity-current" aria-expanded={expanded}
+          aria-controls={historyId} aria-label={currentLabel ?? state[activity] ?? activity} onClick={event => toggle(event.currentTarget)}>
+          <ActivityPhrase activity={activity} progress={currentLabel} />
+        </button>
         <DeliveryStatus task={task} />
         {activity === 'running' && startedAt && <Elapsed startedAt={startedAt} />}
         {!replyComplete && saved && <small>Update saved</small>}
@@ -157,21 +290,9 @@ export function ConversationTask({
         {activity === 'failed' && switchModel && <Button onClick={switchModel}>Switch work model</Button>}
       </div>
       {!replyComplete && description && !open && <p className="task-activity-error">{description}</p>}
-      {feedState === 'failed' && <small className="task-feed-note">Couldn’t load activity.</small>}
-      {!liveReply && activity === 'running' && crumbs.length > 0 && (
-        <ol className="task-crumbs" aria-label="Recent thoughts">
-          {crumbs.map(item => <li key={item.id}>{item.text}</li>)}
-        </ol>
-      )}
-      <div className="task-feed-actions">
-        <button type="button" className="task-view" onClick={details}>View task</button>
-      </div>
-      {progress && <details className="reply-public-activity">
-        <summary>Show activity</summary>
-        {progress.updates.length > 0
-          ? <ol>{progress.updates.map(item => <li key={item.id}>{item.text}</li>)}</ol>
-          : feedState !== 'failed' && <p>{feedState === 'loading' ? 'Loading activity…' : 'No public updates yet.'}</p>}
-      </details>}
+      {!expanded && feedState === 'failed' && <small className="task-feed-note">Couldn’t load activity.</small>}
+      {expanded ? <PublicActivity id={historyId} key={task.id} pack={pack} task={task.id} details={() => { setExpanded(false); details() }}
+        running={open || task.state === 'cancelling'} version={task.updatedAt} visible={visible} /> : <div id={historyId} hidden />}
     </section>
   )
 }

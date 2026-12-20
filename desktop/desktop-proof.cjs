@@ -90,8 +90,12 @@ function fixtureBridge(fixture) {
         const file = fixture.uploads.files.find(f => f.hash === args.hash)
         if (file) return file
       }
-      if (op==='taskFeedActivity' && args?.pack===fixture.packs[0].id && args.task===fixture.activity?.task)
-        return fixture.activity.items
+      if (op==='taskFeedActivity' && args?.pack===fixture.packs[0].id && args.task===fixture.activity?.task) {
+        if (!args.history) return fixture.activity.items
+        if (args.history.refresh) return fixture.activity.history.items.filter(item => args.history.refresh.includes(item.id.slice('tool:'.length)) && item.kind === 'tool')
+        if (args.history.after) return {items:[], cursor:args.history.after, hasMore:false}
+        return fixture.activity.history
+      }
       if (op === 'toolkitState') return fixture.kit
       if (
         op === 'discovery' ||
@@ -124,14 +128,38 @@ function inspectAttachments() {
   }
 }
 
-function inspectTaskActivity(title,labels) {
-  const card=[...document.querySelectorAll('.conversation-task')].find(el=>el.getAttribute('aria-label')==='Task: '+title)
-  const list=card?.querySelector('[aria-label="Recent activity"]'), link=card?.querySelector('[aria-label="View task"]')
-  if (!list || !link || !list.checkVisibility({visibilityProperty:true})) return null
-  const rows=[...list.querySelectorAll('li')].map(el=>el.innerText.trim())
-  return {checks:{sevenRows:rows.length===7,exactOrder:JSON.stringify(rows)===JSON.stringify(labels),
-    privateAndOlderExcluded:!card.innerText.includes('Private fixture thought') && !card.innerText.includes('Older update outside'),
-    viewTaskAfterActivity:!!(list.compareDocumentPosition(link)&Node.DOCUMENT_POSITION_FOLLOWING)},measurements:{activityRows:rows.length}}
+function inspectTaskActivity(title, labels, task) {
+  const card = [...document.querySelectorAll('.conversation-task')].find(el =>
+    ['Task: '+title, 'Reply activity'].includes(el.getAttribute('aria-label')))
+  const current = card?.querySelector('.task-activity-current')
+  if (!card || !current) return null
+  const list = card.querySelector('[aria-label="Activity history"]')
+  const links = [...card.querySelectorAll('.reply-public-activity .task-view')]
+  const expanded = current.getAttribute('aria-expanded') === 'true'
+  const rows = [...(list?.querySelectorAll('li') ?? [])]
+  const point = el => {
+    if (!el) return null
+    el.scrollIntoView({block:'nearest',behavior:'instant'})
+    const r=el.getBoundingClientRect()
+    return {x:r.x+r.width/2,y:r.y+r.height/2}
+  }
+  return {
+    expanded,
+    ready: expanded && rows.length === labels.length,
+    trigger: point(expanded ? links[0] : card.querySelector('.task-crumbs:not([hidden]) button') ?? current),
+    checks: expanded ? {
+      exactOrder: JSON.stringify(rows.map(el=>el.innerText.trim())) === JSON.stringify(labels),
+      allActionsWithIcons: rows.filter(el=>el.hasAttribute('data-outcome')).every(el=>el.querySelectorAll('svg').length===2),
+      twoExactTaskLinks: links.length===2 && links.every(el=>el.getAttribute('href')==='#task-'+task) &&
+        !!(links[0].compareDocumentPosition(list)&Node.DOCUMENT_POSITION_FOLLOWING) && !!(list.compareDocumentPosition(links[1])&Node.DOCUMENT_POSITION_FOLLOWING),
+      privateExcluded: !card.innerText.includes('Private fixture thought'),
+    } : {
+      inlineTrigger: !!current && links.length===0 && !card.innerText.includes('Show activity'),
+      collapsedOlderExcluded: !card.innerText.includes('Older update outside') && !card.innerText.includes('Private fixture thought'),
+      reducedMotion: getComputedStyle(card.querySelector('.task-dots') ?? current).animationName === 'none',
+    },
+    measurements: {activityRows:rows.length},
+  }
 }
 
 function inspectSidebar() {
@@ -374,24 +402,30 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
     if (build.scene === 'task-activity') {
       stage = 'inspect the recent task activity'
       await click(start.x,start.y)
-      const {title,labels}=build.fixture.activity
-      const activity=()=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+inspectTaskActivity.toString()+')('+JSON.stringify(title)+','+JSON.stringify(labels)+')'}])
-      const state=await waitFor(s=>s.checks.sevenRows,activity) || await activity()
-      if (!state) return {problem:'The fixture did not display the task activity.'}
-      const arrow=await waitFor(Boolean,()=>locate('button','View task'))
+      const {title,labels,task}=build.fixture.activity
+      const activity=()=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+inspectTaskActivity.toString()+')('+JSON.stringify(title)+','+JSON.stringify(labels)+','+JSON.stringify(task)+')'}])
+      const collapsed=await waitFor(s=>!s.expanded && s.trigger,activity)
+      if (!collapsed) return {problem:'The fixture did not display the clickable activity.'}
+      await click(collapsed.trigger.x,collapsed.trigger.y)
+      const state=await waitFor(s=>s.ready,activity)
+      if (!state) return {problem:'The fixture did not expand the recorded activity history.'}
       let navigated=false,returned=false
-      if (arrow) {
-        await click(arrow.x,arrow.y)
+      if (state.trigger) {
+        await click(state.trigger.x,state.trigger.y)
         navigated=!!(await waitFor(Boolean,()=>locate('heading',title)))
         if (navigated) {
           const chat=await waitFor(Boolean,()=>locate('button','Open chat'))
           if (chat) {
             await click(chat.x,chat.y)
-            returned=!!(await waitFor(s=>s.checks.exactOrder,activity))
+            const back=await waitFor(s=>!s.expanded && s.trigger,activity)
+            if (back) {
+              await click(back.trigger.x,back.trigger.y)
+              returned=!!(await waitFor(s=>s.ready && s.checks.exactOrder,activity))
+            }
           }
         }
       }
-      checks={...state.checks,viewTaskNavigatesToOriginal:navigated,activityVisibleAfterReturn:returned}
+      checks={...collapsed.checks,...state.checks,viewTaskNavigatesToOriginal:navigated,activityVisibleAfterReturn:returned}
       measurements=state.measurements
     } else if (build.scene === 'sent-attachments') {
       stage = 'inspect the sent attachments'

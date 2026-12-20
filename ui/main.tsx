@@ -520,6 +520,21 @@ function App() {
   const wolfFocus = useRef<{ pack: string; thread: string; navigation: number } | undefined>(undefined)
   const prependReading = useRef<ReadingPosition | undefined>(undefined)
   const historyKey = pack + ':' + thread
+  // The running card moves from the dock into the transcript on completion.
+  // Keep the owner's expansion attached to the task across that move.
+  const [expandedActivities, setExpandedActivities] = useState<Set<string>>(() => new Set())
+  function activityExpansion(task: string) {
+    const key = pack + ':' + task
+    return {
+      expanded: expandedActivities.has(key),
+      setExpanded: (expanded: boolean) => setExpandedActivities(previous => {
+        const next = new Set(previous)
+        if (expanded) next.add(key)
+        else next.delete(key)
+        return next
+      }),
+    }
+  }
 
   const route = useRef({ pack, page, thread })
   route.current = { pack, page, thread }
@@ -2775,7 +2790,7 @@ function App() {
                       </div>
                       {inlineResult && <span id={inlineResult.id} aria-hidden="true"/>}
                       {!liveTask && e.kind==='text' && e.author!=='owner' && <DeliveryStatus task={e.body} />}
-                      {liveTask && <ConversationTask key={liveTask.id} pack={pack} task={liveTask} replyComplete={!!inlineResult} execution={tasksById.get(liveTask.id)} act={act} paused={!!data?.pack.paused}
+                      {liveTask && <ConversationTask key={liveTask.id} pack={pack} task={liveTask} {...activityExpansion(liveTask.id)} replyComplete={!!inlineResult} execution={tasksById.get(liveTask.id)} act={act} paused={!!data?.pack.paused}
                         error={visibleEvents.get(liveTask.errorEvent)?.body.text}
                         switchModel={visibleEvents.get(liveTask.errorEvent)?.body.providerLimit === 'antigravity'
                           ? () => M('Conversation binding') : undefined}
@@ -3109,14 +3124,14 @@ function App() {
                   {dockedWork.map(({ slot, task }) => (!ownerChat || directWork?.slot.id === slot.id) && (
                     <article key={slot.id} id={slot.id} className="entry entry-live_message entry-docked">
                       <div className="by">{member(slot.author) && <Face agent={member(slot.author)} />}{member(slot.author)?.name ?? 'Wolfpack'}</div>
-                      <ConversationTask key={task.id} pack={pack} task={task} execution={tasksById.get(task.id)} act={act} paused={!!data?.pack.paused} liveReply={ownerChat}
+                      <ConversationTask key={task.id} pack={pack} task={task} {...activityExpansion(task.id)} execution={tasksById.get(task.id)} act={act} paused={!!data?.pack.paused} liveReply={ownerChat}
                         error={visibleEvents.get(task.errorEvent)?.body.text}
                         details={()=>goWorkspace('Tasks',task.id)} jump={id=>nav(thread,id)}/>
                     </article>
                   ))}
                   {directRuntimeReply && (
                     <div className="entry entry-docked">
-                      <ConversationTask key={directRuntimeReply.id} pack={pack} task={directRuntimeReply} execution={directRuntimeReply} act={act} liveReply
+                      <ConversationTask key={directRuntimeReply.id} pack={pack} task={directRuntimeReply} {...activityExpansion(directRuntimeReply.id)} execution={directRuntimeReply} act={act} liveReply
                         details={()=>goWorkspace('Tasks',directRuntimeReply.id)} jump={id=>nav(thread,id)}/>
                     </div>
                   )}

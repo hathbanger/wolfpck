@@ -30,7 +30,7 @@ import { audienceRule } from './page-access.ts'
 import { grantPageAccess, listPages, packPageAccess, revokePage, publicBase, setPackPageAccess, setPageAccess } from './pages.ts'
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { pricingSchema, setLightModel, setTaskTier, spendReport, usageReport } from './model-usage.ts'
-import { recordPublicTaskUpdate, recordThought, taskFeedActivity, taskTrace } from './task-trace.ts'
+import { recordPublicTaskUpdate, recordThought, taskFeedActivity, taskFeedHistory, taskFeedHistoryOutcomes, taskFeedRefreshLimit, taskTrace } from './task-trace.ts'
 import { quietWatchCheck, visibleTask } from './task-visibility.ts'
 import { decideAssignmentApproval } from './assignment-approval.ts'
 import { buildInfo } from './version.ts'
@@ -364,6 +364,8 @@ bindDiagnostics(async (op, args, signal) => {
         const addTool=(tool:string,outcome:string,offset:number)=>fixture.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome)
           values(?,'agent',?,'fixture',?,?,?,?,'fixture',0,?,?,?)`,uuid(),claimed.owner,thread,run,claimed.root,tool,at+offset,outcome==='running' ? null : at+offset+100,outcome)
         recordPublicTaskUpdate(fixture,task,'Older update outside the recent feed.',at)
+        const milestones = ['Found the renderer source.', 'Opened the chat component.', 'Read the activity styles.', 'Checked the feed schema.', 'Verified the public updates.', 'Matched the exact task.', 'The history is ready to inspect.']
+        milestones.forEach((text, index) => recordPublicTaskUpdate(fixture,task,text,at+100+index*100))
         addTool('source.read','ok',1000)
         recordPublicTaskUpdate(fixture,task,'I found the activity feed in the current renderer.',at+2000)
         addTool('code.inspect','ok',3000)
@@ -373,8 +375,8 @@ bindDiagnostics(async (op, args, signal) => {
         addTool('desktop.verify','ok',7000)
         addTool('github.pull_request','ok',8000)
         recordThought(fixture,task,run,'Private fixture thought excluded from the feed.',at+9000)
-        activity={task,title,items:taskFeedActivity(fixture,task),labels:[
-          'I found the activity feed in the current renderer.','Used code.inspect','Website check · failed','Ran a local command',
+        activity={task,title,items:taskFeedActivity(fixture,task),history:taskFeedHistory(fixture,task),labels:[
+          'Older update outside the recent feed.',...milestones,'Read project files','I found the activity feed in the current renderer.','Inspected the code','Website check · failed','Ran a local command',
           'Checking the exact task link next.','Checked the desktop app','Finished the pull request step',
         ]}
       }
@@ -2567,7 +2569,12 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       case 'taskFeedActivity': {
         const task = uid(a.task)
         if (!visibleTask(p, task)) throw Error('No such task')
-        return taskFeedActivity(p, task)
+        if (a.history === undefined) return taskFeedActivity(p, task)
+        const history = z.union([
+          z.object({ refresh: z.array(z.string().min(1).max(128)).max(taskFeedRefreshLimit) }).strict(),
+          z.object({ after: z.object({ updateSeq: z.number().int().nonnegative(), toolSeq: z.number().int().nonnegative() }).optional() }).strict(),
+        ]).parse(a.history)
+        return 'refresh' in history ? taskFeedHistoryOutcomes(p, task, history.refresh) : taskFeedHistory(p, task, history.after)
       }
       case 'taskTrace': {
         const task = uid(a.task)

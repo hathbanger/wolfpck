@@ -9,36 +9,88 @@ CREATE TABLE IF NOT EXISTS task_public_updates(id INTEGER PRIMARY KEY, task TEXT
 CREATE INDEX IF NOT EXISTS task_public_updates_recent ON task_public_updates(task, at DESC, id DESC);`
 
 const feedLimit = 7
+const historyStreamSize = 32
+export const taskFeedRefreshLimit = 64
 
 export function recordPublicTaskUpdate(p: Pack, task: string, raw: unknown, at = Date.now()) {
   if (typeof raw !== 'string') return
   const text = scrub(raw).replace(/\s+/g, ' ').trim()
   if (!text) return
-  const line = text.length > 180 ? text.slice(0, 179).trimEnd() + '…' : text
   const last = p.rows('select text from task_public_updates where task=? order by at desc,id desc limit 1', task)[0]
-  if (last?.text === line) return
-  p.run('insert into task_public_updates(task,at,text) values(?,?,?)', task, at, line)
-  p.run(`delete from task_public_updates where task=? and id in
-    (select id from task_public_updates where task=? order by at desc,id desc limit -1 offset ?)`, task, task, feedLimit)
+  if (last?.text === text) return
+  p.run('insert into task_public_updates(task,at,text) values(?,?,?)', task, at, text)
 }
 
 export type TaskFeedItem =
   | { id: string; kind: 'update'; at: number; text: string }
   | { id: string; kind: 'tool'; at: number; tool: string; outcome: string }
 
+export type TaskFeedCursor = { updateSeq: number; toolSeq: number }
+export type TaskFeedHistoryItem = TaskFeedItem & { seq: number; pending?: boolean }
+export type TaskFeedPage = { items: TaskFeedHistoryItem[]; cursor: TaskFeedCursor; hasMore: boolean }
+
+type FeedRow = { id: number | string; at: number; text?: string; tool?: string; outcome?: string }
+
+function updateItem(row: FeedRow, preview = false): TaskFeedItem {
+  const text = row.text!
+  return { id: 'update:' + row.id, kind: 'update', at: row.at,
+    text: preview && text.length > 180 ? text.slice(0, 179).trimEnd() + '…' : text }
+}
+
+function toolItem(row: FeedRow, state: string): TaskFeedItem {
+  const outcome = row.outcome!
+  return { id: 'tool:' + row.id, kind: 'tool', at: row.at, tool: row.tool!,
+    outcome: ['running','queued'].includes(outcome) && ['completed','cancelled','interrupted','blocked','failed'].includes(state)
+      ? state === 'cancelled' || state === 'interrupted' ? state : 'unknown'
+      : outcome }
+}
+
 export function taskFeedActivity(p: Pack, task: string): TaskFeedItem[] {
   const t = p.one('select root,state from tasks where id=?', task)
-  const updates: TaskFeedItem[] = p.rows(`select id,at,text from task_public_updates
+  const updates = p.rows(`select id,at,text from task_public_updates
     where task=? order by at desc,id desc limit ?`, task, feedLimit)
-    .reverse() // Preserve insertion order for public updates with the same timestamp.
-    .map(r => ({ id: 'update:' + r.id, kind: 'update', at: r.at, text: r.text }))
-  const tools: TaskFeedItem[] = p.rows(`select k.id,k.at,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
+    .reverse().map(r => updateItem(r as FeedRow, true))
+  const tools = p.rows(`select k.id,k.at,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
     where k.root=? and s.task=? and ${toolCallActivity} order by k.at desc,k.rowid desc limit ?`, t.root, task, feedLimit)
-    .map(r => ({ id: 'tool:' + r.id, kind: 'tool', at: r.at, tool: r.tool,
-      outcome: ['running','queued'].includes(r.outcome) && ['completed','cancelled','interrupted','blocked','failed'].includes(t.state)
-        ? t.state === 'cancelled' || t.state === 'interrupted' ? t.state : 'unknown'
-        : r.outcome }))
+    .reverse().map(r => toolItem(r as FeedRow, t.state))
   return [...updates, ...tools].sort((a, b) => a.at - b.at)
+}
+
+const pendingToolOutcomes = new Set(['queued', 'running', 'waiting_for_authorization'])
+type HistoryRow = FeedRow & { seq: number }
+
+function historyTool(row: HistoryRow, state: string): TaskFeedHistoryItem {
+  return { ...toolItem(row, state), seq: row.seq, pending: pendingToolOutcomes.has(row.outcome!) }
+}
+
+// Poll by insertion, not display time. A tool and an update can be written in
+// either order in the same millisecond, including between polls. Each stream
+// advances independently; clients display by (at, kind, seq).
+export function taskFeedHistory(p: Pack, task: string, after: TaskFeedCursor = { updateSeq: 0, toolSeq: 0 }): TaskFeedPage {
+  const t = p.one('select root,state from tasks where id=?', task)
+  const limit = historyStreamSize + 1
+  const updates = p.rows(`select id,at,id seq,text from task_public_updates
+    where task=? and id>? order by id limit ?`, task, after.updateSeq, limit) as HistoryRow[]
+  const tools = p.rows(`select k.id,k.at,k.rowid seq,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
+    where k.root=? and s.task=? and ${toolCallActivity} and k.rowid>? order by k.rowid limit ?`,
+    t.root, task, after.toolSeq, limit) as HistoryRow[]
+  const updatePage = updates.slice(0, historyStreamSize)
+  const toolPage = tools.slice(0, historyStreamSize)
+  return {
+    items: [...updatePage.map(row => ({ ...updateItem(row), seq: row.seq })), ...toolPage.map(row => historyTool(row, t.state))],
+    cursor: { updateSeq: updatePage.at(-1)?.seq ?? after.updateSeq, toolSeq: toolPage.at(-1)?.seq ?? after.toolSeq },
+    hasMore: updates.length > historyStreamSize || tools.length > historyStreamSize,
+  }
+}
+
+export function taskFeedHistoryOutcomes(p: Pack, task: string, ids: string[]): TaskFeedHistoryItem[] {
+  if (!ids.length) return []
+  if (ids.length > taskFeedRefreshLimit) throw Error('Too many activity rows')
+  const t = p.one('select root,state from tasks where id=?', task)
+  const rows = p.rows(`select k.id,k.at,k.rowid seq,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
+    where k.root=? and s.task=? and ${toolCallActivity} and k.id in (${ids.map(() => '?').join(',')})`,
+    t.root, task, ...ids) as HistoryRow[]
+  return rows.map(row => historyTool(row, t.state))
 }
 
 const thoughtLimit = 600

@@ -1,4 +1,4 @@
-import type { TaskFeedItem } from '../runtime/task-trace.ts'
+import type { TaskFeedHistoryItem, TaskFeedItem } from '../runtime/task-trace.ts'
 
 const phrases: Record<string, [string, string, string]> = {
   'browser.verify': ['Checking the website', 'Checked the website', 'Website check'],
@@ -11,11 +11,19 @@ const phrases: Record<string, [string, string, string]> = {
   'source.read': ['Reading project files', 'Read project files', 'Project file read'],
   'knowledge.search': ['Searching the project library', 'Searched the project library', 'Project library search'],
   'team.consult': ['Contacting a teammate', 'Contacted a teammate', 'Teammate consultation'],
+  'code.inspect': ['Inspecting the code', 'Inspected the code', 'Code inspection'],
+  'pages.publish': ['Publishing the report', 'Published the report', 'Report publication'],
+  'pages.list': ['Finding published reports', 'Found published reports', 'Report lookup'],
+  'slack.dm': ['Sending a Slack message', 'Sent a Slack message', 'Slack message'],
+  'slack.channel': ['Posting to Slack', 'Posted to Slack', 'Slack post'],
+  'team.leave_message': ['Sending a teammate a message', 'Sent a teammate a message', 'Teammate message'],
+  'work.swarm_read': ['Reading shared findings', 'Read shared findings', 'Shared findings read'],
+  'work.swarm_post': ['Sharing a finding', 'Shared a finding', 'Shared finding'],
   'computer.chrome': ['Using Chrome', 'Used Chrome', 'Chrome action'],
 }
 
 const status: Record<string, string> = {
-  queued: 'queued', failed: 'failed', denied: 'not allowed', limited: 'budget reached',
+  queued: 'queued', waiting_for_authorization: 'awaiting authorization', failed: 'failed', denied: 'not allowed', limited: 'budget reached',
   cancelled: 'cancelled', interrupted: 'interrupted', unknown: 'unconfirmed',
   conflict: 'conflict', partial: 'partial', setup_required: 'needs setup', stale: 'superseded',
 }
@@ -29,7 +37,7 @@ export function taskFeedLabel(item: TaskFeedItem): string {
   return `${neutral} · ${Object.hasOwn(status, item.outcome) ? status[item.outcome] : 'unconfirmed'}`
 }
 
-export function publicReplyProgress(items: TaskFeedItem[]) {
+export function publicReplyProgress(items: TaskFeedItem[], showCurrent = true) {
   const updates = items.flatMap(item => {
     if (item.kind !== 'update') return []
     const text = item.text.replace(/\s+/g, ' ').trim()
@@ -45,7 +53,7 @@ export function publicReplyProgress(items: TaskFeedItem[]) {
   const label = summary && summary.length > max
     ? (boundary >= max / 2 ? prefix.slice(0, boundary) : prefix).trimEnd() + '…'
     : summary
-  return { updates, recent: updates.slice(-2), label }
+  return { updates, recent: (showCurrent ? updates.filter(item => item.text !== latest) : updates).slice(-2), label }
 }
 
 const crumbLimit = 5
@@ -58,4 +66,8 @@ export function breadcrumbText(text: string): string {
 
 export function taskBreadcrumbs(items: TaskFeedItem[]): { id: string; text: string }[] {
   return items.flatMap(item => item.kind === 'update' ? [{ id: item.id, text: breadcrumbText(item.text) }] : []).slice(-crumbLimit)
+}
+
+export function orderTaskFeedHistory(items: Iterable<TaskFeedHistoryItem>) {
+  return [...items].sort((a, b) => a.at - b.at || (a.kind === b.kind ? a.seq - b.seq : a.kind === 'update' ? -1 : 1))
 }

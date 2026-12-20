@@ -17,33 +17,34 @@
   min-inline-size: 0;
 }
 
-.task-feed-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 12px;
-}
-
-.conversation-task .task-feed-actions button {
+.conversation-task .task-activity-trigger {
+  display: block;
   min-inline-size: 0;
-  padding: 4px 0;
-  background: none;
+  max-inline-size: 100%;
+  padding: 2px 0;
   border: 0;
+  border-radius: 3px;
+  background: none;
   color: inherit;
   font: inherit;
   text-align: start;
   cursor: pointer;
 }
 
-.task-feed-actions button:focus-visible {
+.task-activity-trigger:hover .task-phrase,
+.task-crumbs .task-activity-trigger:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.conversation-task .task-activity-trigger:focus-visible,
+.reply-public-activity .task-view:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 
-.task-feed-actions .task-view {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
+.task-crumbs[hidden] { display: none; }
+.task-crumbs .task-activity-trigger { inline-size: 100%; overflow-wrap: anywhere; }
 
 .task-crumbs {
   display: grid;
@@ -57,11 +58,9 @@
 }
 
 .task-crumbs li {
-  opacity: 0.45;
+  opacity: 0.70;
   animation: task-crumb-drop 260ms ease-out both;
 }
-
-.task-crumbs li:nth-last-child(2) { opacity: 0.65; }
 
 .task-crumbs li:last-child { opacity: 1; }
 
@@ -78,6 +77,12 @@
   align-items: baseline;
   min-width: 0;
   gap: 9px;
+}
+
+.task-activity-current .task-activity { max-inline-size: 100%; }
+.task-activity-current .task-activity[data-running="true"] .task-phrase {
+  color: var(--ink);
+  font-weight: 650;
 }
 
 .task-signal {
@@ -128,7 +133,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .task-activity[data-running="true"] > .task-dots {
-    animation: task-dots-pulse 1.8s ease-in-out infinite;
+    animation: task-dots-pulse 1.35s ease-in-out infinite;
   }
   .chat-sent-check { animation: chat-sent-pop .42s ease-out both; }
 
@@ -138,7 +143,7 @@
 }
 
 @keyframes task-dots-pulse {
-  0%, 100% { opacity: .5; }
+  0%, 100% { opacity: .32; }
   50% { opacity: 1; }
 }
 
@@ -161,9 +166,61 @@
 .conversation-task button, .chat-reply-progress .button { padding: 4px; }
 .task-activity-error { width: 100%; margin: 0; overflow-wrap: anywhere; }
 .chat-reply-progress { gap: 8px; min-inline-size: 0; }
-.reply-public-activity { min-inline-size: 0; overflow-wrap: anywhere; }
-.reply-public-activity summary { cursor: pointer; }
-.reply-public-activity ol, .reply-public-activity p { margin-block: 4px; }
+.reply-public-activity {
+  min-inline-size: 0;
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  padding-inline-start: 10px;
+  margin-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+.reply-public-activity .task-view {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-block: 3px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.task-history-rows {
+  display: grid;
+  gap: 5px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.task-history-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: color-mix(in srgb, var(--ink) 80%, var(--quiet));
+}
+.task-history-item svg { flex: none; }
+.task-history-kind {
+  box-sizing: content-box;
+  padding: 3px;
+  border-radius: 5px;
+  color: var(--quiet);
+}
+.task-history-item[data-outcome] .task-history-kind {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+}
+.task-history-item > span { min-inline-size: 0; padding-block-start: 1px; }
+.task-history-outcome { margin-block-start: 3px; color: var(--quiet); }
+.task-history-item[data-outcome="ok"] .task-history-outcome { color: light-dark(#277c51, #68c99a); }
+.task-history-item:is([data-outcome="failed"], [data-outcome="denied"]) .task-history-outcome {
+  color: var(--danger, light-dark(#b3261e, #f39890));
+}
+.reply-public-activity p { margin: 0; }
 
 .conversation-history {
   display: grid;
