@@ -70,6 +70,7 @@ import { setBabysittingMonitor } from './workshop/babysitting.ts'
 import { dispatchMemoryReviews, memoryVerdict, recordMemoryFeedback, undoMemoryReview } from './workshop/memory-reviews.ts'
 import { dispatchAutonomy, setAutonomy } from './workshop/autonomy.ts'
 import { impactReportRoutes, setImpactReport, syncImpactReports } from './workshop/impact-reports.ts'
+import { ownerHandoff, syncOwnerHandoffs } from './workshop/owner-handoffs.ts'
 import { dispatchSkillScout, queueScoutExample, setSkillScout, skillScoutState } from './workshop/skill-scout.ts'
 import { DependencyWatches, aegisThread } from './workshop/dependency-watches.ts'
 import { HomebaseAudits, auditorThread, installHomebaseAuditor } from './workshop/homebase-audit.ts'
@@ -882,6 +883,10 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   }
   if (action === 'chiefIntakeStatus' || action === 'chiefIntakeCancel')
     return chiefIntakeRecovery(commandCenter,a,action === 'chiefIntakeCancel')
+  if (action === 'handOffAssignment') {
+    if (!workshop) throw Error('Workshop is unavailable.')
+    return ownerHandoff(workshop, packs, { pack: uid(a.pack), task: uid(a.task), note: a.note === undefined ? undefined : str(a.note, 1200) })
+  }
   if (action === 'chiefIntakeOptions' || action === 'chiefIntakeSend' || action === 'chiefIntakeSource') {
     const sources = [...packs].filter(project => project.id !== commandCenterPack)
     if (action === 'chiefIntakeSource') return chiefIntakeSource(commandCenter, sources, a)
@@ -2802,6 +2807,8 @@ const indexTimer = setInterval(() => {
     nextLeadershipReportSync = Date.now() + 15_000
     try { syncRoutineLeadershipReports(packs) }
     catch (error) { console.error('Routine report delivery:', error instanceof Error ? error.message : 'unexpected error') }
+    try { if (workshop) syncOwnerHandoffs(workshop) }
+    catch (error) { console.error('Workshop owner hand-offs:', error instanceof Error ? error.message : 'unexpected error') }
     try { if (workshop) syncImpactReports(workshop,packs) }
     catch (error) { console.error('Workshop impact report delivery:', error instanceof Error ? error.message : 'unexpected error') }
   }

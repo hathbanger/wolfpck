@@ -23,7 +23,7 @@ type Version = { id: number; approved_by: string; reason: string; at: number }
 type Board = { flags: Flag[]; sessions: Session[]; versions: Version[]; autoApply: boolean }
 
 const triggerLabel: Record<string, string> = {
-  owner_correction: 'You corrected this agent', repeated_denials: 'Repeated tool denials', slipped: 'An earlier fix slipped',
+  owner_correction: 'You corrected this agent', repeated_denials: 'Repeated tool denials', slipped: 'An earlier fix slipped', owner_handoff: 'You handed its stuck work to Workshop',
   owner: 'Opened by you', alpha: 'Opened by the Pack Alpha',
 }
 const stateLabel: Record<string, string> = {

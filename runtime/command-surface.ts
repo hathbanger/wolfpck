@@ -34,7 +34,7 @@ export const runtimeCommands: ReadonlySet<string> = new Set(
   knowledgeDetail knowledgeSearch embeddingModels configureSearch knowledgeSave knowledgeDismiss
   artifact choiceArtifact agent agentArchiveImpact removeMember restoreMember finishWithReplies finishConsultation recoverRelay
   unshareRelay profile agentProfileEdit agentColor messageVisibility setMessageReaction message pause cancel retry bind cancelSwitch
-  review answerInput choice cancelCard revoke form approve codexCheckpoint workshopAuditState
+  review answerInput handOffAssignment choice cancelCard revoke form approve codexCheckpoint workshopAuditState
   workshopAuditScan workshopAuditBrief workshopDependencyState workshopDependencyScan workshopDependencyItems workshopDependencySourceSave workshopDependencySourceRemove
   toolkitMount
   extensionList extensionInspect extensionInstall extensionUpdate extensionRemove extensionEnable extensionPackEnable

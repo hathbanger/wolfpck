@@ -263,6 +263,7 @@ public struct WolfpackChat: View {
         let decideAssignment: ((String, WolfpackAssignmentApproval.Decision) async throws -> Void)?
         let openAssignment: ((String) -> Void)?
         let viewTeammates: ((String) -> Void)?
+        let handOffAssignment: ((String, String?) async throws -> Void)?
         let groupRoom: WolfpackGroupRoomActions?
 
         public init(
@@ -307,6 +308,7 @@ public struct WolfpackChat: View {
             decideAssignment: ((String, WolfpackAssignmentApproval.Decision) async throws -> Void)? = nil,
             openAssignment: ((String) -> Void)? = nil,
             viewTeammates: ((String) -> Void)? = nil,
+            handOffAssignment: ((String, String?) async throws -> Void)? = nil,
             selectGroup: ((WolfpackChatGroup) -> Void)? = nil,
             createGroup: (([String], String, String) async throws -> Void)? = nil,
             nameGroups: Bool = false,
@@ -361,6 +363,7 @@ public struct WolfpackChat: View {
             self.decideAssignment = decideAssignment
             self.openAssignment = openAssignment
             self.viewTeammates = viewTeammates
+            self.handOffAssignment = handOffAssignment
         }
     }
 
@@ -1357,15 +1360,27 @@ public struct WolfpackChat: View {
             if !work.isEmpty || !updates.isEmpty {
                 VStack(spacing: 0) {
                     Button {
-                        expandsWork.toggle()
+                        withAnimation(.easeOut(duration: 0.25)) { expandsWork.toggle() }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "tray")
-                            Text(summary).fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 4)
-                            Image(systemName: expandsWork ? "chevron.up" : "chevron.down")
+                        VStack(spacing: 0) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "tray")
+                                    .overlay(alignment: .topTrailing) {
+                                        if active.contains(where: { $0.progress?.status == .working }) {
+                                            Circle().fill(palette.accent).frame(width: 6, height: 6).offset(x: 3, y: -2)
+                                        }
+                                    }
+                                Text(summary).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.down")
+                                    .rotationEffect(.degrees(expandsWork ? 180 : 0))
+                            }
+                            .frame(minHeight: 44)
+                            if !work.isEmpty {
+                                AssignmentPulse(items: work, palette: palette)
+                                    .padding(.bottom, 8)
+                            }
                         }
-                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1376,32 +1391,20 @@ public struct WolfpackChat: View {
                     if expandsWork {
                         ScrollViewReader { reader in
                             ScrollView {
-                                LazyVStack(alignment: .leading, spacing: 10) {
+                                LazyVStack(alignment: .leading, spacing: 12) {
                                     ForEach(work) { item in
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            HStack(spacing: 4) {
-                                                if let destination = item.destination, entries.contains(where: { $0.id == destination }) {
-                                                    Button {
-                                                        expandsWork = false
-                                                        returnsToWork = true
-                                                        searchLocation = .init(entry: destination)
-                                                    } label: {
-                                                        workItemLabel(item, palette: palette, linked: true)
-                                                    }
-                                                    .buttonStyle(.plain)
-                                                } else {
-                                                    workItemLabel(item, palette: palette, linked: false)
-                                                }
-                                                Spacer(minLength: 0)
-                                                if let progress = item.progress {
-                                                    taskControls(progress: progress, taskID: item.taskID, palette: palette)
-                                                }
-                                            }
-                                            if let failure = item.failure {
-                                                row(failure, palette: palette, isLatestReply: false)
-                                            }
-                                        }
-                                        .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
+                                        let destination = item.destination.flatMap { id in entries.contains(where: { $0.id == id }) ? id : nil }
+                                        AssignmentCard(item: item, question: question(for: item), palette: palette,
+                                                       answer: actions.answerQuestion, recover: actions.recover,
+                                                       handOff: actions.handOffAssignment,
+                                                       open: destination.map { destination in {
+                                                           expandsWork = false
+                                                           returnsToWork = true
+                                                           searchLocation = .init(entry: destination)
+                                                       } } ?? item.taskID.flatMap { id in actions.viewTask.map { view in { view(id) } } },
+                                                       instructionControl: item.progress.map { progress in
+                                                           AnyView(addInstructionControl(progress: progress, taskID: item.taskID, palette: palette))
+                                                       })
                                         .id(item.id)
                                     }
                                     if !updates.isEmpty {
@@ -1413,9 +1416,11 @@ public struct WolfpackChat: View {
                                         row(entry, palette: palette, isLatestReply: false)
                                     }
                                 }
+                                .padding(.vertical, 4)
                                 .padding(.bottom, 8)
                             }
-                            .frame(maxHeight: 230)
+                            .frame(maxHeight: 540)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                             .task(id: target) {
                                 if let target, let item = work.first(where: { $0.id == target || $0.failure?.id == target }) {
                                     reader.scrollTo(item.id, anchor: .top)
@@ -1433,6 +1438,12 @@ public struct WolfpackChat: View {
                 }
             }
         }
+    }
+
+    private func question(for item: WolfpackChatWorkItem) -> WolfpackChatQuestion? {
+        guard let destination = item.destination,
+              case .question(_, let question) = entries.first(where: { $0.id == destination })?.content else { return nil }
+        return question
     }
 
     private func workItemLabel(_ item: WolfpackChatWorkItem, palette: WolfpackPalette, linked: Bool) -> some View {
@@ -1967,6 +1978,11 @@ public struct WolfpackChat: View {
         if let taskID, let view = actions.viewTask {
             iconButton("View task", icon: "arrow.up.right", palette: palette) { view(taskID) }
         }
+        addInstructionControl(progress: progress, taskID: taskID, palette: palette)
+    }
+
+    @ViewBuilder
+    private func addInstructionControl(progress: WolfpackProgress, taskID: String?, palette: WolfpackPalette) -> some View {
         if let taskID, let title = progress.instructionTarget, actions.addInstruction != nil {
             Button {
                 composerFocused = false

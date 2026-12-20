@@ -916,6 +916,12 @@ public actor WolfpackClient {
         ])
     }
 
+    public func handOffAssignment(pack: String, task: String, note: String?) async throws {
+        var args: [String: JSONValue] = ["pack": .string(pack), "task": .string(task)]
+        if let note { args["note"] = .string(note) }
+        _ = try await command("handOffAssignment", args)
+    }
+
     public func stopQuestion(pack: String, card: String, version: Int) async throws {
         _ = try await command("cancelCard", ["pack": .string(pack), "id": .string(card), "version": .number(Double(version))])
     }

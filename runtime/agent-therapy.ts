@@ -547,6 +547,11 @@ export function checkWatches(p: Pack, now = Date.now()) {
   }
 }
 
+export function recordOwnerHandoff(p: Pack, member: string, task: string, input: { question: string; note?: string }, now = Date.now()) {
+  ensureTherapy(p)
+  flag(p, member, 'owner_handoff', task, { quote: scrub(input.question).slice(0, 400), ...(input.note ? { note: scrub(input.note).slice(0, 400) } : {}), tasks: [task] }, now)
+}
+
 function flag(p: Pack, member: string, trigger: string, key: string, evidence: Record<string, unknown>, now: number) {
   p.run('insert or ignore into therapy_flags(id,member,trigger,key,evidence,created) values(?,?,?,?,?,?)', randomUUID(), member, trigger, key, JSON.stringify(evidence), now)
 }
@@ -610,7 +615,7 @@ export function therapyFlagNote(p: Pack) {
   const rows = p.rows(`select a.name, f.trigger, count(*) n from therapy_flags f join active_agents a on a.id=f.member
     where f.session is null and f.dismissed is null group by a.name, f.trigger order by max(f.created) desc limit 4`)
   if (!rows.length) return ''
-  const label: Record<string, string> = { owner_correction: 'owner corrected it', repeated_denials: 'repeated tool denials', slipped: 'a therapy fix slipped' }
+  const label: Record<string, string> = { owner_correction: 'owner corrected it', repeated_denials: 'repeated tool denials', slipped: 'a therapy fix slipped', owner_handoff: 'owner handed its stuck work to Workshop' }
   return 'Behavior flags waiting for therapy: ' + rows.map(r => `${r.name} (${label[String(r.trigger)] ?? r.trigger})`).join(', ') + '. Review them with team.therapy_list.'
 }
 

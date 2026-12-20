@@ -10,6 +10,7 @@ The Pack Alpha runs sessions with its teammates through the toolkit, and the own
 | --- | --- |
 | Owner correction | In the agent's personal chat, the owner writes something like “no no no”, “why didn't you…”, “you should always…”, or most of the message is in capitals. Messages over 600 characters, such as handoffs that quote a rule, are skipped. The flag points at the run that drew the correction. |
 | Repeated denials | The agent has 5 or more denials of the same tool within 24 hours. The flag carries the host's top recorded rejection reasons. Some are real permissions. Others are input rules the instructions or the tool contract should fix, such as a required exact quote. |
+| Owner hand-off | The owner tapped **Hand off to Workshop** on one of the agent's assignments that was waiting on them or stuck. The flag carries the agent's question or latest message and the owner's note. |
 | Slipped fix | A fix applied earlier fails more than 30% of at least 3 later relevant runs. |
 | Alpha or owner | Anyone with the authority to run therapy opens a session on runs they choose. |
 
@@ -68,3 +69,8 @@ The model call uses the agent's own chat model, the same one as **Interview**. O
 ## Source
 
 `runtime/agent-therapy.ts` holds sessions, rehearsal, cases, apply, versions, watches and flags. `runtime/therapy-schema.ts` holds the regression check schema, the tools are in `runtime/toolkit/contracts.ts` and `runtime/toolkit/host.ts`, the Alpha brief is in `runtime/alpha-lead.ts`, and the panel is `ui/AgentTherapy.tsx`. Tests: `node --test tests/agent-therapy.test.ts`. `node scripts/therapy-e2e.ts <provider> <model> <out.json>` runs a full session in a disposable Pack against a real model. It plants an agent told to file only when asked, plus a matching incident and owner correction, then plays three therapist turns, saves the suggested case, submits and applies. Use `claude-code` or `codex-exec` (calls the `codex` CLI directly) as the provider.
+
+## Owner hand-offs
+
+On iPhone, the assignments list at the top of a personal chat shows each item as a card: status, title, the agent's question or blocker, its suggested answers as one-tap buttons (from `team.ask_owner` `answers`, recommended first) and **Hand off to Workshop** for work that is waiting on the owner or stuck. A hand-off (`handOffAssignment`, `runtime/workshop/owner-handoffs.ts`) gives Dexter a Workshop task with the assignment, the agent's question or latest message and the owner's optional note, posts "Handed to Workshop" in the source chat and records an `owner_handoff` therapy flag. A repeat tap returns the same hand-off. When Dexter finishes, the result is posted in the source chat. If the agent's question is still pending, the result answers it and the agent resumes; a Workshop run that fails only reports back.
+

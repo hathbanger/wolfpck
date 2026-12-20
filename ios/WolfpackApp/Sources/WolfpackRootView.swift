@@ -1283,6 +1283,10 @@ struct WolfpackRootView: View {
                       let thread = snapshot?.threads.first(where: { $0.id == task.thread }) else { return }
                 openChat(member: thread.owner, thread: thread.id)
             },
+            handOffAssignment: ["operator", "admin"].contains(session.device.role) ? { task, note in
+                try await model.client.handOffAssignment(pack: pack.id, task: task, note: note)
+                try? await refresh(pack.id, force: true)
+            } : nil,
             selectGroup: { group in
                 homePack = nil
                 guard let snapshot, selectedPack?.id == pack.id,
