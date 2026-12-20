@@ -2373,3 +2373,5 @@ input[type='file'] {
 }
 .operator-lane { display:flex; justify-content:flex-end; min-width:0 }
 .operator-lane .activity { font-size:12px; padding:4px 10px }
+.operator-lane-detail { min-width:0 }
+.operator-lane-detail > small { display:block; margin:4px 12px; color:var(--quiet); font-size:11px; overflow-wrap:anywhere }

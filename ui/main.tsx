@@ -13,7 +13,7 @@ import { assignmentAnswerNotice } from './assignment-answer'
 import { BrowserSession } from './BrowserSession'
 import { MergeReceipts, ReceiptLine, UpNext } from './Orchestration'
 import { OperatorLane } from './OperatorLane'
-import { operatorLaneLabel, operatorLanes, operatorWork } from './operator-lane'
+import { operatorLaneLabel, operatorLanes, operatorUpdate, operatorWork } from './operator-lane'
 import { latestFollowUps } from './work-follow-ups'
 import { receiptInsertionIndex } from './receipt-position'
 import type { OrchestrationReceipt, ReceiptTarget, UpcomingWork } from '../runtime/orchestration-receipts'
@@ -1294,10 +1294,17 @@ function App() {
   const chatTimeline: Row[] = []
   const councilSearches = new Map<string, Row[]>()
   let searches: Row[] | undefined
+  const workUpdate = (slot: Row) => {
+    const source = slot.kind === 'live_message' ? liveMessages.get(slot.id)?.source : undefined
+    const result = source?.startsWith('task/') ? liveWork.get(source.slice(5))?.result : undefined
+    // A work card can replace its final reply in the timeline. Keep an unmarked reply visible.
+    if (result && visibleEvents.has(result) && !operatorLaneLabel(visibleEvents.get(result)!)) return
+    return operatorUpdate(slot, { events: visibleEvents, labels: operatorTasks, work: liveWork, turns: conversationTurns, source })
+  }
   for (const event of timeline) {
-    if (event.kind === 'orchestration_receipt' && event.body.kind === 'merge') {
+    if (event.kind === 'orchestration_receipt' && event.body.kind === 'merge' && !(ownerChat && workUpdate(event))) {
       const previous = chatTimeline.at(-1)
-      if (previous?.kind === 'orchestration_receipt' && previous.body.kind === 'merge') {
+      if (previous?.kind === 'orchestration_receipt' && previous.body.kind === 'merge' && !(ownerChat && workUpdate(previous))) {
         const receipts = mergeReceipts.get(previous.id) ?? [previous.body as OrchestrationReceipt]
         receipts.push(event.body as OrchestrationReceipt)
         mergeReceipts.set(previous.id,receipts)
@@ -1336,16 +1343,28 @@ function App() {
     batch.events.push(event)
     for (const contact of contacts) if (contact) batch.members.set(contact.child, contact)
   }
-  const operatorRuns = operatorLanes(chatTimeline, new Map(chatTimeline.flatMap((slot: Row) => {
+  const operatorUpdates = ownerChat ? new Map(chatTimeline.flatMap(slot => {
+    const update = workUpdate(slot)
+    return update ? [[slot.id, update] as const] : []
+  })) : undefined
+  const operatorRuns = operatorLanes(chatTimeline, ownerChat ? undefined : new Map(chatTimeline.flatMap((slot: Row) => {
     const source = slot.kind === 'live_message' ? liveMessages.get(slot.id)?.source : undefined
     const label = source?.startsWith('task/') ? operatorTasks.get(source.slice(5)) : undefined
     return label ? [[slot.id, label] as [string, string]] : []
-  })))
+  })), operatorUpdates)
   const operatorLaneSlot = (slot: Row, first: boolean, render: () => React.ReactNode) => {
     const run = operatorRuns.get(slot.id)
     if (!run) return render()
     const open = openOperatorLanes.has(run.head)
-    if (slot.id !== run.head && !first) return open ? render() : null
+    const detail = () => {
+      const entry = render()
+      const update = operatorUpdates?.get(slot.id)
+      return entry && update ? <div key={slot.id} className="operator-lane-detail">
+        <small>Operator: {update.label}</small>
+        {entry}
+      </div> : entry
+    }
+    if (slot.id !== run.head && !first) return open ? detail() : null
     const toggle = () => setOpenOperatorLanes(current => {
       const next = new Set(current)
       if (!next.delete(run.head)) next.add(run.head)
@@ -1353,7 +1372,7 @@ function App() {
     })
     return <React.Fragment key={slot.id}>
       <OperatorLane run={run} open={open} toggle={toggle} />
-      {open && render()}
+      {open && detail()}
     </React.Fragment>
   }
   const dockedTask = (task: Row) => task.state === 'running' && !(task.result && visibleEvents.has(task.result)) && !operatorTasks.has(task.id)
@@ -1379,7 +1398,10 @@ function App() {
     return source?.startsWith('task/') && liveWork.get(source.slice(5))?.result === jumpEvent
   }) : -1
   const historyStart = Math.min(recentStart, pinnedStart < 0 ? recentStart : pinnedStart)
-  const visibleStart = jumpIndex < 0 ? historyStart : Math.min(historyStart, jumpIndex)
+  const requestedStart = jumpIndex < 0 ? historyStart : Math.min(historyStart, jumpIndex)
+  const firstRun = ownerChat && operatorRuns.get(chatTimeline[requestedStart]?.id)
+  const visibleStart = firstRun && firstRun.head !== chatTimeline[requestedStart]?.id
+    ? chatTimeline.findIndex(entry => entry.id === firstRun.head) : requestedStart
   function pinHistory() {
     const first = chatTimeline[visibleStart]
     if (first && !historyStarts[historyKey])
@@ -1603,7 +1625,7 @@ function App() {
     if (jumpIndex >= 0) {
       if (jumpIndex < historyStart)
         setHistoryStarts(starts => ({ ...starts, [historyKey]: chatTimeline[jumpIndex].id }))
-      const folded = operatorRuns.get(jumpEvent)
+      const folded = operatorRuns.get(chatTimeline[jumpIndex].id)
       if (folded && !openOperatorLanes.has(folded.head)) {
         setOpenOperatorLanes(current => new Set(current).add(folded.head))
         return

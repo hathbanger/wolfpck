@@ -195,7 +195,7 @@ test('desktop chat folds consecutive operator-lane messages into one expandable 
 
   const chat = readFileSync(new URL('../ui/main.tsx', import.meta.url), 'utf8')
   assert.match(chat, /chatTimeline\.slice\(visibleStart\)\.map\(\(slot, visibleIndex\) => operatorLaneSlot\(slot, visibleIndex === 0, \(\) => \{/)
-  assert.match(chat, /if \(slot\.id !== run\.head && !first\) return open \? render\(\) : null/)
+  assert.match(chat, /if \(slot\.id !== run\.head && !first\) return open \? detail\(\) : null/)
   assert.match(chat, /e\.author === 'owner'\s*\? operatorLaneLabel\(e\) \?\?/)
   const row = readFileSync(new URL('../ui/OperatorLane.tsx', import.meta.url), 'utf8')
   assert.match(row, /<button type="button" className="activity" aria-expanded=\{open\} onClick=\{toggle\}/)

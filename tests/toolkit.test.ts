@@ -864,7 +864,12 @@ test('a group discussion gathers actual answers from its members and resumes the
     deliver(response)
     assert.equal(state(), index === 0 ? 'waiting_for_teammate' : 'queued')
   }
-  assert.deepEqual(actionReceipts(p)[thread].receipts.map(r => r.label).sort(), ['Message from Bob', 'Message from Casey'])
+  const receipts = actionReceipts(p)[thread].receipts
+  assert.deepEqual(receipts.map(r => r.label).sort(), ['Message from Bob', 'Message from Casey'])
+  for (const receipt of receipts) {
+    assert.ok(receipt.target?.id)
+    assert.equal(receipt.sourceEvent, p.one('select request from consultations where answer=?', receipt.target.id).request)
+  }
   const continuation = p.claim()!
   assert.equal(continuation.id, lead)
   await engine.run(p, continuation, new AbortController())

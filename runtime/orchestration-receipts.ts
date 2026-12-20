@@ -10,6 +10,7 @@ export type OrchestrationReceipt = {
   label: string
   detail?: string
   anchorEvent?: string
+  sourceEvent?: string
   target?: ReceiptTarget
 }
 export type UpcomingWork = {
@@ -62,7 +63,7 @@ export function actionReceipts(p: Pack) {
   }
 
   const merges = p.rows(`with personal as (${personal}), ranked as (
-    select w.thread,w.number,w.url,w.id watch,log.stamp,log.at,m.base,m.detail,w.next_at,w.status,
+    select w.thread,w.number,w.url,w.id watch,log.stamp,log.at,e.id origin,m.base,m.detail,w.next_at,w.status,
       ${watchState} state, (${inaccessibleWatch}) denied,
       row_number() over(partition by w.thread order by log.at desc) rank
     from watch_events log join github_watches w on w.id=log.watch
@@ -79,7 +80,7 @@ export function actionReceipts(p: Pack) {
       ? { kind: 'external', id: w.url } : undefined
     const state = thread(w.thread)
     if (w.rank <= 24) state.receipts.push({ id: 'merge/' + w.watch + '/' + w.stamp, at: w.at,
-      kind: 'merge', label: 'Merge when ready enabled', detail: 'PR #' + w.number, target })
+      kind: 'merge', sourceEvent: w.origin, label: 'Merge when ready enabled', detail: 'PR #' + w.number, target })
     if (!target || w.status !== 'watching' || !w.base || w.state !== 'OPEN') continue
     if (!state.next || w.next_at < (state.next.due ?? Infinity)) {
       state.next = { id: w.watch, label: 'Merge PR #' + w.number + ' when ready', due: w.next_at || undefined, target }
@@ -91,7 +92,7 @@ export function actionReceipts(p: Pack) {
     union all select h.id,h.owner from active_threads h join groups g on g.id=h.id
     where h.peer is null and not exists(select 1 from councils where id=h.id)
   ), ranked as (
-    select owner.thread, a.name, answer.id, answer.at, answer.thread destination,
+    select owner.thread, a.name, answer.id, answer.at, answer.thread destination, c.request origin,
     row_number() over(partition by owner.thread order by answer.rowid desc) rank
     from consultations c join tasks owner on owner.id=c.continuation join reply_threads h on h.id=owner.thread
     join tasks child on child.id=c.child join agents a on a.id=child.owner
@@ -103,7 +104,7 @@ export function actionReceipts(p: Pack) {
      and not context_expired(coalesce(json_extract(answer.body,'$.segment'),''))
   ) select * from ranked where rank<=24`)
   for (const r of replies) thread(r.thread).receipts.push({ id: 'reply/' + r.id, at: r.at, kind: 'reply',
-    label: 'Message from ' + r.name, target: { kind: 'event', id: r.id, thread: r.destination } })
+    label: 'Message from ' + r.name, sourceEvent: r.origin, target: { kind: 'event', id: r.id, thread: r.destination } })
 
   if (p.rows("select 1 from sqlite_master where name='pages'").length) {
     // Published Pages are sparse compared with root tasks. Drive the lookup from Pages

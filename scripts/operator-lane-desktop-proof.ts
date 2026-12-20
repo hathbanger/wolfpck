@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { _electron, expect } from '@playwright/test'
+import { trackConversationWork } from '../runtime/conversation-work.ts'
+import { Pack } from '../runtime/store.ts'
+
+// Run against an Electron renderer built from this checkout. Only synthetic data and a paused disposable Pack.
+const profile = mkdtempSync(join(tmpdir(), 'wolfpack-work-updates-'))
+const baseline = process.argv.includes('--baseline')
+const capture = process.env.WOLFPACK_OPERATOR_CAPTURE
+let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
+try {
+  const p = new Pack(join(profile, 'packs'), randomUUID(), 'Conversation proof')
+  const pack = p.id
+  p.run('update pack set paused=1')
+  const binding = { provider: 'ollama', model: 'fixture' } as const
+  const thread = p.agent('Ada', 'Desktop fixture', 'A', binding)
+  const other = p.agent('Bea', 'Desktop fixture', 'B', binding)
+  const agent = p.one('select owner,binding from threads where id=?', thread)
+  const owner = (text: string) => p.event(thread, null, 'owner', 'text', { text })
+  owner('Can we keep the onboarding copy friendly?')
+  p.event(thread, null, agent.owner, 'text', { text: 'Yes. I’ll keep it short and plain.' })
+  function work(text: string, label: string) {
+    p.operatorSend = label
+    const task = p.tx(() => p.message(thread, text))
+    p.operatorSend = undefined
+    trackConversationWork(p, thread, task, text)
+    return task
+  }
+  const names = ['Release desk', 'Build desk', 'Andrew']
+  const queued = Array.from({ length: 9 }, (_, i) => work(`Check fixture ${i + 1}`, names[i % names.length]))
+  p.run(`insert into chat_routines(id,member,thread,request_task,instruction,every_minutes,occurrences,first_at,stopped)
+      values(?,?,?,?,?,15,1,?,1)`, randomUUID(), agent.owner, thread, queued[1], 'Verify the packaging checklist', Date.now())
+  const failure = p.event(thread, null, 'owner', 'text', { text: 'Read the release log', lane: 'operator', operator: 'Build desk' })
+  p.run(`insert into conversation_turns(id,thread,member,options,state,queued) values(?,?,?,'{}','failed',?)`, failure, thread, agent.owner, Date.now())
+  p.event(thread, null, agent.owner, 'error', { text: 'Fixture reply stopped before returning a result.', conversationTurn: failure })
+
+  const complete = work('Check the attached checklist', 'Andrew')
+  const result = p.event(thread, complete, agent.owner, 'text', { text: 'Checklist verification completed.', lane: 'operator', operator: 'Andrew' })
+  p.run("update tasks set state='completed' where id=?", complete)
+  p.event(thread, null, 'owner', 'text', { text: 'Thanks. We can keep the onboarding copy as written.',
+    quote: { id: result, author: agent.owner, text: 'Checklist verification completed.' } })
+  const question = p.message(thread, 'Review the next milestone')
+  p.run("update tasks set state='waiting_for_input' where id=?", question)
+  p.askOwner(p.one('select * from tasks where id=?', question), 'Which milestone should we show?', ['June', 'July'])
+  const group = randomUUID()
+  p.run('insert into threads(id,owner,binding) values(?,?,?)', group, agent.owner, agent.binding)
+  p.run('insert into groups values(?,?)', group, JSON.stringify([agent.owner, p.one('select owner from threads where id=?', other).owner]))
+  p.run('insert into group_titles(thread,title,initial_title) values(?,?,?)', group, 'Release room', 'Release room')
+  p.event(group, null, 'owner', 'text', { text: 'This is still the release room.' })
+  p.event(group, null, 'owner', 'text', { text: 'Group update A', lane: 'operator', operator: 'Release desk' })
+  p.event(group, null, 'owner', 'text', { text: 'Group update B', lane: 'operator', operator: 'Build desk' })
+  p.db.close()
+
+  app = await _electron.launch({
+    args: [resolve('.')],
+    env: { HOME: process.env.HOME!, PATH: process.env.PATH!, WOLFPACK_PROFILE: profile,
+      WOLFPACK_TEST_WINDOW: 'hidden', WOLFPACK_DEV_RENDERER: resolve('dist'), WOLFPACK_NODE: process.execPath },
+    timeout: 15_000,
+  })
+  app.process().stderr?.on('data', data => process.stderr.write(data))
+  const page = await app.firstWindow()
+  page.on('pageerror', error => console.error(error))
+  page.setDefaultTimeout(15_000)
+  await page.getByRole('button', { name: 'Chat with Ada', exact: true }).click().catch(async error => {
+    console.error(await page.locator('body').innerText())
+    throw error
+  })
+  const chat = page.locator('.transcript')
+  await expect(chat.getByText('Can we keep the onboarding copy friendly?', { exact: true })).toBeVisible()
+  await expect(chat.getByText('Yes. I’ll keep it short and plain.', { exact: true })).toBeVisible()
+  await expect(chat.getByText('Thanks. We can keep the onboarding copy as written.', { exact: true })).toBeVisible()
+  await expect(chat.getByText('Which milestone should we show?', { exact: true })).toBeVisible()
+  const folds = chat.locator('.operator-lane button')
+  const retry = chat.getByRole('button', { name: 'Retry conversation' })
+  if (baseline) {
+    assert.ok(await folds.count() >= 9, 'Base should show a wall of separate updates')
+    await expect(retry).toBeVisible()
+    await expect(chat.getByRole('button', { name: /Check-in scheduled/ })).toBeVisible()
+  } else {
+    await expect(folds).toHaveCount(1)
+    await expect(folds).toHaveText(/Work updates · \d+ updates · 9 queued · 1 failed · 1 completed/)
+    await expect(folds).toHaveAttribute('aria-expanded', 'false')
+    await expect(chat.getByText('Check fixture 2', { exact: true })).toBeHidden()
+    await expect(retry).toBeHidden()
+    await expect(chat.getByRole('button', { name: /Check-in scheduled/ })).toBeHidden()
+  }
+  const summaryRows = await folds.count()
+  if (capture) await page.screenshot({ path: `${capture}.png` })
+  if (!baseline) {
+    await chat.locator('.sent-quote').click()
+    await expect(folds).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.locator(`[id="${result}"]`)).toBeFocused()
+    await expect(chat.locator('article p').getByText('Checklist verification completed.', { exact: true })).toBeVisible()
+    await expect(chat.getByText('Operator: Build desk').first()).toBeVisible()
+    await expect(retry).toBeVisible()
+    await expect(chat.getByRole('button', { name: /Check-in scheduled/ })).toBeVisible()
+    await expect(chat.getByRole('button', { name: 'View task', exact: true }).first()).toBeVisible()
+    if (capture) await page.screenshot({ path: `${capture}-expanded.png` })
+    await folds.click()
+    await expect(retry).toBeHidden()
+    // The genuine decision is still a usable owner card, not part of the fold.
+    await expect(chat.getByRole('button', { name: 'June', exact: true })).toBeEnabled()
+    await page.getByText('Release room', { exact: true }).first().click()
+    await expect(chat.getByText('This is still the release room.', { exact: true })).toBeVisible()
+    await expect(chat.locator('.operator-lane button')).toHaveText(['Release desk · 1 update', 'Build desk · 1 update'])
+  }
+  console.log(JSON.stringify({ baseline, summaryRows, humanMessages: 3, ownerDecision: true, exactResultLink: !baseline, groupUnchanged: !baseline }))
+} finally {
+  await app?.close().catch(() => {})
+  rmSync(profile, { recursive: true, force: true })
+}

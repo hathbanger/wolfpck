@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Pack } from '../runtime/store.ts'
+import { actionReceipts } from '../runtime/orchestration-receipts.ts'
 import { agentPrincipal } from '../runtime/toolkit/host.ts'
 import { manageWatches, parseChatMergeIntent } from '../runtime/github-watches.ts'
 
@@ -42,11 +43,14 @@ const audited = [
 for (const [number,text] of audited)
   test(`the owner instruction for PR #${number} arms merge when ready on the watched head`, async t => {
     const {state,tally,turn} = fixture(t)
-    const {c} = turn(tally,text)
+    const {task,c} = turn(tally,text)
     await manageWatches(state.p,c,{action:'start',target:prUrl(number)},lookupFor(number,head) as any,() => {})
     const armed = await manageWatches(state.p,c,{action:'merge_when_ready',target:prUrl(number)},lookupFor(number,head) as any,() => {}) as any
     assert.match(armed.confirmation,/Merge when ready is on/)
     assert.equal(state.p.rows('select * from watch_merge').length,1)
+    const origin = state.p.one("select id from events where task=? and author='owner'", task.id).id
+    const receipt = actionReceipts(state.p)[tally]?.receipts.find(r => r.kind === 'merge')
+    assert.equal(receipt?.sourceEvent, origin)
   })
 
 test('a merge instruction reaches a PR another agent already watches, once across restart', async t => {
