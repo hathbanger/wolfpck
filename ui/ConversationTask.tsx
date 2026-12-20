@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, CircleAlert, CircleCheck, CircleHelp, CirclePause, Clock3, Code2, FileText, FolderOpen, GitPullRequest, Globe, ListChecks, Mail, MessageSquare, Monitor, Search, Send, Terminal, Users, Wrench } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { TaskFeedCursor, TaskFeedHistoryItem, TaskFeedItem, TaskFeedPage } from '../runtime/task-trace'
-import { orderTaskFeedHistory, publicReplyProgress, taskBreadcrumbs, taskFeedLabel } from './task-feed-activity'
+import { orderTaskFeedHistory, publicReplyProgress, taskFeedLabel } from './task-feed-activity'
 import { Button } from './Button'
 import { api, type Row } from './cards'
 import { displayTime } from './display-time'
@@ -240,8 +240,8 @@ export function ConversationTask({
       current.current?.focus({ preventScroll: true })
   }, [])
   const showCurrent = activity === 'running'
-  const progress = liveReply && !replyComplete ? publicReplyProgress(items, showCurrent) : undefined
-  const previous = progress?.recent ?? (!liveReply && showCurrent ? taskBreadcrumbs(items) : [])
+  const progress = !replyComplete && (liveReply || showCurrent) ? publicReplyProgress(items, showCurrent) : undefined
+  const previous = progress?.recent ?? []
   const currentLabel = showCurrent ? progress?.label : undefined
   const startedAt = typeof execution?.started === 'number' && execution.started > 0 ? execution.started : undefined
   const toggle = (trigger: HTMLButtonElement) => {

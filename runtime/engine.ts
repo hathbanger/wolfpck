@@ -1969,6 +1969,7 @@ export class Engine {
                 (composing
                   ? composeInstructions
                   : sys +
+                    "\nFor visible progress commentary, keep a short work log: use past tense for actions you actually finished or attempted, accurately reporting failures, and present-progress tense for the current action. Example: Read the inbox component. Checking how the service applies the answer. Only report an action as complete when its result supports that claim. One or two brief sentences at meaningful steps; avoid repetitive plans." +
                     speaker +
                     (editing ? '\n' + editInstructions : '') +
                     (directory.length && !availableTeammates.length

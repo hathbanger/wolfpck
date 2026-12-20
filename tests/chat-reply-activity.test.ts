@@ -8,7 +8,7 @@ import { runtimeCommands } from '../runtime/command-surface.ts'
 import { roleFor } from '../server/roles.ts'
 import { Pack } from '../runtime/store.ts'
 import { recordPublicTaskUpdate, recordThought, taskFeedActivity, taskFeedHistory, taskFeedHistoryOutcomes } from '../runtime/task-trace.ts'
-import { breadcrumbText, orderTaskFeedHistory, publicReplyProgress, taskBreadcrumbs, taskFeedLabel } from '../ui/task-feed-activity.ts'
+import { breadcrumbText, orderTaskFeedHistory, publicReplyProgress, taskFeedLabel } from '../ui/task-feed-activity.ts'
 
 const read = (file: string) => readFileSync(new URL('../ui/' + file, import.meta.url), 'utf8')
 
@@ -31,26 +31,74 @@ test('a running reply docks at the end of the chat, above the composer, with sen
   assert.doesNotMatch(activity, /Show activity|task\.thought|taskTrace|TaskThinking/)
 })
 
-test('direct replies keep two meaningful prior updates without duplicating the current sentence', () => {
-  const update = (id: string, text: string) => ({ id, kind: 'update' as const, at: 1, text })
-  const tool = { id: 't', kind: 'tool' as const, at: 2, tool: 'computer.run', outcome: 'ok' }
-  assert.deepEqual(publicReplyProgress([tool, update('blank', ' ')]), { updates: [], recent: [], label: undefined })
-  const first = update('1', 'I’m checking the branch.')
-  assert.equal(publicReplyProgress([first]).label, 'Checking the branch.')
-  const second = update('2', 'I’ll run the regression tests.')
-  assert.equal(publicReplyProgress([first, second]).label, 'Next: run the regression tests.')
-  assert.deepEqual(publicReplyProgress([first, second, update('repeat', first.text)]).recent, [{ id: '2', text: second.text }])
-  const last = update('3', 'Tests are blocked:\n the required desktop fixture is unavailable for this checkout.')
-  const progress = publicReplyProgress([first, second, last, tool])
-  assert.deepEqual(progress.recent.map(item => item.id), ['1', '2'])
-  assert.deepEqual(progress.updates.map(item => item.id), ['1', '2', '3'])
-  assert.equal(progress.label, 'Tests are blocked: the required desktop fixture is unavailable…')
+test('direct replies drop truthful past-tense breadcrumbs and keep the current activity present-tense', () => {
+  const update = (id: string, text: string, at: number) => ({ id, kind: 'update' as const, at, text })
+  const tool = (id: string, at: number, tool: string, outcome = 'ok') => ({ id, kind: 'tool' as const, at, tool, outcome })
+  const first = update('1', 'I’ll check what the inbox needs to render inline choices.', 1)
+  const second = update('2', 'I’ll check how the service applies a watch answer.', 4)
+  const third = update('3', 'Next: check the managed-PR scope path so it stays intact.', 7)
+  assert.equal(publicReplyProgress([first]).label, 'Checking what the inbox needs to render inline choices.')
+  const firstResult = update('first-result', 'Checked what the inbox needs to render inline choices.', 3)
+  const secondResult = update('second-result', 'Checked how the service applies a watch answer.', 6)
+  const progress = publicReplyProgress([first, tool('first-read', 2, 'source.read'), firstResult, second,
+    tool('next-read', 5, 'source.read'), secondResult, third])
+  assert.deepEqual(progress.recent.map(item => item.text), ['Read project files', 'Checked what the inbox needs to render inline choices.', 'Read project files', 'Checked how the service applies a watch answer.'])
+  assert.equal(progress.label, 'Checking the managed-PR scope path so it stays intact.')
+  assert.equal(progress.recent.some(item => item.id === third.id), false)
+
+  const unrelated = update('signed-build', 'I’ll check that the signed iPhone build installed.', 1)
+  const misleading = publicReplyProgress([unrelated, tool('unrelated-read', 2, 'source.read'), second])
+  assert.deepEqual(misleading.recent.map(item => item.text), ['Planned to check that the signed iPhone build installed.', 'Read project files'])
+  assert.ok(!misleading.recent.some(item => item.text === 'Checked that the signed iPhone build installed.'))
+  const noReceipt = publicReplyProgress([first, second])
+  assert.equal(noReceipt.recent[0].text, 'Planned to check what the inbox needs to render inline choices.')
+  const failed = publicReplyProgress([first, tool('fail', 2, 'source.read', 'failed'), second])
+  assert.deepEqual(failed.recent.map(item => item.text), ['Planned to check what the inbox needs to render inline choices.', 'Project file read · failed'])
+  const send = update('send', 'I’ll send the report to Slack.', 1)
+  assert.deepEqual(publicReplyProgress([send, tool('read', 2, 'source.read'), second]).recent.map(item => item.text), ['Planned to send the report to Slack.', 'Read project files'])
+  assert.deepEqual(publicReplyProgress([send, tool('sent', 2, 'slack.dm'), second]).recent.map(item => item.text), ['Planned to send the report to Slack.', 'Sent a Slack message'])
+
+  const pair = update('pair', 'Reviewed the source. Running the focused tests.', 10)
+  assert.deepEqual(publicReplyProgress([pair]).recent.map(item => item.text), ['Reviewed the source.'])
+  assert.equal(publicReplyProgress([pair]).label, 'Running the focused tests.')
+  const done = update('done', 'I found the missing branch condition.', 11)
+  assert.equal(publicReplyProgress([done]).label, undefined)
+  assert.deepEqual(publicReplyProgress([done, tool('active', 12, 'desktop.verify', 'running')]).recent, [{ id: 'done', text: 'Found the missing branch condition.' }])
+  assert.equal(publicReplyProgress([done, tool('active', 12, 'desktop.verify', 'running')]).label, 'Checking the desktop app…')
+  const blocked = update('blocked', 'Tests are blocked:\n the required desktop fixture is unavailable for this checkout.', 13)
+  assert.equal(publicReplyProgress([blocked]).label, 'Tests are blocked: the required desktop fixture is unavailable…')
 })
 
-test('breadcrumbs keep the last five sentences, one short sentence each', () => {
-  const items = Array.from({ length: 8 }, (_, i) => ({ id: 'u' + i, kind: 'update' as const, at: i, text: `Step ${i}. More detail here.` }))
-  const tool = { id: 't', kind: 'tool' as const, at: 9, tool: 'computer.run', outcome: 'ok' }
-  assert.deepEqual(taskBreadcrumbs([...items, tool]).map(c => c.text), ['Step 3.', 'Step 4.', 'Step 5.', 'Step 6.', 'Step 7.'])
+test('a completed, failed or cancelled tool cannot leave an obsolete active check', () => {
+  const plan = { id: 'check', kind: 'update' as const, at: 1, text: 'I’ll check the website.' }
+  const receipt = (outcome: string) => ({ id: 'browser', kind: 'tool' as const, at: 2, tool: 'browser.verify', outcome })
+  for (const [outcome, label] of [['ok', 'Checked the website'], ['failed', 'Website check · failed'], ['cancelled', 'Website check · cancelled']]) {
+    const progress = publicReplyProgress([plan, receipt(outcome)])
+    assert.equal(progress.label, undefined)
+    assert.deepEqual(progress.recent.map(item => item.text), ['Planned to check the website.', label])
+  }
+  assert.equal(publicReplyProgress([plan, receipt('running')]).label, 'Checking the website…')
+  const earlierTool = { ...receipt('cancelled'), at: 0, finished: 3 }
+  const lateCancellation = publicReplyProgress([earlierTool, plan])
+  assert.equal(lateCancellation.label, undefined, 'settlement after the commentary retires its obsolete active label')
+  assert.deepEqual(lateCancellation.recent.map(item => item.text), ['Planned to check the website.', 'Website check · cancelled'])
+  const timeout = { id: 'timeout', kind: 'update' as const, at: 3, text: 'I’ll check the website. The browser timed out.' }
+  const failed = publicReplyProgress([timeout])
+  assert.equal(failed.label, undefined)
+  assert.deepEqual(failed.recent.map(item => item.text), ['Planned to check the website.', 'The browser timed out.'])
+  const next = { ...timeout, text: 'Reviewed the source. The browser timed out. Retrying the browser check.' }
+  const resumed = publicReplyProgress([next, { ...receipt('running'), at: 4 }])
+  assert.ok(resumed.recent.some(item => item.text === 'The browser timed out.'))
+  assert.equal(resumed.label, 'Checking the website…')
+  assert.equal(publicReplyProgress([next]).label, 'Retrying the browser check.')
+})
+
+test('breadcrumbs accumulate up to six past actions, plus a separate current step, and keep one concise sentence each', () => {
+  const items = Array.from({ length: 10 }, (_, i) => ({ id: 'u' + i, kind: 'update' as const, at: i, text: `Checked file ${i}. More detail here.` }))
+  const current = { id: 'active', kind: 'update' as const, at: 11, text: 'I’ll run the regression tests.' }
+  const progress = publicReplyProgress([...items, current])
+  assert.deepEqual(progress.recent.map(c => c.text), ['Checked file 4.', 'Checked file 5.', 'Checked file 6.', 'Checked file 7.', 'Checked file 8.', 'Checked file 9.'])
+  assert.equal(progress.label, 'Running the regression tests.')
   assert.equal(breadcrumbText('x'.repeat(200)).length, 90)
   assert.equal(breadcrumbText('Version 1.2 ships today'), 'Version 1.2 ships today')
 })
@@ -93,9 +141,9 @@ test('the feed keeps the latest seven sentences and seven tools, and preserves t
   recordPublicTaskUpdate(p, task.id, 'Checking the branch.', 1)
   recordPublicTaskUpdate(p, task.id, 'Branch checked.', 1)
   const sameTime = publicReplyProgress(taskFeedActivity(p, task.id))
-  assert.deepEqual(sameTime.recent.map(item => item.text), ['Checking the branch.'])
-  assert.deepEqual(publicReplyProgress(taskFeedActivity(p, task.id), false).recent.map(item => item.text), ['Checking the branch.', 'Branch checked.'])
-  assert.equal(sameTime.label, 'Branch checked.')
+  assert.deepEqual(sameTime.recent.map(item => item.text), ['Branch checked.'])
+  assert.deepEqual(publicReplyProgress(taskFeedActivity(p, task.id), false).recent.map(item => item.text), ['Branch checked.'])
+  assert.equal(sameTime.label, undefined)
   p.run('delete from task_public_updates where task=?', task.id)
 
   const addTool = (at: number, outcome: string) => {
@@ -110,6 +158,8 @@ test('the feed keeps the latest seven sentences and seven tools, and preserves t
   assert.deepEqual(labels(), ['Checking the website…'])
   p.run("update kit_activity set outcome='ok',finished=11 where id=?", tool)
   assert.deepEqual(labels(), ['Checked the website'])
+  const settled = taskFeedActivity(p, task.id)[0]
+  assert.equal(settled.kind === 'tool' && settled.finished, 11)
   recordPublicTaskUpdate(p, task.id, 'I’ll compare the homepage with the saved preview.', 12)
   recordPublicTaskUpdate(p, task.id, 'I’ll compare the homepage with the saved preview.', 13)
   addTool(20, 'failed')

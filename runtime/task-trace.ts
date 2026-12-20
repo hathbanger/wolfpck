@@ -23,13 +23,13 @@ export function recordPublicTaskUpdate(p: Pack, task: string, raw: unknown, at =
 
 export type TaskFeedItem =
   | { id: string; kind: 'update'; at: number; text: string }
-  | { id: string; kind: 'tool'; at: number; tool: string; outcome: string }
+  | { id: string; kind: 'tool'; at: number; tool: string; outcome: string; finished?: number | null }
 
 export type TaskFeedCursor = { updateSeq: number; toolSeq: number }
 export type TaskFeedHistoryItem = TaskFeedItem & { seq: number; pending?: boolean }
 export type TaskFeedPage = { items: TaskFeedHistoryItem[]; cursor: TaskFeedCursor; hasMore: boolean }
 
-type FeedRow = { id: number | string; at: number; text?: string; tool?: string; outcome?: string }
+type FeedRow = { id: number | string; at: number; text?: string; tool?: string; outcome?: string; finished?: number | null }
 
 function updateItem(row: FeedRow, preview = false): TaskFeedItem {
   const text = row.text!
@@ -40,6 +40,7 @@ function updateItem(row: FeedRow, preview = false): TaskFeedItem {
 function toolItem(row: FeedRow, state: string): TaskFeedItem {
   const outcome = row.outcome!
   return { id: 'tool:' + row.id, kind: 'tool', at: row.at, tool: row.tool!,
+    ...(row.finished !== undefined ? { finished: row.finished } : {}),
     outcome: ['running','queued'].includes(outcome) && ['completed','cancelled','interrupted','blocked','failed'].includes(state)
       ? state === 'cancelled' || state === 'interrupted' ? state : 'unknown'
       : outcome }
@@ -50,7 +51,7 @@ export function taskFeedActivity(p: Pack, task: string): TaskFeedItem[] {
   const updates = p.rows(`select id,at,text from task_public_updates
     where task=? order by at desc,id desc limit ?`, task, feedLimit)
     .reverse().map(r => updateItem(r as FeedRow, true))
-  const tools = p.rows(`select k.id,k.at,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
+  const tools = p.rows(`select k.id,k.at,k.tool,k.outcome,k.finished from kit_activity k join segments s on s.id=k.run
     where k.root=? and s.task=? and ${toolCallActivity} order by k.at desc,k.rowid desc limit ?`, t.root, task, feedLimit)
     .reverse().map(r => toolItem(r as FeedRow, t.state))
   return [...updates, ...tools].sort((a, b) => a.at - b.at)
