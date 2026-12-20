@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS model_usage(
   ms INTEGER, outcome TEXT NOT NULL, measured INTEGER NOT NULL DEFAULT 1, cost REAL);
 CREATE INDEX IF NOT EXISTS model_usage_at ON model_usage(at);
 CREATE INDEX IF NOT EXISTS model_usage_task ON model_usage(task);
+CREATE TABLE IF NOT EXISTS model_evaluation_workers(task TEXT PRIMARY KEY REFERENCES tasks ON DELETE CASCADE,binding TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_rate_limits(provider TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS subscription_recovery_policies(member TEXT PRIMARY KEY REFERENCES agents ON DELETE CASCADE, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS subscription_quota_cooldowns(member TEXT NOT NULL REFERENCES agents ON DELETE CASCADE,provider TEXT NOT NULL,until INTEGER NOT NULL,PRIMARY KEY(member,provider));

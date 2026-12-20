@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { connectedRoutineIntent } from './connected-message.ts'
 import { chatRoutineList } from './chat-routines.ts'
 import { occurrence } from './routines.ts'
+import { registeredModelEvaluator } from './workshop/model-evaluations.ts'
 import type { Pack } from './store.ts'
 export { codeGardenInstruction } from './routine-kinds.ts'
 
@@ -20,7 +21,7 @@ const cadence = (minutes: number) =>
   : minutes % 60 === 0 ? (minutes === 60 ? 'Every hour' : `Every ${minutes / 60} hours`)
   : `Every ${minutes} minutes`
 
-export function createOwnerRoutine(p: Pack, raw: unknown, now = Date.now()) {
+export function createOwnerRoutine(p: Pack, raw: unknown, now = Date.now(), modelEvaluation = false) {
   const a = input.parse(raw)
   if (a.firstAt < now - 60_000) throw Error('Choose a first run in the future.')
   if (p.rows("select 1 from kit_disabled where tool='routine.chat' union all select 1 from kit_denials where member=? and resource='routine.chat'", a.member).length)
@@ -32,16 +33,26 @@ export function createOwnerRoutine(p: Pack, raw: unknown, now = Date.now()) {
       a.member,
     )[0]
     if (!thread) throw Error('Choose a current Pack agent with a personal chat.')
+    if (modelEvaluation) {
+      const evaluator=registeredModelEvaluator(p)
+      if (evaluator?.member!==a.member || evaluator.thread!==thread.id)
+        throw Error('Scheduled matched model evaluations require the registered Workshop evaluator.')
+    }
     const existing = p.rows(
-      'select id from chat_routines where member=? and instruction=? and every_minutes=? and first_at=? and stopped=0',
+      'select id,request_task from chat_routines where member=? and instruction=? and every_minutes=? and first_at=? and stopped=0',
       a.member, a.instruction, a.everyMinutes, a.firstAt,
     )[0]
-    if (existing) return chatRoutineList(p, undefined, existing.id)[0]
+    if (existing) {
+      const authorized=!!p.rows(`select 1 from events where task=? and author='owner' and kind='text'
+        and json_extract(body,'$.modelEvaluationRoutine')=1`,existing.request_task).length
+      if (authorized!==modelEvaluation) throw Error('Choose a new first run for the changed routine authorization.')
+      return chatRoutineList(p, undefined, existing.id)[0]
+    }
     const text = `Routine · ${cadence(a.everyMinutes)}${a.occurrences ? `, ${a.occurrences} times` : ''}, first run ${new Date(a.firstAt).toISOString().slice(0, 16).replace('T', ' ')} UTC:\n\n${a.instruction}`
     const root = randomUUID()
     p.run('insert into roots(id,objective) values(?,?)', root, text)
     const request = p.task(root, a.member, thread.id, text, 'completed')
-    p.event(thread.id, request, 'owner', 'text', { text, ...(connectedRoutineIntent(a.instruction)?.channel && {connectedRoutineEditor:true}) })
+    p.event(thread.id, request, 'owner', 'text', { text, ...(modelEvaluation && { modelEvaluationRoutine:true }), ...(connectedRoutineIntent(a.instruction)?.channel && {connectedRoutineEditor:true}) })
     const id = randomUUID()
     p.run(
       `insert into chat_routines(id,member,thread,request_task,instruction,every_minutes,occurrences,first_at,next_at)

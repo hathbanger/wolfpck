@@ -42,8 +42,48 @@ export function recordModelEvaluation(w: Pack, task:string, raw:unknown, report?
   const input=modelEvaluationInput.parse(raw)
   if(scrub(JSON.stringify(input))!==JSON.stringify(input)) throw Error('Remove credential material from the evaluation.')
   installModelEvaluations(w)
+  verifyScheduledComparison(w,task,input)
   w.run(`insert into model_evaluation_records values(?,?,?,?,?,?,?,?,?) on conflict(task,key,provenance) do update set report=excluded.report,segment=excluded.segment,source_event=excluded.source_event,body=excluded.body,updated=excluded.updated`,task,input.key,evaluator.member,report??null,segment!,sourceEvent??null,provenance,JSON.stringify(input),now)
   return {task,key:input.key,recordedAt:now}
+}
+
+// An owner-enrolled occurrence contributes the actual pair it just ran. The
+// evaluator grades the replies; identity, measurements and receipt coverage
+// come from the execution record, including failed provider attempts.
+function verifyScheduledComparison(w:Pack,task:string,input:Evaluation) {
+  const scheduled=w.rows(`select 1 from chat_routine_ticks x join chat_routines r on r.id=x.routine
+    join events e on e.task=r.request_task and e.author='owner' and e.kind='text'
+    where x.task=? and json_extract(e.body,'$.modelEvaluationRoutine')=1`,task).length
+  if(!scheduled) return
+  const workers=w.rows(`select t.id,t.state,b.binding,c.answer from model_evaluation_workers b
+    join tasks t on t.id=b.task join consultations c on c.child=t.id where t.parent=?`,task)
+  if(workers.length!==2 || input.cases!==1 || input.cohort?.pack)
+    throw Error('Record this occurrence as one shared matched comparison with both worker receipts.')
+  if(w.rows("select 1 from model_evaluation_records where task=? and provenance='gauge_recorded' and key<>?",task,input.key).length)
+    throw Error('Use the existing comparison key to update this occurrence’s grade.')
+  const selected=new Set<string>()
+  for(const sample of [input.baseline,input.candidate]) {
+    const same=(binding:{provider:string;model:string;effort?:string|null})=>
+      binding.provider===sample.provider && binding.model===sample.model && (binding.effort??'')===(sample.effort??'')
+    const worker=workers.find(row=>same(JSON.parse(row.binding)))
+    if(!worker || selected.has(worker.id)) throw Error('The comparison must identify both distinct pinned models.')
+    selected.add(worker.id)
+    const usage=w.rows('select provider,model,effort,tier,ms,total,measured,cost,outcome from model_usage where task=?',worker.id)
+    if(usage.some(row=>!same(row as Parameters<typeof same>[0]) || row.tier!=='standard'))
+      throw Error('A comparison worker ran another model or tier. Do not qualify this comparison.')
+    if(sample.attempted!==Number(usage.length>0) || sample.accepted &&
+      (worker.state!=='completed' || !worker.answer || !usage.some(row=>row.outcome==='ok')))
+      throw Error('The claimed attempts or acceptance do not match the receiving reply and execution receipts.')
+    const duration=usage.length && usage.every(row=>typeof row.ms==='number') ? usage.reduce((sum,row)=>sum+row.ms,0) : undefined
+    sample.p50Ms=duration
+    sample.p90Ms=duration
+    sample.tokens=usage.length && usage.every(row=>row.measured===1) ? usage.reduce((sum,row)=>sum+row.total,0) : undefined
+    const priced=usage.length>0 && usage.every(row=>typeof row.cost==='number')
+    sample.reportedUsd=priced ? usage.reduce((sum,row)=>sum+row.cost,0) : undefined
+    sample.reportedCostCalls=priced ? 1 : undefined
+    sample.referenceUsd=undefined
+    sample.referencePricedCases=undefined
+  }
 }
 
 function comparison(entry:Evaluation) {

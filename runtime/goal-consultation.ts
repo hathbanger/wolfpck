@@ -3,9 +3,10 @@ import { inheritAccess } from './toolkit/access.ts'
 import { rememberSources, sourcesFor } from './source-context.ts'
 import { handoffKey } from './workshop/operational-feed.ts'
 import { routineHandoffOrigin } from './chat-routines.ts'
+import { registeredModelEvaluator } from './workshop/model-evaluations.ts'
 import { publishedReviewTarget } from './pr-review-handoff.ts'
 import { deferredDelivery } from './relay-memory.ts'
-import { limits, type Pack } from './store.ts'
+import { bindingSchema, limits, type Pack } from './store.ts'
 import { envelopeTextLimit } from './pack-envelope.ts'
 import { assignableTools } from './extensions/registry.ts'
 import { consultationReplies, implementationIssue, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
@@ -282,6 +283,42 @@ function scopedBuildQuestion(build: Row, args: Row) {
 
 // The source message authorizes the schedule. One system event per actual handoff
 // anchors the relay, replies and UI to this occurrence rather than the setup chat.
+export function scheduledModelEvaluationOrigin(p:Pack,task:string) {
+  if (!p.rows('select 1 from chat_routine_ticks where task=?',task).length) return
+  const evaluator=registeredModelEvaluator(p)
+  if (!evaluator) return
+  const origin=routineHandoffOrigin(p,task)
+  if (!origin || origin.owner!==evaluator.member || origin.thread!==evaluator.thread ||
+      JSON.parse(origin.ownerBody).modelEvaluationRoutine!==true ||
+      !origin.original.startsWith('Routine · ') || !origin.original.endsWith('\n\n'+origin.instruction)) return
+  return origin
+}
+
+// Owner-enabled Gauge comparisons are ordinary receiving-side consultations.
+// This special scheduled scope permits one new, identical, sanitized draft
+// question to two local workers, without carrying a private original reply.
+function scheduledModelEvaluationTurn(p:Pack,c:Principal,args:Row):Row|undefined {
+  if (!c.modelEvaluator || !c.privateAccess || c.readOnlyTask || c.actor!=='agent') return
+  const task=p.rows(`select t.*,a.name from segments s join tasks t on t.id=s.task join active_agents a on a.id=t.owner
+    where s.id=? and s.thread=? and t.root=? and t.owner=? and t.state='running' and t.parent is null`,c.run,c.session,c.root,c.member)[0]
+  const origin=task && scheduledModelEvaluationOrigin(p,task.id)
+  if (!origin) return
+  const second=args.additional?.[0]
+  const topFields=['member','focus','topic','success','tier','mode','additional']
+  const childFields=['member','focus','topic','success','tier']
+  const validFields=(value:Row,allowed:string[])=>Object.keys(value).every(key=>value[key]===undefined || allowed.includes(key))
+  if (!second || args.additional.length!==1 || args.mode && args.mode!=='ask' ||
+      !validFields(args,topFields) || !validFields(second,childFields) ||
+      args.focus!=='fact' || second.focus!=='fact' || args.tier!=='standard' || second.tier!=='standard' ||
+      !args.member || !second.member || !args.topic || args.topic!==second.topic || args.success!==second.success ||
+      args.topic.length>2000 || !consultationBrief(args.topic,task.name) ||
+      (args.success && !consultationBrief(args.success,task.name)))
+    throw new KitError('denied','Use one matched, sanitized fact question with the same topic and success criteria for two named workers, both tier=standard and mode=ask.')
+  if (p.rows('select 1 from tasks where parent=?',task.id).length)
+    throw new KitError('limited','This scheduled occurrence already dispatched its comparison. Use the receiving results.')
+  return {...task,scheduledOrigin:origin,scheduledModelEvaluation:true,replyIds:'[]'}
+}
+
 function scheduledIssueTurn(p: Pack, c: Principal, args: Row) {
   if (!c.privateAccess || c.actor !== 'agent' || c.readOnlyTask || args.focus !== 'implement' ||
       args.additional?.length || args.contextReplyId || args.reviewTarget || !githubItemLink(args.issueTarget) && !args.replyId)
@@ -478,7 +515,7 @@ export function prepareConsultation(
     ? chiefConsultation(p,p.rows('select task from segments where id=? and thread=?',c.run,c.session)[0]?.task ?? '') : undefined
   const task: Row =
     dependency ?? build ??
-    (c.scheduled ? scheduledIssueTurn(p, c, args) : ownerTurn(p, c, groupMembers, chief))
+    (c.scheduled ? scheduledModelEvaluationTurn(p,c,args) ?? scheduledIssueTurn(p, c, args) : ownerTurn(p, c, groupMembers, chief))
   if (
     (dependency || build && appDraft) &&
     (task.owner !== c.member ||
@@ -511,7 +548,7 @@ export function prepareConsultation(
     throw new KitError('denied', 'Use recipient perspective for a fact or recommendation in an owner conversation.', undefined, 'request-context')
   const brief = dependency || build
     ? task.input
-    : chief?.brief ?? consultationBrief(task.input, task.name)
+    : chief?.brief ?? (task.scheduledModelEvaluation ? task.input : consultationBrief(task.input, task.name))
   if (!brief)
     throw new KitError('denied', 'This turn cannot start another consultation.', undefined, 'request-context')
   const swarmLead = !!p.rows('select 1 from swarm_sessions where lead=?',task.id).length
@@ -525,7 +562,7 @@ export function prepareConsultation(
   )
 
   const roster = p.rows('select id,name from roster_agents') as Teammate[]
-  const addressed = addressedSpecialists(task.input, roster, task.name)
+  const addressed = task.scheduledModelEvaluation ? [] : addressedSpecialists(task.input, roster, task.name)
   const choices: string[] | undefined = task.teammateAlternatives ? JSON.parse(task.teammateAlternatives) : undefined
   const candidates = c.consultationScope?.kind === 'eligible' ? c.consultationScope.members : c.consultationMembers ?? []
   const diagnosticMembers = candidates.filter(member =>
@@ -573,7 +610,7 @@ export function prepareConsultation(
     const issueTask = route?.existing ? { ...task, id: route.existing.lead } : task
     const issue = spec.focus === 'implement' && !appDraft && !ownerLink && (spec.issueTarget || lookup)
       ? implementationIssue(p, issueTask, member.id, spec.issueTarget, lookup) : undefined
-    if (task.scheduledOrigin && !issue)
+    if (task.scheduledOrigin && !task.scheduledModelEvaluation && !issue)
       throw new KitError('failed','Look up the selected issue in this occurrence before assigning it.')
     const issueWork = !!issue || !!ownerLink
     if (issueWork && !topic && target) {
@@ -583,12 +620,12 @@ export function prepareConsultation(
       ))
     }
     const replyId = issue && lookup ? undefined : spec.replyId
-    const quoted = topic && /[\p{L}\p{N}]/u.test(topic) && allowedText.some(text=>text?.includes(topic))
+    const quoted = topic && /[\p{L}\p{N}]/u.test(topic) && (task.scheduledModelEvaluation || allowedText.some(text=>text?.includes(topic)))
     if ((!quoted && !issueWork) || dependency && (member.id===dependency.sender || !consultationBrief(topic, task.name)))
       throw new KitError('denied', 'Quote an exact passage from the assignment this teammate can access.' +
         (ownerChat && !groupMembers && !delivery && !spec.sentryIssue && !spec.reviewTarget
           ? ' If the whole owner request applies, set useOwnerRequest=true and omit topic.' : ''), undefined, 'topic-not-shared')
-    let success = spec.success && brief.includes(spec.success) && /[\p{L}\p{N}]/u.test(spec.success) ? spec.success : undefined
+    let success = spec.success && (task.scheduledModelEvaluation || brief.includes(spec.success)) && /[\p{L}\p{N}]/u.test(spec.success) ? spec.success : undefined
     if (swarmLead) {
       // The owner opted into coordination. Each worker needs the lead's
       // actual scoped deliverable, including a paraphrase or decomposition.
@@ -626,12 +663,15 @@ export function prepareConsultation(
     const explicitQa = ownerChat && !background && !replyId && !spec.answerAs && (focus === 'fact' || focus === 'review') ?
       assignableTools(p,c).find(tool => !tool.assign.refuse?.test(brief) &&
         new RegExp(String.raw`^(?:please\s+)?(?:ask|tell|have)\s+@?${qaRecipient}\s+(?:to\s+)?(?:use|run|call)\s+\x60?${tool.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\x60?(?=$|[\s.,!?])`, 'iu').test(brief)) : undefined
-    const readOnly = !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly)
+    const readOnly = !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly)
     let criteria = success ?? (chief && spec.useOwnerRequest
       ? 'Return the worker’s actual deliverables and evidence. The Pack lead already owns the selection and assignment receipt. Overall completion check: '+chief.criteria
       : usefulResult[focus])
     let question: string
-    if (choiceReview) {
+    if (task.scheduledModelEvaluation) {
+      question = 'Complete this exact matched model fixture as a read-only task using the supplied facts. Return the requested result to '+task.name+'.\n\n'+topic
+      criteria = spec.success ?? 'Return the requested result with the supplied facts.'
+    } else if (choiceReview) {
       question = 'Review the owner’s request and return your findings to ' + task.name + '. Keep this assignment read-only. “' + choiceReview + '”'
       criteria = choiceReview
     } else if (delivery) {
@@ -812,6 +852,19 @@ export function prepareConsultation(
       throw new KitError('denied','A swarm uses one ask-and-wait batch of two to four distinct workers. Do not use background assignments, delivery, or review-only mode.')
   }
   c.guard()
+  if (task.scheduledModelEvaluation) {
+    if (requests.length!==2 || requests[0].member===requests[1].member)
+      throw new KitError('denied','Choose two distinct available model comparison workers.')
+    const bindings = requests.map(request => {
+      const personal = p.rows(`select h.binding from app_threads h where h.owner=? and h.peer is null
+        and not exists(select 1 from groups g where g.id=h.id) order by h.id`,request.member)
+      if (personal.length!==1) throw new KitError('denied','Choose comparison workers with a single active personal model.')
+      return bindingSchema.parse(JSON.parse(personal[0].binding))
+    })
+    if (bindings[0].provider===bindings[1].provider && bindings[0].model===bindings[1].model && bindings[0].effort===bindings[1].effort)
+      throw new KitError('denied','Choose workers configured with different model bindings.')
+    task.modelEvaluationBindings = Object.fromEntries(requests.map((request,index) => [request.member,JSON.stringify(bindings[index])]))
+  }
   const count = requests.filter((r) => !r.prior).length
   const background = requests.every(request => request.background)
   const extraContinuations = requests.filter(request => request.background && !request.prior).length
@@ -947,6 +1000,7 @@ export function consultTeammate(
             ? 'Return a compiled and tested app version with its fixture preview.'
             : criteria,
           childLimit,
+          task.scheduledModelEvaluation ? {modelEvaluationBinding:task.modelEvaluationBindings[member]} : undefined,
         )
         const fingerprint = !task.scheduledOrigin && observationKey
         if (fingerprint)

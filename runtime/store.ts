@@ -2038,7 +2038,7 @@ export class Pack {
     return task
   }
   consult(parent: Row, recipient: string, request: string, question: string, success?: string, childLimit?: number,
-    scope?: { publicIssueOnly: true }) {
+    scope?: { publicIssueOnly?: true; modelEvaluationBinding?: string }) {
     const target = this.one('select * from active_agents where id=?', recipient)
     const child = this.assign(
       parent,
@@ -2069,7 +2069,7 @@ export class Pack {
     hold?: Envelope['hold'],
     work = !hold,
     childLimit?: number,
-    scope?: { publicIssueOnly: true },
+    scope?: { publicIssueOnly?: true; modelEvaluationBinding?: string },
   ) {
     this.one('select id from active_threads where id=?', parent.thread)
     const pair = this.peerThread(parent, peer)
@@ -2083,12 +2083,14 @@ export class Pack {
       parent.id,
       childLimit,
     )
-    if (!scope?.publicIssueOnly) {
+    if (!scope?.publicIssueOnly && !scope?.modelEvaluationBinding) {
       inheritAccess(this, id, [parent.id])
       rememberSources(this, id, sourcesFor(this, { tasks: [parent.id] }))
     }
     this.run('update tasks set criteria=? where id=?', criteria, id)
-    if (scope?.publicIssueOnly)
+    if (scope?.modelEvaluationBinding)
+      this.run('insert into model_evaluation_workers values(?,?)',id,scope.modelEvaluationBinding)
+    if (scope?.publicIssueOnly || scope?.modelEvaluationBinding)
       this.run("insert into work_handoffs(child,request,question,checks) values(?,?,?,'[]')", id, causal, objective)
     else if (work) captureHandoff(this, id, parent, peer.id, causal)
     this.queue(

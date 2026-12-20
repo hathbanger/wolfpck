@@ -1396,6 +1396,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   }
   if (action === 'routineSave') return saveRoutine(p,a.settings)
   if (action === 'routineCreate') return createOwnerRoutine(p,a.routine)
+  if (action === 'workshopModelEvaluationRoutineCreate') return createOwnerRoutine(p,a.routine,Date.now(),true)
   if (action === 'routinePause') return pauseRoutine(p,z.boolean().parse(a.paused),Date.now(),a.routine)
   if (action === 'routineRun') return dispatchRoutine(p,Date.now(),uid(a.request),a.routine)
   if (action === 'githubLinkStates') return githubLinkStates(p,a.urls)
