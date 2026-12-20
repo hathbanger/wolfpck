@@ -6,12 +6,13 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { loadImage } from '@napi-rs/canvas'
-import { wolfColors, wolfOutline } from '../ui/wolf-shape.ts'
+import { warlordPath, warlordPaths } from '../runtime/warlord-mark.ts'
+import { publicBrand } from '../runtime/public-brand.ts'
 
 const require = createRequire(import.meta.url)
 const { buildLanding } = require('../site/build-landing.mjs') as { buildLanding(output: string): void }
 
-test('the deployable homepage uses the onboarding ink wolf and is immediately usable', async () => {
+test('the deployable homepage uses the Warlord product mark and is immediately usable', async () => {
   const output = mkdtempSync(join(tmpdir(), 'wolfpck-landing-'))
   try {
     buildLanding(output)
@@ -21,13 +22,17 @@ test('the deployable homepage uses the onboarding ink wolf and is immediately us
     const animated = readFileSync(join(output, 'wolf.svg'), 'utf8')
     assert.match(html, /<h1>Wolfpack<\/h1>/)
     assert.match(html, /Your agent team, built around your work\./)
-    assert.ok(mark.includes(wolfOutline()))
-    assert.ok(mark.includes(wolfColors.ink[0]))
+    assert.ok(mark.includes(warlordPath))
+    assert.ok(mark.includes(publicBrand.mark))
+    assert.match(mark, /fill-rule="evenodd"/)
     assert.match(html, /<svg[^>]+data-wolf>/)
     assert.match(html, /<script defer src="\/wolf-motion.js"/)
-    // The animation must use precisely the same artwork, without mutating its shape.
-    assert.deepEqual(animated.match(/<path[^>]+\/>/g), mark.match(/<path[^>]+\/>/g))
-    assert.deepEqual(html.match(/<path[^>]+\/>/g), mark.match(/<path[^>]+\/>/g))
+    // The animation uses the exact approved outline and transparent cutout paths.
+    for (const path of warlordPaths) {
+      assert.ok(animated.includes(path))
+      assert.ok(html.includes(path))
+    }
+    assert.match(animated, /<mask id="wolf-cutouts"/);
     assert.match(animated, /@media \(prefers-reduced-motion: no-preference\)/)
     assert.match(animated, /@keyframes wolf-blink/)
     assert.match(animated, /@keyframes wolf-attention/)
@@ -42,7 +47,7 @@ test('the deployable homepage uses the onboarding ink wolf and is immediately us
     for (const asset of ['download/index.html', 'plugins/index.html']) {
       const interior = readFileSync(join(output, asset), 'utf8')
       assert.match(interior, /href="\/brand.css"/)
-      assert.match(interior, /src="\/favicon.svg"/)
+      assert.match(interior, /src="\/favicon.svg\?v=warlord"/)
       assert.match(interior, /https:\/\/wolfpck.app\/og.png/)
     }
     for (const asset of ['install.sh', 'instrument-sans.woff2', 'wolf-motion.js']) assert.ok(readFileSync(join(output, asset)).length > 0, asset)

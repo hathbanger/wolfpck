@@ -22,7 +22,7 @@ export function ConnectModel({ model, recheck }: { model?: SetupItem; recheck: (
     <div className="onboarding-connect">
       <div className="onboarding-drag" />
       <section aria-labelledby="onboarding-title">
-        <div className="onboarding-mark"><Face mark /></div>
+        <div className="onboarding-mark"><Face brand /></div>
         <h1 id="onboarding-title">Wolfpack</h1>
         <p className="onboarding-lede">Your agent team, built around your work.</p>
         {!model ? <p role="status" className="onboarding-quiet">Getting ready…</p> : (

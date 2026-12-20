@@ -11,7 +11,8 @@ const wolf = await loadImage(Buffer.from(wolfpackBrandMark))
 const width = 1200, height = 630
 const markCanvas = createCanvas(192,192)
 markCanvas.getContext('2d').drawImage(wolf,0,0,192,192)
-writeFileSync(join(assets,'wolfpack-mark-v3.png'),await markCanvas.encode('png'))
+const markBytes = await markCanvas.encode('png')
+for (const version of [3, 4]) writeFileSync(join(assets,`wolfpack-mark-v${version}.png`),markBytes)
 
 function artwork() {
   const canvas = createCanvas(width,height), ctx = canvas.getContext('2d')
@@ -22,12 +23,13 @@ function artwork() {
 }
 
 const {canvas:blank} = artwork()
-writeFileSync(join(assets,'wolfpack-pages-art-v3.jpg'), await blank.encode('jpeg',{quality:94}))
+const artBytes = await blank.encode('jpeg',{quality:94})
+for (const version of [2, 3, 4]) writeFileSync(join(assets,`wolfpack-pages-art-v${version}.jpg`),artBytes)
 
 for (const [file,title,description] of [
-  ['wolfpack-pages-v3.jpg','Pages','Reports, charts and findings from Wolfpack agents.'],
-  ['wolfpack-council-v3.jpg','Council Watch','Follow your Council’s work as it happens.'],
-  ['wolfpack-interview-v3.jpg','Seat interview','Build a Council delegate that knows your process.'],
+  ['wolfpack-pages','Pages','Reports, charts and findings from Wolfpack agents.'],
+  ['wolfpack-council','Council Watch','Follow your Council’s work as it happens.'],
+  ['wolfpack-interview','Seat interview','Build a Council delegate that knows your process.'],
 ] as const) {
   const {canvas,ctx} = artwork()
   ctx.drawImage(wolf,74,96,60,60)
@@ -52,7 +54,8 @@ for (const [file,title,description] of [
     }
   }
   ctx.fillText(line,78,y)
-  writeFileSync(join(assets,file),await canvas.encode('jpeg',{quality:92}))
+  const bytes = await canvas.encode('jpeg',{quality:92})
+  for (const version of [1, 2, 3, 4]) writeFileSync(join(assets,`${file}-v${version}.jpg`),bytes)
 }
 
 const readmeMark = wolfpackBrandMark.replace('viewBox="0 0 64 64"', 'viewBox="-8 -8 80 80"').replace('<path', `<rect x="-8" y="-8" width="80" height="80" rx="8" fill="${publicBrand.canvas}"/><path`)

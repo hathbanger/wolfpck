@@ -23,7 +23,7 @@ struct PackOpeningView: View {
                             .rotationEffect(.degrees(reduceMotion ? -90 : phase * 240))
                     }
                 }
-                WolfpackFace(palette: palette)
+                WolfpackBrandMark(color: palette.ink)
                     .frame(width: 58, height: 58)
             }
             .frame(width: 112, height: 112)

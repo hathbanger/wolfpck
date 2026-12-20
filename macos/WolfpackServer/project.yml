@@ -23,6 +23,7 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Wolfpack Server
+        CFBundleIconFile: Wolfpack.icns
         LSUIElement: true
         NSHumanReadableCopyright: ""
     settings:

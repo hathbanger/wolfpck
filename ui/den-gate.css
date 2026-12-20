@@ -31,9 +31,6 @@
 .den-wolf {
   fill: var(--ink);
 }
-.den-eye {
-  fill: var(--surface);
-}
 .den-gate h2,
 .den-landing h1 {
   font-size: clamp(28px, 3vw, 38px);

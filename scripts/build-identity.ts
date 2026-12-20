@@ -14,6 +14,7 @@ export const packagedSourcePaths = [
 export const sourceInputPaths = [
   ...packagedSourcePaths.filter(path => path !== 'ui/variants'),
   'ui', 'public', 'console', 'scripts', 'native', 'macos',
+  'brand/wolfpack-warlord.svg',
   'index.html', 'notification-face.html', 'browser.html', 'console.html', 'council-watch.html',
   'vite.config.ts', 'vite.council-watch.config.ts', 'tsconfig.json',
 ]

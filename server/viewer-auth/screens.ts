@@ -19,7 +19,7 @@ body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center
 .card{width:min(420px,100%);padding:36px 32px 28px;border-radius:20px;background:var(--card);border:1px solid var(--line)}
 .mark{width:84px;height:84px;margin:0 auto 20px}
 .mark svg{display:block;width:100%;height:100%}
-@media (prefers-color-scheme:dark){.mark .wolfpack-mark-shape{fill:var(--text)}.mark .wolfpack-mark-eye{fill:var(--card)}}
+@media (prefers-color-scheme:dark){.mark .wolfpack-mark-shape{fill:var(--text)}}
 h1{margin:0 0 6px;text-align:center;font-size:24px;font-weight:700;letter-spacing:-.03em}
 p.lede{margin:0 0 26px;text-align:center;color:var(--muted)}
 .btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:46px;margin:0 0 10px;border-radius:12px;border:1px solid var(--line);background:var(--btn);color:var(--text);
@@ -45,7 +45,7 @@ body.scroll{overflow-y:auto;place-items:start center;padding:40px 24px 64px}
 .top{display:flex;align-items:center;gap:12px;padding-bottom:18px;margin-bottom:26px;border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:650;letter-spacing:-.01em}
 .brand svg{width:30px;height:30px;display:block;flex:none}
-@media (prefers-color-scheme:dark){.brand .wolfpack-mark-shape{fill:var(--text)}.brand .wolfpack-mark-eye{fill:var(--card)}}
+@media (prefers-color-scheme:dark){.brand .wolfpack-mark-shape{fill:var(--text)}}
 .me{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--muted)}
 .me .avatar{width:30px;height:30px;font-size:12px}
 .me button{font:inherit;font-size:12.5px;color:var(--muted);background:none;border:1px solid var(--line);border-radius:999px;padding:6px 11px;cursor:pointer}
@@ -140,11 +140,11 @@ a.chip.mine{color:var(--accent);border-color:var(--ring);text-decoration:none}a.
 
 function frame(nonce: string, title: string, body: string, wide = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><link rel="icon" href="/share-assets/wolfpack-mark-v3.png" type="image/png">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><link rel="icon" href="/share-assets/wolfpack-mark-v4.png" type="image/png">
 <meta name="color-scheme" content="light dark">
 <title>${esc(title)} · Wolfpack</title>
 <meta property="og:title" content="A private Wolfpack page"><meta property="og:description" content="Sign in to view this page.">
-<meta property="og:image" content="/share-assets/wolfpack-pages-v3.jpg"><meta name="twitter:card" content="summary_large_image">
+<meta property="og:image" content="/share-assets/wolfpack-pages-v4.jpg"><meta name="twitter:card" content="summary_large_image">
 <style nonce="${nonce}">${style}</style></head>
 <body${wide ? ' class="scroll"' : ''}><main class="card${wide ? ' wide' : ''}" role="main">${body}</main></body></html>`
 }

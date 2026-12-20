@@ -1,5 +1,20 @@
 import SwiftUI
 
+public struct WolfpackBrandMark: View {
+    private let color: Color
+
+    public init(color: Color) { self.color = color }
+
+    public var body: some View {
+        Image("WarlordMark", bundle: .module)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(color)
+            .accessibilityHidden(true)
+    }
+}
+
 public struct WolfpackWelcomeMark: View {
     private let palette: WolfpackPalette
 
@@ -7,7 +22,7 @@ public struct WolfpackWelcomeMark: View {
 
     public var body: some View {
         VStack(spacing: 12) {
-            WolfpackFace(color: "coral")
+            WolfpackBrandMark(color: palette.ink)
                 .frame(width: 62, height: 62)
                 .frame(width: 92, height: 92)
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 28))

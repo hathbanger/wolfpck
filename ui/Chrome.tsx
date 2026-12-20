@@ -55,19 +55,29 @@ import {
 import { wolfColors } from './wolf-shape'
 import type { Row } from './cards'
 import { wolfStill } from './wolf-shape'
+import { warlordPath, warlordTransform } from '../runtime/warlord-mark.ts'
 import { coatColor, faceTraits } from './face-traits'
 export { coatColor } from './face-traits'
 export function Face({
   agent,
   mark = false,
+  brand = false,
   busy = false,
   className = '',
 }: {
   agent?: Row
   mark?: boolean
+  brand?: boolean
   busy?: boolean
   className?: string
 }) {
+  if (brand) return (
+    <span aria-hidden="true" className={['face', className, busy ? 'working' : ''].join(' ')}>
+      <svg className="wolf-still" viewBox="0 0 64 64" fill="var(--ink)" focusable="false">
+        <path d={warlordPath} fillRule="evenodd" transform={warlordTransform}/>
+      </svg>
+    </span>
+  )
   if (!mark && agent?.chief) return (
     <span aria-hidden="true" className={['face',className,busy ? 'working' : ''].join(' ')}>
       <img className="wolf-still chief-portrait" src={chiefPortrait} alt="" draggable={false}/>

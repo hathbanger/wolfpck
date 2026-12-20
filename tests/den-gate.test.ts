@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import ts from 'typescript-compiler'
-import * as wolfShape from '../ui/wolf-shape.ts'
+import { warlordPath } from '../runtime/warlord-mark.ts'
 import * as denCrest from '../ui/DenCrest.ts'
 
 const require = createRequire(import.meta.url)
@@ -45,11 +45,11 @@ test('a failed open stops the waiting treatment', () => {
   assert.doesNotMatch(html, /den-orbit|Wolfpack is getting an update/)
 })
 
-test('the crest reuses the wolf contour as one closed path', () => {
-  const d = wolfShape.wolfOutline()
-  assert.match(d, /^M32 12\.8C/)
-  assert.match(d, /Z$/)
-  assert.equal(d.match(/C/g)?.length, wolfShape.wolfRightSide.length * 2)
+test('the crest uses the approved product mark with transparent cutouts', () => {
+  const html = renderToStaticMarkup(createElement(denCrest.DenCrest))
+  assert.ok(html.includes(warlordPath))
+  assert.match(html, /fill-rule="evenodd"/)
+  assert.doesNotMatch(html, /den-eye/)
 })
 
 test('only ordinary opening animates, and only when motion is allowed', () => {

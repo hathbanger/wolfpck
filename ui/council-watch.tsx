@@ -113,7 +113,7 @@ function Watch() {
   if (link === 'gone')
     return (
       <section className="empty council-watch-gone" role="status">
-        <Face mark />
+        <Face brand />
         <h2>This watch link is no longer available</h2>
         <p>Ask the person who shared it for a new link.</p>
       </section>
@@ -128,7 +128,7 @@ function Watch() {
     <main>
       <header className="titlebar">
         <div className="pack-title">
-          <Face mark /> Wolfpack Council
+          <Face brand /> Wolfpack Council
         </div>
         <h1 className="council-watch-name">
           {data.name}

@@ -2514,7 +2514,7 @@ function App() {
           page === 'Command Center' ? <CommandCenter key={String(centerAccess.chief)} openChat={openCenterChat} canOpenChief={()=>checkCenterAccess(true)} openPack={id=>selectPack(id,'switcher')} canUseChief={centerAccess.chief}/> : page === 'Workshop setup' ? <WorkshopSetup packs={packs} open={()=>{void openWorkshop().then(directory).catch(e=>E(e.message))}} cancel={()=>Page('Chats')}/> : !pack ? (
           <section className="empty welcome">
             <div className="pack-faces" aria-hidden="true">
-              <Face mark />
+              <Face brand />
               <Face agent={{ name: 'Keeper', avatar: 'K' }} />
             </div>
             <h2>{loading ? 'Opening Wolfpack…' : 'Start your first Pack'}</h2>

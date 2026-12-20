@@ -94,7 +94,7 @@ ${publicBrandFontFace}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Instrument Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
 .topbar{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;justify-content:space-between;padding:10px 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:6px;flex-shrink:0;font-weight:650;font-size:14px;letter-spacing:-.02em}.brand span{color:var(--muted);font-weight:400}
-.brand svg{width:24px;height:24px;flex:none}.brand .wolfpack-mark-shape{fill:var(--text)}.brand .wolfpack-mark-eye{fill:var(--bg)}
+.brand svg{width:24px;height:24px;flex:none}.brand .wolfpack-mark-shape{fill:var(--text)}
 .actions{display:flex;gap:6px;flex-wrap:wrap}.actions a,.actions button{font:inherit;font-size:13px;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;text-decoration:none}
 .actions a:hover,.actions button:hover{border-color:var(--muted)}
 @media (max-width:560px){.topbar{flex-direction:column;align-items:flex-start;padding:12px 20px;gap:8px}.actions{width:100%}}
@@ -156,7 +156,7 @@ export function pageHtml(page: Page, links: Links, nonce: string) {
   const sources = page.sources?.length
     ? `<section><h2>Sources</h2><ul class="sources">${page.sources.map((s) => `<li>${s.url ? `<a href="${esc(s.url)}" rel="nofollow noopener noreferrer">${esc(s.label)}</a>` : esc(s.label)}</li>`).join('')}</ul></section>` : ''
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="/share-assets/wolfpack-mark-v3.png" type="image/png">
+<link rel="icon" href="/share-assets/wolfpack-mark-v4.png" type="image/png">
 <meta name="color-scheme" content="light dark"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <title>${esc(page.title)} · Wolfpack Pages</title>
 ${shareMetadata({surface:'pages',...copy,base:links.url,canonical:links.url,published,imagePath,

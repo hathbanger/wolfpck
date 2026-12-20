@@ -129,7 +129,7 @@ test('a signed-in page sends strangers to sign in, admits Google Workspace cowor
   const md = await fetch(s.base + page + '.md')
   assert.equal(md.status, 401)
   assert.equal((await md.json()).error, 'sign_in_required')
-  const card = await fetch(`${s.base}${page}/card-v3.jpg`)
+  const card = await fetch(`${s.base}${page}/card-v4.jpg`)
   assert.equal(card.status, 200)
   const oldCard = await fetch(`${s.base}${page}/card-v2.jpg`)
   assert.equal(oldCard.status, 200)

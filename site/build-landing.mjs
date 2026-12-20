@@ -3,21 +3,21 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCanvas, GlobalFonts, Path2D } from '@napi-rs/canvas'
-import { wolfColors, wolfOutline } from '../ui/wolf-shape.ts'
+import { publicBrand } from '../runtime/public-brand.ts'
+import { warlordPath, warlordPaths, warlordTransform, warlordPathElement } from '../runtime/warlord-mark.ts'
 
 const site = new URL('./', import.meta.url)
 const require = createRequire(import.meta.url)
 const canvasColor = '#f8fcff'
 const ink = '#1a2536'
 const quiet = '#3b4f68'
-const [coat, , eyes] = wolfColors.ink
-const contour = wolfOutline()
-const eye = 'M-4.25 1.75C-3.6 -0.7 -0.5 -3.1 4.35 -2.1C3.6 0.6 0.2 3.15 -4.25 1.75Z'
+const coat = publicBrand.mark
 const fontFile = require.resolve('@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2')
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-const head = `<path fill="${coat}" d="${contour}"/>`
-const eyePaths = `<path fill="${eyes}" d="${eye}" transform="translate(23.9 28.9) scale(-1 1)"/><path fill="${eyes}" d="${eye}" transform="translate(40.1 28.9)"/>`
-const mark = `${svg}${head}${eyePaths}</svg>`
+const mark = `${svg}${warlordPathElement(coat)}</svg>`
+const shape = (path, fill) => `<path fill="${fill}" d="${path}" transform="${warlordTransform}"/>`
+// The mask animates the actual cutouts. Its resting state is the supplied even-odd mark.
+const cutouts = `<mask id="wolf-cutouts" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><rect width="64" height="64" fill="white"/><g class="wolf-eyes">${shape(warlordPaths[1], 'black')}${shape(warlordPaths[2], 'black')}</g>${shape(warlordPaths[3], 'black')}</mask>`
 
 // Keep the exact same paths in the hero. All motion is internal to the SVG
 // so the asset still works in an ordinary image element, without JavaScript.
@@ -28,7 +28,7 @@ const animatedMark = `${svg}<style>
     animation: wolf-attention 12s ease-in-out infinite;
   }
   .wolf-eyes {
-    transform-origin: 32px 28.9px;
+    transform-origin: 32px 32px;
     animation: wolf-blink 12s ease-in-out infinite;
   }
   @keyframes wolf-attention {
@@ -91,22 +91,15 @@ const animatedMark = `${svg}<style>
     22%, 58% { transform: scaleY(1.25); }
   }
 }
-</style><g class="wolf-head">${head}<g class="wolf-eyes">${eyePaths}</g></g></svg>`
+</style><defs>${cutouts}</defs><g class="wolf-head"><g mask="url(#wolf-cutouts)">${shape(warlordPaths[0], coat)}</g></g></svg>`
 
 function drawMark(ctx, x, y, size) {
   ctx.save()
   ctx.translate(x, y)
-  ctx.scale(size / 64, size / 64)
+  ctx.scale(size / 554, size / 554)
+  ctx.translate(-600, -96)
   ctx.fillStyle = coat
-  ctx.fill(new Path2D(contour))
-  ctx.fillStyle = eyes
-  for (const [offset, scale] of [[23.9, -1], [40.1, 1]]) {
-    ctx.save()
-    ctx.translate(offset, 28.9)
-    ctx.scale(scale, 1)
-    ctx.fill(new Path2D(eye))
-    ctx.restore()
-  }
+  ctx.fill(new Path2D(warlordPath), 'evenodd')
   ctx.restore()
 }
 
