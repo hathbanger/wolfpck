@@ -2731,22 +2731,29 @@ export async function invoke(
       const root = join(p.dir,'..','..')
       let to = String(a.to).trim()
       let person: string | undefined
-      if (!/^U[A-Z0-9]{6,15}$/.test(to) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      const self = /^@?(me|myself|(the )?owner)$/i.test(to)
+      if (!self && !/^U[A-Z0-9]{6,15}$/.test(to) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
         const matches = lookupDossiers(root,p.id,to.replace(/^@/,''))
         if (matches.length!==1) throw new KitError('failed',matches.length ? 'Several people match. Ask the owner which one they mean.'
           : `No contact matches ${to} in People. Ask the owner for their work email or Slack ID.`)
         const match = matches[0]
         person = match.name
         to = match.accounts.find(x=>x.startsWith('slack:'))?.slice(6) || match.email || match.accounts.find(x=>x.startsWith('email:'))?.slice(6) || ''
-        if (!to) throw new KitError('failed',`People has no email or Slack ID for ${match.name}. Ask the owner for one.`)
+        if (!to) throw new KitError('failed',`People has no email or Slack ID for ${match.name}. If this is the owner, send to me. Otherwise ask the owner for one.`)
       }
-      const receipt = await broker('slackDirectMessage',{pack:p.id,...(c.slackOwnerDM ? {scope:c.slackOwnerDM} : {}),input:{to,text:a.text}},signal)
+      const receipt = await broker('slackDirectMessage',{pack:p.id,...(c.slackOwnerDM ? {scope:c.slackOwnerDM} : {}),
+        input:self ? {self:true,text:a.text} : {to,text:a.text}},signal)
       if (receipt.failure) throw new KitError('failed',receipt.failure)
+      if (self) {
+        result.data = {to:'owner',user:receipt.user,channel:receipt.channel,ts:receipt.ts}
+        result.summary = 'Slack delivered the direct message to you, using your paired Slack account.'
+      } else {
       if (person) try {
         rememberPerson(root,p.id,{person,accounts:[`slack:${receipt.user}`]},{source:'owner',label:'Slack, when messaging them'})
       } catch { /* The Slack account link is optional. */ }
       result.data = {to:person ?? to,user:receipt.user,channel:receipt.channel,ts:receipt.ts}
       result.summary = `Slack delivered the direct message to ${person ?? to}.`
+      }
     } else if (t === 'people.lookup' || t === 'people.suggest' || t === 'people.remember' || t === 'people.invite') {
       const owner = p.rows(`select e.id, json_extract(e.body,'$.text') text, m.name
         from segments s join events e on e.task=s.task and e.thread=s.thread

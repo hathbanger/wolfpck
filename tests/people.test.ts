@@ -273,4 +273,19 @@ test('an owner chat can create a teammate invite link and DM it on Slack, and th
   const refused = await run(ask,'slack.dm',{to:'nobody@example.test',text:'hi'})
   assert.equal(refused.outcome,'failed')
   assert.match(refused.summary,/No active Slack member/)
+
+  for (const to of ['me','@me','myself','the owner']) {
+    const self = await run('Send me the report on Slack','slack.dm',{to,text:'Your report'})
+    assert.equal(self.outcome,'ok',self.summary)
+    assert.deepEqual(calls.at(-1),{op:'slackDirectMessage',args:{pack:pack.id,input:{self:true,text:'Your report'}}})
+    assert.equal((self.data as {to:string}).to,'owner')
+  }
+  assert.equal((await run('Send me the report on Slack','slack.dm',{to:'me',text:'x'},false)).outcome,'denied')
+
+  rememberPerson(root,pack.id,{person:'Andrew Owner'},{source:'owner'})
+  const before = calls.length
+  const named = await run('Send me the report on Slack','slack.dm',{to:'Andrew Owner',text:'x'})
+  assert.equal(named.outcome,'failed')
+  assert.match(named.summary,/send to me/)
+  assert.equal(calls.length,before,'A display-name match never becomes a self DM')
 })

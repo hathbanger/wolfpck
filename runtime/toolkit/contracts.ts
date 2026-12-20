@@ -220,7 +220,7 @@ export const catalog = {
     {action:z.enum(['latest_alert','react_to_latest_alert']),
       channel:z.string().trim().regex(/^#?[a-zA-Z0-9_-]{1,80}$/),emoji:z.string().regex(/^[a-z0-9_+-]{1,60}$/).optional()}),timeoutMs:40000},
   'slack.dm': {...tool('Connectors','Slack','direct message',
-    'Send a Slack direct message to a workspace member at the owner’s request. to is a People contact name, their work email, or a Slack member ID (U…). Write the whole message in text. Only send what the owner asked for; never message people on your own initiative.',
+    'Send a Slack direct message to a workspace member at the owner’s request. to is me for the owner (their paired Slack account; never ask the owner for their own ID), a People contact name, their work email, or a Slack member ID (U…). Write the whole message in text. Only send what the owner asked for; never message people on your own initiative.',
     {to:z.string().trim().min(1).max(254), text:z.string().trim().min(1).max(3000)}),timeoutMs:40000},
   'people.invite': tool('Team','People','contacts',
     'Create a one-time invite link that lets a teammate sign in with Google or GitHub and fill in, fix and confirm their own profile. Creates the contact if new. Works once and expires in 7 days. Share it only with that person.',
