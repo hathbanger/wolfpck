@@ -100,6 +100,41 @@ test('a previously committed operation fences a new provider session and keeps t
   assert.equal(p.rows('select * from subscription_recovery_tasks').length,0)
 })
 
+test('revoking a fallback after an effect holds the same task without replaying its receipt',async t=>{
+  let {p,dir,id,thread,member}=packFixture(t)
+  t.after(()=>p.db.close())
+  setRecoveryPolicy(p,member,policy)
+  const task=p.message(thread,'Complete the synthetic task without repeating effects.',true)
+  const root=p.one('select root from tasks where id=?',task).root
+  const receipt=uuid()
+  const calls:string[]=[]
+  const engine=()=>new Engine(new Set([p]),async(_op,args)=>{
+    calls.push(args.binding.provider)
+    if(args.binding.provider===primary.provider && calls.length===1) throw quota
+    if(args.binding.provider===fallback.provider){
+      p.run("insert into operations values(?,?,'note.create','{}','completed')",receipt,task)
+      throw Error('Stopped after the committed fixture operation.')
+    }
+    return fixture(args.binding.model)
+  })
+
+  await engine().run(p,p.claim()!,new AbortController())
+  await engine().run(p,p.claim()!,new AbortController())
+  assert.equal(p.one('select state from tasks where id=?',task).state,'blocked')
+  setRecoveryPolicy(p,member,null)
+  p.db.close()
+  p=new Pack(dir,id)
+
+  p.retry(task,true)
+  assert.equal(p.one("select state from tasks where id=?",task).state,"queued")
+  await engine().run(p,p.claim()!,new AbortController())
+  assert.deepEqual(calls,[primary.provider,fallback.provider])
+  assert.deepEqual({...p.one('select root,state from tasks where id=?',task)},{root,state:'blocked'})
+  assert.deepEqual(p.rows('select id,state from operations where task=?',task).map(r=>[r.id,r.state]),[[receipt,'completed']])
+  const held=p.one("select body from events where task=? and kind='model_recovery' and json_extract(body,'$.decision')='held'",task)
+  assert.equal(JSON.parse(held.body).reason,'fallback-no-longer-authorized')
+})
+
 test('fast conversation automatically advances through qualified alternates with actual diagnostics',async t=>{
   const {p,thread,member}=packFixture(t)
   setRecoveryPolicy(p,member,{...policy,chat:[other,fallback]})

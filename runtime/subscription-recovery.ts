@@ -99,13 +99,23 @@ export function cleanRecoveryTask(p: Pack, task: { id: string; root: string }) {
     limit 1`, task.root, task.root, task.root, task.id, task.root, task.root, task.root, task.root).length
 }
 export function recoveryForTask(p: Pack, task: {id:string; root:string; owner:string}, preferred: Selection) {
+  const row = p.rows('select body from subscription_recovery_tasks where task=?',task.id)[0]
   const policy = policyFor(p,task.owner,preferred)
-  if (!policy) return
-  const pinned = alternative.safeParse(parse(p.rows('select body from subscription_recovery_tasks where task=?',task.id)[0]?.body))
-  if (pinned.success && policy.work.some(option=>same(option,pinned.data)) && enabled(p,task.owner,pinned.data) &&
-      (!coolingDown(p,task.owner,pinned.data.provider) || !cleanRecoveryTask(p,task))) return pinned.data
-  if (!cleanRecoveryTask(p,task)) return
+  if (!row && !policy) return
+  const pinned = alternative.safeParse(parse(row?.body))
+  const authorized = pinned.success && policy?.work.some(option=>same(option,pinned.data)) && enabled(p,task.owner,pinned.data)
+  if (authorized && !coolingDown(p,task.owner,pinned.data.provider)) return {kind:'use',binding:pinned.data} as const
+  if (!cleanRecoveryTask(p,task)) {
+    // Revocation cannot silently open a different harness over already-started
+    // work. Retain the pin so future claims see the same fence after restart.
+    if (authorized) return {kind:'use',binding:pinned.data} as const
+    if (row) return {kind:'held',binding:pinned.success ? pinned.data : undefined} as const
+    return
+  }
   const next = nextRecoveryBinding(p,task.owner,preferred,'work')
-  if (next) p.run('insert or replace into subscription_recovery_tasks values(?,?)',task.id,JSON.stringify(next))
-  return next
+  if (next) {
+    p.run('insert or replace into subscription_recovery_tasks values(?,?)',task.id,JSON.stringify(next))
+    return {kind:'use',binding:next} as const
+  }
+  if (row) p.run('delete from subscription_recovery_tasks where task=?',task.id)
 }

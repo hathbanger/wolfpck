@@ -477,7 +477,8 @@ export class Engine {
     let tier = taskTier(p, t.id, String(binding.provider))
     if (tier === 'light') binding = lightBinding(p, binding)
     else if (routineTask(p, t) && !nativeModelReview(p, t.id)) binding = routineBinding(binding)
-    const recovered = recoveryForTask(p,{id:t.id,root:t.root,owner:t.owner},preferred)
+    const recovery = recoveryForTask(p,{id:t.id,root:t.root,owner:t.owner},preferred)
+    const recovered = recovery?.kind === 'use' ? recovery.binding : undefined
     if (recovered) binding = recovered as typeof binding
     const remainingMs = Math.max(1, limits.computeMs * root.budget_windows - root.ms)
     const deadline = awakeNow() + remainingMs
@@ -490,6 +491,18 @@ export class Engine {
     const automaticReview = workshopOf(p) === p && p.rows('select 1 from dexter_jobs where task=?',t.id).length > 0
     const reflection = memoryReviewForTask(p, t.id)
     try {
+      if (recovery?.kind === 'held') {
+        p.tx(() => {
+          p.guard(t)
+          const text = 'The previous fallback is no longer authorized. No new model ran. Reconcile this task’s recorded actions before moving it to another provider.'
+          p.event(ch.id,t.id,'system','model_recovery',{decision:'held',from:recovery.binding,reason:'fallback-no-longer-authorized',text})
+          p.finish(t,'blocked')
+          failWorkWatchDelivery(p,t.id,text)
+          if (p.rows('select 1 from watch_care_jobs where task=?',t.id).length) recordUnreportedCare(p,t.id,text)
+          else p.event(ch.id,t.id,'system','error',{text})
+        })
+        return
+      }
       const slackChannel = slackChannelTask(p,t.root)
       if (slackChannel) {
         await runSlackChannelTask(p,t,binding,slackChannel,agent,this.broker,controller.signal,deadline)
