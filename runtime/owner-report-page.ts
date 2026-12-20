@@ -107,7 +107,7 @@ export function readOwnerReportPage(p: Pack, id: string, deviceScope?: { thread:
     join active_threads h on h.id=t.thread and h.owner=t.owner and h.peer is null
     where r.id=? and not exists(select 1 from groups where id=h.id)
       and (? is null or (t.thread=? and e.kind='text' and (
-        json_extract(e.body,'$.ownerReportAuthorized')=1 or
+        json_extract(e.body,'$.ownerReportAuthorized')=1 or json_extract(e.body,'$.peopleOwner')=1 or
         (?=1 and json_type(e.body,'$.chiefConnector')='text'))))
       and not context_expired(s.id)
       and not expired_task(t.id)

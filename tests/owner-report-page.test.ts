@@ -468,3 +468,25 @@ test('a late explicit chat override stays in the original task and sends detail 
   const replies = p.rows("select json_extract(body,'$.text') text from events where task=? and author=? and kind='text'",task.id,task.owner)
   assert.deepEqual(replies.map(r=>r.text),[result])
 })
+
+test('a Page from a desktop personal-chat request opens on the owner’s phone, and an unmarked request still does not', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-owner-page-desktop-'))
+  const p = new Pack(dir, uuid(), 'Desktop owner Pack')
+  t.after(() => { p.db.close(); rmSync(dir,{recursive:true,force:true}) })
+  const full = '# Morning brief\n\n' + Array.from({length:44},(_,index)=>`- Desktop finding ${index}.`).join('\n')
+  async function pageFor(options: Record<string, unknown>) {
+    const thread = p.agent(`Agent ${uuid().slice(0,4)}`,'Assistant','A',binding)
+    const request = 'Give me a report on this morning.'
+    const original = p.tx(() => acceptConversationMessage(p,thread,uuid(),request,options))
+    p.tx(() => trackConversationWork(p,thread,original.id,request))
+    const task = p.tx(()=>p.claim())!
+    await new Engine(new Set([p]),async () => workerReply(full)).run(p,task,new AbortController())
+    const reply = JSON.parse(p.one("select body from events where task=? and author=? and kind='text'",task.id,task.owner).body)
+    return { thread, id: reply.ownerPage as string }
+  }
+  const desktop = await pageFor({ peopleOwner: true })
+  assert.equal(readOwnerReportPage(p, desktop.id, { thread: desktop.thread })?.result, full)
+  assert.equal(readOwnerReportPage(p, desktop.id, { thread: uuid() }), undefined)
+  const unmarked = await pageFor({})
+  if (unmarked.id) assert.equal(readOwnerReportPage(p, unmarked.id, { thread: unmarked.thread }), undefined)
+})
