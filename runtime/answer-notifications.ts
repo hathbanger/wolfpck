@@ -54,13 +54,43 @@ export function directAnswer(p: Pack, thread: string, event: string, force = fal
   if (!origin) return
   const source = JSON.parse(origin.body)
   if (typeof source.text !== 'string' || source.lane === 'operator' || source.chiefConnector || source.slackOwnerDM || source.telegramOwner || source.connectedAssignment) return
-  if (!force && source.peopleOwner !== 1 && source.ownerReportAuthorized !== 1 && source.nativeOwnerAnswer !== 1 && source.chiefDirectOwnerAmendment !== true) return
-  if (!force && !isDirectQuestion(source.text)) return
+  const outcome = resolution(p,row,source)
+  if (outcome === 'skip' && !force) return
+  const resolved = outcome === 'skip' ? undefined : outcome
+  if (!force && !resolved && source.peopleOwner !== 1 && source.ownerReportAuthorized !== 1 && source.nativeOwnerAnswer !== 1 && source.chiefDirectOwnerAmendment !== true) return
+  if (!force && !resolved && !isDirectQuestion(source.text)) return
   const text = scrub(body.text).replace(/\[([^\]\n]+)\]\(https?:\/\/[^)\s]+\)/g,'$1').replace(/\*\*|__|`/g,'').replace(/\s+/g,' ').trim()
   if (!text) return
   const chars = Array.from(text)
+  if (resolved) {
+    const {label,status} = typeof resolved === 'string' ? {label:resolved,status:'Resolved'} : resolved
+    const line = Array.from(label+' · '+text)
+    return {pack:p.id,thread,event,title:String(row.name)+' · '+status,body:line.length>240 ? line.slice(0,239).join('').trimEnd()+'…' : line.join(''),
+      answerMode: force ? 'manual' : 'automatic'}
+  }
   return {pack:p.id,thread,event,title:String(row.name),body:chars.length>240 ? chars.slice(0,239).join('').trimEnd()+'…' : text,
     answerMode: force ? 'manual' : 'automatic'}
+}
+
+// Work the owner unblocked, by answering its question or handing it to
+// Workshop, gets one alert when it finishes: on the final reply of the task
+// that resumed, or on Workshop's reply when nothing else will resume.
+function resolution(p: Pack, row: Record<string, any>, source: Record<string, any>): string | {label:string,status:string} | 'skip' | undefined {
+  if (!row.task) return
+  const last = p.rows(`select max(rowid) n from events where task=? and author=? and kind='text'`,row.task,row.owner)[0]?.n
+  const title = () => String(p.rows('select coalesce(display_title,input) title from tasks where id=?',row.task)[0]?.title ?? '').replace(/\s+/g,' ').slice(0,80)
+  if (typeof source.ownerHandoff === 'string') {
+    if (last !== row.rowid) return 'skip'
+    const handoff = p.rows("select 1 from sqlite_master where type='table' and name='workshop_owner_handoffs'").length
+      ? p.rows('select card,returned,resumed from workshop_owner_handoffs where id=?',source.ownerHandoff)[0] : undefined
+    if (!handoff || handoff.card || handoff.resumed) return 'skip'
+    return handoff.returned == null ? 'skip' : {label:'Workshop reported back',status:'Back with you'}
+  }
+  const answered = p.rows(`select 1 from cards where task=? and kind='input' and state='submitted' limit 1`,row.task).length ||
+    p.rows(`select 1 from events where task=? and author='system' and json_extract(body,'$.ownerHandoff') is not null
+      and json_extract(body,'$.resumed')=1 limit 1`,row.task).length
+  if (!answered) return
+  return last === row.rowid ? title() || 'Done' : 'skip'
 }
 
 export function directAnswerForPush(p: Pack, thread: string, event: string, force: boolean) {

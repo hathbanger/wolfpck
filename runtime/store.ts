@@ -60,7 +60,7 @@ import { agentInstructionMigration } from './agent-instructions.ts'
 import { workspaceMigration, migrateWorkspaceLocation } from './pack-config.ts'
 import { readAccountPacket } from './account-packet.ts'
 import { inheritAccess, migrateNestedSourceLineage } from './toolkit/access.ts'
-import { chatRoutineControlsSchema, chatRoutineMigration } from './chat-routines.ts'
+import { chatRoutineControlsSchema, chatRoutineMigration, staleRoutineTick } from './chat-routines.ts'
 import { slackReportRoutineSchema } from './slack-report-routines.ts'
 import { chiefReleaseGoalMigration, releaseGoalMigration, releaseGoalWakeMigration, wakeReleaseGoalFromTeammate } from './release-goals.ts'
 import { sentryPrReviewSchema } from './sentry-pr-reviews.ts'
@@ -1324,6 +1324,8 @@ export class Pack {
       "select t.*,h.peer,a.name from tasks t join active_threads h on h.id=t.thread join agents a on a.id=t.owner join roots r on r.id=t.root where t.id=? and r.cancelled=0 and t.state in ('interrupted','blocked')",
       id,
     )
+    const stale = staleRoutineTick(this,id)
+    if (stale) throw Error(stale+' Ask again if you still need it.')
     const paced = this.rows(`select o.id,o.body,o.state from team_message_batches b join outbox o on o.id=b.latest where b.task=?`,id)[0]
     if (paced) {
       const note = envelope.parse(JSON.parse(paced.body))

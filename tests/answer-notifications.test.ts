@@ -99,3 +99,24 @@ test('a fast answer and a native Chief answer use the exact persisted reply',asy
   const event=center.one("select id from events where task=? and author=? and kind='text'",task,chief.member).id
   assert.deepEqual(directAnswer(center,chief.thread,event),{pack:center.id,thread:chief.thread,event,title:'Chief',body:'The checks passed.',answerMode:'automatic'})
 })
+
+test('work the owner unblocked by answering its question sends one resolved alert on its final reply', t=>{
+  const base=mkdtempSync(join(tmpdir(),'answer-resolved-'))
+  const p=new Pack(base,randomUUID(),'Test Pack')
+  t.after(()=>{p.db.close();rmSync(base,{recursive:true,force:true})})
+  const thread=p.agent('Kestrel','iOS engineer','K',binding)
+  const member=p.one('select owner from threads where id=?',thread).owner
+  const id=p.message(thread,'Add 5617994994 as approved for you to DM',true)
+  const claim=p.claim()!;assert.equal(claim.id,id)
+  const card=p.card(claim,'input',{question:'Which account?'})
+  p.run("update cards set state='submitted',answer=? where id=?",JSON.stringify({answer:'Approve it'}),card)
+  const interim=p.event(thread,id,member,'text',{text:'Approving it now.'})
+  const final=p.event(thread,id,member,'text',{text:'Approved. It can DM you on Telegram.'})
+  p.tx(()=>p.finish(claim,'completed'))
+  assert.equal(directAnswer(p,thread,interim),undefined)
+  assert.deepEqual(directAnswer(p,thread,final),{pack:p.id,thread,event:final,title:'Kestrel · Resolved',
+    body:'Add 5617994994 as approved for you to DM · Approved. It can DM you on Telegram.',answerMode:'automatic'})
+  const plain=p.message(thread,'Tidy the release notes',true);const c=p.claim()!;assert.equal(c.id,plain)
+  const done=p.event(thread,plain,member,'text',{text:'Tidied.'});p.tx(()=>p.finish(c,'completed'))
+  assert.equal(directAnswer(p,thread,done),undefined,'work nobody unblocked stays quiet')
+})

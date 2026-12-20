@@ -194,6 +194,37 @@ export function manageChatRoutines(
 
 // Claim an occurrence and enqueue its normal agent turn in one transaction.
 // Sleeping skips missed slots, and a busy chat never accumulates routine turns.
+// A failed run is out of date once a later run of the same routine exists,
+// or the routine has finished and the run's own interval has passed.
+// Resuming it would replay a check nobody is waiting for.
+export function staleRoutineTick(p: Pack, task: string, now = Date.now()) {
+  const t = p.rows(`select x.slot,r.stopped,r.next_at,coalesce(c.every_minutes,r.every_minutes) every,
+      coalesce(c.first_at,r.first_at) first,s.scheduled_at,
+      exists(select 1 from slack_report_routines w where w.routine=r.id) wall,
+      exists(select 1 from work_watches w where w.routine=r.id) watch,
+      exists(select 1 from chat_routine_ticks later where later.routine=r.id and later.slot>x.slot) superseded
+    from chat_routine_ticks x join chat_routines r on r.id=x.routine
+    left join chat_routine_controls c on c.routine=r.id
+    left join chat_routine_tick_schedule s on s.task=x.task where x.task=?`, task)[0]
+  if (!t) return
+  if (t.superseded) return 'A later run of this routine replaced it.'
+  if (t.watch || (!t.stopped && t.next_at !== null)) return
+  const width = t.wall ? 24 * 60 * minute : Number(t.every) * minute
+  const scheduled = t.scheduled_at ?? Number(t.first) + (Number(t.slot) - 1) * width
+  if (now > scheduled + width) return 'This routine has finished, and this run is out of date.'
+}
+
+export function closeStaleRoutineTicks(p: Pack, now = Date.now()) {
+  let closed = 0
+  for (const row of p.rows(`select t.id,t.root from chat_routine_ticks x join tasks t on t.id=x.task
+    join roots r on r.id=t.root where t.state in ('blocked','interrupted') and r.cancelled=0`)) {
+    if (!staleRoutineTick(p, row.id, now)) continue
+    p.tx(() => p.cancel(row.root))
+    closed++
+  }
+  return closed
+}
+
 export function dispatchChatRoutine(p: Pack, now = Date.now()) {
   const r = p.rows(
     `select r.*,src.root,coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,

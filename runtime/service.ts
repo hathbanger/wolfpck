@@ -95,7 +95,7 @@ import { chiefReleaseGoalCommand, syncChiefReleaseGoals } from './chief-release-
 import { chiefTaskAmendment, isChiefTaskAmendment } from './chief-task-amendments.ts'
 import { continueOwnerGoal, namedOwnerGoal, registerOwnerGoal } from './durable-goals.ts'
 import { dispatchReleaseGoal, isReleaseGoalCommand, releaseGoalCommand } from './release-goals.ts'
-import { chatRoutineList, dispatchChatRoutine, stopChatRoutine } from './chat-routines.ts'
+import { chatRoutineList, closeStaleRoutineTicks, dispatchChatRoutine, stopChatRoutine } from './chat-routines.ts'
 import { checkWorkWatchNow } from './work-watches.ts'
 import { controlOwnerRoutine, createOwnerRoutine } from './owner-routines.ts'
 import { acceptSlackReportRequest, loadSlackReportRecovery, slackReportIngress } from './slack-report-ingress.ts'
@@ -2817,8 +2817,6 @@ const indexTimer = setInterval(() => {
     nextLeadershipReportSync = Date.now() + 15_000
     try { syncRoutineLeadershipReports(packs) }
     catch (error) { console.error('Routine report delivery:', error instanceof Error ? error.message : 'unexpected error') }
-    try { if (workshop) syncOwnerHandoffs(workshop) }
-    catch (error) { console.error('Workshop owner hand-offs:', error instanceof Error ? error.message : 'unexpected error') }
     try { if (workshop) syncImpactReports(workshop,packs) }
     catch (error) { console.error('Workshop impact report delivery:', error instanceof Error ? error.message : 'unexpected error') }
   }
@@ -2830,6 +2828,8 @@ const indexTimer = setInterval(() => {
     for (const notice of chiefFeed.collect(commandCenter)) host.chiefNotice?.(notice)
   }
   if (workshop) {
+    try { syncOwnerHandoffs(workshop) }
+    catch (error) { console.error('Workshop owner hand-offs:', error instanceof Error ? error.message : 'unexpected error') }
     try { dispatchMemoryReviews(workshop, packs) }
     catch (error) { console.error('Workshop memory scheduler:', error instanceof Error ? error.message : 'unexpected error') }
     try { dispatchAutonomy(workshop,packs);dispatchSkillScout(workshop) }
@@ -2858,6 +2858,8 @@ const indexTimer = setInterval(() => {
     dispatchRoutine(p)
     dispatchRoutine(p,Date.now(),undefined,githubRoutine)
     dispatchChatRoutine(p)
+    try { closeStaleRoutineTicks(p) }
+    catch (error) { console.error('Routine cleanup:', error instanceof Error ? error.message : 'unexpected error') }
     if (p!==workshop && p!==commandCenter)
       void syncSlackReportRequests(p).catch(()=>console.error('Slack report registration failed.'))
     dispatchReleaseGoal(p)

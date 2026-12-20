@@ -14,6 +14,14 @@ export function installOwnerHandoffs(w: Pack) {
   w.run(`create table if not exists workshop_owner_handoffs(id text primary key, source_pack text not null, source_task text not null,
     source_thread text not null, source_member text not null, card text, card_version integer, task text not null,
     returned integer, created integer not null)`)
+  if (!w.rows("select 1 from pragma_table_info('workshop_owner_handoffs') where name='resumed'").length)
+    w.run('alter table workshop_owner_handoffs add column resumed integer')
+}
+
+function assignmentTitle(task: Row) {
+  const input = String(task.input ?? '').replace(/^\/goal\s+/i, '').replace(/\s+/g, ' ').trim()
+  const display = String(task.display_title ?? '').replace(/\s+/g, ' ').trim()
+  return (display.length >= 40 || !input ? display : input).slice(0, 240)
 }
 
 function pendingQuestion(p: Pack, task: string) {
@@ -41,7 +49,7 @@ export function ownerHandoff(w: Pack, packs: Iterable<Pack>, input: { pack: stri
     order by rowid desc limit 1`, source.id, source.owner)[0]?.text as string | undefined
   const note = input.note ? scrub(input.note).slice(0, 1200) : undefined
   const packName = String(p.one('select name from pack').name)
-  const title = String(source.display_title ?? source.input).replace(/\s+/g, ' ').slice(0, 200)
+  const title = assignmentTitle(source)
   const brief = [
     `Owner hand-off ${id.slice(0, 8)}: The owner handed you a stuck assignment from ${source.member_name} in ${packName}. Take it over and resolve it.`,
     `Assignment: ${scrub(title)}`,
@@ -49,7 +57,9 @@ export function ownerHandoff(w: Pack, packs: Iterable<Pack>, input: { pack: stri
     question ? `${source.member_name} asked the owner: ${scrub(question.text)}` : undefined,
     !question && failure ? `Latest from ${source.member_name}: ${scrub(failure).slice(0, 1500)}` : undefined,
     note ? `Owner's note: ${note}` : undefined,
-    'Use the context you can read to decide or unblock it yourself. Only ask the owner if a decision is genuinely theirs. End with a short result: what you decided or changed, and what the agent should do next.',
+    question
+      ? 'Answer the question yourself from the context you can read. Only leave it to the owner if the decision is genuinely theirs. Your final reply goes to the agent as the answer.'
+      : `Do the work that unblocks it: read the source, fix or verify what is missing, and supply the evidence ${source.member_name} needs. A plan or status summary does not count. When you finish, ${source.member_name} resumes with your final reply, so end with what you changed or verified and what is left for ${source.member_name}.`,
   ].filter(Boolean).join('\n\n')
   const record = w.tx(() => {
     const raced = w.rows('select * from workshop_owner_handoffs where id=? and returned is null', id)[0]
@@ -90,19 +100,26 @@ export function syncOwnerHandoffs(w: Pack, now = Date.now()) {
     const result = row.state === 'completed' && reply ? scrub(reply).slice(0, 2400)
       : `Workshop couldn't finish this (${row.state}). It's back with you.`
     p.tx(() => {
-      const event = stableId(['owner-handoff-result', row.id, row.task])
-      if (!p.rows('select 1 from events where id=?', event).length)
-        p.event(String(row.source_thread), String(row.source_task), 'system', 'text', { text: 'Workshop · ' + result, ownerHandoff: row.id }, event)
+      let resumed = false
       if (row.state === 'completed' && row.card) {
         const card = p.rows(`select c.id from cards c join tasks t on t.id=c.task join roots r on r.id=t.root
           where c.id=? and c.version=? and c.state='pending' and t.state='waiting_for_input' and r.cancelled=0`, row.card, row.card_version)[0]
         if (card) {
           p.run("update cards set state='submitted', answer=? where id=?", JSON.stringify({ answer: result, ownerHandoff: row.id }), row.card)
-          p.run("update tasks set state='queued', input=? where id=? and state='waiting_for_input'",
-            'Workshop handled your question for the owner. Continue with this: ' + result, row.source_task)
+          resumed = !!p.run("update tasks set state='queued', input=? where id=? and state='waiting_for_input'",
+            'Workshop handled your question for the owner. Continue with this: ' + result, row.source_task).changes
         }
+      } else if (row.state === 'completed') {
+        try {
+          p.retry(String(row.source_task))
+          resumed = ['queued', 'waiting_for_teammate'].includes(String(p.one('select state from tasks where id=?', row.source_task).state))
+        } catch { resumed = false }
       }
+      const event = stableId(['owner-handoff-result', row.id, row.task])
+      if (!p.rows('select 1 from events where id=?', event).length)
+        p.event(String(row.source_thread), String(row.source_task), 'system', 'text',
+          { text: 'Workshop · ' + result + (row.state === 'completed' && !resumed ? ' It’s back with you.' : ''), ownerHandoff: row.id, resumed }, event)
+      w.run('update workshop_owner_handoffs set returned=?, resumed=? where id=?', now, resumed ? 1 : 0, row.id)
     })
-    w.run('update workshop_owner_handoffs set returned=? where id=?', now, row.id)
   }
 }

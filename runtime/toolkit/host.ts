@@ -342,6 +342,9 @@ export function connectedDeliveryRequests(p:Pack, task:string, thread:string, ch
 
 // An exact owner-authored message needs no generated text. Still run the
 // normal tool so current grants, pinned recipients and durable receipts apply.
+const channelLabel = (channel: string) =>
+  ({slack:'Slack',telegram:'Telegram',x:'X',email:'email',agentmail:'email',imessage:'iMessage',discord:'Discord'} as Record<string,string>)[channel.toLowerCase()] ?? channel
+
 export async function sendLiteralConnectedMessage(p:Pack, c:Principal, task:Row, opened:()=>void, signal:AbortSignal) {
   if (!c.connectedSend || c.explicitNativeX || c.scheduled && /\r?\n\s*\r?\n/u.test(task.input)) return
   const telegram = telegramTaskScope(p,c.root)
@@ -354,11 +357,12 @@ export async function sendLiteralConnectedMessage(p:Pack, c:Principal, task:Row,
     const result = await invoke(p,c,'connections.send',{action:'send',recipient:request.recipient},signal)
     const parsed = connectedMessageResult.safeParse(result.data)
     const receipt = parsed.success ? parsed.data : undefined
-    const summary = receipt?.state==='sent' && (!receipt.receipt || !receipt.reference)
-      ? 'Delivery is unconfirmed. The provider receipt or message reference is missing.'
-      : result.summary
-    answers.push(request.recipient+' — '+summary+
-      (receipt?.receipt ? ' (receipt '+receipt.receipt+(receipt.reference ? ', provider reference '+receipt.reference : '')+').' : ''))
+    const who = /^(me|myself|(the )?owner)$/i.test(request.recipient.trim()) ? 'you' : request.recipient
+    const via = channelLabel(String(request.channel))
+    answers.push(receipt?.state==='sent'
+      ? receipt.receipt && receipt.reference ? `Sent to ${who} on ${via}.`
+        : `I sent it to ${who} on ${via}, but delivery is unconfirmed: the provider returned no message reference.`
+      : `Not sent to ${who} on ${via}. ${result.summary}`)
   }
   return answers.join('\n')
 }

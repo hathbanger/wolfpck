@@ -113,7 +113,7 @@ test('the contextual self-DM sends one exact stored link and receives one pinned
   await engine.run(pack,resumed,new AbortController())
   assert.deepEqual(conversation,['owner-fixture-dm:'+page.url])
   assert.equal(pack.one('select state from tasks where id=?',task.id).state,'completed')
-  assert.match(pack.one("select json_extract(body,'$.text') text from events where task=? and author=? and kind='text' order by rowid desc limit 1",task.id,member).text,/confirmed delivery.*provider reference fixture-ts-1/i)
+  assert.match(pack.one("select json_extract(body,'$.text') text from events where task=? and author=? and kind='text' order by rowid desc limit 1",task.id,member).text,/^Sent to you on /)
   assert.equal(pack.one('select native from segments where task=?',task.id).native,null)
   assert.equal(pack.one('select count(*) n from pages').n,1)
   const repeat=await send(delivery,new AbortController().signal)
@@ -353,7 +353,7 @@ test('a paired Slack owner literal replays through the live tool even after a hi
   assert.deepEqual(sent,['42:The report is ready.'])
   assert.equal(source.one('select state from tasks where id=?',current.id).state,'completed')
   const reply=source.one("select json_extract(body,'$.text') text from events where task=? and author=? and kind='text' order by rowid desc limit 1",current.id,current.owner).text
-  assert.match(reply,/confirmed delivery.*receipt/i)
+  assert.equal(reply,'Sent to you on Telegram.')
   assert.equal(source.one('select native from segments where task=?',current.id).native,null,'A host-only delivery is not a resumable model session.')
   assert.equal(source.one("select count(*) n from kit_activity where root=? and tool='connections.send' and outcome='ok'",current.root).n,1)
 })
@@ -389,7 +389,7 @@ test('Chief dispatches an exact owner message to the owning Pack, which sends an
   assert.equal(team.one('select state from tasks where id=?',worker.id).state,'completed')
   assert.equal(team.one("select count(*) n from kit_activity where root=? and tool='connections.send' and outcome='ok'",worker.root).n,1)
   const reply=team.one("select json_extract(body,'$.text') text from events where task=? and author=? and kind='text' order by rowid desc limit 1",worker.id,member).text
-  assert.match(reply,/confirmed delivery.*provider reference 123/i)
+  assert.equal(reply,'Sent to you on Telegram.')
 })
 
 test('verified account aliases share one occurrence receipt and the same report body, with final authorization',async t=>{
