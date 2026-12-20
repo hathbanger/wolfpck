@@ -32,6 +32,42 @@ public enum PackOwnerQuestion: Equatable, Sendable {
         }
     }
 
+    /// Only small, ordinary owner questions can be answered without opening the whole card.
+    public struct Inline: Equatable, Sendable {
+        public struct Choice: Equatable, Sendable {
+            public let label: String
+            public let answer: String
+        }
+
+        public let card: String
+        public let version: Int
+        public let choices: [Choice]
+
+        init?(card: JSONValue, status: PackOwnerQuestion?) {
+            guard status == .pending, let id = card["id"]?.string,
+                  let version = card["version"]?.number.flatMap({ Int(exactly: $0) }),
+                  let scope = card["scope"],
+                  !Self.flag(scope["behaviorDecision"]), !Self.flag(scope["packMessageBody"]),
+                  let answers = scope["answers"]?.array, (1...3).contains(answers.count) else { return nil }
+            let values = answers.compactMap(\.string)
+            guard values.count == answers.count, Set(values).count == values.count,
+                  values.allSatisfy({ Self.hasText($0) && $0.utf16.count <= 2000 }) else { return nil }
+            let labels = scope["answerLabels"]?.array?.compactMap(\.string) ?? []
+            let useLabels = labels.count == values.count && Set(labels).count == labels.count && labels.allSatisfy(Self.hasText)
+            self.card = id
+            self.version = version
+            self.choices = values.enumerated().map { index, answer in
+                Choice(label: useLabels ? labels[index] : answer, answer: answer)
+            }
+        }
+
+        private static func hasText(_ text: String) -> Bool {
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        private static func flag(_ value: JSONValue?) -> Bool { value?.bool == true || value?.number == 1 }
+    }
+
     public static func cancelledRoots(in snapshot: PackSnapshot) -> Set<String> {
         Set((snapshot.raw["roots"]?.array ?? []).compactMap { row -> String? in
             row["cancelled"]?.bool == true || row["cancelled"]?.number == 1 ? row["id"]?.string : nil

@@ -22,6 +22,7 @@ public enum PackInbox {
         public let title: String
         public let detail: String?
         public let opensOnPhone: Bool
+        public let inlineQuestion: PackOwnerQuestion.Inline?
     }
 
     /// Read existing snapshot records so an iPhone can use the same reviewed state as desktop.
@@ -40,13 +41,13 @@ public enum PackInbox {
         return snapshot.events.reversed().compactMap { event -> Item? in
             guard (event.hidden ?? 0) == 0, let thread = threads[event.thread] else { return nil }
             let task = event.task.flatMap { tasks[$0] }
-            let member = (event.kind == "text" ? event.author : task?.owner).flatMap {
-                members.contains($0) ? $0 : nil
-            } ?? thread.owner
+            let author = event.kind == "text" || flag(event.body["routedBuildQuestion"]) ? event.author : task?.owner
+            let member = author.flatMap { members.contains($0) ? $0 : nil } ?? thread.owner
             func item(_ category: Item.Category, _ source: Item.Source, _ title: String,
-                      detail: String? = nil, opensOnPhone: Bool = true) -> Item {
+                      detail: String? = nil, opensOnPhone: Bool = true,
+                      inlineQuestion: PackOwnerQuestion.Inline? = nil) -> Item {
                 .init(id: event.id, thread: thread.id, member: member, date: event.date, category: category,
-                      source: source, title: title, detail: detail, opensOnPhone: opensOnPhone)
+                      source: source, title: title, detail: detail, opensOnPhone: opensOnPhone, inlineQuestion: inlineQuestion)
             }
 
             if event.kind == "text", let update = updates[event.id], let source = update["source"]?.string,
@@ -101,8 +102,11 @@ public enum PackInbox {
                     return item(.decision, .question, "Provide a credential", opensOnPhone: false)
                 }
                 let question = scope["question"]?.string.flatMap { $0.isEmpty ? nil : $0 }
-                let opensOnPhone = PackOwnerQuestion(card: card, task: task, event: event, rootCancelled: false) == .pending
-                return item(.decision, .question, question ?? "Choose an option", opensOnPhone: opensOnPhone)
+                let status = PackOwnerQuestion(card: card, task: task, event: event, rootCancelled: false)
+                let inline = PackOwnerQuestion.Inline(card: card, status: status)
+                return item(.decision, .question, question ?? "Choose an option",
+                            detail: inline == nil ? nil : scope["context"]?.string,
+                            opensOnPhone: status == .pending, inlineQuestion: inline)
             case "approval":
                 guard let approval = approvals[id], approval["state"]?.string == "pending",
                       let kind = approval["kind"]?.string,

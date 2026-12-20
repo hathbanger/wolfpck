@@ -9,6 +9,7 @@ struct PackInboxView: View {
     let connected: Bool
     let canReview: Bool
     let open: (PackInbox.Item) -> Void
+    let answer: (PackInbox.Item, PackOwnerQuestion.Inline.Choice) async throws -> Void
     let review: (PackInbox.Item, Bool) async throws -> Void
 
     private enum Page: String, CaseIterable {
@@ -102,22 +103,73 @@ struct PackInboxView: View {
     }
 
     private func row(_ item: PackInbox.Item, member: WolfpackMember?) -> some View {
-        HStack(spacing: 2) {
-            if item.opensOnPhone {
-                Button { open(item) } label: { summary(item, member: member) }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("pack-inbox-entry-" + item.id)
-                    .accessibilityLabel(item.title)
-                    .accessibilityValue(metadata(item, member: member))
-                    .accessibilityHint("Opens this message in chat")
-            } else {
-                summary(item, member: member)
-                    .accessibilityElement(children: .combine)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 2) {
+                if item.opensOnPhone {
+                    Button { open(item) } label: { summary(item, member: member) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("pack-inbox-entry-" + item.id)
+                        .accessibilityLabel(item.title)
+                        .accessibilityValue(metadata(item, member: member))
+                        .accessibilityHint("Opens this message in chat")
+                } else {
+                    summary(item, member: member)
+                        .accessibilityElement(children: .combine)
+                }
+                if canReview && item.category != .decision {
+                    reviewButton(item)
+                }
             }
-            if canReview && item.category != .decision {
-                reviewButton(item)
+            if canReview, let question = item.inlineQuestion {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
+                        choiceButton(choice, index: index, item: item)
+                    }
+                    if working.contains(item.id) {
+                        WolfpackLoadingLine("Sending answer", palette: palette)
+                    }
+                }
+                .padding(.horizontal, 11)
+                .padding(.bottom, 11)
             }
         }
+    }
+
+    private func choiceButton(_ choice: PackOwnerQuestion.Inline.Choice, index: Int, item: PackInbox.Item) -> some View {
+        let busy = working.contains(item.id)
+        return Button {
+            guard connected, working.insert(item.id).inserted else { return }
+            error = nil
+            Task {
+                defer { working.remove(item.id) }
+                do { try await answer(item, choice) }
+                catch { self.error = error.localizedDescription }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(choice.label)
+                    .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                if choice.label != choice.answer {
+                    Text(choice.answer)
+                        .font(WolfpackType.font(13, relativeTo: .footnote))
+                        .foregroundStyle(palette.quiet)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(palette.canvas, in: RoundedRectangle(cornerRadius: 9))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(palette.line).allowsHitTesting(false) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!connected || busy)
+        .opacity(!connected || busy ? 0.6 : 1)
+        .accessibilityLabel(choice.label)
+        .accessibilityValue(choice.label == choice.answer ? "" : choice.answer)
+        .accessibilityIdentifier("pack-inbox-choice-\(item.id)-\(index)")
     }
 
     private func summary(_ item: PackInbox.Item, member: WolfpackMember?) -> some View {

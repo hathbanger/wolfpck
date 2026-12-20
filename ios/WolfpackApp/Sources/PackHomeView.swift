@@ -58,6 +58,7 @@ struct PackHomeView: View {
     let openLibrarian: () -> Void
     let openExternalConversations: (() -> Void)?
     let openInboxEntry: (PackInbox.Item) -> Void
+    let answerInboxEntry: (PackInbox.Item, PackOwnerQuestion.Inline.Choice) async throws -> Void
     let reviewInboxEntry: (PackInbox.Item, Bool) async throws -> Void
     let openTask: (PackWorkItem) -> Void
     let canManagePack: Bool
@@ -109,7 +110,7 @@ struct PackHomeView: View {
                 if let snapshot {
                     PackInboxView(items: PackInbox.items(in: snapshot), members: members, palette: palette,
                                   connected: !reconnecting, canReview: canManagePack, open: openInboxEntry,
-                                  review: reviewInboxEntry)
+                                  answer: answerInboxEntry, review: reviewInboxEntry)
                 } else if reconnecting {
                     Button(retrying ? "Retrying…" : "Retry loading Inbox", action: retry)
                         .buttonStyle(.plain).foregroundStyle(palette.accent).disabled(retrying).padding(20)

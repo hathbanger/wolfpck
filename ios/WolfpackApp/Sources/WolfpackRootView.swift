@@ -267,6 +267,16 @@ struct WolfpackRootView: View {
                                  openChat(member: thread.owner, thread: thread.id, entry: item.id)
                                  homePack = nil
                              },
+                             answerInboxEntry: { item, choice in
+                                 guard ["member", "operator", "admin"].contains(session.device.role),
+                                       selectedPack?.id == pack.id, let snapshot, let question = item.inlineQuestion,
+                                       question.choices.contains(choice),
+                                       PackInbox.items(in: snapshot).contains(where: {
+                                           $0.id == item.id && $0.thread == item.thread && $0.inlineQuestion == question
+                                       }) else { throw OwnerQuestionUnconfirmed() }
+                                 try await answerQuestion(card: question.card, version: question.version,
+                                                          answer: choice.answer, pack: pack.id)
+                             },
                              reviewInboxEntry: { item, reviewed in
                                  try await reviewInboxEntry(item, pack: pack.id, reviewed: reviewed)
                              },
@@ -2532,10 +2542,14 @@ struct WolfpackRootView: View {
     }
 
     private func answerQuestion(_ question: WolfpackChatQuestion, answer: String, pack: String) async throws {
+        try await answerQuestion(card: question.id, version: question.version, answer: answer, pack: pack)
+    }
+
+    private func answerQuestion(card: String, version: Int, answer: String, pack: String) async throws {
         guard selectedPack?.id == pack else { throw OwnerQuestionUnconfirmed() }
         var failure: Error?
         do {
-            try await model.client.answerInput(pack: pack, card: question.id, version: question.version, answer: answer)
+            try await model.client.answerInput(pack: pack, card: card, version: version, answer: answer)
         } catch {
             failure = error
         }
@@ -2543,9 +2557,9 @@ struct WolfpackRootView: View {
         // Even a successful command must be reflected in the receiving card before showing it as answered.
         do { try await refresh(pack, force: true) }
         catch { if failure == nil { failure = error } }
-        guard selectedPack?.id == pack, let card = snapshot?.cards.first(where: {
-            $0["id"]?.string == question.id && $0["state"]?.string == "submitted"
-        }), let recorded = card["answer"]?["answer"]?.string else { throw failure ?? OwnerQuestionUnconfirmed() }
+        guard selectedPack?.id == pack, let submitted = snapshot?.cards.first(where: {
+            $0["id"]?.string == card && $0["state"]?.string == "submitted"
+        }), let recorded = submitted["answer"]?["answer"]?.string else { throw failure ?? OwnerQuestionUnconfirmed() }
         guard recorded == answer else { throw OwnerQuestionAlreadyAnswered() }
     }
 

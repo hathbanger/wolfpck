@@ -71,6 +71,78 @@ final class PackInboxTests: XCTestCase {
         XCTAssertEqual(try projected(snapshot(state: "submitted", taskState: "queued")), [.answered("North"), nil, nil, nil, nil])
     }
 
+    func testRoutedBuildDecisionUsesOriginalVersionedCardAndLeavesOtherDecisionPending() throws {
+        func snapshot(state: String) throws -> PackSnapshot {
+            try decode("""
+            {
+              "agents":[{"id":"bolt","name":"Bolt"},{"id":"lead","name":"Lead"}],
+              "threads":[{"id":"bolt-chat","owner":"bolt"},{"id":"build-session","owner":"worker"},{"id":"lead-chat","owner":"lead"}],
+              "tasks":[
+                {"id":"build","root":"r1","owner":"worker","thread":"build-session","depth":0,"state":"waiting_for_input","input":""},
+                {"id":"other","root":"r2","owner":"lead","thread":"lead-chat","depth":0,"state":"waiting_for_input","input":""}
+              ],
+              "cards":[
+                {"id":"original","task":"build","state":"\(state)","kind":"input","version":7,
+                 "scope":{"question":"Where should Bolt check?","assignmentQuestion":true,"originThread":"bolt-chat",
+                          "context":"Repository A","answers":["Run the canary for repository A","Wait for CI","Skip the rollout"],
+                          "answerLabels":["Canary","Wait","Skip"]}},
+                {"id":"genuine","task":"other","state":"pending","kind":"input","version":1,
+                 "scope":{"question":"Which report?","answers":["Paper","PDF"]}}
+              ],
+              "events":[
+                {"id":"initial","thread":"build-session","task":"build","author":"worker","kind":"card","at":1,"body":{"id":"original"}},
+                {"id":"mirror","thread":"bolt-chat","task":"build","author":"bolt","kind":"card","at":2,
+                 "body":{"id":"original","routedBuildQuestion":true}},
+                {"id":"other-event","thread":"lead-chat","task":"other","author":"lead","kind":"card","at":3,"body":{"id":"genuine"}}
+              ]
+            }
+            """)
+        }
+        let pending = PackInbox.items(in: try snapshot(state: "pending"))
+        XCTAssertEqual(pending.map(\.id), ["other-event", "mirror"])
+        let routed = try XCTUnwrap(pending.last)
+        XCTAssertEqual(routed.thread, "bolt-chat")
+        XCTAssertEqual(routed.member, "bolt")
+        XCTAssertTrue(routed.opensOnPhone)
+        XCTAssertEqual(routed.detail, "Repository A")
+        let question = try XCTUnwrap(routed.inlineQuestion)
+        XCTAssertEqual(question.card, "original")
+        XCTAssertEqual(question.version, 7)
+        XCTAssertEqual(question.choices.map(\.label), ["Canary", "Wait", "Skip"])
+        XCTAssertEqual(question.choices.map(\.answer), ["Run the canary for repository A", "Wait for CI", "Skip the rollout"])
+        XCTAssertEqual(PackInbox.items(in: try snapshot(state: "submitted")).map(\.inlineQuestion?.card), ["genuine"])
+    }
+
+    func testInlineRequiresOrdinaryCompleteChoicesAndNeverTruncates() throws {
+        let cases: [(String, [String], [String])] = [
+            (#""answers":["  exact  "],"answerLabels":["Short"]"#, ["Short"], ["  exact  "]),
+            (#""answers":["A","B"],"answerLabels":["Same","Same"]"#, ["A","B"], ["A","B"]),
+            (#""answers":["A","B"],"answerLabels":[null,"B"]"#, ["A","B"], ["A","B"]),
+            (#""answers":[]"#, [], []),
+            (#""answers":["A","B","C","D"]"#, [], []),
+            (#""answers":["A",null]"#, [], []),
+            (#""answers":["A","A"]"#, [], []),
+            (#""answers":["A"," "]"#, [], []),
+            (#""answers":["A"],"behaviorDecision":true"#, [], []),
+            (#""answers":["A"],"packMessageBody":true"#, [], [])
+        ]
+        for (fields, labels, answers) in cases {
+            let wire = """
+            {
+              "agents":[{"id":"bolt","name":"Bolt"}],"threads":[{"id":"chat","owner":"bolt"}],
+              "tasks":[{"id":"work","root":"r","owner":"bolt","thread":"chat","depth":0,"state":"waiting_for_input","input":""}],
+              "cards":[{"id":"card","task":"work","state":"pending","kind":"input","version":1,
+                        "scope":{"question":"Which direction?",\(fields)}}],
+              "events":[{"id":"event","thread":"chat","task":"work","author":"bolt","kind":"card","at":1,"body":{"id":"card"}}]
+            }
+            """
+            let item = try XCTUnwrap(PackInbox.items(in: try decode(wire)).first, fields)
+            XCTAssertTrue(item.opensOnPhone, fields)
+            XCTAssertEqual(item.inlineQuestion?.choices.map(\.label) ?? [], labels, fields)
+            XCTAssertEqual(item.inlineQuestion?.choices.map(\.answer) ?? [], answers, fields)
+        }
+    }
+
     func testUpdatesKeepTheirReviewedStateAndIgnoreHiddenOrRecoveredItems() throws {
         let snapshot = try decode("""
         {
