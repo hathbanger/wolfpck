@@ -5,8 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Wolfpack — Your agent team, built around your work.</title>
     <meta name="description" content="Your agent team, built around your work." />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#f8fcff" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f8fcff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101824" media="(prefers-color-scheme: dark)" />
+    <script src="/theme.js"></script>
     <link rel="canonical" href="https://wolfpck.app/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Wolfpack" />
@@ -26,6 +28,14 @@
     <link rel="stylesheet" href="/brand.css" />
   </head>
   <body class="landing">
+    <label class="theme-picker" hidden>
+      Theme
+      <select data-theme-picker>
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
     <main>
       <!-- wolfpack-hero -->
       <h1>Wolfpack</h1>

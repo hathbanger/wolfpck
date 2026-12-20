@@ -6,8 +6,10 @@
 <title>Get Wolfpack</title>
 <meta name="description" content="Install Wolfpack, a persistent team of AI agents that lives on your Mac.">
 <link rel="canonical" href="https://wolfpck.app/download/">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#f8fcff">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f8fcff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101824" media="(prefers-color-scheme: dark)">
+<script src="/theme.js"></script>
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Wolfpack">
 <meta property="og:url" content="https://wolfpck.app/download/">
@@ -40,6 +42,14 @@
     <a class="home" href="/"><img src="/favicon.svg?v=warlord" alt="" width="28" height="28">Wolfpack</a>
     <a href="/download/" aria-current="page">Download</a>
     <a href="/plugins/">Plugins</a>
+    <label class="theme-picker" hidden>
+      Theme
+      <select data-theme-picker>
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
   </nav>
 </header>
 <main>

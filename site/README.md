@@ -25,6 +25,7 @@ The apex and `www.wolfpck.app` routes sit on DNS records that existed before thi
 | Generated `dist/og.png`, `dist/og.jpg` | 1200×630 public Wolfpack share cards using the ink mark and wordmark. |
 | Generated `dist/wolf.svg` | Standalone SVG with occasional blinks and subtle head movement. The homepage uses the same SVG paths and the small `public/wolf-motion.js` scheduler to vary six expressions at random. Reduced-motion mode is still. |
 | Generated `dist/favicon.svg`, `dist/apple-touch-icon.png`, `public/manifest.webmanifest`, `public/robots.txt` | Icons, home-screen install, crawlers. |
+| `public/brand.css`, `public/theme.js` | Site palettes and Theme selector. System follows the device; Light and Dark are remembered on the current hostname. |
 | `public/download/index.html` | The download page: the install command, the disk image button (filled in from `/releases/latest.json`) and first-launch steps. |
 | `public/install.sh` | The installer served at `/install`. |
 | `public/plugins/index.html` | The plugin grid. It reads `/plugins/index.json`: search, tag filters, permission badges and a copyable install command per plugin. |

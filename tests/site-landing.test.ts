@@ -41,7 +41,7 @@ test('the deployable homepage uses the Warlord product mark and is immediately u
     assert.match(html, /class="member-access" href="https:\/\/pages\.wolfpck\.dev\/p\/[a-f0-9]{48}">Sign in<\/a>/)
     assert.doesNotMatch(html, /Download for Mac|Browse plugins|Source on GitHub/)
     assert.doesNotMatch(html, /role="(?:status|progressbar)"|aria-busy|Hold still\./)
-    assert.equal(html.match(/<script\b/g)?.length, 2)
+    assert.equal(html.match(/<script\b/g)?.length, 3)
     assert.match(html, /<script defer src="https:\/\/static\.cloudflareinsights\.com\//)
     assert.match(css, /--canvas: #f8fcff/)
     for (const asset of ['download/index.html', 'plugins/index.html']) {
@@ -50,7 +50,11 @@ test('the deployable homepage uses the Warlord product mark and is immediately u
       assert.match(interior, /src="\/favicon.svg\?v=warlord"/)
       assert.match(interior, /https:\/\/wolfpck.app\/og.png/)
     }
-    for (const asset of ['install.sh', 'instrument-sans.woff2', 'wolf-motion.js']) assert.ok(readFileSync(join(output, asset)).length > 0, asset)
+    for (const template of [html, ...['download/index.html', 'plugins/index.html'].map(asset => readFileSync(join(output, asset), 'utf8'))]) {
+      assert.match(template, /<script src="\/theme\.js"><\/script>[\s\S]*<link rel="stylesheet" href="\/brand\.css"/)
+      assert.match(template, /<label class="theme-picker" hidden>\s*Theme\s*<select data-theme-picker>\s*<option value="system">System<\/option>\s*<option value="light">Light<\/option>\s*<option value="dark">Dark<\/option>/)
+    }
+    for (const asset of ['install.sh', 'instrument-sans.woff2', 'wolf-motion.js', 'theme.js']) assert.ok(readFileSync(join(output, asset)).length > 0, asset)
     for (const [asset, width, height] of [['og.png', 1200, 630], ['og.jpg', 1200, 630], ['apple-touch-icon.png', 180, 180]] as const) {
       const image = await loadImage(readFileSync(join(output, asset)))
       assert.deepEqual([image.width, image.height], [width, height])
@@ -60,6 +64,87 @@ test('the deployable homepage uses the Warlord product mark and is immediately u
   }
 })
 
+
+test('public theme palettes keep text, focus and control boundaries readable', () => {
+  const css = readFileSync(new URL('../site/public/brand.css', import.meta.url), 'utf8')
+  const luminance = (token: string) => {
+    const hex = css.match(new RegExp(`--${token}: #([0-9a-f]{6}|[0-9a-f]{3});`))?.[1]
+    assert.ok(hex, token)
+    const channels = hex.length === 3 ? [...hex].map(digit => digit.repeat(2)) : hex.match(/../g)!
+    return channels.reduce((sum, channel, index) => {
+      const level = Number.parseInt(channel, 16) / 255
+      return sum + (level <= 0.04045 ? level / 12.92 : ((level + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][index]!
+    }, 0)
+  }
+  for (const prefix of ['', 'dark-']) {
+    for (const [foreground, background, minimum] of [
+      ['ink', 'canvas', 4.5], ['quiet', 'canvas', 4.5], ['quiet', 'paper', 4.5], ['ink', 'wash', 4.5],
+      ['warning-ink', 'warning-surface', 4.5], ['focus', 'canvas', 3], ['control-line', 'paper', 3],
+    ] as const) {
+      const a = luminance(prefix + foreground), b = luminance(prefix + background)
+      assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= minimum, `${prefix}${foreground} against ${background}`)
+    }
+  }
+})
+
+test('public theme applies stored choices before rendering and preserves System as the default', () => {
+  const script = readFileSync(new URL('../site/public/theme.js', import.meta.url), 'utf8')
+  const key = 'wolfpack.web.theme'
+  let saved: string | null = null
+  function open(denyStorage = false) {
+    const dataset: { theme?: string } = {}
+    const chromeColors = [{ content: '#f8fcff' }, { content: '#101824' }]
+    const label = { hidden: true }
+    const callbacks = new Map<string, (event?: unknown) => void>()
+    const listen = (name: string, callback: (event?: unknown) => void) => callbacks.set(name, callback)
+    const picker = { value: '', addEventListener: listen, closest: () => label }
+    const storage = {
+      getItem: () => saved,
+      setItem: (name: string, value: string) => { assert.equal(name, key); saved = value },
+      removeItem: (name: string) => { assert.equal(name, key); saved = null },
+    }
+    const context = {
+      document: { documentElement: { dataset }, querySelectorAll: () => chromeColors, querySelector: () => picker, addEventListener: listen },
+      window: { addEventListener: listen },
+      get localStorage() { if (denyStorage) throw new Error('Storage disabled'); return storage },
+    }
+    runInNewContext(script, context)
+    return {
+      dataset, label, picker, chromeColors,
+      mount: () => callbacks.get('DOMContentLoaded')?.(),
+      select: (value: string) => { picker.value = value; callbacks.get('change')?.() },
+      sync: (newValue: string | null) => callbacks.get('storage')?.({ key, newValue, storageArea: storage }),
+    }
+  }
+  const first = open()
+  assert.equal(first.dataset.theme, undefined)
+  assert.equal(first.label.hidden, true)
+  first.mount()
+  assert.equal(first.label.hidden, false)
+  assert.equal(first.picker.value, 'system')
+  first.select('dark')
+  assert.equal(saved, 'dark')
+  assert.deepEqual(first.chromeColors.map(meta => meta.content), ['#101824', '#101824'])
+  const next = open()
+  assert.equal(next.dataset.theme, 'dark')
+  next.mount()
+  assert.equal(next.picker.value, 'dark')
+  first.select('light')
+  next.sync('light')
+  assert.equal(next.picker.value, 'light')
+  assert.equal(next.dataset.theme, 'light')
+  next.select('system')
+  assert.equal(saved, null)
+  assert.equal(next.dataset.theme, undefined)
+  assert.deepEqual(next.chromeColors.map(meta => meta.content), ['#f8fcff', '#101824'])
+  saved = 'unexpected'
+  assert.equal(open().dataset.theme, undefined)
+  const denied = open(true)
+  denied.mount()
+  denied.select('dark')
+  assert.equal(denied.dataset.theme, 'dark')
+  assert.equal(open(true).dataset.theme, undefined)
+})
 
 test('homepage expressions vary without repeats and pause for reduced motion or a hidden page', () => {
   const script = readFileSync(new URL('../site/public/wolf-motion.js', import.meta.url), 'utf8')
