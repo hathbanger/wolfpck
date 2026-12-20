@@ -315,14 +315,14 @@ export function PackDashboard({ pack, info, agents, network, go, chat }: {
             </div>}
             {hiringError && <p className="dash-footnote" role="alert">Couldn’t change recruitment. Check owner access and refresh.</p>}
             {leadership?.alpha && <div className="dash-hiring-policy">
-              <div><strong>Beta</strong><small>Takes watches, reviews, follow-ups and therapy off the Alpha.</small></div>
-              <select aria-label="Beta" value={leadership.second?.member ?? ''} disabled={secondSaving} onChange={event => void chooseSecond(event.target.value)}>
+              <div><strong>Lieutenant</strong><small>Takes watches, reviews, follow-ups and therapy off the Alpha.</small></div>
+              <select aria-label="Lieutenant" value={leadership.second?.member ?? ''} disabled={secondSaving} onChange={event => void chooseSecond(event.target.value)}>
                 <option value="">None</option>
                 {leadership.contacts.filter(contact => contact.member !== leadership.alpha?.member).map(contact =>
                   <option key={contact.member} value={contact.member}>{contact.name}</option>)}
               </select>
             </div>}
-            {secondError && <p className="dash-footnote" role="alert">Couldn’t change the Beta. Check owner access and refresh.</p>}
+            {secondError && <p className="dash-footnote" role="alert">Couldn’t change the Lieutenant. Check owner access and refresh.</p>}
             {work.length ? <ul className="dash-roster">
               {work.map(row => {
                 const state = row.availability === 'paused' ? 'Paused' : row.availability === 'at_capacity' ? 'At capacity' : row.availability === 'working' ? 'Working' : 'Available'

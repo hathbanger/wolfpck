@@ -1028,7 +1028,7 @@ function checkHostAction(c: Principal, t: ToolId, a: Row) {
     const {name,alpha,alphaMember} = c.chiefOfStaffHandoff
     const watcher = typeof a.watcher === 'string' ? a.watcher.trim().toLowerCase() : ''
     if (t === 'github.watch' && a.action === 'start' && (!watcher || watcher === alpha.toLowerCase() || watcher === alphaMember))
-      throw new KitError('denied',`Hand this watch to ${name}, your Beta: start it with watcher=${name}, or use team.consult mode=assign including what to watch and the finish condition.`,'context')
+      throw new KitError('denied',`Hand this watch to ${name}, your Lieutenant: start it with watcher=${name}, or use team.consult mode=assign including what to watch and the finish condition.`,'context')
   }
   if (c.care) {
     const pr = githubItemLink(c.care.url)!

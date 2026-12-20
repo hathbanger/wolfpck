@@ -41,12 +41,12 @@ function setup(t: test.TestContext) {
 const fields = { agent_name: 'Juno', role_name: 'Lead', pack_name: 'Fixture', membership_id: 'm', root_job_id: 'r' }
 const watch = { action: 'start', title: 'Release PR', condition: 'The release PR is merged.' }
 
-test('the owner sets and clears a Beta; the Alpha cannot hold both roles', t => {
+test('the owner sets and clears a Lieutenant; the Alpha cannot hold both roles', t => {
   const { p, alpha, second, teammate } = setup(t)
   assert.equal(packSecondContacts(p).second, null)
   assert.equal(setPackSecond(p, second)?.member, second)
   assert.equal(packSecondContacts(p).second?.name, 'Rook')
-  assert.throws(() => setPackSecond(p, alpha), /Alpha cannot also be the Beta/)
+  assert.throws(() => setPackSecond(p, alpha), /Alpha cannot also be the Lieutenant/)
   assert.throws(() => setPackSecond(p, uuid()), /active agent/)
   assert.equal(packSecondContacts(p).second?.member, second)
   assert.equal(setPackSecond(p, null), null)
@@ -63,10 +63,10 @@ test('the owner sets and clears a Beta; the Alpha cannot hold both roles', t => 
 
   setPackAlpha(p, teammate)
   assert.equal(packSecondContacts(p).alpha?.member, teammate)
-  assert.equal(packSecondContacts(p).second, null, 'making the Beta the Alpha clears the Beta')
+  assert.equal(packSecondContacts(p).second, null, 'making the Lieutenant the Alpha clears the Lieutenant')
 })
 
-test('the Pack dashboard returns the Alpha, Beta and choices', async t => {
+test('the Pack dashboard returns the Alpha, Lieutenant and choices', async t => {
   const { p, alpha, second } = setup(t)
   setPackSecond(p, second)
   const view = await packDashboard(p, { peers: new Map() } as never)
@@ -75,7 +75,7 @@ test('the Pack dashboard returns the Alpha, Beta and choices', async t => {
   assert.ok(view.leadership?.contacts.some(contact => contact.member === second))
 })
 
-test('with a Beta, the Alpha hands PR watches over but keeps work watches; others are unaffected', async t => {
+test('with a Lieutenant, the Alpha hands PR watches over but keeps work watches; others are unaffected', async t => {
   const { p, second, alphaThread, teammateThread, turn, finish } = setup(t)
   const before = turn(alphaThread, 'Watch the release PR until it merges.')
   assert.equal(before.chiefOfStaffHandoff, undefined)
@@ -91,7 +91,7 @@ test('with a Beta, the Alpha hands PR watches over but keeps work watches; other
   assert.equal(own.outcome, 'ok', JSON.stringify(own))
   const github = await invoke(p, alpha, 'github.watch', { action: 'start', target: 'https://github.com/example/repo/pull/7', care: true })
   assert.equal(github.outcome, 'denied')
-  assert.match(github.summary, /Hand this watch to Rook, your Beta: start it with watcher=Rook, or use team\.consult mode=assign including what to watch and the finish condition\./)
+  assert.match(github.summary, /Hand this watch to Rook, your Lieutenant: start it with watcher=Rook, or use team\.consult mode=assign including what to watch and the finish condition\./)
   const self = await invoke(p, alpha, 'github.watch', { action: 'start', target: 'https://github.com/example/repo/pull/7', watcher: 'juno' })
   assert.match(self.summary, /Hand this watch to Rook/)
 
@@ -108,13 +108,13 @@ test('with a Beta, the Alpha hands PR watches over but keeps work watches; other
   assert.equal(theirs.outcome, 'ok', JSON.stringify(theirs))
 })
 
-test('the Beta runs therapy on a teammate but never on itself', t => {
+test('the Lieutenant runs therapy on a teammate but never on itself', t => {
   const { p, alpha, second, teammate, secondThread, teammateThread, turn, finish } = setup(t)
   p.message(teammateThread, 'File the card report.')
   const task = String(p.one('select id from tasks where owner=? order by rowid desc limit 1', teammate).id)
   p.run("update tasks set state='completed' where id=?", task)
   const rook = { actor: 'agent' as const, member: second }
-  assert.throws(() => openSession(p, rook, { member: teammate, tasks: [task], note: 'Not the Beta yet.' }), /Only the Pack Alpha or Beta/)
+  assert.throws(() => openSession(p, rook, { member: teammate, tasks: [task], note: 'Not the Lieutenant yet.' }), /Only the Pack Alpha or Lieutenant/)
   assert.equal(sessionAllows(turn(secondThread), 'team.therapy_open'), false)
   finish()
 
@@ -123,18 +123,18 @@ test('the Beta runs therapy on a teammate but never on itself', t => {
   assert.equal(c.packSecond, true)
   for (const tool of ['team.therapy_list', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit'] as const)
     assert.equal(sessionAllows(c, tool), true, tool)
-  assert.throws(() => openSession(p, rook, { member: second, note: 'The Beta on itself.' }), /Beta cannot run therapy on itself/)
+  assert.throws(() => openSession(p, rook, { member: second, note: 'The Lieutenant on itself.' }), /Lieutenant cannot run therapy on itself/)
   assert.throws(() => openSession(p, { actor: 'agent', member: alpha }, { member: alpha, note: 'The Alpha on itself.' }), /Alpha cannot run therapy on itself/)
   const opened = openSession(p, rook, { member: teammate, tasks: [task], note: 'Dibs drafted instead of filing.' })
   assert.equal(opened.member, teammate)
   assert.equal(String(p.one('select trigger from therapy_sessions where id=?', opened.session).trigger), 'chief_of_staff')
 })
 
-test('the Alpha and Beta prompt paragraphs appear only when a Beta is set', t => {
+test('the Alpha and Lieutenant prompt paragraphs appear only when a Lieutenant is set', t => {
   const { p, alpha, second, teammate } = setup(t)
   const prompt = (member: string, name: string) => instructions({ ...fields, agent_name: name, ...chiefOfStaffFields(packSecondContacts(p), member) }, 'Lead')
-  const alphaLine = /Rook is your Beta/
-  const secondLine = /You serve as this Pack’s Beta for the Alpha Juno/
+  const alphaLine = /Rook is your Lieutenant/
+  const secondLine = /You serve as this Pack’s Lieutenant for the Alpha Juno/
   assert.doesNotMatch(prompt(alpha, 'Juno'), alphaLine)
   assert.doesNotMatch(prompt(second, 'Rook'), secondLine)
 
@@ -152,7 +152,7 @@ test('the Alpha and Beta prompt paragraphs appear only when a Beta is set', t =>
   assert.doesNotMatch(other, secondLine)
 })
 
-test('the Beta does not notify the owner on its own', t => {
+test('the Lieutenant does not notify the owner on its own', t => {
   const { p, alpha, second, alphaThread, secondThread } = setup(t)
   setPackSecond(p, second)
   const feed = desktopMessages()
