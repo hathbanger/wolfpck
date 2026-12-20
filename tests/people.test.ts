@@ -282,6 +282,13 @@ test('an owner chat can create a teammate invite link and DM it on Slack, and th
   }
   assert.equal((await run('Send me the report on Slack','slack.dm',{to:'me',text:'x'},false)).outcome,'denied')
 
+  rememberPerson(root,pack.id,{person:'Matt Austin',aliases:['owner']},{source:'owner'})
+  for (const to of ['owner','@owner']) {
+    const namedOwner = await run('Send the note to Matt on Slack','slack.dm',{to,text:'This is for Matt'})
+    assert.equal(namedOwner.outcome,'ok',namedOwner.summary)
+    assert.deepEqual(calls.at(-1),{op:'slackDirectMessage',args:{pack:pack.id,input:{to:'U0MATT0001',text:'This is for Matt'}}})
+  }
+
   rememberPerson(root,pack.id,{person:'Andrew Owner'},{source:'owner'})
   const before = calls.length
   const named = await run('Send me the report on Slack','slack.dm',{to:'Andrew Owner',text:'x'})

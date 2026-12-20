@@ -2731,7 +2731,7 @@ export async function invoke(
       const root = join(p.dir,'..','..')
       let to = String(a.to).trim()
       let person: string | undefined
-      const self = /^@?(me|myself|(the )?owner)$/i.test(to)
+      const self = /^(?:@?me|myself|the owner)$/i.test(to)
       if (!self && !/^U[A-Z0-9]{6,15}$/.test(to) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
         const matches = lookupDossiers(root,p.id,to.replace(/^@/,''))
         if (matches.length!==1) throw new KitError('failed',matches.length ? 'Several people match. Ask the owner which one they mean.'
