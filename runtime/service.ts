@@ -104,6 +104,7 @@ import { githubRoutine, sentryRoutine } from './routine-kinds.ts'
 import { inboxUpdates, pendingNotificationItems, pendingNotifications, reviewUpdates } from './pack-inbox.ts'
 import { taskInboxView } from './task-inbox.ts'
 import { desktopMessages } from './desktop-messages.ts'
+import { ownerNotificationAllowed } from './notification-policy.ts'
 import { recoverWatches, resumeWatchReads, dispatchWatch, stopWatch, packWatchList, packPullRequestWatches, setPullRequestWatchPaused, setPullRequestWatchMerge, chatMergeStatuses } from './github-watches.ts'
 import {startManagement,connection} from './management.ts'
 import { terminalChat } from './terminal-chat.ts'
@@ -2840,19 +2841,19 @@ const indexTimer = setInterval(() => {
     const reportEvents = new Set<string>()
     try {
       for (const {token,notice} of reportFeed.collect(p)) {
-        host.notice(notice)
+        if (ownerNotificationAllowed(p,notice)) host.notice(notice)
         reportFeed.acknowledge(p,token)
         reportEvents.add(notice.event)
       }
     } catch (error) { console.error('Report notification:', error instanceof Error ? error.message : 'unexpected error') }
     try {
       for (const {event,notice} of answerFeed.collect(p)) {
-        host.notice(notice)
+        if (ownerNotificationAllowed(p,notice)) host.notice(notice)
         answerFeed.acknowledge(p,event)
       }
     } catch (error) { console.error('Answer notification:', error instanceof Error ? error.message : 'unexpected error') }
     for (const notice of p===commandCenter ? [] : desktopFeed.collect(p, reportEvents)) {
-      host.notice(notice)
+      if (ownerNotificationAllowed(p,notice)) host.notice(notice)
     }
     dispatchRoutine(p)
     dispatchRoutine(p,Date.now(),undefined,githubRoutine)
