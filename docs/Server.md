@@ -658,7 +658,11 @@ This fixture exercises the server without building or opening a window. `npm run
 
 ## Who can notify the owner
 
-Desktop and iPhone notifications come only from each Pack's Alpha (`pack_alpha`; Mason in the Workshop; Chief in Command Center). Another wolf can notify only about work the owner asked it for: a reply to an owner message in its own chat (same task or `conversationTurn`), or a run of a chat routine the owner set up there. Everything else still appears in chats and the Inbox, with no banner or push. The check lives in `runtime/notification-policy.ts`, and the report, direct-answer and desktop feeds in `runtime/service.ts` all go through it.
+Desktop and iPhone notifications follow `runtime/notification-policy.ts`. The report, direct-answer and desktop feeds in `runtime/service.ts` all go through it.
+
+- **Answers to the owner.** Any wolf's reply to an owner message in its own chat notifies (same task or `conversationTurn`). So does a run of a chat routine the owner set up there. Every owner-authored message counts, including command-line ones. Operator-lane replies stay quiet, as before.
+- **Unprompted, from the Alpha only.** The Pack's Alpha (`pack_alpha`; Mason in the Workshop; Chief in Command Center) notifies for questions and decisions waiting on the owner, for report notices, and for messages it marks with `owner.notify`: `kind=done` for a big-ticket outcome, `kind=stuck` when it needs the owner. Its other messages do not notify. Alphas are told this in their instructions (`notify_alpha`), and repeating the same alert within an hour is a no-op.
+- Everything else still appears in chats and the Inbox, with no banner or push.
 
 ## iPhone push notifications
 

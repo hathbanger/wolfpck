@@ -1186,6 +1186,7 @@ export class Engine {
             pack_name: p.one('select name from pack').name,
             membership_id: t.owner,
             therapy_alpha: principal.packCapacityAlpha && !principal.readOnlyTask ? 'yes' : 'no',
+            notify_alpha: principal.notifyAlpha ? 'yes' : 'no',
             therapy_flags: principal.packCapacityAlpha && !principal.readOnlyTask ? therapyFlagNote(p) : '',
             root_job_id: t.root,
             task_id: t.id,

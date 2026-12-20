@@ -30,6 +30,7 @@ const phrases: Partial<Record<ToolId, string[]>> = {
   'people.suggest': ['remember contact', 'save contact', 'record contact', 'add person'],
   'people.remember': ['dossier', 'birthday', 'remember about a person', 'teammate role', 'person facts'],
   'people.invite': ['invite teammate', 'invite link', 'profile link', 'onboard person', 'dossier invite'],
+  'owner.notify': ['notify the owner', 'tell andrew', 'ping the owner', 'im done', 'im stuck', 'push notification'],
   'slack.alert_watch': ['alerts-staging', 'sentry alert reactions', 'stop the emoji reactions', 'stop commenting on alerts', 'mute the alert watch', 'eyes reaction'],
   'slack.dm': ['slack dm', 'direct message', 'message on slack', 'send on slack', 'dm someone'],
   'pages.list': ['old reports', 'published reports', 'recent reports'],

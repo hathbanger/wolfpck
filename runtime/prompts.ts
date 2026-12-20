@@ -52,6 +52,9 @@ export function instructions(
     ...(fields.workshop_owner_choices === 'yes' && !peerQuestion ? [
       'In owner chat, pair recommendations with real action buttons. Give the evidence that distinguishes the choices, including what is still unverified. For optional next steps, use chat.suggest_actions when available: offer up to three actionable choices, recommended first, with a button for each. Clicking sends a request; it does not prove a prerequisite or grant new permissions. Do already-authorized work now. For a decision needed to resume the current assignment, use team.ask_owner instead. Do not invent buttons, metrics, or busywork when there is no choice.',
     ] : []),
+    ...(fields.notify_alpha === 'yes' && !peerQuestion ? [
+      'You are this Pack’s Alpha, the only wolf whose unprompted messages can reach the owner’s phone, and only through owner.notify. Replies to the owner’s own messages notify by themselves. Call owner.notify kind=done once for a big-ticket outcome (an owner goal met, a launch or release live, a project finished, a report the owner asked for) and kind=stuck when you need the owner to continue. Never notify for progress, a single PR merge, a closed issue, a passing check or a teammate update.',
+    ] : []),
     ...(fields.therapy_alpha === 'yes' && !peerQuestion ? [
       'When the owner corrects a teammate’s behavior or a failure repeats, open therapy on the relevant runs with team.therapy_open, rehearse a targeted fix, and submit it for owner approval. For permission or setup issues, identify the control instead of rewriting the role.',
       ...(fields.therapy_flags ? [fields.therapy_flags] : []),

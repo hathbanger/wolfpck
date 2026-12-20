@@ -7,6 +7,7 @@ import test from 'node:test'
 import { desktopMessages } from '../runtime/desktop-messages.ts'
 import { notificationAlpha, ownerNotificationAllowed } from '../runtime/notification-policy.ts'
 import { Pack } from '../runtime/store.ts'
+import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 
 function fixture(t: test.TestContext) {
   const dir = mkdtempSync(join(tmpdir(),'wp-notify-policy-'))
@@ -29,13 +30,15 @@ function fixture(t: test.TestContext) {
   return {p,alphaThread,wolfThread,alpha,wolf,allowed,ask}
 }
 
-test('only the Alpha notifies on its own; another wolf notifies only when the owner asked it', t=>{
+test('unprompted, only the Alpha notifies, and only for done or stuck; any wolf answers the owner', t=>{
   const {p,alphaThread,wolfThread,alpha,wolf,allowed,ask} = fixture(t)
   assert.equal(notificationAlpha(p),alpha)
 
-  p.event(alphaThread,null,alpha,'text',{text:'Alpha status: the deploy finished.'})
-  p.event(wolfThread,null,wolf,'text',{text:'Gauge background evaluation finished.'})
-  assert.deepEqual(allowed(),['Alpha status: the deploy finished.'])
+  p.event(alphaThread,null,alpha,'text',{text:'PR #1173 merged.'})
+  p.event(alphaThread,null,alpha,'text',{text:'The model optimizer goal is met and live.',ownerNotify:'done'})
+  p.event(alphaThread,null,alpha,'text',{text:'I need your Apple ID approval to ship.',ownerNotify:'stuck'})
+  p.event(wolfThread,null,wolf,'text',{text:'Gauge background evaluation finished.',ownerNotify:'done'})
+  assert.deepEqual(allowed(),['The model optimizer goal is met and live.','I need your Apple ID approval to ship.'])
 
   const asked = ask(wolfThread,'Gauge, how did the DeepSeek run go?')
   p.event(wolfThread,asked,wolf,'text',{text:'DeepSeek was 2.5x faster.'})
@@ -49,6 +52,10 @@ test('only the Alpha notifies on its own; another wolf notifies only when the ow
   const turn = p.event(wolfThread,null,'owner','text',{text:'Quick one: are you free?',peopleOwner:1})
   p.event(wolfThread,null,wolf,'text',{text:'Yes, free now.',conversationTurn:turn})
   assert.deepEqual(allowed(),['Yes, free now.'])
+
+  const asked2 = ask(alphaThread,'Anvil, is the deploy finished?')
+  p.event(alphaThread,asked2,alpha,'text',{text:'Yes, deployed.'})
+  assert.deepEqual(allowed(),['Yes, deployed.'])
 
   const background = ask(alphaThread,'Anvil, ask Gauge to rerun the eval.')
   p.event(wolfThread,background,wolf,'text',{text:'Gauge is rerunning for Anvil.'})
@@ -71,4 +78,25 @@ test('a chat routine the owner set up with a wolf may notify; the Workshop’s M
   p.db.exec('create table if not exists workshop_alpha(id integer primary key check(id=1), member text not null references agents, thread text not null references threads)')
   p.run('insert into workshop_alpha values(1,?,?)',wolf,wolfThread)
   assert.equal(notificationAlpha(p),wolf)
+})
+
+test('owner.notify is the Alpha’s explicit done-or-stuck alert, deduplicated, and unavailable to other wolves', async t=>{
+  const {p,alphaThread,wolfThread,allowed} = fixture(t)
+  async function run(thread: string, input: unknown) {
+    const id = p.message(thread,'Ship the release and tell me when it is live.')
+    const row = p.one('select * from tasks where id=?',id)
+    p.run("update tasks set state='running' where id=?",id)
+    const segment = uuid()
+    p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",segment,thread,id)
+    try { return await invoke(p,agentPrincipal(p,row,segment),'owner.notify',input) }
+    finally { p.run("update tasks set state='completed' where id=?",id) }
+  }
+  allowed()
+  assert.equal((await run(wolfThread,{kind:'done',text:'Gauge finished.'})).outcome,'denied')
+  const sent = await run(alphaThread,{kind:'done',text:'Release 0.3.0 is live.'})
+  assert.equal(sent.outcome,'ok',sent.summary)
+  assert.deepEqual(allowed(),['Release 0.3.0 is live.'])
+  const again = await run(alphaThread,{kind:'done',text:'Release 0.3.0 is live.'})
+  assert.equal((again.data as {duplicate:boolean}).duplicate,true)
+  assert.deepEqual(allowed(),[])
 })

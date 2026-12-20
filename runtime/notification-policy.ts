@@ -4,16 +4,22 @@ import type { Pack } from './store.ts'
 
 const hasTable = (p: Pack, name: string) => p.rows("select 1 from sqlite_master where type='table' and name=?", name).length > 0
 
-export function notificationAlpha(p: Pack): string | undefined {
-  const chief = chiefChat(p)?.member
-  if (chief) return String(chief)
-  const alpha = packAlphaContacts(p).alpha?.member
-  if (alpha) return alpha
+export function notificationAlphaChat(p: Pack): { member: string; thread: string } | undefined {
+  const chief = chiefChat(p)
+  if (chief) return { member: String(chief.member), thread: String(chief.thread) }
+  const alpha = packAlphaContacts(p).alpha
+  if (alpha) return { member: alpha.member, thread: alpha.thread }
   if (hasTable(p, 'workshop_alpha')) {
-    const member = p.rows('select w.member from workshop_alpha w join active_agents a on a.id=w.member where w.id=1')[0]?.member
-    if (member) return String(member)
+    const row = p.rows('select w.member,w.thread from workshop_alpha w join active_agents a on a.id=w.member where w.id=1')[0]
+    if (row) return { member: String(row.member), thread: String(row.thread) }
   }
 }
+
+export function notificationAlpha(p: Pack): string | undefined {
+  return notificationAlphaChat(p)?.member
+}
+
+export const ownerNotifyKinds = ['done', 'stuck'] as const
 
 const fromOwner = (e: string) => `${e}.author='owner' and ${e}.kind in ('text','upload')`
 
@@ -40,5 +46,9 @@ export function ownerNotificationAllowed(p: Pack, notice: Record<string, unknown
     : p.rows('select author from events where id=? and thread=?', event, thread)[0]?.author
     ?? p.rows('select owner from app_threads where id=?', thread)[0]?.owner
   if (typeof member !== 'string') return false
-  return member === notificationAlpha(p) || ownerRequested(p, thread, event, member)
+  if (ownerRequested(p, thread, event, member)) return true
+  if (member !== notificationAlpha(p)) return false
+  if (notice.attention === true || notice.report !== undefined) return true
+  const flag = p.rows("select json_extract(body,'$.ownerNotify') kind from events where id=? and thread=?", event, thread)[0]?.kind
+  return (ownerNotifyKinds as readonly unknown[]).includes(flag)
 }

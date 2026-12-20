@@ -63,6 +63,7 @@ import { commandSetupError, gitDirectories, listCommands, runCommand, type Comma
 import { describeInputError } from './input-errors.ts'
 import { capacityHire, capacityHiringEnabled } from '../pack-capacity-hire.ts'
 import { packAlphaContacts } from '../command-center-home.ts'
+import { notificationAlphaChat, notificationAlpha } from '../notification-policy.ts'
 import { defaultAsk, openSession, retireCase, saveCase, submitProposal, therapyBoard, therapyTurn, TherapyError, type Ask } from '../agent-therapy.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
 import { runTerminal, type TerminalInput } from './terminal.ts'
@@ -532,6 +533,7 @@ export function agentPrincipal(
     dexter: workshopOf(p) === p && workshopIdentity(p)?.dexter === c.owner,
     modelAdvisor: meter?.member === c.owner && meter?.thread === c.thread,
     modelEvaluator: evaluator?.member === c.owner && evaluator?.thread === c.thread,
+    notifyAlpha: notificationAlpha(p) === c.owner,
     workshopAlpha: workshopOf(p) === p && !!p.rows("select 1 from sqlite_schema where type='table' and name='workshop_alpha'").length &&
       !!p.rows('select 1 from workshop_alpha where member=? and thread=?',c.owner,c.thread).length,
     actor: 'agent',
@@ -2730,6 +2732,16 @@ export async function invoke(
         : delivered.state==='unconfirmed' ? 'Delivery is unconfirmed. Check the recipient conversation before trying again.'
         : delivered.state==='rejected' ? 'The connected provider rejected the message.'
         : delivered.reason ?? 'The connected conversation is unavailable.'
+    } else if (t === 'owner.notify') {
+      const chat = notificationAlphaChat(p)
+      if (!chat || chat.member !== c.member) throw new KitError('denied','Only this Pack’s Alpha can notify the owner.')
+      const text = String(a.text).trim()
+      const task = p.rows('select s.task from segments s join tasks t on t.id=s.task where s.id=? and t.thread=?',c.run,chat.thread)[0]?.task ?? null
+      const prior = p.rows(`select id from events where thread=? and author=? and kind='text' and json_extract(body,'$.ownerNotify')=?
+        and json_extract(body,'$.text')=? and at>? limit 1`,chat.thread,chat.member,a.kind,text,Date.now()-3_600_000)[0]?.id
+      const event = prior ?? p.event(chat.thread,task,chat.member,'text',{text,ownerNotify:a.kind})
+      result.data = {event,kind:a.kind,duplicate:!!prior}
+      result.summary = prior ? 'The owner was already notified with this message.' : 'Notified the owner ('+a.kind+').'
     } else if (t === 'slack.alert_watch') {
       if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
       const receipt = await broker('slackAlertWatch',{pack:p.id,action:a.action},signal)

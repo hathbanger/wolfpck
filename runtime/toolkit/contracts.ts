@@ -219,8 +219,11 @@ export const catalog = {
     'Read the newest verified Sentry alert visible in the configured Slack alert channel, or react to it at the paired owner’s request. For snowflake use the Slack emoji name snowflake. Use the returned permalink and confirm the reaction only if the receipt says reacted.',
     {action:z.enum(['latest_alert','react_to_latest_alert']),
       channel:z.string().trim().regex(/^#?[a-zA-Z0-9_-]{1,80}$/),emoji:z.string().regex(/^[a-z0-9_+-]{1,60}$/).optional()}),timeoutMs:40000},
+  'owner.notify': tool('Team','Owner','notify',
+    'Pack Alpha only. Notify the owner on desktop and iPhone. kind=done for a big-ticket outcome (owner goal met, launch or release live, project finished, requested report); kind=stuck when you need the owner. Never for progress, one PR merge, a closed issue or a passing check. One short sentence.',
+    {kind:z.enum(['done','stuck']), text:z.string().trim().min(1).max(300)}),
   'slack.alert_watch': {...tool('Connectors','Slack','alert watch',
-    'Check, pause or resume the Pack’s automatic Sentry alert watch in its Slack alert channel (#alerts-staging). While it runs, every new Sentry alert there gets an eyes 👀 reaction and a threaded summary reply. When the owner asks to stop, mute, silence or turn off those reactions or comments, use action=pause; resume restarts them. The watch lives in the Slack connector, not in work.watch or chat routines. Report the returned paused state.',
+    'Check, pause or resume the Slack Sentry alert watch (#alerts-staging): the eyes 👀 reaction and summary reply on each new alert. Owner asks to stop, mute or turn off those reactions or comments: action=pause. It is not a work.watch or chat routine.',
     {action:z.enum(['status','pause','resume'])}),timeoutMs:20000},
   'slack.dm': {...tool('Connectors','Slack','direct message',
     'Send a Slack direct message to a workspace member at the owner’s request. to is me for the owner (their paired Slack account; never ask the owner for their own ID), a People contact name, their work email, or a Slack member ID (U…). Write the whole message in text. Only send what the owner asked for; never message people on your own initiative.',
@@ -654,6 +657,7 @@ export type Principal = {
   modelEvaluator?: boolean
   workshopAlpha?: boolean
   packCapacityAlpha?: boolean
+  notifyAlpha?: boolean
   permissionsRole?: import('../workshop/permissions-cases.ts').PermissionsRole
   reviewApps?: boolean
   reviewId?: string
@@ -772,6 +776,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (t==='workshop.model_metrics') return c.actor==='agent' && c.modelAdvisor===true && c.privateAccess && !c.externalConversation && !c.telegramGuestLevel && !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft
   if (c.modelAdvisor && !['toolkit.list','toolkit.check','routine.chat','team.consult','team.ask_owner','work.proof','work.brief','memory.search','memory.write','memory.update','pages.list','pages.publish','assignment.brief','chat.suggest_actions'].includes(t)) return false
   if (t==='pack.handoff') return c.actor==='agent' && c.slackAlphaHandoff===true
+  if (t==='owner.notify') return c.actor==='agent' && c.notifyAlpha===true && !c.council && !c.reviewId && !c.appDraft && !c.goalRecipient && !c.workHandoff
   if (t==='connections.send') return c.actor==='agent' && c.connectedSend===true && (c.privateAccess || c.externalConversation===true && c.slackProjectReader===true) && !c.telegramGuestLevel && !readOnlyEffects(c) &&
     !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.appDraft &&
     !c.issueBuild && !c.batchRepair && !c.batchReview && !c.reviewId && !c.monitorAssist
@@ -1039,6 +1044,7 @@ export const outputs: Record<ToolId, z.ZodType> = {
   'telegram.guest_access': telegramGuestOutput,
   'connections.send': connectedMessageResult,
   'slack.dm': z.object({to:z.string(),user:z.string(),channel:z.string(),ts:z.string()}),
+  'owner.notify': z.object({event:z.string(),kind:z.string(),duplicate:z.boolean()}),
   'slack.alert_watch': z.object({channel:z.string(),id:z.string(),paused:z.boolean(),since:z.string().optional()}),
   'people.invite': z.object({person:z.string(),url:z.string(),expires:z.string()}),
   'slack.channel': z.object({channel:z.string(),ts:z.string(),permalink:z.url(),summary:z.string(),reacted:z.boolean(),emoji:z.string().optional()}),
