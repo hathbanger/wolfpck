@@ -8,7 +8,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { slackBridge } from '../server/slack.ts'
 
-async function bridgeFor(t: test.TestContext, owner?: string, dm?: string, onOpen?: (db: DatabaseSync) => void) {
+async function bridgeFor(t: test.TestContext, owner?: string, dm?: string, onOpen?: (db: DatabaseSync) => void, allowed = () => true) {
   const dir = mkdtempSync(join(tmpdir(),'wolfpack-slack-dm-self-'))
   const config = {team:'T123',pack:randomUUID(),thread:randomUUID(),pairingHash:'0'.repeat(64),pairingExpires:1}
   for (const [file,body] of [['slack.json',JSON.stringify(config)],['slack-bot-token','xoxb-fixture'],['slack-app-token','xapp-fixture']])
@@ -17,11 +17,12 @@ async function bridgeFor(t: test.TestContext, owner?: string, dm?: string, onOpe
   db.exec('create table slack_owners(team text primary key,user text not null)')
   if (owner) db.prepare('insert into slack_owners values(?,?)').run(config.team,owner)
   db.close()
+  const scope = {team:config.team,home:config.thread,key:randomUUID(),origin:randomUUID()}
   const pairedDM = () => {
     if (!dm) return
     const live = new DatabaseSync(join(dir,'server.sqlite'))
     live.prepare(`insert into slack_dm_turns(key,team,pack,thread,channel,ts,root,user,text,origin,created) values(?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(randomUUID(),config.team,config.pack,config.thread,dm,'100.000001','100.000001',owner!,'hi',randomUUID(),Date.now())
+      .run(scope.key,config.team,config.pack,config.thread,dm,'100.000001','100.000001',owner!,'hi',scope.origin,Date.now())
     live.close()
   }
   const calls: {method:string,body:Record<string,unknown>}[] = []
@@ -40,11 +41,11 @@ async function bridgeFor(t: test.TestContext, owner?: string, dm?: string, onOpe
     if (method==='chat.postMessage') return Response.json({ok:true,channel:'D0OWNER01',ts:'170.000100'})
     return Response.json({ok:true})
   })
-  const bridge = slackBridge(dir,async () => [],() => true)
+  const bridge = slackBridge(dir,async () => [],allowed)
   t.after(() => { bridge.close(); rmSync(dir,{recursive:true,force:true}) })
   for (let i=0;!listening && i<60;i++) await delay(50)
   pairedDM()
-  return {bridge,calls,pack:config.pack}
+  return {bridge,calls,pack:config.pack,scope}
 }
 
 test('a self DM goes to the paired Slack owner without a People email or member ID', async t => {
@@ -85,5 +86,32 @@ for (const [name,change] of [
   const {bridge,calls,pack} = await bridgeFor(t,'U0OWNER01',undefined,change)
   const receipt = await bridge.directMessage!({pack,input:{self:true,text:'Your report'}},new AbortController().signal)
   assert.match(String((receipt as {failure?:string}).failure),/pairing changed/)
+  assert.deepEqual(calls.map(c=>c.method),['conversations.open'])
+})
+
+
+test('a named DM can send under the original authenticated owner request', async t => {
+  const {bridge,calls,pack,scope} = await bridgeFor(t,'U0OWNER01','D0PAIRED01')
+  const receipt = await bridge.directMessage!({pack,scope,input:{to:'U0OTHER01',text:'Approved message'}},new AbortController().signal)
+  assert.deepEqual(receipt,{user:'U0OTHER01',channel:'D0OWNER01',ts:'170.000100'})
+  assert.deepEqual(calls.map(c=>c.method),['conversations.open','chat.postMessage'])
+  assert.equal(calls[0].body.users,'U0OTHER01')
+})
+
+for (const [name,revoke] of [
+  ['owner pairing',(db: DatabaseSync)=>db.exec("delete from slack_owners where team='T123'")],
+  ['owner request',(db: DatabaseSync)=>db.exec("delete from slack_dm_turns")],
+] as const) test(`a named DM stops when the ${name} is revoked during channel resolution`, async t => {
+  const {bridge,calls,pack,scope} = await bridgeFor(t,'U0OWNER01','D0PAIRED01',revoke)
+  const receipt = await bridge.directMessage!({pack,scope,input:{to:'U0OTHER01',text:'Approved message'}},new AbortController().signal)
+  assert.match(String((receipt as {failure?:string}).failure),/Nothing was sent/)
+  assert.deepEqual(calls.map(c=>c.method),['conversations.open'])
+})
+
+test('a named DM stops when the Pack connector is disabled during channel resolution', async t => {
+  let enabled = true
+  const {bridge,calls,pack} = await bridgeFor(t,undefined,undefined,()=>{enabled=false},()=>enabled)
+  const receipt = await bridge.directMessage!({pack,input:{to:'U0OTHER01',text:'Approved message'}},new AbortController().signal)
+  assert.match(String((receipt as {failure?:string}).failure),/Nothing was sent/)
   assert.deepEqual(calls.map(c=>c.method),['conversations.open'])
 })

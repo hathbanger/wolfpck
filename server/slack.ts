@@ -385,9 +385,9 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
         z.object({self:z.literal(true), text:z.string().trim().min(1).max(3000)}),
       ]),
     }).parse(args)
-    if (chief || !authorized || closed || !allowed() || signal.aborted || args.pack!==config.pack ||
-        scope && (scope.team!==config.team || scope.home!==config.thread || !inbox.ownerRequest(scope.key,scope.origin)))
-      return {failure:'The Pack’s Slack connection is unavailable.'}
+    const canSend = () => !chief && authorized && !closed && allowed() && !signal.aborted && args.pack===config.pack &&
+      (!scope || scope.team===config.team && scope.home===config.thread && inbox.ownerRequest(scope.key,scope.origin))
+    if (!canSend()) return {failure:'The Pack’s Slack connection is unavailable.'}
     const missing = 'The Slack app needs the im:write, users:read and users:read.email scopes to message people directly. Add them under OAuth & Permissions at api.slack.com/apps, reinstall the app, and copy the new bot token into slack-bot-token.'
     try {
       let user: string | undefined
@@ -405,8 +405,8 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
       const channel = paired.length===1 ? paired[0]
         : (await api('conversations.open',bot,{users:user},8_000,signal) as unknown as {channel?:{id?:string}}).channel?.id
       if (!channel || !/^D[A-Z0-9]+$/.test(channel)) throw Error('Slack did not open a direct message.')
-      if ('self' in input && (closed || !authorized || !allowed() || signal.aborted || inbox.ownerUser()!==user ||
-          scope && !inbox.ownerRequest(scope.key,scope.origin))) return {failure:'The Slack owner pairing changed. Nothing was sent.'}
+      if (!canSend()) return {failure:'The Pack’s Slack connection is unavailable. Nothing was sent.'}
+      if ('self' in input && inbox.ownerUser()!==user) return {failure:'The Slack owner pairing changed. Nothing was sent.'}
       const response = await api('chat.postMessage',bot,{channel,text:input.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
         unfurl_links:false,unfurl_media:false},8_000,signal)
       if (response.channel!==channel || !response.ts || !/^\d+\.\d+$/.test(response.ts)) throw Error('Slack receipt did not match the conversation.')
