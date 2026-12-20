@@ -1,4 +1,5 @@
 import { cleanRecoveryTask, nextRecoveryBinding, noteSubscriptionQuota, recoveryForTask } from './subscription-recovery.ts'
+import { assignmentModelTaskClass, modelPlacementForTask, rollbackModelPlacement } from './model-placement.ts'
 import { finishInterruptedSwarmWait, finishSwarmWorker, swarmRole } from './swarm-state.ts'
 import { finishIncompleteSwarmWorker, swarmReadyForAssessment } from './swarm-board.ts'
 import { assessOwnerGoal, goalAssessmentInstructions } from './owner-goal-assessment.ts'
@@ -464,7 +465,7 @@ export class Engine {
     const stillOwnsSelection = () => {
       const current = p.one('select binding,previous_binding from threads where id=?', ch.id)
       return (!t.executionBinding || t.executionBinding === ch.binding) &&
-        !recovered && current.binding === ch.binding && current.previous_binding === ch.previous_binding &&
+        !recovered && !placement && current.binding === ch.binding && current.previous_binding === ch.previous_binding &&
         selectionEvent() === selectionAtStart &&
         !p.rows('select 1 from switches where thread=?', ch.id).length &&
         p.one('select epoch from tasks where id=?', t.id).epoch === t.epoch
@@ -477,8 +478,15 @@ export class Engine {
     let tier = taskTier(p, t.id, String(binding.provider))
     if (tier === 'light') binding = lightBinding(p, binding)
     else if (routineTask(p, t) && !nativeModelReview(p, t.id)) binding = routineBinding(binding)
-    const recovery = recoveryForTask(p,{id:t.id,root:t.root,owner:t.owner},preferred)
-    const recovered = recovery?.kind === 'use' ? recovery.binding : undefined
+    const placementEligible = !t.parent && (!t.executionBinding || t.executionBinding===ch.binding) && !group && !ch.peer && root.read_only_scope==='task' &&
+      !goalForTask(p,t.id) && !['light','standard'].includes(requestedTier(p,t.id)??'') &&
+      !!p.rows('select 1 from app_threads where id=? and owner=? and peer is null',ch.id,t.owner).length
+    const placementTask={id:t.id,root:t.root,owner:t.owner,thread:t.thread}
+    const taskClass=placementEligible ? assignmentModelTaskClass(p,placementTask,String(root.objective)) : undefined
+    const placement = modelPlacementForTask(p,placementTask,preferred,taskClass)
+    if (placement?.kind==='use' || placement?.kind==='rollback') binding=placement.binding as typeof binding
+    const recovery = placement ? undefined : recoveryForTask(p,{id:t.id,root:t.root,owner:t.owner},preferred)
+    const recovered = placement?.kind === 'rollback' ? placement.binding : recovery?.kind === 'use' ? recovery.binding : undefined
     if (recovered) binding = recovered as typeof binding
     const remainingMs = Math.max(1, limits.computeMs * root.budget_windows - root.ms)
     const deadline = awakeNow() + remainingMs
@@ -491,11 +499,13 @@ export class Engine {
     const automaticReview = workshopOf(p) === p && p.rows('select 1 from dexter_jobs where task=?',t.id).length > 0
     const reflection = memoryReviewForTask(p, t.id)
     try {
-      if (recovery?.kind === 'held') {
+      if (recovery?.kind === 'held' || placement?.kind==='held') {
         p.tx(() => {
           p.guard(t)
-          const text = 'The previous fallback is no longer authorized. No new model ran. Reconcile this task’s recorded actions before moving it to another provider.'
-          p.event(ch.id,t.id,'system','model_recovery',{decision:'held',from:recovery.binding,reason:'fallback-no-longer-authorized',text})
+          const text = placement?.kind==='held'
+            ? placement.route.rollbackStarted ? 'The failed candidate is excluded and no authorized recovery model is available for this assignment.' : 'The previous selected model is no longer available for this assignment. Reconcile the recorded actions before choosing another provider.'
+            : 'The previous fallback is no longer authorized. No new model ran. Reconcile this task’s recorded actions before moving it to another provider.'
+          p.event(ch.id,t.id,'system','model_recovery',{decision:'held',from:recovery?.binding??placement?.route.candidate,reason:placement?'placement-no-longer-authorized':'fallback-no-longer-authorized',text})
           p.finish(t,'blocked')
           failWorkWatchDelivery(p,t.id,text)
           if (p.rows('select 1 from watch_care_jobs where task=?',t.id).length) recordUnreportedCare(p,t.id,text)
@@ -2440,7 +2450,14 @@ export class Engine {
         p.tx(() => {
           const budgetLimit = e instanceof JobBudgetError || e instanceof AccountDeadlineError || controller.signal.reason instanceof JobBudgetError
           const quota = !budgetLimit && !controller.signal.aborted && noteSubscriptionQuota(p,t.owner,binding,e)
-          const next = quota && nextRecoveryBinding(p,t.owner,preferred,'work')
+          if (placement?.kind==='use' && !budgetLimit && !controller.signal.aborted &&
+              rollbackModelPlacement(p,{id:t.id,root:t.root,owner:t.owner,thread:t.thread},binding,quota?'subscription-quota':'candidate-failure')) {
+            p.guard(t)
+            p.event(ch.id,t.id,'system','model_recovery',{from:binding,reason:'placement-rollback',text:'The candidate failed. Selecting an authorized recovery model for this assignment.'})
+            p.finish(t,'queued',false)
+            return
+          }
+          const next = quota && nextRecoveryBinding(p,t.owner,preferred,'work',placement?.kind==='rollback' ? placement.route.candidate?.provider : undefined)
           if (next && (next.provider !== binding.provider || next.model !== binding.model) && cleanRecoveryTask(p,{id:t.id,root:t.root}) &&
               !reflection && !investigation && !automaticReview) {
             p.guard(t)

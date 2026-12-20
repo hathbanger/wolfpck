@@ -49,7 +49,7 @@ const unfinished =
 
 // A scheduled occurrence has no new owner message. Resolve the original authorization
 // through the saved schedule and keep the recurring instruction as the work scope.
-export function routineHandoffOrigin(p: Pack, task: string, resource: 'team.consult' | 'connections.send' = 'team.consult') {
+export function routineOwnerOrigin(p: Pack, task: string, resource: 'team.consult' | 'connections.send' | '' = '') {
   return p.rows(`select r.id routine,x.slot,r.instruction,original.input original,e.id origin,e.body ownerBody,a.name ownerName,lead.owner,lead.thread
     from chat_routine_ticks x join chat_routines r on r.id=x.routine
     join tasks lead on lead.id=x.task and lead.owner=r.member and lead.thread=r.thread and lead.parent is null
@@ -66,6 +66,10 @@ export function routineHandoffOrigin(p: Pack, task: string, resource: 'team.cons
     and (?!='connections.send' or not exists(select 1 from slack_report_routines where routine=r.id))
     and not exists(select 1 from kit_disabled where tool in ('routine.chat',?))
     and not exists(select 1 from kit_denials where member=r.member and resource in ('routine.chat',?))`,task,resource,resource,resource)[0]
+}
+
+export function routineHandoffOrigin(p: Pack, task: string, resource: 'team.consult' | 'connections.send' = 'team.consult') {
+  return routineOwnerOrigin(p,task,resource)
 }
 
 export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 100) {

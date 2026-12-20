@@ -15,7 +15,10 @@ export function registeredModelEvaluator(w: Pack) {
 export function installModelEvaluations(w: Pack) {
   w.db.exec(`create table if not exists model_evaluation_records(
     task text not null references tasks, key text not null, evaluator text not null references agents,
-    report text, segment text not null, source_event text, provenance text not null, body text not null, updated integer not null, primary key(task,key,provenance))`)
+    report text, segment text not null, source_event text, provenance text not null, body text not null, updated integer not null, primary key(task,key,provenance));
+    create index if not exists model_evaluation_placement on model_evaluation_records(
+      json_extract(body,'$.cohort.taskClass'),json_extract(body,'$.baseline.provider'),json_extract(body,'$.baseline.model'),updated desc)
+      where provenance='gauge_recorded' and json_valid(body)`)
 }
 
 export function recordModelEvaluation(w: Pack, task:string, raw:unknown, report?:string, segment?:string, now=Date.now()) {
@@ -52,11 +55,21 @@ function comparison(entry:Evaluation) {
   return {verdict,referenceReduction,cashSavingsUsd:null}
 }
 
-export function modelEvaluations(w: Pack | undefined) {
+type PlacementFilter = { taskClass: NonNullable<Evaluation['cohort']>['taskClass']; pack: string; member: string; baseline: Evaluation['baseline']['provider']; model: string }
+
+export function modelEvaluations(w: Pack | undefined, filter?: PlacementFilter) {
   if(!w||!w.rows("select 1 from sqlite_schema where name='model_evaluation_records' and type='table'").length) return []
+  const evaluator = filter ? registeredModelEvaluator(w) : undefined
+  if (filter && !evaluator) return []
+  const scoped = filter ? `and r.evaluator=? and r.provenance='gauge_recorded' and json_valid(r.body)
+    and json_extract(r.body,'$.cohort.taskClass')=?
+    and (json_extract(r.body,'$.cohort.pack') is null or json_extract(r.body,'$.cohort.pack')=?)
+    and (json_extract(r.body,'$.cohort.member') is null or json_extract(r.body,'$.cohort.member')=?)
+    and json_extract(r.body,'$.baseline.provider')=? and json_extract(r.body,'$.baseline.model')=?` : ''
+  const params = filter ? [evaluator!.member,filter.taskClass,filter.pack,filter.member,filter.baseline,filter.model] : []
   return w.rows(`select r.*,t.thread,(select e.id from events e where e.task=t.id and e.thread=t.thread and e.author=t.owner
     and e.kind='text' and json_extract(e.body,'$.segment')=r.segment and not exists(select 1 from hidden_messages h where h.event=e.id) order by e.rowid desc limit 1) event
-    from model_evaluation_records r join tasks t on t.id=r.task where t.state in ('completed','blocked','interrupted') order by r.updated desc limit 20`).flatMap(row=>{
+    from model_evaluation_records r join tasks t on t.id=r.task where t.state in ('completed','blocked','interrupted') ${scoped} order by r.updated desc,r.rowid desc limit ?`,...params,filter?100:20).flatMap(row=>{
     if(row.report && !readOwnerReportPage(w,String(row.report))) return []
     if(row.source_event && w.rows('select 1 from hidden_messages where event=?',row.source_event).length) return []
     let body:unknown

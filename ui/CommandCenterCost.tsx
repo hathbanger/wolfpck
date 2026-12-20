@@ -85,6 +85,20 @@ export function CommandCenterCost({openChat}: {openChat:(target:Target)=>void}) 
             <strong>Cash savings unverified</strong>
           </div>
           {data.meter?.recommendation&&<button type="button" className="center-cost-link" onClick={()=>openChat(data.meter!.recommendation!.target)}>Open Meter’s latest brief <ArrowUpRight size={14}/></button>}
+          {data.evaluations.length>1&&<details className="center-cost-evaluation"><summary>All matched evaluations ({data.evaluations.length})</summary>
+            <ul>{data.evaluations.map(row=><li key={`${row.target.thread}:${row.key}:${row.updated}`}>
+              <strong>{row.candidate.model} · {row.subject}</strong>
+              <div>{row.candidate.accepted}/{row.cases} accepted · {ms(row.candidate.p50Ms)} / {ms(row.candidate.p90Ms)} vs {row.baseline.model} · {ms(row.baseline.p50Ms)} / {ms(row.baseline.p90Ms)}</div>
+              <button type="button" className="center-cost-link" onClick={()=>openChat(row.target)}>Evidence <ArrowUpRight size={14}/></button>
+            </li>)}</ul>
+          </details>}
+          {!!data.placements?.length&&<div className="center-cost-evaluation">
+            <h3>Recent model placement</h3>
+            <ul>{data.placements.map(row=><li key={`${row.pack}:${row.task}`}><strong>{row.packName} · {row.memberName}</strong>
+              <div>{row.fallback?.model??(row.decision==='rollback'||row.decision==='baseline'?row.primary.model:row.candidate?.model??row.primary.model)} · {row.decision} · {row.taskClass.replaceAll('-',' ')}</div>
+              <small>{row.reason.replaceAll('-',' ')}{row.evaluation&&` · ${row.evaluation}`}</small>
+            </li>)}</ul>
+          </div>}
         </div>
       </div>
       <button type="button" className="center-cost-link" aria-expanded={details} onClick={()=>setDetails(!details)}>{details?'Hide cost details':'Show cost details'}</button>

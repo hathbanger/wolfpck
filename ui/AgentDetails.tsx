@@ -1,4 +1,5 @@
 import { SubscriptionRecoverySetting } from './SubscriptionRecoverySetting'
+import { ModelPlacementSetting } from './ModelPlacementSetting'
 import { ConversationModelSetting } from './ConversationModelSetting'
 import './agent-profile.css'
 import { SharedExamples, TeammateFields } from './TeammateProfile'
@@ -374,6 +375,7 @@ export function AgentDetails({
         </section>
         <ConversationModelSetting pack={pack} member={agent.id} data={data}/>
         {canConfigureRecovery && <SubscriptionRecoverySetting pack={pack} agent={agent} current={current} data={data} act={act} />}
+        {canConfigureRecovery && <ModelPlacementSetting key={agent.id} pack={pack} agent={agent} current={binding} data={data} act={act} />}
         {remembered.length > 0 && (
           <section>
             <h4>Remembered in chat</h4>

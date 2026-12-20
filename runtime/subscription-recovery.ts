@@ -7,13 +7,13 @@ import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 type Selection = z.infer<typeof bindingSchema>
 type Surface = 'chat' | 'work'
 const eligibleProviders = new Set(['vercel-token-pass', 'codex-account', 'claude-code', 'antigravity', 'ollama', 'codex-local'])
-const alternative = bindingSchema.refine(binding => eligibleProviders.has(binding.provider), {
+export const subscriptionAlternative = bindingSchema.refine(binding => eligibleProviders.has(binding.provider), {
   message: 'Choose an included subscription or local model for automatic recovery.',
 })
 const policySchema = z.strictObject({
-  primary: alternative,
-  chat: z.array(alternative).max(5),
-  work: z.array(alternative).max(5),
+  primary: subscriptionAlternative,
+  chat: z.array(subscriptionAlternative).max(5),
+  work: z.array(subscriptionAlternative).max(5),
 })
 type Policy = z.infer<typeof policySchema>
 function parse(body: string | undefined): unknown {
@@ -64,6 +64,9 @@ function enabled(p: Pack, member: string, binding: Selection) {
     "select 1 from grants where member=? and scope='vercel-token-pass' and enabled=1", member,
   ).length
 }
+export function subscriptionBindingReady(p: Pack, member: string, binding: Selection) {
+  return eligibleProviders.has(binding.provider) && enabled(p,member,binding) && !coolingDown(p,member,binding.provider)
+}
 export function noteSubscriptionQuota(p: Pack, member: string, binding: Selection, error: unknown) {
   const verified = error instanceof AntigravityQuotaError && String(binding.provider) === 'antigravity'
   const tokenPass = binding.provider === 'vercel-token-pass' && error instanceof Error &&
@@ -78,10 +81,10 @@ export function noteSubscriptionQuota(p: Pack, member: string, binding: Selectio
   p.run('insert or replace into subscription_quota_cooldowns values(?,?,?)',member,binding.provider,Math.max(now + 5 * 60_000, reset))
   return true
 }
-export function nextRecoveryBinding(p: Pack, member: string, preferred: Selection, surface: Surface) {
+export function nextRecoveryBinding(p: Pack, member: string, preferred: Selection, surface: Surface, excludedProvider?: string) {
   const policy = policyFor(p, member, preferred)
   if (!policy || !coolingDown(p, member, preferred.provider)) return
-  return policy[surface].find(binding => !coolingDown(p, member, binding.provider) && enabled(p, member, binding))
+  return policy[surface].find(binding => binding.provider !== excludedProvider && !coolingDown(p, member, binding.provider) && enabled(p, member, binding))
 }
 
 // A fresh provider session can safely repeat an unstarted model request. A
@@ -98,12 +101,12 @@ export function cleanRecoveryTask(p: Pack, task: { id: string; root: string }) {
     union all select 1 from segments s join tasks t on t.id=s.task where t.root=? and json_extract(s.binding,'$.provider') in ('antigravity','codex-local')
     limit 1`, task.root, task.root, task.root, task.id, task.root, task.root, task.root, task.root).length
 }
-export function recoveryForTask(p: Pack, task: {id:string; root:string; owner:string}, preferred: Selection) {
+export function recoveryForTask(p: Pack, task: {id:string; root:string; owner:string}, preferred: Selection, excludedProvider?: string) {
   const row = p.rows('select body from subscription_recovery_tasks where task=?',task.id)[0]
   const policy = policyFor(p,task.owner,preferred)
   if (!row && !policy) return
-  const pinned = alternative.safeParse(parse(row?.body))
-  const authorized = pinned.success && policy?.work.some(option=>same(option,pinned.data)) && enabled(p,task.owner,pinned.data)
+  const pinned = subscriptionAlternative.safeParse(parse(row?.body))
+  const authorized = pinned.success && pinned.data.provider !== excludedProvider && policy?.work.some(option=>same(option,pinned.data)) && enabled(p,task.owner,pinned.data)
   if (authorized && !coolingDown(p,task.owner,pinned.data.provider)) return {kind:'use',binding:pinned.data} as const
   if (!cleanRecoveryTask(p,task)) {
     // Revocation cannot silently open a different harness over already-started
@@ -112,7 +115,7 @@ export function recoveryForTask(p: Pack, task: {id:string; root:string; owner:st
     if (row) return {kind:'held',binding:pinned.success ? pinned.data : undefined} as const
     return
   }
-  const next = nextRecoveryBinding(p,task.owner,preferred,'work')
+  const next = nextRecoveryBinding(p,task.owner,preferred,'work',excludedProvider)
   if (next) {
     p.run('insert or replace into subscription_recovery_tasks values(?,?)',task.id,JSON.stringify(next))
     return {kind:'use',binding:next} as const

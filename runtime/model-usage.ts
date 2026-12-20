@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS model_rate_limits(provider TEXT PRIMARY KEY, body TEX
 CREATE TABLE IF NOT EXISTS subscription_recovery_policies(member TEXT PRIMARY KEY REFERENCES agents ON DELETE CASCADE, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS subscription_quota_cooldowns(member TEXT NOT NULL REFERENCES agents ON DELETE CASCADE,provider TEXT NOT NULL,until INTEGER NOT NULL,PRIMARY KEY(member,provider));
 CREATE TABLE IF NOT EXISTS subscription_recovery_tasks(task TEXT PRIMARY KEY REFERENCES tasks ON DELETE CASCADE,body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS model_placement_policies(member TEXT PRIMARY KEY REFERENCES agents ON DELETE CASCADE,body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS model_placement_routes(task TEXT PRIMARY KEY REFERENCES tasks ON DELETE CASCADE,member TEXT NOT NULL REFERENCES agents ON DELETE CASCADE,body TEXT NOT NULL,updated INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS model_placement_routes_member ON model_placement_routes(member,updated);
+CREATE INDEX IF NOT EXISTS model_placement_routes_updated ON model_placement_routes(updated);
 CREATE TABLE IF NOT EXISTS task_tiers(task TEXT PRIMARY KEY, tier TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS native_contexts(native TEXT PRIMARY KEY, tokens INTEGER NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS native_surfaces(native TEXT PRIMARY KEY, surface TEXT NOT NULL, at INTEGER NOT NULL);`

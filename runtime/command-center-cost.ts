@@ -5,6 +5,8 @@ import { scrub } from './toolkit/contracts.ts'
 import { workBriefSource } from './work-brief.ts'
 import { modelEvaluations } from './workshop/model-evaluations.ts'
 import { modelAdvisor, workshopModelMetrics } from './workshop/model-advisor.ts'
+import { modelPlacementReceipts } from './model-placement.ts'
+import { workshopPacks } from './workshop/workspace.ts'
 
 const week = 7 * 86_400_000
 const cacheMs = 5 * 60_000
@@ -79,6 +81,11 @@ export class CommandCenterCosts {
       vendors: current.vendors.slice(0, 8).map(v => ({ vendor: scrub(v.vendor), runRateMonthly: v.runRateMonthly, prepaid30: v.prepaid30 })),
       missing: [...[...counts].map(([category,n])=>`${category.replaceAll('_',' ')}: ${n} pending`),...[...currencies].map(([currency,n])=>`${currency}: ${n} conversion needed`)],
       evaluations:modelEvaluations(workshop),
+      placements:workshop?workshopPacks(workshop).flatMap(pack=>{
+        const packName=scrub(String(pack.one('select name from pack').name))
+        const names=new Map(pack.rows('select id,name from agents').map(agent=>[agent.id,scrub(String(agent.name))]))
+        return modelPlacementReceipts(pack).map(route=>({...route,pack:pack.id,packName,memberName:names.get(route.member)??'Wolf'}))
+      }).sort((a,b)=>b.updated-a.updated).slice(0,20):[],
       evidence, evidenceError,
       meter: workshop && advisor ? { target: { pack: workshop.id, thread: advisor.thread }, recommendation: recommendation(workshop, advisor) } : null,
     }

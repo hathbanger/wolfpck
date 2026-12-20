@@ -2,13 +2,21 @@ import { z } from 'zod'
 
 const sample = z.strictObject({
   provider: z.string().trim().min(1).max(64), model: z.string().trim().min(1).max(120),
+  effort: z.string().trim().min(1).max(32).optional(),
   attempted: z.number().int().min(0).max(100), accepted: z.number().int().min(0).max(100),
   p50Ms: z.number().nonnegative().finite().optional(), p90Ms: z.number().nonnegative().finite().optional(),
   tokens: z.number().int().nonnegative().optional(), referenceUsd: z.number().nonnegative().finite().optional(), referencePricedCases: z.number().int().nonnegative().optional(),
   reportedUsd: z.number().nonnegative().finite().optional(), reportedCostCalls: z.number().int().nonnegative().optional(),
 })
+export const modelTaskClass = z.enum(['report-draft','triage-draft','routine-read','coordination-draft','research-draft','review-draft','support-draft'])
+export const placementCohort = z.strictObject({
+  taskClass: modelTaskClass,
+  pack: z.uuid().optional(),
+  member: z.uuid().optional(),
+}).refine(value => !value.member || !!value.pack, 'A member-specific evaluation must identify its Pack.')
 export const modelEvaluationInput = z.strictObject({
   key: z.string().regex(/^[a-z0-9][a-z0-9-]{0,59}$/), subject: z.string().trim().min(1).max(120),
+  cohort: placementCohort.optional(),
   cases: z.number().int().min(1).max(100), baseline: sample, candidate: sample,
   acceptance: z.string().trim().min(1).max(300), finding: z.string().trim().min(1).max(500),
 }).superRefine((entry,ctx)=>{

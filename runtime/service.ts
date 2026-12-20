@@ -1,4 +1,5 @@
 import { recoveryPolicies, setRecoveryPolicy } from './subscription-recovery.ts'
+import { modelPlacementPolicies, modelPlacementReceipts, setModelPlacementPolicy } from './model-placement.ts'
 import { swarmCriteria, swarmStatus } from './swarm-state.ts'
 import { adoptReviewReadyWatch, reviewReadyPolicy, setReviewReadyPolicy } from './apps/watch-review-ready.ts'
 import { slackChannelInput, slackDMFilesInput } from './slack-attachments.ts'
@@ -789,6 +790,8 @@ function buildPackSnapshot(p: Pack, full = false) {
       groupNames: true,
       conversationModels: conversationModelSettings(p),
       subscriptionRecovery: recoveryPolicies(p),
+      modelPlacement: modelPlacementPolicies(p),
+      modelPlacementReceipts: modelPlacementReceipts(p),
       conversationModes: conversationModes(p),
       conversationTurns: p.rows(`select id,thread,member,state,queued,diagnostics from conversation_turns
         where state!='completed' or id in (select id from conversation_turns order by rowid desc limit 100)
@@ -2587,6 +2590,8 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
         return spendReport(p, z.record(z.string().max(40), z.number().int().min(0)).parse(a.windows), z.number().int().min(0).parse(a.until), pricingSchema.parse(a.pricing))
       case 'subscriptionRecoverySet':
         return setRecoveryPolicy(p,uid(a.member),a.policy)
+      case 'modelPlacementSet':
+        return setModelPlacementPolicy(p,uid(a.member),a.policy)
       case 'setLightModel':
         setLightModel(p, bindingSchema.shape.provider.parse(a.provider), a.model === null || a.model === '' ? null : z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/).parse(a.model))
         return true

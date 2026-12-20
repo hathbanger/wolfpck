@@ -27,3 +27,6 @@
 .profile-routine-switch span { width: 14px; height: 14px; border-radius: 50%; background: var(--quiet); }
 .profile-routine .profile-routine-switch[aria-checked='true'] span { justify-self: end; background: var(--ink); }
 .profile-integration > svg { flex: none; color: var(--quiet); }
+
+.agent-details label.placement-toggle { display: flex; align-items: flex-start; gap: 8px; line-height: 1.4; }
+.agent-details .placement-toggle input { width: auto; margin: 3px 0 0; flex: none; }
