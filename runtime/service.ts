@@ -1493,7 +1493,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     return setPackAlpha(p,uid(a.member))
   }
   if (action === 'packSecondSet') {
-    if (p===workshop || p.id===commandCenterPack) throw Error('Choose a Chief of Staff from a project Pack.')
+    if (p===workshop || p.id===commandCenterPack) throw Error('Choose a Beta from a project Pack.')
     return setPackSecond(p,a.member===null ? null : uid(a.member))
   }
   if (action === 'editPack') {

@@ -101,7 +101,7 @@ export function setPackSecond(p: Pack, member: string | null) {
     const {alpha,contacts} = packAlphaContacts(p)
     const choices = contacts.filter(contact=>contact.member===member)
     if (choices.length!==1) throw Error('Choose an active agent with an available personal chat.')
-    if (alpha?.member===member) throw Error('The Alpha cannot also be the Chief of Staff. Choose another agent.')
+    if (alpha?.member===member) throw Error('The Alpha cannot also be the Beta. Choose another agent.')
     p.run('insert into pack_second(member,singleton) values(?,1) on conflict(singleton) do update set member=excluded.member',member)
     return choices[0]
   })
