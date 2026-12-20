@@ -1,4 +1,10 @@
-.invite-teammate{width:min(460px,calc(100vw - 32px))}
+dialog.native-dialog.invite-teammate {
+  width: min(460px, calc(100vw - 32px));
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: var(--surface);
+}
 .invite-teammate header{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;margin-bottom:16px}
 .invite-teammate h2{margin:0;font-size:17px}.invite-teammate header p{margin:2px 0 0;opacity:.7;font-size:13px}
 .invite-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:color-mix(in srgb,var(--accent,#0f766e) 14%,transparent);color:var(--accent,#0f766e)}

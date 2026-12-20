@@ -9,8 +9,15 @@ import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { claimPersonInvite, createPersonInvite, lookupDossiers, lookupPeople, mentionedPeople, peopleDirectory, peoplePending, personFactStatement, rememberPerson, reviewedOwnerProfile, reviewFact, reviewPerson, xPersonRequest } from '../runtime/people.ts'
 import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, bindDiagnostics, invoke } from '../runtime/toolkit/host.ts'
-import { roleFor } from '../server/roles.ts'
+import { runtimeCommands } from '../runtime/command-surface.ts'
+import { mayRun, roleFor } from '../server/roles.ts'
 import { telegramInbox, telegramUpdate } from '../server/telegram.ts'
+
+test('trusted clients can route People invites without widening the admin-only role', () => {
+  assert.ok(runtimeCommands.has('peopleInvite'), 'the shared desktop and daemon command list must include peopleInvite')
+  assert.equal(mayRun('admin', 'peopleInvite'), true)
+  for (const role of ['operator', 'member', 'viewer'] as const) assert.equal(mayRun(role, 'peopleInvite'), false)
+})
 
 test('Telegram sightings stay pending, can be merged, and share only approved fields in each Pack', t=>{
   const root = mkdtempSync(join(tmpdir(),'wolfpack-people-'))
