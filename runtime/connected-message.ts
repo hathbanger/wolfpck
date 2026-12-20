@@ -45,9 +45,13 @@ export function connectedMessageIntent(raw: string, addressee?: string) {
   const delegate = (delegated?.[1] ?? delegated?.[2])?.trim()
   const sender = via?.[1] ?? delegate
   if (via && delegate && via[1].toLowerCase()!==delegate.toLowerCase()) return
-  const recipient = route.replace(to,'').replace(trailing,'').trim()
+  let recipient = route.replace(to,'').replace(trailing,'').trim()
+  // "Send me the report you published on Slack: <link>": with exact text after
+  // the colon, the words after the recipient only describe that text.
+  const described = literal!==undefined ? /^(.+?)\s+(?:the|this|that|these|those|my|our|your|a|an)\s+\S/iu.exec(recipient) : null
+  if (described) recipient = described[1]
   if (!(transport ? recipient.split(/\s+and\s+/iu).every(value=>contact.test(value)) : contact.test(recipient)) || sender && !contact.test(sender)) return
-  const canCompose = !!about || /\b(?:joke|thank.you|reply|update|reminder|report)\b/i.test(route.slice(0,route.indexOf(recipient)) + route.slice(route.indexOf(recipient)+recipient.length))
+  const canCompose = !!about || !described && /\b(?:joke|thank.you|reply|update|reminder|report)\b/i.test(route.slice(0,route.indexOf(recipient)) + route.slice(route.indexOf(recipient)+recipient.length))
   if (!transport && !sender && !literal && !canCompose) return
   return {recipient,literal,canCompose,via:sender,channel:transport?.[1].toLowerCase() as ConnectionRequest['channel']}
 }

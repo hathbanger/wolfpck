@@ -35,6 +35,16 @@ test('outbound intent binds the named recipient and preserves exact owner wordin
   ]) assert.equal(connectedMessageIntent(text),undefined,text)
 })
 
+test('words that describe exact text after the colon are not part of the recipient',()=>{
+  const link='https://pages.example.test/p/abc'
+  assert.deepEqual(connectedMessageIntent('Send me the CLI report you published earlier on Slack: '+link),
+    {recipient:'me',literal:link,canCompose:false,via:undefined,channel:'slack'})
+  assert.equal(connectedMessageIntent('Send Morgan and Ana the link on Telegram: '+link)?.recipient,'Morgan and Ana')
+  assert.equal(connectedMessageIntent('Send me on Slack: '+link)?.recipient,'me')
+  assert.equal(connectedMessageIntent('Send my report to Morgan on Telegram: '+link)?.recipient,'Morgan')
+  assert.equal(connectedMessageIntent('Send me the report you published earlier on Slack'),undefined,'without exact text the request stays with the agent')
+})
+
 const exactSelfDM = 'Will you send me that link in a dm on slack?'
 
 test('contextual self-DMs bind me and one explicit provider without composing or redirecting',()=>{
