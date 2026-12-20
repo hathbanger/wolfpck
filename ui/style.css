@@ -28,6 +28,7 @@
   --hover: #e8e8e5;
   --blue: #326fdb;
   --shadow: 0 2px 7px #17171706, 0 10px 30px #17171709;
+  --chat-message-gap: 19px;
   color: var(--ink);
   background: var(--canvas);
 }
@@ -850,21 +851,23 @@ button.identity,
   margin: 8px 0;
 }
 .entry {
-  margin: 0 0 19px;
+  margin: 0 0 var(--chat-message-gap);
   display: flex;
   align-items: flex-start;
   flex-direction: column;
   gap: 6px;
   animation: enter 0.25s cubic-bezier(0.2, 0.75, 0.23, 1);
 }
-/* Use the dock's gap both while the last reply is live and after it lands.
-   Safe alignment leaves the start reachable when the transcript overflows. */
+.chat-stage > .transcript:has(> .transcript-end:last-child) {
+  padding-block-end: var(--chat-message-gap);
+}
+.chat-stage > .transcript > .entry:has(+ .transcript-end:last-child) {
+  margin-block-end: 0;
+}
+/* Keep live and newly landed replies near the dock without losing access to
+   the beginning of an overflowing transcript. */
 .chat-stage > .transcript:has(> .transcript-end:last-child):has(> .entry:nth-last-child(2) > .conversation-task:is([data-activity='running'], [data-activity='replied'])) {
   align-content: safe end;
-  padding-block-end: 0;
-}
-.chat-stage > .transcript > .entry:has(> .conversation-task:is([data-activity='running'], [data-activity='replied'])):has(+ .transcript-end:last-child) {
-  margin-block-end: 0;
 }
 /* Programmatic transcript landings are not extra stops in the Tab order. */
 .transcript :is([data-chat-landing], [data-chat-answer]):focus {
