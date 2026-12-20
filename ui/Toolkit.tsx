@@ -500,7 +500,7 @@ export function AgentToolkit({
         <>
           <small>
             {s.matrix[provider] ??
-              (['openai', 'anthropic', 'openrouter', 'ollama'].includes(
+              (['openai', 'anthropic', 'openrouter', 'vercel-token-pass', 'ollama'].includes(
                 provider,
               )
                 ? s.matrix.pi

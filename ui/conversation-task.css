@@ -127,9 +127,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .task-dots i { animation: task-dot-bounce 1.15s ease-in-out infinite; }
-  .task-dots i:nth-child(2) { animation-delay: .13s; }
-  .task-dots i:nth-child(3) { animation-delay: .26s; }
+  .task-activity[data-running="true"] > .task-dots {
+    animation: task-dots-pulse 1.8s ease-in-out infinite;
+  }
   .chat-sent-check { animation: chat-sent-pop .42s ease-out both; }
 
   .task-activity[data-running="true"] .task-phrase {
@@ -137,10 +137,9 @@
   }
 }
 
-@keyframes task-dot-bounce {
-  0%, 62%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: .58; }
-  24% { transform: translate3d(0, -3px, 0) scale(1.24); opacity: 1; }
-  45% { transform: translate3d(0, 1px, 0) scale(1.12, .8); opacity: .86; }
+@keyframes task-dots-pulse {
+  0%, 100% { opacity: .5; }
+  50% { opacity: 1; }
 }
 
 @keyframes chat-sent-pop {

@@ -86,11 +86,12 @@ export function Card({ card: c, pack, packName, agent, resume, maintenance, answ
         <span className="eyebrow">Secure Vault · {c.state}</span>
         <h3>Secrets</h3>
         <p>{s.purpose}</p>
+        {s.operation === 'vercel-token-pass' && <p>Use an AI Gateway key restricted to Token Pass only.</p>}
         <small>
           {packName} / {agent} · {s.operation}
         </small>
         {pending &&
-          ['openai', 'anthropic', 'openrouter'].includes(s.operation) && (
+          ['openai', 'anthropic', 'openrouter', 'vercel-token-pass'].includes(s.operation) && (
             <EnvKeys key={c.id} pack={pack} scope={s.operation} card={c.id} />
           )}
         {pending && (
@@ -131,7 +132,7 @@ export function Card({ card: c, pack, packName, agent, resume, maintenance, answ
                 accept=".txt,.key,.pem"
               />
             </label>
-            {['openai', 'anthropic', 'openrouter'].includes(s.operation) && (
+            {['openai', 'anthropic', 'openrouter', 'vercel-token-pass'].includes(s.operation) && (
               <div className="env-actions">
                 <Button
                   type="button"

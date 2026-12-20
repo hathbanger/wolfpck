@@ -1,3 +1,4 @@
+import { isTokenPassModel } from './token-pass.ts'
 import { providerError } from './provider-errors.ts'
 import type { IncomingMessage } from 'node:http'
 import { uploadLimits } from './upload-types.ts'
@@ -38,6 +39,7 @@ export const endpoints = {
   openai: 'https://api.openai.com/v1/responses',
   anthropic: 'https://api.anthropic.com/v1/messages',
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  'vercel-token-pass': 'https://ai-gateway.vercel.sh/v1/chat/completions',
   ollama: ollamaOrigin + '/v1/chat/completions',
 } as const
 export type Provider = keyof typeof endpoints
@@ -111,6 +113,20 @@ export async function providerRequest(
   if (binding.provider === 'anthropic')
     data.max_tokens = Math.min(data.max_tokens ?? 2048, managedOutputLimit)
   if (binding.provider === 'openrouter') data.usage = { include: true }
+  if (binding.provider === 'vercel-token-pass') {
+    if (!isTokenPassModel(binding.model)) throw Error('This model is outside the Token Pass catalog.')
+    // Enforce the subscription route even if a general Gateway credential is accidentally saved.
+    // Each alternate model is a separate Wolfpack decision, never an upstream silent fallback.
+    delete data.models
+    delete data.provider
+    delete data.provider_options
+    delete data.service_tier
+    data.providerOptions = { gateway: { only: ['token-pass'], order: ['token-pass'] } }
+    if (data.max_completion_tokens !== undefined) {
+      data.max_completion_tokens = Math.min(data.max_completion_tokens, managedOutputLimit)
+      delete data.max_tokens
+    } else data.max_tokens = Math.min(data.max_tokens ?? managedOutputLimit, managedOutputLimit)
+  }
   if (binding.provider === 'ollama' && Array.isArray(data.tools)) {
     for (const tool of data.tools) {
       if (tool.type === 'function' && tool.function?.parameters)
@@ -122,7 +138,7 @@ export async function providerRequest(
     headers['x-api-key'] = key
     headers['anthropic-version'] = '2023-06-01'
   }
-  if (binding.provider === 'openai' || binding.provider === 'openrouter')
+  if (binding.provider === 'openai' || binding.provider === 'openrouter' || binding.provider === 'vercel-token-pass')
     headers.authorization = 'Bearer ' + key
   if (binding.provider !== 'ollama' && !key)
     throw Error('Save a provider credential and authorize model requests first')
@@ -134,7 +150,7 @@ export async function providerRequest(
     signal: signal ?? AbortSignal.timeout(providerRequestTimeout(binding.provider)),
   })
   if (!response.ok) {
-    throw Error(providerError(await response.text(), response.status))
+    throw Error(providerError(await response.text(), response.status, binding.provider))
   }
   const content = await response.text()
   if (
@@ -222,6 +238,10 @@ export async function checkBinding(
   }
   if (provider === 'openrouter') {
     url = 'https://openrouter.ai/api/v1/key'
+    headers.authorization = 'Bearer ' + key
+  } else if (provider === 'vercel-token-pass') {
+    if (!isTokenPassModel(binding.model)) throw Error('This model is outside the Token Pass catalog.')
+    url = 'https://ai-gateway.vercel.sh/v1/credits'
     headers.authorization = 'Bearer ' + key
   } else if (provider === 'openai') {
     url = 'https://api.openai.com/v1/models/' + model

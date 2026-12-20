@@ -25,7 +25,7 @@ const specs = Object.entries(catalog).map(([id, tool]) => ({
   inputSchema: modelSchema(z.toJSONSchema(tool.input)),
 }))
 const scopedSpecs = new Map(
-  ['workshop.onboard', 'workshop.permissions', 'workshop.model_metrics', 'workshop.model_evaluation', 'chief.staff', 'connections.send', 'slack.channel', 'computer.chrome', 'computer.window', 'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'team.therapy_list', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit'].map(id => [id, specs.find(tool => tool.name === 'pack_' + id.replaceAll('.', '_'))!] as const),
+  ['workshop.onboard', 'workshop.permissions', 'workshop.model_metrics', 'workshop.model_evaluation', 'chief.staff', 'connections.send', 'slack.channel', 'slack.dm', 'computer.chrome', 'computer.window', 'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'team.therapy_list', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit'].map(id => [id, specs.find(tool => tool.name === 'pack_' + id.replaceAll('.', '_'))!] as const),
 )
 export const toolFind = 'tools.find', toolCall = 'tools.call'
 // Native chats register tool schemas when a provider thread starts.
@@ -65,7 +65,7 @@ export function directTools(ids: readonly string[]) {
   if (ids.length <= directLimit) return new Set(ids)
   return new Set(ids.filter(id => coreTools.has(id) || contextTools.has(id) || scopedSpecs.has(id as any) || extensionDirect(id) || id.startsWith('council.')).concat(toolFind, toolCall))
 }
-const discoveryOnly = new Set(['pack_team_hire', 'pack_people_lookup', 'pack_people_suggest', 'pack_people_remember', 'pack_work_artifact_publish', 'pack_work_artifact_read'])
+const discoveryOnly = new Set(['pack_team_hire', 'pack_people_lookup', 'pack_people_suggest', 'pack_people_remember', 'pack_people_invite', 'pack_work_artifact_publish', 'pack_work_artifact_read'])
 export const catalogTools = specs.filter(tool => ![...scopedSpecs.values()].includes(tool) && !discoveryOnly.has(tool.name))
 export const dynamicTools = [...catalogTools.filter(tool => directTools(Object.keys(catalog)).has(registered(tool.name))), ...metaSpecs]
 type SessionTool = {

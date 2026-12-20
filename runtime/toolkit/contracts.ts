@@ -219,6 +219,12 @@ export const catalog = {
     'Read the newest verified Sentry alert visible in the configured Slack alert channel, or react to it at the paired owner’s request. For snowflake use the Slack emoji name snowflake. Use the returned permalink and confirm the reaction only if the receipt says reacted.',
     {action:z.enum(['latest_alert','react_to_latest_alert']),
       channel:z.string().trim().regex(/^#?[a-zA-Z0-9_-]{1,80}$/),emoji:z.string().regex(/^[a-z0-9_+-]{1,60}$/).optional()}),timeoutMs:40000},
+  'slack.dm': {...tool('Connectors','Slack','direct message',
+    'Send a Slack direct message to a workspace member at the owner’s request. to is a People contact name, their work email, or a Slack member ID (U…). Write the whole message in text. Only send what the owner asked for; never message people on your own initiative.',
+    {to:z.string().trim().min(1).max(254), text:z.string().trim().min(1).max(3000)}),timeoutMs:40000},
+  'people.invite': tool('Team','People','contacts',
+    'Create a one-time invite link that lets a teammate sign in with Google or GitHub and fill in, fix and confirm their own profile. Creates the contact if new. Works once and expires in 7 days. Share it only with that person.',
+    { person: personName, email: personMembership.shape.email.default(''), github: personMembership.shape.github.default('') }),
   'people.lookup': tool('Team','People','contacts',
     'Look up an owner-approved human contact shared with this Pack by exact name, alias, or handle. Use before identifying a human recipient. If there are multiple matches, ask the owner. This tool cannot send messages or grant access.',
     { query: z.string().trim().min(1).max(254) }),
@@ -698,7 +704,7 @@ export function explicitlyReadOnly(objective: string) {
 const readOnlyBlockedTools = new Set<ToolId>([
   'agentmail.send', 'connections.send', 'pages.publish', 'council.convene',
   'workspace.edit', 'workspace.push', 'builders.retry', 'apps.delegate', 'pack.handoff',
-  'team.leave_message', 'chat.live_message', 'people.suggest', 'people.remember', 'work.artifact_publish', 'team.hire', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit',
+  'team.leave_message', 'chat.live_message', 'people.suggest', 'people.remember', 'people.invite', 'slack.dm', 'work.artifact_publish', 'team.hire', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit',
 ])
 
 // Mixed tools keep their inspection operations. Every dispatch uses this same policy.
@@ -788,8 +794,11 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     if (c.connectorOperator) read.push('toolkit.check','project.context')
     if (!read.includes(t) && !extension?.spec.guestTool) return false
   }
-  if (t==='people.lookup' || t==='people.suggest' || t==='people.remember')
-    return c.actor==='agent' && c.privateAccess && c.ownerPeople===true && !c.chiefStaff && !c.externalConversation && !c.telegramOwnerRepository &&
+  if (t==='slack.dm') return c.actor==='agent' && c.privateAccess && (c.ownerPeople===true || !!c.slackOwnerDM) && !c.chiefStaff &&
+    !c.externalConversation && !c.telegramOwnerRepository && !c.telegramGuestLevel && !c.scheduled && !c.council && !c.reviewId &&
+    !c.care && !c.goalRecipient && !c.workHandoff && !c.appDraft
+  if (t==='people.lookup' || t==='people.suggest' || t==='people.remember' || t==='people.invite')
+    return c.actor==='agent' && c.privateAccess && (c.ownerPeople===true || !!c.slackOwnerDM) && !c.chiefStaff && !c.externalConversation && !c.telegramOwnerRepository &&
       !c.telegramGuestLevel && !c.scheduled && !c.council && !c.reviewId && !c.care && !c.monitorAssist &&
       !c.goalRecipient && !c.workHandoff && !c.appDraft && !c.issueBuild && !c.batchReview && !c.batchRepair && !c.buildConversation
   if (t==='chief.staff') return c.actor==='agent' && c.chiefStaff===true
@@ -1024,6 +1033,8 @@ export const outputs: Record<ToolId, z.ZodType> = {
   'team.therapy_submit': z.object({ state: str, proposal: str.optional(), session: str.optional(), version: num.optional() }),
   'telegram.guest_access': telegramGuestOutput,
   'connections.send': connectedMessageResult,
+  'slack.dm': z.object({to:z.string(),user:z.string(),channel:z.string(),ts:z.string()}),
+  'people.invite': z.object({person:z.string(),url:z.string(),expires:z.string()}),
   'slack.channel': z.object({channel:z.string(),ts:z.string(),permalink:z.url(),summary:z.string(),reacted:z.boolean(),emoji:z.string().optional()}),
   'people.lookup': z.object({matches:z.array(personMembership.omit({pack:true}).extend({name:personName,aliases:personAliases,accounts:z.array(z.string()).optional(),facts:z.array(z.record(z.string(),z.unknown())).optional()}))}),
   'people.remember': z.object({person:z.object({id:str,name:str,created:z.boolean()}),accounts:z.array(str),added:z.array(z.unknown()),updated:z.array(z.unknown()),pending:z.array(z.unknown()),unchanged:z.array(z.unknown())}),

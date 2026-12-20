@@ -6,6 +6,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { catalog, KitError } from './contracts.ts'
 import { cleanCommandOutput, previewCommandOutput, type CommandLog } from './command-output.ts'
+import { quietGit } from '../process-hygiene.ts'
 import { hostExecutable } from './host-executable.ts'
 
 const commandName = /^[a-zA-Z0-9_][a-zA-Z0-9_+.@-]{0,119}$/
@@ -196,6 +197,7 @@ export async function runCommand(
             PYTHONDONTWRITEBYTECODE: '1',
             GIT_TERMINAL_PROMPT: '0',
             GIT_CONFIG_NOSYSTEM: '1',
+            ...quietGit,
             ...(!linux && workspace && !workspace.readOnly ? { PLAYWRIGHT_BROWSERS_PATH: browserCache } : {}),
             ...git,
           },

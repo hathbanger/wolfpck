@@ -23,6 +23,7 @@ import type { Pack } from '../store.ts'
 import { watchBuildOutput, type BuildOutput } from '../issue-builder-view.ts'
 import { githubItemLink } from './evidence-url.ts'
 import { appleDeveloperGit } from './host-executable.ts'
+import { assertCiCapacity } from './ci-backlog.ts'
 import { fixtureCases, FixtureBindDenied, fixturePins, fixtureRequestAllowed, hostedCheckRequired,
   registeredFixture, sameFixtureDenial, scopedFixtureTests } from './pr-hosted-fixture.ts'
 
@@ -331,6 +332,7 @@ export async function pullRequest(
     guard()
     if ((await repository(p, c, input, signal, resources)) !== repo) deny()
   }
+  if (c.actor === 'agent' && (action === 'open' || action === 'update')) await assertCiCapacity(endpoint => api(endpoint), repo, action)
   const syncBase = input.baseRevision !== undefined
   const draftBase = input.baseRevision ?? ''
   if (c.issueBuild && repo.toLowerCase()!==c.issueBuild.repository.toLowerCase()) deny()

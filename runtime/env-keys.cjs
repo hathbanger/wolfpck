@@ -6,6 +6,7 @@ const providers = {
   openai: 'https://api.openai.com/v1/models',
   anthropic: 'https://api.anthropic.com/v1/models?limit=1',
   openrouter: 'https://openrouter.ai/api/v1/key',
+  'vercel-token-pass': 'https://ai-gateway.vercel.sh/v1/credits',
 }
 
 async function verifyKey(scope, value, request = fetch) {
@@ -80,7 +81,7 @@ function envCandidates(request = fetch) {
   async function check(pack, ids, values) {
     if (
       !Array.isArray(ids) ||
-      ids.length > 3 ||
+      ids.length > Object.keys(providerNames).length ||
       !ids.length ||
       new Set(ids).size !== ids.length
     )

@@ -1,8 +1,9 @@
+import { recoveryPolicies, setRecoveryPolicy } from './subscription-recovery.ts'
 import { swarmCriteria, swarmStatus } from './swarm-state.ts'
 import { adoptReviewReadyWatch, reviewReadyPolicy, setReviewReadyPolicy } from './apps/watch-review-ready.ts'
 import { slackChannelInput, slackDMFilesInput } from './slack-attachments.ts'
 import { externalConversations } from './external-conversations.ts'
-import { peopleDirectory, peoplePending, createPersonInvite, reviewFact, reviewPerson } from './people.ts'
+import { peopleDirectory, peoplePending, createPersonInvite, rememberPerson, reviewFact, reviewPerson } from './people.ts'
 import { saveSlackForwards, slackForwardsInput } from './slack-forwarding.ts'
 import { recordModelEvaluation } from './workshop/model-evaluations.ts'
 import { CommandCenterCosts } from './command-center-cost.ts'
@@ -176,6 +177,7 @@ import {
   InMemoryModelsStore,
 } from '@earendil-works/pi-ai'
 import { localChatModels, supportedEfforts } from './providers.ts'
+import { catalogModel, catalogProvider, tokenPassModels } from './token-pass.ts'
 import { checkClaudeCodeModel, claudeCodeModels } from './claude-code.ts'
 import { antigravityModels, checkAntigravityModel, installedAntigravity } from './antigravity.ts'
 import { accountModels, assertAccountIdle, guardedCodexVersion } from './codex-account.ts'
@@ -188,6 +190,7 @@ import { snapshotEvents } from './snapshot-events.ts'
 import { volatileGeneration } from './volatile-state.ts'
 import { RuntimeChildren } from './runtime-children.ts'
 import { extensionWorkers, loadExtensions, ownerIntent, refreshExtensions, startOwnerIntent } from './extensions/registry.ts'
+import { sweepProcesses, trackProcessGroups } from './process-hygiene.ts'
 import { extensionServiceCommand } from './extensions/commands.ts'
 
 // Keep the existing command implementation at its original indentation so this
@@ -294,6 +297,20 @@ async function sweepDecks() {
 }
 setTimeout(() => void sweepDecks(), 120_000).unref()
 setInterval(() => void sweepDecks(), 30 * 60_000).unref()
+const processActive = (pack: string, root: string) => {
+  const p = [...packs].find((x) => x.id === pack)
+  return !p || !!p.one("select 1 from tasks where root=? and state='running' limit 1", root)
+}
+async function sweepStrayProcesses() {
+  try {
+    const { groups, watchers } = await sweepProcesses(processActive)
+    if (groups.length || watchers.length) console.error('Process sweep:', JSON.stringify({
+      groups: groups.map(g => ({ pgid: g.pgid, pack: g.pack, root: g.root, started: new Date(g.started).toISOString() })), watchers: watchers.length }))
+  } catch { /* The next sweep retries. */ }
+}
+trackProcessGroups(join(base, '..', 'process-groups.json'))
+setTimeout(() => void sweepStrayProcesses(), 5 * 60_000).unref()
+setInterval(() => void sweepStrayProcesses(), 15 * 60_000).unref()
 for (const p of packs) {
   if (p!==workshop && p!==commandCenter) provisionPackResident(p)
   retireLegacyIssueBuilders(p)
@@ -479,8 +496,8 @@ async function checkWorkEffort(binding: z.infer<typeof bindingSchema>) {
     : provider === 'claude-code' ? await claudeCodeModels() : undefined
   const supported: readonly string[] = options
     ? options.find(option => option.id === model)?.efforts ?? []
-    : ['openai', 'anthropic', 'openrouter'].includes(provider)
-      ? supportedEfforts((await catalog()).getModel(provider, model) ?? {reasoning:false})
+    : ['openai', 'anthropic', 'openrouter', 'vercel-token-pass'].includes(provider)
+      ? supportedEfforts((await catalog()).getModel(catalogProvider(provider), catalogModel(provider, model)) ?? {reasoning:false})
       : []
   if (!supported.includes(effort))
     throw Error('This work model does not expose the selected reasoning effort. Choose a supported effort or the provider default.')
@@ -769,6 +786,7 @@ function buildPackSnapshot(p: Pack, full = false) {
       designReviewImports: true,
       groupNames: true,
       conversationModels: conversationModelSettings(p),
+      subscriptionRecovery: recoveryPolicies(p),
       conversationModes: conversationModes(p),
       conversationTurns: p.rows(`select id,thread,member,state,queued,diagnostics from conversation_turns
         where state!='completed' or id in (select id from conversation_turns order by rowid desc limit 100)
@@ -871,7 +889,15 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   if (action === 'externalForwardSend') return externalForwardSend(dirname(base),commandCenter,releaseProjectPacks(),a)
   if (action === 'peopleFactReview') return reviewFact(dirname(base), a)
   if (action === 'peopleInvite') {
-    const invite = createPersonInvite(dirname(base), uid(a.person))
+    const root = dirname(base)
+    let person = typeof a.person === 'string' ? uid(a.person) : undefined
+    if (!person) {
+      const target = [...packs].find(p => p !== workshop && p.id !== commandCenterPack && p.id === a.pack)
+      if (!target) throw Error('Choose the Pack this teammate works with.')
+      person = rememberPerson(root, target.id, { person: a.name, email: a.email ?? '', github: a.github ?? '' },
+        { source: 'owner', label: 'You, in People' }).person.id
+    }
+    const invite = createPersonInvite(root, person)
     return { url: `${publicBase()}/invite/${invite.token}`, expires: invite.expires, name: invite.name }
   }
   if (action === 'peopleDirectory' || action === 'peopleReview') {
@@ -1704,8 +1730,13 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
         }
       }
     }
-    const models = (await catalog())
-      .getModels(provider)
+    const library = await catalog()
+    const models = (provider === 'vercel-token-pass'
+      ? tokenPassModels.flatMap(id => {
+        const model = library.getModel(catalogProvider(provider), catalogModel(provider, id))
+        return model ? [{...model,id}] : []
+      })
+      : library.getModels(provider))
       .filter((m) => bindingSchema.shape.model.safeParse(m.id).success)
     return {
       models: models.map((m) => ({
@@ -1869,7 +1900,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   }
   if (action === 'credentialCheckGrant') {
     return p.one(
-      "select ref,member,scope from grants where member in (select id from active_agents) and ref=? and enabled=1 and scope in ('openai','anthropic','openrouter')",
+      "select ref,member,scope from grants where member in (select id from active_agents) and ref=? and enabled=1 and scope in ('openai','anthropic','openrouter','vercel-token-pass')",
       uid(a.id),
     )
   }
@@ -2084,7 +2115,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     if (!local && !ref)
       throw Error('Save and authorize this provider credential first')
     if (!local) {
-      if (!(await catalog()).getModel(b.provider, b.model))
+      if (!(await catalog()).getModel(catalogProvider(b.provider), catalogModel(b.provider, b.model)))
         throw Error('Model ID unavailable in the pinned Pi catalog')
     }
     if (b.provider === 'codex-account') {
@@ -2547,6 +2578,8 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
         return usageReport(p, z.number().int().min(0).parse(a.since), a.until === undefined ? undefined : z.number().int().min(0).parse(a.until), pricingSchema.parse(a.pricing))
       case 'modelSpend':
         return spendReport(p, z.record(z.string().max(40), z.number().int().min(0)).parse(a.windows), z.number().int().min(0).parse(a.until), pricingSchema.parse(a.pricing))
+      case 'subscriptionRecoverySet':
+        return setRecoveryPolicy(p,uid(a.member),a.policy)
       case 'setLightModel':
         setLightModel(p, bindingSchema.shape.provider.parse(a.provider), a.model === null || a.model === '' ? null : z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/).parse(a.model))
         return true

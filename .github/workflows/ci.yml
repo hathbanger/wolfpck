@@ -10,8 +10,8 @@ permissions:
   contents: read
 jobs:
   scope:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 3
+    runs-on: ${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
     outputs:
       scope: ${{ steps.select.outputs.scope }}
     steps:
@@ -24,6 +24,22 @@ jobs:
           scope=$(node scripts/ci-selection.mjs select)
           printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
           printf 'Selected CI checks: %s\n' "$scope"
+      - name: Check the public export
+        if: ${{ hashFiles('private/export/export.mjs') != '' }}
+        run: |
+          if ! command -v gitleaks >/dev/null; then
+            os=$(uname -s | tr '[:upper:]' '[:lower:]')
+            arch=$(uname -m)
+            case "$arch" in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; esac
+            mkdir -p "$RUNNER_TEMP/bin"
+            curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${os}_${arch}.tar.gz" | tar -xz -C "$RUNNER_TEMP/bin" gitleaks
+            export PATH="$RUNNER_TEMP/bin:$PATH"
+          fi
+          out="$RUNNER_TEMP/public-export"
+          node private/export/export.mjs --ref HEAD --out "$out"
+          rm -rf "$out"
+        env:
+          GITLEAKS_VERSION: ${{ vars.GITLEAKS_VERSION || '8.30.1' }}
   checks:
     needs: scope
     if: ${{ needs.scope.outputs.scope != 'docs' }}
@@ -92,7 +108,7 @@ jobs:
   test:
     needs: [scope, checks]
     if: ${{ always() }}
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7

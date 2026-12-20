@@ -1,6 +1,6 @@
 # wolfpck.app / wolfpck.dev landing page
 
-The Wolfpack homepage uses the desktop onboarding ink wolf, cool-white canvas, Instrument Sans typography, and original tagline. The headline and links are present in the first HTML response.
+The Wolfpack homepage uses the desktop onboarding ink wolf, cool-white canvas, Instrument Sans typography, and original tagline. The headline and the member sign-in link are present in the first HTML response. The public homepage points to a signed-in Wolfpack Page whose audience the owner controls; approved members see the download, plugin and source links there.
 
 ## What is served where
 

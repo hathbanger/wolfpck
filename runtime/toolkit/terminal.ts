@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { cleanCommandOutput, previewCommandOutput, type CommandLog } from './command-output.ts'
+import { quietGit, rememberGroup, type Tag } from '../process-hygiene.ts'
 import { KitError } from './contracts.ts'
 
 const outputLimit = 32 * 1024
@@ -49,7 +50,7 @@ function terminalCapture() {
   }
 }
 
-export function runTerminal({ command, args = [], cwd, stdin = '' }: TerminalInput, signal: AbortSignal, path = terminalPath()): Promise<TerminalResult> {
+export function runTerminal({ command, args = [], cwd, stdin = '' }: TerminalInput, signal: AbortSignal, path = terminalPath(), tag?: Tag): Promise<TerminalResult> {
   if (signal.aborted) return Promise.resolve({ outcome: 'failed', message: 'The command was cancelled before launch.' })
   return new Promise(resolve => {
     const user = userInfo()
@@ -59,10 +60,12 @@ export function runTerminal({ command, args = [], cwd, stdin = '' }: TerminalInp
         PATH: path, HOME: homedir(), USER: user.username, LOGNAME: user.username,
         SHELL: user.shell || '/bin/zsh', TMPDIR: tmpdir(), LANG: process.env.LANG || 'en_US.UTF-8',
         ...(process.env.SSH_AUTH_SOCK && { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK }),
+        ...quietGit,
       },
       detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
+    rememberGroup(child.pid, tag)
     let killTimer: NodeJS.Timeout | undefined
     const stdout = terminalCapture()
     const stderr = terminalCapture()

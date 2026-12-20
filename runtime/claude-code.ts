@@ -1,3 +1,4 @@
+import { NativeSubscriptionQuotaError } from './provider-errors.ts'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs'
@@ -295,6 +296,22 @@ function claudeResult(stdout: string, streaming: boolean) {
   return final
 }
 
+// Only a rejected, identified subscription window is a quota receipt. Transient
+// API limits and model/tool errors continue through their existing error paths.
+export function claudeSubscriptionQuota(stdout:string) {
+  let quota: NativeSubscriptionQuotaError | undefined
+  for (const line of stdout.split('\n')) {
+    try {
+      const event=JSON.parse(line)
+      if (event.type!=='rate_limit_event') continue
+      const info=event.rate_limit_info
+      if (!info || !['five_hour','seven_day','seven_day_opus','seven_day_sonnet','overage'].includes(info.rate_limit_type)) continue
+      quota=info.status==='rejected' ? new NativeSubscriptionQuotaError('claude-code',typeof info.resets_at==='number' ? info.resets_at : undefined) : undefined
+    } catch { /* An incomplete stream line is not a quota receipt. */ }
+  }
+  return quota
+}
+
 export async function claudeCodeReply(input: Reply, packet = false) {
   if (!isClaudeCodeModel(input.model)) throw Error('Choose a Claude Code model from the model picker.')
   const prompt = input.system + '\n\n' + input.prompt
@@ -314,16 +331,16 @@ export async function claudeCodeReply(input: Reply, packet = false) {
     '--system-prompt', systemPrompt,
     ...(packet ? ['--json-schema', JSON.stringify(packetSchema)] : []),
   ], input.signal, wire, modelCheck)
-  if (modelCheck && !session) throw carryUsage(Error(unavailableModel),partialUsage)
+  if (modelCheck && !session) throw carryUsage(claudeSubscriptionQuota(stdout) ?? Error(unavailableModel),partialUsage)
   let result
-  try { result = claudeResult(stdout,streaming) } catch { throw carryUsage(Error(turnFailed),partialUsage) }
+  try { result = claudeResult(stdout,streaming) } catch { throw carryUsage(claudeSubscriptionQuota(stdout) ?? Error(turnFailed),partialUsage) }
   const observed = normalizeUsage(result?.usage) ?? partialUsage
   try {
     if (!ok || result?.type !== 'result' || result.is_error !== false || result.subtype !== 'success') {
       if (result?.subtype === 'error_max_turns') throw Error('Claude Code used its turn limit before returning a complete reply. Retry the turn.')
       const message = String(result?.result ?? '')
       if (/authenticat|oauth|api key|sign in|not logged in/i.test(message)) throw Error(signIn)
-      throw Error(turnFailed)
+      throw claudeSubscriptionQuota(stdout) ?? Error(turnFailed)
     }
     const {visualObservation, ...output} = result.structured_output ?? {}
     const text = packet ? JSON.stringify(output) : result.result
@@ -452,16 +469,19 @@ export async function claudeCodeNativeTask(input: Task) {
       }, config)
     observedUsage = partialUsage
     admission.resolve(false)
-    if (modelCheck && !session) throw Error(unavailableModel)
+    const quota=claudeSubscriptionQuota(stdout)
+    if (!ok && quota) throw quota
+    if (modelCheck && !session) throw quota ?? Error(unavailableModel)
     const result = claudeResult(stdout, true)
     observedUsage = normalizeUsage(result?.usage) ?? observedUsage
+    if (quota && result?.is_error && !/authenticat|oauth|api key|sign in|not logged in/i.test(String(result?.result ?? ''))) throw quota
     await bridge.verify()
     bridge.signal.throwIfAborted()
-    if (!await admission.promise) throw Error('Claude Code could not confirm the scoped Wolfpack tool connection.')
+    if (!await admission.promise) throw claudeSubscriptionQuota(stdout) ?? Error('Claude Code could not confirm the scoped Wolfpack tool connection.')
     if (!ok || result?.type !== 'result' || result.is_error !== false || result.subtype !== 'success' ||
       typeof result.result !== 'string' || !result.result.trim()) {
       if (/authenticat|oauth|api key|sign in|not logged in/i.test(String(result?.result ?? ''))) throw Error(signIn)
-      throw Error(turnFailed)
+      throw claudeSubscriptionQuota(stdout) ?? Error(turnFailed)
     }
     return { id, text: result.result.trim(), usage: normalizeUsage(result.usage), draft: undefined }
   } catch (error) { throw carryUsage(error,observedUsage) }

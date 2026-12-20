@@ -30,6 +30,7 @@ export const operatorCommands = words(`
 
 export function roleFor(action: string, pack?: unknown): Role {
   if (action.startsWith('therapy')) return 'admin'
+  if (action === 'subscriptionRecoverySet') return 'admin'
   if (action === 'ownerPageRead' || action === 'answerNotificationNotify' || action === 'packCapacityHiringSet') return 'admin'
   if (action === 'routineLeadershipReports' || action === 'workshopImpactReports' || action === 'workshopMemoryFeedback') return 'admin'
   if (action.startsWith('workshopDependency')) return 'admin'

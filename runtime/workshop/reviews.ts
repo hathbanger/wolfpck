@@ -66,6 +66,9 @@ export function installReviews(w: Pack) {
       union all select event from dexter_skill_scout_news
       union all select event from workshop_memory_news;
     create index if not exists improvement_review_source on improvement_reviews(pack,source);
+    create index if not exists improvement_review_task on improvement_reviews(task);
+    create index if not exists improvement_review_request on improvement_reviews(pack,member,json_extract(snapshot,'$.messages[0].text'));
+    create index if not exists improvement_proposal_status on improvement_proposals(status,name);
     create table if not exists improvement_feedback(id integer primary key, invocation text references skill_uses, detail text not null, at integer not null);
   `)
   const identity = workshopIdentity(w)

@@ -2823,7 +2823,15 @@ private struct PackTimeline {
         for (id, anchor) in anchors {
             guard !tasksWithQuestions.contains(id), !tasksWithApprovals.contains(id),
                   let task = tasks[id], let progress = progress(task, detail: details[id]) else { continue }
-            activity[anchor.id] = .init(id: id, content: .task(agents[task.owner] ?? member, progress))
+            activity[anchor.id] = .init(id: id, content: .task(agents[task.owner] ?? member, progress),
+                                        operatorLane: anchor.operatorLane)
+        }
+        let eventsByID = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (eventID, id) in TaskFollowUps.latest(in: events, anchors: anchors.mapValues(\.id)) {
+            guard activity[eventID] == nil, !tasksWithQuestions.contains(id), !tasksWithApprovals.contains(id),
+                  let task = tasks[id], let progress = progress(task, detail: details[id]) else { continue }
+            activity[eventID] = .init(id: "follow-up-" + id, content: .task(agents[task.owner] ?? member, progress),
+                                      operatorLane: eventsByID[eventID]?.operatorLane)
         }
         for turn in snapshot.raw["conversationTurns"]?.array ?? [] {
             guard turn["thread"]?.string == thread.id, let id = turn["id"]?.string,
@@ -2834,7 +2842,8 @@ private struct PackTimeline {
             case "running": progress = .init(status: .working, detail: "Thinking")
             default: continue
             }
-            activity[id] = .init(id: "preparing-" + id, content: .preparing(owner, progress))
+            activity[id] = .init(id: "preparing-" + id, content: .preparing(owner, progress),
+                                 operatorLane: eventsByID[id]?.operatorLane)
         }
 
         let reactionRows = Dictionary(grouping: snapshot.raw["messageReactions"]?.array ?? [], by: { $0["event"]?.string ?? "" })

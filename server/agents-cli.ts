@@ -130,6 +130,8 @@ export async function command(call: Call, action: string, args: Record<string, u
   }
 }
 
+export const packView = (call: Call, pack: string) => command(call, 'snapshot', { pack, history: 'list' })
+
 export const excerpt = (text: string, width: number) => {
   const line = text.replace(/\s+/g, ' ').trim()
   return line.length > width ? line.slice(0, width - 1) + '…' : line
@@ -147,7 +149,7 @@ export async function runAgentCommand(call: Call, argv: string[], flags: AgentFl
   const [sub, ...extra] = argv
   if (!['list', 'create', 'message', 'edit', 'archive'].includes(sub) || extra.length) throw Error(agentUsage)
   const pack = resolvePack(await command(call, 'packs', {}), flags.pack)
-  const snapshot: Snapshot = await command(call, 'snapshot', { pack: pack.id })
+  const snapshot: Snapshot = await packView(call, pack.id)
   const agents = summarizeAgents(snapshot)
   if (sub === 'list') {
     const width = Math.max(4, ...agents.map(a => a.name.length))

@@ -75,7 +75,7 @@ import { MissingIssueLookup } from '../work-handoffs.ts'
 import { authenticatedIssueHandoff, publicIssueHandoffAllowed } from '../public-issue-handoff.ts'
 import { chiefConsultation, consultTeammate, prepareConsultation, leaveOriginalMessage } from '../goal-consultation.ts'
 import { recordAssignmentLaunch, stageAssignmentApproval } from '../assignment-approval.ts'
-import { lookupDossiers, lookupPeople, lookupPeopleBindings, recordPersonSuggestion, rememberPerson, reviewedOwnerProfile } from '../people.ts'
+import { createPersonInvite, lookupDossiers, lookupPeople, lookupPeopleBindings, recordPersonSuggestion, rememberPerson, reviewedOwnerProfile } from '../people.ts'
 import { asksForAssignmentApproval, namedTeammates, ownerCommandText, requestsPersonSuggestion } from '../consultation.ts'
 import { rememberSources } from '../source-context.ts'
 import { safeProviderErrors } from '../provider-errors.ts'
@@ -136,7 +136,7 @@ import {
 import { checkCodeSource, checkDocsSource, inspectCode, lookupDocs } from './workspace.ts'
 import { holdForSource, legacySourceCards, recordSourceFailure, recoverLegacySourceCards, recoverSourceWaits } from './source-recovery.ts'
 import { knowledgeGraph } from './graph.ts'
-import { agentPageAccess, listPages, packPageAccess, pageLinks, publishPage } from '../pages.ts'
+import { agentPageAccess, listPages, packPageAccess, pageLinks, publicBase, publishPage } from '../pages.ts'
 import { describeAccess, effectiveAccess } from '../page-access.ts'
 import { ownerReportDelivery } from '../owner-report-page.ts'
 import { packQuery, packQueryRepair, packSchema, QueryError } from '../pack-query.ts'
@@ -2012,7 +2012,7 @@ export async function invoke(
       }
     } else if (t === 'computer.terminal') {
       ownerRequest(p,c,'Ask for the command in your personal chat with this agent.')
-      const reply = await runTerminal({...(a as TerminalInput), cwd:(a as TerminalInput).cwd ?? storedWorkspace(p).homebase ?? undefined}, signal)
+      const reply = await runTerminal({...(a as TerminalInput), cwd:(a as TerminalInput).cwd ?? storedWorkspace(p).homebase ?? undefined}, signal, undefined, {pack:p.id, root:c.root})
       signal.throwIfAborted()
       access(p,c,t)
       if (reply.outcome !== 'ok') throw new KitError(reply.outcome, scrub(reply.message).slice(0,600))
@@ -2728,17 +2728,44 @@ export async function invoke(
         : delivered.state==='unconfirmed' ? 'Delivery is unconfirmed. Check the recipient conversation before trying again.'
         : delivered.state==='rejected' ? 'The connected provider rejected the message.'
         : delivered.reason ?? 'The connected conversation is unavailable.'
-    } else if (t === 'people.lookup' || t === 'people.suggest' || t === 'people.remember') {
+    } else if (t === 'slack.dm') {
+      if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
+      const root = join(p.dir,'..','..')
+      let to = String(a.to).trim()
+      let person: string | undefined
+      if (!/^U[A-Z0-9]{6,15}$/.test(to) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+        const matches = lookupDossiers(root,p.id,to.replace(/^@/,''))
+        if (matches.length!==1) throw new KitError('failed',matches.length ? 'Several people match. Ask the owner which one they mean.'
+          : `No contact matches ${to} in People. Ask the owner for their work email or Slack ID.`)
+        const match = matches[0]
+        person = match.name
+        to = match.accounts.find(x=>x.startsWith('slack:'))?.slice(6) || match.email || match.accounts.find(x=>x.startsWith('email:'))?.slice(6) || ''
+        if (!to) throw new KitError('failed',`People has no email or Slack ID for ${match.name}. Ask the owner for one.`)
+      }
+      const receipt = await broker('slackDirectMessage',{pack:p.id,...(c.slackOwnerDM ? {scope:c.slackOwnerDM} : {}),input:{to,text:a.text}},signal)
+      if (receipt.failure) throw new KitError('failed',receipt.failure)
+      if (person) try {
+        rememberPerson(root,p.id,{person,accounts:[`slack:${receipt.user}`]},{source:'owner',label:'Slack, when messaging them'})
+      } catch { /* The Slack account link is optional. */ }
+      result.data = {to:person ?? to,user:receipt.user,channel:receipt.channel,ts:receipt.ts}
+      result.summary = `Slack delivered the direct message to ${person ?? to}.`
+    } else if (t === 'people.lookup' || t === 'people.suggest' || t === 'people.remember' || t === 'people.invite') {
       const owner = p.rows(`select e.id, json_extract(e.body,'$.text') text, m.name
         from segments s join events e on e.task=s.task and e.thread=s.thread
         join app_threads chat on chat.id=s.thread and chat.peer is null
         join active_agents m on m.id=chat.owner
         where s.id=? and s.thread=? and chat.owner=? and e.author='owner' and e.kind='text'
-          and json_extract(e.body,'$.peopleOwner')=1 and not exists(select 1 from groups where id=chat.id)
+          and (json_extract(e.body,'$.peopleOwner')=1 or json_extract(e.body,'$.slackOwnerDM')=1) and not exists(select 1 from groups where id=chat.id)
         order by e.rowid limit 1`, c.run,c.session,c.member)[0]
       if (!owner) throw new KitError('denied','Use People from a direct owner conversation.')
       const root = join(p.dir,'..','..')
-      if (t === 'people.remember') {
+      if (t === 'people.invite') {
+        const contact = rememberPerson(root,p.id,{person:a.person,email:a.email,github:a.github},
+          {source:'owner',ref:String(owner.id),label:`You, in ${owner.name}’s chat`,learnedBy:String(owner.name)})
+        const invite = createPersonInvite(root,contact.person.id)
+        result.data = {person:invite.name,url:`${publicBase()}/invite/${invite.token}`,expires:new Date(invite.expires).toISOString()}
+        result.summary = `One-time invite link for ${invite.name}, valid for 7 days. Send it only to them.`
+      } else if (t === 'people.remember') {
         const saved = rememberPerson(root,p.id,a,{source:'owner',ref:String(owner.id),label:`You, in ${owner.name}’s chat`,learnedBy:String(owner.name)})
         result.data = saved
         const changed = [...saved.added,...saved.updated]

@@ -20,7 +20,7 @@ const { verifyKey, envCandidates } = createRequire(import.meta.url)('../runtime/
 type Command = (action: string, args: Record<string, unknown>) => Promise<any>
 
 class AccountSecretError extends HttpError {}
-const providerScopes = ['openai', 'anthropic', 'openrouter']
+const providerScopes = ['openai', 'anthropic', 'openrouter', 'vercel-token-pass']
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const keyPattern = /^[\x21-\x7e]{1,8192}$/
 const shownErrors = [

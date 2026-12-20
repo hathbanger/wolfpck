@@ -1,3 +1,4 @@
+import { isTokenPassModel } from './token-pass.ts'
 import { defaultPackColor } from './pack-colors.ts'
 import { recoverSwarmWaits, releaseOrphanSwarmWaits, swarmSchema } from './swarm-state.ts'
 import { reviewReadySchema } from './apps/watch-review-ready.ts'
@@ -158,6 +159,7 @@ export const bindingSchema = z
       'openai',
       'anthropic',
       'openrouter',
+      'vercel-token-pass',
       'ollama',
       'codex-local',
       'codex-account',
@@ -168,6 +170,7 @@ export const bindingSchema = z
     effort: z.string().regex(/^[a-z][a-z0-9-]{0,15}$/).optional(),
   })
   .strict()
+  .refine(binding=>binding.provider!=='vercel-token-pass'||isTokenPassModel(binding.model), {message:'This model is outside the Token Pass catalog.',path:['model']})
 export const digest = (data: string | Buffer) =>
   createHash('sha256').update(data).digest('hex')
 export const uid = (s: string) => z.uuid().parse(s)

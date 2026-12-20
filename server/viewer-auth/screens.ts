@@ -96,6 +96,44 @@ a.chip.mine{color:var(--accent);border-color:var(--ring);text-decoration:none}a.
 .add select:focus,.add input:focus{outline:2px solid var(--ring);outline-offset:1px}.add .btn{height:42px;margin:0;width:auto;padding:0 18px}
 .hint{color:var(--muted);font-size:12.5px;margin:10px 0 0}
 .confirm{margin:22px 0 6px}.confirmed{display:flex;align-items:center;gap:10px;margin:22px 0 6px}
+.choice{display:grid;gap:12px;margin:8px 0 18px}
+.choice form{display:block}
+.option{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;width:100%;padding:16px 18px;border-radius:16px;border:1px solid var(--line);background:var(--btn);color:var(--text);font:inherit;text-align:left;cursor:pointer;text-decoration:none;transition:border-color .15s,transform .15s}
+.option:hover{border-color:var(--ring);transform:translateY(-1px)}.option.main{border-color:var(--ring);background:color-mix(in srgb,var(--accent) 9%,var(--btn))}
+.option .ic{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);font-size:19px}
+.option b{display:block;font-size:15.5px}.option small{display:block;color:var(--muted);font-size:13px;margin-top:2px}.option .go{color:var(--muted);font-size:18px}
+.dial{display:flex;width:max-content;align-items:center;gap:8px;margin:2px auto 14px;padding:5px 10px;border-radius:999px;border:1px solid var(--line);font:12px ui-monospace,monospace;color:var(--muted)}
+.dial i{display:block;width:64px;height:5px;border-radius:9px;background:linear-gradient(90deg,var(--accent) 80%,var(--line) 80%)}
+.fine{color:var(--muted);font-size:12.5px;margin:6px 0 0}
+.chat{display:flex;flex-direction:column;gap:10px;min-height:46vh;max-height:62vh;overflow-y:auto;padding:4px 2px 12px;scroll-behavior:smooth}
+.msg{max-width:84%;padding:10px 14px;border-radius:16px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word;animation:pop .25s ease-out}
+.msg.agent{align-self:flex-start;background:var(--btn);border:1px solid var(--line);border-bottom-left-radius:5px}
+.msg.person{align-self:flex-end;background:var(--accent);color:#04201d;border-bottom-right-radius:5px}
+@media (prefers-color-scheme:light){.msg.person{color:#fff}}
+.msg.status{align-self:center;font-size:12px;color:var(--accent);background:none;padding:2px 8px;border:1px dashed var(--ring);border-radius:999px}
+.msg.typing::after{content:'▍';animation:blink 1s steps(2) infinite;margin-left:2px;color:var(--accent)}
+@keyframes blink{50%{opacity:0}}@keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.composer{display:grid;grid-template-columns:1fr auto;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
+.composer textarea{resize:none;min-height:44px;max-height:140px;padding:11px 13px;border-radius:13px;border:1px solid var(--line);background:var(--btn);color:var(--text);font:inherit;font-size:14.5px}
+.composer textarea:focus{outline:2px solid var(--ring);outline-offset:1px}
+.composer button{height:44px;padding:0 18px;border-radius:13px;border:0;background:var(--accent);color:#04201d;font:inherit;font-weight:620;cursor:pointer}
+@media (prefers-color-scheme:light){.composer button{color:#fff}}.composer button:disabled{opacity:.45;cursor:default}
+.counter{font:12px ui-monospace,monospace;color:var(--muted)}
+.sealed{display:none;text-align:center;padding:26px 6px 6px}.done .sealed{display:block;animation:rise .7s cubic-bezier(.2,.8,.2,1)}
+.done .chat{animation:fold .6s ease-in forwards}.done .composer{display:none}
+@keyframes fold{to{max-height:0;min-height:0;opacity:0;transform:scale(.96);padding:0;margin:0}}
+@keyframes rise{from{opacity:0;transform:translateY(18px) scale(.98)}to{opacity:1;transform:none}}
+.seal{position:relative;width:96px;height:96px;margin:0 auto 18px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 30% 30%,color-mix(in srgb,var(--accent) 55%,#fff),var(--accent));color:var(--bg);box-shadow:0 0 0 10px color-mix(in srgb,var(--accent) 14%,transparent),0 18px 50px -12px var(--ring)}
+.seal svg{width:44px;height:44px}.seal::before{content:'';position:absolute;inset:-22px;border-radius:50%;border:1px dashed var(--ring);animation:orbit 14s linear infinite}
+@keyframes orbit{to{transform:rotate(360deg)}}
+.sealed h1{font-size:30px;margin:0 0 6px}.sealed .closing{font-size:16px;color:var(--text);max-width:440px;margin:0 auto 10px;font-style:italic}
+.sealed .tally{display:inline-block;margin:4px 0 20px;font:13px ui-monospace,monospace;color:var(--muted)}
+.sealed .acts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.sealed .acts .btn{width:auto;padding:0 20px;margin:0}
+.sealed .wink{margin:22px auto 0;max-width:420px;color:var(--muted);font-size:12.5px}
+.sealed .own{display:inline-flex;gap:6px;align-items:center;margin-top:14px;font-size:13px;color:var(--accent);text-decoration:none}.sealed .own:hover{text-decoration:underline}
+.spark{position:fixed;top:-12px;width:8px;height:14px;border-radius:2px;opacity:.9;animation:fall linear forwards;pointer-events:none;z-index:5}
+@keyframes fall{to{transform:translateY(105vh) rotate(540deg);opacity:0}}
+@media (prefers-reduced-motion:reduce){.done .chat,.done .sealed,.seal::before,.msg,.spark{animation:none!important}.spark{display:none}}
 @media (max-width:560px){.card.wide{padding:18px}.me span.handle{display:none}.req{grid-template-columns:auto 1fr}.req .acts{grid-column:1/-1}
 .fact{grid-template-columns:1fr auto}.fact .k{grid-column:1/-1}.add{grid-template-columns:1fr}}
 `
@@ -129,7 +167,7 @@ export function signInScreen(nonce: string, o: { next: string; providers: Provid
     : `<a class="btn" href="/auth/github/start?next=${q}">${github}<span>Continue with GitHub</span></a>`).join('')
   const home = o.next === '/'
   const invite = o.next.startsWith('/invite/')
-  const dossier = o.next === '/me/dossier'
+  const dossier = o.next === '/me/dossier' || o.next === '/me/start'
   const [h1, lede] = invite ? ['You’re invited', 'Your team keeps a short profile of you in Wolfpack. Sign in to see it, fix it and confirm it.']
     : dossier ? ['Sign in to see your profile', 'Use the account your invite was sent to.']
     : home ? ['Sign in to Wolfpack', 'See every page that was shared with you.'] : ['This page is private', 'Sign in to confirm it was shared with you.']
@@ -170,8 +208,27 @@ ${retry ? `<a class="btn primary" href="/auth/signin${next ? `?next=${encodeURIC
 <div class="links"><a href="/">Go to your pages</a></div>${footer}`)
 }
 
-export function viewerBadge(nonce: string, viewer: Viewer, next: string) {
-  return `<style nonce="${nonce}">.wp-viewer{position:fixed;right:16px;bottom:16px;z-index:9;display:flex;align-items:center;gap:8px;padding:6px 6px 6px 8px;border-radius:999px;
+export type Nudge = { state: 'new' | 'started'; first: string; token: string }
+
+function nudgeCard(n: Nudge, next: string) {
+  const [title, body, go] = n.state === 'started'
+    ? [`Welcome back, ${esc(n.first)}.`, 'We were halfway through your profile. I saved my place, and your dignity.', 'Pick up where we left off']
+    : [`Psst, ${esc(n.first)}. Your team’s people agent would like a word.`, 'Two minutes, mostly painless. You get to see, change or delete everything I write down.', 'Sure, let’s talk']
+  return `<aside class="wp-nudge" role="complementary" aria-label="Finish your profile"><span class="m">${wolf}</span><div><b>${title}</b><p>${body}</p>
+<div class="r"><a class="go" href="/me/hello?page=${n.token}">${go} →</a><a class="later" href="/me/later?next=${encodeURIComponent(next)}">Later</a></div></div></aside>`
+}
+
+export function viewerBadge(nonce: string, viewer: Viewer, next: string, nudge?: Nudge) {
+  return `${nudge ? `<style nonce="${nonce}">.wp-nudge{position:fixed;right:16px;bottom:62px;z-index:9;display:grid;grid-template-columns:auto 1fr;gap:12px;width:min(340px,calc(100vw - 32px));padding:14px 16px;border-radius:18px;
+background:color-mix(in srgb,var(--surface,#fff) 92%,transparent);border:1px solid var(--line,#e7e7e7);backdrop-filter:blur(14px);font:13.5px/1.45 ui-sans-serif,system-ui,sans-serif;color:var(--text,#191919);
+box-shadow:0 18px 50px -18px rgba(0,0,0,.35);animation:wp-nudge .7s cubic-bezier(.2,.8,.2,1) 1.6s both}
+.wp-nudge .m{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:#dce9f8;color:#0b2540}.wp-nudge .m svg{width:22px;height:22px}
+.wp-nudge b{display:block;font-size:14px;font-weight:650;margin:1px 0 3px}.wp-nudge p{margin:0 0 10px;color:var(--muted,#555)}
+.wp-nudge .r{display:flex;gap:8px;align-items:center}.wp-nudge a{font:inherit;font-size:13px;text-decoration:none;border-radius:999px;padding:6px 12px}
+.wp-nudge .go{background:#2563eb;color:#fff;font-weight:600}.wp-nudge .go:hover{background:#1d4ed8}.wp-nudge .later{color:var(--muted,#666)}.wp-nudge .later:hover{color:var(--text,#191919)}
+@keyframes wp-nudge{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
+@media (prefers-color-scheme:dark){.wp-nudge{background:color-mix(in srgb,var(--surface,#16202e) 92%,transparent);border-color:var(--line,#2a3647);color:var(--text,#e8eef6)}.wp-nudge p{color:var(--muted,#a9b5c4)}}
+@media (prefers-reduced-motion:reduce){.wp-nudge{animation:none}}@media print{.wp-nudge{display:none}}</style>${nudgeCard(nudge, next)}` : ''}<style nonce="${nonce}">.wp-viewer{position:fixed;right:16px;bottom:16px;z-index:9;display:flex;align-items:center;gap:8px;padding:6px 6px 6px 8px;border-radius:999px;
 background:color-mix(in srgb,var(--surface,#fff) 82%,transparent);border:1px solid var(--line,#e7e7e7);backdrop-filter:blur(12px);font:13px/1 ui-sans-serif,system-ui,sans-serif;box-shadow:0 8px 30px -12px rgba(0,0,0,.3)}
 .wp-viewer .a{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:650;color:#04201d;background:#dce9f8}
 .wp-viewer button{font:inherit;font-size:12px;color:var(--muted,#666);background:none;border:1px solid var(--line,#e7e7e7);border-radius:999px;padding:5px 9px;cursor:pointer}
@@ -292,4 +349,84 @@ ${rows ? `<ul class="list facts">${rows}</ul>` : '<div class="empty"><b>Nothing 
 <p class="hint">Only you and your team’s Wolfpack can see this. Keep it about work. Leave out health, religion, politics, finances and family.</p></section>
 ${confirm}
 <div class="bottom"><span>Signed in with ${v.provider === 'google' ? 'Google' : 'GitHub'} as ${esc(handle(v))}</span><span><a href="/">Pages shared with you</a></span></div>`, true)
+}
+
+const firstOf = (name: string) => esc(name.split(/\s+/)[0])
+
+export function decisionScreen(nonce: string, o: { viewer: Viewer; name: string; facts: number; started: boolean; finished: boolean }) {
+  const first = firstOf(o.name)
+  const known = o.facts === 0 ? 'Right now I know nothing about you, which is refreshing.' : o.facts === 1 ? 'Right now I know exactly one thing about you. Rookie numbers.'
+    : `Right now I know ${o.facts} things about you. Some of them may even be true.`
+  const talk = o.finished ? ['Talk again', 'Pick up where we left off. I kept notes.'] : o.started ? ['Keep talking', 'We were mid-conversation. I didn’t take it personally.']
+    : ['Let’s talk', 'About five minutes. I ask, you answer, I write it down.']
+  return frame(nonce, 'Your profile', `<div class="mark">${wolf}</div>
+<h1>Hi ${first}. I’m your team’s people agent.</h1>
+<div class="dial" title="Adjustable. Not by you.">humor <i></i> 80%</div>
+<p class="lede">Your team asked me to get to know you so its AI teammates stop guessing your time zone. ${known}</p>
+<div class="choice">
+<form method="post" action="/me/chat/open"><button class="option main" type="submit"><span class="ic">✦</span><span><b>${talk[0]}</b><small>${talk[1]}</small></span><span class="go">→</span></button></form>
+<a class="option" href="/me/dossier"><span class="ic">✎</span><span><b>I’ll edit the list myself</b><small>No small talk. Respect.</small></span><span class="go">→</span></a>
+</div>
+<p class="fine">You can see, change or delete everything I save. I don’t ask about health, family, money, politics or religion. I’m nosy, not that nosy.</p>
+${identity(o.viewer)}${footer}`)
+}
+
+export function interviewScreen(nonce: string, o: { viewer: Viewer; name: string; transcript: { role: string; text: string }[]; finished: boolean; saved: number; confirmed: boolean }) {
+  const first = firstOf(o.name)
+  const lines = o.transcript.map((l) => `<div class="msg ${l.role === 'person' ? 'person' : 'agent'}">${esc(l.text)}</div>`).join('')
+  const tick = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
+  return frame(nonce, 'Your profile', `<div id="app" class="${o.finished ? 'done' : ''}" data-started="${o.transcript.length ? '1' : ''}">
+<header class="top"><a class="brand" href="/me/start">${wolf}<span>People agent</span></a><div class="me"><span class="counter" id="count">${o.saved} saved</span>
+<a class="chip mine" href="/me/dossier">Your profile</a></div></header>
+<div class="chat" id="chat" aria-live="polite">${lines}</div>
+<form class="composer" id="form"><textarea id="text" rows="1" maxlength="2000" placeholder="Type your answer…" aria-label="Your answer"></textarea><button id="send" type="submit">Send</button></form>
+<section class="sealed" aria-live="polite"><div class="seal">${tick}</div><h1>Profile sealed, ${first}.</h1>
+<p class="closing" id="closing">${o.finished ? 'That’s everything I needed. Go do something more interesting than talking to me.' : ''}</p>
+<span class="tally" id="stat">${o.saved} ${o.saved === 1 ? 'thing' : 'things'} saved · visible only to you and your team’s Wolfpack</span>
+<div class="acts"><a class="btn" href="/me/dossier">Review your profile</a>
+${o.confirmed ? '<span class="btn primary" aria-disabled="true">Confirmed ✓</span>' : '<form method="post" action="/me/dossier"><input type="hidden" name="action" value="verify"><button class="btn primary" type="submit">It’s all correct</button></form>'}</div>
+<p class="wink">This chat will now self-destruct. Kidding. It’s saved, and you can come back and change anything whenever you like.</p>
+<a class="own" href="https://wolfpck.dev" target="_blank" rel="noopener">Want a crew like this for your own work? → wolfpck.dev</a></section>
+</div>
+<script nonce="${nonce}">
+(() => {
+  const app = document.getElementById('app'), chat = document.getElementById('chat'), form = document.getElementById('form')
+  const text = document.getElementById('text'), send = document.getElementById('send'), count = document.getElementById('count')
+  let busy = false
+  const add = (role, body) => { const d = document.createElement('div'); d.className = 'msg ' + role; d.textContent = body; chat.appendChild(d); chat.scrollTop = chat.scrollHeight; return d }
+  const confetti = () => { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const colors = ['#5eead4','#0ea5e9','#a78bfa','#fbbf24','#34d399']
+    for (let n = 0; n < 70; n++) { const s = document.createElement('i'); s.className = 'spark'; s.style.left = Math.random() * 100 + 'vw'
+      s.style.background = colors[n % colors.length]; s.style.animationDuration = 1.6 + Math.random() * 1.8 + 's'; s.style.animationDelay = Math.random() * .5 + 's'
+      document.body.appendChild(s); setTimeout(() => s.remove(), 4200) } }
+  const finish = (closing, saved) => { if (closing) document.getElementById('closing').textContent = closing
+    document.getElementById('stat').textContent = saved + (saved === 1 ? ' thing' : ' things') + ' saved · visible only to you and your team’s Wolfpack'
+    setTimeout(() => { app.classList.add('done'); confetti() }, 1400) }
+  async function turn(body) {
+    busy = true; send.disabled = true
+    let bubble = add('agent typing', ''), said = ''
+    try {
+      const res = await fetch('/me/chat/message', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      if (!res.ok || !res.body) { bubble.classList.remove('typing'); bubble.textContent = (await res.json().catch(() => ({}))).error || 'Something went sideways. Send that again.'; return }
+      const reader = res.body.getReader(), dec = new TextDecoder(); let buf = ''
+      for (;;) { const { value, done } = await reader.read(); if (done) break
+        buf += dec.decode(value, { stream: true }); let cut
+        while ((cut = buf.indexOf('\n\n')) >= 0) { const line = buf.slice(0, cut); buf = buf.slice(cut + 2)
+          if (!line.startsWith('data: ')) continue; const e = JSON.parse(line.slice(6))
+          if (e.type === 'text') { said += e.text; bubble.textContent = said; chat.scrollTop = chat.scrollHeight }
+          else if (e.type === 'break' && said) { bubble.classList.remove('typing'); bubble = add('agent typing', ''); said = '' }
+          else if (e.type === 'saved') { count.textContent = e.count + ' saved'; add('status', 'Saved: ' + e.facts.map(f => f.value).join(' · ')) }
+          else if (e.type === 'finish') finish(e.closing, e.saved)
+          else if (e.type === 'error') { said = e.message; bubble.textContent = said } } }
+    } catch { bubble.textContent = 'Connection hiccup. Send that again.' }
+    finally { bubble.classList.remove('typing'); if (!bubble.textContent) bubble.remove(); busy = false; send.disabled = false; text.focus() }
+  }
+  form.addEventListener('submit', e => { e.preventDefault(); const v = text.value.trim(); if (!v || busy) return; add('person', v); text.value = ''; text.style.height = ''; turn({ text: v }) })
+  text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit() } })
+  text.addEventListener('input', () => { text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight, 140) + 'px' })
+  chat.scrollTop = chat.scrollHeight
+  if (!app.classList.contains('done') && !app.dataset.started) turn({ start: true })
+  else text.focus()
+})()
+</script>`, true)
 }

@@ -1,6 +1,7 @@
 // Only these fixed descriptions may cross the provider boundary.
 const reasons = {
   credit: 'The provider reported insufficient API credits for this project.',
+  subscriptionQuota: 'Vercel Token Pass subscription allowance is exhausted.',
   auth: 'The provider rejected this API key. Check the credential.',
   access: 'This key lacks permission for the requested operation.',
   rate: 'The provider rate limit was reached. Try again later.',
@@ -9,8 +10,10 @@ const reasons = {
   timeout: 'The provider timed out. Try again.',
   other: 'The provider could not complete this request.',
 }
-export function providerError(raw: unknown, status?: number) {
+export function providerError(raw: unknown, status?: number, provider?: string) {
   const text = typeof raw === 'string' ? raw : ''
+  if (provider === 'vercel-token-pass' && (status === 403 || status === 402) &&
+      /token[- ]pass/i.test(text) && /exhaust|no remaining|used up|insufficient|quota.*(?:exceed|reach)|allowance.*(?:exceed|reach)/i.test(text)) return reasons.subscriptionQuota
   if (
     status === 402 ||
     /insufficient.quota|insufficient.credit|no (?:remaining )?credits|out of credits|credit balance|billing.hard.limit|exceeded your current quota/i.test(
@@ -32,3 +35,17 @@ export function providerError(raw: unknown, status?: number) {
   return reasons.other
 }
 export const safeProviderErrors = Object.values(reasons)
+
+// Native subscription clients report quota separately from API permission and
+// transient request limits. Preserve the observed reset without storing raw
+// provider output, which can include account details.
+export class NativeSubscriptionQuotaError extends Error {
+  readonly provider: 'codex-account' | 'claude-code'
+  readonly resetsAt?: number
+
+  constructor(provider: 'codex-account' | 'claude-code', resetsAt?: number) {
+    super(provider === 'codex-account' ? 'Codex reported an account usage limit.' : 'Claude Code subscription allowance is exhausted.')
+    this.provider=provider
+    this.resetsAt=resetsAt
+  }
+}

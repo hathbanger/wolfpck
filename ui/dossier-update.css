@@ -41,3 +41,7 @@
 .invite-link{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}
 .invite-link input{min-width:0;height:30px;font-family:ui-monospace,monospace;font-size:12px}
 .invite-link small{grid-column:1/-1;opacity:.65;font-size:11.5px}
+
+.people-header-actions{display:flex;gap:8px;align-items:center}
+.people-header-actions > button:first-child{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--border,rgba(127,127,127,.28));background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer}
+.people-header-actions > button:first-child:hover{border-color:var(--accent,#0f766e)}

@@ -18,6 +18,7 @@ export const scopes = [
   'openai',
   'anthropic',
   'openrouter',
+  'vercel-token-pass',
 ] as const
 export function secretRequest(
   p: Pack,

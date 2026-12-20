@@ -390,6 +390,32 @@ test('a follow-up explains an interrupted task in the chat that requested the re
   assert.match(JSON.parse(notices[0].body).text,/saved your update.*earlier action has no confirmed result/)
 })
 
+test('a follow-up routed into open work records the task it steered, once', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-follow-up-task-'))
+  const pack = new Pack(dir, uuid(), 'Fixture Pack')
+  t.after(() => { pack.db.close(); rmSync(dir,{recursive:true,force:true}) })
+  const thread = pack.agent('Kestrel','Engineer','K',binding)
+  const {id:task} = pack.tx(() => acceptConversationMessage(pack,thread,uuid(),'/goal Move the icons into the header.',{}))
+  trackConversationWork(pack,thread,task,'Move the icons into the header.')
+  const {id:followUp} = pack.tx(() => acceptConversationMessage(pack,thread,uuid(),'Also keep them 16px.',{}))
+  assert.equal(pack.one('select task from events where id=?',followUp).task,null)
+  const chat = new FastConversation(new Set([pack]),async () => { throw Error('Unexpected broker call') },() => {},async () => ({
+    text:JSON.stringify({action:'steer',task}),
+  }))
+  chat.tick()
+  await until(async () => pack.one('select state from conversation_turns where id=?',followUp).state === 'completed')
+  const body = () => JSON.parse(pack.one('select body from events where id=?',followUp).body)
+  assert.equal(body().steeredTask,task)
+  assert.equal(body().text,'Also keep them 16px.')
+  pack.tx(() => steerConversationWork(pack,thread,task,'Also keep them 16px.',followUp))
+  assert.equal(conversationTasks(pack,thread).find(row => row.id===task)!.revision,2)
+  assert.equal(body().steeredTask,task)
+
+  const added = pack.event(thread,task,'owner','text',{text:'Use the brand blue.'})
+  pack.tx(() => steerConversationWork(pack,thread,task,'Use the brand blue.',added))
+  assert.equal(JSON.parse(pack.one('select body from events where id=?',added).body).steeredTask,undefined)
+})
+
 test('owner chat pauses descendants while an in-flight receipt settles and resumes after restart', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'wolfpack-chat-pause-'))
   const packId = uuid()

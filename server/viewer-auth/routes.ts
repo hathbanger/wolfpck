@@ -1,17 +1,18 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { HttpError, json, readJson, type Req, type Res, type Route } from '../http.ts'
+import { HttpError, json, readJson, sse, type Req, type Res, type Route } from '../http.ts'
+import { dossierInterviewer, interviewLimits, type InterviewClient } from './dossier-interview.ts'
 import { allows, audienceRule, matchesRule, type PageAccess, type Viewer } from '../../runtime/page-access.ts'
 import { authorizeUrl, completeSignIn, defaultEndpoints, jwksCache, SignInError, type Endpoints } from './providers.ts'
-import { deniedScreen, dossierScreen, errorScreen, homeScreen, requestedScreen, signedOutScreen, signInScreen, viewerBadge } from './screens.ts'
-import { claimPersonInvite, DossierError, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
+import { decisionScreen, deniedScreen, dossierScreen, errorScreen, interviewScreen, type Nudge, homeScreen, requestedScreen, signedOutScreen, signInScreen, viewerBadge } from './screens.ts'
+import { adoptViewer, claimPersonInvite, dossierInterview, DossierError, profileNudge, saveDossierInterview, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
 import { authConfig, providers, type Provider, type ViewerAuthStore } from './store.ts'
 
 type Command = (action: string, args: Record<string, unknown>) => Promise<any>
 export type GatedPage = { token: string; pack: string; access: PageAccess }
 export type ListedPage = GatedPage & { title: string; summary?: string; author: string; published: number; packName: string }
 
-const pagePath = /^\/(?:p\/[a-f0-9]{48}|invite\/[A-Za-z0-9_-]{43}|me\/dossier)$/
+const pagePath = /^\/(?:p\/[a-f0-9]{48}|invite\/[A-Za-z0-9_-]{43}|me\/(?:dossier|start))$/
 const safeNext = (next: string | null) => (next && pagePath.test(next) ? next : '/')
 
 function readCookies(req: Req) {
@@ -35,7 +36,7 @@ async function readForm(req: Req, limit = 4096) {
   return new URLSearchParams(Buffer.concat(chunks).toString('utf8'))
 }
 
-export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string | undefined; fetch?: typeof fetch; endpoints?: Endpoints; now?: () => number }) {
+export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string | undefined; fetch?: typeof fetch; endpoints?: Endpoints; now?: () => number; interviewClient?: () => InterviewClient }) {
   const fetcher = o.fetch ?? fetch
   const endpoints = o.endpoints ?? defaultEndpoints
   const jwks = jwksCache(fetcher, endpoints.google.jwks, o.now)
@@ -43,6 +44,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
   const secure = () => base().startsWith('https://')
   const sessionCookie = () => (secure() ? '__Host-wolfpack_viewer' : 'wolfpack_viewer')
   const flowCookie = () => (secure() ? '__Host-wolfpack_signin' : 'wolfpack_signin')
+  const nudgeCookie = 'wolfpack_profile_later'
   const cookie = (name: string, value: string, maxAge: number) =>
     `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure() ? '; Secure' : ''}`
   const redirectUri = (provider: Provider) => `${base()}/auth/${provider}/callback`
@@ -66,9 +68,9 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     return rules.some((r) => r.startsWith('github-org:'))
   }
 
-  function headers(res: Res, nonce: string) {
+  function headers(res: Res, nonce: string, script = false) {
     res.setHeader('content-security-policy',
-      `default-src 'none'; style-src 'nonce-${nonce}'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`)
+      `default-src 'none'; style-src 'nonce-${nonce}';${script ? ` script-src 'nonce-${nonce}'; connect-src 'self';` : ''} font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`)
     res.setHeader('x-frame-options', 'DENY')
     res.setHeader('x-content-type-options', 'nosniff')
     res.setHeader('referrer-policy', 'no-referrer')
@@ -78,9 +80,9 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=(), interest-cohort=()')
     if (secure()) res.setHeader('strict-transport-security', 'max-age=31536000')
   }
-  function html(res: Res, status: number, render: (nonce: string) => string, extra: string[] = []) {
+  function html(res: Res, status: number, render: (nonce: string) => string, extra: string[] = [], script = false) {
     const nonce = randomBytes(16).toString('base64')
-    headers(res, nonce)
+    headers(res, nonce, script)
     if (extra.length) res.setHeader('set-cookie', extra)
     res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
     res.end(render(nonce))
@@ -197,6 +199,32 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     }],
   ]
 
+  function nudgeFor(req: Req, v: Viewer, page: GatedPage): Nudge | undefined {
+    if (!dossierRoot || readCookies(req)[nudgeCookie] || allows({ mode: 'signed-in', allow: [] }, v, store.config().owner)) return undefined
+    try {
+      const n = profileNudge(dossierRoot, v)
+      return n && { ...n, token: page.token }
+    } catch { return undefined }
+  }
+
+  function helloRoutes(resolve: (token: string) => GatedPage | undefined): Route[] {
+    return [
+      ['GET', /^\/me\/hello$/, (req, res, _p, url) => {
+        const token = url.searchParams.get('page') ?? ''
+        const v = viewer(req)
+        if (!v) return redirect(res, `/auth/signin?next=${encodeURIComponent('/me/start')}`)
+        const page = /^[a-f0-9]{48}$/.test(token) ? resolve(token) : undefined
+        if (!dossierRoot || !page || page.access.mode === 'link' || !allows(page.access, v, store.config().owner)) return redirect(res, '/me/start')
+        adoptViewer(dossierRoot, page.pack, v)
+        redirect(res, '/me/start')
+      }],
+      ['GET', /^\/me\/later$/, (_req, res, _p, url) => {
+        res.setHeader('set-cookie', cookie(nudgeCookie, 'later', 7 * 86400))
+        redirect(res, safeNext(url.searchParams.get('next')))
+      }],
+    ]
+  }
+
   function requestRoute(resolve: (token: string) => GatedPage | undefined): Route {
     return ['POST', /^\/auth\/request$/, async (req, res, _p, url) => {
       if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
@@ -229,7 +257,8 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     }
     store.recordView(page.token, v)
     res.setHeader('cache-control', 'private, no-store')
-    return { viewer: v, badge: (nonce) => viewerBadge(nonce, v, next) }
+    const nudge = nudgeFor(req, v, page)
+    return { viewer: v, badge: (nonce) => viewerBadge(nonce, v, next, nudge) }
   }
 
   const providerInput = z.object({
@@ -305,6 +334,8 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
 
   function dossierRoutes(root: string): Route[] {
     dossierRoot = root
+    const interviewer = dossierInterviewer(root, o.interviewClient)
+    const talking = new Set<string>()
     const clock = () => (o.now ?? Date.now)()
     const show = (res: Res, status: number, v: Viewer, extra: { welcome?: boolean; verified?: boolean; error?: string } = {}) => {
       const person = personForViewer(root, v)
@@ -320,7 +351,57 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
           if (error instanceof DossierError) return html(res, 410, (n) => errorScreen(n, error.message, undefined, false))
           throw error
         }
-        redirect(res, '/me/dossier?welcome=1')
+        redirect(res, '/me/start')
+      }],
+      ['GET', /^\/me\/start$/, (req, res) => {
+        const v = viewer(req)
+        if (!v) return redirect(res, '/auth/signin?next=%2Fme%2Fstart')
+        const person = personForViewer(root, v)
+        const d = person ? selfDossier(root, person) : undefined
+        if (!person || !d) return show(res, 200, v)
+        const i = dossierInterview(root, person)
+        html(res, 200, (n) => decisionScreen(n, { viewer: v, name: d.name, facts: d.facts.filter((f) => f.state === 'active').length, started: i.messages.length > 0, finished: !!i.finished }))
+      }],
+      ['POST', /^\/me\/chat\/open$/, (req, res) => {
+        if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
+        const v = viewer(req)
+        if (!v) return redirect(res, '/auth/signin?next=%2Fme%2Fstart')
+        const person = personForViewer(root, v)
+        if (!person) return show(res, 404, v)
+        const i = dossierInterview(root, person)
+        if (i.finished) saveDossierInterview(root, { ...i, finished: undefined })
+        redirect(res, '/me/chat')
+      }],
+      ['GET', /^\/me\/chat$/, (req, res) => {
+        const v = viewer(req)
+        if (!v) return redirect(res, '/auth/signin?next=%2Fme%2Fstart')
+        const person = personForViewer(root, v)
+        const d = person ? selfDossier(root, person) : undefined
+        if (!person || !d) return show(res, 200, v)
+        const i = dossierInterview(root, person)
+        html(res, 200, (n) => interviewScreen(n, { viewer: v, name: d.name, transcript: i.transcript, finished: !!i.finished, saved: i.saved, confirmed: !!d.verified }), [], true)
+      }],
+      ['POST', /^\/me\/chat\/message$/, async (req, res) => {
+        if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
+        const v = viewer(req)
+        if (!v) throw new HttpError(401, 'Sign in again.')
+        const person = personForViewer(root, v)
+        const d = person ? selfDossier(root, person) : undefined
+        if (!person || !d) throw new HttpError(404, 'No profile is linked to this account.')
+        const input = await readJson(req, 8_000)
+        const start = input.start === true
+        const text = typeof input.text === 'string' ? input.text.trim() : ''
+        const i = dossierInterview(root, person)
+        if (i.finished) throw new HttpError(409, 'We already wrapped up. Open your profile to change anything.')
+        if (start ? i.messages.length > 0 : !text || text.length > interviewLimits.text) throw new HttpError(400, start ? 'We already started.' : 'Write a message of up to 2,000 characters.')
+        if (!start && !i.messages.length) throw new HttpError(409, 'Reload the page to start.')
+        if (i.input > interviewLimits.inputTokens || i.transcript.filter((l) => l.role === 'person').length >= interviewLimits.turns)
+          throw new HttpError(429, 'That’s all the chat I’m allowed. Edit the rest in your profile.')
+        if (talking.has(person)) throw new HttpError(409, 'Still thinking. One message at a time.')
+        talking.add(person)
+        const send = sse(res)
+        try { await interviewer(person, d.name, v, start ? undefined : text, send) }
+        finally { talking.delete(person); res.end() }
       }],
       ['GET', /^\/me\/dossier$/, (req, res, _p, url) => {
         const v = viewer(req)
@@ -346,7 +427,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     ]
   }
 
-  return { viewer, gate, attach, publicRoutes, requestRoute, ownerRoutes, dossierRoutes, summary }
+  return { viewer, gate, attach, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
 }
 
 export type ViewerAuth = ReturnType<typeof viewerAuth>

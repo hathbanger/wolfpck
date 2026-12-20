@@ -60,6 +60,10 @@ function withDirectory<T>(root: string, operation: (db: DatabaseSync) => T): T {
         id text primary key, token text not null unique, person text not null, pack text not null,
         created integer not null, expires integer not null, claimed integer, provider text, subject text
       );
+      create table if not exists people_interviews(
+        person text primary key, messages text not null, transcript text not null, saved integer not null default 0,
+        finished integer, input integer not null default 0, output integer not null default 0, updated integer not null
+      );
       create table if not exists people_identities(
         provider text not null, subject text not null, person text not null, at integer not null, verified integer,
         primary key(provider, subject)
@@ -472,4 +476,54 @@ export function editSelfDossier(root: string, person: string, viewer: DossierVie
     return writeFacts(db, person, pack, [fact], { source: 'self', ref: `${viewer.provider}:${viewer.subject}`,
       label: `${fields.name.split(/\s+/)[0]}, on their own dossier`, learnedBy: fields.name }, now)
   }))
+}
+
+export type InterviewLine = { role: 'person' | 'agent'; text: string; at: number }
+export type DossierInterview = { person: string; messages: unknown[]; transcript: InterviewLine[]; saved: number; finished?: number; input: number; output: number }
+
+export function dossierInterview(root: string, person: string): DossierInterview {
+  return withDirectory(root, db => {
+    const row = db.prepare('select * from people_interviews where person=?').get(person) as Record<string, unknown> | undefined
+    if (!row) return { person, messages: [], transcript: [], saved: 0, input: 0, output: 0 }
+    return { person, messages: JSON.parse(String(row.messages)), transcript: JSON.parse(String(row.transcript)), saved: Number(row.saved),
+      ...(row.finished ? { finished: Number(row.finished) } : {}), input: Number(row.input), output: Number(row.output) }
+  })
+}
+
+export function saveDossierInterview(root: string, interview: DossierInterview, now = Date.now()) {
+  withDirectory(root, db => db.prepare(`insert into people_interviews(person,messages,transcript,saved,finished,input,output,updated) values(?,?,?,?,?,?,?,?)
+    on conflict(person) do update set messages=excluded.messages, transcript=excluded.transcript, saved=excluded.saved,
+    finished=excluded.finished, input=excluded.input, output=excluded.output, updated=excluded.updated`)
+    .run(interview.person, JSON.stringify(interview.messages), JSON.stringify(interview.transcript), interview.saved,
+      interview.finished ?? null, interview.input, interview.output, now))
+}
+
+export type ProfileNudge = { state: 'new' | 'started'; first: string }
+
+export function profileNudge(root: string, viewer: DossierViewer): ProfileNudge | undefined {
+  const fallback = (viewer.name ?? viewer.login ?? viewer.email?.split('@')[0] ?? 'there').split(/\s+/)[0]
+  const person = personForViewer(root, viewer)
+  if (!person) return { state: 'new', first: fallback }
+  const dossier = selfDossier(root, person)
+  if (!dossier || dossier.verified) return undefined
+  const interview = dossierInterview(root, person)
+  if (interview.finished) return undefined
+  return { state: interview.messages.length ? 'started' : 'new', first: dossier.name.split(/\s+/)[0] || fallback }
+}
+
+export function adoptViewer(root: string, pack: string, viewer: DossierViewer, now = Date.now()) {
+  const known = personForViewer(root, viewer)
+  if (known) return known
+  const keys = [viewer.email && `email:${viewer.email.toLowerCase()}`, viewer.login && `github:${viewer.login.toLowerCase()}`].filter((k): k is string => !!k)
+  const verified = (p: Person) => [...(p.accounts ?? []), ...p.memberships.flatMap(m => [m.email && `email:${m.email}`, m.github && `github:${m.github}`])]
+    .filter((k): k is string => !!k).map(k => k.toLowerCase())
+  const match = withDirectory(root, db => parseRows(db.prepare('select id,version,fields from people_contacts').all() as StoredPerson[])
+    .find(p => verified(p).some(k => keys.includes(k)))?.id)
+  const person = match ?? rememberPerson(root, pack, {
+    person: viewer.name?.trim() || viewer.login || viewer.email!.split('@')[0],
+    ...(viewer.email ? { email: viewer.email } : {}), ...(viewer.login ? { github: viewer.login } : {}),
+  }, { source: 'self', label: 'Signed in to a shared page' }, now).person.id
+  withDirectory(root, db => db.prepare(`insert into people_identities(provider,subject,person,at) values(?,?,?,?)
+    on conflict(provider,subject) do nothing`).run(viewer.provider, viewer.subject, person, now))
+  return person
 }

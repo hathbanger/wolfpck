@@ -120,4 +120,18 @@ tar xzf runner.tgz && rm runner.tgz
 gh variable set CI_RUNNER --body wolfpack-local
 ```
 
+### A light runner for short jobs
+
+With one runner, the public sync, versioning and release wait behind every PR's full test run. The short jobs (CI's `scope` and `test` summary, versioning, the release job, the public sync and the Dependabot merge) run on `${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER || <GitHub-hosted default> }}`, so a second runner can take them while the test suite keeps the first. Register it in its own folder with only the light label, and keep exactly one runner for the test suite: concurrent full suites on one Mac fail on timing and shared state.
+
+```sh
+./config.sh --url https://github.com/<owner>/<repo> --token "$(gh api -X POST repos/<owner>/<repo>/actions/runners/registration-token -q .token)" --labels wolfpack-light --no-default-labels --unattended
+./svc.sh install && ./svc.sh start
+gh variable set CI_LIGHT_RUNNER --body wolfpack-light
+```
+
+### Pacing agent pull requests
+
+Agents can open pull requests faster than CI can test them. Set the repository variable `WOLFPACK_CI_QUEUE_LIMIT` to a number of queued workflow runs, and `github.pull_request` refuses an agent's `open` or `update` with outcome `limited` while that many runs are queued. Nothing is pushed, and the agent is told to tell the requester and try again once fewer runs are queued. The owner's own requests, `check` and `inspect` are never paced. Without the variable, or when the queue can't be read, there is no limit. `gh variable set WOLFPACK_CI_QUEUE_LIMIT --body 6` allows about 25 minutes of queue at 4 minutes a run.
+
 Jobs run as your user, with PR code from the owner, agents and Dependabot. While `CI_RUNNER` is set, `setup-node` skips the Actions npm cache: the runner keeps its own `~/.npm`, and uploading it can mean many gigabytes. The version and public sync jobs point `HOME` at the job's temporary folder, so deploy keys and git identity never touch your own `~/.ssh` or `~/.gitconfig`. Stop with `./svc.sh stop`, and remove with `./svc.sh uninstall` and `./config.sh remove --token <removal token>`.

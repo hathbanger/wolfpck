@@ -1,4 +1,4 @@
-export const providerEnvNames = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY'] as const
+export const providerEnvNames = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'VERCEL_TOKEN_PASS_API_KEY'] as const
 export type ProviderEnv = Partial<Record<(typeof providerEnvNames)[number], string>>
 const keyPattern = /^[\x21-\x7e]{1,8192}$/
 

@@ -29,6 +29,8 @@ const phrases: Partial<Record<ToolId, string[]>> = {
   'people.lookup': ['find a person', 'human contact', 'people directory', 'address book', 'contact alias', 'github handle'],
   'people.suggest': ['remember contact', 'save contact', 'record contact', 'add person'],
   'people.remember': ['dossier', 'birthday', 'remember about a person', 'teammate role', 'person facts'],
+  'people.invite': ['invite teammate', 'invite link', 'profile link', 'onboard person', 'dossier invite'],
+  'slack.dm': ['slack dm', 'direct message', 'message on slack', 'send on slack', 'dm someone'],
   'pages.list': ['old reports', 'published reports', 'recent reports'],
   'project.context': ['checkouts', 'working directory', 'project remotes'],
   'routine.chat': ['schedule every morning', 'schedule run', 'run every morning', 'schedule recurring', 'recurring reminder'],

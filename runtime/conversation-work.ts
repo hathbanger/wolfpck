@@ -42,7 +42,8 @@ export const conversationSchema = `
     task text not null references tasks, watch text not null references github_watches,
     expected_head text,
     primary key(task,watch));
-  create view if not exists conversation_delivery_status as
+  drop view if exists conversation_delivery_status;
+  create view conversation_delivery_status as
     select task,operation,state,detail,updated from conversation_deliveries
     union all
     select task,'merge/'||watch,
@@ -65,7 +66,7 @@ export const conversationSchema = `
         and not exists(select 1 from kit_denials where member=t.owner and
           (resource in ('github.watch','github.issues','github.pull_request') or resource in (select value from json_each(w.resources))))
         and not exists(select 1 from json_each(w.resources) r where not exists(select 1 from kit_sources where id=r.value)) accessible
-      from conversation_merges link join tasks t on t.id=link.task join github_watches w on w.id=link.watch
+      from conversation_merges link cross join tasks t on t.id=link.task join github_watches w on w.id=link.watch
       left join watch_merge m on m.watch=w.id
       left join watch_live l on l.watch=w.id and l.generation=w.generation and l.observed>w.checked and w.status='watching');
   create table if not exists conversation_seeds(member text not null, model text not null, digest text not null,
@@ -246,7 +247,9 @@ export function conversationHasUnconfirmedEffects(p: Pack, root: string) {
     select (${unconfirmedEffects('scope.root')}) as uncertain from scope`, root).uncertain
 }
 
-const projection = `select w.task id,w.thread,w.origin,w.title,w.revision,w.applied appliedRevision,t.root,t.owner,a.name agent,
+const projection = `with delivery as materialized (select task,state,detail,updated from (select o.task,o.state,o.detail,o.updated,
+    row_number() over (partition by o.task order by ${deliveryOrder}) n from conversation_delivery_status o) where n=1)
+  select w.task id,w.thread,w.origin,w.title,w.revision,w.applied appliedRevision,t.root,t.owner,a.name agent,
   exists(select 1 from task_pauses where task=t.id) paused,
   case when t.state not in ('cancelled','interrupted','completed') and w.cancel_requested is not null then 'cancelling'
     when t.state in ('waiting_for_input','waiting_for_approval','review_pending') then 'waiting_for_user'
@@ -264,19 +267,16 @@ const projection = `select w.task id,w.thread,w.origin,w.title,w.revision,w.appl
   (select detail.id from events detail where detail.task=t.id and detail.kind='error' order by detail.rowid desc limit 1) errorEvent,
   exists(select 1 from roots r where r.id=t.root and r.cancelled=0 and t.state in ('interrupted','blocked'))
     and not (${unconfirmedEffects('t.root')}) canRetry,
-  (select e.kind from conversation_work_events e where e.task=t.id order by e.seq desc limit 1) updateKind,
-  (select e.payload from conversation_work_events e where e.task=t.id order by e.seq desc limit 1) updatePayload,
+  u.kind updateKind,u.payload updatePayload,
   case when t.state='running' then (select k.tool from segments s join kit_activity k on k.run=s.id
     where s.task=t.id and k.outcome in ('running','queued') order by k.at desc limit 1) end activeTool,
   case when t.state='running' then (select x.text from task_thoughts x where x.task=t.id order by x.id desc limit 1) end thought,
   (select count(*) from task_thoughts x where x.task=t.id) thoughts,
-  json_extract(d.delivery,'$.state') deliveryState,json_extract(d.delivery,'$.detail') deliveryDetail,
-  max(coalesce((select e.at from conversation_work_events e where e.task=t.id order by e.seq desc limit 1),w.created),
-    coalesce(json_extract(d.delivery,'$.updated'),w.created)) updatedAt
+  d.state deliveryState,d.detail deliveryDetail,
+  max(coalesce(u.at,w.created),coalesce(d.updated,w.created)) updatedAt
   from conversation_work w join tasks t on t.id=w.task join agents a on a.id=t.owner join active_threads h on h.id=w.thread
-  left join (select id,(select json_object('state',o.state,'detail',o.detail,'updated',o.updated)
-    from conversation_delivery_status o where o.task=tracked.id
-    order by ${deliveryOrder} limit 1) delivery from tasks tracked) d on d.id=t.id`
+  left join conversation_work_events u on u.seq=(select max(x.seq) from conversation_work_events x where x.task=w.task)
+  left join delivery d on d.task=t.id`
 function parseConversationTask(row: Row): Row {
   return { ...row, updatePayload: JSON.parse(row.updatePayload ?? '{}') }
 }
@@ -519,6 +519,7 @@ function applySteering(p: Pack, work: Row, event: string, text: string) {
     text,
   )
   p.run('update conversation_work set revision=? where task=?', revision, id)
+  p.run("update events set body=json_set(body,'$.steeredTask',?) where id=? and task is null", id, event)
   const retired = retireSupersededConsultationQuestions(p, work.root, id)
   closePending(p, work.root, [id, ...retired])
   record(

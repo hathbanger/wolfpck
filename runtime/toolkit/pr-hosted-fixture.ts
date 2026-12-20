@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { KitError } from './contracts.ts'
 
 type FixtureContract = { path: string; blob: string; cases: readonly string[] }
@@ -15,11 +16,10 @@ export type HostedContract = {
 // Host-code review only: never load capabilities from Pack data, PR text,
 // candidate files or caller input. A new row needs a reviewed full pull_request
 // workflow, suite selection/install contract, and an exact direct-bind fixture.
-const registry: readonly HostedContract[] = await import('../../private/hosted-fixtures.ts')
-  .then(m => m.registry as readonly HostedContract[], (error: { code?: string }) => {
-    if (error?.code === 'ERR_MODULE_NOT_FOUND') return []
-    throw error
-  })
+const registryUrl = new URL('../../private/hosted-fixtures.ts', import.meta.url)
+const registry = existsSync(registryUrl)
+  ? (await import(registryUrl.href) as { registry: readonly HostedContract[] }).registry
+  : []
 
 export function registeredFixture(repo: string, base: string, tests: unknown) {
   if (!Array.isArray(tests) || tests.length !== 1) return

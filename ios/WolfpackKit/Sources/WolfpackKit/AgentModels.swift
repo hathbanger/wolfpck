@@ -9,12 +9,13 @@ public enum ModelProvider: String, Codable, CaseIterable, Identifiable, Sendable
     case openAI = "openai"
     case anthropic
     case openRouter = "openrouter"
+    case vercelTokenPass = "vercel-token-pass"
 
     public var id: String { rawValue }
     public var usesProviderKey: Bool {
         switch self {
         case .codexAccount, .ollama, .codexLocal, .claudeCode, .antigravity: false
-        case .openAI, .anthropic, .openRouter: true
+        case .openAI, .anthropic, .openRouter, .vercelTokenPass: true
         }
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { TaskTrace } from '../runtime/task-trace'
 import { toolPhrases } from './activity-phrases'
 import './task-thinking.css'
@@ -28,16 +28,18 @@ export function TaskThinking({ task, running, thoughts, act, chatActivity }: { t
   const [open, setOpen] = useState(false)
   const [trace, setTrace] = useState<TaskTrace | null>(null)
   const [failed, setFailed] = useState(false)
+  const read = useRef(act)
+  read.current = act
   useEffect(() => {
     if (!open) return
     let live = true
-    const load = () => act('taskTrace', { task }).then(
+    const load = () => read.current('taskTrace', { task }).then(
       result => { if (live) { setTrace(result as TaskTrace); setFailed(false) } },
       () => { if (live) setFailed(true) })
     load()
     const timer = running ? window.setInterval(() => { if (!document.hidden) load() }, 3000) : undefined
     return () => { live = false; if (timer) window.clearInterval(timer) }
-  }, [open, running, task, act])
+  }, [open, running, task])
   const steps = trace ? trace.stats.thoughts + trace.stats.tools : undefined
   const label = steps !== undefined ? `${steps} step${steps === 1 ? '' : 's'}` : thoughts ? `${thoughts} thought${thoughts === 1 ? '' : 's'}` : ''
   return (

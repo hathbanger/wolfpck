@@ -11,7 +11,7 @@ permissions:
   contents: write
 jobs:
   release:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       created: ${{ steps.tag.outputs.created }}

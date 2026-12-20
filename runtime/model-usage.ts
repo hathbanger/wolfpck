@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS model_usage(
 CREATE INDEX IF NOT EXISTS model_usage_at ON model_usage(at);
 CREATE INDEX IF NOT EXISTS model_usage_task ON model_usage(task);
 CREATE TABLE IF NOT EXISTS model_rate_limits(provider TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS subscription_recovery_policies(member TEXT PRIMARY KEY REFERENCES agents ON DELETE CASCADE, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS subscription_quota_cooldowns(member TEXT NOT NULL REFERENCES agents ON DELETE CASCADE,provider TEXT NOT NULL,until INTEGER NOT NULL,PRIMARY KEY(member,provider));
+CREATE TABLE IF NOT EXISTS subscription_recovery_tasks(task TEXT PRIMARY KEY REFERENCES tasks ON DELETE CASCADE,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS task_tiers(task TEXT PRIMARY KEY, tier TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS native_contexts(native TEXT PRIMARY KEY, tokens INTEGER NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS native_surfaces(native TEXT PRIMARY KEY, surface TEXT NOT NULL, at INTEGER NOT NULL);`
@@ -297,9 +300,9 @@ export type Pricing = z.infer<typeof pricingSchema>
 const noPricing: Pricing = { prices: [], billing: {} }
 
 function priced(pricing: Pricing, condition: string) {
-  return `with pr(provider, model, pin, pcached, pout) as (select json_extract(value,'$.provider'), json_extract(value,'$.model'),
+  return `with pr(provider, model, pin, pcached, pout) as materialized (select json_extract(value,'$.provider'), json_extract(value,'$.model'),
       json_extract(value,'$.input'), json_extract(value,'$.cached'), json_extract(value,'$.output') from json_each(?)),
-    bl(provider, billing) as (select key, value from json_each(?)),
+    bl(provider, billing) as materialized (select key, value from json_each(?)),
     c as (select u.*, coalesce(b.billing, case when u.provider like '%-account' then 'subscription' else 'token' end) billing,
       (max(u.input-u.cached,0)*coalesce(e.pin,w.pin) + u.cached*coalesce(e.pcached,w.pcached) + u.output*coalesce(e.pout,w.pout))/1e6 referenceUsd,
       coalesce(u.cost, (max(u.input-u.cached,0)*coalesce(e.pin,w.pin) + u.cached*coalesce(e.pcached,w.pcached) + u.output*coalesce(e.pout,w.pout))/1e6) usd
@@ -314,12 +317,44 @@ const money = `coalesce(sum(case when u.billing='token' then u.usd end),0) bille
   coalesce(sum(u.cost),0) reportedUsd, count(u.cost) reportedCostCalls,
   coalesce(sum(case when u.billing='token' and u.cost is null then u.usd end),0) estimatedMeteredUsd`
 
+const reportBucketMs = 60_000
+const reportCacheSize = 32
+const reportCache = new WeakMap<Pack, Map<string, { revision: number; value: unknown }>>()
+
+function cachedReport<T>(p: Pack, key: unknown[], compute: () => T): T {
+  const revision = p.one('select coalesce(max(rowid),0) r from model_usage').r as number
+  const id = JSON.stringify(key)
+  let cache = reportCache.get(p)
+  if (!cache) reportCache.set(p, cache = new Map())
+  const hit = cache.get(id)
+  if (hit?.revision === revision) return hit.value as T
+  const value = compute()
+  cache.delete(id)
+  cache.set(id, { revision, value })
+  if (cache.size > reportCacheSize) cache.delete(cache.keys().next().value!)
+  return value
+}
+const bucket = (at: number) => Math.floor(at / reportBucketMs)
+
 export function spendReport(p: Pack, windows: Record<string, number>, until = Date.now(), pricing: Pricing = noPricing) {
+  return cachedReport(p, ['spend', Object.entries(windows).map(([name, since]) => [name, bucket(since)]), bucket(until), pricing],
+    () => uncachedSpendReport(p, windows, until, pricing))
+}
+
+function uncachedSpendReport(p: Pack, windows: Record<string, number>, until: number, pricing: Pricing) {
   return Object.fromEntries(Object.entries(windows).map(([name, since]) =>
     [name, p.one(`${priced(pricing, 'where u.at>=? and u.at<=?')} select ${money} from c u`, ...pricingArgs(pricing), since, until) as { billed: number; equivalent: number; unpriced: number; reportedUsd: number; reportedCostCalls: number; estimatedMeteredUsd: number }]))
 }
 
 export function usageReport(p: Pack, since: number, until = Date.now(), pricing: Pricing = noPricing) {
+  return {
+    ...cachedReport(p, ['usage', bucket(since), bucket(until), pricing], () => uncachedUsageReport(p, since, until, pricing)),
+    rateLimits: p.rows('select provider, body, at from model_rate_limits').map((r) => ({ provider: r.provider, at: r.at, ...JSON.parse(r.body) })),
+    lightModels: p.rows("select substr(key,13) provider, value model from owner_inputs where key like 'light-model:%'"),
+  }
+}
+
+function uncachedUsageReport(p: Pack, since: number, until: number, pricing: Pricing) {
   const head = priced(pricing, 'where u.at>=? and u.at<=?')
   const where = 'from c u'
   const args = [...pricingArgs(pricing), since, until] as const
@@ -346,7 +381,5 @@ export function usageReport(p: Pack, since: number, until = Date.now(), pricing:
       from c u left join tasks t on t.id=u.task where u.task is not null group by u.task order by billed desc, equivalent desc, total desc limit 25`, ...args),
     recent: p.rows(`${priced(pricing, 'order by u.at desc limit 60')} select u.at, u.surface, u.provider, u.model, u.effort, u.tier, u.total, u.output, u.ms, u.outcome, u.measured,
       u.billing, case when u.billing='subscription' then u.referenceUsd else u.usd end usd, u.cost reportedUsd, coalesce((select name from agents a where a.id=u.member),'') member from c u order by u.at desc`, ...pricingArgs(pricing)),
-    rateLimits: p.rows('select provider, body, at from model_rate_limits').map((r) => ({ provider: r.provider, at: r.at, ...JSON.parse(r.body) })),
-    lightModels: p.rows("select substr(key,13) provider, value model from owner_inputs where key like 'light-model:%'"),
   }
 }

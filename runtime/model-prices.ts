@@ -19,6 +19,17 @@ export const defaultPrices: Record<string, Record<string, Price>> = {
     'claude-haiku-5-5': { input: 0.1, cached: 0.01, output: 0.5 },
     'claude-fable-5-2': { input: 8, cached: 0.2, output: 40 },
   },
+  // Vercel AI Gateway list prices (2026-12-20). Subscription reference only.
+  'vercel-token-pass': {
+    'zai/glm-5.3': { input: 1.4, cached: 0.26, output: 4.4 },
+    'zai/glm-5.3-flash': { input: 0.15, cached: 0.03, output: 0.5 },
+    'moonshotai/kimi-k3': { input: 3, cached: 0.3, output: 15 },
+    'moonshotai/kimi-k3.1-pro': { input: 2, cached: 0.2, output: 10 },
+    'deepseek/deepseek-v4.1-flash': { input: 0.15, cached: 0.003, output: 0.6 },
+    'deepseek/deepseek-v4.1-flash-1017': { input: 0.15, cached: 0.003, output: 0.6 },
+    'deepseek/deepseek-v4.1-flash-1214': { input: 0.15, cached: 0.003, output: 0.6 },
+    'amazon/ergo-1.0': { input: 1, cached: 0.03, output: 3 },
+  },
   ollama: { '*': free },
   'codex-local': { '*': free },
 }
@@ -27,6 +38,7 @@ export const defaultBilling: Record<string, Billing> = {
   anthropic: 'token',
   openai: 'token',
   openrouter: 'token',
+  'vercel-token-pass': 'subscription',
   ollama: 'token',
   'codex-local': 'token',
   'codex-account': 'subscription',

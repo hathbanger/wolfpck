@@ -1,3 +1,4 @@
+import { SubscriptionRecoverySetting } from './SubscriptionRecoverySetting'
 import { ConversationModelSetting } from './ConversationModelSetting'
 import './agent-profile.css'
 import { SharedExamples, TeammateFields } from './TeammateProfile'
@@ -35,6 +36,7 @@ export function AgentDetails({
   apps,
   openRoutine,
   suggest,
+  canConfigureRecovery,
 }: {
   agent: Row
   pack: string
@@ -45,6 +47,7 @@ export function AgentDetails({
   apps: () => void
   openRoutine: (id?: string) => void
   suggest: (source: string, recipient: string, question: string) => void
+  canConfigureRecovery?: boolean
 }) {
   const personal = data.threads.find(
     (t: Row) =>
@@ -370,6 +373,7 @@ export function AgentDetails({
           </dl>
         </section>
         <ConversationModelSetting pack={pack} member={agent.id} data={data}/>
+        {canConfigureRecovery && <SubscriptionRecoverySetting pack={pack} agent={agent} current={current} data={data} act={act} />}
         {remembered.length > 0 && (
           <section>
             <h4>Remembered in chat</h4>

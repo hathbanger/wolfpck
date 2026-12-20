@@ -28,7 +28,7 @@
 | `tasks cancel <id> …`, `tasks steer <id> … --text <t> [--as <label>]` | Cancel a task, or give it a new instruction as an operator. Task ids can be prefixes. |
 | `trace <task id> --pack <p>` | The task's steps, tool calls and model usage (`taskTrace`). |
 | `group list\|create\|message --pack <p>` | List groups, create one with `--members a,b[,…] [--title t]`, or post to one with `--group <title\|id> --text <t>`. |
-| `snapshot --pack <p> [--only agents,tasks,…]` | The Pack read model the desktop renders. |
+| `snapshot --pack <p> [--only agents,tasks,…] [--history window\|list\|full]` | The Pack read model the desktop renders: recent history per chat by default, the latest message per chat with `list`, or every message with `full`. The other Pack commands read the `list` view. |
 | `workshop [info\|create [--homebase <dir>]\|state]` | The Workshop's id and thread, create it, or read its Improvements state. |
 
 `chat --wait` exits with a code a script can branch on:
@@ -53,7 +53,7 @@ With `--json`, `chat --wait` prints `{ pack, thread, key, accepted, task, code, 
 - **Steering.** `tasks steer` records its added instruction as an operator message. A task in a live recovery turn receives it as a recovery instruction from the named operator acting with the owner's authority.
 - **Owner notifications.** Desktop banners, iPhone push alerts, direct-answer alerts, iPhone in-app alerts and unread counts skip operator-lane messages and replies. Questions, approvals, reports and Pack Pages still notify the owner, whoever started the work.
 - **Owner learning.** Operator messages never become owner context: no standing teammate instructions, profile facts or report-delivery preference are saved from them, including during the profile backfill. Command Center and iPhone recent-chat previews show the last message outside the operator lane.
-- **Clients.** The desktop and iPhone chats fold consecutive operator-lane messages with the same label into one compact row such as `Claude Code · 3 updates`. Click or tap it to expand the messages inline. Opening a link to a message inside a folded row expands that row. The owner's own messages and normal replies look the same as before.
+- **Clients.** The desktop and iPhone chats fold consecutive operator-lane messages with the same label into one compact row such as `Claude Code · 3 updates`. Click or tap it to expand the messages inline. Opening a link to a message inside a folded row expands that row. A task started by an operator-lane message keeps its Queued or Working status inside that row instead of docking above the composer. Its result still follows the message that started it. The owner's own messages and normal replies look the same as before.
 - **Not operator sends.** Messages from the desktop, iPhone, Slack, Telegram and the interactive terminal chat client stay plain owner messages. Raw `run message` and `run conversationSteer` calls are unchanged; pass `--arg operator=<label>` to mark one.
 
 `chat`, `answer` and `tasks` work on personal chats through the `personalChat` command, which runs the same read, send, steer, cancel and answer logic as the terminal chat client (`runtime/terminal-chat.ts`). To post in a group chat, use `group message`. To follow a group conversation, read `snapshot` or use `run conversationState`.

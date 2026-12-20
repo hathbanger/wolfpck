@@ -139,5 +139,5 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
     return page?.pack && page.access ? { token, pack: page.pack, access: page.access } : undefined
   }
   return [['GET',cardRoute,card],['HEAD',cardRoute,card],['GET', /^\/p\/([a-f0-9]{48})(?:\.(md|json))?$/, serve],
-    ...(auth ? [...auth.publicRoutes, auth.requestRoute(auth.attach(pageFor, () => store.list()))] : [])]
+    ...(auth ? [...auth.publicRoutes, auth.requestRoute(auth.attach(pageFor, () => store.list())), ...auth.helloRoutes(auth.attach(pageFor, () => store.list()))] : [])]
 }

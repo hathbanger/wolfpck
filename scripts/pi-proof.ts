@@ -9,10 +9,12 @@ const dir = mkdtempSync(join(tmpdir(), 'wolfpack-pi-')),
   marker = randomBytes(5).toString('hex')
 const keys = {
   openrouter: process.env.OPENROUTER_API_KEY,
+  'vercel-token-pass': process.env.VERCEL_TOKEN_PASS_API_KEY,
   openai: process.env.OPENAI_API_KEY,
   anthropic: process.env.ANTHROPIC_API_KEY,
   ollama: '',
 }
+delete process.env.VERCEL_TOKEN_PASS_API_KEY
 delete process.env.OPENROUTER_API_KEY
 delete process.env.OPENAI_API_KEY
 delete process.env.ANTHROPIC_API_KEY
@@ -28,6 +30,7 @@ try {
       model: (
         {
           openrouter: 'openai/gpt-4.1-mini',
+          'vercel-token-pass': 'zai/glm-5.3-flash',
           openai: 'gpt-4.1-mini',
           anthropic: 'claude-haiku-4-5',
           ollama: 'llama3.2:3b',

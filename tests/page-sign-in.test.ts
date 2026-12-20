@@ -14,7 +14,8 @@ import { pageRoutes, pageStore } from '../server/pages/routes.ts'
 import { viewerAuth } from '../server/viewer-auth/routes.ts'
 import { viewerAuthStore } from '../server/viewer-auth/store.ts'
 import { verifyIdToken, type Endpoints } from '../server/viewer-auth/providers.ts'
-import { createPersonInvite, lookupDossiers, rememberPerson } from '../runtime/people.ts'
+import { createPersonInvite, dossierInterview, lookupDossiers, rememberPerson } from '../runtime/people.ts'
+import type { InterviewClient } from '../server/viewer-auth/dossier-interview.ts'
 
 const report = {
   title: 'Q4 launch readiness',
@@ -65,14 +66,14 @@ function fakeProviders() {
   return { endpoints, fetcher, people, challenges, calls, idToken, jwk }
 }
 
-async function serve(t: TestContext) {
+async function serve(t: TestContext, interviewClient?: () => InterviewClient) {
   const root = mkdtempSync(join(tmpdir(), 'wp-page-auth-'))
   const p = new Pack(join(root, 'packs'), randomUUID(), 'Launch')
   const member = p.one('select owner from threads where id=?', p.agent('Bastion', 'Reports', 'B', { provider: 'ollama', model: 'fixture' })).owner as string
   const idp = fakeProviders()
   const auth = viewerAuthStore(join(root, 'server'), () => key)
   let base = ''
-  const viewers = viewerAuth(auth, { publicUrl: () => base, fetch: idp.fetcher, endpoints: idp.endpoints })
+  const viewers = viewerAuth(auth, { publicUrl: () => base, fetch: idp.fetcher, endpoints: idp.endpoints, interviewClient })
   const store = pageStore(join(root, 'packs'))
   const command = async (action: string, args: Record<string, unknown>) => {
     if (action === 'grantPageAccess') return grantPageAccess(p, String(args.token), String(args.rule))
@@ -358,7 +359,7 @@ test('a one-time invite signs a teammate in to their own profile, which they can
   assert.equal(matt.back.headers.get('location'), link)
   const claimed = await fetch(s.base + link, { redirect: 'manual', headers: { cookie: matt.session! } })
   assert.equal(claimed.status, 303)
-  assert.equal(claimed.headers.get('location'), '/me/dossier?welcome=1')
+  assert.equal(claimed.headers.get('location'), '/me/start')
   const mine = await (await fetch(s.base + '/me/dossier?welcome=1', { headers: { cookie: matt.session! } })).text()
   assert.match(mine, /Welcome, Matt/)
   assert.match(mine, /Finance/)
@@ -397,4 +398,121 @@ test('a one-time invite signs a teammate in to their own profile, which they can
   assert.equal((await fetch(`${s.base}/invite/${'x'.repeat(43)}`, { headers: { cookie: eve.session! } })).status, 410)
   const fresh = createPersonInvite(s.root, person.id, Date.now() - 8 * 86_400_000)
   assert.match(await (await fetch(`${s.base}/invite/${fresh.token}`, { headers: { cookie: eve.session! } })).text(), /expired/)
+})
+
+test('an invite leads to a choice, a people-agent chat that saves confirmed facts, and a sealed ending', async (t) => {
+  type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: unknown }
+  const script: Block[][] = [
+    [{ type: 'text', text: 'Hi Matt. I have you down as Finance. Still true?' }],
+    [{ type: 'tool_use', id: 't1', name: 'save_facts', input: { facts: [{ kind: 'team', value: 'Operations & Finance' }, { kind: 'timezone', value: 'America/Chicago' }] } }],
+    [{ type: 'text', text: 'Noted. Ops, Chicago, zero small talk.' }, { type: 'tool_use', id: 't2', name: 'finish', input: { closing: 'Dossier complete. Go be more interesting than this chat.' } }],
+  ]
+  const seen: unknown[] = []
+  const client = () => ({ beta: { messages: { stream: (params: { messages: unknown[]; system: string }) => {
+    seen.push(params)
+    const content = script.shift()!
+    const handlers: ((d: string) => void)[] = []
+    return {
+      on: (event: string, fn: (d: string) => void) => { if (event === 'text') handlers.push(fn) },
+      finalMessage: async () => {
+        for (const b of content) if (b.type === 'text') handlers.forEach((h) => h(b.text))
+        return { content, stop_reason: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn', usage: { input_tokens: 100, output_tokens: 20 } }
+      },
+    }
+  } } } }) as unknown as InterviewClient
+  const s = await serve(t, client)
+  s.auth.saveConfig({ google: { clientId: 'google-client-id-123' } })
+  s.auth.saveSecret('google', 'shhh-very-secret')
+  const { person } = rememberPerson(s.root, s.p.id, { person: 'Matt Austin', aliases: ['Matty Ice'], facts: [{ kind: 'team', value: 'Finance' }] }, { source: 'owner' })
+  const { token } = createPersonInvite(s.root, person.id)
+  s.idp.people.matt = { google: { sub: 'g-matt', email: 'matt@acme.com', email_verified: true, name: 'Matt Austin' } }
+  const matt = await s.signIn('google', 'matt', `/invite/${token}`)
+  const cookie = { cookie: matt.session! }
+  assert.equal((await fetch(`${s.base}/invite/${token}`, { redirect: 'manual', headers: cookie })).headers.get('location'), '/me/start')
+  const choice = await (await fetch(s.base + '/me/start', { headers: cookie })).text()
+  assert.match(choice, /Hi Matt\. I’m your team’s people agent\./)
+  assert.match(choice, /humor <i><\/i> 80%/)
+  assert.match(choice, /Right now I know exactly one thing about you/)
+  assert.match(choice, /I’ll edit the list myself/)
+
+  const post = (path: string, body: string, type = 'application/json') => fetch(s.base + path, { method: 'POST', redirect: 'manual', headers: { ...cookie, origin: s.base, 'content-type': type }, body })
+  assert.equal((await post('/me/chat/open', '', 'application/x-www-form-urlencoded')).headers.get('location'), '/me/chat')
+  const page = await fetch(s.base + '/me/chat', { headers: cookie })
+  assert.match(page.headers.get('content-security-policy')!, /script-src 'nonce-[^']+'; connect-src 'self'/)
+  assert.match(await page.text(), /Profile sealed, Matt\./)
+  assert.equal((await fetch(s.base + '/me/chat/message', { method: 'POST', headers: { ...cookie, origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{"start":true}' })).status, 403)
+
+  const events = async (res: Response) => (await res.text()).split('\n\n').filter(Boolean).map((l) => JSON.parse(l.replace(/^data: /, '')))
+  const opened = await events(await post('/me/chat/message', JSON.stringify({ start: true })))
+  assert.deepEqual(opened.map((e) => e.type), ['text', 'done'])
+  assert.match((seen[0] as { system: string }).system, /Humor setting: 80%/)
+  assert.match((seen[0] as { system: string }).system, /"value":"Finance"/)
+  assert.equal((await post('/me/chat/message', JSON.stringify({ start: true }))).status, 400)
+
+  const answered = await events(await post('/me/chat/message', JSON.stringify({ text: 'Ops & Finance now, based in Chicago.' })))
+  assert.deepEqual(answered.map((e) => e.type), ['saved', 'break', 'text', 'finish', 'break', 'done'])
+  assert.equal(answered.find((e) => e.type === 'finish').closing, 'Dossier complete. Go be more interesting than this chat.')
+  const facts = lookupDossiers(s.root, s.p.id, 'Matty Ice')[0].facts
+  assert.deepEqual(facts.map((f) => `${f.kind}:${f.value}`).sort(), ['team:Operations & Finance', 'timezone:America/Chicago'])
+  assert.ok(facts.every((f) => f.source === 'Matt, on their own dossier'))
+  const i = dossierInterview(s.root, person.id)
+  assert.ok(i.finished)
+  assert.equal(i.saved, 2)
+  assert.deepEqual(i.transcript.map((l) => l.role), ['agent', 'person', 'agent'])
+
+  assert.equal((await post('/me/chat/message', JSON.stringify({ text: 'one more thing' }))).status, 409)
+  const sealed = await (await fetch(s.base + '/me/chat', { headers: cookie })).text()
+  assert.match(sealed, /id="app" class="done"/)
+  assert.match(sealed, /2 things saved/)
+  assert.match(sealed, /It’s all correct/)
+  assert.match(sealed, /wolfpck\.dev/)
+  assert.match(await (await fetch(s.base + '/me/start', { headers: cookie })).text(), /Talk again/)
+})
+
+test('a teammate viewing a private page is nudged to their profile, linked to a contact and taken into the chat flow', async (t) => {
+  const s = await serve(t)
+  s.auth.saveConfig({ google: { clientId: 'google-client-id-123' }, owner: ['github:acme-owner'] })
+  s.auth.saveSecret('google', 'shhh-very-secret')
+  const { token } = publishPage(s.p, s.member, null, report, agentPageAccess(s.p, ['@acme.com']))
+  const page = `/p/${token}`
+  s.idp.people.dana = { google: { sub: 'g-dana', email: 'dana@acme.com', email_verified: true, name: 'Dana Scully', hd: 'acme.com' } }
+  const dana = await s.signIn('google', 'dana', page)
+  const cookie = { cookie: dana.session! }
+
+  const first = await (await fetch(s.base + page, { headers: cookie })).text()
+  assert.match(first, /class="wp-nudge"/)
+  assert.match(first, /Psst, Dana\. Your team’s people agent would like a word\./)
+  assert.match(first, new RegExp(`href="/me/hello\\?page=${token}"`))
+  assert.equal(lookupDossiers(s.root, s.p.id, 'Dana Scully').length, 0)
+
+  const later = await fetch(`${s.base}/me/later?next=${encodeURIComponent(page)}`, { redirect: 'manual', headers: cookie })
+  assert.equal(later.headers.get('location'), page)
+  const snooze = later.headers.get('set-cookie')!.split(';')[0]
+  assert.doesNotMatch(await (await fetch(s.base + page, { headers: { cookie: `${dana.session}; ${snooze}` } })).text(), /class="wp-nudge"/)
+  assert.equal((await fetch(`${s.base}/me/later?next=${encodeURIComponent('https://evil.example')}`, { redirect: 'manual' })).headers.get('location'), '/')
+
+  const other = publishPage(s.p, s.member, null, { ...report, title: 'Owner only' }, agentPageAccess(s.p, ['owner']))
+  assert.equal((await fetch(`${s.base}/me/hello?page=${other.token}`, { redirect: 'manual', headers: cookie })).headers.get('location'), '/me/start')
+  assert.equal(lookupDossiers(s.root, s.p.id, 'Dana Scully').length, 0)
+
+  const hello = await fetch(`${s.base}/me/hello?page=${token}`, { redirect: 'manual', headers: cookie })
+  assert.equal(hello.headers.get('location'), '/me/start')
+  const [contact] = lookupDossiers(s.root, s.p.id, 'Dana Scully')
+  assert.equal(contact.email, 'dana@acme.com')
+  assert.match(await (await fetch(s.base + '/me/start', { headers: cookie })).text(), /Hi Dana\. I’m your team’s people agent\./)
+  await fetch(`${s.base}/me/hello?page=${token}`, { redirect: 'manual', headers: cookie })
+  assert.equal(lookupDossiers(s.root, s.p.id, 'Dana Scully').length, 1)
+
+  const form = (body: Record<string, string>) => fetch(s.base + '/me/dossier', { method: 'POST', redirect: 'manual', headers: { ...cookie, origin: s.base, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) })
+  await form({ action: 'verify' })
+  assert.doesNotMatch(await (await fetch(s.base + page, { headers: cookie })).text(), /class="wp-nudge"/)
+
+  s.idp.people.matt = { google: { sub: 'g-matt', email: 'matt@acme.com', email_verified: true, name: 'Matthew Austin', hd: 'acme.com' } }
+  rememberPerson(s.root, s.p.id, { person: 'Matt Austin', email: 'matt@acme.com' }, { source: 'owner' })
+  const matt = await s.signIn('google', 'matt', page)
+  assert.match(await (await fetch(s.base + page, { headers: { cookie: matt.session! } })).text(), /Psst, Matthew\./)
+  await fetch(`${s.base}/me/hello?page=${token}`, { redirect: 'manual', headers: { cookie: matt.session! } })
+  assert.match(await (await fetch(s.base + '/me/start', { headers: { cookie: matt.session! } })).text(), /Hi Matt\./)
+  assert.equal(lookupDossiers(s.root, s.p.id, 'Matthew Austin').length, 0)
+  assert.equal(lookupDossiers(s.root, s.p.id, 'Matt Austin')[0].email, 'matt@acme.com')
 })

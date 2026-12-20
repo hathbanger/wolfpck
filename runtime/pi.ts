@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { providerError } from './provider-errors.ts'
 import type { Binding } from './providers.ts'
+import { catalogModel, catalogProvider, isTokenPassModel } from './token-pass.ts'
 import { lightOutputLimit, localModelCapabilities, managedOutputLimit, piReasoningEfforts, providerRequestTimeout, readModelRequest, requireLocalVision } from './providers.ts'
 import type { ChatImage } from './chat-uploads.ts'
 export type PiInput = {
@@ -42,6 +43,7 @@ export async function runPi(input: PiInput) {
     openai: '/responses',
     anthropic: '/v1/messages',
     openrouter: '/chat/completions',
+    'vercel-token-pass': '/chat/completions',
     ollama: '/chat/completions',
   }[binding.provider]
   let failure = ''
@@ -83,7 +85,8 @@ export async function runPi(input: PiInput) {
     })
     const baseUrl =
       'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/' + token
-    const existing = runtime.getModel(binding.provider, binding.model)
+    if (binding.provider === 'vercel-token-pass' && !isTokenPassModel(binding.model)) throw Error('This model is outside the Token Pass catalog.')
+    const existing = runtime.getModel(catalogProvider(binding.provider), catalogModel(binding.provider, binding.model))
     const local = binding.provider === 'ollama'
       ? await localModelCapabilities(binding.model).catch(() => undefined) : undefined
     if (!existing && binding.provider !== 'ollama')
@@ -108,7 +111,7 @@ export async function runPi(input: PiInput) {
       baseUrl,
       apiKey: 'wolfpack-broker',
       api:
-        binding.provider === 'openrouter'
+        (binding.provider === 'openrouter' || binding.provider === 'vercel-token-pass')
           ? 'openai-completions'
           : (existing?.api ?? 'openai-completions'),
       models: [

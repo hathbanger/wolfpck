@@ -1,0 +1,17 @@
+.invite-teammate{width:min(460px,calc(100vw - 32px))}
+.invite-teammate header{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:start;margin-bottom:16px}
+.invite-teammate h2{margin:0;font-size:17px}.invite-teammate header p{margin:2px 0 0;opacity:.7;font-size:13px}
+.invite-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:color-mix(in srgb,var(--accent,#0f766e) 14%,transparent);color:var(--accent,#0f766e)}
+.invite-close{background:none;border:0;color:inherit;opacity:.6;cursor:pointer}.invite-close:hover{opacity:1}
+.invite-teammate form{display:grid;gap:12px}
+.invite-teammate label{display:grid;gap:5px;font-size:12.5px;font-weight:560}
+.invite-teammate label span{font-weight:400;opacity:.55;margin-left:4px}
+.invite-teammate input,.invite-teammate select{height:36px;padding:0 10px;border-radius:9px;border:1px solid var(--border,rgba(127,127,127,.28));background:var(--surface,transparent);color:inherit;font:inherit;font-size:14px}
+.invite-teammate footer{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+.invite-teammate footer button,.invite-url button{height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--border,rgba(127,127,127,.28));background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.invite-teammate footer button.primary{background:var(--accent,#0f766e);border-color:transparent;color:#fff}
+.invite-teammate footer button:disabled{opacity:.5;cursor:default}
+.invite-error{margin:0;color:var(--danger,#dc2626);font-size:13px}
+.invite-made p{margin:0 0 10px}.invite-url{display:grid;grid-template-columns:1fr auto;gap:8px}
+.invite-url input{font-family:ui-monospace,monospace;font-size:12px;min-width:0}
+.invite-made small{display:block;margin-top:6px;opacity:.6;font-size:12px}

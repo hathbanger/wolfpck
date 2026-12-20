@@ -1,5 +1,16 @@
 # wolfpack-desktop
 
+## 0.2.3
+
+### Patch Changes
+
+- 202a4c4: Keep active parallel-build blockers with the backlog lead while routing genuine owner questions to the visible wolf chat.
+- bda7cfa: Ensure the release-owner CI bypass tool registers and is available only to its configured wolf.
+- b586fb5: Give the configured release owner an explicit exact-head CI bypass with automatic restoration of the GitHub rule.
+- 4c04913: Extensions can give a connector guest a draft publisher: tested draft PRs against `main` from a separate GitHub account, only in the guest's own task, with every write checked before it runs and the PR read back after.
+- d914fd9: Answer wolf questions directly from Pack notifications and open build-session questions in the wolf's main chat, with the original task and answer choices intact.
+- e2c4fa4: Use the onboarding wolf mark and cool light palette across public Pages, viewer sign-in, Council Watch, interviews, and share previews.
+
 ## 0.2.2
 
 ### Patch Changes

@@ -1,9 +1,13 @@
+import { existsSync } from 'node:fs'
 import nodeTest from 'node:test'
 import assert from 'node:assert/strict'
 import { fixtureCases, FixtureBindDenied, fixturePins, fixtureRequestAllowed, hostedCheckRequired,
-  registeredFixture, sameFixtureDenial, scopedFixtureTests } from '../runtime/toolkit/pr-hosted-fixture.ts'
+  registeredFixture, sameFixtureDenial, scopedFixtureTests, type HostedContract } from '../runtime/toolkit/pr-hosted-fixture.ts'
 
-const owner = await import('../private/hosted-fixtures.ts').then(m => m.registry[0]?.repository, () => undefined)
+const registryUrl = new URL('../private/hosted-fixtures.ts', import.meta.url)
+const owner = existsSync(registryUrl)
+  ? (await import(registryUrl.href) as { registry: readonly HostedContract[] }).registry[0]?.repository
+  : undefined
 const test = owner ? nodeTest : nodeTest.skip
 const repo = owner ?? 'example/none'
 const path = 'tests/provider-mcp.test.ts'
@@ -44,7 +48,11 @@ test('requires a host-reviewed repository, branch, and exact fixture', () => {
   assert.equal(fixturePins(capability)[path],fixture.blob)
 })
 
-test('allows an explicit existing draft update but never a ready PR or implicit opt-in', () => {
+nodeTest('denies an unregistered repository with or without the private registry', () => {
+  assert.equal(registeredFixture('example/public','main',[path]),undefined)
+})
+
+nodeTest('allows an explicit existing draft update but never a ready PR or implicit opt-in', () => {
   assert.equal(fixtureRequestAllowed('update',true,{draft:true}),true)
   assert.equal(fixtureRequestAllowed('check',true,{draft:true}),true)
   assert.equal(fixtureRequestAllowed('open',true,undefined),true)

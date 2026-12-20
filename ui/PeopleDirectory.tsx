@@ -6,6 +6,7 @@ import { Dialog } from './Chrome'
 import { factLabel, factValue } from './dossier-facts'
 import './people-directory.css'
 import './dossier-update.css'
+import { InviteTeammate } from './InviteTeammate'
 
 type Fact = {id: string; kind: string; value: string; detail?: string; source: string; sourceLabel?: string; learnedBy?: string; at: number; state: 'active'|'pending'}
 type Person = PersonFields & {id: string; version: number; facts?: Fact[]}
@@ -39,6 +40,7 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
   const [confirmDelete,setConfirmDelete] = useState(false)
   const [query,setQuery] = useState('')
   const [invite,setInvite] = useState<{person: string; url: string; expires: number}>()
+  const [inviting,setInviting] = useState(false)
 
   async function load() {
     const next: Directory = await api.command('peopleDirectory')
@@ -110,7 +112,8 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
       <header className="people-header">
         <span className="command-center-icon"><UserRound size={22} aria-hidden="true"/></span>
         <div><h2>People</h2><p>Manage contacts and choose what each Pack can see.</p></div>
-        {!editor && data && <button className="command-center-primary" onClick={()=>edit()}><Plus size={17}/> Add person</button>}
+        {!editor && data && <div className="people-header-actions"><button type="button" onClick={()=>setInviting(true)}><Link2 size={15}/> Invite teammate</button>
+          <button className="command-center-primary" onClick={()=>edit()}><Plus size={17}/> Add person</button></div>}
         <button type="button" className="people-close" aria-label="Close People" disabled={busy} onClick={close}><X size={20}/></button>
       </header>
       {error && <p className="command-center-error" role="alert">{error} <button type="button" onClick={()=>{setError('');void load().then(()=>setEditor(undefined)).catch(e=>setError(e.message))}}>Reload</button></p>}
@@ -201,5 +204,6 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
         </div>
       </form>}
     </section>
+    {inviting && <InviteTeammate close={()=>{setInviting(false);void load()}}/>}
   </Dialog>
 }

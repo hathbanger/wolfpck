@@ -7,6 +7,12 @@ const http = require('node:http')
 
 const restartedError = 'Runtime restarted. Refresh the conversation.'
 
+function retryDelay(attempt, random = Math.random) {
+  if (attempt <= 1) return 0
+  const ceiling = Math.min(5000, 250 * 2 ** (attempt - 2))
+  return Math.round(ceiling / 2 + random() * ceiling / 2)
+}
+
 function wolfpackd(o) {
   let worker = null,
     endpoint = null,
@@ -118,7 +124,7 @@ function wolfpackd(o) {
       o.onDisconnect?.()
       setTimeout(() => {
         if (events === controller && !controller.signal.aborted && !stopping) void listen(at)
-      }, 1000)
+      }, Math.max(1000, retryDelay(++restarts)))
     }
   }
 
@@ -134,7 +140,7 @@ function wolfpackd(o) {
 
   function schedule(next) {
     clearTimeout(restartTimer)
-    if (!stopping) restartTimer = setTimeout(next, Math.min(++restarts * 350, 3000))
+    if (!stopping) restartTimer = setTimeout(next, retryDelay(++restarts))
   }
 
   function connectManaged() {
@@ -262,7 +268,7 @@ function wolfpackd(o) {
       for (const c of controllers.values()) c.abort()
       controllers.clear()
       o.onExit?.()
-      if (!stopping) restartTimer = setTimeout(start, Math.min(++restarts * 500, 5000))
+      if (!stopping) restartTimer = setTimeout(start, Math.max(500, retryDelay(++restarts)))
     })
   }
 
@@ -302,4 +308,4 @@ function wolfpackd(o) {
   }
 }
 
-module.exports = { wolfpackd }
+module.exports = { wolfpackd, retryDelay }

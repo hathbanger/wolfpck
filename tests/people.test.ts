@@ -8,7 +8,7 @@ import { requestsPersonSuggestion } from '../runtime/consultation.ts'
 import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { claimPersonInvite, createPersonInvite, lookupDossiers, lookupPeople, mentionedPeople, peopleDirectory, peoplePending, personFactStatement, rememberPerson, reviewedOwnerProfile, reviewFact, reviewPerson, xPersonRequest } from '../runtime/people.ts'
 import { Pack } from '../runtime/store.ts'
-import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
+import { agentPrincipal, bindDiagnostics, invoke } from '../runtime/toolkit/host.ts'
 import { roleFor } from '../server/roles.ts'
 import { telegramInbox, telegramUpdate } from '../server/telegram.ts'
 
@@ -225,4 +225,52 @@ test('one person can hold several accounts, and any of them finds the same dossi
   const after = lookupDossiers(root,pack.id,'andy-laptop')[0]
   assert.deepEqual(after.accounts,['github:andy-work','email:andy@work.test','github:andy-laptop'])
   assert.equal(after.email,'andy@home.test')
+})
+
+test('an owner chat can create a teammate invite link and DM it on Slack, and the Slack member is linked to the contact', async t=>{
+  const root = mkdtempSync(join(tmpdir(),'wolfpack-slack-dm-'))
+  const pack = new Pack(join(root,'packs'),uuid(),'Team')
+  t.after(()=>{pack.db.close();rmSync(root,{recursive:true,force:true});bindDiagnostics(async()=>{throw Error('unbound')})})
+  process.env.WOLFPACK_PAGE_BASE = 'https://pages.example.test'
+  t.after(()=>{delete process.env.WOLFPACK_PAGE_BASE})
+  const binding = {provider:'ollama',model:'fixture'} as const
+  const thread = pack.agent('HathBot','Lead','H',binding)
+  const calls: {op:string,args:Record<string,unknown>}[] = []
+  bindDiagnostics(async (op,args)=>{
+    calls.push({op,args})
+    if (op!=='slackDirectMessage') throw Error('unexpected '+op)
+    return (args.input as {to:string}).to==='nobody@example.test' ? {failure:'No active Slack member uses that email.'} : {user:'U0MATT0001',channel:'D0MATT0001',ts:'1700000000.000100'}
+  })
+  async function run(text: string, tool: 'people.invite'|'slack.dm', args: unknown, owner = true) {
+    const id = acceptConversationMessage(pack,thread,uuid(),text,{},true).id
+    if (owner) pack.run("update events set body=json_set(body,'$.peopleOwner',1) where task=? and author='owner'",id)
+    const row = pack.one('select * from tasks where id=?',id)
+    pack.run("update tasks set state='running' where id=?",id)
+    const segment = uuid()
+    pack.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",segment,thread,id)
+    try { return await invoke(pack,agentPrincipal(pack,row,segment),tool,args) }
+    finally { pack.run("update tasks set state='completed' where id=?",id) }
+  }
+  const ask = 'Make Matt Austin an invite link and DM it to him on Slack. His email is matt@example.test.'
+  assert.equal((await run(ask,'people.invite',{person:'Matt Austin',email:'matt@example.test'},false)).outcome,'denied')
+  const invite = await run(ask,'people.invite',{person:'Matt Austin',email:'matt@example.test'})
+  assert.equal(invite.outcome,'ok',invite.summary)
+  const {url} = invite.data as {url:string}
+  assert.match(url,/^https:\/\/pages\.example\.test\/invite\/[A-Za-z0-9_-]{43}$/)
+
+  assert.equal((await run(ask,'slack.dm',{to:'Matt Austin',text:'x'},false)).outcome,'denied')
+  const sent = await run(ask,'slack.dm',{to:'Matt Austin',text:`Hey Matt, fill in your Wolfpack profile: ${url}`})
+  assert.equal(sent.outcome,'ok',sent.summary)
+  assert.equal(sent.summary,'Slack delivered the direct message to Matt Austin.')
+  assert.deepEqual(calls.at(-1),{op:'slackDirectMessage',args:{pack:pack.id,input:{to:'matt@example.test',text:`Hey Matt, fill in your Wolfpack profile: ${url}`}}})
+  assert.ok(lookupDossiers(root,pack.id,'Matt Austin')[0].accounts.includes('slack:U0MATT0001'))
+  await run(ask,'slack.dm',{to:'Matt Austin',text:'Second note'})
+  assert.equal((calls.at(-1)!.args.input as {to:string}).to,'U0MATT0001')
+
+  const unknown = await run(ask,'slack.dm',{to:'Zed Nobody',text:'hi'})
+  assert.equal(unknown.outcome,'failed')
+  assert.match(unknown.summary,/No contact matches Zed Nobody/)
+  const refused = await run(ask,'slack.dm',{to:'nobody@example.test',text:'hi'})
+  assert.equal(refused.outcome,'failed')
+  assert.match(refused.summary,/No active Slack member/)
 })

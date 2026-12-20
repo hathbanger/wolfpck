@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { runtimeCommands, shellCommands } from '../runtime/command-surface.ts'
 import { roleFor } from './roles.ts'
 import {
-  command, excerpt, operatorFlag, output, readValue, resolveAgent, resolvePack, resolveThread, summarizeAgents,
+  command, excerpt, operatorFlag, output, packView, readValue, resolveAgent, resolvePack, resolveThread, summarizeAgents,
   type AgentFlags, type Call,
 } from './agents-cli.ts'
 
@@ -11,6 +11,7 @@ export type PackFlags = AgentFlags & {
   arg?: string[]
   'json-args'?: string
   only?: string
+  history?: string
   homebase?: string
   members?: string
   title?: string
@@ -65,7 +66,7 @@ function jsonArgs(value: string | undefined) {
 
 async function packContext(call: Call, flags: PackFlags) {
   const pack = resolvePack(await command(call, 'packs', {}), flags.pack)
-  const snapshot = await command(call, 'snapshot', { pack: pack.id })
+  const snapshot = await packView(call, pack.id)
   return { pack, snapshot, agents: summarizeAgents(snapshot) }
 }
 
@@ -317,8 +318,10 @@ export async function runPackCommand(client: Client, name: string, argv: string[
     return 0
   }
   if (name === 'snapshot') {
-    const { pack } = await packContext(call, flags)
-    const snapshot = await command(call, 'snapshot', { pack: pack.id })
+    const history = flags.history ?? 'window'
+    if (!['window', 'list', 'full'].includes(history)) throw Error('--history must be window, list or full.')
+    const pack = resolvePack(await command(call, 'packs', {}), flags.pack)
+    const snapshot = await command(call, 'snapshot', { pack: pack.id, history })
     const keys = flags.only?.split(',').map(k => k.trim()).filter(Boolean)
     const view = keys ? Object.fromEntries(keys.map(k => [k, snapshot[k]])) : snapshot
     console.log(JSON.stringify(view, null, flags.json ? 0 : 2))

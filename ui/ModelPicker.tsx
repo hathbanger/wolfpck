@@ -31,6 +31,7 @@ const sources = [
   { id: 'openai', name: 'OpenAI', icon: Aperture, local: false },
   { id: 'anthropic', name: 'Anthropic', icon: Command, local: false },
   { id: 'openrouter', name: 'OpenRouter', icon: Route, local: false },
+  { id: 'vercel-token-pass', name: 'Vercel Token Pass', icon: Cloud, local: false },
 ]
 export const sourceName = (id: string) =>
   sources.find((x) => x.id === id)?.name ?? id
@@ -40,6 +41,8 @@ type Props = {
   active: ModelSelection
   initial?: ModelSelection
   creating?: boolean
+  allowedProviders?: string[]
+  purpose?: string
   grants: Row[]
   close: () => void
   apply: (value: ModelSelection) => Promise<void>
@@ -51,6 +54,8 @@ export function ModelPicker({
   active,
   initial,
   creating = false,
+  allowedProviders,
+  purpose,
   grants,
   close,
   apply,
@@ -143,11 +148,11 @@ export function ModelPicker({
       <section className="model-picker" aria-busy={busy}>
         <header className="picker-head">
           <div>
-            <h2>Choose a model</h2>
+            <h2>{purpose ?? 'Choose a model'}</h2>
             <p>
               {agent && <Face agent={agent} />}{' '}
               {creating ? 'New agent' : agent?.name}
-              {!creating && <span>· This conversation</span>}
+              {!creating && <span>· {purpose ? 'Quota recovery' : 'This conversation'}</span>}
             </p>
           </div>
           <button
@@ -165,7 +170,7 @@ export function ModelPicker({
               <div key={String(local)}>
                 <h3>{local ? 'On this Mac' : 'Cloud providers'}</h3>
                 {sources
-                  .filter((s) => s.local === local)
+                  .filter((s) => s.local === local && (!allowedProviders || allowedProviders.includes(s.id)))
                   .map((s) => (
                     <button
                       key={s.id}
@@ -290,6 +295,7 @@ export function ModelPicker({
                 : source.id === 'claude-code'
                   ? 'Host Claude sign-in · text and Wolfpack tools'
                   : source.id === 'antigravity' ? 'Host Antigravity sign-in · delegated text tasks'
+                  : source.id === 'vercel-token-pass' ? 'Token Pass only · use a pass-scoped key'
                   : source.local
                     ? 'Runs on this Mac'
                     : needsKey

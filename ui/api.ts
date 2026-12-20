@@ -5,6 +5,7 @@ import type { Row } from './cards'
 import { browserSession, passkeySignIn, registerPasskey } from './browser-session'
 import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url.ts'
 import { browserChiefHandoffDraft } from './chief-handoff-draft'
+import { sharedReads, singleFlight } from './single-flight'
 
 export type PackChange = { pack: string; rev: number } | { data: string } | { resync: true }
 export type DesktopNavigation = { pack: string; thread: string; page: string; maintenance: boolean }
@@ -201,8 +202,8 @@ function saveDownload(file: Awaited<ReturnType<typeof readDownload>>) {
 
 export const api: Window['wolfpack'] = bridge ? {
   ...bridge,
-  async command(action, args) {
+  command: singleFlight(async (action, args) => {
     const result = await bridge.command(action, args)
     return isDownload(action) && result?.bytes instanceof ArrayBuffer ? saveDownload(result) : result
-  },
-} : browserApi
+  }, sharedReads),
+} : { ...browserApi, command: singleFlight(browserApi.command, sharedReads) }

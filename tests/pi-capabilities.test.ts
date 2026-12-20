@@ -149,3 +149,50 @@ test('Pi retains a compacted checkpoint and accounts for both the answer and sum
   }
   assert.ok(compacted, 'Expected a durable native compaction entry')
 })
+
+test('Token Pass restricts inference to subscription models and exactly one upstream provider', async t => {
+  const originalFetch=globalThis.fetch
+  t.after(()=>{globalThis.fetch=originalFetch})
+  const seen: any[]=[]
+  globalThis.fetch=async (url,init)=>{
+    seen.push({url:String(url),headers:init?.headers,body:JSON.parse(String(init?.body))})
+    return new Response('ok')
+  }
+  const binding={provider:'vercel-token-pass',model:'zai/glm-5.3-flash'} as const
+  await providerRequest(binding,JSON.stringify({model:binding.model,models:['openai/gpt-6.2'],providerOptions:{gateway:{only:['anthropic'],byok:{}}},provider:{sort:'cost'},max_completion_tokens:80000,max_tokens:99,service_tier:'priority'}),'test-key')
+  assert.equal(seen[0].url,'https://ai-gateway.vercel.sh/v1/chat/completions')
+  assert.equal(seen[0].headers.authorization,'Bearer test-key')
+  assert.deepEqual(seen[0].body.providerOptions,{gateway:{only:['token-pass'],order:['token-pass']}})
+  assert.equal(seen[0].body.models,undefined)
+  assert.equal(seen[0].body.provider,undefined)
+  assert.equal(seen[0].body.service_tier,undefined)
+  assert.equal(seen[0].body.max_completion_tokens,managedOutputLimit)
+  assert.equal(seen[0].body.max_tokens,undefined)
+  await assert.rejects(providerRequest({provider:'vercel-token-pass',model:'openai/gpt-6.2'},JSON.stringify({model:'openai/gpt-6.2'}),'test-key'),/outside the Token Pass catalog/)
+  assert.equal(seen.length,1)
+})
+
+test('Token Pass Pi native task uses the exact pinned snapshot and streams tool-compatible usage', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-token-pass-pi-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const binding={provider:'vercel-token-pass',model:'deepseek/deepseek-v4.1-flash-1214'} as const
+  const result=await runPi({dir,binding,instructions:'Return the marker.',prompt:'Return PASS.',async request(body){
+    assert.equal(JSON.parse(body).model,binding.model)
+    const base={id:'fixture',object:'chat.completion.chunk',created:1,model:binding.model}
+    const events=[{...base,choices:[{index:0,delta:{role:'assistant',content:'PASS'},finish_reason:null}]},{...base,choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:2,total_tokens:102}}]
+    return {type:'text/event-stream',content:events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join('')+'data: [DONE]\n\n'}
+  }})
+  assert.equal(result.text,'PASS')
+  assert.equal(result.usage?.total,102)
+  assert.equal(result.usage?.cost,undefined)
+})
+
+test('Token Pass distinguishes explicit exhausted allowance from access denial', async t=>{
+  const originalFetch=globalThis.fetch
+  t.after(()=>{globalThis.fetch=originalFetch})
+  const binding={provider:'vercel-token-pass',model:'zai/glm-5.3-flash'} as const
+  globalThis.fetch=async()=>new Response('Token Pass monthly allowance exhausted',{status:403})
+  await assert.rejects(providerRequest(binding,JSON.stringify({model:binding.model}),'fixture-key'),/subscription allowance is exhausted/)
+  globalThis.fetch=async()=>new Response('Invalid credential scope',{status:403})
+  await assert.rejects(providerRequest(binding,JSON.stringify({model:binding.model}),'fixture-key'),/lacks permission/)
+})

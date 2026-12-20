@@ -10,6 +10,7 @@ const binding = z
       'openai',
       'anthropic',
       'openrouter',
+      'vercel-token-pass',
     ]),
     model: z.string().regex(/^[\w.:/-]{1,120}$/),
   })

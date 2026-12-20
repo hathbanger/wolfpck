@@ -80,8 +80,9 @@ const help = `wolfpackctl: operate a running wolfpackd
   trace <task id> --pack <id|name>
                       Print the task's execution trace as JSON.
   group list|create|message --pack <id|name> [--members <a,b,…>] [--title <t>] [--group <title|id>] [--text …]
-  snapshot --pack <id|name> [--only <key,key>]
-                      Print the Pack read model the desktop renders, as JSON.
+  snapshot --pack <id|name> [--only <key,key>] [--history window|list|full]
+                      Print the Pack read model the desktop renders, as JSON: recent history per chat by default,
+                      the latest message per chat with list, or every message with full.
   workshop [info|create [--homebase <dir>]|state]
   actions             List every action wolfpackd accepts, its minimum role and its route.
   run <action> [--pack <id|name>] [--arg key=value]... [--json-args <json|@file|->] [--timeout <s>]
@@ -160,6 +161,7 @@ const { values, positionals } = parseArgs({
     arg: { type: 'string', multiple: true },
     'json-args': { type: 'string' },
     only: { type: 'string' },
+    history: { type: 'string' },
     homebase: { type: 'string' },
     members: { type: 'string' },
     title: { type: 'string' },
@@ -198,7 +200,7 @@ if (values.pack !== undefined && command !== 'ext' && !packCommands.has(command)
   process.exit(1)
 }
 const packFlags = ['avatar', 'provider', 'model', 'effort', 'specialties', 'ownership', 'day-to-day', 'description', 'thread', 'agent', 'text', 'request',
-  'arg', 'json-args', 'only', 'homebase', 'members', 'title', 'group', 'wait', 'watch', 'timeout'] as const
+  'arg', 'json-args', 'only', 'history', 'homebase', 'members', 'title', 'group', 'wait', 'watch', 'timeout'] as const
 if (packFlags.some(flag => values[flag] !== undefined) && !packCommands.has(command)) {
   console.error(`${packFlags.map(flag => '--' + flag).join(', ')} are supported by the Pack commands.`)
   process.exit(1)

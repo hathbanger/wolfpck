@@ -51,6 +51,22 @@ test('breadcrumbs keep the last five sentences, one short sentence each', () => 
   assert.equal(breadcrumbText('Version 1.2 ships today'), 'Version 1.2 ships today')
 })
 
+test('only the running chat indicator pulses, with no layout animation or reduced-motion pulse', () => {
+  const activity = read('ConversationTask.tsx')
+  assert.match(activity, /const running = activity === 'running'/)
+  assert.match(activity, /data-running=\{running\}/)
+  assert.match(activity, /\{running\s*\? <span className="task-dots"[^\n]*\n\s*: <span className="task-signal"/)
+  assert.match(activity, /paused \? 'paused' : execution\?\.state === 'waiting_for_teammate' \? 'waiting_for_teammate' : 'running'/)
+  assert.match(activity, /\{!replyComplete && <ActivityPhrase activity=\{activity\}/)
+
+  const css = read('conversation-task.css')
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.task-activity\[data-running="true"\] > \.task-dots \{\s*animation: task-dots-pulse [^;]+ infinite;/)
+  assert.doesNotMatch(css, /\.task-(?:signal|dots i)[^{]*\{[^}]*animation\s*:/)
+  const pulse = css.match(/@keyframes task-dots-pulse \{\s*0%, 100% \{ opacity: ([\d.]+); \}\s*50% \{ opacity: ([\d.]+); \}\s*\}/)
+  assert.ok(pulse, 'pulse must animate opacity only')
+  assert.ok(Number(pulse[1]) < Number(pulse[2]), 'pulse must visibly brighten the dots')
+})
+
 test('the chat controls wrap and stay focus-visible', () => {
   const css = read('conversation-task.css')
   assert.match(css, /\.task-feed-actions \{[^}]*display: flex;[^}]*flex-wrap: wrap;/)

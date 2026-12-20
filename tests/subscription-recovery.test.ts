@@ -1,0 +1,138 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID as uuid } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Pack } from '../runtime/store.ts'
+import { Engine } from '../runtime/engine.ts'
+import { FastConversation, acceptConversationMessage } from '../runtime/fast-conversation.ts'
+import { setRecoveryPolicy, recoveryPolicies, nextRecoveryBinding, noteSubscriptionQuota } from '../runtime/subscription-recovery.ts'
+import { NativeSubscriptionQuotaError } from '../runtime/provider-errors.ts'
+import { claudeSubscriptionQuota } from '../runtime/claude-code.ts'
+import { AntigravityQuotaError } from '../runtime/antigravity.ts'
+import { mayRun } from '../server/roles.ts'
+import { runtimeCommands } from '../runtime/command-surface.ts'
+
+const primary = {provider:'vercel-token-pass',model:'moonshotai/kimi-k3.1-pro'} as const
+const fallback = {provider:'ollama',model:'fixture'} as const
+const other = {provider:'codex-account',model:'gpt-6.2-sol'} as const
+const quota = Error('Vercel Token Pass subscription allowance is exhausted.')
+const policy = {primary,chat:[fallback],work:[fallback]}
+const fixture = (model: string) => ({type:'text/event-stream',content:'data: '+JSON.stringify({
+  id:'fixture', object:'chat.completion.chunk',model,choices:[{index:0,delta:{role:'assistant',content:'The synthetic task is complete.'},finish_reason:'stop'}],
+})+'\n\ndata: [DONE]\n\n'})
+function packFixture(t: TestContext) {
+  const dir=mkdtempSync(join(tmpdir(),'wp-subscription-recovery-'))
+  const id=uuid()
+  const p=new Pack(dir,id)
+  const thread=p.agent('Scout','Monitor synthetic work','S',primary)
+  const member=p.one('select owner from threads where id=?',thread).owner
+  p.run('insert into grants values(?,?,?,1)',uuid(),member,primary.provider)
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  return {p,dir,id,thread,member}
+}
+
+test('only an owner may configure recovery, and a quota does not qualify pay-per-call or same-plan models',t=>{
+  const {p,thread,member}=packFixture(t)
+  t.after(()=>p.db.close())
+  assert.equal(runtimeCommands.has('subscriptionRecoverySet'),true)
+  assert.equal(mayRun('admin','subscriptionRecoverySet'),true)
+  for(const role of ['operator','member','viewer'] as const) assert.equal(mayRun(role,'subscriptionRecoverySet'),false)
+  assert.throws(()=>setRecoveryPolicy(p,member,{...policy,work:[{provider:'openrouter',model:'fixture'}]}),/included subscription/)
+  assert.throws(()=>setRecoveryPolicy(p,member,{...policy,chat:[{provider:'vercel-token-pass',model:'moonshotai/kimi-k3'}]}),/different providers/)
+  assert.equal(noteSubscriptionQuota(p,member,primary,Error('This key lacks permission for the requested operation.')),false)
+  assert.equal(noteSubscriptionQuota(p,member,primary,Error('The provider rate limit was reached. Try again later.')),false)
+  assert.equal(nextRecoveryBinding(p,member,primary,'work'),undefined)
+  setRecoveryPolicy(p,member,policy)
+  assert.deepEqual(recoveryPolicies(p),{[member]:policy})
+  assert.equal(noteSubscriptionQuota(p,member,primary,quota),true)
+  assert.deepEqual(nextRecoveryBinding(p,member,primary,'work'),fallback)
+  assert.equal(nextRecoveryBinding(p,member,{...primary,model:'moonshotai/kimi-k3'},'work'),undefined)
+  assert.equal(p.one('select binding from threads where id=?',thread).binding,JSON.stringify(primary))
+  p.run('update subscription_quota_cooldowns set until=0')
+  assert.equal(nextRecoveryBinding(p,member,primary,'work'),undefined)
+  assert.equal(noteSubscriptionQuota(p,member,{provider:'antigravity',model:'gemini-4-hydrogen-low'},new AntigravityQuotaError(Math.floor(Date.now()/1000)+3600)),true)
+  assert.ok(p.one('select until from subscription_quota_cooldowns where provider=?','antigravity').until>Date.now()+3500_000)
+})
+
+test('tracked work resumes its same root through a qualified local fallback after a quota failure and restart',async t=>{
+  let {p,dir,id,thread,member}=packFixture(t)
+  t.after(()=>p.db.close())
+  setRecoveryPolicy(p,member,policy)
+  const task=p.message(thread,'Complete the synthetic task.',true)
+  const original=p.one('select root from tasks where id=?',task).root
+  const calls:string[]=[]
+  const engine=()=>new Engine(new Set([p]),async(op,args)=>{
+    assert.equal(op,'provider')
+    calls.push(args.binding.provider)
+    if(args.binding.provider===primary.provider) throw quota
+    return fixture(args.binding.model)
+  })
+  await engine().run(p,p.claim()!,new AbortController())
+  assert.equal(p.one('select state from tasks where id=?',task).state,'queued')
+  p.db.close()
+  p=new Pack(dir,id)
+  await engine().run(p,p.claim()!,new AbortController())
+  assert.deepEqual(calls,['vercel-token-pass','ollama'])
+  assert.equal(p.one('select state from tasks where id=?',task).state,'completed')
+  assert.equal(p.one('select root from tasks where id=?',task).root,original)
+  assert.equal(p.one('select binding from threads where id=?',thread).binding,JSON.stringify(primary))
+  assert.equal(p.one('select count(*) n from tasks where root=?',original).n,1)
+  assert.deepEqual(p.rows('select provider,outcome from model_usage where task=? order by rowid',task).map(row=>row.provider),['vercel-token-pass','ollama'])
+})
+
+test('a previously committed operation fences a new provider session and keeps the original receipt',async t=>{
+  const {p,thread,member}=packFixture(t)
+  t.after(()=>p.db.close())
+  setRecoveryPolicy(p,member,policy)
+  const task=p.message(thread,'Complete remaining work after the synthetic operation.',true)
+  const receipt=uuid()
+  p.run("insert into operations values(?,?,'note.create','{}','completed')",receipt,task)
+  const engine=new Engine(new Set([p]),async(_op,args)=>{
+    assert.equal(args.binding.provider,primary.provider)
+    throw quota
+  })
+  await engine.run(p,p.claim()!,new AbortController())
+  assert.equal(p.one('select state from tasks where id=?',task).state,'blocked')
+  assert.equal(p.one('select state from operations where id=?',receipt).state,'completed')
+  assert.equal(p.rows('select * from subscription_recovery_tasks').length,0)
+})
+
+test('fast conversation automatically advances through qualified alternates with actual diagnostics',async t=>{
+  const {p,thread,member}=packFixture(t)
+  setRecoveryPolicy(p,member,{...policy,chat:[other,fallback]})
+  const calls:string[]=[]
+  const fast=new FastConversation(new Set([p]),async()=>{throw Error('Unexpected raw broker call')},()=>{},async(_p,_turn,b)=>{
+    calls.push(b.provider)
+    if(b.provider===primary.provider) throw quota
+    if(b.provider===other.provider) throw new NativeSubscriptionQuotaError('codex-account')
+    return {text:JSON.stringify({action:'reply',text:'Hi there.'})}
+  })
+  t.after(()=>{fast.stop();p.db.close()})
+  const {id,worker}=p.tx(()=>acceptConversationMessage(p,thread,uuid(),'Hi Scout, how are you?',{}))
+  assert.equal(worker,false)
+  fast.tick()
+  for(let tries=0;tries<100;tries++){
+    if(p.one('select state from conversation_turns where id=?',id).state==='completed') break
+    await delay(20)
+  }
+  assert.equal(p.one('select state from conversation_turns where id=?',id).state,'completed')
+  assert.deepEqual(calls,['vercel-token-pass','codex-account','ollama'])
+  const diagnostics=JSON.parse(p.one('select diagnostics from conversation_turns where id=?',id).diagnostics)
+  assert.equal(diagnostics.binding.provider,'ollama')
+  assert.equal(diagnostics.profile,'subscription recovery')
+  assert.equal(diagnostics.modelCalls,3)
+  assert.equal(p.one('select binding from threads where id=?',thread).binding,JSON.stringify(primary))
+})
+
+
+test('Claude quota parsing uses a rejected plan-window event and ignores ordinary limits',()=>{
+  const reset=Math.floor(Date.now()/1000)+3600
+  const rejected=JSON.stringify({type:'rate_limit_event',rate_limit_info:{status:'rejected',rate_limit_type:'five_hour',resets_at:reset}})
+  const allowed=JSON.stringify({type:'rate_limit_event',rate_limit_info:{status:'allowed',rate_limit_type:'five_hour',resets_at:reset}})
+  assert.equal(claudeSubscriptionQuota(rejected)?.resetsAt,reset)
+  assert.equal(claudeSubscriptionQuota(rejected+'\n'+allowed),undefined)
+  assert.equal(claudeSubscriptionQuota(JSON.stringify({type:'result',result:'API rate limit reached'})),undefined)
+})

@@ -401,6 +401,7 @@ extension ModelProvider {
         case .openAI: "OpenAI"
         case .anthropic: "Anthropic"
         case .openRouter: "OpenRouter"
+        case .vercelTokenPass: "Vercel Token Pass"
         }
     }
 
@@ -408,7 +409,7 @@ extension ModelProvider {
         switch self {
         case .codexAccount, .codexLocal, .claudeCode, .antigravity: "terminal"
         case .ollama: "internaldrive"
-        case .openAI, .anthropic, .openRouter: "cloud"
+        case .openAI, .anthropic, .openRouter, .vercelTokenPass: "cloud"
         }
     }
 
@@ -418,7 +419,7 @@ extension ModelProvider {
         case .claudeCode: "Host Claude sign-in"
         case .antigravity: "Host Antigravity sign-in · text tasks"
         case .ollama, .codexLocal: "On the Wolfpack host"
-        case .openAI, .anthropic, .openRouter: "Provider credential"
+        case .openAI, .anthropic, .openRouter, .vercelTokenPass: "Provider credential"
         }
     }
 }

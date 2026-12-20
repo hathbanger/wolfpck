@@ -12,7 +12,7 @@ permissions:
 jobs:
   version:
     if: ${{ vars.WOLFPACK_VERSION_PRS == 'true' }}
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Keep credentials out of the runner's home
         run: |

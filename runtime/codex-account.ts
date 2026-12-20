@@ -1,3 +1,4 @@
+import { NativeSubscriptionQuotaError } from './provider-errors.ts'
 import type { ReasoningEffort } from './providers.ts'
 import { nativeToolReply } from './toolkit/native-wire.ts'
 import { steerNativeTurn } from './deployment-steering.ts'
@@ -572,6 +573,8 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
       await steering?.catch(() => {})
       steering = undefined
       if (text && status==='completed') return {id:thread,text,draft:undefined,usage:usage.usage(),context:usage.context(),rateLimits}
+      const exhausted = rateLimits?.windows.filter(window=>window.usedPercent>=100 && (!window.resetsAt || window.resetsAt*1000>Date.now())) ?? []
+      if (status==='failed' && exhausted.length) throw carryUsage(new NativeSubscriptionQuotaError('codex-account',Math.max(0,...exhausted.map(window=>window.resetsAt??0))||undefined),usage.usage())
       if (status!=='interrupted' || !interrupting) throw new IncompleteAccountTurn('Codex stopped before returning a complete reply. Retry the task.')
       await Promise.allSettled(calls.values())
       const read = usage.usage()?.input ?? 0
@@ -974,7 +977,7 @@ async function readAccountTurn(input: Pick<AccountInput, 'signal' | 'prior' | 'o
       }
       if (ev.type === 'turn.failed') {
         const raw = String(ev.error?.message ?? '')
-        problem = expiredCodexLogin(raw) ? accountSignInExpired : /limit|quota|credits/i.test(raw)
+        problem = expiredCodexLogin(raw) ? accountSignInExpired : /usage[ _-]limit|plan quota|subscription quota|out of (?:usage )?credits|insufficient (?:usage )?credits/i.test(raw)
           ? 'Codex reported an account usage limit.'
           : /sign in/i.test(raw)
             ? accountSignInNeeded
@@ -996,6 +999,7 @@ async function readAccountTurn(input: Pick<AccountInput, 'signal' | 'prior' | 'o
     child.stdin!.end((input.system ? input.system + '\n\n' : '') + input.prompt)
     const code = await exited
     input.signal.throwIfAborted()
+    if (problem === 'Codex reported an account usage limit.') throw new NativeSubscriptionQuotaError('codex-account')
     if (problem) throw Error(problem)
     if (code === 124) throw new AccountDeadlineError()
     if (code === 75) throw Error('Another Codex turn is using this agent. Retry when it finishes.')

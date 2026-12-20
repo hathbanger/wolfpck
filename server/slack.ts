@@ -297,7 +297,7 @@ class SlackRejected extends Error {
 export function slackBridge(dir: string, command: Command, allowed: () => boolean, chief = false) {
   const name = chief ? 'chief-slack' : 'slack'
   const path = join(dir,name+'.json')
-  const unavailable = {outbound:undefined, ownerChannel:undefined, resolveReportChannel:undefined, changed() {}, close() {}}
+  const unavailable = {outbound:undefined, ownerChannel:undefined, directMessage:undefined, resolveReportChannel:undefined, changed() {}, close() {}}
   if (!existsSync(path)) return unavailable
   let config: SlackConfig, bot: string, app: string, pinnedUser: string | undefined
   const privateText = (file: string) => {
@@ -344,7 +344,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
   async function api(method: string, token: string, args: Record<string,string | boolean | object> = {}, timeout = 8_000, signal?:AbortSignal) {
     const url = new URL('https://slack.com/api/' + method)
     const read = method === 'files.info' || method === 'files.list' || method === 'conversations.replies' || method === 'conversations.history' || method === 'conversations.info'
-    const json = method === 'chat.postMessage' || method === 'reactions.add' || method === 'files.completeUploadExternal'
+    const json = method === 'chat.postMessage' || method === 'reactions.add' || method === 'files.completeUploadExternal' || method === 'conversations.open'
     if (read) for (const [key,value] of Object.entries(args)) url.searchParams.set(key,String(value))
     const response = await fetch(url.href, {
       method:read ? 'GET' : 'POST',
@@ -376,6 +376,40 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
     classify:error=>error instanceof SlackRejected ? error : undefined,
     closed:()=>closed,onFailure:()=>log(`${name}.delivery_failed`),
   })
+  async function directMessage(args:Record<string,unknown>, signal:AbortSignal) {
+    const {scope,input} = z.object({
+      scope:z.object({team:configSchema.shape.team,home:z.uuid(),key:z.uuid(),origin:z.uuid()}).optional(),
+      input:z.object({to:z.string().trim().min(1).max(254), text:z.string().trim().min(1).max(3000)}),
+    }).parse(args)
+    if (chief || !authorized || closed || !allowed() || signal.aborted || args.pack!==config.pack ||
+        scope && (scope.team!==config.team || scope.home!==config.thread || !inbox.ownerRequest(scope.key,scope.origin)))
+      return {failure:'The Pack’s Slack connection is unavailable.'}
+    const missing = 'The Slack app needs the im:write, users:read and users:read.email scopes to message people directly. Add them under OAuth & Permissions at api.slack.com/apps, reinstall the app, and copy the new bot token into slack-bot-token.'
+    try {
+      let user = /^U[A-Z0-9]{6,15}$/.test(input.to) ? input.to : undefined
+      if (!user) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.to)) return {failure:'Give a Slack member ID (U…) or their work email.'}
+        const found = await api('users.lookupByEmail',bot,{email:input.to},8_000,signal) as unknown as {user?:{id?:string;deleted?:boolean;is_bot?:boolean}}
+        if (!found.user?.id || found.user.deleted || found.user.is_bot) return {failure:'No active Slack member uses that email.'}
+        user = found.user.id
+      }
+      const opened = await api('conversations.open',bot,{users:user},8_000,signal) as unknown as {channel?:{id?:string}}
+      const channel = opened.channel?.id
+      if (!channel || !/^D[A-Z0-9]+$/.test(channel)) throw Error('Slack did not open a direct message.')
+      const response = await api('chat.postMessage',bot,{channel,text:input.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
+        unfurl_links:false,unfurl_media:false},8_000,signal)
+      if (response.channel!==channel || !response.ts || !/^\d+\.\d+$/.test(response.ts)) throw Error('Slack receipt did not match the conversation.')
+      return {user,channel,ts:response.ts}
+    } catch (error) {
+      if (error instanceof SlackRejected) {
+        if (error.code==='missing_scope' || error.code==='not_allowed_token_type') return {failure:missing}
+        if (error.code==='users_not_found') return {failure:'No Slack member uses that email.'}
+        if (error.code==='cannot_dm_bot' || error.code==='user_disabled') return {failure:'That Slack member can’t receive direct messages.'}
+        return {failure:'Slack refused the message ('+(error.code ?? 'unknown')+').'}
+      }
+      throw error
+    }
+  }
   async function ownerChannel(args:Record<string,unknown>, signal:AbortSignal) {
     const {scope,input} = z.object({
       scope:z.object({team:configSchema.shape.team,home:z.uuid(),key:z.uuid(),origin:z.uuid()}),
@@ -1065,5 +1099,5 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
   },2_000)
   timer.unref()
   void connect()
-  return { outbound, ownerChannel, resolveReportChannel, changed(pack: string) { if (pack === config.pack) dirty = true }, close() { closed = true; clearInterval(timer); abort.abort(); socket?.close(); inbox.close() } }
+  return { outbound, ownerChannel, directMessage, resolveReportChannel, changed(pack: string) { if (pack === config.pack) dirty = true }, close() { closed = true; clearInterval(timer); abort.abort(); socket?.close(); inbox.close() } }
 }

@@ -200,6 +200,8 @@ export async function startServer(o: ServerOptions) {
       connectedMessageResolve: resolveConnected,
       slackResolveReportChannel: (args,signal) => slack.resolveReportChannel?.(args,signal) ??
         Promise.resolve({failure:'The Pack’s Slack connector is unavailable.'}),
+      slackDirectMessage: (args,signal) => slack.directMessage?.(args,signal) ??
+        Promise.resolve({failure:'The Pack’s Slack connector is unavailable.'}),
       slackOwnerChannel: (args,signal) => slack.ownerChannel?.(args,signal) ??
         Promise.resolve({failure:'The Pack’s Slack connector is unavailable.'}),
       agentMailAdmin: agentMail.admin,

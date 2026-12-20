@@ -25,14 +25,7 @@ export function dispatchSkillCanaries(w:Pack,available:readonly string[],now:num
   w.tx(()=>{
     if (w.rows(`select 1 from skill_canary_jobs j join tasks t on t.id=j.task
       where t.state in ('queued','running','waiting_for_input','waiting_for_teammate','waiting_for_event') limit 1`).length) return
-    const p=w.rows(`select p.* from improvement_proposals p join improvement_reviews r on r.id=p.review
-      join dexter_sources s on s.pack=r.pack
-      join dexter_review_access a on a.task=p.task and a.pack=r.pack
-      where p.status='pending' and p.name in (select value from json_each(?))
-      and r.pack in (select value from json_each(?))
-      and p.base=coalesce((select generation from skill_heads h where h.scope=p.scope and h.owner=p.owner and h.name=p.name),0)
-      and not exists(select 1 from skill_canary_jobs j where j.proposal=p.id)
-      order by p.created,p.id limit 1`,JSON.stringify([...shapes.keys()]),JSON.stringify(available))[0]
+    const p=pendingCanaryProposal(w,available)
     if (!p) return
     const head=w.rows('select version from skill_heads where scope=? and owner=? and name=? and generation=?',p.scope,p.owner,p.name,p.base)[0]
     const before=head ? inspectVersion(w,{scope:p.scope,owner:p.owner,name:p.name,version:head.version}) : null
@@ -51,6 +44,16 @@ export function dispatchSkillCanaries(w:Pack,available:readonly string[],now:num
     w.event(gauge.thread,task,identity.dexter,'text',{text:input,workshopSkillCanary:{
       proposal:p.id,baseline:before?.ref??null,candidate:next,fixtures:canaryShapes(p.name)}})
   })
+}
+export function pendingCanaryProposal(w:Pack,available:readonly string[]):Row|undefined {
+  return w.rows(`select p.* from improvement_proposals p cross join improvement_reviews r on r.id=p.review
+    cross join dexter_sources s on s.pack=r.pack
+    join dexter_review_access a on a.task=p.task and a.pack=r.pack
+    where p.status='pending' and p.name in (select value from json_each(?))
+    and r.pack in (select value from json_each(?))
+    and p.base=coalesce((select generation from skill_heads h where h.scope=p.scope and h.owner=p.owner and h.name=p.name),0)
+    and not exists(select 1 from skill_canary_jobs j where j.proposal=p.id)
+    order by p.created,p.id limit 1`,JSON.stringify([...shapes.keys()]),JSON.stringify(available))[0]
 }
 const ref = z.string().regex(/^[a-f0-9]{64}$/)
 const observation = z.strictObject({pass:z.boolean(), receipt:z.uuid()})

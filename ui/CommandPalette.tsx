@@ -23,6 +23,7 @@ import {
   UsersRound,
   Landmark,
   Mic,
+  Link2,
 } from 'lucide-react'
 import { Dialog, Face } from './Chrome'
 import { agentChatRoutes } from './agent-chat-routes'
@@ -63,6 +64,7 @@ type Props = {
   selectPack: (s: string) => void
   upload: () => void
   ask: () => void
+  invite?: () => void
 }
 function normalized(value: string) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -92,6 +94,7 @@ export function CommandPalette({
   selectPack,
   upload,
   ask,
+  invite,
 }: Props) {
   const [query, Q] = useState(''),
     [index, I] = useState(0)
@@ -126,6 +129,7 @@ export function CommandPalette({
   ) => {
     commands.push({ id, title, detail, section, icon, run, keywords })
   }
+  if (invite) add('invite','Invite a teammate','One-time link to their profile','Actions',<Link2 />,invite,'invite teammate coworker link profile dossier onboard person')
   if (hasIssueRemote) add('page/Issues','Issues','Repository','Go to',<CircleDot/>,()=>page('Issues'),'GitHub open closed labels assignments triage backlog')
   if (data) {
     const routes = agentChatRoutes(data, pack)

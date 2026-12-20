@@ -13,10 +13,12 @@ import { assignmentAnswerNotice } from './assignment-answer'
 import { BrowserSession } from './BrowserSession'
 import { MergeReceipts, ReceiptLine, UpNext } from './Orchestration'
 import { OperatorLane } from './OperatorLane'
-import { operatorLaneLabel, operatorLanes } from './operator-lane'
+import { operatorLaneLabel, operatorLanes, operatorWork } from './operator-lane'
+import { latestFollowUps } from './work-follow-ups'
 import { receiptInsertionIndex } from './receipt-position'
 import type { OrchestrationReceipt, ReceiptTarget, UpcomingWork } from '../runtime/orchestration-receipts'
 import { startVisibleInterval } from './visible-interval'
+import { startBackoffPoll } from './backoff'
 import { LiveMessage } from './LiveMessage'
 import { IssueBatchCard, IssueQueue, PackResidentPanel } from './PackOperations'
 import { QuickAgent, type AgentMessageLink, type PointSelection } from './QuickAgent'
@@ -140,6 +142,7 @@ import './interactions.css'
 import './responsive.css'
 import './chat-dock.css'
 import { CommandPalette } from './CommandPalette'
+import { InviteTeammate } from './InviteTeammate'
 import {
   ChatAttachments,
   DraftAttachments,
@@ -322,6 +325,7 @@ function App() {
   }
   const [reviewTask,setReviewTask]=useState('')
   const [palette, setPalette] = useState(false)
+  const [inviting, setInviting] = useState(false)
   const [pointSelection, setPointSelection] = useState<PointSelection>()
   const [uploads, setUploads] = useState<File[] | null>(null)
   const filePicker = useRef<HTMLInputElement>(null)
@@ -876,13 +880,13 @@ function App() {
       }
     })
     void tick()
-    const maintenanceTimer = maintenance ? window.setInterval(tick, 1500) : undefined
+    const stopMaintenance = maintenance ? startBackoffPoll(tick, 1500, 15_000) : undefined
     const stopPolling = maintenance ? undefined
       : startVisibleInterval(tick, push ? 10_000 : 1500, { refreshOnWake: true })
     return () => {
       live = false
       unsubscribe?.()
-      window.clearInterval(maintenanceTimer)
+      stopMaintenance?.()
       stopPolling?.()
     }
   }, [maintenance])
@@ -1160,6 +1164,7 @@ function App() {
   const visibleEvents = new Map(events.map(event=>[event.id,event]))
   const liveMessages = new Map<string,Row>((data?.liveMessages ?? []).filter((view:Row)=>view.thread===thread).map((view:Row)=>[view.id,view]))
   const liveWork = new Map([...conversationWork.values()].map(task=>[task.id,task]))
+  const operatorTasks = operatorWork(liveWork.values(), visibleEvents)
   const tuckedErrors = new Set([...liveMessages.values()].flatMap(view=>{
     const task = view.source?.startsWith('task/') && liveWork.get(view.source.slice(5))
     return task?.errorEvent && visibleEvents.has(view.id) && !task.result ? [task.errorEvent] : []
@@ -1331,7 +1336,11 @@ function App() {
     batch.events.push(event)
     for (const contact of contacts) if (contact) batch.members.set(contact.child, contact)
   }
-  const operatorRuns = operatorLanes(chatTimeline)
+  const operatorRuns = operatorLanes(chatTimeline, new Map(chatTimeline.flatMap((slot: Row) => {
+    const source = slot.kind === 'live_message' ? liveMessages.get(slot.id)?.source : undefined
+    const label = source?.startsWith('task/') ? operatorTasks.get(source.slice(5)) : undefined
+    return label ? [[slot.id, label] as [string, string]] : []
+  })))
   const operatorLaneSlot = (slot: Row, first: boolean, render: () => React.ReactNode) => {
     const run = operatorRuns.get(slot.id)
     if (!run) return render()
@@ -1347,7 +1356,7 @@ function App() {
       {open && render()}
     </React.Fragment>
   }
-  const dockedTask = (task: Row) => task.state === 'running' && !(task.result && visibleEvents.has(task.result))
+  const dockedTask = (task: Row) => task.state === 'running' && !(task.result && visibleEvents.has(task.result)) && !operatorTasks.has(task.id)
   const dockedWork = chatTimeline.flatMap((slot: Row) => {
     const live = slot.kind === 'live_message' ? liveMessages.get(slot.id) : undefined
     const taskId = live?.source?.startsWith('task/') ? live.source.slice(5) : undefined
@@ -2039,11 +2048,12 @@ function App() {
     : stoppedPeer ? (member(stoppedPeer.owner)?.name ?? 'Your teammate') + ' stopped before replying'
     : teamWaiting ? `Heard from ${specialists.filter(c => c.answer).length} of ${specialists.length} specialists`
     : currentTask && !(currentTask.state === 'blocked' && data?.routineChat?.notices[currentTask.id]?.recoveredAt) && statusText[currentTask.state]
-  const replies = [...conversationTurns.values()]
+  const replies = [...conversationTurns.values()].filter(turn => !operatorLaneLabel(visibleEvents.get(turn.id) ?? {}))
   const pendingReply = replies.find(turn => turn.state === 'running') ?? replies.find(turn => turn.state === 'queued')
   // Personal DMs use one trailing status, preferring tracked work to a queued follow-up.
   const directWork = ownerChat ? dockedWork.find(({ task }) => task.id === currentTask?.id) ?? dockedWork[0] : undefined
   const directRuntimeReply = ownerChat && !directWork && !pendingReply && status === 'Working' ? currentTask : undefined
+  const followUps = latestFollowUps(chatTimeline, liveWork.values(), task => dockedTask(task) && (!ownerChat || directWork?.task.id === task.id))
   const pendingReplyProgress = pendingReply && (
     <div className="work-status chat-reply-progress">
       <Face agent={member(pendingReply.member) ?? agent} busy={pendingReply.state === 'running'} />
@@ -2666,6 +2676,7 @@ function App() {
                     if (liveTask && !inlineResult && dockedTask(liveTask)) return null
                     const e = inlineResult ?? slot
                     const messageKey = e.body.requestKey ?? e.id
+                    const followUp = followUps.get(e.id)
                     const received = e.author === 'owner' && (sentMessages.has(messageKey) || sendingKey === messageKey)
                     const nextEvent = timeline[index + 1]
                     if (liveTask?.state === 'waiting_for_user' && liveTask.pendingInput === nextEvent?.id &&
@@ -2753,6 +2764,10 @@ function App() {
                       {e.body.appContext?.title && <small className="app-event-source"><PanelRight size={13}/> {e.body.appContext.title}</small>}
                       {e.body.appAction && <small className="app-event-source"><PanelRight size={13}/> {apps.list?.apps.find(a=>a.id===e.body.app)?.title??'Agent app'}</small>}
                       {content}
+                      {followUp && <div className="work-status chat-reply-progress task-follow-up">
+                        <ActivityPhrase activity={followUp.state} />
+                        {followUp.revision > followUp.appliedRevision && <small>Update saved</small>}
+                      </div>}
                       {e.kind === 'text' && messageActions.reaction(e.id)}
                       {retryStopped &&
                         <Button onClick={()=>act('conversationRetry',{thread,id:e.id})}>Retry stopped reply</Button>}
@@ -3375,7 +3390,7 @@ function App() {
                     <h3 className="task-card-title">{t.input}</h3>
                     {destination.page==='Tasks' && destination.section===t.id && data?.conversationWork?.some((task:Row)=>task.id===t.id) &&
                       <ConversationTaskHistory pack={pack} task={data.conversationWork.find((task:Row)=>task.id===t.id)}/>}
-                    {destination.page==='Tasks' && destination.section===t.id && <TaskThinking task={t.id} running={t.state==='running'} act={act}/>}
+                    {destination.page==='Tasks' && destination.section===t.id && <TaskThinking task={t.id} running={t.state==='running'} act={(op, args) => api.command(op, { pack, ...args })}/>}
                     {t.criteria !== 'Answer the owner’s instruction' && (
                       <p>{t.criteria}</p>
                     )}
@@ -3475,7 +3490,7 @@ function App() {
                       {g.enabled ? 'Authorized' : 'No standing grant'}
                     </p>
                     {!!g.enabled &&
-                      ['openai', 'anthropic', 'openrouter'].includes(
+                      ['openai', 'anthropic', 'openrouter', 'vercel-token-pass'].includes(
                         g.scope,
                       ) && (
                         <div className="env-actions">
@@ -3580,6 +3595,7 @@ function App() {
           }}
           apps={manageApps}
           agent={details}
+          canConfigureRecovery={!connection.role || connection.role === 'admin'}
           data={data}
           act={act}
           close={() => {
@@ -3737,6 +3753,7 @@ function App() {
                     'openai',
                     'anthropic',
                     'openrouter',
+                    'vercel-token-pass',
                   ].map((s) => (
                     <option key={s}>{s}</option>
                   ))}
@@ -3841,8 +3858,10 @@ function App() {
           selectPack={selectPack}
           upload={() => filePicker.current?.click()}
           ask={() => askTeammate()}
+          invite={() => { setPalette(false); setInviting(true) }}
         />
       )}
+      {inviting && <InviteTeammate defaultPack={pack} close={() => setInviting(false)} />}
       {uploads && data && (
         <UploadSheet
           key={pack}
