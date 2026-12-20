@@ -93,7 +93,7 @@ import { setCapacityHiringPolicy } from './pack-capacity-hire.ts'
 import { acceptSentryPrReviewReceipt } from './sentry-pr-reviews.ts'
 import { chiefReleaseGoalCommand, syncChiefReleaseGoals } from './chief-release-goals.ts'
 import { chiefTaskAmendment, isChiefTaskAmendment } from './chief-task-amendments.ts'
-import { continueOwnerGoal, registerOwnerGoal } from './durable-goals.ts'
+import { continueOwnerGoal, namedOwnerGoal, registerOwnerGoal } from './durable-goals.ts'
 import { dispatchReleaseGoal, isReleaseGoalCommand, releaseGoalCommand } from './release-goals.ts'
 import { chatRoutineList, dispatchChatRoutine, stopChatRoutine } from './chat-routines.ts'
 import { checkWorkWatchNow } from './work-watches.ts'
@@ -2434,6 +2434,14 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
           if (slack || a.connectedOwner !== true || a.draft || a.recipient || a.groupRecipient || a.appSelection)
             throw Error('Only the authenticated owner can resume a goal from its personal chat.')
           const task = continueOwnerGoal(p,thread,uid(goalEvidence[1]),key,str(goalEvidence[2],8000))
+          queueMicrotask(()=>conversation.tick())
+          return task
+        }
+        const namedGoal = !slack && a.connectedOwner===true && !a.draft && !a.recipient && !a.groupRecipient && !a.appSelection &&
+          !prior ? namedOwnerGoal(p,thread,text) : undefined
+        if (namedGoal) {
+          const task = continueOwnerGoal(p,thread,namedGoal,key,str(text,8000))
+          p.event(thread,task,'system','text',{text:'Got it. I attached your evidence to the goal and resumed it. You don’t need to do anything else.'})
           queueMicrotask(()=>conversation.tick())
           return task
         }

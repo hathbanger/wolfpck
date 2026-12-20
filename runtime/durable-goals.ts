@@ -225,10 +225,21 @@ export function continueOwnerGoal(p:Pack, thread:string, task:string, key:string
     const goal = p.rows(`select 1 from durable_goal_tasks g join tasks t on t.id=g.task
       join roots r on r.id=t.root join app_threads h on h.id=t.thread and h.owner=t.owner
       where t.id=? and t.thread=? and h.peer is null and r.cancelled=0
-        and (t.state='waiting_for_event' or t.state='blocked' and ${evidenceBlock})`,task,thread)[0]
+        and (t.state in ('waiting_for_event','interrupted') or t.state='blocked' and ${evidenceBlock})`,task,thread)[0]
     if (!goal || !signalOwnerGoal(p,task,key,note))
       throw Error('This goal is not waiting for evidence in this chat.')
+    p.run("update tasks set state='queued' where id=? and state='interrupted'",task)
     p.run('insert into commands values(?,?)',key,task)
     return task
   })
+}
+
+export function namedOwnerGoal(p:Pack, thread:string, text:string) {
+  if (!/\bevidence\b/i.test(text)) return
+  const ids = [...new Set(text.match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi)?.map(id=>id.toLowerCase()) ?? [])]
+  const goals = ids.filter(id=>p.rows(`select 1 from durable_goal_tasks g join tasks t on t.id=g.task
+    join roots r on r.id=t.root join durable_goals d on d.root=g.root join app_threads h on h.id=t.thread and h.owner=t.owner
+    where t.id=? and t.thread=? and h.peer is null and r.cancelled=0 and d.state!='done'
+      and (t.state in ('waiting_for_event','interrupted') or t.state='blocked' and ${evidenceBlock})`,id,thread).length)
+  return goals.length===1 ? goals[0] : undefined
 }
