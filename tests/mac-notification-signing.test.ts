@@ -66,3 +66,14 @@ test('provisioned Mac notification signing uses the profile-authorized certifica
   assert.equal(commands.length, 2)
   for (const command of commands) assert.equal(command[command.indexOf('--sign') + 1], name)
 })
+
+
+test('changing the desktop app icon invalidates the signed development Electron cache', async () => {
+  const { developmentHostCacheVersion } = await import('../scripts/mac-bundle.ts')
+  const oldIcon = Buffer.from('old mark'), newIcon = Buffer.from('new mark')
+  const original = developmentHostCacheVersion('44.11.6', oldIcon)
+  assert.equal(original, developmentHostCacheVersion('44.11.6', oldIcon))
+  assert.notEqual(original, developmentHostCacheVersion('44.11.6', newIcon))
+  assert.notEqual(original, developmentHostCacheVersion('44.11.6', oldIcon, 'Apple Development'))
+  assert.notEqual(original, developmentHostCacheVersion('44.11.6', oldIcon, '', Buffer.from('profile')))
+})

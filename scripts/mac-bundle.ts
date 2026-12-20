@@ -90,13 +90,22 @@ export function signWolfpack(bundle: string, identity = '-', development = false
   } finally { communication?.cleanup() }
 }
 
+// Signed app bundles include the icon. Reusing an Electron version alone
+// leaves an old Finder/Dock icon on machines that have already launched it.
+export function developmentHostCacheVersion(version: string, icon: Buffer, identity = '', profile?: Buffer) {
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify([identity, createHash('sha256').update(icon).digest('hex'), profile ? createHash('sha256').update(profile).digest('hex') : '']))
+    .digest('hex').slice(0, 12)
+  return `${version}-${fingerprint}`
+}
+
 export function developmentElectron() {
   if (process.platform !== 'darwin') return electron
   const source = resolve(dirname(electron), '../..')
   const version = readFileSync(join(dirname(source), 'version'), 'utf8').trim()
   const identity = process.env.WOLFPACK_MAC_SIGN_IDENTITY?.trim()
   const profile = process.env.WOLFPACK_MAC_PROVISION_PROFILE?.trim()
-  const cacheVersion = identity || profile ? `${version}-${createHash('sha256').update(identity ?? '').update(profile ? readFileSync(profile) : '').digest('hex').slice(0, 12)}` : version
+  const cacheVersion = developmentHostCacheVersion(version, readFileSync(join(root, 'desktop/Wolfpack.icns')), identity, profile ? readFileSync(profile) : undefined)
   const cache = join(root, '.build', 'desktop-host', cacheVersion)
   const bundle = join(cache, 'Wolfpack Dev.app')
   const binary = join(bundle, 'Contents/MacOS/Electron')
