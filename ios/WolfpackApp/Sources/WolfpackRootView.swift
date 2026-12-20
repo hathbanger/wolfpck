@@ -272,8 +272,10 @@ struct WolfpackRootView: View {
                              },
                              openTask: { item in
                                  guard selectedPack?.id == pack.id,
-                                       let thread = snapshot?.threads.first(where: { $0.id == item.thread }) else { return }
-                                 openChat(member: thread.owner, thread: thread.id, entry: item.entry)
+                                       let snapshot, let thread = snapshot.threads.first(where: { $0.id == item.thread }) else { return }
+                                 let personal = personalThreads(in: snapshot)[thread.owner]?.id == thread.id
+                                 let taskRecovery = item.recoverable && snapshot.tasks.contains { $0.id == item.id && $0.thread == thread.id }
+                                 openChat(member: thread.owner, thread: thread.id, entry: personal && taskRecovery ? item.id : item.entry)
                                  homePack = nil
                              },
                              canManagePack: ["member", "operator", "admin"].contains(session.device.role),
@@ -788,6 +790,7 @@ struct WolfpackRootView: View {
                 group: group, groups: groups,
                 model: group == nil ? timeline.model : nil,
                 entries: timeline.entries(inGroup: group != nil) + outgoingEntries(pack: pack.id, thread: timeline.thread?.id),
+                personalWork: group == nil ? timeline.personalWork : nil,
                 draft: draftBinding(pack: pack.id, thread: timeline.thread?.id),
                 theme: theme, packColor: pack.colorTheme, backTitle: homeTab.rawValue,
                 canSend: session.device.role != "viewer" && timeline.thread != nil && timeline.thread?.surface == nil && !loadingOutbox,
@@ -2763,6 +2766,51 @@ private struct PackTimeline {
         }, uniquingKeysWith: { first, _ in first })
     }
 
+    private var isPersonal: Bool { thread.map { personalThreads(in: snapshot)[member.id]?.id == $0.id } ?? false }
+
+    var personalWork: [WolfpackChatWorkItem]? {
+        guard isPersonal, let thread else { return nil }
+        let details = work
+        let failures = PackChatFailures(snapshot: snapshot, thread: thread.id)
+        let cancelled = PackOwnerQuestion.cancelledRoots(in: snapshot)
+        let localEvents = snapshot.events.filter { $0.thread == thread.id && $0.hidden != 1 }
+        let ownerRequests = Dictionary(localEvents.compactMap { event in
+            TaskFollowUps.task(of: event).map { ($0, event.id) }
+        }, uniquingKeysWith: { first, _ in first })
+        let ids = Set(localEvents.map(\.id))
+        let taskItems: [WolfpackChatWorkItem] = snapshot.tasks.compactMap { task in
+            guard task.thread == thread.id, !cancelled.contains(task.root) else { return nil }
+            let detail = details[task.id]
+            let progress = task.state == "review_pending" ? WolfpackProgress(status: .inReview) : progress(task, detail: detail)
+            let failure = failures.tasks[task.id]?.entry
+            guard progress != nil || failure != nil else { return nil }
+            let source = detail?["title"]?.string ?? task.input
+            let title = String(source.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
+            return .init(id: task.id, title: title.isEmpty ? "Assignment" : title, taskID: task.id, progress: progress,
+                         failure: failure, destination: detail?["pendingInput"]?.string.flatMap { ids.contains($0) ? $0 : nil }
+                             ?? detail?["origin"]?.string.flatMap { ids.contains($0) ? $0 : nil } ?? ownerRequests[task.id])
+        }
+        let eventByID = Dictionary(localEvents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let latestHuman = PersonalChatProvenance.latestRequest(in: localEvents.filter { !snapshot.pinnedEvents.contains($0.id) })?.id
+        let trackedOrigins = Set(details.values.compactMap { $0["origin"]?.string })
+        let replyItems: [WolfpackChatWorkItem] = (snapshot.raw["conversationTurns"]?.array ?? []).compactMap { turn in
+            guard turn["thread"]?.string == thread.id, let id = turn["id"]?.string,
+                  !trackedOrigins.contains(id), let request = eventByID[id], request.isOwner,
+                  let state = turn["state"]?.string else { return nil }
+            let failure = failures.replies[id]?.entry
+            let progress: WolfpackProgress?
+            if PersonalChatProvenance.isOperational(request) && ["queued", "running"].contains(state) {
+                progress = .init(status: state == "queued" ? .queued : .working)
+            } else {
+                progress = nil
+            }
+            guard progress != nil || (failure != nil && PersonalChatProvenance.groupsReplyRecovery(request, latestHumanRequest: latestHuman)) else { return nil }
+            let title = String((request.text ?? "Reply").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
+            return .init(id: id, title: title.isEmpty ? "Reply" : title, progress: progress, failure: failure, destination: request.id)
+        }
+        return (taskItems + replyItems).sorted { ($0.title, $0.id) < ($1.title, $1.id) }
+    }
+
     func entries(inGroup: Bool) -> [WolfpackChatEntry] {
         guard let thread else { return [] }
         let agents = Dictionary(snapshot.agents.map { ($0.id, WolfpackMember(agent: $0)) }, uniquingKeysWith: { first, _ in first })
@@ -2774,7 +2822,16 @@ private struct PackTimeline {
         }, uniquingKeysWith: { first, _ in first })
         let events = snapshot.events.filter { $0.thread == thread.id && $0.hidden != 1 && !snapshot.pinnedEvents.contains($0.id) }
         let failures = PackChatFailures(snapshot: snapshot, thread: thread.id)
-        let recoveryRows = Array(failures.tasks.values) + Array(failures.replies.values)
+        let personal = !inGroup && isPersonal
+        let eventByID = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let latestHuman = PersonalChatProvenance.latestRequest(in: events)?.id
+        let trackedOrigins = Set(details.values.compactMap { $0["origin"]?.string })
+        let replyRecoveries = failures.replies.compactMap { request, failure -> PackChatFailures.Item? in
+            guard personal, let event = eventByID[request], !trackedOrigins.contains(request),
+                  PersonalChatProvenance.groupsReplyRecovery(event, latestHumanRequest: latestHuman) else { return failure }
+            return nil
+        }
+        let recoveryRows = (personal ? [] : Array(failures.tasks.values)) + replyRecoveries
         let anchored = Dictionary(grouping: recoveryRows.compactMap { item in item.anchor.map { ($0, item.entry) } }, by: \.0)
         let quoteIDs = Set(events.compactMap { event in
             event.body["quote"]?["event"]?.string ?? event.body["quote"]?["id"]?.string
@@ -2847,6 +2904,7 @@ private struct PackTimeline {
             }
         }
 
+        let humanRequest = personal ? PersonalChatProvenance.latestRequest(in: events) : nil
         var anchors = openings
         for event in events where event.isOwner && event.kind == "text" && event.text?.isEmpty == false {
             guard let id = event.task, anchors[id] == nil, let task = tasks[id] else { continue }
@@ -2882,6 +2940,26 @@ private struct PackTimeline {
             }
             activity[id] = .init(id: "preparing-" + id, content: .preparing(owner, progress),
                                  operatorLane: eventsByID[id]?.operatorLane)
+        }
+
+        if personal {
+            // Only an exact, current owner request can place work in the transcript. The
+            // summary above is independent of loaded message history and task provenance.
+            activity.removeAll()
+            if let request = humanRequest {
+                if let id = TaskFollowUps.task(of: request) ?? request.task,
+                   let task = tasks[id], task.owner == member.id,
+                   PersonalChatProvenance.ownsActivity(request, task: task, origin: details[id]?["origin"]?.string),
+                   !tasksWithQuestions.contains(id), !tasksWithApprovals.contains(id),
+                   let progress = progress(task, detail: details[id]) {
+                    activity[request.id] = .init(id: id, content: .task(member, progress))
+                } else if let turn = snapshot.raw["conversationTurns"]?.array?.first(where: {
+                    $0["id"]?.string == request.id && $0["thread"]?.string == thread.id && $0["member"]?.string == member.id
+                }), let state = turn["state"]?.string, state == "queued" || state == "running" {
+                    activity[request.id] = .init(id: "preparing-" + request.id,
+                                                 content: .preparing(member, .init(status: state == "queued" ? .queued : .working)))
+                }
+            }
         }
 
         let reactionRows = Dictionary(grouping: snapshot.raw["messageReactions"]?.array ?? [], by: { $0["event"]?.string ?? "" })
@@ -2927,7 +3005,8 @@ private struct PackTimeline {
                 )
                 continue
             }
-            let receipt = WolfpackChatEntry(id: event.id, content: .teammates([peer], state: state), timestamp: event.date)
+            let receipt = WolfpackChatEntry(id: event.id, content: .teammates([peer], state: state), timestamp: event.date,
+                                             quietWork: personal)
             if let answer, let reply = repliesByAnswer[answer]?.first(where: { reply in
                 guard reply.at >= event.at, reply.author == event.author else { return false }
                 if let forwardedFrom = reply.body["forwardedFrom"]?.string { return forwardedFrom == peerID }
@@ -2970,7 +3049,8 @@ private struct PackTimeline {
             if let attachments = uploads[event.id] {
                 rows.append(.init(id: event.id, content: .attachments(attachments, caption: nil, delivery: nil),
                                   timestamp: event.date, received: receivedMessages.contains(event.id),
-                                  addressedTo: (event.body["groupRecipient"]?.string).flatMap { agents[$0] }))
+                                  addressedTo: (event.body["groupRecipient"]?.string).flatMap { agents[$0] },
+                                  quietWork: personal && PersonalChatProvenance.isOperational(event)))
                 if let row = activity[event.id] { rows.append(row) }
                 rows.append(contentsOf: recoveries)
                 continue
@@ -3024,10 +3104,14 @@ private struct PackTimeline {
                                   reactions: reactions, received: receivedMessages.contains(event.id),
                                   addressedTo: (event.body["groupRecipient"]?.string).flatMap { agents[$0] },
                                   isAddedInstruction: event.body["addedInstruction"]?.bool == true,
-                                  operatorLane: event.operatorLane))
+                                  operatorLane: event.operatorLane,
+                                  quietWork: personal && PersonalChatProvenance.isOperational(event)))
             } else if let author = agents[event.author] {
                 rows.append(.init(id: event.id, content: .reply(author, text), timestamp: event.date, quote: quote, reactions: reactions,
-                                  operatorLane: event.operatorLane))
+                                  operatorLane: event.operatorLane,
+                                  quietWork: personal && PersonalChatProvenance.isOperational(event,
+                                      origin: event.body["conversationTurn"]?.string.flatMap { eventsByID[$0] }
+                                          ?? event.task.flatMap { details[$0]?["origin"]?.string }.flatMap { eventsByID[$0] })))
                 rows.append(contentsOf: receiptsByReply[event.id, default: []])
             } else if inGroup, let name = event.outsideAgentName {
                 rows.append(.init(id: event.id, content: .reply(.outsideAgent(id: event.author, name: name), text),

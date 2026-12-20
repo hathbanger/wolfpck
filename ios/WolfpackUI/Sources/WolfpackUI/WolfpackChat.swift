@@ -25,7 +25,7 @@ public struct WolfpackMember: Identifiable, Sendable, Equatable, Codable {
 
 public struct WolfpackProgress: Sendable, Equatable {
     public enum Status: Sendable, Equatable {
-        case queued, working, waitingForTeammate, needsInput, paused, stopping
+        case queued, working, waitingForTeammate, needsInput, paused, stopping, inReview
 
         var label: String {
             switch self {
@@ -35,6 +35,7 @@ public struct WolfpackProgress: Sendable, Equatable {
             case .needsInput: "Needs your input"
             case .paused: "Pack paused"
             case .stopping: "Stopping"
+            case .inReview: "In review"
             }
         }
     }
@@ -58,6 +59,24 @@ public struct WolfpackProgress: Sendable, Equatable {
         self.startedAt = startedAt
         self.instructionTarget = instructionTarget
         self.instructionStatus = instructionStatus
+    }
+}
+
+public struct WolfpackChatWorkItem: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    let taskID: String?
+    let progress: WolfpackProgress?
+    let failure: WolfpackChatEntry?
+    let destination: String?
+
+    public init(id: String, title: String, taskID: String? = nil, progress: WolfpackProgress?, failure: WolfpackChatEntry?, destination: String?) {
+        self.id = id
+        self.title = title
+        self.taskID = taskID
+        self.progress = progress
+        self.failure = failure
+        self.destination = destination
     }
 }
 
@@ -128,10 +147,12 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
     public let canEditQueuedSend: Bool
     public let isAddedInstruction: Bool
     public let operatorLane: String?
+    public let quietWork: Bool
 
     public init(id: String, content: Content, timestamp: Date? = nil, quote: Quote? = nil,
                 reactions: [Reaction] = [], received: Bool = false, addressedTo: WolfpackMember? = nil,
-                canEditQueuedSend: Bool = false, isAddedInstruction: Bool = false, operatorLane: String? = nil) {
+                canEditQueuedSend: Bool = false, isAddedInstruction: Bool = false, operatorLane: String? = nil,
+                quietWork: Bool = false) {
         self.id = id
         self.content = content
         self.timestamp = timestamp
@@ -142,6 +163,7 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
         self.canEditQueuedSend = canEditQueuedSend
         self.isAddedInstruction = isAddedInstruction
         self.operatorLane = operatorLane
+        self.quietWork = quietWork
     }
 }
 
@@ -357,6 +379,8 @@ public struct WolfpackChat: View {
     @State private var sendError: String?
     private let model: String?
     private let entries: [WolfpackChatEntry]
+    private let personalWork: [WolfpackChatWorkItem]?
+    @State private var expandsWork = false
     private let theme: String
     private let packColor: String?
     private let backTitle: String
@@ -471,6 +495,7 @@ public struct WolfpackChat: View {
         groups: [WolfpackChatGroup] = [],
         model: String? = nil,
         entries: [WolfpackChatEntry],
+        personalWork: [WolfpackChatWorkItem]? = nil,
         draft: Binding<WolfpackChatDraft>,
         theme: String = "system",
         packColor: String? = nil,
@@ -509,6 +534,7 @@ public struct WolfpackChat: View {
         self.groups = groups
         self.model = model
         self.entries = entries
+        self.personalWork = personalWork
         self._composerDraft = draft
         self.theme = theme
         self.packColor = packColor
@@ -549,6 +575,9 @@ public struct WolfpackChat: View {
             }
             VStack(spacing: 0) {
                 header(palette)
+                if let personalWork {
+                    workSummary(personalWork, palette: palette)
+                }
                 transcript(palette)
                     .overlay(alignment: .bottom) {
                         if let feedback = messageSaveFeedback {
@@ -1299,23 +1328,124 @@ public struct WolfpackChat: View {
     }
 
     private var transcriptEntries: [WolfpackChatEntry] {
-        guard group == nil else { return entries }
-        // Order only the rendered rows, after the timeline and local outbox are combined.
-        var history: [WolfpackChatEntry] = []
-        var live: [WolfpackChatEntry] = []
-        for entry in entries {
-            switch entry.content {
-            case .task(let author, _), .preparing(let author, _):
-                if author.id == member.id {
-                    live.append(entry)
-                } else {
-                    history.append(entry)
+        guard personalWork != nil else { return entries }
+        // Explicit navigation can still reveal the exact saved, quoted or notified event.
+        let target = (searchLocation ?? location)?.entry
+        return entries.filter { !$0.quietWork || $0.id == target }
+    }
+
+    private func workSummary(_ work: [WolfpackChatWorkItem], palette: WolfpackPalette) -> some View {
+        let updates = entries.filter(\.quietWork)
+        let active = work.filter { $0.progress != nil }
+        let statuses: [WolfpackProgress.Status] = [.working, .queued, .waitingForTeammate, .needsInput, .inReview, .paused, .stopping]
+        var counts = statuses.compactMap { status -> String? in
+            let count = active.filter { $0.progress?.status == status }.count
+            return count == 0 ? nil : "\(count) " + status.label.lowercased()
+        }
+        let recoveryCount = work.filter { $0.failure != nil }.count
+        if recoveryCount > 0 {
+            counts.append(recoveryCount == 1 ? "1 needs attention" : "\(recoveryCount) need attention")
+        }
+        let title = work.isEmpty ? "Work history" : "\(work.count) " + (work.count == 1 ? "assignment" : "assignments")
+        let summary = ([title] + (counts.isEmpty ? [] : [counts.joined(separator: ", ")])).joined(separator: " · ")
+        let target = (searchLocation ?? location)?.entry
+        return Group {
+            if !work.isEmpty || !updates.isEmpty {
+                VStack(spacing: 0) {
+                    Button {
+                        expandsWork.toggle()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "tray")
+                            Text(summary).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Image(systemName: expandsWork ? "chevron.up" : "chevron.down")
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                    .foregroundStyle(palette.quiet)
+                    .accessibilityIdentifier("personal-work-summary")
+                    .accessibilityHint(expandsWork ? "Hide work" : "Show work")
+                    if expandsWork {
+                        ScrollViewReader { reader in
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 10) {
+                                    ForEach(work) { item in
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack(spacing: 4) {
+                                                if let destination = item.destination, entries.contains(where: { $0.id == destination }) {
+                                                    Button {
+                                                        expandsWork = false
+                                                        searchLocation = .init(entry: destination)
+                                                    } label: {
+                                                        workItemLabel(item, palette: palette, linked: true)
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                } else {
+                                                    workItemLabel(item, palette: palette, linked: false)
+                                                }
+                                                Spacer(minLength: 0)
+                                                if let progress = item.progress {
+                                                    taskControls(progress: progress, taskID: item.taskID, palette: palette)
+                                                }
+                                            }
+                                            if let failure = item.failure {
+                                                row(failure, palette: palette, isLatestReply: false)
+                                            }
+                                        }
+                                        .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
+                                        .id(item.id)
+                                    }
+                                    if !updates.isEmpty {
+                                        Text("Work updates")
+                                            .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                                            .foregroundStyle(palette.quiet)
+                                    }
+                                    ForEach(updates) { entry in
+                                        row(entry, palette: palette, isLatestReply: false)
+                                    }
+                                }
+                                .padding(.bottom, 8)
+                            }
+                            .frame(maxHeight: 230)
+                            .task(id: target) {
+                                if let target, let item = work.first(where: { $0.id == target || $0.failure?.id == target }) {
+                                    reader.scrollTo(item.id, anchor: .top)
+                                }
+                            }
+                        }
+                    }
                 }
-            default:
-                history.append(entry)
+                .padding(.horizontal, transcriptHorizontalInset)
+                .background(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
+                .onChange(of: target, initial: true) { _, target in
+                    if let target, work.contains(where: { $0.id == target || $0.failure?.id == target }) {
+                        expandsWork = true
+                    }
+                }
             }
         }
-        return history + live
+    }
+
+    private func workItemLabel(_ item: WolfpackChatWorkItem, palette: WolfpackPalette, linked: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                if linked { Image(systemName: "arrow.up.right").accessibilityHidden(true) }
+                Text(item.title).lineLimit(2)
+            }
+            .foregroundStyle(linked ? palette.accent : palette.ink)
+            if let progress = item.progress {
+                ActivityLine(progress: progress, palette: palette)
+                if let status = progress.instructionStatus {
+                    instructionChip(status, palette: palette)
+                }
+            }
+        }
+        .frame(minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private var transcriptHorizontalInset: CGFloat { sizeClass == .compact ? 14 : 24 }
@@ -1324,7 +1454,7 @@ public struct WolfpackChat: View {
     private func transcript(_ palette: WolfpackPalette) -> some View {
         ScrollViewReader { reader in
             let entries = transcriptEntries
-            let operatorRuns = OperatorLane.runs(entries, id: \.id, label: \.operatorLane)
+            let operatorRuns = personalWork == nil ? OperatorLane.runs(entries, id: \.id, label: \.operatorLane) : [:]
             let latestReply = entries.last { entry in
                 if case .reply = entry.content { return true }
                 return false
@@ -1349,7 +1479,7 @@ public struct WolfpackChat: View {
                                 .padding(.vertical, 24)
                         }
                     }
-                    if let earlier, !entries.isEmpty {
+                    if let earlier {
                         earlierButton(earlier, anchor: entries.first?.id, reader: reader, palette: palette)
                     }
                     ForEach(entries.filter { entry in
@@ -1784,7 +1914,7 @@ public struct WolfpackChat: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .task(let member, let progress):
-            taskActivity(member, progress: progress, taskID: entry.id, palette: palette)
+            taskActivity(member, progress: progress, taskID: entry.id, palette: palette, showsReceipt: personalWork == nil)
         case .consultation(let participants):
             ConsultationRound(participants: participants, palette: palette,
                               expanded: location?.entry == entry.id && location?.showsConsultationReplies == true) { contact in
@@ -1803,39 +1933,45 @@ public struct WolfpackChat: View {
         }
     }
 
-    private func taskActivity(_ member: WolfpackMember, progress: WolfpackProgress, taskID: String?, palette: WolfpackPalette) -> some View {
+    private func taskActivity(_ member: WolfpackMember, progress: WolfpackProgress, taskID: String?, palette: WolfpackPalette,
+                              showsReceipt: Bool = true) -> some View {
         let queued = progress.status == .queued
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 if !queued { face(member, size: 19).accessibilityHidden(true) }
                 ActivityLine(progress: progress, palette: palette)
-                if let taskID, let view = actions.viewTask {
-                    iconButton("View task", icon: "arrow.up.right", palette: palette) { view(taskID) }
-                }
-                if let taskID, let title = progress.instructionTarget, actions.addInstruction != nil {
-                    Button {
-                        composerFocused = false
-                        instructionTarget = .init(id: taskID, title: title)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(palette.accent)
-                    .accessibilityLabel("Add instruction")
-                    .accessibilityHint(title)
-                    .accessibilityIdentifier("task-instruction-" + taskID)
-                    .disabled(instructionTarget != nil)
-                }
+                taskControls(progress: progress, taskID: taskID, palette: palette)
             }
-            if progress.instructionTarget != nil || progress.instructionStatus != nil {
+            if showsReceipt && (progress.instructionTarget != nil || progress.instructionStatus != nil) {
                 instructionReceipt(progress.instructionStatus, palette: palette)
                     .padding(.leading, queued ? 0 : 25)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func taskControls(progress: WolfpackProgress, taskID: String?, palette: WolfpackPalette) -> some View {
+        if let taskID, let view = actions.viewTask {
+            iconButton("View task", icon: "arrow.up.right", palette: palette) { view(taskID) }
+        }
+        if let taskID, let title = progress.instructionTarget, actions.addInstruction != nil {
+            Button {
+                composerFocused = false
+                instructionTarget = .init(id: taskID, title: title)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(palette.accent)
+            .accessibilityLabel("Add instruction")
+            .accessibilityHint(title)
+            .accessibilityIdentifier("task-instruction-" + taskID)
+            .disabled(instructionTarget != nil)
+        }
     }
 
     private func instructionReceipt(_ status: WolfpackProgress.InstructionStatus?, palette: WolfpackPalette) -> some View {

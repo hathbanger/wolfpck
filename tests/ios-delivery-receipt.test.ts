@@ -20,17 +20,23 @@ test('A delivery receipt uses task-scoped state and appends only below a correla
   assert.match(root, /reply\.task != nil && reply\.task == consultation\?\["continuation"\]\?\.string/)
   assert.match(root, /WolfpackChatEntry\(id: event\.id, content: \.teammates\(\[peer\], state: state\)/)
   assert.match(root, /receiptsByReply\[reply\.id, default: \[\]\]\.append\(receipt\)\s+\} else \{\s+contacts\[event\.id\] = receipt/)
-  assert.match(root, /content: \.reply\(author, text\)[^\n]+(?:\n[^\n]*operatorLane[^\n]*)?\s+rows\.append\(contentsOf: receiptsByReply\[event\.id, default: \[\]\]\)/)
+  assert.match(root, /content: \.reply\(author, text\)[\s\S]*?rows\.append\(contentsOf: receiptsByReply\[event\.id, default: \[\]\]\)/)
 })
 
-test('direct chats render current-agent activity after committed messages, outbox sends, and receipts', () => {
+test('personal chat keeps conversation order, groups work, and reveals an exact linked event', () => {
   assert.match(root, /entries: timeline\.entries\(inGroup: group != nil\) \+ outgoingEntries\(/)
-  const ordering = chat.slice(chat.indexOf('private var transcriptEntries:'), chat.indexOf('private func transcript('))
-  assert.match(ordering, /guard group == nil else \{ return entries \}/)
-  assert.match(ordering, /for entry in entries \{\s+switch entry\.content \{\s+case \.task\(let author, _\), \.preparing\(let author, _\):\s+if author\.id == member\.id \{\s+live\.append\(entry\)\s+\} else \{\s+history\.append\(entry\)\s+\}\s+default:\s+history\.append\(entry\)[\s\S]*?return history \+ live/)
+  assert.match(root, /personalWork: group == nil \? timeline\.personalWork : nil/)
+  assert.match(root, /PersonalChatProvenance\.ownsActivity\(request, task: task, origin:/)
+  const ordering = chat.slice(chat.indexOf('private var transcriptEntries:'), chat.indexOf('private func workSummary('))
+  assert.match(ordering, /guard personalWork != nil else \{ return entries \}/)
+  assert.match(ordering, /entries\.filter \{ !\$0\.quietWork \|\| \$0\.id == target \}/)
   const transcript = chat.slice(chat.indexOf('private func transcript('), chat.indexOf('private func openSearch('))
   assert.match(transcript, /let entries = transcriptEntries[\s\S]*?ForEach\(entries\b[\s\S]*?row\(entry, palette: palette\b[\s\S]*?\.id\("chat-bottom"\)/)
-  assert.match(chat, /case \.task\(let member, let progress\):\s+taskActivity\(member, progress: progress, taskID: entry\.id,/)
+  assert.match(chat, /taskControls\(progress: progress, taskID: item\.taskID, palette: palette\)/)
+  assert.match(chat, /row\(failure, palette: palette, isLatestReply: false\)/)
+  assert.match(root, /PersonalChatProvenance\.groupsReplyRecovery/)
+  assert.match(chat, /recoveryCount == 1 \? "1 needs attention"/)
+  assert.match(root, /origin: event.body\["conversationTurn"\]/)
 })
 
 test('The delivery receipt animates only while waiting and settles with a check, respecting Reduce Motion', () => {

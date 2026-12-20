@@ -44,10 +44,13 @@ test('the chat styles a tagged owner message without changing its message type',
   assert.match(chat, /if instruction \{ shell\.strokeBorder\(palette\.accent\) \}/)
 })
 
-test('the acknowledgement reserves both receipt sizes below the activity and changes without animation', () => {
+test('standalone activity reserves receipt space, while grouped work shows only actual acknowledgements', () => {
   const activity = chat.slice(chat.indexOf('private func taskActivity('), chat.indexOf('private func byline('))
-  assert.match(activity, /ActivityLine\(progress: progress, palette: palette\)[\s\S]+if progress\.instructionTarget != nil \|\| progress\.instructionStatus != nil \{\s+instructionReceipt\(progress\.instructionStatus/)
+  assert.match(activity, /ActivityLine\(progress: progress, palette: palette\)[\s\S]+if showsReceipt && \(progress\.instructionTarget != nil \|\| progress\.instructionStatus != nil\) \{\s+instructionReceipt\(progress\.instructionStatus/)
   assert.match(activity, /instructionChip\(\.saved, palette: palette\)\.hidden\(\)\.accessibilityHidden\(true\)\s+instructionChip\(\.pickedUp, palette: palette\)\.hidden\(\)\.accessibilityHidden\(true\)/)
   assert.match(activity, /\.overlay\(alignment: \.leading\) \{\s+if let status \{ instructionChip\(status, palette: palette\) \}/)
+  const label = chat.slice(chat.indexOf('private func workItemLabel('), chat.indexOf('private var transcriptHorizontalInset'))
+  assert.match(label, /if let status = progress\.instructionStatus \{\s+instructionChip\(status, palette: palette\)/)
+  assert.doesNotMatch(label, /instructionReceipt/)
   assert.match(activity, /\.transaction \{\s+\$0\.animation = nil\s+\$0\.disablesAnimations = true/)
 })
