@@ -42,7 +42,7 @@ import { workBrief, recordBriefAccess, handoffPrompt, consultationReplies } from
 import { publicIssueHandoffAllowed } from './public-issue-handoff.ts'
 import { backgroundRound, roundProgress, settleWaitingTeams } from './parallel-consultations.ts'
 import { teammateDirectory, publicCard, publicRoster, recordDirectorySources } from './teammate-profile.ts'
-import { packAlphaContacts } from './command-center-home.ts'
+import { packAlphaContacts, packSecondContacts } from './command-center-home.ts'
 import { assignmentBrief, taskAssignment } from './first-assignment.ts'
 import {
   documentForTurn,
@@ -99,7 +99,7 @@ import {
 } from './consultation.ts'
 import { captureAgentWorkspace, AgentSetupError } from './agent-instructions.ts'
 import { PackSetupError, resolveWorkspace } from './pack-config.ts'
-import { instructions } from './prompts.ts'
+import { chiefOfStaffFields, instructions } from './prompts.ts'
 import { ownerConversationReplyStyle } from './conversation-profile.ts'
 import { permissionsRequestGuidance } from './workshop/permissions-cases.ts'
 import { matchingPublicReportPage, ownerPageOutcome, ownerReportDelivery, saveOwnerReportPage, substantialOwnerOutput } from './owner-report-page.ts'
@@ -1185,9 +1185,10 @@ export class Engine {
             role_name: agent.role,
             pack_name: p.one('select name from pack').name,
             membership_id: t.owner,
-            therapy_alpha: principal.packCapacityAlpha && !principal.readOnlyTask ? 'yes' : 'no',
+            therapy_alpha: (principal.packCapacityAlpha || principal.packSecond) && !principal.readOnlyTask ? 'yes' : 'no',
             notify_alpha: principal.notifyAlpha ? 'yes' : 'no',
-            therapy_flags: principal.packCapacityAlpha && !principal.readOnlyTask ? therapyFlagNote(p) : '',
+            therapy_flags: (principal.packCapacityAlpha || principal.packSecond) && !principal.readOnlyTask ? therapyFlagNote(p) : '',
+            ...chiefOfStaffFields(packSecondContacts(p), t.owner),
             root_job_id: t.root,
             task_id: t.id,
             owner_membership_id: t.owner,

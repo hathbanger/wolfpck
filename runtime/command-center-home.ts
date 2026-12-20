@@ -80,8 +80,31 @@ export function setPackAlpha(p: Pack, member: string) {
   p.tx(() => {
     p.run('delete from pack_capacity_hiring where member<>?',member)
     p.run('insert into pack_alpha(member,singleton) values(?,1) on conflict(singleton) do update set member=excluded.member',member)
+    p.run('delete from pack_second where member=?',member)
   })
   return choices[0]
+}
+
+export function packSecondContacts(p: Pack) {
+  const {alpha,contacts} = packAlphaContacts(p)
+  const saved = p.rows('select member from pack_second where singleton=1')[0]?.member
+  const second = saved && saved!==alpha?.member ? contacts.find(contact=>contact.member===saved) ?? null : null
+  return {alpha,second,contacts}
+}
+
+export function setPackSecond(p: Pack, member: string | null) {
+  return p.tx(() => {
+    if (member===null) {
+      p.run('delete from pack_second')
+      return null
+    }
+    const {alpha,contacts} = packAlphaContacts(p)
+    const choices = contacts.filter(contact=>contact.member===member)
+    if (choices.length!==1) throw Error('Choose an active agent with an available personal chat.')
+    if (alpha?.member===member) throw Error('The Alpha cannot also be the Chief of Staff. Choose another agent.')
+    p.run('insert into pack_second(member,singleton) values(?,1) on conflict(singleton) do update set member=excluded.member',member)
+    return choices[0]
+  })
 }
 
 /** All usable rooms, independent of message recency. Alpha selection still uses only personal chats. */
@@ -106,7 +129,7 @@ export function mobileNavigation(projects: readonly Pack[]) {
     const destination = {pack:p.id,packName:String(name)}
     const directory=packAlphaContacts(p)
     return {
-      card:{id:p.id,name,icon,colorTheme,paused:!!paused,...directory,groups:mobileGroupChats(p)},
+      card:{id:p.id,name,icon,colorTheme,paused:!!paused,...directory,second:packSecondContacts(p).second,groups:mobileGroupChats(p)},
       chats:recentChats(p,destination,directory.alpha?.thread ?? null,8),
     }
   })

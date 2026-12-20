@@ -122,12 +122,23 @@ export function PackDashboard({ pack, info, agents, network, go, chat }: {
   const [outcomeLinkFailed, setOutcomeLinkFailed] = useState(false)
   const [hiringSaving, setHiringSaving] = useState(false)
   const [hiringError, setHiringError] = useState(false)
+  const [secondSaving, setSecondSaving] = useState(false)
+  const [secondError, setSecondError] = useState(false)
   const members = useMemo(() => new Map(agents.map(agent => [agent.id, agent])), [agents])
   if (!view) return <p className="dash-loading" role="status">
     {error ? 'Couldn’t load Pack activity. Retrying…' : 'Connecting to Pack activity…'}
   </p>
 
-  const { metrics, peers, flow, traffic, routes, work, week, wins, sentryPrReviews, capacityHiring, outcomes = [] } = view
+  const { metrics, peers, flow, traffic, routes, work, week, wins, sentryPrReviews, capacityHiring, leadership, outcomes = [] } = view
+  async function chooseSecond(member: string) {
+    if (!leadership || secondSaving) return
+    setSecondSaving(true)
+    setSecondError(false)
+    try {
+      const second = await api.command('packSecondSet', {pack, member: member || null})
+      setView(current => current?.leadership ? {...current,leadership:{...current.leadership,second}} : current)
+    } catch { setSecondError(true) } finally { setSecondSaving(false) }
+  }
   async function toggleCapacityHiring() {
     if (!capacityHiring?.alpha || hiringSaving) return
     setHiringSaving(true)
@@ -303,6 +314,15 @@ export function PackDashboard({ pack, info, agents, network, go, chat }: {
               <button type="button" aria-label="Automatic recruitment" aria-pressed={capacityHiring.enabled} disabled={hiringSaving} onClick={() => void toggleCapacityHiring()}>{capacityHiring.enabled ? 'Enabled' : 'Enable'}</button>
             </div>}
             {hiringError && <p className="dash-footnote" role="alert">Couldn’t change recruitment. Check owner access and refresh.</p>}
+            {leadership?.alpha && <div className="dash-hiring-policy">
+              <div><strong>Chief of Staff</strong><small>Takes watches, reviews, follow-ups and therapy off the Alpha.</small></div>
+              <select aria-label="Chief of Staff" value={leadership.second?.member ?? ''} disabled={secondSaving} onChange={event => void chooseSecond(event.target.value)}>
+                <option value="">None</option>
+                {leadership.contacts.filter(contact => contact.member !== leadership.alpha?.member).map(contact =>
+                  <option key={contact.member} value={contact.member}>{contact.name}</option>)}
+              </select>
+            </div>}
+            {secondError && <p className="dash-footnote" role="alert">Couldn’t change the Chief of Staff. Check owner access and refresh.</p>}
             {work.length ? <ul className="dash-roster">
               {work.map(row => {
                 const state = row.availability === 'paused' ? 'Paused' : row.availability === 'at_capacity' ? 'At capacity' : row.availability === 'working' ? 'Working' : 'Available'

@@ -19,7 +19,7 @@ export const readCommands = words(`
 
 // Commands that change how a Pack, its tools or its automation are set up. A member may not send these.
 export const operatorCommands = words(`
-  hostPermissionsCheck hostPermissionsOpen createPack editPack packAlphaSet therapyList therapySession therapyOpen therapyTurn therapyCase therapyCaseRetire therapySubmit therapyApply therapyReject therapyClose therapyVersions therapyRollback therapySettings packThemeSet previewPackWorkspace toolkitMount toolkitHomebase toolkitSettings toolkitAccess toolkitRemove
+  hostPermissionsCheck hostPermissionsOpen createPack editPack packAlphaSet packSecondSet therapyList therapySession therapyOpen therapyTurn therapyCase therapyCaseRetire therapySubmit therapyApply therapyReject therapyClose therapyVersions therapyRollback therapySettings packThemeSet previewPackWorkspace toolkitMount toolkitHomebase toolkitSettings toolkitAccess toolkitRemove
   toolkitConfigureIntegration toolkitConnectGoogle toolkitConnector toolkitCodingSave toolkitCodingDecide
   workshopCreate workshopAlpha workshopNewPack workshopLatestBuild workshopDependencyScan workshopDependencySourceSave workshopDependencySourceRemove workshopRelease workshopDecide workshopAutonomy workshopBabysitting resetTeam removeMember
   configureSearch enableLibraryCleanup githubTriageAction repositoryIssueAction issueBatchParallel

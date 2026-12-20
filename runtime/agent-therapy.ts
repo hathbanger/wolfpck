@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { askAgent, interviewContext, interviewState, type Broker } from './agent-interview.ts'
-import { packAlphaContacts } from './command-center-home.ts'
+import { packSecondContacts } from './command-center-home.ts'
 import { notebook, saveMemory } from './private-memory.ts'
 import type { Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
@@ -108,10 +108,15 @@ function session(p: Pack, id: string) {
   return p.rows('select * from therapy_sessions where id=?', id)[0] ?? fail('That therapy session does not exist.')
 }
 
+export function therapist(p: Pack, member: string | undefined) {
+  const { alpha, second } = packSecondContacts(p)
+  return !member ? undefined : alpha?.member === member ? 'alpha' : second?.member === member ? 'chief_of_staff' : undefined
+}
+
 function guard(p: Pack, s: Record<string, unknown>, who: TherapyActor) {
   if (who.actor === 'owner') return
-  if (!who.member || s.opened_by !== who.member || packAlphaContacts(p).alpha?.member !== who.member)
-    fail('Only the Pack Alpha that opened this session, or the owner, can continue it.')
+  if (!who.member || s.opened_by !== who.member || !therapist(p, who.member))
+    fail('Only the Pack Alpha or Chief of Staff that opened this session, or the owner, can continue it.')
 }
 
 export function captureIncident(p: Pack, member: string, tasks: string[]) {
@@ -162,9 +167,10 @@ export function openSession(p: Pack, who: TherapyActor, input: { member: string;
   ensureTherapy(p)
   const agent = activeAgent(p, input.member)
   const member = String(agent.id)
+  const role = who.actor === 'agent' ? therapist(p, who.member) : undefined
   if (who.actor === 'agent') {
-    if (!who.member || packAlphaContacts(p).alpha?.member !== who.member) fail('Only the Pack Alpha can open a therapy session.')
-    if (who.member === member) fail('The Alpha cannot run therapy on itself. Ask the owner to open the session.')
+    if (!role) fail('Only the Pack Alpha or Chief of Staff can open a therapy session.')
+    if (who.member === member) fail(`The ${role === 'alpha' ? 'Alpha' : 'Chief of Staff'} cannot run therapy on itself. Ask the owner to open the session.`)
   }
   const live = p.rows(`select id from therapy_sessions where member=? and state in (select value from json_each(?))`, member, JSON.stringify(liveStates))[0]
   if (live) fail(`${agent.name} already has an open therapy session (${live.id}). Continue it with team.therapy_turn.`)
@@ -176,7 +182,7 @@ export function openSession(p: Pack, who: TherapyActor, input: { member: string;
   p.tx(() => {
     p.run(`insert into therapy_sessions(id,member,opened_by,opened_actor,trigger,incident,state,base_role,base_memory,base_profile,created)
       values(?,?,?,?,?,?,'open',?,?,?,?)`, id, member, who.actor === 'owner' ? 'owner' : String(who.member), who.actor,
-      flag ? String(flag.trigger) : who.actor === 'owner' ? 'owner' : 'alpha', JSON.stringify(incident), state.draft.role, state.draft.memory,
+      flag ? String(flag.trigger) : who.actor === 'owner' ? 'owner' : role ?? 'alpha', JSON.stringify(incident), state.draft.role, state.draft.memory,
       JSON.stringify(profileFields(p, member)), now)
     if (flag) p.run('update therapy_flags set session=? where id=?', id, flag.id)
   })
@@ -301,7 +307,7 @@ export async function rehearse(p: Pack, member: string, draft: { role: string; m
 }
 
 const therapySystem = [
-  'You are the named agent in a therapy session about how you work. The therapist is your Pack Alpha or your owner. Speak as yourself, plainly and without defensiveness.',
+  'You are the named agent in a therapy session about how you work. The therapist is your Pack Alpha, its Chief of Staff or your owner. Speak as yourself, plainly and without defensiveness.',
   'The session is anchored on a real incident: the owner’s request, your replies and the tools you called. Diagnose what happened from that evidence. Distinguish what the evidence shows from your explanation of it. Never invent a run, an action or a permission.',
   'Classify the cause as one of: instructions (your operating instructions led you there), context (you lacked information your notebook or Pack docs should give you), permission (a tool was denied or excluded), setup (a connector, credential or environment problem), model (you had what you needed and still got it wrong), or none. Only instructions and context can be fixed by editing your role or notebook. For permission or setup, name the control the owner should change and leave role and memory null.',
   'Your profile fields (description, ownership, dayToDay; each up to 360 characters) are instructions too: teammates and runs read them. Check them for wording that contradicts the fix.',

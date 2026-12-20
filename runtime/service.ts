@@ -8,7 +8,7 @@ import { peopleDirectory, peoplePending, createPersonInvite, rememberPerson, rev
 import { saveSlackForwards, slackForwardsInput } from './slack-forwarding.ts'
 import { recordModelEvaluation } from './workshop/model-evaluations.ts'
 import { CommandCenterCosts } from './command-center-cost.ts'
-import { commandCenterHome, mobileActivityOutcomes, mobileNavigation, setPackAlpha } from './command-center-home.ts'
+import { commandCenterHome, mobileActivityOutcomes, mobileNavigation, setPackAlpha, setPackSecond } from './command-center-home.ts'
 import { CommandCenterWork } from './command-center-work.ts'
 import { assertCouncilActive, councilSeriesSettings, saveCouncilSettings, setCouncilArchived } from './council-settings.ts'
 import { councilIssueOutputEnabled, queueCouncilIssuePost, resolveCouncilIssue } from './council-outputs.ts'
@@ -1429,7 +1429,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       const remote = await remotes.get(p, true)
       if (remote?.repository?.toLowerCase() !== view.sentryPrReviews.repository) view.sentryPrReviews = null
     }
-    return p===workshop || p.id===commandCenterPack ? {...view,capacityHiring:null} : view
+    return p===workshop || p.id===commandCenterPack ? {...view,capacityHiring:null,leadership:null} : view
   }
   if (action === 'importSentryPrReviewReceipt') {
     const remote = await remotes.get(p, true)
@@ -1491,6 +1491,10 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   if (action === 'packAlphaSet') {
     if (p===workshop || p.id===commandCenterPack) throw Error('Choose an Alpha from a project Pack.')
     return setPackAlpha(p,uid(a.member))
+  }
+  if (action === 'packSecondSet') {
+    if (p===workshop || p.id===commandCenterPack) throw Error('Choose a Chief of Staff from a project Pack.')
+    return setPackSecond(p,a.member===null ? null : uid(a.member))
   }
   if (action === 'editPack') {
     if (a.edits !== undefined) {

@@ -831,6 +831,7 @@ export class Pack {
     if (!this.rows('pragma table_info(pack)').some(column => column.name === 'colorTheme'))
       this.db.exec('ALTER TABLE pack ADD COLUMN colorTheme TEXT')
     this.db.exec('create table if not exists pack_alpha(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
+    this.db.exec('create table if not exists pack_second(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
     this.db.exec('create table if not exists pack_capacity_hiring(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
     this.db.exec(publicIssueHandoffSchema)
     this.db.exec(packOutcomesSchema)

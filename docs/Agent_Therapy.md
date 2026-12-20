@@ -2,7 +2,7 @@
 
 Therapy is how a Pack changes the way one of its agents works. Use it instead of one-off reminders in chat. A reminder lasts a single turn. A therapy fix changes the agent's saved instructions, is tested before it is applied and is watched afterwards.
 
-The Pack Alpha runs sessions with its teammates through the toolkit, and the owner can run them from **Agent details → Therapy**. Only the owner applies a change, unless the owner turns on auto-apply for the Pack.
+The Pack Alpha, or its [Chief of Staff](Server.md#chief-of-staff) when one is set, runs sessions with its teammates through the toolkit, and the owner can run them from **Agent details → Therapy**. Only the owner applies a change, unless the owner turns on auto-apply for the Pack.
 
 ## When a session starts
 
@@ -15,6 +15,7 @@ The Pack Alpha runs sessions with its teammates through the toolkit, and the own
 | Too many habits | The agent has 20 or more active habits (agent-scoped Workshop skills). The flag lists the oldest 20 with their descriptions and up to 3 recent runs that used them. Raised at most once a week while the agent stays over the limit. |
 | Habit slipped | The Workshop garden turned off one of the agent's habits because it failed more than 30% of at least 5 recorded uses. |
 | Alpha or owner | Anyone with the authority to run therapy opens a session on runs they choose. |
+| Chief of Staff | The Pack's Chief of Staff opens a session on runs it chooses, in an owner-led run or an assignment from the Alpha. It cannot open one on itself. |
 
 Flags are checked at most every five minutes when the Alpha starts a turn, and whenever `team.therapy_list` or the Therapy panel is opened. While flags wait, the Alpha's instructions name each flagged agent and its trigger.
 
@@ -79,7 +80,7 @@ Each applied change records a version with the role, notebook and profile, who a
 | `team.therapy_case` | Save a regression case, or retire one with `retire`. |
 | `team.therapy_submit` | Submit a passing proposal for the owner. |
 
-The tools are offered only to the Pack Alpha, outside read-only tasks. They are not part of any other agent's tool list. The Alpha cannot run therapy on itself.
+The tools are offered only to the Pack Alpha and the Pack's Chief of Staff, outside read-only tasks. They are not part of any other agent's tool list. Neither can run therapy on itself, and only the one that opened a session (or the owner) can continue it.
 
 Owner commands: `therapyList` (with `member` for that agent's sessions and versions), `therapySession`, `therapyOpen`, `therapyTurn`, `therapyCase`, `therapyCaseRetire`, `therapyApply`, `therapyReject`, `therapyClose`, `therapyVersions`, `therapyRollback` and `therapySettings`. Viewers may read `therapyList`, `therapySession` and `therapyVersions`. Applying, rolling back and changing settings require operator access.
 

@@ -270,7 +270,7 @@ test('a role changed outside the session blocks further turns and apply', async 
 test('only the Alpha that opened a session may continue it; the owner can continue, reject or close any session', async () => {
   const { p, alpha, dibs, incident } = setup()
   const { session } = openSession(p, alphaWho(alpha), { member: dibs, tasks: [incident().task], note: 'Owner wants every report filed.' })
-  await assert.rejects(therapyTurn(p, { actor: 'agent', member: dibs }, { session, message: 'Hi' }, fakeModel([]).ask), /Only the Pack Alpha that opened/)
+  await assert.rejects(therapyTurn(p, { actor: 'agent', member: dibs }, { session, message: 'Hi' }, fakeModel([]).ask), /Only the Pack Alpha or Chief of Staff that opened/)
   assert.equal((await therapyTurn(p, { actor: 'owner' }, { session, message: 'Owner here.' }, fakeModel([answer({ reply: 'Hello.' })]).ask)).reply, 'Hello.')
   assert.throws(() => closeSession(p, alphaWho(alpha), { session, reject: true }), /Only the owner can reject/)
   assert.equal(closeSession(p, { actor: 'owner' }, { session, reject: true }).state, 'rejected')

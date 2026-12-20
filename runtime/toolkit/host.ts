@@ -62,7 +62,7 @@ import { pushBranch } from './workspace-push.ts'
 import { commandSetupError, gitDirectories, listCommands, runCommand, type CommandWorkspace } from './computer.ts'
 import { describeInputError } from './input-errors.ts'
 import { capacityHire, capacityHiringEnabled } from '../pack-capacity-hire.ts'
-import { packAlphaContacts } from '../command-center-home.ts'
+import { packAlphaContacts, packSecondContacts } from '../command-center-home.ts'
 import { notificationAlphaChat, notificationAlpha } from '../notification-policy.ts'
 import { defaultAsk, openSession, retireCase, saveCase, submitProposal, therapyBoard, therapyTurn, TherapyError, type Ask } from '../agent-therapy.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
@@ -484,6 +484,8 @@ export function agentPrincipal(
   const extension = extensionPrincipal(p,{id:c.id,owner:c.owner,thread:c.thread,root:c.root,parent:c.parent ?? null},connectorScope(p,c.root),
     !c.parent && !c.peer && !c.grouped && (!schedule || ownerRoutineOccurrence))
   const chief = chiefPrincipal(p,c)
+  const leadership = packSecondContacts(p)
+  const ownerLed = () => !!chiefConsultation(p,c.id) || !!p.rows(`select 1 from tasks lead join events e on e.task=lead.id join app_threads h on h.id=lead.thread where lead.root=? and lead.owner=? and lead.parent is null and h.peer is null and e.author='owner' and e.kind='text' limit 1`,c.root,c.owner).length
   const meter = workshopOf(p) === p ? modelAdvisor(p) : undefined
   const evaluator = registeredModelEvaluator(p)
   // Connectors share Chief's personal thread. A connector turn cannot request a Mac window.
@@ -537,7 +539,11 @@ export function agentPrincipal(
     workshopAlpha: workshopOf(p) === p && !!p.rows("select 1 from sqlite_schema where type='table' and name='workshop_alpha'").length &&
       !!p.rows('select 1 from workshop_alpha where member=? and thread=?',c.owner,c.thread).length,
     actor: 'agent',
-    packCapacityAlpha: !c.parent && !c.peer && !c.grouped && !schedule && packAlphaContacts(p).alpha?.member===c.owner && (!!chiefConsultation(p,c.id) || !!p.rows(`select 1 from tasks lead join events e on e.task=lead.id join app_threads h on h.id=lead.thread where lead.root=? and lead.owner=? and lead.parent is null and h.peer is null and e.author='owner' and e.kind='text' limit 1`,c.root,c.owner).length),
+    packCapacityAlpha: !c.parent && !c.peer && !c.grouped && !schedule && leadership.alpha?.member===c.owner && ownerLed(),
+    packSecond: !c.grouped && !schedule && !!leadership.second && leadership.second.member===c.owner &&
+      (!c.parent && !c.peer && ownerLed() || !!p.rows('select 1 from goal_consultations g join tasks child on child.id=g.child join tasks lead on lead.id=child.parent where g.child=? and lead.owner=?',c.id,leadership.alpha?.member ?? null).length),
+    chiefOfStaffHandoff: !c.parent && !c.peer && !c.grouped && !schedule && !handoff && leadership.second && leadership.alpha && leadership.alpha.member===c.owner
+      ? {name:leadership.second.name,alpha:leadership.alpha.name,alphaMember:leadership.alpha.member} : undefined,
     prReview: p.rows('select child,url,head from consultation_pr_reviews where child=?',c.id)[0] as Principal['prReview'],
     appDraft:p.rows('select draft from app_build_assignments where task=?',c.id)[0]?.draft,
     monitorAssist:!!p.rows('select 1 from watch_events e join tasks t on t.id=e.task where t.root=? limit 1',c.root).length,
@@ -1018,6 +1024,12 @@ function checkHostAction(c: Principal, t: ToolId, a: Row) {
     throw new KitError('denied','Inspect, check or update the assigned pull request at its repair head.','context')
   if (t === 'github.watch' && (!c.privateAccess || c.goalRecipient) && !(a.action === 'start' && a.watcher))
     throw new KitError('denied','Start a watch with a named assignee from this shared assignment.','context')
+  if (c.chiefOfStaffHandoff) {
+    const {name,alpha,alphaMember} = c.chiefOfStaffHandoff
+    const watcher = typeof a.watcher === 'string' ? a.watcher.trim().toLowerCase() : ''
+    if (t === 'github.watch' && a.action === 'start' && (!watcher || watcher === alpha.toLowerCase() || watcher === alphaMember))
+      throw new KitError('denied',`Hand this watch to ${name}, your Chief of Staff: start it with watcher=${name}, or use team.consult mode=assign including what to watch and the finish condition.`,'context')
+  }
   if (c.care) {
     const pr = githubItemLink(c.care.url)!
     if (t === 'github.issues') {
@@ -1567,7 +1579,8 @@ export async function invoke(
       return result
     }
     if (t.startsWith('team.therapy_')) {
-      if (c.actor !== 'agent' || !c.packCapacityAlpha || packAlphaContacts(p).alpha?.member !== c.member) deny()
+      const lead = packSecondContacts(p)
+      if (c.actor !== 'agent' || !(c.packCapacityAlpha && lead.alpha?.member === c.member || c.packSecond && lead.second?.member === c.member)) deny()
       const who = { actor: 'agent' as const, member: c.member }
       try {
         if (t === 'team.therapy_list') {
