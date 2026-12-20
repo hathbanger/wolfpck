@@ -52,13 +52,16 @@ export function modelPlacementPolicies(p: Pack) {
 }
 
 export function setModelPlacementPolicy(p: Pack, member: string, raw: unknown) {
-  const agent = p.one('select binding from active_agents where id=?',uid(member))
+  p.one('select id from active_agents where id=?',uid(member))
   if (raw===null) {
     p.run('delete from model_placement_policies where member=?',member)
     return null
   }
   const policy = policySchema.parse(raw)
-  if (!same(policy.primary,bindingSchema.parse(JSON.parse(agent.binding)))) throw Error('Choose a placement policy for the wolf’s current work model.')
+  const personalBindings=p.rows(`select h.binding from app_threads h where h.owner=? and h.peer is null
+    and not exists(select 1 from groups g where g.id=h.id)`,member)
+  if (!personalBindings.some(row=>same(policy.primary,bindingSchema.parse(JSON.parse(row.binding)))))
+    throw Error('Choose a placement policy for the wolf’s current personal work model.')
   const unique = new Set(policy.candidates.map(candidate => JSON.stringify(candidate)))
   if (unique.size!==policy.candidates.length || policy.candidates.some(candidate=>same(candidate,policy.primary)))
     throw Error('Select distinct candidate models.')

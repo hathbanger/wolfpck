@@ -237,3 +237,24 @@ test('an owner-created recurring instruction routes each authorized matching occ
   assert.deepEqual(calls,[candidate.provider,candidate.provider])
   assert.equal(modelPlacementReceipts(f.first).find(r=>r.task===next)?.decision,'qualified')
 })
+
+
+test('placement policy follows the actual private work thread when the stored agent default differs',async t=>{
+  const f=fixture(t),calls:string[]=[]
+  // Legacy model switches and owner settings can leave the personal thread
+  // and roster default different. The engine executes the thread binding.
+  f.first.run('update agents set binding=? where id=?',JSON.stringify(accountPrimary),f.member)
+  assert.throws(()=>setModelPlacementPolicy(f.first,f.member,{...policy,primary:accountPrimary}),/current personal work model/)
+  setModelPlacementPolicy(f.first,f.member,policy)
+  await evaluate(f,'qualified',{pack:f.first.id})
+  const now=Date.now()
+  createOwnerRoutine(f.first,{member:f.member,instruction:prompt,everyMinutes:5,firstAt:now+1000,occurrences:1},now)
+  const task=dispatchChatRoutine(f.first,now+2000)!
+  const claimed=f.first.claim()!;assert.equal(claimed.id,task)
+  await runner(f,calls).run(f.first,claimed,new AbortController())
+  assert.deepEqual(calls,[candidate.provider])
+  assert.equal(modelPlacementReceipts(f.first).find(r=>r.task===task)?.decision,'qualified')
+  assert.deepEqual(modelPlacementPolicies(f.first)[f.member].primary,primary)
+  assert.equal(f.first.one('select binding from agents where id=?',f.member).binding,JSON.stringify(accountPrimary))
+  assert.equal(f.first.one('select binding from threads where id=?',f.thread).binding,JSON.stringify(primary))
+})

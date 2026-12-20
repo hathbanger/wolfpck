@@ -375,7 +375,7 @@ export function AgentDetails({
         </section>
         <ConversationModelSetting pack={pack} member={agent.id} data={data}/>
         {canConfigureRecovery && <SubscriptionRecoverySetting pack={pack} agent={agent} current={current} data={data} act={act} />}
-        {canConfigureRecovery && <ModelPlacementSetting key={agent.id} pack={pack} agent={agent} current={binding} data={data} act={act} />}
+        {canConfigureRecovery && <ModelPlacementSetting key={`${agent.id}:${current.provider}:${current.model}:${current.effort??''}`} pack={pack} agent={agent} current={current} data={data} act={act} />}
         {remembered.length > 0 && (
           <section>
             <h4>Remembered in chat</h4>
