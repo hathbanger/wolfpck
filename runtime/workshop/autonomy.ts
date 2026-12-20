@@ -7,6 +7,7 @@ import { previewReview, submitReview } from './reviews.ts'
 import { releaseSkill, skillCatalog, log } from './skills.ts'
 import { workshopIdentity, workshopOf } from './workspace.ts'
 import { dispatchSkillCanaries } from './skill-canary.ts'
+import { tendGarden } from './skill-garden.ts'
 import { relayWorkshopEvaluationResults } from './evaluation-results.ts'
 
 export function setAutonomy(w: Pack, source: Pack, enabled: boolean) {
@@ -96,6 +97,7 @@ export function dispatchAutonomy(w: Pack, packs: Set<Pack>, now = Date.now()) {
   const reviewable=[...packs].filter(p=>!p.one('select paused from pack').paused).map(p=>p.id)
   relayWorkshopEvaluationResults(w,reviewable)
   dispatchSkillCanaries(w,reviewable,now)
+  try { tendGarden(w,now) } catch {}
   if (
     w.rows(
       `select 1 from dexter_jobs j join tasks t on t.id=j.task where t.state in ('running','queued') limit 1`,

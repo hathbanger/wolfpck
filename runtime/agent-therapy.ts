@@ -7,6 +7,8 @@ import type { Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
 import { saveTeammateProfile } from './teammate-profile.ts'
 import { summary } from './toolkit/host.ts'
+import { workshopOf } from './workshop/workspace.ts'
+import { agentHabits, foldHabits, slippedHabits } from './workshop/skill-garden.ts'
 
 export type Ask = (system: string, prompt: string, slot: string) => Promise<string>
 export type TherapyActor = { actor: 'owner' | 'agent'; member?: string }
@@ -17,6 +19,8 @@ const liveStates = ['open', 'proposed', 'awaiting_owner'] as const
 const maxCases = 8
 const maxTurns = 12
 const watchRuns = 10
+export const habitOverload = 20
+export const habitBatch = 20
 
 import { expectationSchema, type Expectation } from './therapy-schema.ts'
 export { expectationSchema, type Expectation }
@@ -447,7 +451,7 @@ export function applyProposal(p: Pack, who: TherapyActor, input: { session: stri
   if (who.actor !== 'owner') fail('Only the owner can apply a therapy proposal.')
   const s = session(p, input.session)
   const member = String(s.member)
-  return p.tx(() => {
+  const result = p.tx(() => {
     if (s.state !== 'awaiting_owner' && s.state !== 'proposed') fail('This session has nothing waiting to apply.')
     const proposal = latestProposal(p, String(s.id)) ?? fail('This session has no proposal.')
     if (proposal.id !== input.proposal) fail('A newer proposal replaced the one you reviewed. Review the current proposal before applying.')
@@ -472,6 +476,15 @@ export function applyProposal(p: Pack, who: TherapyActor, input: { session: stri
     p.run("insert or replace into therapy_watch(session,member,applied_at,runs,state,checked) values(?,?,?,'[]','watching',?)", s.id, member, now, now)
     return { session: String(s.id), version: Number(version) }
   })
+  if (s.trigger === 'habit_overload') foldFlaggedHabits(p, member, s)
+  return result
+}
+
+function foldFlaggedHabits(p: Pack, member: string, s: Record<string, unknown>) {
+  const w = workshopOf(p)
+  if (!w || w === p) return
+  const names = (JSON.parse(String(s.incident)).flag?.evidence?.skills ?? []).map((k: { name?: unknown }) => String(k.name ?? '')).filter(Boolean)
+  try { foldHabits(w, p.id, member, names, String(s.id)) } catch {}
 }
 
 export function closeSession(p: Pack, who: TherapyActor, input: { session: string; reason?: string; reject?: boolean }, now = Date.now()) {
@@ -576,6 +589,31 @@ export function detectFlags(p: Pack, now = Date.now()) {
     flag(p, String(row.member), 'repeated_denials', `${row.tool}:${new Date(now).toISOString().slice(0, 10)}`,
       { tool: row.tool, denials: Number(row.n), reasons: denialReasons(p, String(row.member), String(row.tool), since),
         tasks: p.rows('select id from tasks where root=? and owner=? order by rowid limit 1', row.root, row.member).map(t => t.id) }, now)
+  try { detectHabitFlags(p, since, now) } catch {}
+}
+
+function detectHabitFlags(p: Pack, since: number, now: number) {
+  const w = workshopOf(p)
+  if (!w || w === p) return
+  const week = new Date(now - new Date(now).getUTCDay() * 86400000).toISOString().slice(0, 10)
+  for (const a of p.rows('select id from active_agents')) {
+    const member = String(a.id)
+    const habits = agentHabits(w, p.id, member)
+    if (habits.length < habitOverload) continue
+    const tasks = w.rows("select distinct task from skill_uses where pack=? and agent=? and task is not null order by at desc limit 3", p.id, member)
+      .map(r => String(r.task)).filter(t => p.rows('select 1 from tasks where id=? and owner=?', t, member).length)
+    flag(p, member, 'habit_overload', week, {
+      count: habits.length,
+      note: `${habits.length} one-off habits are stacked on this agent. Fold the oldest batch into its notebook as a few general rules, then those habits retire.`,
+      skills: habits.slice(-habitBatch).map(h => ({ name: h.name, description: h.description.slice(0, 300) })),
+      tasks,
+    }, now)
+  }
+  for (const s of slippedHabits(w, p.id, since)) {
+    const member = s.owner.split('/')[1]
+    if (!member || !p.rows('select 1 from active_agents where id=?', member).length) continue
+    flag(p, member, 'habit_slipped', `${s.name}:${s.at}`, { skill: s.name, detail: s.detail, tasks: [] }, now)
+  }
 }
 
 function denialReasons(p: Pack, member: string, tool: string, since: number) {
@@ -615,7 +653,7 @@ export function therapyFlagNote(p: Pack) {
   const rows = p.rows(`select a.name, f.trigger, count(*) n from therapy_flags f join active_agents a on a.id=f.member
     where f.session is null and f.dismissed is null group by a.name, f.trigger order by max(f.created) desc limit 4`)
   if (!rows.length) return ''
-  const label: Record<string, string> = { owner_correction: 'owner corrected it', repeated_denials: 'repeated tool denials', slipped: 'a therapy fix slipped', owner_handoff: 'owner handed its stuck work to Workshop' }
+  const label: Record<string, string> = { owner_correction: 'owner corrected it', repeated_denials: 'repeated tool denials', slipped: 'a therapy fix slipped', owner_handoff: 'owner handed its stuck work to Workshop', habit_overload: 'too many one-off habits to fold into its notebook', habit_slipped: 'one of its habits keeps failing' }
   return 'Behavior flags waiting for therapy: ' + rows.map(r => `${r.name} (${label[String(r.trigger)] ?? r.trigger})`).join(', ') + '. Review them with team.therapy_list.'
 }
 

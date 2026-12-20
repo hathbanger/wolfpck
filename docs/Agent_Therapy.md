@@ -12,6 +12,8 @@ The Pack Alpha runs sessions with its teammates through the toolkit, and the own
 | Repeated denials | The agent has 5 or more denials of the same tool within 24 hours. The flag carries the host's top recorded rejection reasons. Some are real permissions. Others are input rules the instructions or the tool contract should fix, such as a required exact quote. |
 | Owner hand-off | The owner tapped **Hand off to Workshop** on one of the agent's assignments that was waiting on them or stuck. The flag carries the agent's question or latest message and the owner's note. |
 | Slipped fix | A fix applied earlier fails more than 30% of at least 3 later relevant runs. |
+| Too many habits | The agent has 20 or more active habits (agent-scoped Workshop skills). The flag lists the oldest 20 with their descriptions and up to 3 recent runs that used them. Raised at most once a week while the agent stays over the limit. |
+| Habit slipped | The Workshop garden turned off one of the agent's habits because it failed more than 30% of at least 5 recorded uses. |
 | Alpha or owner | Anyone with the authority to run therapy opens a session on runs they choose. |
 
 Flags are checked at most every five minutes when the Alpha starts a turn, and whenever `team.therapy_list` or the Therapy panel is opened. While flags wait, the Alpha's instructions name each flagged agent and its trigger.
@@ -42,6 +44,23 @@ Flags are checked at most every five minutes when the Alpha starts a turn, and w
 
 A session allows 12 exchanges. Each agent can have only one session open at a time. If the agent's role, notebook or profile changes during a session, the session must be closed and reopened on the current settings.
 
+## Folding habits
+
+Dexter writes a habit after each reviewed assignment, so an agent that keeps struggling collects dozens of narrow procedures. A **Too many habits** session asks the agent to fold the listed batch into a few general rules in its notebook. When the owner applies that fix, the Workshop retires exactly the habits the flag listed and logs each one as `garden-folded`. The agent's count drops, and the next weekly flag brings the next batch until it is under the limit.
+
+## The habit garden
+
+`runtime/workshop/skill-garden.ts` runs hourly from the Workshop scheduler, only for Packs with autonomous reviews on. It acts on active habits and records every change in the improvement log:
+
+| Change | When | Log kind |
+| --- | --- | --- |
+| Retire | An agent- or Pack-scoped habit that has gone unused for 10 days after release | `garden-retired` |
+| Turn off | The current version failed more than 30% of at least 5 recorded uses. The owning agent gets a **Habit slipped** therapy flag. | `garden-slipped` |
+| Promote to the Pack | An agent habit applied at least 8 times across at least 3 tasks, failing 10% or less, becomes a Pack habit for every agent | `garden-promoted` |
+| Promote to every Pack | A Pack habit applied at least 15 times by at least 3 agents becomes global, so every Pack, including a new one, starts with it | `garden-promoted` |
+
+Every change goes through the normal skill release path, so earlier versions stay stored and the owner can reactivate a habit from Improvements. Thresholds are the `garden` constants in that file.
+
 ## Versions and rollback
 
 Each applied change records a version with the role, notebook and profile, who approved it and why. The first change also stores the previous settings as a version. **Restore** in the Therapy panel (or `therapyRollback`) brings back any version and records the rollback as a new version. Rolling back closes the agent's open sessions and stops their watches.
@@ -68,7 +87,7 @@ The model call uses the agent's own chat model, the same one as **Interview**. O
 
 ## Source
 
-`runtime/agent-therapy.ts` holds sessions, rehearsal, cases, apply, versions, watches and flags. `runtime/therapy-schema.ts` holds the regression check schema, the tools are in `runtime/toolkit/contracts.ts` and `runtime/toolkit/host.ts`, the Alpha brief is in `runtime/alpha-lead.ts`, and the panel is `ui/AgentTherapy.tsx`. Tests: `node --test tests/agent-therapy.test.ts`. `node scripts/therapy-e2e.ts <provider> <model> <out.json>` runs a full session in a disposable Pack against a real model. It plants an agent told to file only when asked, plus a matching incident and owner correction, then plays three therapist turns, saves the suggested case, submits and applies. Use `claude-code` or `codex-exec` (calls the `codex` CLI directly) as the provider.
+`runtime/workshop/skill-garden.ts` holds the habit garden and habit folding (tests: `node --test tests/skill-garden.test.ts`). `runtime/agent-therapy.ts` holds sessions, rehearsal, cases, apply, versions, watches and flags. `runtime/therapy-schema.ts` holds the regression check schema, the tools are in `runtime/toolkit/contracts.ts` and `runtime/toolkit/host.ts`, the Alpha brief is in `runtime/alpha-lead.ts`, and the panel is `ui/AgentTherapy.tsx`. Tests: `node --test tests/agent-therapy.test.ts`. `node scripts/therapy-e2e.ts <provider> <model> <out.json>` runs a full session in a disposable Pack against a real model. It plants an agent told to file only when asked, plus a matching incident and owner correction, then plays three therapist turns, saves the suggested case, submits and applies. Use `claude-code` or `codex-exec` (calls the `codex` CLI directly) as the provider.
 
 ## Owner hand-offs
 
