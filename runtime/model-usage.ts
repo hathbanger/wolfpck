@@ -319,18 +319,30 @@ const money = `coalesce(sum(case when u.billing='token' then u.usd end),0) bille
 
 const reportBucketMs = 60_000
 const reportCacheSize = 32
-const reportCache = new WeakMap<Pack, Map<string, { revision: number; value: unknown }>>()
+type ReportEntry = { revision: number; starts: number[]; until: number; value: unknown }
+const reportCache = new WeakMap<Pack, Map<string, ReportEntry>>()
 
-function cachedReport<T>(p: Pack, key: unknown[], compute: () => T): T {
+function sameWindowRows(p: Pack, entry: ReportEntry, starts: number[], until: number) {
+  // Both SQL bounds are inclusive. Moving a lower bound drops/adds the older
+  // endpoint, while moving an upper bound drops/adds the newer endpoint.
+  const after = entry.until !== until && p.rows('select 1 from model_usage where at>? and at<=? limit 1',
+    Math.min(entry.until, until), Math.max(entry.until, until)).length
+  if (after) return false
+  return starts.every((since, i) => entry.starts[i] === since || !p.rows(
+    'select 1 from model_usage where at>=? and at<? limit 1',
+    Math.min(entry.starts[i], since), Math.max(entry.starts[i], since)).length)
+}
+
+function cachedReport<T>(p: Pack, key: unknown[], starts: number[], until: number, compute: () => T): T {
   const revision = p.one('select coalesce(max(rowid),0) r from model_usage').r as number
   const id = JSON.stringify(key)
   let cache = reportCache.get(p)
   if (!cache) reportCache.set(p, cache = new Map())
   const hit = cache.get(id)
-  if (hit?.revision === revision) return hit.value as T
+  if (hit?.revision === revision && sameWindowRows(p, hit, starts, until)) return hit.value as T
   const value = compute()
   cache.delete(id)
-  cache.set(id, { revision, value })
+  cache.set(id, { revision, starts, until, value })
   if (cache.size > reportCacheSize) cache.delete(cache.keys().next().value!)
   return value
 }
@@ -338,7 +350,7 @@ const bucket = (at: number) => Math.floor(at / reportBucketMs)
 
 export function spendReport(p: Pack, windows: Record<string, number>, until = Date.now(), pricing: Pricing = noPricing) {
   return cachedReport(p, ['spend', Object.entries(windows).map(([name, since]) => [name, bucket(since)]), bucket(until), pricing],
-    () => uncachedSpendReport(p, windows, until, pricing))
+    Object.values(windows), until, () => uncachedSpendReport(p, windows, until, pricing))
 }
 
 function uncachedSpendReport(p: Pack, windows: Record<string, number>, until: number, pricing: Pricing) {
@@ -347,11 +359,24 @@ function uncachedSpendReport(p: Pack, windows: Record<string, number>, until: nu
 }
 
 export function usageReport(p: Pack, since: number, until = Date.now(), pricing: Pricing = noPricing) {
+  const seriesBucket = usageSeriesBucket(since, until)
+  // Names and task descriptions can change without recording any model usage.
+  const names = p.rows('select id,name from agents order by id')
+  const report = cachedReport(p, ['usage', bucket(since), bucket(until), seriesBucket, pricing, names], [since], until,
+    () => uncachedUsageReport(p, since, until, pricing))
+  const taskInputs = new Map(p.rows(`select id,substr(coalesce(input,''),1,140) input from tasks
+    where id in (select value from json_each(?))`, JSON.stringify(report.topTasks.map(t => t.task))).map(t => [t.id, t.input]))
   return {
-    ...cachedReport(p, ['usage', bucket(since), bucket(until), pricing], () => uncachedUsageReport(p, since, until, pricing)),
+    ...report,
+    since, until,
+    topTasks: report.topTasks.map<(typeof report.topTasks)[number]>(t => ({ ...t, input: taskInputs.get(t.task) ?? '' })),
     rateLimits: p.rows('select provider, body, at from model_rate_limits').map((r) => ({ provider: r.provider, at: r.at, ...JSON.parse(r.body) })),
     lightModels: p.rows("select substr(key,13) provider, value model from owner_inputs where key like 'light-model:%'"),
   }
+}
+
+function usageSeriesBucket(since: number, until: number) {
+  return until - since > 2 * 86_400_000 ? 3_600_000 * 6 : until - since > 6 * 3_600_000 ? 3_600_000 : 300_000
 }
 
 function uncachedUsageReport(p: Pack, since: number, until: number, pricing: Pricing) {
@@ -368,7 +393,7 @@ function uncachedUsageReport(p: Pack, since: number, until: number, pricing: Pri
   const byModelLatency = new Map<string, number[]>()
   for (const r of latency) byModelLatency.set(r.model, [...(byModelLatency.get(r.model) ?? []), r.ms])
   const pct = (xs: number[], q: number) => xs.length ? xs[Math.min(xs.length - 1, Math.floor(q * xs.length))] : null
-  const bucket = until - since > 2 * 86_400_000 ? 3_600_000 * 6 : until - since > 6 * 3_600_000 ? 3_600_000 : 300_000
+  const bucket = usageSeriesBucket(since, until)
   return {
     since, until, bucket, totals,
     byModel: group("u.provider||':'||u.model", 'u.model', ', u.provider provider, u.model model, max(u.billing) billing').map((r) => ({ ...r, p50: pct(byModelLatency.get(r.label) ?? [], 0.5), p90: pct(byModelLatency.get(r.label) ?? [], 0.9) })),

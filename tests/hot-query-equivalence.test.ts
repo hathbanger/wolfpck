@@ -161,6 +161,60 @@ test('pricing reports are reused until usage, pricing or the minute bucket chang
   assert.ok(priced > repriced)
 })
 
+test('moving an exact reporting bound within a cache minute includes and excludes the correct usage', t => {
+  const { p, member } = fixture(t)
+  const now = 1_797_768_000_000
+  seedUsage(p, member, now + 100)
+  const low = now - 60_000
+  const before = usageReport(p, low, now + 10, pricing)
+  const after = usageReport(p, low, now + 200, pricing)
+  assert.equal(after.totals.calls, before.totals.calls + 1)
+  assert.equal(after.until, now + 200)
+  assert.deepEqual(usageReport(p, low, now + 10, pricing), before)
+  const first = spendReport(p, { today: low }, now + 10, pricing)
+  const next = spendReport(p, { today: low }, now + 200, pricing)
+  assert.ok(next.today.billed > first.today.billed)
+  assert.deepEqual(spendReport(p, { today: low }, now + 10, pricing), first)
+
+  const inclusive = usageReport(p, now + 100, now + 200, pricing)
+  const excluded = usageReport(p, now + 101, now + 200, pricing)
+  assert.equal(inclusive.totals.calls, 1)
+  assert.equal(excluded.totals.calls, 0)
+  assert.equal(excluded.since, now + 101)
+  assert.equal(spendReport(p, { today: now + 101 }, now + 200, pricing).today.billed, 0)
+  assert.ok(spendReport(p, { today: now + 100 }, now + 200, pricing).today.billed > 0)
+})
+
+test('cached usage returns exact requested times and changes series resolution at the duration boundary', t => {
+  const { p, member } = fixture(t)
+  const now = 1_797_768_000_000
+  seedUsage(p, member, now - 1_000)
+  const since = now - 6 * 3_600_000
+  const exact = usageReport(p, since, now, pricing)
+  const longer = usageReport(p, since, now + 1, pricing)
+  assert.equal(exact.bucket, 300_000)
+  assert.equal(longer.bucket, 3_600_000)
+  assert.equal(longer.until, now + 1)
+  assert.equal(usageReport(p, since + 1, now + 2, pricing).since, since + 1)
+})
+
+test('cached usage reflects a renamed member and steered task without new model calls', t => {
+  const { p, thread, member } = fixture(t)
+  const task = p.message(thread, 'Original task')
+  const now = 1_797_768_000_000
+  p.run(`insert into model_usage(id,at,member,task,surface,provider,model,input,total,outcome)
+    values(?,?,?,?,?,?,?,?,?,'ok')`, randomUUID(), now, member, task, 'task', 'anthropic', 'claude-sonnet-5-5', 100, 100)
+  const read = () => usageReport(p, now - 60_000, now, pricing)
+  assert.equal(read().topTasks[0].input, 'Original task')
+  p.run('update tasks set input=? where id=?', 'Revised task', task)
+  assert.equal(read().topTasks[0].input, 'Revised task')
+  p.run('update agents set name=? where id=?', 'Renamed', member)
+  const report = read()
+  assert.equal(report.byMember[0].label, 'Renamed')
+  assert.equal(report.topTasks[0].member, 'Renamed')
+  assert.equal(report.recent[0].member, 'Renamed')
+})
+
 const deliveryProjection = `select w.task id,
   json_extract(d.delivery,'$.state') deliveryState,json_extract(d.delivery,'$.detail') deliveryDetail,
   (select e.kind from conversation_work_events e where e.task=w.task order by e.seq desc limit 1) updateKind,
