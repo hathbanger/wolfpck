@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { accountSignInExpired, accountSignInNeeded } from '../runtime/account-errors.ts'
 import { duplicateSignInNotices } from '../ui/chat-notices.ts'
@@ -20,4 +21,9 @@ test('personal chat keeps one actionable sign-in notice during and after a turn'
   const denied = notice('denied', 'X DM not sent; local review did not start.')
   assert.deepEqual(visible([first, second, denied, notice('later', accountSignInNeeded, 'other')]), ['2', 'denied', 'later'])
   assert.deepEqual(visible([denied]), ['denied'])
+})
+
+test('a chat row without renderable content omits the article and its header', () => {
+  const renderer = readFileSync(new URL('../ui/main.tsx', import.meta.url), 'utf8')
+  assert.match(renderer, /if \(!content && !live && !batchItems\.length && !appSource && !retryStopped && !retryConversation\) return null\s+return <article/)
 })

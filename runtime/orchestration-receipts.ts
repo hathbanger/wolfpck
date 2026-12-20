@@ -61,11 +61,6 @@ export function actionReceipts(p: Pack) {
     }
   }
 
-  // Resolve source and access changes once for all three receipt queries.
-  const expiredContexts = JSON.stringify(
-    p.rows('select distinct context from expired_context where context is not null').map(row => row.context),
-  )
-
   const merges = p.rows(`with personal as (${personal}), ranked as (
     select w.thread,w.number,w.url,w.id watch,log.stamp,log.at,m.base,m.detail,w.next_at,w.status,
       ${watchState} state, (${inaccessibleWatch}) denied,
@@ -77,8 +72,8 @@ export function actionReceipts(p: Pack) {
     ${liveWatch}
     where log.stamp like 'owner-merge:%' and e.kind='text'
       and not exists(select 1 from hidden_messages where event=e.id)
-      and coalesce(e.task,'') not in (select value from json_each(?1))
-  ) select * from ranked where rank<=24 or (status='watching' and base is not null) order by next_at,at`,expiredContexts)
+      and not context_expired(coalesce(e.task,''))
+  ) select * from ranked where rank<=24 or (status='watching' and base is not null) order by next_at,at`)
   for (const w of merges) {
     const target: ReceiptTarget | undefined = !w.denied && githubItemLink(w.url)?.kind === 'PR'
       ? { kind: 'external', id: w.url } : undefined
@@ -103,10 +98,9 @@ export function actionReceipts(p: Pack) {
     join active_threads visible on visible.id=answer.thread
     where c.unavailable is null and not exists(select 1 from hidden_messages where event=answer.id)
      and not exists(select 1 from hidden_messages where event=c.request)
-     and c.child not in (select value from json_each(?1))
-     and not exists(select 1 from segments s where s.task=c.child and s.id in (select value from json_each(?1)))
-     and coalesce(json_extract(answer.body,'$.segment'),'') not in (select value from json_each(?1))
-  ) select * from ranked where rank<=24`,expiredContexts)
+     and not expired_task(c.child)
+     and not context_expired(coalesce(json_extract(answer.body,'$.segment'),''))
+  ) select * from ranked where rank<=24`)
   for (const r of replies) thread(r.thread).receipts.push({ id: 'reply/' + r.id, at: r.at, kind: 'reply',
     label: 'Message from ' + r.name, target: { kind: 'event', id: r.id, thread: r.destination } })
 
@@ -115,8 +109,8 @@ export function actionReceipts(p: Pack) {
       select t.thread,p.token,p.title,p.published,p.revoked,
       row_number() over(partition by t.thread order by p.published desc) rank
       from pages p join tasks t on t.id=p.task join personal h on h.id=t.thread and h.owner=p.member
-      where t.parent is null and t.id not in (select value from json_each(?1))
-    ) select * from ranked where rank<=24`,expiredContexts)
+      where t.parent is null and not context_expired(t.id)
+    ) select * from ranked where rank<=24`)
     for (const p of pages) {
       const base = (process.env.WOLFPACK_PAGE_BASE ?? process.env.WOLFPACK_PUBLIC_URL ?? '').replace(/\/+$/, '')
       const url = base + '/p/' + p.token

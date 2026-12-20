@@ -20,8 +20,8 @@ function selectedReply(center: Pack | undefined, ref: z.infer<typeof sourceRef>)
   const row = center.rows(`select json_extract(e.body,'$.text') text from events e
     where e.id=? and e.thread=? and e.author=? and e.kind='text' and json_type(e.body,'$.text')='text'
     and not exists(select 1 from hidden_messages where event=e.id)
-    and not exists(select 1 from expired_source_tasks where task=e.task)
-    and not exists(select 1 from expired_context where context=json_extract(e.body,'$.segment'))
+    and not expired_task(e.task)
+    and not context_expired(json_extract(e.body,'$.segment'))
     and not exists(select 1 from issue_build_chat where task=e.task)
     and not exists(select 1 from issue_build_tasks where task=e.task)
     and json_extract(e.body,'$.draft') is null and json_extract(e.body,'$.heldReceipt') is null

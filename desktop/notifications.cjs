@@ -7,6 +7,12 @@ function desktopNotifications(profile, preferences, open, isViewing, renderer) {
   const prefix = 'wolfpack-' + createHash('sha256').update(profile).digest('hex').slice(0, 16) + '/'
   let enabled = preferences.notifications
   const active = new Map()
+  const preparing = new Set()
+  let communication
+  if (process.platform === 'darwin') {
+    try { communication = require('../.build/native/notification-communication.node') }
+    catch (error) { console.warn('Communication notifications unavailable:', error.message) }
+  }
 
   // This view has no preload or Pack state. It works with the chat window closed.
   let faceView, loaded
@@ -33,14 +39,20 @@ function desktopNotifications(profile, preferences, open, isViewing, renderer) {
     notice.once('close', () => active.delete(notice.id))
     notice.once('failed', () => active.delete(notice.id))
   }
-  function show(message, icon) {
-    const notice = new Notification({
+  function options(message) {
+    return {
       title: message.title, body: message.body, silent: true,
-      ...(icon && { icon }),
       id: prefix + message.event,
       groupId: prefix + (message.privateReply ? 'owner-reply/' + chiefRoute(message)
         : message.pack ? message.pack + '/' + message.thread : 'test'),
-    })
+    }
+  }
+  function show(message, prepared = false) {
+    const senderPrefix = message.sender?.name + ' · '
+    const subtitle = prepared && message.title.startsWith(senderPrefix)
+      ? message.title.slice(senderPrefix.length)
+      : undefined
+    const notice = new Notification({ ...options(message), ...(subtitle && { subtitle }) })
     bind(notice)
     return notice
   }
@@ -53,16 +65,33 @@ function desktopNotifications(profile, preferences, open, isViewing, renderer) {
       return enabled
     },
     async deliver(message) {
-      if (!enabled || !Notification.isSupported() || active.has(prefix + message.event) || isViewing(message)) return
-      let icon
-      if (process.platform === 'darwin' && message.sender) {
-        try { icon = await faceIcon(message.sender) }
-        catch (error) { console.warn('Notification face unavailable:', error.message) }
-        if (!enabled || active.has(prefix + message.event) || isViewing(message)) return
-      }
-      const notice = show(message, icon)
-      notice.once('failed', (_event, error) => console.warn('Desktop notification failed:', error))
-      notice.show()
+      const { id, groupId } = options(message)
+      const suppressed = () => !enabled || active.has(id) || isViewing(message)
+      if (suppressed() || preparing.has(id) || !Notification.isSupported()) return
+      preparing.add(id)
+      let prepared = false
+      try {
+        const portrait = message.sender?.portrait_index
+        // The daemon derives this index from the event author's member row.
+        // Never synthesize a default wolf from a partial sender.
+        if (message.pack && Number.isSafeInteger(portrait) && portrait >= 0 && message.sender?.name) {
+          try {
+            if (communication?.available()) {
+              const icon = await faceIcon(message.sender)
+              const senderId = message.pack + '/' + (message.sender.member ?? portrait + '/' + message.sender.name)
+              if (icon && !suppressed())
+                prepared = await communication.prepare(id, groupId, senderId, message.sender.name, icon.toPNG())
+            }
+          } catch (error) { console.warn('Communication notification preparation failed:', error.message) }
+        }
+        if (suppressed()) {
+          communication?.discard(id)
+          return
+        }
+        const notice = show(message, prepared)
+        notice.once('failed', (_event, error) => console.warn('Desktop notification failed:', error))
+        notice.show()
+      } finally { preparing.delete(id) }
     },
     async restore() {
       if (process.platform !== 'darwin' || !Notification.isSupported()) return

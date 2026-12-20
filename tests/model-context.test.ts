@@ -7,11 +7,18 @@ import test from 'node:test'
 import { z } from 'zod'
 import { Pack } from '../runtime/store.ts'
 import { antigravityInputBytes, claudeInputBytes, contextPage, nativeManagedInputBudget } from '../runtime/managed-context.ts'
-import { instructions, roleTitle } from '../runtime/prompts.ts'
+import { instructions, ownerReplyStyle, roleTitle } from '../runtime/prompts.ts'
 import { publicCard } from '../runtime/teammate-profile.ts'
 import { catalogTools, dynamicTools, modelSchema, sessionDynamicTools } from '../runtime/toolkit/native-wire.ts'
 import { catalog } from '../runtime/toolkit/contracts.ts'
-import { recordThreadContext, threadOutgrown, threadRolloverTokens, turnUsageTracker } from '../runtime/model-usage.ts'
+import { recordThreadContext, threadOutgrown, threadRolloverTokens, turnCheckpointLimit, turnInputBudget, turnUsageTracker, type TurnCheckpoint } from '../runtime/model-usage.ts'
+import { appServerTaskTurn } from '../runtime/codex-account.ts'
+import { IncompleteAccountTurn } from '../runtime/account-errors.ts'
+import { codexServer } from '../runtime/codex.ts'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { createInterface } from 'node:readline'
+import type { ChildProcess } from 'node:child_process'
 
 const role = 'Be the owner’s first point of contact for product feedback on acme/wolfpack. ' +
   'Take screenshots, bug reports, rough ideas, and “this feels off” seriously. '.repeat(30)
@@ -32,6 +39,18 @@ test('the system prompt carries a long role once and drops unfilled record lines
   assert.doesNotMatch(text, /^[A-Z][A-Z ,/-]+: Unspecified$/m)
   assert.match(text, /^CURRENT STATE: running$/m)
   assert.ok(text.length - role.length < 24_000, String(text.length - role.length))
+})
+
+test('owner chat carries the shared owner voice and peer replies keep full precision', () => {
+  const text = system()
+  assert.ok(text.includes(ownerReplyStyle))
+  assert.ok(ownerReplyStyle.length < 1_400, String(ownerReplyStyle.length))
+  for (const rule of [/“On it\. I’m reading that task first\.”/, /only when something lands, when you need a specific decision or approval \(give the link and any deadline\)/,
+    /say once that it only messages when something lands/, /about 400 characters/, /Keep commit SHAs, receipt and task IDs, tool names and teammate bookkeeping out of the message/,
+    /Name a teammate only when the owner needs to know/, /Do not restate the request, narrate checks, reassure or add filler/, /Replies to teammates, handoffs and receipts keep their full precision/])
+    assert.match(ownerReplyStyle, rule)
+  const peer = instructions({ agent_name: 'Dibs', role_name: 'Reviewer', pack_name: 'Wolfpack', membership_id: 'm', root_job_id: 'r' }, 'Reviewer', true)
+  assert.ok(!peer.includes(ownerReplyStyle))
 })
 
 test('a role title keeps the first sentence within its limit', () => {
@@ -61,8 +80,13 @@ test('model-facing tool schemas leave host-checked constraints to the host', () 
   const legacyBytes = Buffer.byteLength(JSON.stringify(catalogTools))
   assert.ok(wireBytes < 85_000 / 2, String(wireBytes))
   assert.ok(legacyBytes < 85_000, String(legacyBytes))
-  assert.doesNotMatch(wire, /pack_people_lookup|pack_people_suggest/)
+  assert.doesNotMatch(wire, /pack_team_hire|pack_people_lookup|pack_people_suggest/)
+  assert.doesNotMatch(JSON.stringify(catalogTools), /pack_team_hire/)
+  assert.ok(sessionDynamicTools({tools: [{id: 'team.hire'}]}).some(tool => tool.name === 'pack_team_hire'))
   assert.ok(sessionDynamicTools({tools: [{id: 'people.lookup'}]}).some(tool => tool.name === 'pack_people_lookup'))
+  assert.doesNotMatch(wire, /pack_workshop_model_metrics/)
+  assert.doesNotMatch(JSON.stringify(catalogTools), /pack_workshop_model_metrics/)
+  assert.ok(sessionDynamicTools({tools: [{id: 'workshop.model_metrics'}]}).some(tool => tool.name === 'pack_workshop_model_metrics'))
   assert.doesNotMatch(wire, /pack_slack_channel/)
   assert.ok(sessionDynamicTools({tools: [{id: 'slack.channel'}]}).some(tool => tool.name === 'pack_slack_channel'))
   assert.doesNotMatch(wire, /pack_work_swarm_/)
@@ -89,6 +113,125 @@ test('a resumed thread past the rollover size starts fresh', (t) => {
   assert.equal(threadOutgrown(p, undefined), false)
 })
 
+function fakeAppServer(finishAt: number, stray = false) {
+  const stdin = new PassThrough(), stdout = new PassThrough()
+  const child = Object.assign(new EventEmitter(), { stdin, stdout }) as unknown as ChildProcess
+  const thread = randomUUID()
+  const methods: string[] = []
+  const prompts: string[] = []
+  let input = 0, turns = 0, work = 0, tool: (() => void) | undefined
+  const send = (value: unknown) => stdout.write(JSON.stringify(value) + '\n')
+  const notify = (method: string, params: Record<string, unknown>) => send({ method, params: { threadId: thread, ...params } })
+  const spend = (turnId: string, tokens: number) => {
+    input += tokens
+    notify('thread/tokenUsage/updated', { turnId, tokenUsage: {
+      total: { inputTokens: input, outputTokens: 0, totalTokens: input }, last: { inputTokens: tokens, outputTokens: 0, totalTokens: tokens } } })
+  }
+  createInterface({ input: stdin }).on('line', async line => {
+    const msg = JSON.parse(line)
+    if (!msg.method) { if (msg.id === 900) tool?.(); return }
+    if (msg.id === undefined) return
+    methods.push(msg.method)
+    const reply = (result: unknown) => send({ id: msg.id, result })
+    const turnId = 'turn-' + (turns + 1)
+    if (msg.method === 'initialize') reply({})
+    else if (msg.method === 'thread/start') reply({ thread: { id: thread } })
+    else if (msg.method === 'turn/start') {
+      turns++
+      work++
+      prompts.push(msg.params.input[0].text)
+      reply({ turn: { id: turnId } })
+      notify('turn/started', { turn: { id: turnId } })
+      if (work === 1) {
+        notify('item/completed', { turnId, item: { type: 'agentMessage', phase: 'commentary', text: 'PR head is abc123. Posting the review next.' } })
+        const answered = new Promise<void>(ok => { tool = ok })
+        send({ id: 900, method: 'item/tool/call', params: { threadId: thread, turnId, callId: 'call-1', tool: 'pack_github_issue_update', arguments: { action: 'review' } } })
+        await answered
+      }
+      if (work < finishAt) {
+        if (stray) notify('item/completed', { turnId, item: { type: 'agentMessage', text: 'Half done.' } })
+        spend(turnId, turnInputBudget * 0.6)
+        spend(turnId, turnInputBudget * 0.6)
+      } else {
+        spend(turnId, 30_000)
+        notify('item/completed', { turnId, item: { type: 'agentMessage', phase: 'final_answer', text: 'Review posted.' } })
+        notify('turn/completed', { turn: { id: turnId, status: 'completed' } })
+      }
+    } else if (msg.method === 'turn/interrupt') {
+      reply({})
+      notify('turn/completed', { turn: { id: msg.params.turnId, status: 'interrupted' } })
+    } else if (msg.method === 'thread/compact/start') {
+      turns++
+      reply({})
+      notify('turn/started', { turn: { id: turnId } })
+      notify('item/completed', { turnId, item: { type: 'contextCompaction', id: 'c' } })
+      spend(turnId, 50_000)
+      notify('turn/completed', { turn: { id: turnId, status: 'completed' } })
+    } else send({ id: msg.id, error: { code: -32601, message: 'unexpected ' + msg.method } })
+  })
+  const open = (notifyHost: (method: string, params: any) => void, dynamic: (call: any) => Promise<unknown>) =>
+    codexServer('unused', '.', '.', [], notifyHost, '.', dynamic, () => ({
+      child, stop: () => { stdout.end(); child.emit('exit', 0); child.emit('close', 0) },
+    }))
+  return { thread, methods, prompts, open }
+}
+
+function budgetedTurn(finishAt: number, stray = false) {
+  const fake = fakeAppServer(finishAt, stray)
+  const executed: { id: string; callId?: string }[] = []
+  const checkpoints: TurnCheckpoint[] = []
+  const opened: string[] = []
+  const result = appServerTaskTurn({
+    packDir: '.', owner: 'o', thread: 't', model: 'fixture', system: 's', deadline: Infinity,
+    prompt: 'Review PR #12 and post one review.', signal: new AbortController().signal,
+    reserve: () => {}, opened: id => opened.push(id), checkpoint: state => checkpoints.push(state),
+    toolkit: { tools: [{ id: 'github.issue_update', description: 'Post', fields: {} }], nonce: 'n',
+      call: async (id: string, _args: unknown, callId?: string) => {
+        executed.push({ id, callId })
+        return { id: 'receipt-7', outcome: 'ok', summary: 'Posted the review on PR #12.', data: null, next: null }
+      } } as any,
+  }, { opts: {}, open: fake.open })
+  return { fake, executed, checkpoints, opened, result }
+}
+
+test('a Codex turn past its input budget compacts once and finishes without repeating its writes', async () => {
+  const { fake, executed, checkpoints, opened, result } = budgetedTurn(2)
+  const reply = await result
+  assert.equal(reply.text, 'Review posted.')
+  assert.equal(reply.id, fake.thread)
+  assert.deepEqual(opened, [fake.thread])
+  assert.deepEqual(fake.methods, ['initialize', 'thread/start', 'turn/start', 'turn/interrupt', 'thread/compact/start', 'turn/start'])
+  assert.deepEqual(executed, [{ id: 'github.issue_update', callId: 'call-1' }])
+  assert.deepEqual(checkpoints, [{ thread: fake.thread, checkpoint: 1, input: turnInputBudget * 1.2, budget: turnInputBudget, operations: 1 }])
+  const resume = fake.prompts[1]
+  assert.match(resume, /Review PR #12 and post one review\./)
+  assert.match(resume, /PR head is abc123\. Posting the review next\./)
+  assert.match(resume, /github\.issue_update: ok \(receipt receipt-7\) — Posted the review on PR #12\./)
+  assert.match(resume, /do not run a completed write again/)
+  assert.equal(reply.usage?.input, turnInputBudget * 1.2 + 80_000)
+  assert.equal(reply.context, 30_000)
+})
+
+test('an interrupted turn never returns its partial text as the answer', async () => {
+  const { fake, executed, result } = budgetedTurn(2, true)
+  const reply = await result
+  assert.equal(reply.text, 'Review posted.')
+  assert.deepEqual(fake.methods, ['initialize', 'thread/start', 'turn/start', 'turn/interrupt', 'thread/compact/start', 'turn/start'])
+  assert.equal(executed.length, 1)
+})
+
+test('a Codex turn that keeps overrunning stops after its last checkpoint and carries its usage', async () => {
+  const { fake, executed, checkpoints, result } = budgetedTurn(Infinity)
+  const error = await result.then(() => undefined, (e: unknown) => e)
+  assert.ok(error instanceof IncompleteAccountTurn)
+  assert.match(error.message, /input tokens across 3 checkpoints/)
+  assert.equal(checkpoints.length, turnCheckpointLimit)
+  assert.equal(fake.methods.filter(m => m === 'thread/compact/start').length, turnCheckpointLimit)
+  assert.equal(fake.methods.filter(m => m === 'turn/interrupt').length, turnCheckpointLimit + 1)
+  assert.match(fake.prompts.at(-1)!, /final checkpoint/)
+  assert.equal(executed.length, 1)
+  assert.ok(((error as { usage?: { input: number } }).usage?.input ?? 0) > turnInputBudget * turnCheckpointLimit)
+})
 
 test('native context admits required long evidence within the real provider envelope', () => {
   assert.equal(nativeManagedInputBudget(undefined, 20_000, 55_000), 32_000)

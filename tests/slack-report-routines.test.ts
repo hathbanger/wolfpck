@@ -45,7 +45,7 @@ function fixture(t: TestContext) {
       const token = randomUUID().replaceAll('-','')
       const claimed = p.claim()!
       assert.equal(claimed.id,tick)
-      p.run('insert into pages values(?,?,?,?,?,?,null)',token,task.owner,tick,'Daily report','{}',at)
+      p.run('insert into pages(token,member,task,title,body,published,revoked) values(?,?,?,?,?,?,null)',token,task.owner,tick,'Daily report','{}',at)
       p.finish(claimed,'completed')
       return token
     },
@@ -127,13 +127,15 @@ test('native report bridge verifies membership and reads the receiving side afte
   const tick = dispatchChatRoutine(f.p,winter)!
   const token = f.page(tick,winter+5)
   let now = winter+10, isMember = false, channelName = f.target.name
+  let pinnedName: string | undefined, infoMissingScope = false, historyAllowed = true, externalShared = false, historyCalls = 0
+  const missingScope = Error('missing_scope'), unavailableHistory = Error('history unavailable')
   const {name,...connector} = f.target
   const posted: Record<string,unknown>[] = [], localReceipts = new Map<string,string>()
   const newBridge = () => slackReportBridge({
-    pack:f.p.id, now:()=>now, reportOrigin:()=>connector, closed:()=>false,
+    pack:f.p.id, now:()=>now, reportOrigin:()=>({...connector,...(pinnedName && {channelName:pinnedName})}), closed:()=>false,
     savedReceipt:(key,channel)=>localReceipts.get(key+':'+channel),
     saveReceipt:(key,channel,ts)=>{localReceipts.set(key+':'+channel,ts)},
-    classify:()=>undefined, onFailure:()=>assert.fail('Unexpected transport failure'),
+    classify:error=>error===missingScope ? {code:'missing_scope',retryAfter:0} : undefined, onFailure:()=>assert.fail('Unexpected transport failure'),
     async command(action,args) {
       switch(action) {
         case 'slackRoutineReportQueue':
@@ -152,7 +154,9 @@ test('native report bridge verifies membership and reads the receiving side afte
     async api(method,args) {
       assert.equal(args.channel,f.target.channel)
       switch(method) {
-        case 'conversations.info': return {channel:{id:args.channel,name:channelName,is_member:isMember,is_archived:false,context_team_id:f.target.team}}
+        case 'conversations.info':
+          if (infoMissingScope) throw missingScope
+          return {channel:{id:args.channel,name:channelName,is_member:isMember,is_archived:false,is_ext_shared:externalShared,context_team_id:f.target.team}}
         case 'chat.postMessage':
           assert.equal(args.thread_ts,undefined)
           assert.equal(args.text,'Scheduled report: https://reports.example/p/'+token)
@@ -161,6 +165,8 @@ test('native report bridge verifies membership and reads the receiving side afte
           throw Error('Slack stored the report but the response was lost.')
         case 'conversations.history':
           assert.equal(args.include_all_metadata,true)
+          historyCalls++
+          if (!historyAllowed) throw unavailableHistory
           return {messages:posted}
         default: assert.fail(method)
       }
@@ -176,6 +182,24 @@ test('native report bridge verifies membership and reads the receiving side afte
   assert.match((await bridge.resolveReportChannel(input,AbortSignal.timeout(1000))).failure ?? '',/channel name/)
   channelName = name
   assert.deepEqual(await bridge.resolveReportChannel(input,AbortSignal.timeout(1000)),{destination:f.target})
+  infoMissingScope = true
+  assert.match((await bridge.resolveReportChannel(input,AbortSignal.timeout(1000))).failure ?? '',/lacks permission/)
+  pinnedName = 'another-channel'
+  assert.match((await bridge.resolveReportChannel(input,AbortSignal.timeout(1000))).failure ?? '',/lacks permission/)
+  pinnedName = name
+  historyAllowed = false
+  assert.match((await bridge.resolveReportChannel(input,AbortSignal.timeout(1000))).failure ?? '',/could not verify/)
+  historyAllowed = true
+  assert.deepEqual(await bridge.resolveReportChannel(input,AbortSignal.timeout(1000)),{destination:f.target})
+  now += 60_000
+  await bridge.flushPageReports()
+  assert.equal(posted.length,0)
+  infoMissingScope = false
+  externalShared = true
+  now += 60_000
+  await bridge.flushPageReports()
+  assert.equal(posted.length,0)
+  externalShared = false
   now += 60_000
   await bridge.flushPageReports()
   assert.equal(posted.length,1)
@@ -183,9 +207,12 @@ test('native report bridge verifies membership and reads the receiving side afte
   assert.equal(f.p.one('select state from slack_report_deliveries where tick=?',tick).state,'sending')
   f.reopen()
   bridge = newBridge()
+  infoMissingScope = true
+  historyCalls = 0
   now += 60_000
   await bridge.flushPageReports()
   assert.equal(posted.length,1)
+  assert.equal(historyCalls,1)
   assert.equal(localReceipts.size,1)
   assert.equal(f.p.one('select state from slack_report_deliveries where tick=?',tick).state,'confirmed')
   assert.equal(f.p.one("select json_extract(body,'$.slackReportReceipt.routine') routine from events where task=? and json_type(body,'$.slackReportReceipt')='object'",f.grant.task).routine,s.id)

@@ -10,6 +10,7 @@ const renderer = (path) => path === 'index.html' || path.startsWith('ui/')
 const serverTests = new Set([
   'tests/server-events.test.ts',
   'tests/server-hardening.test.ts',
+  'tests/server-handoff.test.ts',
   'tests/server-supervision.test.ts',
   'tests/server.test.ts',
 ])

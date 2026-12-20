@@ -171,13 +171,13 @@ test('a deployment drain finishes active work and preserves the queued task acro
   await state(queued,'queued')
   const ctl = JSON.parse(execFileSync(process.execPath,
     [join(repo,'server/ctl.ts'),'--root',root,'--json','drain','status'],{encoding:'utf8',timeout:4000}))
-  assert.deepEqual(ctl,{expires:hold.expires,active:0,ready:true})
+  assert.deepEqual(ctl,{expires:hold.expires,active:0,ready:true,tasks:[],otherActive:{engine:0,conversation:0,foreground:0,extensions:0}})
   await stop()
   server = launch(root,fixtureEnv)
   await state(queued,'completed')
-  assert.deepEqual((await call('deploymentDrain',{mode:'status'},true)).body.result,{expires:null,active:0,ready:false})
+  assert.deepEqual((await call('deploymentDrain',{mode:'status'},true)).body.result,{expires:null,active:0,ready:false,tasks:[],otherActive:{engine:0,conversation:0,foreground:0,extensions:0}})
   await call('deploymentDrain',{mode:'begin'},true)
-  assert.deepEqual((await call('deploymentDrain',{mode:'cancel'},true)).body.result,{expires:null,active:0,ready:false})
+  assert.deepEqual((await call('deploymentDrain',{mode:'cancel'},true)).body.result,{expires:null,active:0,ready:false,tasks:[],otherActive:{engine:0,conversation:0,foreground:0,extensions:0}})
 })
 
 test('wolfpackd stdout and wolfpackctl logs expose only safe lifecycle and failure fields', { timeout: 15000 }, async (t) => {
@@ -247,6 +247,7 @@ test('wolfpackd stdout and wolfpackctl logs expose only safe lifecycle and failu
   assert.ok(records.findIndex(row => row.event === 'listening') < records.findIndex(row => row.event === 'ready'))
   assert.deepEqual(records.filter(row => row.event !== 'runtime.child.exit').map(({ at, ...row }) => row), [
     { event: 'start' },
+    { event: 'runtime.start', pid: server.child.pid },
     { event: 'listening', port, publicPort: (await server.listening).publicPort },
     { event: 'ready' },
     { event: 'auth.failed', status: 401 },
@@ -266,7 +267,7 @@ test('wolfpackd stdout and wolfpackctl logs expose only safe lifecycle and failu
     [join(repo, 'server/ctl.ts'), '--root', root, 'logs', ...args], { encoding: 'utf8', timeout: 5000 })
   const text = ctl()
   const json = ctl('--json')
-  const visible = records.filter(row => row.event !== 'stopping')
+  const visible = records.filter(row => row.event !== 'stopping' && row.event !== 'runtime.start')
   assert.deepEqual(json.trim().split('\n').map(line => JSON.parse(line)),
     visible.map(({ port, publicPort, ...record }) => record))
   assert.deepEqual(text.trim().split('\n'), visible.map(row => `${row.at} ${row.event}`))
@@ -294,7 +295,16 @@ test('wolfpackd serves authenticated commands, pairing, interviews and a clean s
       body: body === undefined ? undefined : JSON.stringify(body),
     })
 
-  assert.equal((await (await call('/healthz', undefined, '')).json()).ok, true)
+  const health = await (await call('/healthz', undefined, '')).json()
+  assert.equal(health.ok, true)
+  assert.equal(typeof health.lagMs, 'number')
+  assert.equal((await call('/v1/perf', undefined, '')).status, 401)
+  const perf = await (await call('/v1/perf')).json()
+  assert.equal(perf.runtime, 'ready')
+  assert.equal(typeof perf.gauges['process.event_loop.delay_p99'], 'number')
+  assert.ok(Array.isArray(perf.commands))
+  assert.ok(Array.isArray(perf.failing))
+  assert.ok(Array.isArray(perf.slowQueries))
   assert.equal((await call('/v1/command', { action: 'packs' }, '')).status, 401)
   assert.equal((await call('/v1/command', { action: 'packs' }, 'wrong')).status, 401)
   assert.equal((await call('/v1/command', { action: 'secretStored', args: {} })).status, 403)
@@ -376,7 +386,7 @@ test('wolfpackd serves authenticated commands, pairing, interviews and a clean s
   assert.match(head, /<meta property="og:title" content="Wolfpack Council Seat Interview">/)
   assert.doesNotMatch(head, /May|og:url|rel="canonical"/)
   assert.ok(!head.includes(link[1]))
-  const imagePath = '/share-assets/wolfpack-interview-v2.jpg'
+  const imagePath = '/share-assets/wolfpack-interview-v3.jpg'
   assert.ok(head.includes(`<meta property="og:image" content="${site}${imagePath}">`))
   const image = await fetch(site+imagePath)
   assert.equal(image.headers.get('content-type'),'image/jpeg')
@@ -465,6 +475,17 @@ test('wolfpackd enforces roles, remote access, lockdown, refresh rotation and th
   const phone = await (await call('/v1/pair', { code: (await (await call('/v1/pairing-codes', {})).json()).code, name: 'Phone' }, '')).json()
   assert.equal(phone.role, 'operator')
   assert.equal((await (await call('/v1/session', undefined, phone.access)).json()).device.role, 'operator')
+  const costView={action:'commandCenterCost',args:{}}
+  assert.equal((await call('/v1/command',costView)).status,200)
+  for(const device of [viewer,phone]) {
+    const response=await call('/v1/command',costView,device.access)
+    assert.equal(response.status,403)
+    assert.equal((await response.json()).result,undefined)
+  }
+  const operatorHome=await call('/v1/command',{action:'commandCenterHome',args:{home:true}},phone.access)
+  assert.equal(operatorHome.status,200)
+  assert.equal((await operatorHome.json()).result.pool,undefined)
+  assert.deepEqual(await error(await call('/v1/command', { action: 'toolkitTest', args: { tool: 'desktop.verify', input: { showPreview: true } } }, phone.access)), [403, 'Only the owner can open an interactive desktop preview.'])
   assert.equal((await call('/v1/command', { action: 'peopleDirectory', args: {} })).status, 200)
   assert.deepEqual(await (await call('/v1/command', { action: 'externalConversations', args: {} })).json(),
     {result:{conversations:[],messages:[],before:null}})
@@ -1546,11 +1567,17 @@ test('local backup keeps the live Pack, sealed data and pairing usable in a disp
   const paired = await (await source.request('/v1/pair', { code, name: 'Restore fixture' })).json()
   assert.equal((await source.request('/v1/backup', {}, paired.token)).status, 403)
   writeFileSync(config, JSON.stringify({ destination }))
+  const costFile = JSON.stringify({ entries: [] })
+  const priceFile = JSON.stringify({ prices: {}, billing: {} })
+  writeFileSync(join(root, 'server', 'costs.json'), costFile)
+  writeFileSync(join(root, 'server', 'prices.json'), priceFile)
   assert.match(cli(root, 'backup'), /Backup complete/)
   const success = status(root).lastSuccess
   const saved = join(destination, success.snapshot)
   assert.equal(JSON.parse(readFileSync(join(saved, 'manifest.json'), 'utf8')).at, success.at)
   assert.ok(!existsSync(join(saved, 'data', 'server', 'control.token')))
+  assert.equal(readFileSync(join(saved, 'data', 'server', 'costs.json'), 'utf8'), costFile)
+  assert.equal(readFileSync(join(saved, 'data', 'server', 'prices.json'), 'utf8'), priceFile)
   assert.ok(!existsSync(join(saved, 'data', 'packs', id, 'state.sqlite-wal')))
   await source.command('createPack', { name: 'Created after backup' })
 

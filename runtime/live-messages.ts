@@ -248,7 +248,7 @@ function project(
       kind === 'task'
         ? p.rows(
             `select t.state value from tasks t join active_threads h on h.id=t.thread
-        where t.id=? and t.thread=? and t.owner=? and not exists(select 1 from expired_context where context=t.id)`,
+        where t.id=? and t.thread=? and t.owner=? and not context_expired(t.id)`,
             id,
             row.thread,
             member,
@@ -356,10 +356,13 @@ function mcpView(p: Pack, row: Row) {
 
 const access = `select m.* from live_messages m join active_threads h on h.id=m.thread
   where not exists(select 1 from hidden_messages d where d.event=m.id)`
-export function liveMessageView(p: Pack) {
-  return p
-    .rows(access + ' order by m.rowid')
-    .map((row) => project(p, row, 'desktop'))
+export function liveMessageView(p: Pack, ids?: string[], since: Record<string, number> | null = {}) {
+  const rows = ids && since === null
+    ? p.rows(access + ' and m.id in (select value from json_each(?)) order by m.rowid', JSON.stringify(ids))
+    : ids
+    ? p.rows(access + ' and (m.id in (select value from json_each(?)) or m.updated>=coalesce((select value from json_each(?) where key=m.thread),0)) order by m.rowid', JSON.stringify(ids), JSON.stringify(since))
+    : p.rows(access + ' order by m.rowid')
+  return rows.map((row) => project(p, row, 'desktop'))
 }
 function validateActions(p: Pack, body: LiveMessageBody) {
   for (const item of body.actions ?? []) {

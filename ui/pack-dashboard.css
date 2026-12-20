@@ -79,7 +79,7 @@
   background: currentColor;
 }
 .dash-live[data-state='live'] i,
-.dash-roster li[data-state='Running'] .dash-agent-state i {
+.dash-roster li[data-state='Working'] .dash-agent-state i {
   color: #38bb90;
   animation: dash-signal 2.8s ease-out infinite;
 }
@@ -377,11 +377,12 @@
   border-radius: 10px;
 }
 .dash-roster li > div { flex: 1; min-width: 0; }
-.dash-roster li[data-state='Running'] { border-color: color-mix(in srgb, #38bb90 48%, var(--line)); }
+.dash-roster li[data-state='Working'] { border-color: color-mix(in srgb, #38bb90 48%, var(--line)); }
 .dash-roster button { color: var(--blue); flex: none; }
 .dash-agent-state { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; color: var(--quiet); }
 .dash-agent-state i { width: 4px; height: 4px; flex-basis: 4px; opacity: .6; }
-.dash-roster li[data-state='Needs input'] .dash-agent-state i { color: #df9555; opacity: 1; }
+.dash-roster li[data-state='Available'] .dash-agent-state i { background: #38bb90; opacity: 1; }
+.dash-roster li[data-state='At capacity'] .dash-agent-state i { background: #df9555; opacity: 1; }
 .dash-week { display: grid; grid-template-columns: repeat(7, 1fr); align-items: end; gap: 6px; min-height: 103px; }
 .dash-week > div { display: grid; justify-items: center; gap: 4px; font-size: 10px; }
 .dash-week i {
@@ -409,6 +410,18 @@
   .dash-stream { border-top: 1px solid #254352; border-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dash-live[data-state='live'] i, .dash-roster li[data-state='Running'] .dash-agent-state i, .delivery-state.sending i { animation: none; }
+  .dash-live[data-state='live'] i, .dash-roster li[data-state='Working'] .dash-agent-state i, .delivery-state.sending i { animation: none; }
   .dash-week i { transition: none; }
 }
+
+.dash-hiring-policy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.dash-hiring-policy div { display: grid; gap: 4px; }
+.dash-hiring-policy small { color: var(--quiet); }
+.dash-hiring-policy button[aria-pressed="true"] { color: #38bb90; }

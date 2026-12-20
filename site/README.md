@@ -1,6 +1,6 @@
 # wolfpck.app / wolfpck.dev landing page
 
-The public teaser for Wolfpack. It deliberately says nothing about the product: a wordmark, one line ("Hold still."), and a pack of wolves you only ever see as tracks and eyes. Keep it that way unless the owner asks for a reveal.
+The Wolfpack homepage uses the desktop onboarding ink wolf, cool-white canvas, Instrument Sans typography, and original tagline. The headline and links are present in the first HTML response.
 
 ## What is served where
 
@@ -20,9 +20,11 @@ The apex and `www.wolfpck.app` routes sit on DNS records that existed before thi
 
 | Path | Purpose |
 | --- | --- |
-| `public/index.html` | The whole page: inline CSS and a canvas script. No build step, no dependencies except the Spectral font from Google Fonts (falls back to Georgia). |
-| `public/og.jpg` | 1200×630 share card, a real frame of the page with every pack circling a still cursor. Referenced as `og.jpg?v=2`; bump the query when you replace it so Slack and X refetch. |
-| `public/favicon.svg`, `public/apple-touch-icon.png`, `public/manifest.webmanifest`, `public/robots.txt` | Icons, home-screen install, crawlers. |
+| `landing.html`, `build-landing.mjs` | Homepage template and static build. `dist/index.html` uses the actual desktop wolf contour, the shared site `brand.css` and Instrument Sans. Artwork is generated with the same outline. |
+| `public/index.html` | Previous teaser retained as a reference and source of the existing analytics beacon; not deployed. |
+| Generated `dist/og.png`, `dist/og.jpg` | 1200×630 public Wolfpack share cards using the ink mark and wordmark. |
+| Generated `dist/wolf.svg` | Standalone SVG with occasional blinks and subtle head movement. The homepage uses the same SVG paths and the small `public/wolf-motion.js` scheduler to vary six expressions at random. Reduced-motion mode is still. |
+| Generated `dist/favicon.svg`, `dist/apple-touch-icon.png`, `public/manifest.webmanifest`, `public/robots.txt` | Icons, home-screen install, crawlers. |
 | `public/download/index.html` | The download page: the install command, the disk image button (filled in from `/releases/latest.json`) and first-launch steps. |
 | `public/install.sh` | The installer served at `/install`. |
 | `public/plugins/index.html` | The plugin grid. It reads `/plugins/index.json`: search, tag filters, permission badges and a copyable install command per plugin. |
@@ -32,7 +34,7 @@ The apex and `www.wolfpck.app` routes sit on DNS records that existed before thi
 
 ## Install and downloads
 
-The teaser at `/` stays as it is. Distribution lives beside it:
+Distribution lives beside the homepage:
 
 | Path | Serves |
 | --- | --- |
@@ -50,8 +52,10 @@ Release files are hosted on GitHub Releases of `RELEASE_REPO` (`wrangler.jsonc`)
 ## Deploy
 
 ```sh
+npm ci                    # from the repository root, if dependencies are not installed
 npm run plugins:catalog   # builds public/plugins/index.json and the archives from plugins/*
 cd site
+node build-landing.mjs    # replaces dist/ with a clean build for Wrangler
 wrangler whoami   # must be the owner's Cloudflare account
 wrangler deploy
 ```
@@ -67,7 +71,11 @@ curl -s -o /dev/null -w 'aasa %{http_code}\n' https://wolfpck.dev/.well-known/ap
 
 There is no CI deploy yet; `wrangler deploy` from a checkout is the only path. The Worker is static assets plus a trivial script, so there is no process to keep alive.
 
-## How the page behaves
+## Local desktop and mobile preview
+
+From the repository root, run `node site/build-landing.mjs`, then `python3 -m http.server 8080 --bind 127.0.0.1 --directory site/dist`. Open `http://127.0.0.1:8080/` at 1440 × 900 and 390 × 844. Disable JavaScript to check that the headline and links remain accessible. This previews the generated assets without deploying to Cloudflare.
+
+## Previous teaser (not deployed)
 
 Tune these in the constants at the top of the script in `index.html`.
 

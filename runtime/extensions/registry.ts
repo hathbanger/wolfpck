@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import type { Pack } from '../store.ts'
 import type {
-  AgentVerifier, ConnectorScope, ExtensionBase, ExtensionDefinition, ExtensionTool, OwnerIntent, PeerTransport,
+  AgentVerifier, ConnectorScope, DraftPublisher, ExtensionBase, ExtensionDefinition, ExtensionTool, OwnerIntent, PeerTransport,
   PrincipalGrant, ReleaseTarget, ServerContext, Settings, Worker,
 } from './api.ts'
 import { readManifest, resolveSettings, type ExtensionManifest } from './manifest.ts'
@@ -238,10 +238,11 @@ export function extensionToolIds(p: Pack) {
   return enabledExtensions(p).flatMap(e => Object.keys(e.definition.tools ?? {}))
 }
 
-export type ExtensionPrincipal = { ext: Record<string, Record<string, unknown>>; operator: boolean; guards: (() => void)[]; connectorGrants: Record<string, 'read' | 'write'> }
+export type ExtensionPrincipal = { ext: Record<string, Record<string, unknown>>; operator: boolean; publisher?: DraftPublisher; guards: (() => void)[]; connectorGrants: Record<string, 'read' | 'write'> }
 
 export function extensionPrincipal(p: Pack, task: { id: string; owner: string; thread: string; root: string; parent: string | null }, connector?: ConnectorScope, ownerRequest = false): ExtensionPrincipal {
   const out: ExtensionPrincipal = { ext: {}, operator: false, guards: [], connectorGrants: {} }
+  const publishers: DraftPublisher[] = []
   for (const e of enabledExtensions(p)) {
     let grant: PrincipalGrant | undefined
     try { grant = e.definition.principal?.({ ...e.base, p, task, connector, ownerRequest }) }
@@ -249,9 +250,11 @@ export function extensionPrincipal(p: Pack, task: { id: string; owner: string; t
     out.ext[e.manifest.id] = Object.freeze({ ...grant?.facts })
     if (grant?.operator) out.operator = true
     if (grant?.guard) out.guards.push(grant.guard)
+    if (connector && grant?.publisher) publishers.push(grant.publisher)
     if (connector) for (const [id, mode] of Object.entries(grant?.connectorTools ?? {}))
       if (coreToolIds().has(id) && (mode === 'read' || mode === 'write') && out.connectorGrants[id] !== 'read') out.connectorGrants[id] = mode
   }
+  if (publishers.length === 1 && !out.operator) out.publisher = publishers[0]
   return out
 }
 

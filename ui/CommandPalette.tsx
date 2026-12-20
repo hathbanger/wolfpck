@@ -26,7 +26,7 @@ import {
 } from 'lucide-react'
 import { Dialog, Face } from './Chrome'
 import { agentChatRoutes } from './agent-chat-routes'
-import type { Row } from './cards'
+import { api, type Row } from './cards'
 
 export function conversationName(thread: Row, data: Row) {
   const name = (id: string) =>
@@ -100,6 +100,18 @@ export function CommandPalette({
     field.current?.focus()
   }, [])
   const data = snapshot?.pack?.id === pack ? snapshot : null
+  const [remote, setRemote] = useState<{ pack: string; query: string; matches: Row[] }>()
+  useEffect(() => {
+    const text = query.trim()
+    if (text.length < 2) return
+    let live = true
+    const timer = setTimeout(() => {
+      api.command('messageSearch', { pack, query: text }).then(
+        (result: Row) => { if (live) setRemote({ pack, query: text, matches: result.matches ?? [] }) },
+        () => {})
+    }, 150)
+    return () => { live = false; clearTimeout(timer) }
+  }, [pack, query])
   const historyKey = 'commands.recent.' + pack
   const recent = readRecent(historyKey)
   const commands: Command[] = []
@@ -273,6 +285,7 @@ export function CommandPalette({
         .map((c: Row) => c.request),
     )
     let matches = 0
+    const found = new Set<string>()
     for (let n = data.events.length - 1; n >= 0 && matches < 40; n--) {
       const e = data.events[n]
       if (
@@ -290,11 +303,29 @@ export function CommandPalette({
       const searchable = normalized(line)
       if (!terms.every((t) => searchable.includes(t))) continue
       matches++
+      found.add(e.id)
       const pos = searchable.indexOf(terms[0]),
         start = Math.max(0, pos - 26)
       add(
         'message/' + e.id,
         (start ? '…' : '') + line.slice(start, start + 120),
+        String(names.get(e.thread)),
+        'Messages',
+        <Hash />,
+        () => nav(e.thread, e.id),
+      )
+    }
+    for (const e of remote?.pack === pack && remote.query === query.trim() ? remote.matches : []) {
+      if (matches >= 40) break
+      if (found.has(e.id) || !names.has(e.thread)) continue
+      const searchable = normalized(e.text)
+      if (!terms.every((t) => searchable.includes(t))) continue
+      matches++
+      const pos = searchable.indexOf(terms[0]),
+        start = Math.max(0, pos - 26)
+      add(
+        'message/' + e.id,
+        (start ? '…' : '') + e.text.slice(start, start + 120),
         String(names.get(e.thread)),
         'Messages',
         <Hash />,

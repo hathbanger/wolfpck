@@ -4,6 +4,8 @@ import { githubItemLink } from './toolkit/evidence-url.ts'
 import { toolCallActivity } from './toolkit/schema.ts'
 import { dashboardSentryPrReviews } from './sentry-pr-reviews.ts'
 import { dashboardOutcomes } from './pack-outcomes.ts'
+import { packWorkload } from './pack-workload.ts'
+import { capacityHiringPolicy } from './pack-capacity-hire.ts'
 
 const shippedVerbs: Record<string, string> = {
   add: 'Added', allow: 'Allowed', fix: 'Fixed', improve: 'Improved',
@@ -119,21 +121,7 @@ export async function packDashboard(p: Pack, engine: Pick<Engine, 'peers'>) {
     p.rows(`select a.id senderId,b.id recipientId,a.name sender,b.name recipient,count(*) messages,sum(o.state='persisted') confirmed
     from outbox o join agents a on a.id=json_extract(o.body,'$.from') join agents b on b.id=json_extract(o.body,'$.to')
     where json_extract(o.body,'$.kind')!='receipt' group by a.id,b.id order by messages desc,a.name,b.name limit 8`)
-  const work =
-    p.rows(`with builds as (
-      select i.worker task,s.builder from issue_batch_items i join serial_issue_batches s on s.batch=i.batch
-      union select i.task,s.builder from issue_build_attempts i join serial_issue_batches s on s.batch=i.batch
-    ), ownership as (
-      select t.id,t.state,coalesce((select b.builder from builds b where b.task=t.id limit 1),t.owner) member from tasks t
-    )
-    select a.id, a.name, count(t.id) runs,
-      coalesce(sum(t.state='completed'),0) completed,
-      coalesce(sum(t.state='running'),0) running,
-      coalesce(sum(t.state='queued'),0) queued,
-      coalesce(sum(t.state in ('waiting_for_input','waiting_for_approval')),0) needsInput,
-      coalesce(sum(t.state='waiting_for_teammate'),0) waiting
-    from roster_agents a left join ownership t on t.member=a.id
-    group by a.id order by running desc, needsInput desc, queued desc, runs desc, a.name`)
+  const work = packWorkload(p)
   return {
     wins: dashboardWins(p),
     outcomes: dashboardOutcomes(p),
@@ -145,6 +133,7 @@ export async function packDashboard(p: Pack, engine: Pick<Engine, 'peers'>) {
     week,
     routes,
     work,
+    capacityHiring: capacityHiringPolicy(p),
     checked: Date.now(),
   }
 }

@@ -20,7 +20,7 @@ test('A delivery receipt uses task-scoped state and appends only below a correla
   assert.match(root, /reply\.task != nil && reply\.task == consultation\?\["continuation"\]\?\.string/)
   assert.match(root, /WolfpackChatEntry\(id: event\.id, content: \.teammates\(\[peer\], state: state\)/)
   assert.match(root, /receiptsByReply\[reply\.id, default: \[\]\]\.append\(receipt\)\s+\} else \{\s+contacts\[event\.id\] = receipt/)
-  assert.match(root, /content: \.reply\(author, text\)[^\n]+\s+rows\.append\(contentsOf: receiptsByReply\[event\.id, default: \[\]\]\)/)
+  assert.match(root, /content: \.reply\(author, text\)[^\n]+(?:\n[^\n]*operatorLane[^\n]*)?\s+rows\.append\(contentsOf: receiptsByReply\[event\.id, default: \[\]\]\)/)
 })
 
 test('direct chats render current-agent activity after committed messages, outbox sends, and receipts', () => {
@@ -29,7 +29,7 @@ test('direct chats render current-agent activity after committed messages, outbo
   assert.match(ordering, /guard group == nil else \{ return entries \}/)
   assert.match(ordering, /for entry in entries \{\s+switch entry\.content \{\s+case \.task\(let author, _\), \.preparing\(let author, _\):\s+if author\.id == member\.id \{\s+live\.append\(entry\)\s+\} else \{\s+history\.append\(entry\)\s+\}\s+default:\s+history\.append\(entry\)[\s\S]*?return history \+ live/)
   const transcript = chat.slice(chat.indexOf('private func transcript('), chat.indexOf('private func openSearch('))
-  assert.match(transcript, /let entries = transcriptEntries[\s\S]*?ForEach\(entries\)[\s\S]*?row\(entry, palette: palette, showsReplyActions: entry\.id == latestReply\)[\s\S]*?\.id\("chat-bottom"\)/)
+  assert.match(transcript, /let entries = transcriptEntries[\s\S]*?ForEach\(entries\b[\s\S]*?row\(entry, palette: palette\b[\s\S]*?\.id\("chat-bottom"\)/)
   assert.match(chat, /case \.task\(let member, let progress\):\s+taskActivity\(member, progress: progress, taskID: entry\.id,/)
 })
 

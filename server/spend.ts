@@ -3,7 +3,7 @@ import { log } from './http.ts'
 import { pricing, readPrices } from './prices.ts'
 import type { Telemetry } from './telemetry.ts'
 
-export type Money = { billed: number; equivalent: number; unpriced: number }
+export type Money = { billed: number; equivalent: number; unpriced: number; reportedUsd: number; reportedCostCalls: number; estimatedMeteredUsd: number }
 export type Spend = { today: Money; week: Money; month: Money; calendarMonth: Money }
 type Command = (action: string, args: Record<string, unknown>) => Promise<any>
 
@@ -16,12 +16,12 @@ export function spendWindows(now = new Date()) {
 
 export async function totalSpend(command: Command, packs: { id: string }[], prices: Pricing, now = new Date()): Promise<Spend> {
   const windows = spendWindows(now)
-  const zero = (): Money => ({ billed: 0, equivalent: 0, unpriced: 0 })
+  const zero = (): Money => ({ billed: 0, equivalent: 0, unpriced: 0, reportedUsd: 0, reportedCostCalls: 0, estimatedMeteredUsd: 0 })
   const out = Object.fromEntries(Object.keys(windows).map((k) => [k, zero()])) as Spend
   const reports = await Promise.all(packs.map((p) => command('modelSpend', { pack: p.id, windows, until: now.getTime(), pricing: prices }) as Promise<Record<keyof Spend, Money>>))
   for (const r of reports)
     for (const k of Object.keys(out) as (keyof Spend)[])
-      for (const f of ['billed', 'equivalent', 'unpriced'] as const) out[k][f] += r[k]?.[f] ?? 0
+      for (const f of ['billed', 'equivalent', 'unpriced', 'reportedUsd', 'reportedCostCalls', 'estimatedMeteredUsd'] as const) out[k][f] += r[k]?.[f] ?? 0
   return out
 }
 
@@ -50,7 +50,7 @@ export function spendWatch(o: { root: string; command: Command; packList: () => 
       observe(await totalSpend(o.command, await o.packList(), pricing(file)), file.monthlyBudgetUsd)
     } catch {}
   }
-  o.telemetry.gauge('wolfpack.spend.billed_month_usd', () => latest?.calendarMonth.billed, { unit: 'USD', help: 'Billed model spend this calendar month' })
+  o.telemetry.gauge('wolfpack.spend.billed_month_usd', () => latest?.calendarMonth.billed, { unit: 'USD', help: 'Metered model cost, reported or estimated, this calendar month' })
   o.telemetry.gauge('wolfpack.spend.equivalent_month_usd', () => latest?.calendarMonth.equivalent, { unit: 'USD', help: 'API-equivalent value of subscription traffic this calendar month' })
   const timer = setInterval(refresh, o.every ?? 60_000)
   timer.unref()

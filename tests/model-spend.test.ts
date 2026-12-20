@@ -135,6 +135,15 @@ test('an OpenRouter cost lands in the nullable cost column and wins over the pri
   assert.deepEqual(p.rows('select cost from model_usage order by rowid').map((r) => r.cost), [0.07, null])
   const r = usageReport(p, Date.now() - 3_600_000, Date.now() + 1, pricing({ prices: { openrouter: { 'qwen/qwen-4-max': { input: 1, cached: 0, output: 0 } } }, billing: {} }))
   close(r.totals.billed, 1.07)
+  close(r.totals.reportedUsd, 0.07)
+  assert.equal(r.totals.reportedCostCalls, 1)
+  close(r.totals.estimatedMeteredUsd, 1)
+  const spend = spendReport(p, { month: 0 }, Date.now()+1, pricing({prices:{openrouter:{'*':{input:1,cached:0,output:0}}},billing:{}}))
+  close(spend.month.reportedUsd, 0.07)
+  close(spend.month.estimatedMeteredUsd, 1)
+  const subscription = spendReport(p, { month: 0 }, Date.now()+1, pricing({prices:{openrouter:{'*':{input:1,cached:0,output:0}}},billing:{openrouter:'subscription'}}))
+  close(subscription.month.equivalent, 2)
+  close(subscription.month.reportedUsd, 0.07)
 })
 
 test('prices.json is validated, merged over the defaults and persisted', (t) => {
@@ -198,6 +207,10 @@ test('the console merges spend across Packs and ranks tasks by billed spend', (t
     { pack: { id: b.p.id, name: 'South' }, report: usageReport(b.p, since, until, prices) },
   ], since, until)
   close(merged.totals.billed, 2.74 + 0.9)
+  close(merged.totals.reportedUsd, 0.5)
+  assert.equal(merged.totals.reportedCostCalls, 1)
+  close(merged.totals.estimatedMeteredUsd, 3.14)
+  close(merged.byPack.find(x=>x.label==='North')!.reportedUsd, 0.5)
   assert.equal(merged.totals.equivalent, 0)
   assert.equal(merged.totals.unpriced, 2_300 + 1_020_000)
   close(merged.byPack.find((x) => x.label === 'South')!.billed, 0.9)

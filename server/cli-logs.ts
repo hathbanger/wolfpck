@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline'
 import { supervisorStdout } from './launch-agent.ts'
 
 // Never display original lines or arbitrary fields from daemon stdout.
-const events = new Set(['listening', 'runtime.failed', 'broker.failed', 'error', 'start', 'ready', 'command.failed', 'auth.failed', 'runtime.child.exit'])
+const events = new Set(['listening', 'runtime.failed', 'broker.failed', 'error', 'start', 'ready', 'command.failed', 'auth.failed', 'runtime.child.exit', 'handoff.start', 'handoff.retire', 'handoff.released', 'handoff.done', 'handoff.failed', 'supervisor.worker_exit'])
 const commandStatuses = new Set([400, 403, 413, 415, 500])
 
 export async function* supervisorLogs(root: string) {

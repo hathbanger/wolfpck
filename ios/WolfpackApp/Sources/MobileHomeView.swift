@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WolfpackKit
 import WolfpackUI
 
@@ -12,8 +13,10 @@ struct MobileHomeView: View {
     let admin: Bool
     let canManage: Bool
     let visible: Bool
+    let canNavigate: () -> Bool
     let cachedPacks: [WolfpackKit.Pack]
     let resumeCachedChat: (() -> Void)?
+    let backToConversation: (() -> Void)?
     let unread: (String, String) -> Int
     let openChat: (CommandCenterHome.Target) async throws -> Void
     let openPack: (String) -> Void
@@ -30,9 +33,23 @@ struct MobileHomeView: View {
     @FocusState private var searchFocused: Bool
     @State private var picker: ContactPicker?
     @State private var opening: Task<Void, Never>?
-    @State private var openingLabel: String?
+    @State private var chatOpening: ChatOpening?
     @State private var choosingAlpha = false
     @Environment(\.scenePhase) private var scene
+    @ScaledMetric(relativeTo: .caption2) private var tabIconSize: CGFloat = 19
+
+    private struct ChatOpening {
+        let id = UUID()
+        let row: ChatOpeningRow
+        let name: String
+        var target: CommandCenterHome.Target?
+        var phase = ChatOpeningPhase.waiting
+    }
+
+    private func openingPhase(for row: ChatOpeningRow) -> ChatOpeningPhase? {
+        guard chatOpening?.row == row else { return nil }
+        return chatOpening?.phase
+    }
 
     private struct ContactPicker: Identifiable {
         let project: MobileNavigation.Project?
@@ -49,13 +66,21 @@ struct MobileHomeView: View {
             if tab == .chats {
                 chats
             } else {
-                CommandCenterHomeView(client: client, palette: palette, admin: admin,
-                                      openChat: openChat, signedOut: signedOut, visible: visible, peoplePending: $peoplePending)
+                CommandCenterHomeView(client: client, palette: palette, admin: admin, projects: directory.packs,
+                                      selectChat: selectChat, openingPhase: openingPhase(for:),
+                                      isOpeningChat: { opening != nil }, prepareDeck: {
+                                          guard canNavigate(), visible, tab == .activity else { return false }
+                                          cancelOpening()
+                                          return true
+                                      }, signedOut: signedOut, visible: visible, peoplePending: $peoplePending)
             }
             if canManage { tabBar }
         }
         .background(palette.canvas.ignoresSafeArea())
         .foregroundStyle(palette.ink)
+        .task(id: chatOpening?.id) {
+            if let id = chatOpening?.id { await watchOpening(id) }
+        }
         .task(id: scene == .active && tab == .chats && visible) {
             guard scene == .active, tab == .chats, visible else { return }
             while !Task.isCancelled {
@@ -63,17 +88,28 @@ struct MobileHomeView: View {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
             }
         }
-        .onChange(of: visible) { _, isVisible in if !isVisible { searchFocused = false; cancelOpening() } }
-        .onDisappear { opening?.cancel() }
-        .sheet(item: $picker) { chosen in
+        .onChange(of: visible) { _, isVisible in
+            if !isVisible {
+                searchFocused = false
+                cancelOpening()
+                picker = nil
+            }
+        }
+        .onChange(of: tab) { cancelOpening() }
+        .onChange(of: query) { cancelOpening() }
+        .onDisappear { cancelOpening() }
+        .sheet(item: $picker, onDismiss: cancelOpening) { chosen in
             MobileContactPicker(projects: chosen.project.map { [$0] } ?? directory.packs,
                                 scoped: chosen.project != nil, assign: chosen.assign, palette: palette,
-                                busy: choosingAlpha, close: { picker = nil },
+                                busy: choosingAlpha, close: { cancelOpening(); picker = nil },
+                                openingPhase: openingPhase(for:), cancelOpening: cancelOpening,
                                 createPack: chosen.project == nil && canManage ? {
+                                    cancelOpening()
                                     picker = nil
                                     createPack()
                                 } : nil,
                                 openProject: { project in
+                                    cancelOpening()
                                     picker = nil
                                     openPack(project.id)
                                 },
@@ -81,12 +117,10 @@ struct MobileHomeView: View {
                 if chosen.assign {
                     Task { await assignAlpha(contact, in: project) }
                 } else {
-                    picker = nil
-                    beginOpening(contact.name) { try await openChat(project.target(for: contact)) }
+                    selectChat(.pickerContact(project.id, contact.id), name: contact.name, target: project.target(for: contact))
                 }
             }, selectGroup: { project, group in
-                picker = nil
-                beginOpening(group.name) { try await openChat(project.target(for: group)) }
+                selectChat(.pickerGroup(project.id, group.id), name: group.name, target: project.target(for: group))
             })
             .presentationBackground(palette.canvas)
             .presentationDragIndicator(.visible)
@@ -96,11 +130,30 @@ struct MobileHomeView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
+            if let backToConversation {
+                Button {
+                    guard canNavigate() else { return }
+                    cancelOpening()
+                    backToConversation()
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(palette.accent)
+                .accessibilityLabel("Back to conversation")
+                .accessibilityIdentifier("mobile-close-navigation")
+            }
             Text(tab.rawValue)
                 .font(WolfpackType.font(32, relativeTo: .largeTitle, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            Button(action: settings) {
+            Button {
+                guard canNavigate() else { return }
+                cancelOpening()
+                settings()
+            } label: {
                 Image(systemName: "gearshape").font(.system(size: 21, weight: .medium))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -117,19 +170,8 @@ struct MobileHomeView: View {
 
     private var chats: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 searchField
-                if let openingLabel {
-                    HStack(spacing: 10) {
-                        WolfpackLoadingLine("Opening " + openingLabel, palette: palette)
-                        Spacer(minLength: 8)
-                        Button("Cancel") { cancelOpening() }
-                            .frame(minHeight: 44)
-                            .foregroundStyle(palette.accent)
-                    }
-                    .font(WolfpackType.font(15, relativeTo: .body))
-                    .accessibilityIdentifier("mobile-opening-chat")
-                }
                 if let error {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(error).font(WolfpackType.font(14, relativeTo: .subheadline))
@@ -141,7 +183,10 @@ struct MobileHomeView: View {
                 }
                 if search.isEmpty {
                     if let resumeCachedChat, navigation == nil || error != nil {
-                        Button(action: resumeCachedChat) {
+                        Button {
+                            cancelOpening()
+                            resumeCachedChat()
+                        } label: {
                             Label("Resume saved conversation", systemImage: "bubble.left")
                                 .font(WolfpackType.font(16, relativeTo: .body, weight: .semibold))
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -152,43 +197,47 @@ struct MobileHomeView: View {
                     if admin {
                         chiefRow
                     }
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        sectionTitle("Pack Alphas")
-                        Spacer(minLength: 0)
-                        Button {
-                            searchFocused = false
-                            picker = .init(project: nil, assign: false)
-                        } label: {
-                            Text("All chats")
-                                .font(WolfpackType.font(15, relativeTo: .body, weight: .semibold))
-                                .foregroundStyle(palette.accent)
-                                .frame(minHeight: 44)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .center, spacing: 10) {
+                            sectionTitle("Pack Alphas")
+                            Spacer(minLength: 0)
+                            Button {
+                                cancelOpening()
+                                searchFocused = false
+                                picker = .init(project: nil, assign: false)
+                            } label: {
+                                Text("All chats")
+                                    .font(WolfpackType.font(15, relativeTo: .body, weight: .semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("mobile-all-chats")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("mobile-all-chats")
-                        .disabled(opening != nil)
-                    }
-                    if directory.packs.isEmpty {
-                        if navigation == nil && error == nil {
-                            WolfpackLoadingLine("Loading Packs", palette: palette)
+                        if directory.packs.isEmpty {
+                            if navigation == nil && error == nil {
+                                WolfpackLoadingLine("Loading Packs", palette: palette)
+                            } else {
+                                Text("No Packs yet").foregroundStyle(palette.quiet)
+                            }
                         } else {
-                            Text("No Packs yet").foregroundStyle(palette.quiet)
-                        }
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(directory.packs) { pack in
-                                alphaRow(pack)
-                                if pack.id != directory.packs.last?.id { divider }
+                            VStack(spacing: 0) {
+                                ForEach(directory.packs) { pack in
+                                    alphaRow(pack)
+                                    if pack.id != directory.packs.last?.id { divider }
+                                }
                             }
                         }
                     }
                     let recents = recentChats
                     if !recents.isEmpty {
-                        sectionTitle("Recent chats")
-                        VStack(spacing: 0) {
-                            ForEach(recents) { chat in
-                                recentRow(chat)
-                                if chat.id != recents.last?.id { divider }
+                        VStack(alignment: .leading, spacing: 8) {
+                            sectionTitle("Recent chats")
+                            VStack(spacing: 0) {
+                                ForEach(recents) { chat in
+                                    recentRow(chat)
+                                    if chat.id != recents.last?.id { divider }
+                                }
                             }
                         }
                     }
@@ -197,7 +246,7 @@ struct MobileHomeView: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.bottom, 24)
+            .padding(.bottom, 12)
             .frame(maxWidth: 620)
             .frame(maxWidth: .infinity)
         }
@@ -234,17 +283,14 @@ struct MobileHomeView: View {
     }
 
     private var chiefRow: some View {
-        Button {
-            beginOpening("Chief") {
-                let target: CommandCenterHome.Target
-                if let current = directory.chief { target = current }
-                else { target = try await client.setupChief() }
-                try await openChat(target)
-            }
+        let count = directory.chief.map { unread($0.pack, $0.thread) } ?? 0
+        let phase = openingPhase(for: .chief)
+        return Button {
+            selectChat(.chief, name: "Chief", target: directory.chief)
         } label: {
             HStack(spacing: 13) {
-                WolfpackFace(color: "coral").frame(width: 52, height: 52)
-                    .frame(width: 66, height: 66)
+                WolfpackFace(color: "coral").frame(width: 44, height: 44)
+                    .frame(width: 56, height: 56)
                     .background(palette.accent.opacity(0.13), in: Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
@@ -253,17 +299,17 @@ struct MobileHomeView: View {
                         .foregroundStyle(palette.quiet)
                 }
                 Spacer(minLength: 0)
-                if let chief = directory.chief { unreadBadge(unread(chief.pack, chief.thread)) }
-                chevron
+                unreadDot(count)
+                ChatOpeningIndicator(phase: phase, palette: palette)
             }
-            .padding(16)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 17))
             .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(palette.line).allowsHitTesting(false) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(opening != nil)
+        .chatOpeningAccessibility(phase, unread: count)
         .accessibilityIdentifier("mobile-chief-chat")
     }
 
@@ -275,14 +321,20 @@ struct MobileHomeView: View {
     }
 
     private func alphaRow(_ pack: MobileNavigation.Project) -> some View {
-        HStack(spacing: 4) {
+        let count = pack.alpha.map { unread(pack.id, $0.thread) } ?? 0
+        let row = ChatOpeningRow.alpha(pack.id, pack.alpha?.thread)
+        let phase = openingPhase(for: row)
+        return HStack(spacing: 4) {
             Button {
                 if let alpha = pack.alpha {
-                    beginOpening(alpha.name) { try await openChat(pack.target(for: alpha)) }
-                } else if pack.contacts?.isEmpty == false {
-                    picker = .init(project: pack, assign: canManage)
+                    selectChat(row, name: alpha.name, target: pack.target(for: alpha))
                 } else {
-                    openPack(pack.id)
+                    cancelOpening()
+                    if pack.contacts?.isEmpty == false {
+                        picker = .init(project: pack, assign: canManage)
+                    } else {
+                        openPack(pack.id)
+                    }
                 }
             } label: {
                 HStack(spacing: 13) {
@@ -299,27 +351,32 @@ struct MobileHomeView: View {
                             .foregroundStyle(palette.quiet)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if let alpha = pack.alpha { unreadBadge(unread(pack.id, alpha.thread)) }
-                    chevron
+                    unreadDot(count)
+                    ChatOpeningIndicator(phase: phase, palette: palette)
                 }
                 .frame(minHeight: 68)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(opening != nil)
+            .chatOpeningAccessibility(phase, unread: count)
             .accessibilityIdentifier("mobile-alpha-" + pack.id)
             Menu {
                 if let contacts = pack.contacts, !contacts.isEmpty {
                     Button("All chats", systemImage: "bubble.left.and.bubble.right") {
+                        cancelOpening()
                         picker = .init(project: pack, assign: false)
                     }
                     if canManage {
                         Button(pack.alpha == nil ? "Choose Alpha" : "Change Alpha", systemImage: "person.crop.circle.badge.checkmark") {
+                            cancelOpening()
                             picker = .init(project: pack, assign: true)
                         }
                     }
                 }
-                Button("Pack details", systemImage: "square.stack.3d.up") { openPack(pack.id) }
+                Button("Pack details", systemImage: "square.stack.3d.up") {
+                    cancelOpening()
+                    openPack(pack.id)
+                }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 19, weight: .semibold))
@@ -329,7 +386,6 @@ struct MobileHomeView: View {
             }
             .accessibilityLabel("Options for " + pack.name)
             .accessibilityIdentifier("mobile-pack-options-" + pack.id)
-            .disabled(opening != nil)
         }
     }
 
@@ -339,41 +395,90 @@ struct MobileHomeView: View {
     }
 
     private func recentRow(_ chat: CommandCenterHome.RecentChat) -> some View {
-        Button {
-            beginOpening(chat.title) { try await openChat(chat.target) }
+        let count = unread(chat.pack, chat.thread)
+        let pack = directory.packs.first { $0.id == chat.pack }
+        let preview = chat.plainPreview.map { preview in
+            chat.sender.map { $0 + ": " + preview } ?? preview
+        }
+        let timestamp = chat.date.map { date in
+            Calendar.current.isDateInToday(date)
+                ? date.formatted(date: .omitted, time: .shortened)
+                : date.formatted(date: .abbreviated, time: .omitted)
+        }
+        let spokenLabel = [chat.title, chat.packName, timestamp, preview].compactMap { $0 }.joined(separator: ", ")
+        let row = ChatOpeningRow.recent(chat.id)
+        let phase = openingPhase(for: row)
+        return Button {
+            selectChat(row, name: chat.title, target: chat.target)
         } label: {
-            HStack(alignment: .center, spacing: 13) {
-                if chat.isGroup == true {
-                    Image(systemName: "person.2.fill").font(.system(size: 21))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 60, height: 60)
-                        .background(palette.packAvatar(color(for: chat.pack)), in: Circle())
-                        .accessibilityHidden(true)
-                } else {
-                    face(chat.color, glasses: chat.glasses, packColor: color(for: chat.pack))
-                }
+            HStack(alignment: .center, spacing: 10) {
+                recentAvatar(chat, pack: pack)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(chat.title).font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
-                    Text(chat.packName).font(WolfpackType.font(13, relativeTo: .caption))
-                        .foregroundStyle(palette.quiet)
-                    if let preview = chat.preview {
-                        Text(chat.sender.map { $0 + ": " + preview } ?? preview)
+                    recentHeading(chat.title, timestamp: timestamp)
+                    if let preview {
+                        Text(preview)
                             .font(WolfpackType.font(14, relativeTo: .subheadline))
                             .foregroundStyle(palette.quiet)
                             .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                unreadBadge(unread(chat.pack, chat.thread))
-                chevron
+                unreadDot(count)
+                ChatOpeningIndicator(phase: phase, palette: palette)
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 6)
             .frame(minHeight: 64)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(opening != nil)
+        .accessibilityLabel(Text(spokenLabel))
+        .chatOpeningAccessibility(phase, unread: count)
         .accessibilityIdentifier("recent-chat-" + chat.id)
+    }
+
+    private func recentAvatar(_ chat: CommandCenterHome.RecentChat, pack: MobileNavigation.Project?) -> some View {
+        Group {
+            if chat.isGroup == true {
+                Image(systemName: "person.2.fill").font(.system(size: 21))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 60, height: 60)
+                    .background(palette.surface, in: Circle())
+            } else {
+                face(chat.color, glasses: chat.glasses, packColor: nil)
+            }
+        }
+        // Reserve room for the badge at the edge instead of pushing it into the face.
+        .padding(.trailing, 3)
+        .padding(.bottom, 3)
+        .overlay(alignment: .bottomTrailing) {
+            PackHeaderIcon(url: PackHome.iconURL(icon: pack?.icon, server: client.config.api), size: 14)
+                .foregroundStyle(palette.ink)
+                .frame(width: 22, height: 22)
+                .background(palette.surface, in: Circle())
+                .overlay { Circle().strokeBorder(palette.packAccent(pack?.colorTheme), lineWidth: 2) }
+                .allowsHitTesting(false)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func recentHeading(_ title: String, timestamp: String?) -> some View {
+        let name = Text(title).font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
+        let time = timestamp.map {
+            Text($0).font(WolfpackType.font(13, relativeTo: .caption)).foregroundStyle(palette.quiet)
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                name
+                Spacer(minLength: 0)
+                if let time { time }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                name
+                if let time { time }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var searchResults: some View {
@@ -403,8 +508,11 @@ struct MobileHomeView: View {
                     alphaRow(pack)
                 }
                 ForEach(matching) { contact in
+                    let count = unread(pack.id, contact.thread)
+                    let row = ChatOpeningRow.searchContact(pack.id, contact.id)
+                    let phase = openingPhase(for: row)
                     Button {
-                        beginOpening(contact.name) { try await openChat(pack.target(for: contact)) }
+                        selectChat(row, name: contact.name, target: pack.target(for: contact))
                     } label: {
                         HStack(spacing: 13) {
                             face(contact.color, glasses: contact.glasses, packColor: pack.colorTheme)
@@ -414,21 +522,24 @@ struct MobileHomeView: View {
                                     .foregroundStyle(palette.quiet)
                             }
                             Spacer(minLength: 0)
-                            unreadBadge(unread(pack.id, contact.thread))
-                            chevron
+                            unreadDot(count)
+                            ChatOpeningIndicator(phase: phase, palette: palette)
                         }
                         .frame(minHeight: 64)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(opening != nil)
+                    .chatOpeningAccessibility(phase, unread: count)
                     divider
                 }
                 ForEach((pack.groups ?? []).filter {
                     $0.name.localizedCaseInsensitiveContains(search) || pack.name.localizedCaseInsensitiveContains(search)
                 }) { group in
+                    let count = unread(pack.id, group.thread)
+                    let row = ChatOpeningRow.searchGroup(pack.id, group.id)
+                    let phase = openingPhase(for: row)
                     Button {
-                        beginOpening(group.name) { try await openChat(pack.target(for: group)) }
+                        selectChat(row, name: group.name, target: pack.target(for: group))
                     } label: {
                         HStack(spacing: 13) {
                             Image(systemName: "person.2.fill").font(.system(size: 21))
@@ -442,23 +553,19 @@ struct MobileHomeView: View {
                                     .foregroundStyle(palette.quiet)
                             }
                             Spacer(minLength: 0)
-                            unreadBadge(unread(pack.id, group.thread))
-                            chevron
+                            unreadDot(count)
+                            ChatOpeningIndicator(phase: phase, palette: palette)
                         }
                         .frame(minHeight: 64)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(opening != nil)
+                    .chatOpeningAccessibility(phase, unread: count)
                     .accessibilityIdentifier("mobile-search-group-" + group.id)
                     divider
                 }
             }
         }
-    }
-
-    private func color(for pack: String) -> String? {
-        directory.packs.first { $0.id == pack }?.colorTheme
     }
 
     private func face(_ color: String?, glasses: Bool?, packColor: String?) -> some View {
@@ -469,20 +576,13 @@ struct MobileHomeView: View {
             .accessibilityHidden(true)
     }
 
-    @ViewBuilder private func unreadBadge(_ count: Int) -> some View {
+    @ViewBuilder private func unreadDot(_ count: Int) -> some View {
         if count > 0 {
-            Text(count > 99 ? "99+" : String(count))
-                .font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(palette.accent, in: Capsule())
-                .foregroundStyle(palette.canvas)
-                .accessibilityLabel("\(count) unread")
+            Circle()
+                .fill(palette.accent)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
         }
-    }
-
-    private var chevron: some View {
-        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-            .foregroundStyle(palette.quiet).accessibilityHidden(true)
     }
 
     private var divider: some View {
@@ -490,39 +590,51 @@ struct MobileHomeView: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 0) {
             tabButton(.chats, icon: "bubble.left.and.bubble.right")
             tabButton(.activity, icon: "waveform.path")
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 7)
-        .background(palette.surface)
-        .overlay(alignment: .top) { Rectangle().fill(palette.line).frame(height: 1).accessibilityHidden(true) }
+        .background(palette.surface, ignoresSafeAreaEdges: [])
+        .overlay(alignment: .top) {
+            Rectangle().fill(palette.line.opacity(0.65)).frame(height: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private func tabButton(_ choice: MobileHomeTab, icon: String) -> some View {
-        Button {
+        let selected = tab == choice
+        return Button {
             searchFocused = false
             cancelOpening()
             tab = choice
         } label: {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 22, weight: tab == choice ? .semibold : .regular))
-                Text(choice.rawValue).font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
+            VStack(spacing: 2) {
+                Image(systemName: icon)
+                    .font(.system(size: tabIconSize, weight: selected ? .semibold : .regular))
+                    .frame(height: tabIconSize + 2)
+                    .accessibilityHidden(true)
+                Text(choice.rawValue)
+                    .font(WolfpackType.font(11, relativeTo: .caption2, weight: selected ? .semibold : .medium))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 49)
-            .foregroundStyle(tab == choice ? palette.accent : palette.quiet)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .foregroundStyle(selected ? palette.accent : palette.quiet)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(tab == choice ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("mobile-tab-" + choice.rawValue.lowercased())
     }
 
     private func reload() async {
         do {
             let result = try await client.mobileNavigation(admin: admin)
-            guard !Task.isCancelled else { return }
+            // A concurrent refresh must not reorder the list under the pending selection.
+            guard !Task.isCancelled, opening == nil else { return }
             navigation = result
             updatePacks(result.packs.map {
                 .init(id: $0.id, name: $0.name, icon: $0.icon, paused: $0.paused == true ? 1 : 0, colorTheme: $0.colorTheme)
@@ -531,32 +643,82 @@ struct MobileHomeView: View {
         } catch WolfpackError.signedOut {
             if !Task.isCancelled { await signedOut() }
         } catch {
-            if !Task.isCancelled { self.error = "Couldn’t refresh chats. Your Packs are still available." }
+            if !Task.isCancelled, opening == nil { self.error = "Couldn’t refresh chats. Your Packs are still available." }
         }
     }
 
-    @MainActor private func beginOpening(_ name: String, _ action: @escaping () async throws -> Void) {
-        guard opening == nil else { return }
-        searchFocused = false
-        openingLabel = name
-        error = nil
-        opening = Task {
-            defer { if !Task.isCancelled { opening = nil; openingLabel = nil } }
-            do {
-                try await action()
-                if !Task.isCancelled { query = "" }
+    @MainActor private func selectChat(_ row: ChatOpeningRow, name: String, target: CommandCenterHome.Target?) {
+        guard canNavigate(), visible, tab == row.tab else { return }
+        let destination: CommandCenterHome.Target?
+        if let current = chatOpening, current.row == row {
+            switch current.phase {
+            case .waiting: return
+            case .loading:
+                cancelOpening()
+                UIAccessibility.post(notification: .announcement, argument: "Canceled opening \(current.name).")
+                return
+            case .failed: destination = current.target
             }
-            catch WolfpackError.signedOut { if !Task.isCancelled { await signedOut() } }
-            catch {
-                if !Task.isCancelled { self.error = "Couldn’t open " + name + ". Try again." }
+        } else {
+            destination = target
+        }
+        cancelOpening()
+        let attempt = ChatOpening(row: row, name: name, target: destination)
+        chatOpening = attempt
+        opening = Task {
+            guard !Task.isCancelled, chatOpening?.id == attempt.id else { return }
+            do {
+                let resolved: CommandCenterHome.Target
+                if let target = attempt.target { resolved = target }
+                else { resolved = try await client.setupChief() }
+                guard !Task.isCancelled, chatOpening?.id == attempt.id else { return }
+                guard canNavigate(), visible, tab == row.tab else { throw CancellationError() }
+                chatOpening?.target = resolved
+                // The root checks this task's cancellation before committing the exact Pack/thread.
+                try await openChat(resolved)
+                guard !Task.isCancelled, chatOpening?.id == attempt.id else { return }
+                chatOpening = nil
+                opening = nil
+                picker = nil
+                query = ""
+            } catch WolfpackError.signedOut {
+                guard !Task.isCancelled, chatOpening?.id == attempt.id else { return }
+                chatOpening = nil
+                opening = nil
+                await signedOut()
+            } catch is CancellationError {
+                guard chatOpening?.id == attempt.id else { return }
+                chatOpening = nil
+                opening = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                failOpening(attempt.id)
             }
         }
+    }
+
+    @MainActor private func watchOpening(_ id: UUID) async {
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        guard !Task.isCancelled, let attempt = chatOpening, attempt.id == id, opening != nil else { return }
+        chatOpening?.phase = .loading
+        UIAccessibility.post(notification: .announcement, argument: "Opening \(attempt.name). Activate again to cancel.")
+        do { try await Task.sleep(for: .milliseconds(7_750)) } catch { return }
+        guard !Task.isCancelled else { return }
+        failOpening(id)
+    }
+
+    private func failOpening(_ id: UUID) {
+        guard let attempt = chatOpening, attempt.id == id, opening != nil else { return }
+        opening?.cancel()
+        opening = nil
+        chatOpening?.phase = .failed
+        UIAccessibility.post(notification: .announcement, argument: "Couldn’t open \(attempt.name). Activate again to retry.")
     }
 
     private func cancelOpening() {
         opening?.cancel()
         opening = nil
-        openingLabel = nil
+        chatOpening = nil
     }
 
     @MainActor private func assignAlpha(_ contact: MobileNavigation.Contact, in project: MobileNavigation.Project) async {
@@ -579,6 +741,70 @@ struct MobileHomeView: View {
     }
 }
 
+enum ChatOpeningRow: Equatable {
+    case chief, alpha(String, String?), recent(String)
+    case searchContact(String, String), searchGroup(String, String)
+    case pickerContact(String, String), pickerGroup(String, String)
+    case activityWork(String), activityOutcome(String), activityDeck
+
+    var tab: MobileHomeTab {
+        switch self {
+        case .activityWork, .activityOutcome, .activityDeck: .activity
+        default: .chats
+        }
+    }
+}
+
+enum ChatOpeningPhase {
+    case waiting, loading, failed
+
+    var status: String {
+        switch self {
+        case .waiting: ""
+        case .loading: "Opening chat"
+        case .failed: "Couldn’t open chat"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .waiting: ""
+        case .loading: "Cancel opening this chat"
+        case .failed: "Retry opening this chat"
+        }
+    }
+}
+
+/// The row remains the same button and the symbol always occupies the same slot.
+struct ChatOpeningIndicator: View {
+    let phase: ChatOpeningPhase?
+    let palette: WolfpackPalette
+
+    private var symbol: String {
+        switch phase {
+        case nil, .waiting: "chevron.right"
+        case .loading: "stop.circle"
+        case .failed: "arrow.clockwise.circle"
+        }
+    }
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle((phase?.status.isEmpty ?? true) ? palette.quiet : palette.accent)
+            .frame(width: 22, height: 22)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    func chatOpeningAccessibility(_ phase: ChatOpeningPhase?, unread: Int = 0, detail: String = "") -> some View {
+        let parts = [detail, unread > 0 ? "\(unread) unread" : "", phase?.status ?? ""]
+        return accessibilityValue(parts.filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityHint(phase?.hint ?? "")
+    }
+}
+
 private struct MobileContactPicker: View {
     let projects: [MobileNavigation.Project]
     let scoped: Bool
@@ -586,6 +812,8 @@ private struct MobileContactPicker: View {
     let palette: WolfpackPalette
     let busy: Bool
     let close: () -> Void
+    let openingPhase: (ChatOpeningRow) -> ChatOpeningPhase?
+    let cancelOpening: () -> Void
     let createPack: (() -> Void)?
     let openProject: (MobileNavigation.Project) -> Void
     let select: (MobileNavigation.Project, MobileNavigation.Contact) -> Void
@@ -652,6 +880,7 @@ private struct MobileContactPicker: View {
                                     .padding(.top, 18)
                             }
                             ForEach(contacts) { contact in
+                                let phase = openingPhase(.pickerContact(project.id, contact.id))
                                 Button { select(project, contact) } label: {
                                     HStack(spacing: 12) {
                                         WolfpackFace(color: contact.color ?? "coral", glasses: contact.glasses ?? false)
@@ -665,16 +894,19 @@ private struct MobileContactPicker: View {
                                             Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.accent)
                                                 .accessibilityLabel("Current Alpha")
                                         }
+                                        if !assign { ChatOpeningIndicator(phase: phase, palette: palette) }
                                     }
                                     .frame(minHeight: 68)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(busy)
+                                .chatOpeningAccessibility(phase)
                                 .accessibilityIdentifier("mobile-contact-" + contact.id)
                                 Divider().overlay(palette.line).accessibilityHidden(true)
                             }
                             ForEach(groups) { group in
+                                let phase = openingPhase(.pickerGroup(project.id, group.id))
                                 Button { selectGroup(project, group) } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: "person.2.fill")
@@ -684,13 +916,13 @@ private struct MobileContactPicker: View {
                                             .accessibilityHidden(true)
                                         Text(group.name).font(WolfpackType.font(17, relativeTo: .headline))
                                         Spacer(minLength: 0)
-                                        Image(systemName: "chevron.right").foregroundStyle(palette.quiet)
-                                            .accessibilityHidden(true)
+                                        ChatOpeningIndicator(phase: phase, palette: palette)
                                     }
                                     .frame(minHeight: 68)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .chatOpeningAccessibility(phase)
                                 .accessibilityIdentifier("mobile-group-" + group.id)
                                 Divider().overlay(palette.line).accessibilityHidden(true)
                             }
@@ -709,6 +941,7 @@ private struct MobileContactPicker: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .onChange(of: query) { cancelOpening() }
         .padding(.horizontal, 20)
         .foregroundStyle(palette.ink)
         .background(palette.canvas)

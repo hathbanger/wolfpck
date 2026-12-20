@@ -12,7 +12,7 @@ The runtime is **wolfpackd**, a headless Node server that runs at login under la
 | Slack owner DMs | Slack | [Slack](Server.md#slack-owner-dms-and-channel-operators) |
 | `wolfpackctl` and the HTTP API | Scripts and other agents | [docs/Server.md](Server.md) |
 
-Shared pages, Council watch links and guest invites are served on the public port, at the public address you configure ([public address](Server.md#public-address)). Remote sign-in uses passkeys and per-device credentials ([devices and access](Server.md#devices-and-access)).
+Shared pages, Council watch links and guest invites are served on the public port, at the public address you configure ([public address](Server.md#public-address)). Pages can be limited to people who sign in with Google or GitHub ([signed-in pages](Server.md#signed-in-pages)). Remote sign-in uses passkeys and per-device credentials ([devices and access](Server.md#devices-and-access)).
 
 ## Find your way around
 
@@ -99,6 +99,8 @@ To leave a message with an agent, write `Share the message with Joey when asked:
 
 An agent carries its Pack profile into personal and teammate conversations. An owner can set several details in one personal message, for example “Your preferred review method is a paper walkthrough. Your specialty is typography.” Each field keeps its source and can be updated independently. A teammate asking about the agent receives an answer from that agent’s current Pack profile. You can name your own fields with “For your Pack profile: handoff cadence: every Thursday”. A bookmark on the original message and **Agent details → Remembered in chat** let you inspect or remove the detail. Direct assignments update the same field. The private notebook has its own sharing controls.
 
+To change how an agent works, open **Agent details → Therapy for <name>**. Describe what went wrong. The agent reviews its recent runs, names the cause and proposes the smallest change to its instructions, notebook or profile. The panel shows the change as a diff, with a rehearsal of the current and proposed instructions against the incident. **Apply fix** saves it as a new version, and **Restore** brings back an earlier one. After a fix is applied, the agent's next relevant runs are checked against it. The Pack Alpha runs the same sessions with its teammates when you correct one in chat or a teammate keeps hitting the same denial, and sends each fix to you for approval. See [Agent therapy](Agent_Therapy.md).
+
 Right-click a chat message to copy it or delete it from your transcript. From an empty composer, ↑ highlights the latest message. ↑ and ↓ move between messages, Delete or Backspace removes the highlighted message, and Escape returns to writing. Undo restores the message. Removing a bubble from the transcript keeps the underlying task and agent history.
 
 Right-click an agent in the sidebar and choose **Delete…** to remove them from the active roster. The confirmation explains what is retained. **Settings → Removed agents → Restore** brings back the same history, files and identity.
@@ -142,6 +144,8 @@ After adding a recommended agent, choose **Start first assignment** on its card 
 ## Assign a goal
 
 Ask a question or give an agent a goal in its personal chat, such as “Prepare a crew handover for the Aurora pilot. Include the confirmed dispatch station.” If another Pack member has relevant expertise, the agent can choose that member, ask a question and use the answer in its own reply to you. Give each agent a descriptive role so the others can find the right person. Click the activity in chat to read the pair conversation.
+
+Agents write to you in one shared owner voice (`ownerReplyStyle` in `runtime/prompts.ts`). A new ask gets one short acknowledgement that says what the agent is doing first, such as “On it. I’m reading that task first.” After that the agent writes only when something lands, when it needs a specific decision or approval (with the link and any deadline), or when the plan changes. Messages stay to two or three plain sentences, about 400 characters. Commit SHAs, receipt and task IDs, tool names and teammate bookkeeping stay out of chat; the PR or a linked Page carries the evidence. A recurring routine says once that it stays quiet unless something lands or needs you. Ask for detail when you want it. Teammate handoffs, consultations and receipts keep their full precision.
 
 **+ → Assign a goal** marks any wording as an assignment. You can also type `/goal` followed by the brief. For ordinary questions the lead can consult up to three specialists in parallel within the original job budget, even when you leave the choice of teammates to it. Click a specialist’s name in the chat to see their exchange. The lead brings the findings back in one reply. Ask it to work alone for an independent answer. Manage **Consult a teammate** for the Pack or individual members in the Toolkit.
 

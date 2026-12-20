@@ -42,3 +42,22 @@ export function packColorStyle(value: unknown): CSSProperties {
     '--pack-accent': `light-dark(${light[8]}, ${dark[8]})`,
   } as CSSProperties
 }
+
+/** Desktop chat surfaces, derived from the existing saved Pack color. */
+export function packChatPalette(value: unknown, mode: 'light' | 'dark') {
+  const color = packColors.find(option => option.id === value)
+  const colors = palettes.find(([id]) => id === color?.[mode])?.[3]
+  if (!colors) return mode === 'light'
+    ? { menu: '#efeeeb', transcript: '#fcfcfb', composer: '#f5f4f1', bubble: '#f0f0ee', hover: '#e4e3df', line: '#d3d1ca', quiet: '#595751', accent: '#245ab5' }
+    : { menu: '#191918', transcript: '#20201f', composer: '#292928', bubble: '#2c2c2a', hover: '#373736', line: '#484845', quiet: '#b7b6b0', accent: '#a3c4ff' }
+  const [canvas, menu, surface, , quiet, line, bubble, hover, accent] = colors
+  return { menu, transcript: mode === 'light' ? surface : canvas,
+    composer: mode === 'light' ? canvas : surface, bubble, hover, line, quiet, accent }
+}
+
+export function packChatStyle(value: unknown): CSSProperties {
+  const light = packChatPalette(value, 'light')
+  const dark = packChatPalette(value, 'dark')
+  return Object.fromEntries((Object.keys(light) as (keyof typeof light)[])
+    .map(key => [`--pack-chat-${key}`, `light-dark(${light[key]}, ${dark[key]})`])) as CSSProperties
+}

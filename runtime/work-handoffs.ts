@@ -64,7 +64,7 @@ export function consultationReplies(p: Pack, task: string, ids: string[], audien
        and e.rowid > (select boundary from private_revisions where member=lead.owner order by rowid desc limit 1)
        and not exists(select 1 from working_exposures where segment=s.id)
        and not exists(select 1 from hidden_messages where event=e.id)
-       and not exists(select 1 from expired_source_tasks where task=source.id)
+       and not expired_task(source.id)
      order by e.rowid`,
     JSON.stringify(ids), task,
   )
@@ -82,7 +82,7 @@ export function consultationReplies(p: Pack, task: string, ids: string[], audien
       and json_extract(s.manifest,'$.privateRevision') is null and coalesce(json_extract(s.manifest,'$.privatePeerReply'),0)=0
       and not exists(select 1 from working_exposures where segment=s.id)
       and not exists(select 1 from hidden_messages where event=e.id)
-      and not exists(select 1 from expired_source_tasks where task=child.id)
+      and not expired_task(child.id)
     order by e.rowid`, task, task, JSON.stringify(ids))
   const confidential = /\b(?:private|confidential|between us|off the record|do not share|don['’]t share|secret)\b/i
   return [...rows,...results].flatMap(({ id, text, input, segment, author, readOnly }) => {

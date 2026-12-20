@@ -3,8 +3,9 @@ import Foundation
 import OSLog
 import WolfpackKit
 
-/// A protected preview of the last open conversation. The runtime supplies the
-/// full Pack view on connect. Work state and other threads stay off disk.
+/// A protected preview of the last open conversation, and the last Pack view the
+/// runtime sent for each recently opened Pack, so a Pack opens before the network
+/// answers. The runtime's view replaces both on connect.
 actor ChatStartupCache {
     struct Scope: Sendable {
         let file: URL
@@ -13,6 +14,7 @@ actor ChatStartupCache {
         var readingFile: URL { file.deletingPathExtension().appendingPathExtension("reading.json") }
         var selectionsFile: URL { file.deletingPathExtension().appendingPathExtension("selections.json") }
         var savedMessagesFile: URL { file.deletingPathExtension().appendingPathExtension("saved-messages.json") }
+        var packsFolder: URL { file.deletingPathExtension().appendingPathExtension("packs").appendingPathComponent(role, isDirectory: true) }
 
         init(server: URL, session: DeviceSession) {
             let hash = SHA256.hash(data: Data((server.absoluteString + "\n" + session.device.id).utf8))
@@ -40,6 +42,39 @@ actor ChatStartupCache {
 
     private let logger = Logger(subsystem: "dev.wolfpck.app", category: "ChatStartup")
     private var cleared: Set<URL> = []
+    private var packSaves: [URL: Date] = [:]
+    private static let packLimit = 6
+    private static let packSaveInterval: TimeInterval = 20
+
+    private func packFile(_ pack: String, in scope: Scope) -> URL? {
+        guard let id = UUID(uuidString: pack) else { return nil }
+        return scope.packsFolder.appendingPathComponent(id.uuidString.lowercased()).appendingPathExtension("json")
+    }
+
+    func loadSnapshot(pack: String, in scope: Scope) -> PackSnapshot? {
+        guard !cleared.contains(scope.file), let file = packFile(pack, in: scope),
+              let data = try? Data(contentsOf: file) else { return nil }
+        return PackSnapshot.cached(from: data)
+    }
+
+    func saveSnapshot(_ raw: JSONValue, pack: String, in scope: Scope, now: Date = .now) {
+        guard !Task.isCancelled, !cleared.contains(scope.file), let file = packFile(pack, in: scope) else { return }
+        if let last = packSaves[file], now.timeIntervalSince(last) < Self.packSaveInterval { return }
+        packSaves[file] = now
+        do {
+            try write(raw, to: file)
+            let folder = file.deletingLastPathComponent()
+            let saved = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])
+            let byAge = saved.sorted {
+                let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return a > b
+            }
+            for old in byAge.dropFirst(Self.packLimit) { remove(old) }
+        } catch {
+            logger.error("Could not save the Pack view.")
+        }
+    }
 
     private struct UnreadRecord: Codable {
         let role: String
@@ -183,6 +218,8 @@ actor ChatStartupCache {
             remove(scope.readingFile)
             remove(scope.selectionsFile)
             remove(scope.savedMessagesFile)
+            remove(scope.file.deletingPathExtension().appendingPathExtension("packs"))
+            packSaves = [:]
         }
         remove(scope.file)
     }

@@ -166,6 +166,7 @@ export function Rail({
   openArchive,
   modal,
   nav,
+  openWolfChat,
   onRemove,
   inspect,
   jumpToLatest,
@@ -191,7 +192,8 @@ export function Rail({
   openArchive: () => void
   togglePack: () => void
   modal: (s: string) => void
-  nav: (s: string, latest?: boolean) => void
+  nav: (s: string) => void
+  openWolfChat: (thread: string) => void
   jumpToLatest: () => void
   inspect: (a: Row) => void
   setColor: (a: Row, color: AgentColor) => void
@@ -358,7 +360,7 @@ export function Rail({
           }
         }}
         onClick={() => {
-          if (!selected && personal) nav(personal, true)
+          if (personal) openWolfChat(personal)
         }}
         onDoubleClick={() => {
           if (selected) jumpToLatest()
@@ -421,7 +423,12 @@ export function Rail({
       )}
       <div className="rail-members">
         {pack && (!groupsReady ? (
-          <p className="rail-group-status" role="status">Loading group chats…</p>
+          <div className="rail-den-group">
+            <div className="rail-den rail-group-loading" role="status">
+              <span className="rail-group-loading-label">Loading group chats…</span>
+              <span className="rail-group-loading-bars" aria-hidden="true" />
+            </div>
+          </div>
         ) : !groupChats.length ? (
           <div className="rail-den-group">
             <button type="button" className="rail-den rail-group-action" disabled={!canCreateGroup}
@@ -508,10 +515,6 @@ export function Rail({
                 </div>
               )
             })}
-            <button type="button" className="rail-den" onClick={() => setDenName('')}>
-              <Plus aria-hidden="true" />
-              <span>Add Den</span>
-            </button>
           </>}
         </div>
         {wide && pack && <div className="rail-rule rail-rule-compact" aria-hidden="true" />}
@@ -524,6 +527,14 @@ export function Rail({
             <UserRoundPlus />
             Add agent
           </button>
+          {data && <button type="button" onClick={(event) => {
+            // Return focus to Create when the dialog closes, not to the hidden menu item.
+            event.currentTarget.closest('details')?.querySelector('summary')?.focus()
+            setDenName('')
+          }}>
+            <House aria-hidden="true" />
+            Add Den
+          </button>}
           <button
             disabled={!canCreateGroup}
             aria-description={groupsReady && !canCreateGroup ? groupChatRequirement : undefined}

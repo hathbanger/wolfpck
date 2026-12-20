@@ -4,7 +4,42 @@ import { toolCallActivity } from './toolkit/schema.ts'
 
 export const taskTraceSchema = `
 CREATE TABLE IF NOT EXISTS task_thoughts(id INTEGER PRIMARY KEY, task TEXT NOT NULL, segment TEXT, at INTEGER NOT NULL, text TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS task_thoughts_task ON task_thoughts(task, id);`
+CREATE INDEX IF NOT EXISTS task_thoughts_task ON task_thoughts(task, id);
+CREATE TABLE IF NOT EXISTS task_public_updates(id INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, at INTEGER NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS task_public_updates_recent ON task_public_updates(task, at DESC, id DESC);`
+
+const feedLimit = 7
+
+export function recordPublicTaskUpdate(p: Pack, task: string, raw: unknown, at = Date.now()) {
+  if (typeof raw !== 'string') return
+  const text = scrub(raw).replace(/\s+/g, ' ').trim()
+  if (!text) return
+  const line = text.length > 180 ? text.slice(0, 179).trimEnd() + '…' : text
+  const last = p.rows('select text from task_public_updates where task=? order by at desc,id desc limit 1', task)[0]
+  if (last?.text === line) return
+  p.run('insert into task_public_updates(task,at,text) values(?,?,?)', task, at, line)
+  p.run(`delete from task_public_updates where task=? and id in
+    (select id from task_public_updates where task=? order by at desc,id desc limit -1 offset ?)`, task, task, feedLimit)
+}
+
+export type TaskFeedItem =
+  | { id: string; kind: 'update'; at: number; text: string }
+  | { id: string; kind: 'tool'; at: number; tool: string; outcome: string }
+
+export function taskFeedActivity(p: Pack, task: string): TaskFeedItem[] {
+  const t = p.one('select root,state from tasks where id=?', task)
+  const updates: TaskFeedItem[] = p.rows(`select id,at,text from task_public_updates
+    where task=? order by at desc,id desc limit ?`, task, feedLimit)
+    .reverse() // Preserve insertion order for public updates with the same timestamp.
+    .map(r => ({ id: 'update:' + r.id, kind: 'update', at: r.at, text: r.text }))
+  const tools: TaskFeedItem[] = p.rows(`select k.id,k.at,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
+    where k.root=? and s.task=? and ${toolCallActivity} order by k.at desc,k.rowid desc limit ?`, t.root, task, feedLimit)
+    .map(r => ({ id: 'tool:' + r.id, kind: 'tool', at: r.at, tool: r.tool,
+      outcome: ['running','queued'].includes(r.outcome) && ['completed','cancelled','interrupted','blocked','failed'].includes(t.state)
+        ? t.state === 'cancelled' || t.state === 'interrupted' ? t.state : 'unknown'
+        : r.outcome }))
+  return [...updates, ...tools].sort((a, b) => a.at - b.at)
+}
 
 const thoughtLimit = 600
 const thoughtsPerTask = 400

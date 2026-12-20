@@ -17,6 +17,7 @@ import { slackChannelId, slackTimestamp, slackUser } from './slack-ids.ts'
 export { slackChannelId, slackTimestamp, slackUser } from './slack-ids.ts'
 export const slackChannelPolicy = z.strictObject({
   id: slackChannelId,
+  name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/).optional(),
   app: z.string().regex(/^A[A-Z0-9]+$/),
   bot: slackUser,
   repository: z.string().regex(/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i).transform(value => value.toLowerCase()),
@@ -55,15 +56,27 @@ type Request = Scope & { user: string; app: string }
 
 const conversation = ({team, channel, root}: Scope) => [team, channel, root].join(':')
 
-export function currentSlackChannel(p: Pack, scope: Omit<Scope,'root'>): Policy | undefined {
+function configuredSlackChannel(p: Pack) {
   const file = resolve(p.dir,'../../server/slack.json')
   try {
     if (statSync(file).mode & 0o077) return
     const config = JSON.parse(readFileSync(file,'utf8'))
-    if (config.team !== scope.team || config.pack !== p.id || config.thread !== scope.thread) return
+    if (config.pack !== p.id || typeof config.team !== 'string' || typeof config.thread !== 'string') return
     const policy = slackChannelPolicy.parse(config.channel)
-    if (slackChannelIds(policy).includes(scope.channel)) return policy
+    return {team:config.team as string,thread:config.thread as string,policy}
   } catch { /* Missing or revoked connection. */ }
+}
+
+export function currentSlackChannel(p: Pack, scope: Omit<Scope,'root'>): Policy | undefined {
+  const config = configuredSlackChannel(p)
+  if (config?.team === scope.team && config.thread === scope.thread && slackChannelIds(config.policy).includes(scope.channel)) return config.policy
+}
+
+export function namedSlackReportChannel(p: Pack, thread: string) {
+  const config = configuredSlackChannel(p)
+  if (config?.thread !== thread || !config.policy.name) return
+  const {id, name, app, bot, repository} = config.policy
+  return {team:config.team,thread,channel:id,name,app,bot,repository}
 }
 
 // The connector's existing paired owner is the only Slack identity allowed to

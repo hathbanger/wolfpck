@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { Pack } from '../runtime/store.ts'
 import { aegisProfile, gaugeProfile, installAegis } from '../runtime/workshop/crew.ts'
 import { installHomebaseAuditor } from '../runtime/workshop/homebase-audit.ts'
+import { installPermissionsResident, permissionsResident, permissionsResidentRole } from '../runtime/workshop/permissions-resident.ts'
+import { conversationMode } from '../runtime/conversation-profile.ts'
 import { installReviews } from '../runtime/workshop/reviews.ts'
 import { createWorkshop, developmentCheckout, workshopIdentity } from '../runtime/workshop/workspace.ts'
 
@@ -70,10 +72,41 @@ test('a name collision cannot register an unrelated Workshop member', t => {
   assert.equal(agent(workshop, gauge).role, gaugeProfile.role)
 })
 
-test('fresh Workshop provisions the five role-based crew identities', t => {
+test('fresh Workshop provisions the six role-based crew identities', t => {
   const { workshop } = fixture(t)
   installReviews(workshop)
   installHomebaseAuditor(workshop)
+  installPermissionsResident(workshop)
   assert.deepEqual(workshop.rows('select name from active_agents order by name').map(agent => agent.name),
-    ['Aegis', 'Dexter', 'Gauge', 'Sage', 'Sweep'])
+    ['Aegis', 'Dexter', 'Gauge', 'Latch', 'Sage', 'Sweep'])
+})
+
+
+test('Workshop permissions identity is dedicated, execution-first, and durable without name-based privilege adoption', t => {
+  const { workshop, other, restart } = fixture(t)
+  const custom = workshop.agent('Latch', permissionsResidentRole, 'L', binding)
+  const outside = other.agent('Latch', permissionsResidentRole, 'L', binding)
+  assert.equal(installPermissionsResident(other),undefined)
+  assert.equal(permissionsResident(other),undefined)
+  const resident = installPermissionsResident(workshop)!
+  assert.notEqual(resident.member,owner(workshop,custom))
+  assert.notEqual(resident.member,owner(other,outside))
+  assert.equal(agent(workshop,resident.member).name,'Latch 2')
+  assert.equal(agent(workshop,resident.member).role,permissionsResidentRole)
+  assert.equal(conversationMode(workshop,resident.member),'execute')
+  assert.match(workshop.one('select description from teammate_profiles where member=?',resident.member).description,/On-call Workshop specialist/)
+  assert.deepEqual(installPermissionsResident(workshop),resident)
+  assert.deepEqual(permissionsResident(workshop),resident)
+  const count=workshop.one('select count(*) n from agents').n
+  workshop.run('update agents set name=?,role=? where id=?','Key Lead','Owner-customized permissions role',resident.member)
+  const reopened=restart()
+  assert.deepEqual(installPermissionsResident(reopened),resident)
+  assert.equal(reopened.one('select count(*) n from agents').n,count)
+  assert.equal(agent(reopened,resident.member).name,'Key Lead')
+  assert.equal(agent(reopened,resident.member).role,'Owner-customized permissions role')
+  assert.equal(permissionsResident(other),undefined)
+  reopened.removeMember(resident.member)
+  assert.equal(permissionsResident(reopened),undefined)
+  assert.equal(installPermissionsResident(reopened),undefined)
+  assert.equal(reopened.one('select count(*) n from agents').n,count)
 })

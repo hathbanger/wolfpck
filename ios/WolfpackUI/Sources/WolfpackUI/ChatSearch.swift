@@ -41,15 +41,18 @@ public struct WolfpackPackChatSearch {
     let preferences: Binding<Preferences>
     let returnAnchor: String?
     let read: @Sendable () -> [Message]
+    let remote: (@Sendable (String) async -> [Message])?
     let open: (String, String) -> Bool
 
     public init(revision: Int, preferences: Binding<Preferences>, returnAnchor: String? = nil,
                 read: @escaping @Sendable () -> [Message],
+                remote: (@Sendable (String) async -> [Message])? = nil,
                 open: @escaping (String, String) -> Bool) {
         self.revision = revision
         self.preferences = preferences
         self.returnAnchor = returnAnchor
         self.read = read
+        self.remote = remote
         self.open = open
     }
 }
@@ -185,6 +188,14 @@ struct ChatSearch: View {
             guard !Task.isCancelled else { return }
             results = matches
             searched = query
+            guard query.pack, let remote = packSearch?.remote else { return }
+            let found = Match.find(query.term, in: await remote(query.term))
+            guard !Task.isCancelled, searched == query else { return }
+            let known = Set(results.map(\.id))
+            let older = found.filter { !known.contains($0.id) }
+            if !older.isEmpty {
+                results = (results + older).sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+            }
         }
     }
 

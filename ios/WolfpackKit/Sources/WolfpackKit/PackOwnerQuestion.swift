@@ -23,8 +23,8 @@ public enum PackOwnerQuestion: Equatable, Sendable {
         switch card["state"]?.string {
         case "pending" where task.state == "waiting_for_input" && !rootCancelled:
             self = .pending
-        case "submitted" where origin != nil && event.thread != task.thread:
-            // The answer event lives in the worker's thread; show its receipt on the mirrored card.
+        case "submitted":
+            // Keep the receipt on the original card, including a card mirrored from a worker.
             guard let answer = card["answer"]?["answer"]?.string, !answer.isEmpty else { return nil }
             self = .answered(answer)
         default:

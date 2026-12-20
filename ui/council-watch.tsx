@@ -1,6 +1,5 @@
 import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Landmark } from 'lucide-react'
 import { Face } from './Chrome'
 import type { Row } from './cards'
 import { ChatReply } from './ChatReply'
@@ -114,7 +113,7 @@ function Watch() {
   if (link === 'gone')
     return (
       <section className="empty council-watch-gone" role="status">
-        <Landmark size={24} />
+        <Face mark />
         <h2>This watch link is no longer available</h2>
         <p>Ask the person who shared it for a new link.</p>
       </section>
@@ -129,7 +128,7 @@ function Watch() {
     <main>
       <header className="titlebar">
         <div className="pack-title">
-          <Landmark size={14} /> Wolfpack Council
+          <Face mark /> Wolfpack Council
         </div>
         <h1 className="council-watch-name">
           {data.name}

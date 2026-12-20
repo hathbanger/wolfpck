@@ -115,6 +115,7 @@ function wolfpackd(o) {
     if (managed) {
       disconnect(at)
     } else if (o.remote || worker?.connected) {
+      o.onDisconnect?.()
       setTimeout(() => {
         if (events === controller && !controller.signal.aborted && !stopping) void listen(at)
       }, 1000)
@@ -124,6 +125,7 @@ function wolfpackd(o) {
   function disconnect(at) {
     if (endpoint === at) endpoint = null
     if (!managed || stopping) return
+    o.onDisconnect?.()
     events?.abort()
     for (const controller of controllers.values()) controller.abort()
     controllers.clear()
@@ -187,11 +189,15 @@ function wolfpackd(o) {
     } finally {
       controllers.delete(event.id)
     }
-    await fetch(at.url + '/v1/broker/' + event.id, {
-      method: 'POST',
-      headers: { authorization: 'Bearer ' + at.token, 'content-type': 'application/json' },
-      body: JSON.stringify(reply),
-    }).catch(() => {})
+    try {
+      const acknowledgement=await fetch(at.url + '/v1/broker/' + event.id, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + at.token, 'content-type': 'application/json' },
+        body: JSON.stringify(reply),
+        ...(['desktopPreviewShow','desktopPreviewConfirm'].includes(event.op) && {signal:AbortSignal.timeout(10000)}),
+      })
+      if (!acknowledgement.ok) o.onBrokerDeliveryFailure?.(event.op,event.args,reply)
+    } catch { o.onBrokerDeliveryFailure?.(event.op,event.args,reply) }
   }
 
   function opened(at) {

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron, chromium, expect, type Page } from '@playwright/test'
 import { secretStore } from '../runtime/secrets.ts'
-import { startServer } from '../server/main.ts'
+import { startServer } from '../server/daemon.ts'
 
 const temp = mkdtempSync(join(tmpdir(), 'wolfpack-provider-env-'))
 const root = join(temp, 'daemon')

@@ -155,3 +155,14 @@ test('a seat never takes over an agent it did not create and waits for a running
     close()
   }
 })
+
+test('a seat loads without a council by borrowing the newest teammate’s model', () => {
+  const { p, close } = fixture()
+  try {
+    const loaded = loadSeat(p, { markdown: seatFile() })
+    assert.equal(loaded.seated, false)
+    assert.equal(JSON.parse(p.one('select binding from agents where id=?', loaded.member).binding).model, 'fixture')
+  } finally {
+    close()
+  }
+})

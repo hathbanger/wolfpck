@@ -2284,6 +2284,41 @@ input[type='file'] {
 .path-picker-list button:hover, .path-picker-list button.chosen { background: var(--hover, #8881); }
 .path-picker-empty { padding: 12px; opacity: 0.7; }
 
+/* Only the active desktop Pack chat owns these surface tokens. */
+.pack-shell[data-pack-chat] > .packs-column,
+.pack-shell[data-pack-chat] > .app > :is(.rail, main) {
+  --quiet: var(--pack-chat-quiet);
+  --line: var(--pack-chat-line);
+  --hover: var(--pack-chat-hover);
+  --blue: var(--pack-chat-accent);
+}
+.pack-shell[data-pack-chat] > .packs-column,
+.pack-shell[data-pack-chat] > .app > .rail {
+  --rail: var(--pack-chat-menu);
+}
+.pack-shell[data-pack-chat] > .app > main {
+  --canvas: var(--pack-chat-transcript);
+  --bubble: var(--pack-chat-bubble);
+  background: var(--canvas);
+}
+.pack-shell[data-pack-chat] .chat-composer-dock > .composer {
+  background: var(--pack-chat-composer);
+}
+.pack-shell[data-pack-chat] .composer textarea::placeholder,
+.pack-shell[data-pack-chat] .titlebar > .pack-title,
+.pack-shell[data-pack-chat] .transcript .reply-body :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--quiet);
+}
+.pack-shell[data-pack-chat] .transcript :is(.reply-body a[href], .reply-memory):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.pack-shell[data-pack-chat] .rail .rail-agent.selected:not([data-file-over]) {
+  background: var(--hover);
+  box-shadow: inset 3px 0 var(--blue);
+}
+
 /* Pack identity colors follow appearance without replacing the global palette. */
 .pack-shell :is(.rail-agent, .identity, .by, .group-room-members) .face:not(:has(.chief-portrait)) {
   background: var(--pack-avatar, var(--surface));
@@ -2331,3 +2366,10 @@ input[type='file'] {
   outline: 2px solid var(--pack-accent);
   outline-offset: -2px;
 }
+
+.entry.sending {
+  opacity: 0.6;
+  transition: opacity 0.2s ease;
+}
+.operator-lane { display:flex; justify-content:flex-end; min-width:0 }
+.operator-lane .activity { font-size:12px; padding:4px 10px }

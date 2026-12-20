@@ -68,7 +68,7 @@ function useDashboard(pack: string) {
       stop()
     }
   }, [pack])
-  return { view, error }
+  return { view, error, setView }
 }
 
 function DeliveryList({ rows, chat, compact = false }: {
@@ -116,16 +116,27 @@ export function PackDashboard({ pack, info, agents, network, go, chat }: {
   go: (page: string) => void
   chat: (thread: string) => void
 }) {
-  const { view, error } = useDashboard(pack)
+  const { view, error, setView } = useDashboard(pack)
   const [selected, setSelected] = useState<string>()
   const [filter, filterBy] = useState('all')
   const [outcomeLinkFailed, setOutcomeLinkFailed] = useState(false)
+  const [hiringSaving, setHiringSaving] = useState(false)
+  const [hiringError, setHiringError] = useState(false)
   const members = useMemo(() => new Map(agents.map(agent => [agent.id, agent])), [agents])
   if (!view) return <p className="dash-loading" role="status">
     {error ? 'Couldn’t load Pack activity. Retrying…' : 'Connecting to Pack activity…'}
   </p>
 
-  const { metrics, peers, flow, traffic, routes, work, week, wins, sentryPrReviews, outcomes = [] } = view
+  const { metrics, peers, flow, traffic, routes, work, week, wins, sentryPrReviews, capacityHiring, outcomes = [] } = view
+  async function toggleCapacityHiring() {
+    if (!capacityHiring?.alpha || hiringSaving) return
+    setHiringSaving(true)
+    setHiringError(false)
+    try {
+      const policy = await api.command('packCapacityHiringSet', {pack, member:capacityHiring.alpha.member, enabled:!capacityHiring.enabled})
+      setView(current => current ? {...current,capacityHiring:policy} : current)
+    } catch { setHiringError(true) } finally { setHiringSaving(false) }
+  }
   const online = peers.filter(peer => peer.port).length
   const envelopes = (predicate: (row: Row) => boolean) =>
     flow.reduce((sum, row) => sum + (predicate(row) ? row.n : 0), 0)
@@ -283,19 +294,25 @@ export function PackDashboard({ pack, info, agents, network, go, chat }: {
         </>
       ) : (
         <>
-          <section className="dash-card">
+          <section className="dash-card" aria-label="Team workload">
             <header><div><UsersRound size={16} /><h3>Team workload</h3></div>
               <button type="button" onClick={() => go('Tasks')}>Open tasks <ArrowUpRight size={13} /></button>
             </header>
+            {capacityHiring?.alpha && <div className="dash-hiring-policy">
+              <div><strong>Automatic recruitment</strong><small>{capacityHiring.alpha.name} can add one specialist for a verified sustained shortage when enabled.</small></div>
+              <button type="button" aria-label="Automatic recruitment" aria-pressed={capacityHiring.enabled} disabled={hiringSaving} onClick={() => void toggleCapacityHiring()}>{capacityHiring.enabled ? 'Enabled' : 'Enable'}</button>
+            </div>}
+            {hiringError && <p className="dash-footnote" role="alert">Couldn’t change recruitment. Check owner access and refresh.</p>}
             {work.length ? <ul className="dash-roster">
               {work.map(row => {
-                const state = row.running ? 'Running' : row.needsInput ? 'Needs input' : row.queued ? 'Queued' : row.waiting ? 'Waiting' : 'Idle'
+                const state = row.availability === 'paused' ? 'Paused' : row.availability === 'at_capacity' ? 'At capacity' : row.availability === 'working' ? 'Working' : 'Available'
+                const activity = [row.running && `${count(row.running)} active`, row.queued && `${count(row.queued)} queued`, (row.waiting + row.needsInput) && `${count(row.waiting + row.needsInput)} waiting`, row.paused && `${count(row.paused)} paused`, row.needsReview && `${count(row.needsReview)} to review`].filter(Boolean).join(' · ')
                 const agent = members.get(row.id) ?? agents.find(agent => agent.name === row.name)
                 const thread = peers.find(peer => peer.id === agent?.id)?.thread
                 return <li key={row.id ?? row.name} data-state={state}>
-                  <Face agent={agent ?? row} busy={state === 'Running'} />
-                  <div><strong>{row.name}</strong><small>{count(row.completed)} completed</small></div>
-                  <span className="dash-agent-state"><i />{row.running > 1 ? row.running + ' running' : state}</span>
+                  <Face agent={agent ?? row} busy={row.running > 0} />
+                  <div><strong>{row.name}</strong><small>{activity || `${count(row.completedRoots)} completed`}</small></div>
+                  <span className="dash-agent-state"><i />{state}</span>
                   {thread && <button type="button" onClick={() => chat(thread)} aria-label={'Chat with ' + row.name}><ArrowUpRight size={14} /></button>}
                 </li>
               })}

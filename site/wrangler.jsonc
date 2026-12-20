@@ -2,7 +2,7 @@
   "name": "wolfpck-site",
   "compatibility_date": "2026-12-01",
   "main": "worker.js",
-  "assets": { "directory": "./public", "binding": "ASSETS", "not_found_handling": "none", "run_worker_first": ["/install", "/download/mac", "/releases/*"] },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "none", "run_worker_first": ["/install", "/download/mac", "/releases/*"] },
   "vars": { "RELEASE_REPO": "hathbanger/wolfpck" },
   "routes": [
     { "pattern": "wolfpck.app/*", "zone_name": "wolfpck.app" },

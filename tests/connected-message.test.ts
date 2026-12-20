@@ -35,6 +35,108 @@ test('outbound intent binds the named recipient and preserves exact owner wordin
   ]) assert.equal(connectedMessageIntent(text),undefined,text)
 })
 
+const exactSelfDM = 'Will you send me that link in a dm on slack?'
+
+test('contextual self-DMs bind me and one explicit provider without composing or redirecting',()=>{
+  assert.deepEqual(connectedMessageIntent(exactSelfDM),{
+    recipient:'me',literal:undefined,canCompose:false,via:undefined,channel:'slack',contextualLink:true,
+  })
+  assert.equal(connectedMessageIntent('Please DM me the page on Telegram.')?.channel,'telegram')
+  assert.equal(connectedMessageIntent('Message me that report in a Slack DM.')?.recipient,'me')
+  for (const text of [
+    '“Will you send me that link in a dm on slack?”',
+    'Do not send me that link in a DM on Slack.',
+    'Send me that link in a DM on Slack if approved.',
+    'Send me that link in a DM on Slack and Telegram.',
+    'Send me that link in a DM on Slack and Morgan.',
+    'Send me that link in a public Slack channel.',
+    'Have Nova send me that link in a DM on Slack.',
+  ]) assert.equal(connectedMessageIntent(text),undefined,text)
+})
+
+test('the contextual self-DM sends one exact stored link and receives one pinned provider receipt',async t=>{
+  const {Engine} = await import('../runtime/engine.ts')
+  const {publishPage,revokePage} = await import('../runtime/pages.ts')
+  const {reviewPerson,reviewedOwnerProfile} = await import('../runtime/people.ts')
+  const base=mkdtempSync(join(tmpdir(),'wp-contextual-self-link-')), pack=new Pack(join(base,'packs'),uuid(),'Acme')
+  const home=pack.agent('HathBot','Alpha','H',{provider:'ollama',model:'fixture'})
+  const member=pack.one('select owner from threads where id=?',home).owner
+  const before=process.env.WOLFPACK_PAGE_BASE
+  process.env.WOLFPACK_PAGE_BASE='https://reports.example.test'
+  t.after(()=>{
+    if (before===undefined) delete process.env.WOLFPACK_PAGE_BASE
+    else process.env.WOLFPACK_PAGE_BASE=before
+    pack.db.close();rmSync(base,{recursive:true,force:true})
+  })
+  pack.message(home,'Fixture report',true)
+  const report=pack.claim()!
+  const page=publishPage(pack,member,report.id,{title:'Fixture report',summary:'One fictional result.',sections:[{heading:'Result',body:'Fictional.'}]})
+  pack.event(home,report.id,member,'text',{text:`Report: [read it](${page.url})`})
+  pack.finish(report,'completed')
+  const request = (channel:string, quote?:string) => {
+    pack.message(home,exactSelfDM.replace('slack',channel),true,undefined,false,undefined,quote,undefined,{connectedOwner:true,requestKey:uuid()})
+    return pack.claim()!
+  }
+  const task=request('slack')
+  assert.equal(connectedDeliveryRequests(pack,task.id,home,false,false,false)[0]?.literal,page.url)
+  const choices=[{id:pack.id,name:'Acme'}]
+  const contact=reviewPerson(base,{action:'save',fields:{name:'Fixture Owner',aliases:['Hath'],
+    memberships:[{pack:pack.id,context:'',email:'',telegram:'',github:''}]}},choices)
+  assert.equal(reviewedOwnerProfile(base,pack.id),undefined,'Aliases alone are not owner identity.')
+  assert.throws(()=>reviewPerson(base,{action:'setOwner',id:contact.id,version:2},choices),/person changed/)
+  reviewPerson(base,{action:'setOwner',id:contact.id,version:1},choices)
+  assert.deepEqual(reviewedOwnerProfile(base,pack.id),{name:'Fixture Owner',aliases:['Hath']})
+  assert.equal(reviewedOwnerProfile(base,uuid()),undefined)
+  const cardID=pack.askOwner(task,'Did you mean your own DM?')
+  pack.run("update tasks set state='waiting_for_input' where id=?",task.id)
+  pack.answerAssignmentQuestion({...pack.one('select * from cards where id=?',cardID),thread:home},'@hath')
+  const resumed=pack.claim()!
+  assert.equal(resumed.id,task.id)
+  const conversation:string[]=[]
+  const route:OutboundConnection={channel:'slack',identity:'test-hathbot',scope:{pack:pack.id,member},
+    async resolve(recipient){return recipient==='me'?[{id:'owner-fixture-dm'}]:[]},
+    async send(id,text){conversation.push(id+':'+text);return 'fixture-ts-1'},
+  }
+  const trap=(channel:OutboundConnection['channel'],id:string):OutboundConnection=>({
+    channel,identity:id,scope:{pack:channel==='slack'?uuid():pack.id,member},
+    async resolve(){return [{id}]},async send(){assert.fail('wrong conversation')},
+  })
+  const routes=()=>[route,trap('telegram','other-provider'),trap('slack','foreign-pack')]
+  const resolve=connectedMessageResolver(routes), send=connectedMessageSender(join(base,'receipts.sqlite'),routes,async args=>connectedDeliveryAuthorized(pack,args))
+  let delivery:unknown
+  bindDiagnostics(async(operation,args,signal)=>{
+    if (operation==='connectedMessageResolve') return resolve(args,signal!)
+    delivery=args
+    return send(args,signal!)
+  })
+  const engine=new Engine(new Set([pack]),async()=>{throw Error('An existing exact link must not require a model call')})
+  await engine.run(pack,resumed,new AbortController())
+  assert.deepEqual(conversation,['owner-fixture-dm:'+page.url])
+  assert.equal(pack.one('select state from tasks where id=?',task.id).state,'completed')
+  assert.match(pack.one("select json_extract(body,'$.text') text from events where task=? and author=? and kind='text' order by rowid desc limit 1",task.id,member).text,/confirmed delivery.*provider reference fixture-ts-1/i)
+  assert.equal(pack.one('select native from segments where task=?',task.id).native,null)
+  assert.equal(pack.one('select count(*) n from pages').n,1)
+  const repeat=await send(delivery,new AbortController().signal)
+  assert.equal(repeat.state,'sent')
+  assert.equal(repeat.reference,'fixture-ts-1')
+  assert.equal(conversation.length,1)
+  const sentRequest=connectedDeliveryRequests(pack,resumed.id,home,false,false,false)[0]
+  assert.equal(sentRequest.recipient,'me')
+  assert.equal(sentRequest.literal,page.url)
+  assert.equal(sentRequest.channel,'slack')
+  const reportEvent=pack.one("select id from events where task=? and author=? and kind='text'",report.id,member).id
+  const rejected=request('slack',reportEvent)
+  const secondID=pack.askOwner(rejected,'Did you mean your own DM?')
+  pack.run("update tasks set state='waiting_for_input' where id=?",rejected.id)
+  pack.answerAssignmentQuestion({...pack.one('select * from cards where id=?',secondID),thread:home},'@someone-else')
+  const rejectedResume=pack.claim()!
+  assert.equal(rejectedResume.id,rejected.id)
+  assert.equal(connectedDeliveryRequests(pack,rejected.id,home,false,false,false)[0]?.literal,undefined)
+  assert.equal(revokePage(pack,page.token),true)
+  assert.equal(connectedDeliveryRequests(pack,resumed.id,home,false,false,false)[0]?.literal,undefined)
+  assert.equal(conversation.length,1)
+})
+
 test('an explicit X DM stays on X at Telegram owner ingress', t=>{
   const dir = mkdtempSync(join(tmpdir(),'wolfpack-connected-x-'))
   const pack = new Pack(dir,uuid(),'Widgets')

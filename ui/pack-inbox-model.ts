@@ -2,6 +2,29 @@ import { githubItemLink } from '../runtime/toolkit/evidence-url.ts'
 import { githubRoutine } from '../runtime/routine-kinds.ts'
 import { githubHeadline, triageDigest } from './triage-digest.ts'
 import type { Row } from './cards'
+import type { PackNotificationItem } from '../runtime/pack-inbox.ts'
+
+type Notification = { tone: 'win' | 'blocker' | 'retry'; nextStep?: string }
+const routineBlocker: Notification = { tone: 'blocker', nextStep: 'Open the update in chat for the error and retry options.' }
+
+function watchNotification(notice: unknown): Notification | undefined {
+  switch (notice) {
+    case 'merged': return { tone: 'win' }
+    case 'retry': return { tone: 'retry' }
+    case 'checks': return { tone: 'blocker', nextStep: 'Open the PR to see which checks failed and what to fix.' }
+    case 'review': return { tone: 'blocker', nextStep: 'Open the PR to review the requested changes.' }
+    case 'conflict': return { tone: 'blocker', nextStep: 'Open the PR to see which conflicts need resolving.' }
+    case 'stopped': return { tone: 'blocker', nextStep: 'Open the update in chat to see why monitoring stopped.' }
+  }
+}
+
+export function desktopNotificationUpdates(unread: readonly PackNotificationItem[], details: ReadonlyMap<string, InboxItem>) {
+  const rank = { win: 0, blocker: 1, update: 2, retry: 3 }
+  const priority = (item: PackNotificationItem) => rank[details.get(item.id)?.notification?.tone ?? 'update']
+  return [...unread].sort((a, b) => priority(a) - priority(b))
+}
+
+export type InboxQuestion = { id: string; version: number; choices: { label: string; answer: string }[] }
 
 export type InboxItem = {
   event: string
@@ -12,11 +35,25 @@ export type InboxItem = {
   source: 'Question' | 'Approval' | 'Review' | 'Sentry' | 'GitHub' | 'Workshop' | 'Pack'
   title: string
   detail?: string
+  question?: InboxQuestion
+  notification?: Notification
   url?: string
   issues?: {number:number;url:string}[]
 }
 export async function reviewInboxBatches(ids: string[], write: (batch: string[]) => Promise<unknown>) {
   for (let i = 0; i < ids.length; i += 25) await write(ids.slice(i, i + 25))
+}
+
+function inlineQuestion(card: Row): InboxQuestion | undefined {
+  const { answers, answerLabels } = card.scope
+  if (card.kind !== 'input' || !Number.isInteger(card.version) || !Array.isArray(answers) ||
+      answers.length < 1 || answers.length > 3 || !answers.every(answer => typeof answer === 'string' && answer.trim()) ||
+      new Set(answers).size !== answers.length) return undefined
+  const labeled = Array.isArray(answerLabels) && answerLabels.length === answers.length &&
+    answerLabels.every(label => typeof label === 'string' && label.trim()) && new Set(answerLabels).size === answerLabels.length
+  return { id: card.id, version: card.version, choices: answers.map((answer, index) => ({
+    answer, label: labeled ? answerLabels[index] : answer,
+  })) }
 }
 
 function byId(rows: Row[]): Map<string, Row> {
@@ -41,7 +78,7 @@ export function packInbox(data: Row | null): InboxItem[] {
     }
     if (e.kind==='text' && update?.source==='pack.win') {
       items.push({event:e.id,thread:e.thread,member:e.author,at:e.at,category:update.reviewed?'reviewed':'update',
-        source:'Pack',title:'Verified win',detail:e.body.text})
+        source:'Pack',title:'Verified win',detail:e.body.text,notification:{tone:'win'}})
       continue
     }
     if (e.kind==='text' && update?.source==='github.review-ready') {
@@ -52,10 +89,11 @@ export function packInbox(data: Row | null): InboxItem[] {
       continue
     }
     if (!task) continue
-    const base = { event: e.id, thread: e.thread, member: task.owner, at: e.at }
+    const base = { event: e.id, thread: e.thread, member: e.body.routedBuildQuestion ? e.author : task.owner, at: e.at }
     if (e.kind === 'card' && task.state === 'waiting_for_input') {
       const c = cards.get(e.body.id)
-      if (c?.state === 'pending' && !(c.scope.assignmentQuestion && (c.scope.originThread ? e.thread !== c.scope.originThread : task.parent && task.thread===e.thread)))
+      if (c?.state === 'pending' && !(c.scope.assignmentQuestion && (c.scope.originThread ? e.thread !== c.scope.originThread : task.parent && task.thread===e.thread))) {
+        const question = inlineQuestion(c)
         items.push({
           ...base,
           category: 'decision',
@@ -64,7 +102,9 @@ export function packInbox(data: Row | null): InboxItem[] {
             c.kind === 'secret'
               ? 'Provide a credential'
               : c.scope.question || 'Choose an option',
+          ...(question && { question, detail: c.scope.context }),
         })
+      }
     } else if (e.kind === 'approval' && (task.state === 'waiting_for_approval'||operations.get(e.body.id)?.kind==='coding.edit')) {
       const o = operations.get(e.body.id)
       if (o?.state === 'pending')
@@ -100,6 +140,7 @@ export function packInbox(data: Row | null): InboxItem[] {
           title:
             '#' + update.number + (update.title ? ' · ' + update.title : ''),
           url: update.url,
+          notification: watchNotification(e.body.watchNotice),
           detail: (text.startsWith(prefix)
             ? text.slice(prefix.length)
             : text
@@ -115,6 +156,7 @@ export function packInbox(data: Row | null): InboxItem[] {
             category,
             source: 'GitHub',
             title: digest ? githubHeadline(digest) : 'GitHub issue triage failed',
+            notification: notice.outcome === 'failed' ? routineBlocker : undefined,
             detail: digest
               ? 'Checked ' +
                 digest.checked +
@@ -132,6 +174,7 @@ export function packInbox(data: Row | null): InboxItem[] {
           ...base,
           category,
           source: 'Sentry',
+          notification: notice.outcome === 'failed' ? routineBlocker : undefined,
           title:
             notice.outcome === 'failed'
               ? 'Sentry triage check failed'

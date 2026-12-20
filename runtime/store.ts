@@ -12,6 +12,7 @@ import { councilOutputSchema } from './council-outputs.ts'
 import { councilRequestSchema } from './council-convene.ts'
 import type { CopiedChatQuote } from './issue-chat-context.ts'
 import { liveMessageSchema } from './live-messages.ts'
+import { pruneSyncLog, syncFeedSchema } from './sync-feed.ts'
 import { messageReactionSchema } from './message-reactions.ts'
 import { councilRecipients, councilSchema, isCouncil } from './council.ts'
 import { deckSchema } from './deck.ts'
@@ -22,7 +23,7 @@ import { packResidentSchema } from './pack-resident.ts'
 import { claimConversationWork, conversationHasUnconfirmedEffects, conversationSchema, finishConversationWork, obsoleteConversationAttempt, reconcileConversationCancellation, switchWaitingConversationWork } from './conversation-work.ts'
 import { taskInboxSchema } from './task-inbox.ts'
 import { watchSignalSchema } from './watch-signals.ts'
-import { pageSchema } from './pages.ts'
+import { ensurePageAccessColumns, pageSchema } from './pages.ts'
 import { ownerReportPageSchema } from './owner-report-page.ts'
 import { routinePageReportsSchema } from './routine-page-report-schema.ts'
 import { councilWatchSchema } from './council-watch.ts'
@@ -34,8 +35,9 @@ import { telegramOwnerMigration } from './telegram-owner.ts'
 import { packExtensionsSchema } from './extensions/installed.ts'
 import { slackConversationMigration } from './slack-dm.ts'
 import { migrateIssueBuildWorkflow, wakeCompletedBuildReview } from './issue-autonomy.ts'
-import { issueBuilderViewSchema } from './issue-builder-view.ts'
+import { builderQuestionLead, issueBuilderViewSchema } from './issue-builder-view.ts'
 import { issueBuildsConflict } from './issue-build-scope.ts'
+import { contextExpiredFunction, expiredTaskFunction } from './source-context.ts'
 import { requestsPublishedReview } from './pr-review-handoff.ts'
 import { migrateWatchPolling } from './apps/watch-policy.ts'
 import { managedPRWaitSchema } from './apps/managed-pr-wait.ts'
@@ -43,6 +45,7 @@ import { migrateApps, migrateAppAccess, migrateWatchFeedback, migrateWatchCare, 
 import { workMigration, captureHandoff, recordWorkReply } from './work-handoffs.ts'
 import { publicIssueHandoffAllowed, publicIssueHandoffSchema } from './public-issue-handoff.ts'
 import { modelReviewStillAuthorized } from './workshop/model-finding.ts'
+import { addressesPermissionsResident } from './workshop/permissions-cases.ts'
 import { migrateConsultations, resumeAfterConsultations, settleWaitingTeams } from './parallel-consultations.ts'
 import { profileMigration } from './teammate-profile.ts'
 import { firstAssignmentMigration } from './first-assignment.ts'
@@ -111,7 +114,7 @@ import {
 import { memorySchema, notebook } from './private-memory.ts'
 import { SemanticIndex, semanticSchema } from './semantic.ts'
 import { Knowledge, knowledgeSchema } from './knowledge.ts'
-import { lookupPeople, xPersonRequest } from './people.ts'
+import { lookupPeople, personFactStatement, xPersonRequest } from './people.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { randomUUID as uuid, createHash } from 'node:crypto'
 import {
@@ -169,14 +172,41 @@ export const digest = (data: string | Buffer) =>
   createHash('sha256').update(data).digest('hex')
 export const uid = (s: string) => z.uuid().parse(s)
 const now = () => Date.now()
-// WOLFPACK_SLOW_SQL_MS=<n> logs each Pack statement that takes at least n ms to stderr as JSON.
-const slowSqlMs = Number(process.env.WOLFPACK_SLOW_SQL_MS) || 0
-function timedSql<T>(q: string, run: () => T): T {
+const slowSqlMs = Number(process.env.WOLFPACK_SLOW_SQL_MS ?? 50) || 0
+const slowSqlLimit = 200
+const packMaintenanceMs = 30 * 60_000
+type SlowSql = { sql: string, count: number, totalMs: number, maxMs: number, lastAt: number, plan: string[] }
+const slowSql = new Map<string, SlowSql>()
+export function slowQueries(limit = 20) {
+  return [...slowSql.values()].sort((a, b) => b.totalMs - a.totalMs).slice(0, limit)
+    .map(s => ({ ...s, totalMs: Math.round(s.totalMs), maxMs: Math.round(s.maxMs) }))
+}
+function recordSlowSql(db: DatabaseSync, q: string, args: SQLInputValue[], ms: number) {
+  const sql = q.replace(/\s+/g, ' ').trim().slice(0, 300)
+  let entry = slowSql.get(sql)
+  if (!entry) {
+    if (slowSql.size >= slowSqlLimit) {
+      const least = [...slowSql.values()].reduce((a, b) => a.totalMs <= b.totalMs ? a : b)
+      slowSql.delete(least.sql)
+    }
+    let plan: string[] = []
+    try { plan = db.prepare('explain query plan ' + q).all(...args).map(r => String(r.detail)) } catch {}
+    entry = { sql, count: 0, totalMs: 0, maxMs: 0, lastAt: 0, plan }
+    slowSql.set(sql, entry)
+  }
+  entry.count++
+  entry.totalMs += ms
+  entry.maxMs = Math.max(entry.maxMs, ms)
+  entry.lastAt = Date.now()
+  if (entry.count === 1 || entry.count % 100 === 0)
+    process.stderr.write(JSON.stringify({ event: 'sql.slow', ms: Math.round(ms), count: entry.count, sql, plan: entry.plan }) + '\n')
+}
+function timedSql<T>(db: DatabaseSync, q: string, args: SQLInputValue[], run: () => T): T {
   if (!slowSqlMs) return run()
   const start = performance.now()
   try { return run() } finally {
     const ms = performance.now() - start
-    if (ms >= slowSqlMs) process.stderr.write(JSON.stringify({ event: 'sql.slow', ms: Math.round(ms), sql: q.replace(/\s+/g, ' ').trim().slice(0, 300) }) + '\n')
+    if (ms >= slowSqlMs) recordSlowSql(db, q, args, ms)
   }
 }
 
@@ -186,6 +216,7 @@ export class Pack {
   semantic: SemanticIndex
   knowledge: Knowledge
   db: DatabaseSync
+  operatorSend?: string
   sleepSeq = observeSleep()
   constructor(base: string, id: string, name?: string) {
     this.id = uid(id)
@@ -199,10 +230,14 @@ export class Pack {
     this.db = new DatabaseSync(join(this.dir, 'state.sqlite'))
     this.db.function('issue_builds_conflict', { deterministic:true }, (lane,scope,activeLane,activeScope) =>
       Number(issueBuildsConflict(lane as string | null,scope as string | null,activeLane as string | null,activeScope as string | null)))
+    this.db.function('expired_task', expiredTaskFunction(this.db))
+    this.db.function('context_expired', contextExpiredFunction(this.db))
     this.db.exec(
       // SQLite waits synchronously for a short-lived writer before returning SQLITE_BUSY.
-      'PRAGMA busy_timeout=500;PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL',
+      'PRAGMA busy_timeout=500;PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL;PRAGMA journal_size_limit=16777216;' +
+      'PRAGMA synchronous=NORMAL;PRAGMA mmap_size=268435456;PRAGMA cache_size=-32768;PRAGMA temp_store=MEMORY',
     )
+    setInterval(() => this.maintain(), packMaintenanceMs).unref()
     const version = this.one('pragma user_version').user_version
     if (version === 0)
       this.db.exec(`
@@ -656,6 +691,7 @@ export class Pack {
       pragma user_version=71;`))
     this.db.exec(serialIssueBatchSchema)
     this.db.exec(pageSchema)
+    ensurePageAccessColumns(this)
     this.db.exec(ownerReportPageSchema)
     this.db.exec(messageReactionSchema)
     this.db.exec(modelUsageSchema)
@@ -741,6 +777,8 @@ export class Pack {
     if (version < 90) this.tx(() => this.db.exec(chiefReleaseGoalMigration))
     this.db.exec(chatRoutineControlsSchema)
     this.db.exec(slackReportRoutineSchema)
+    if (!this.rows('pragma table_info(slack_report_requests)').some(column => column.name === 'route_revision'))
+      this.db.exec('ALTER TABLE slack_report_requests ADD COLUMN route_revision TEXT')
     this.db.exec(routinePageReportsSchema)
     if (version < 91 || !this.rows("select 1 from sqlite_master where type='table' and name='work_watch_sources'").length) this.tx(() => migrateWorkWatchSignals(this))
     if (version < 92) this.tx(() => {
@@ -780,11 +818,36 @@ export class Pack {
     if (!this.rows('pragma table_info(pack)').some(column => column.name === 'colorTheme'))
       this.db.exec('ALTER TABLE pack ADD COLUMN colorTheme TEXT')
     this.db.exec('create table if not exists pack_alpha(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
+    this.db.exec('create table if not exists pack_capacity_hiring(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
     this.db.exec(publicIssueHandoffSchema)
     this.db.exec(packOutcomesSchema)
+    this.db.exec("create index if not exists kit_evidence_expiry on kit_evidence(expires); create index if not exists tasks_by_state on tasks(state); create index if not exists kit_activity_queued on kit_activity(outcome) where outcome='queued'")
     this.db.exec(sentryPrReviewSchema)
     this.db.exec(`create table if not exists group_titles(thread text primary key references groups(id), title text not null, initial_title text not null default '')`)
-    this.db.exec('CREATE INDEX IF NOT EXISTS tasks_by_root ON tasks(root)')
+    this.db.exec(syncFeedSchema)
+    this.tx(() => this.routeExistingBuildQuestions())
+    this.db.exec(`create table if not exists consultation_capacity_routes (
+      root text not null references roots(id) on delete cascade,
+      sender text not null references agents(id),
+      fingerprint text not null,
+      child text not null references consultations(child) on delete cascade,
+      reason text not null,
+      availability text not null,
+      skill text,
+      created integer not null,
+      recommended integer not null default 0,
+      primary key(root,sender,fingerprint)
+    ); create index if not exists consultation_capacity_by_skill
+      on consultation_capacity_routes(sender,skill,created) where skill is not null;
+      create table if not exists capacity_hires (
+        shortage text primary key references consultations(child) on delete cascade,
+        member text not null unique references agents(id),
+        thread text not null references threads(id),
+        hired_by text not null references agents(id),
+        skill text not null,
+        created integer not null
+      )`)
+    this.db.exec('CREATE INDEX IF NOT EXISTS tasks_by_root ON tasks(root); CREATE INDEX IF NOT EXISTS outbox_by_state ON outbox(state)')
     this.run("update kit_coding set state='check connection' where state='starting'")
     this.run("update kit_activity set outcome='cancelled',finished=? where outcome='queued'",Date.now())
     this.run("update kit_receipts set result='unknown' where kind='browser.verify' and result='running'")
@@ -883,16 +946,25 @@ export class Pack {
     this.knowledge.recover()
     recoverDocumentDecisions(this)
   }
+  maintain() {
+    try { pruneSyncLog(this) } catch {}
+    try {
+      const free = Number(this.db.prepare('pragma freelist_count').get()!.freelist_count)
+      if (free > 2048 && Number(this.db.prepare('pragma auto_vacuum').get()!.auto_vacuum) === 2)
+        this.db.exec('PRAGMA incremental_vacuum(16384)')
+    } catch {}
+    try { this.db.exec('PRAGMA optimize;PRAGMA wal_checkpoint(PASSIVE)') } catch {}
+  }
   rows(q: string, ...args: SQLInputValue[]): Row[] {
-    return timedSql(q, () => this.db.prepare(q).all(...args))
+    return timedSql(this.db, q, args, () => this.db.prepare(q).all(...args))
   }
   one(q: string, ...args: SQLInputValue[]): Row {
-    const r = timedSql(q, () => this.db.prepare(q).get(...args))
+    const r = timedSql(this.db, q, args, () => this.db.prepare(q).get(...args))
     if (!r) throw Error('This record is unavailable in the selected Pack')
     return r
   }
   run(q: string, ...args: SQLInputValue[]) {
-    return timedSql(q, () => this.db.prepare(q).run(...args))
+    return timedSql(this.db, q, args, () => this.db.prepare(q).run(...args))
   }
   tx<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE')
@@ -913,6 +985,8 @@ export class Pack {
     body: unknown,
     id: string = uuid(),
   ) {
+    const operator = this.operatorSend && author === 'owner' && kind === 'text' && body && typeof body === 'object'
+      ? { lane: 'operator', operator: this.operatorSend } : undefined
     this.run(
       'insert into events values(?,?,?,?,?,?,?)',
       id,
@@ -920,7 +994,7 @@ export class Pack {
       task,
       author,
       kind,
-      JSON.stringify(body),
+      JSON.stringify(operator ? { ...(body as Record<string, unknown>), ...operator } : body),
       now(),
     )
     return id
@@ -1058,6 +1132,7 @@ export class Pack {
       .map(({ fact }) => fact)
   }
   rememberOwnerContext(member: string, name: string, source: string, text: string) {
+    if (this.operatorSend || this.rows("select 1 from events where id=? and json_extract(body,'$.lane')='operator'", source).length) return
     this.rememberPreference(member,source,text)
     for (const fact of profileDeclarations(text,name)) this.saveProfileFact(member,source,fact)
   }
@@ -1596,7 +1671,11 @@ export class Pack {
     foreground?: { accept?: (member: string, body: Record<string, unknown>) => never; source?: string; requestKey?: string; teamMessages?: boolean; connectedOwner?: boolean; peopleOwner?: boolean },
     groupRecipient?: string,
   ) {
-    const sourceMessage = replyTo && this.one("select author,body from events where thread=? and id=? and kind='text'", thread, replyTo)
+    const sourceMessage = replyTo && this.rows(`select author,body from events where thread=? and id=? and kind='text'
+      and not exists(select 1 from hidden_messages h where h.event=events.id)
+      and not expired_task(events.task)
+      and not context_expired(json_extract(events.body,'$.segment'))`, thread, replyTo)[0]
+    if (replyTo && !sourceMessage) throw Error('The selected message is no longer available in this conversation.')
     const quote = sourceMessage ? { id: replyTo, author: sourceMessage.author, text: String(JSON.parse(sourceMessage.body).text).slice(0, 160) } : copiedQuote
     const ownerEvent = (task: string, body: Record<string,unknown>) => {
       if (!foreground?.source) return this.event(thread,task,'owner','text',{
@@ -1641,7 +1720,7 @@ export class Pack {
       ? connectedScheduleIntent(text,ch.name) : undefined
     const outbound = !connectedSchedule && !!connection && (!!connection.channel ||
       !this.rows('select 1 from roster_agents where lower(name)=lower(?)',connection.recipient).length)
-    let personRequest: 'suggest'|'resolve'|undefined
+    let personRequest: 'suggest'|'resolve'|'remember'|undefined
     let xRecipient: string | undefined
     const librarianRequest = !recipient && !attachment && this.personalLibrarianRequest(thread,text,ch.name,foreground?.connectedOwner===true)
     const paced = foreground?.teamMessages && !recipient && !attachment && !Boolean(group) && !ch.peer && !replyTo && !copiedQuote &&
@@ -1864,8 +1943,10 @@ export class Pack {
       if (foreground?.peopleOwner && personalChat()) {
         if (requestsPersonSuggestion(text,ch.name)) personRequest = 'suggest'
         else if ((xRecipient = nativeXHandoffIntent(ownerCommandText(text,ch.name))?.contact ?? xPersonRequest(text)?.recipient)) personRequest = 'resolve'
+        else if (personFactStatement(ownerCommandText(text,ch.name))) personRequest = 'remember'
       }
       const routeToLead = (address: string, context?: string) => {
+        if (addressesPermissionsResident(this,thread,ch.owner,address)) return true
         if (foreground?.connectedOwner && this.rows("select 1 from slack_conversations where thread=? and instr(team,':')=0",thread).length) return true
         if (/^(?:the\s+)?librarian\b/i.test(address) || !personalChat()) return false
         const name = address.split(/\s+(?:for|whether|if|to|about|what|when|where|why|how)\s+|[:,?!]/i)[0].trim()
@@ -2290,6 +2371,16 @@ export class Pack {
       binding,
       ch.id,
     )
+    if (
+      !ch.peer &&
+      this.rows(
+        'select 1 from app_threads h where h.id=? and h.owner=? and h.peer is null and not exists(select 1 from groups g where g.id=h.id)',
+        ch.id,
+        ch.owner,
+      ).length
+    ) {
+      this.run('update agents set binding=? where id=?', binding, ch.owner)
+    }
     this.run('delete from switches where thread=?', ch.id)
     this.event(ch.id, null, 'owner', 'switch', {
       from: JSON.parse(ch.binding),
@@ -2645,14 +2736,55 @@ export class Pack {
       root,
     )
   }
+  private buildQuestionRoute(thread: string) {
+    const routes = this.rows(`select h.id thread,a.id member,a.name from active_threads source
+      join issue_build_members b on b.member=source.owner
+      join roster_agents a on a.id=b.builder join app_threads h on h.owner=a.id
+      where source.id=? and source.peer is null and h.peer is null
+        and not exists(select 1 from groups g where g.id=h.id)
+        and not exists(select 1 from councils c where c.id=h.id)`, thread)
+    return routes.length === 1 ? routes[0] : undefined
+  }
+  ownerQuestionTarget(task: Row) {
+    const lead = this.one('select thread from tasks where root=? and parent is null order by rowid limit 1', task.root)
+    // Active parallel-build blockers belong to the backlog lead; recovery handles their legacy cards.
+    const route = builderQuestionLead(this,task) ? undefined : this.buildQuestionRoute(lead.thread)
+    const asker = this.one('select name from active_agents where id=?', task.owner)
+    const alias = route && this.rows('select 1 from issue_build_members where member=? and builder=?', task.owner, route.member).length > 0
+    return {
+      thread: route?.thread ?? lead.thread,
+      author: alias ? route.member : task.owner,
+      name: alias ? route.name : asker.name,
+      ...(route && { routedBuildQuestion: true }),
+    }
+  }
+  private routeExistingBuildQuestions() {
+    const cards = this.rows(`select c.id,c.task,c.scope,t.owner,t.root from cards c join tasks t on t.id=c.task
+      join roots r on r.id=t.root
+      join active_threads h on h.id=coalesce(json_extract(c.scope,'$.originThread'),
+        (select thread from tasks lead where lead.root=t.root and lead.parent is null order by lead.rowid limit 1))
+      join issue_build_members b on b.member=h.owner
+      where c.kind='input' and c.state='pending' and t.state='waiting_for_input' and r.cancelled=0
+        and json_extract(c.scope,'$.assignmentQuestion')=1`)
+    for (const card of cards) {
+      const target = this.ownerQuestionTarget({id:card.task,root:card.root,owner:card.owner})
+      if (!target.routedBuildQuestion) continue
+      const scope = JSON.parse(card.scope)
+      this.run('update cards set scope=? where id=?', JSON.stringify({ ...scope, originThread: target.thread, askedBy: target.name }), card.id)
+      this.event(target.thread, card.task, target.author, 'card', {
+        id: card.id, ownerQuestion: true, notifyOwner: true, text: scope.question, routedBuildQuestion: true,
+      })
+    }
+  }
   askOwner(t: Row, question: string, answers?: string[], nextStep?: string, context?: string, answerLabels?: string[]) {
     const existing=this.rows("select id from cards where task=? and kind='input' and state='pending'",t.id)[0]
     if (existing) return existing.id
-    const lead=this.one('select thread from tasks where root=? and parent is null order by rowid limit 1',t.root)
-    const name=this.one('select name from active_agents where id=?',t.owner).name
-    const scope={question,...(context && {context}),...(nextStep && {nextStep}),...(answers && {answers:[...new Set(answers)]}),...(answerLabels && {answerLabels}),askedBy:name,assignmentQuestion:true,originThread:lead.thread}
+    const target = this.ownerQuestionTarget(t)
+    const scope={question,...(context && {context}),...(nextStep && {nextStep}),...(answers && {answers:[...new Set(answers)]}),...(answerLabels && {answerLabels}),askedBy:target.name,assignmentQuestion:true,originThread:target.thread}
     const id=this.card(t,'input',scope)
-    if (lead.thread!==t.thread) this.event(lead.thread,t.id,t.owner,'card',{id,ownerQuestion:true,notifyOwner:true,text:question})
+    if (target.thread!==t.thread) this.event(target.thread,t.id,target.author,'card',{
+      id,ownerQuestion:true,notifyOwner:true,text:question,...(target.routedBuildQuestion && {routedBuildQuestion:true}),
+    })
     return id
   }
   private acknowledgeTeamMessages(thread:string, task:string, owner:string, recipients:number, interval:number) {

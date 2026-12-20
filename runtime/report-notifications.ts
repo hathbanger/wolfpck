@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { pageLinks } from './pages.ts'
+import { notificationAuthor } from './notification-author.ts'
 import type { Pack } from './store.ts'
 
 const reportGraceMs = 30_000
@@ -11,7 +12,8 @@ const schema = `
   create table if not exists report_push_pending (
     token text primary key, owner_page integer not null default 0, thread text, event text
   );
-  create table if not exists report_push_notified(token text primary key, event text not null);`
+  create table if not exists report_push_notified(token text primary key, event text not null);
+  create index if not exists report_push_notified_event on report_push_notified(event);`
 
 export type ReportNotice = {
   pack: string
@@ -21,6 +23,23 @@ export type ReportNotice = {
   pushOnly: true
   title: string
   body: string
+}
+
+// Resolve the canonical Pack receipt again on each APNs attempt. It can still
+// be pending when the daemon handles the first notice; after acknowledgement
+// the notified table is authoritative. Never match an arbitrary linked page.
+export function reportNotificationAuthor(p: Pack, thread: string, event: string, report: string) {
+  const sender = notificationAuthor(p,thread,event)
+  if (!sender || !/^[a-f0-9]{64}$/.test(report)) return
+  const receipts = p.rows(`select token from report_push_notified where event=?
+    union select token from report_push_pending where event=? and thread=?`,event,event,thread)
+  for (const {token} of receipts) {
+    if (createHash('sha256').update(token).digest('hex') !== report) continue
+    if (p.rows(`select 1 from pages where token=? and member=? and revoked is null and not expired_task(task)`,token,sender.member).length) return sender
+    const page = readOwnerReportPage(p,token,{thread})
+    if (page && p.rows(`select 1 from events e join tasks t on e.task=t.id and e.author=t.owner
+      where e.id=? and e.thread=? and e.task=? and e.kind='text' and json_extract(e.body,'$.ownerPage')=?`,event,thread,page.task,token).length) return sender
+  }
 }
 
 export function reportNotifications() {

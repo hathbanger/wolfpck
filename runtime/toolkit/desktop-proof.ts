@@ -81,7 +81,7 @@ export function retainedDesktopProof(
   const rows = p.rows(
     `select e.kind,e.bytes,e.id from kit_evidence e join kit_activity a on a.id=e.invocation
     where a.id=? and a.member=? and a.session=? and a.tool='desktop.verify' and a.outcome in ('ok','failed')
-    and e.expires>? and not exists(select 1 from expired_context where context in (a.id,a.run,e.id))`,
+    and e.expires>? and not (context_expired(a.id) or context_expired(a.run) or context_expired(e.id))`,
     id,
     c.member,
     c.session,
@@ -96,7 +96,7 @@ export function retainedDesktopProof(
   const report = JSON.parse(Buffer.from(json.bytes).toString())
   if (
     report.source !== source ||
-    !['sidebar-chat-v1', 'button-flow-v1', 'sent-attachments-v1', 'project-library-v1'].includes(report.journey)
+    !['sidebar-chat-v1', 'button-flow-v1', 'sent-attachments-v1', 'project-library-v1', 'task-activity-v1'].includes(report.journey)
   )
     deny()
   const image = (key: string): Buffer => {
@@ -120,14 +120,18 @@ export async function verifyDesktop(
   id: string,
   baseline: string | undefined,
   requestedFlow: DesktopFlow | undefined,
-  requestedScene: 'sent-attachments' | 'project-library' | undefined,
+  requestedScene: 'sent-attachments' | 'project-library' | 'task-activity' | undefined,
   capture: Capture,
   signal: AbortSignal,
   guard: () => void,
+  directory = '.',
+  showPreview = false,
 ) {
   const previous = baseline
     ? retainedDesktopProof(p, c, baseline, source)
     : undefined
+  if (previous && (previous.report.directory ?? '.') !== directory)
+    throw new KitError('conflict', 'Use the same checkout directory for both captures.')
   const flow: DesktopFlow | undefined = requestedFlow ?? previous?.report.flow
   if (previous && JSON.stringify(previous.report.flow) !== JSON.stringify(flow))
     throw new KitError(
@@ -137,90 +141,120 @@ export async function verifyDesktop(
   const scene = requestedScene ?? previous?.report.scene
   if (scene && flow || previous && previous.report.scene !== scene)
     throw new KitError('conflict', 'Use the same desktop scene for both captures.')
+  if (showPreview && scene==='project-library')
+    throw new KitError('failed','The project library journey captures evidence only. Choose a renderer fixture for an interactive preview.')
   const build = await readDesktopBuild(root)
   guard()
-  const shot = await capture('desktopCapture', { ...build, flow, scene }, signal).catch(error => {
+  const shot = await capture('desktopCapture', { ...build, flow, scene, ...(showPreview && {showPreview:true}) }, signal).catch(error => {
     if (error instanceof Error && error.message === 'No desktop connected')
       throw new KitError('setup_required', 'No desktop connected')
     throw error
   })
-  guard()
-  if (shot.problem) throw new KitError('failed', shot.problem)
-  const bytes = Buffer.from(shot.png, 'base64')
-  if (
-    bytes.length > 2_000_000 ||
-    !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
-  )
-    throw new KitError(
-      'failed',
-      'The native window did not return a usable screenshot.',
+  const pending = typeof shot.pendingPreview==='string' && /^[a-f0-9-]{36}$/i.test(shot.pendingPreview) ? shot.pendingPreview : undefined
+  let keepVisible=false
+  try {
+    guard()
+    if (shot.problem) throw new KitError('failed', shot.problem)
+    const bytes = Buffer.from(shot.png, 'base64')
+    if (
+      bytes.length > 2_000_000 ||
+      !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
     )
-  const report = {
-    capture: id,
-    source,
-    journey: scene ? scene+'-v1' : flow ? 'button-flow-v1' : 'sidebar-chat-v1',
-    ...(scene ? {scene} : {}),
-    ...(flow ? { flow } : {}),
-    build: build.digest,
-    screenshot: randomUUID(),
-    viewport: shot.viewport,
-    electron: shot.electron,
-    measurements: shot.measurements,
-    checks: shot.checks,
-    ...(shot.note && {note:shot.note}),
-    ...(previous
-      ? {
-          before: {
-            capture: baseline,
-            build: previous.report.build,
-            screenshot: randomUUID(),
-            measurements: previous.report.measurements,
-          },
-        }
-      : {}),
-  }
-  if (
-    previous &&
-    (previous.report.electron !== shot.electron ||
-      JSON.stringify(previous.report.viewport) !==
-        JSON.stringify(shot.viewport))
-  )
-    throw new KitError(
-      'conflict',
-      'The Electron version or viewport changed. Capture a new baseline.',
-    )
-  const evidence: { id: string; kind: string; bytes: Buffer }[] = [
-    {
-      id: randomUUID(),
-      kind: 'application/json',
-      bytes: Buffer.from(JSON.stringify(report)),
-    },
-  ]
-  if (previous && report.before)
-    evidence.push({
-      id: report.before.screenshot,
-      kind: 'image/png',
-      bytes: previous.image(previous.report.screenshot),
-    })
-  evidence.push({ id: report.screenshot, kind: 'image/png', bytes })
-  guard()
-  const expires =
-    Date.now() +
-    p.one('select retention from kit_settings').retention * 86400000
-  p.tx(() => {
-    for (const e of evidence)
-      p.run(
-        'insert into kit_evidence values(?,?,?,?,?,?,?)',
-        e.id,
-        id,
-        c.member,
-        c.session,
-        e.kind,
-        e.bytes,
-        expires,
+      throw new KitError(
+        'failed',
+        'The native window did not return a usable screenshot.',
       )
-  })
-  return { report, artifacts: evidence.map((e) => e.id) }
+    if (
+      previous &&
+      (previous.report.electron !== shot.electron ||
+        JSON.stringify(previous.report.viewport) !==
+          JSON.stringify(shot.viewport))
+    )
+      throw new KitError(
+        'conflict',
+        'The Electron version or viewport changed. Capture a new baseline.',
+      )
+    let preview: {id:string;title:string;visible:true}|undefined
+    const checks=Object.values(shot.checks)
+    if (showPreview && checks.length && checks.every(check=>check===true)) {
+      if (!pending) throw new KitError('setup_required','Reopen an up-to-date Wolfpack Mac app to show the interactive preview.')
+      guard()
+      const shown=await capture('desktopPreviewShow',{id:pending},signal)
+      if (shown?.id!==pending || shown.visible!==true || typeof shown.title!=='string')
+        throw new KitError('failed','The Mac app did not confirm that the preview window opened.')
+      guard()
+      preview={id:pending,title:shown.title,visible:true}
+    }
+    const report = {
+      capture: id,
+      source,
+      ...(directory!=='.' ? {directory} : {}),
+      journey: scene ? scene+'-v1' : flow ? 'button-flow-v1' : 'sidebar-chat-v1',
+      ...(scene ? {scene} : {}),
+      ...(flow ? { flow } : {}),
+      build: build.digest,
+      screenshot: randomUUID(),
+      viewport: shot.viewport,
+      electron: shot.electron,
+      measurements: shot.measurements,
+      checks: shot.checks,
+      ...(preview && {preview}),
+      ...(shot.note && {note:shot.note}),
+      ...(previous
+        ? {
+            before: {
+              capture: baseline,
+              build: previous.report.build,
+              screenshot: randomUUID(),
+              measurements: previous.report.measurements,
+            },
+          }
+        : {}),
+    }
+    const evidence: { id: string; kind: string; bytes: Buffer }[] = [
+      {
+        id: randomUUID(),
+        kind: 'application/json',
+        bytes: Buffer.from(JSON.stringify(report)),
+      },
+    ]
+    if (previous && report.before)
+      evidence.push({
+        id: report.before.screenshot,
+        kind: 'image/png',
+        bytes: previous.image(previous.report.screenshot),
+      })
+    evidence.push({ id: report.screenshot, kind: 'image/png', bytes })
+    guard()
+    if (preview) {
+      const confirmed=await capture('desktopPreviewConfirm',{id:preview.id},AbortSignal.any([signal,AbortSignal.timeout(10000)]))
+      if (confirmed?.id!==preview.id || confirmed.visible!==true)
+        throw new KitError('failed','The Mac app did not confirm the interactive preview lease.')
+      guard()
+    }
+    const expires =
+      Date.now() +
+      p.one('select retention from kit_settings').retention * 86400000
+    p.tx(() => {
+      for (const e of evidence)
+        p.run(
+          'insert into kit_evidence values(?,?,?,?,?,?,?)',
+          e.id,
+          id,
+          c.member,
+          c.session,
+          e.kind,
+          e.bytes,
+          expires,
+        )
+    })
+    keepVisible = !!preview
+    return { report, artifacts: evidence.map((e) => e.id) }
+  } finally {
+    if (pending && !keepVisible)
+      await capture('desktopPreviewClose',{id:pending},AbortSignal.timeout(3000)).catch(()=>{})
+  }
+
 }
 
 export function desktopPublication(

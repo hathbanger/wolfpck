@@ -14,11 +14,14 @@ const help = `wolfpackctl: operate a running wolfpackd
   install [--codex-account-home <dir>] [--no-server-helper]
                       Install the macOS LaunchAgent. Optionally use an existing Codex account directory.
   status              Show daemon health and the last usable backup.
+  perf                Show event-loop lag, memory, slowest commands and snapshot build cost.
   backup              Run a backup now using this root’s backup.json.
   review-proof <file> Record the outcome of an exact-head native PR check.
   sentry-review-receipt <pack UUID> <file> Import an explicitly reviewed Sentry PR review receipt into the selected Pack.
   logs                Print allowlisted events from this root’s supervisor log.
-  restart             Restart the running macOS LaunchAgent for this root.
+  restart [--cold]    Replace the running wolfpackd without dropping its port: the new process
+                      starts while the old one serves, then takes over. --cold (or a server
+                      without the supervisor) restarts the macOS LaunchAgent instead.
   drain <begin|status|cancel>
                       Let active tasks finish before an update. The hold expires after 45 minutes.
   pair [--role <r>]   Print a pairing code for a new device (valid 10 minutes). Role: viewer, member, operator (default) or admin.
@@ -35,10 +38,14 @@ const help = `wolfpackctl: operate a running wolfpackd
                       Create a Council seat interview link for a person. With a focus or
                       background, wolfpackd first writes a plan tailored to them.
   interviews          List interviews and their links.
+  auth [...]          Google and GitHub sign-in for shared pages: providers, who can open
+                      a Pack's or a page's links, viewer sessions and access requests.
+                      Run \`auth help\` for the subcommands.
   console [--open]    Print (or open) a signed-in link to the server console.
   deploy [--check]    Update the live server to the latest main: wait for running work,
                       fast-forward, build and restart. --check only reports how far behind it is.
   rollback            Undo the console engineer's last deploy and restart wolfpackd.
+  compact             With wolfpackd stopped, reclaim free space in Pack databases and turn on incremental vacuum.
   stop                Stop wolfpackd.
 
   packs               List Pack ids and names.
@@ -50,22 +57,25 @@ const help = `wolfpackctl: operate a running wolfpackd
                       Add an agent and print its personal chat thread. Without --provider and --model it
                       uses the binding most agents in the Pack share (ties go to the newest agent).
                       Repeating a --request returns the same agent.
-  agent message --pack <id|name> (--thread <id> | --agent <name>) --text <text|@file> [--request <uuid>]
-                      Send a message as the owner. Repeating a --request sends it once.
+  agent message --pack <id|name> (--thread <id> | --agent <name>) --text <text|@file> [--as <label>] [--request <uuid>]
+                      Send a message as an operator (default label Operator) with the owner's authority.
+                      Repeating a --request sends it once.
   agent edit --pack <id|name> --agent <name> [--name <n>] [--role …] [--specialties …] [--ownership …]
              [--day-to-day …] [--description …]
                       Change an agent's profile. Fails instead of overwriting a concurrent edit.
   agent archive --pack <id|name> --agent <name>
                       Archive an agent, stopping its work.
   pack list | pack create --name <n> [--homebase <dir>] [--request <uuid>]
-  chat --pack <id|name> (--agent <name> | --thread <id>) --text <text|@file> [--wait] [--timeout <s>] [--request <uuid>]
-                      Send to an agent's personal chat. --wait follows the reply and the work it starts
+  chat --pack <id|name> (--agent <name> | --thread <id>) --text <text|@file> [--as <label>] [--wait] [--timeout <s>] [--request <uuid>]
+                      Send to an agent's personal chat as an operator (default label Operator). The agent
+                      follows it with the owner's authority, answers with a short receipt, and the owner's
+                      clients fold the exchange into one row. --wait follows the reply and the work it starts
                       (default 900 s) and prints the result. Exit 0 done, 3 waiting for your answer,
                       5 failed, 6 delivery blocked, 124 timed out.
   answer [<question id>] --pack … (--agent … | --thread …) [--text <text|@file>]
                       List the chat's waiting questions, or answer one.
   tasks [--watch [--timeout <s>]] --pack … (--agent … | --thread …)
-  tasks cancel|steer <task id> --pack … (--agent … | --thread …) [--text <text|@file>]
+  tasks cancel|steer <task id> --pack … (--agent … | --thread …) [--text <text|@file>] [--as <label>]
                       List, follow, cancel or redirect the work in a personal chat.
   trace <task id> --pack <id|name>
                       Print the task's execution trace as JSON.
@@ -102,7 +112,7 @@ const help = `wolfpackctl: operate a running wolfpackd
   ext test <folder>   Run the extension's tests with the wolfpack/extension import available.
   Extensions run inside wolfpackd with the same authority as Wolfpack itself. Install only code you trust.
 
-  --json is supported by status, logs (JSON Lines), restart, drain, deploy, pair, devices, revoke, prune, review-proof, packs, agent, pack, chat, answer, tasks, group, workshop and actions.
+  --json is supported by status, logs (JSON Lines), restart, drain, deploy, pair, devices, revoke, prune, review-proof, packs, agent, pack, chat, answer, tasks, group, workshop, actions and auth.
   run, snapshot and trace always print JSON; --json makes it compact.
   --root defaults to the root the loaded LaunchAgent serves, otherwise ~/.wolfpack/server-root,
   the same default as wolfpackd. install and import always use ~/.wolfpack/server-root unless --root is given.`
@@ -125,6 +135,7 @@ const { values, positionals } = parseArgs({
     json: { type: 'boolean', default: false },
     open: { type: 'boolean', default: false },
     check: { type: 'boolean', default: false },
+    cold: { type: 'boolean', default: false },
     yes: { type: 'boolean', default: false },
     sha256: { type: 'string' },
     force: { type: 'boolean', default: false },
@@ -145,6 +156,7 @@ const { values, positionals } = parseArgs({
     agent: { type: 'string' },
     text: { type: 'string' },
     request: { type: 'string' },
+    as: { type: 'string' },
     arg: { type: 'string', multiple: true },
     'json-args': { type: 'string' },
     only: { type: 'string' },
@@ -163,7 +175,7 @@ if (values.help || !command) {
   process.exit(command || values.help ? 0 : 1)
 }
 
-const jsonCommands = new Set(['ext', 'status', 'logs', 'restart', 'drain', 'pair', 'devices', 'revoke', 'prune', 'role', 'remote', 'lockdown', 'audit', 'review-proof', 'deploy', 'packs', 'agent', 'actions', 'run', 'snapshot', 'pack', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'])
+const jsonCommands = new Set(['ext', 'auth', 'status', 'perf', 'logs', 'restart', 'drain', 'pair', 'devices', 'revoke', 'prune', 'role', 'remote', 'lockdown', 'audit', 'review-proof', 'deploy', 'packs', 'agent', 'actions', 'run', 'snapshot', 'pack', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'])
 if (values.json && !jsonCommands.has(command)) {
   console.error(`--json is not supported for ${command}`)
   process.exit(1)
@@ -195,6 +207,10 @@ if (values.check && command !== 'deploy') {
   console.error('--check is supported by deploy.')
   process.exit(1)
 }
+if (values.cold && command !== 'restart') {
+  console.error('--cold is supported by restart.')
+  process.exit(1)
+}
 if (values['codex-account-home'] !== undefined && command !== 'install') {
   console.error('--codex-account-home is supported by install.')
   process.exit(1)
@@ -213,6 +229,22 @@ if (command === 'logs') {
     process.exit(1)
   }
   process.exit(0)
+}
+
+if (command === 'compact') {
+  try {
+    if (rest.length) throw Error('Usage: wolfpackctl [--root <dir>] compact')
+    const { compactPacks } = await import('./compact.ts')
+    const mb = (bytes: number) => (bytes / 1048576).toFixed(0) + ' MB'
+    const results = compactPacks(root, 10, c => { if (!values.json) console.log(c.compacted
+      ? `${c.pack}: ${mb(c.beforeBytes)} -> ${mb(c.afterBytes)} (${c.freePercent}% free) in ${(c.ms / 1000).toFixed(1)} s`
+      : `${c.pack}: ${mb(c.beforeBytes)}, already compact`) })
+    if (values.json) console.log(JSON.stringify(results))
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
+  process.exit(process.exitCode ?? 0)
 }
 
 if (command === 'import') {
@@ -268,9 +300,10 @@ if (command === 'rollback') {
     const r = rollback(root)
     console.log(`Live checkout moved back from ${r.from} to ${r.to} and rebuilt.`)
     if (existsSync(infoFile)) {
-      const pid = JSON.parse(readFileSync(infoFile, 'utf8')).pid
+      const { pid, primary } = JSON.parse(readFileSync(infoFile, 'utf8'))
       try {
-        process.kill(pid, 'SIGTERM')
+        if (Number.isSafeInteger(primary) && primary > 0) process.kill(primary, 'SIGHUP')
+        else process.kill(pid, 'SIGTERM')
         console.log(`Restarting wolfpackd (pid ${pid}).`)
       } catch {}
     }
@@ -313,6 +346,25 @@ try {
     output({ ok: health.ok, version: health.version, runtime: health.runtime, uptime: health.uptime, pid: info.pid, api, interviews: info.publicUrl, root: info.root, backup },
       `wolfpackd ${health.version} ${health.ok ? 'running' : 'up, runtime ' + health.runtime} (pid ${info.pid}, up ${health.uptime}s)\n  api        ${api}\n  interviews ${info.publicUrl}\n  root       ${info.root}\n  backup     ${backupLine}`)
     if (!health.ok) process.exitCode = 4
+  } else if (command === 'perf') {
+    const perf = await call('GET', '/v1/perf')
+    const ms = (n: unknown) => typeof n === 'number' ? `${Math.round(n)}ms` : '-'
+    const g = perf.gauges
+    const commands = perf.commands.map((c: { action?: string; count: number; p50?: number; p95?: number; max?: number }) => `  ${(c.action ?? '?').padEnd(28)} n=${String(c.count).padEnd(7)} p50 ${ms(c.p50).padEnd(8)} p95 ${ms(c.p95).padEnd(8)} max ${ms(c.max)}`)
+    const builds = Object.entries(perf.snapshots?.builds ?? {}).map(([pack, b]) => {
+      const s = b as { ms: number; bytes: number; count: number; totalMs: number }
+      return `  ${pack.slice(0, 8)}  last ${ms(s.ms).padEnd(8)} avg ${ms(s.totalMs / s.count).padEnd(8)} ${(s.bytes / 1048576).toFixed(2)} MB  builds ${s.count}`
+    })
+    output(perf, [
+      `runtime ${perf.runtime}, up ${perf.uptime}s`,
+      `  event loop p50 ${ms(g['process.event_loop.delay_p50'])} p99 ${ms(g['process.event_loop.delay_p99'])} max ${ms(g['process.event_loop.delay_max'])}  utilization ${g['process.event_loop.utilization'] ?? '-'}`,
+      `  cpu ${g['process.cpu.percent'] ?? '-'}%  rss ${g['process.memory.rss'] ?? '-'} MB  heap ${g['process.memory.heap_used'] ?? '-'} MB  gc ${g['process.gc.ms_per_second'] ?? '-'} ms/s`,
+      'slowest commands (p95)', ...commands,
+      'failing commands', ...perf.failing.map((c: { action?: string; count: number; errors: number }) => `  ${(c.action ?? '?').padEnd(28)} ${c.errors} of ${c.count} failed`),
+      'snapshot builds', ...builds,
+      'slow queries (total ms)', ...(perf.slowQueries ?? []).map((q: { sql: string; count: number; totalMs: number; maxMs: number }) =>
+        `  ${String(q.totalMs).padStart(8)}ms total  n=${String(q.count).padEnd(6)} max ${ms(q.maxMs).padEnd(8)} ${q.sql.slice(0, 100)}`),
+    ].join('\n'))
   } else if (command === 'backup') {
     const { lastSuccess } = await call('POST', '/v1/backup', undefined, 30 * 60_000)
     console.log(`Backup complete: ${lastSuccess.snapshot}`)
@@ -335,7 +387,11 @@ try {
     const [mode] = rest
     if (rest.length !== 1 || !['begin','status','cancel'].includes(mode)) throw Error('Usage: wolfpackctl drain <begin|status|cancel>')
     const { result } = await call('POST', '/v1/desktop/command', { action: 'deploymentDrain', args: { mode } })
-    output(result, result.ready ? 'Ready for the update.' : result.expires ? `Finishing ${result.active} active operations.` : 'Work is being admitted normally.')
+    const tasks = (result.tasks ?? []) as { pack: string; thread: string; task: string; attempt: number; steerable: boolean }[]
+    const holds = tasks.map(t => `  ${t.task} (Pack ${t.pack}, thread ${t.thread}, attempt ${t.attempt}${t.steerable ? ', active turn' : ''})`)
+    const other = Object.entries(result.otherActive ?? {}).filter(([, n]) => Number(n) > 0).map(([name, n]) => `${name}: ${n}`)
+    if (other.length) holds.push(`  Other active work: ${other.join(', ')}`)
+    output(result, result.ready ? 'Ready for the update.' : result.expires ? [`Finishing ${result.active} active operations.`, ...holds].join('\n') : 'Work is being admitted normally.')
   } else if (command === 'deploy') {
     if (rest.length) throw Error('Usage: wolfpackctl deploy [--check]')
     const short = (sha: string | null) => (sha ?? '').slice(0, 7)
@@ -378,14 +434,15 @@ try {
     }
   } else if (command === 'restart') {
     if (info.root !== root || !Number.isSafeInteger(info.pid) || info.pid <= 0) throw Error('Invalid server identity for this root')
-    requestSupervisedRestart(root, info.pid, undefined, Number.isSafeInteger(info.supervisor) ? info.supervisor : undefined)
+    if (!values.cold && Number.isSafeInteger(info.primary) && info.primary > 0) process.kill(info.primary, 'SIGHUP')
+    else requestSupervisedRestart(root, info.pid, undefined, Number.isSafeInteger(info.supervisor) ? info.supervisor : undefined)
     const deadline = Date.now() + 30_000
     let pid: number | undefined
     while (Date.now() < deadline) {
       try {
         const next = JSON.parse(readFileSync(infoFile, 'utf8'))
         if (next.root === root && Number.isSafeInteger(next.pid) && next.pid > 0 && next.pid !== info.pid &&
-            (await fetch(`http://127.0.0.1:${next.port}/healthz`, { signal: AbortSignal.timeout(1000) })).ok) {
+            (await fetch(`http://127.0.0.1:${next.port}/healthz`, { signal: AbortSignal.timeout(5000) })).ok) {
           pid = next.pid
           break
         }
@@ -460,8 +517,11 @@ try {
     const { runPackCommand } = await import('./pack-cli.ts')
     const events = (signal: AbortSignal) => fetch(`http://127.0.0.1:${info.port}/v1/events`, { headers: { authorization: 'Bearer ' + token }, signal })
     process.exitCode = await runPackCommand({ call, events }, command, rest, values)
+  } else if (command === 'auth') {
+    const { runAuthCommand } = await import('./viewer-auth/cli.ts')
+    await runAuthCommand(call, rest, values)
   } else if (command === 'stop') {
-    process.kill(info.pid, 'SIGTERM')
+    process.kill(Number.isSafeInteger(info.primary) && info.primary > 0 ? info.primary : info.pid, 'SIGTERM')
     console.log(`Stopping wolfpackd (pid ${info.pid}).`)
   } else throw Error(`Unknown command: ${command}. Run with --help.`)
 } catch (e) {

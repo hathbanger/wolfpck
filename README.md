@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/readme/wolves.gif" width="360" alt="Three wolves: red, black and green">
+<img src="docs/readme/wolfpack-brand.svg" width="144" alt="Wolfpack wolf mark">
 
 # Wolfpack
 
-**Your own team of AI agents. They live on your Mac, remember everything, and build alongside you.**
+**Your agent team, built around your work.**
 
 [Download for Mac](https://wolfpck.app/download/) · [Extensions](docs/Extensions.md) · [Architecture](docs/Architecture.md) · [Contributing](CONTRIBUTING.md)
 
@@ -97,6 +97,7 @@ npm run dev
 | | |
 | --- | --- |
 | [Guide](docs/Guide.md) | Using Wolfpack day to day: Packs, goals, watches, the library |
+| [Agent therapy](docs/Agent_Therapy.md) | How agents' behavior is corrected: sessions, rehearsal, regression cases, versions and rollback |
 | [Architecture](docs/Architecture.md) | How the pieces fit and why |
 | [Server](docs/Server.md) | wolfpackd: API, auth, remote access, backups, operations |
 | [First run](docs/FirstRun.md) | Onboarding with Mason and the Workshop |

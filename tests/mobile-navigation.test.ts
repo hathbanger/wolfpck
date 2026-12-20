@@ -124,6 +124,13 @@ test('native directory uses current scoped destinations and only operators can d
   assert.equal(mayRun('member','packAlphaSet',pack),false)
   assert.equal(mayRun('viewer','packAlphaSet',pack),false)
   assert.equal(mayRun('operator','packAlphaSet',pack),true)
+  assert.equal(mayRun('operator','packCapacityHiringSet',pack),false)
+  assert.equal(mayRun('admin','packCapacityHiringSet',pack),true)
+  await assert.rejects(command('packCapacityHiringSet',{pack,member:foreign,enabled:true}))
+  assert.equal((await command<any>('packCapacityHiringSet',{pack,member,enabled:true})).enabled,true)
+  assert.equal((await command<any>('packDashboard',{pack})).capacityHiring.enabled,true)
+  assert.equal((await command<any>('packDashboard',{pack:other})).capacityHiring.enabled,false)
+  assert.equal((await command<any>('packCapacityHiringSet',{pack,member,enabled:false})).enabled,false)
   const post=async(path:string,body:unknown,auth=token)=>fetch(url+path,{method:'POST',
     headers:{authorization:'Bearer '+auth,'content-type':'application/json'},body:JSON.stringify(body)})
   const {code}=await (await post('/v1/pairing-codes',{role:'viewer'})).json()
@@ -131,6 +138,7 @@ test('native directory uses current scoped destinations and only operators can d
   const access=paired.access ?? paired.token
   assert.equal((await post('/v1/command',{action:'packs',args:{navigationOnly:true}},access)).status,200)
   assert.equal((await post('/v1/command',{action:'packAlphaSet',args:{pack,member}},access)).status,403)
+  assert.equal((await post('/v1/command',{action:'packCapacityHiringSet',args:{pack,member,enabled:true}},access)).status,403)
   assert.equal((await post('/v1/command',{action:'packThemeSet',args:{pack,colorTheme:'mint'}},access)).status,403)
   assert.equal((await post('/v1/command',{action:'commandCenter',args:{navigationOnly:true}},access)).status,403)
 })
@@ -152,4 +160,25 @@ test('Pack color defaults are stable and an explicit choice survives restart and
   pack = new Pack(dir, id)
   assert.equal(mobileNavigation([pack]).packs[0].colorTheme, 'rose')
   assert.equal(mobileNavigation([other]).packs[0].colorTheme, before)
+})
+
+
+test('directory and recent chat coats use the same portrait fallback as the opened wolf', t => {
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-mobile-coats-'))
+  const pack=new Pack(dir,randomUUID(),'Coats')
+  t.after(()=>{pack.db.close();rmSync(dir,{recursive:true,force:true})})
+  const other=pack.agent('Custom','Verify explicit coat','C',binding)
+  const custom=pack.one('select owner from threads where id=?',other).owner
+  pack.run("update agents set color='violet' where id=?",custom)
+  const thread=pack.agent('Legacy','Verify fallback','L',binding)
+  const member=pack.one('select owner from threads where id=?',thread).owner
+  pack.run('update agents set color=null where id=?',member)
+  assert.equal(pack.one('select portrait_index from active_agents where id=?',member).portrait_index,1)
+  pack.event(thread,null,member,'text',{text:'Legacy preview'})
+  pack.event(other,null,custom,'text',{text:'Custom preview'})
+  const result=mobileNavigation([pack])
+  for(const [id,color] of [[thread,'jade'],[other,'violet']]) {
+    assert.equal(result.packs[0].contacts.find(row=>row.thread===id)?.color,color)
+    assert.equal(result.recentChats.find(row=>row.thread===id)?.color,color)
+  }
 })

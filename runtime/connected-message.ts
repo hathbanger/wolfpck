@@ -14,6 +14,14 @@ export function connectedMessageIntent(raw: string, addressee?: string) {
   const delegated = /^(?:(?:ask|tell)\s+([^:!?]{1,120}?)\s+to\s+|have\s+([^:!?]{1,120}?)\s+)(?=(?:send|message|dm)\s)/iu.exec(command)
   const head = /^(send|message|dm)\s+([\s\S]+)$/iu.exec(command.slice(delegated?.[0].length ?? 0))
   if (!head) return
+  // This is a reference to existing content, not a contact name or new report.
+  const self = /^me\s+(?:the|that)\s+(?:link|report|page)\s+(?:(?:in\s+(?:a\s+)?(?:dm|direct message)\s+)?(?:on|via|over)\s+(slack|telegram)(?:\s+dm)?|in\s+(?:a\s+)?(slack|telegram)\s+dm)[.!?]*$/iu.exec(head[2])
+  if (self) {
+    if (delegated) return
+    return {recipient:'me', literal:undefined, canCompose:false, via:undefined,
+      channel:(self[1] ?? self[2]).toLowerCase() as ConnectionRequest['channel'], contextualLink:true as const}
+  }
+  if (!head[2].includes(':') && /^me\s+(?:the|that)\s+(?:link|report|page)\b/iu.test(head[2])) return
   const separator = head[2].indexOf(':')
   let route = (separator===-1 ? head[2] : head[2].slice(0,separator)).trim().replace(/[.!?]+$/u,'')
   const literal = separator===-1 ? undefined : head[2].slice(separator+1).trim().replace(/^(?:"([\s\S]*)"|“([\s\S]*)”)$/u,(_,plain,curly)=>plain ?? curly)
@@ -45,7 +53,7 @@ export function connectedMessageIntent(raw: string, addressee?: string) {
 }
 
 // A list of explicitly named private recipients is bound by the owner's command.
-export function connectedMessageRecipients(intent: NonNullable<ReturnType<typeof connectedMessageIntent>>) {
+export function connectedMessageRecipients(intent: {recipient:string,channel?:ConnectionRequest['channel']}) {
   const recipients = intent.channel ? intent.recipient.split(/\s+and\s+/iu) : [intent.recipient]
   if (recipients.length > 10 || recipients.some(recipient => !contact.test(recipient))) return []
   return [...new Map(recipients.map(recipient => [recipient.toLowerCase(), recipient])).values()]

@@ -120,6 +120,7 @@ final class AppModel {
         showSignIn()
         await client.disableShareHandoff()
         await notifications.setEnabled(false, client: client)
+        await notifications.setAnswerPreviews(false, client: client)
         notifications.destination = nil
         await client.signOut()
         if case .signedIn(let session) = previous {

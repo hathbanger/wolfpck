@@ -9,6 +9,7 @@ import { accountTurn } from './codex-account.ts'
 import { antigravityInputBytes } from './managed-context.ts'
 import { runtimeChild } from './runtime-children.ts'
 import { providerMcp } from './provider-mcp.ts'
+import { lowPriority } from './agent-priority.ts'
 
 const signIn = 'Sign in to Antigravity on the Wolfpack host, then try again.'
 const unavailable = 'Antigravity couldn’t complete the delegated task. Try again.'
@@ -125,7 +126,7 @@ async function localAntigravity(args: string[], signal: AbortSignal, input?: str
     }
     const result = Promise.withResolvers<{ stdout: string; stderr: string; ok: boolean }>()
     const { child, close } = runtimeChild(() => ({
-      child: execFile('/usr/bin/sandbox-exec', ['-p', sandboxPolicy(binary, home), binary, ...args],
+      child: execFile(...lowPriority('/usr/bin/sandbox-exec', ['-p', sandboxPolicy(binary, home), binary, ...args]),
         { cwd, env, maxBuffer: native ? 32 * 1024 * 1024 : 1024 * 1024 }, (error, stdout, stderr) => {
           result.resolve({ ok: !error, stdout, stderr })
         }),

@@ -73,6 +73,11 @@ public struct WolfpackPanel<Panel: View>: ViewModifier {
                             .transition(reduceMotion ? .opacity : .move(edge: edge))
                     }
                 }
+                .background {
+                    if isPresented {
+                        NavigationPanExclusion().allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
                 .allowsHitTesting(isPresented)
                 .accessibilityHidden(!isPresented)
                 .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.86),

@@ -6,7 +6,20 @@ import type { Row } from '../toolkit/contracts.ts'
 import type { Pack } from '../store.ts'
 import { workshopIdentity, workshopPack } from './workspace.ts'
 
+const usageCache = new WeakMap<Pack, { key: string; value: Row[] }>()
+function databaseVersion(w: Pack) {
+  const { n } = w.db.prepare('select total_changes() n').get() as { n: number }
+  const { data_version } = w.db.prepare('pragma data_version').get() as { data_version: number }
+  return `${n}:${data_version}`
+}
 export function usageEvidence(w: Pack) {
+  const key = databaseVersion(w), hit = usageCache.get(w)
+  if (hit?.key === key) return hit.value
+  const value = readUsageEvidence(w)
+  usageCache.set(w, { key: databaseVersion(w), value })
+  return value
+}
+function readUsageEvidence(w: Pack): Row[] {
   const dexter = workshopIdentity(w)!.dexter
   const uses = w.rows(
     `select u.id,u.scope,u.owner,u.name,u.version,u.at,u.outcome,u.detail,u.task,u.pack,u.agent,u.session

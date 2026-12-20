@@ -168,7 +168,20 @@ They run once per Pack, when the extension is first used there. Write idempotent
 
 #### Principal
 
-`principal({ p, task, connector, settings })` returns `{ facts, operator?, guard? }`. `facts` land in `Principal.ext[<id>]` and reach `allowed`, `prompt` and `ctx.facts`. `operator: true` marks the requester as a connector operator. `guard` runs before each call and should throw when a grant was revoked.
+`principal({ p, task, connector, settings, ownerRequest })` returns `{ facts, operator?, publisher?, guard?, connectorTools? }`. `facts` land in `Principal.ext[<id>]` and reach `allowed`, `prompt` and `ctx.facts`. `operator: true` marks the requester as a connector operator. `guard` runs before each call and should throw when a grant was revoked.
+
+`publisher` lets a connector requester who is not an operator check edits with `github.pull_request` and open one new draft PR against `main` from a separate GitHub account. Wolfpack uses it only in the connector's original task, never in a delegated, grouped or peer task, and only when exactly one enabled extension supplies a publisher. It has these members:
+
+| Member | Wolfpack uses it to |
+| --- | --- |
+| `admit(input)` | Accept or reject each `check` or `open` request. Throw to deny. `update` is always denied. |
+| `profile()` | Return a private GitHub CLI config directory. For `open`, every `gh` and `git` call runs with it as `GH_CONFIG_DIR`. Throw `setup_required` when it is missing. |
+| `remote` | Choose the push URL for the new task branch. |
+| `authorize(kind, args)` | Approve each push (`kind: 'push'`) and each GitHub API write (`kind: 'api'`) just before it runs. Wolfpack runs the task guard after it. |
+| `footer` | Append host-derived text to the PR body. |
+| `confirm(pr, { repository, branch, commit })` | Check a fresh read of the created PR. Throw if the author, head, base, draft state or body is wrong. |
+
+`check` runs in an isolated checkout with the regular GitHub CLI profile and never publishes. Review-only Babysitting enrollment and hosted fixture fallback are off for publisher requests.
 
 #### Role aliases
 

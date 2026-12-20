@@ -8,6 +8,8 @@
 .chat-app-list > .chat-app-manage { margin-inline-start: auto; }
 .chat-composer-dock > .composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; margin-block: 0 12px; padding: 4px 6px; border-color: var(--line); border-radius: 16px; }
 .chat-composer-dock > .composer:focus-within { border-color: var(--quiet); }
+/* Recolor the existing border so editor focus never adds a second stroke or changes the dock size. */
+.chat-composer-dock > .composer:has(> textarea:focus),
 .chat-composer-dock > .composer.drop-target { border-color: var(--blue); }
 .composer > .composer-draft-tray { grid-column: 1 / -1; display: grid; gap: 4px; min-width: 0; max-block-size: min(24dvh, 9rem); overflow: auto; overscroll-behavior: contain; padding: 4px; border-radius: 10px; background: var(--bubble); }
 .composer-draft-tray > :is(.app-draft-chip, .composer-reply) { display: grid; grid-template-columns: 24px minmax(0, 1fr) 36px; align-items: center; gap: 6px; max-width: 100%; margin: 0; padding: 0; border: 0; background: transparent; }
@@ -25,8 +27,6 @@
 .chat-composer-dock :is(button, summary, [tabindex='0']):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .chat-composer-dock :is(.chat-jump-latest, .app-draft-chip button):hover { background: var(--hover); color: var(--ink); }
 .composer > textarea { width: 100%; min-height: 36px; padding: 7px 8px; color: var(--ink); }
-/* Editable fields can match :focus-visible even after a click. Keep the cue off the text area. */
-.chat-composer-dock > .composer:not(.drop-target):has(> textarea:focus-visible) { outline: 1px solid var(--blue); }
 .chat-composer-dock > .composer > [role='status'] { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .composer > textarea::placeholder { color: var(--quiet); }
 /* The attachment-list grid gap would offset the summary from the other controls. */

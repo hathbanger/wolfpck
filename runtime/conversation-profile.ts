@@ -3,8 +3,7 @@ import type { Pack } from './store.ts'
 /** Called only for owner-facing prose, never teammate assignments or internal work. */
 export function ownerConversationReplyStyle(p: Pack, member: string, thread: string, linkedOwner = false) {
   if (!linkedOwner && !isPersonalAgentChat(p,thread,member)) return ''
-  return '\nOwner reply policy: Answer with the verified outcome and the real Page or work link. ' +
-    'Usually use one to three short sentences. Skip greetings, reassurance, praise, acknowledgements, repeated status and process narration. ' +
+  return '\nOwner reply policy: Answer with the verified outcome and the real Page or work link, in the owner voice. ' +
     'State material blockers and distinguish verified from unconfirmed work. Never substitute an inaccessible link. ' +
     'An explicit request for detail in chat overrides the default. Keep complete evidence in the underlying result, not in interim status.'
 }

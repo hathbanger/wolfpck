@@ -5,6 +5,7 @@ import { passkeyAddress, passkeysAvailable } from '../../ui/browser-session.ts'
 import { Button, Panel, Status, Table } from '../charts.tsx'
 import { usePoll } from '../live.ts'
 import { Interviews } from './interviews.tsx'
+import { PageSignIn } from './page-sign-in.tsx'
 import { Header } from './overview.tsx'
 
 const roles = ['viewer', 'member', 'operator', 'admin'] as const
@@ -177,6 +178,7 @@ export function Access() {
             ]}/>
           </div> : null}
         </Panel> : null}
+        <PageSignIn fail={setError} />
         <Interviews fail={setError} />
       </div>
     </div>

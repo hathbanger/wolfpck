@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { runtimeCommands, shellCommands } from '../runtime/command-surface.ts'
 import { roleFor } from './roles.ts'
 import {
-  command, excerpt, output, readValue, resolveAgent, resolvePack, resolveThread, summarizeAgents,
+  command, excerpt, operatorFlag, output, readValue, resolveAgent, resolvePack, resolveThread, summarizeAgents,
   type AgentFlags, type Call,
 } from './agents-cli.ts'
 
@@ -31,7 +31,7 @@ type Message = { seq: number; id?: string; author: string; text: string; turn?: 
 type Question = { id: string; version: number; question: string; agent: string }
 type ChatView = { pack: string; agent: string; messages: Message[]; questions: Question[]; tasks: Task[]; turns: { id: string; state: string }[] }
 
-const settled = ['completed', 'failed', 'cancelled', 'interrupted', 'stopped']
+const settled = ['completed', 'failed', 'blocked', 'cancelled', 'interrupted', 'stopped']
 const failed = ['failed', 'cancelled', 'interrupted', 'stopped']
 export const exitCodes = { done: 0, waiting: 3, failed: 5, undelivered: 6, timeout: 124 } as const
 
@@ -137,7 +137,7 @@ async function runChat(client: Client, flags: PackFlags) {
   const before = await chatRead(call, pack.id, thread)
   const cursor = before.messages.at(-1)?.seq ?? 0
   const key = flags.request ?? randomUUID()
-  const accepted = await command(call, 'personalChat', { pack: pack.id, thread, operation: { action: 'send', key, text } })
+  const accepted = await command(call, 'personalChat', { pack: pack.id, thread, operation: { action: 'send', key, text, ...(flags.as !== undefined && { as: operatorFlag(flags) }) } })
   const tracked: string = typeof accepted === 'string' ? accepted : accepted.task
   if (!flags.wait) {
     output(flags, { pack: pack.id, thread, key, accepted: tracked }, `Sent to ${before.agent} (${thread}). Tracking ${tracked}.`)
@@ -152,7 +152,7 @@ async function runChat(client: Client, flags: PackFlags) {
       try { view = await chatRead(call, pack.id, thread, cursor) } catch {}
       const result = view && chatOutcome(tracked, view)
       if (result && !(result.settle && ++quiet < 3)) {
-        const replies = view!.messages.filter(m => m.author !== 'owner')
+        const replies = view!.messages.filter(m => m.author !== 'owner' && m.author !== 'operator')
         const reply = result.text ?? replies.at(-1)?.text ?? null
         const task = view!.tasks.find(t => t.id === tracked || t.origin === tracked)?.id ?? null
         output(flags, { pack: pack.id, thread, key, accepted: tracked, task, code: result.code, reply, messages: view!.messages, questions: view!.questions },
@@ -189,18 +189,29 @@ async function runTasks(client: Client, argv: string[], flags: PackFlags) {
   const { call } = client
   const { pack, agents } = await packContext(call, flags)
   const thread = resolveThread(agents, flags)
-  const [sub, ref] = argv
-  const view = await chatRead(call, pack.id, thread)
-  if (sub === 'cancel' || sub === 'steer') {
-    const matches = ref ? view.tasks.filter(t => t.id.startsWith(ref)) : []
-    if (matches.length !== 1) throw Error(`Usage: wolfpackctl tasks ${sub} <task id or prefix> --pack … --agent …${sub === 'steer' ? ' --text …' : ''}`)
-    const text = sub === 'steer' ? readValue(flags.text, 'text') : undefined
-    if (sub === 'steer' && !text?.trim()) throw Error('tasks steer needs --text.')
-    const result = await command(call, 'personalChat', { pack: pack.id, thread, operation: { action: sub, id: matches[0].id, ...(text && { text }) } })
-    output(flags, { pack: pack.id, thread, task: matches[0].id, result }, `${sub === 'cancel' ? 'Cancelling' : 'Steered'} ${matches[0].id}.`)
+  const [sub, ref, ...extra] = argv
+  const control = async (operation: Record<string, unknown>) =>
+    (await call('POST', '/v1/desktop/command', { action: 'ownerTasks', args: { pack: pack.id, thread, operation } }, 30_000)).result
+  if (sub === 'steer' && ref && !extra.length) {
+    const text = readValue(flags.text, 'text')
+    if (!text?.trim()) throw Error('tasks steer needs --text.')
+    const result = await control({ action: 'steer', ref, text, as: operatorFlag(flags), ...(flags.request && { request: flags.request }) })
+    const unconfirmed = result.status === 'unconfirmed'
+    output(flags, { pack: pack.id, thread, ...result }, unconfirmed
+      ? `Delivery to ${result.task} is unconfirmed. Check the original task before sending a different instruction.`
+      : result.status === 'received' ? `Active turn ${result.turn} received the instruction for ${result.task}.` : `Steered ${result.task}.`)
+    return unconfirmed ? exitCodes.undelivered : 0
+  }
+  if (sub === 'cancel' && ref && !extra.length) {
+    const matches = (await chatRead(call, pack.id, thread)).tasks.filter(t => t.id.startsWith(ref))
+    if (matches.length !== 1) throw Error('No single chat task matches that reference.')
+    const result = await command(call, 'personalChat', { pack: pack.id, thread, operation: { action: 'cancel', id: matches[0].id } })
+    output(flags, { pack: pack.id, thread, task: matches[0].id, result }, `Cancelling ${matches[0].id}.`)
     return 0
   }
-  if (sub !== undefined) throw Error('Usage: wolfpackctl tasks [cancel|steer <id>] --pack <id|name> (--agent <name> | --thread <id>) [--watch [--timeout <s>]]')
+  if (sub !== undefined) throw Error('Usage: wolfpackctl tasks [cancel|steer <id> [--as <label>]] --pack <id|name> (--agent <name> | --thread <id>) [--watch [--timeout <s>]]')
+  const readTasks = (): Promise<{ tasks: Task[] }> => control({ action: 'list' })
+  const view = await readTasks()
   if (!flags.watch) {
     output(flags, view.tasks, view.tasks.length ? view.tasks.map(taskLine).join('\n') : 'No tasks in this chat.')
     return 0
@@ -220,7 +231,7 @@ async function runTasks(client: Client, argv: string[], flags: PackFlags) {
       if (current.tasks.every(t => settled.includes(t.state))) return 0
       if (Date.now() >= deadline) return exitCodes.timeout
       await stream.next(1500)
-      try { current = await chatRead(call, pack.id, thread) } catch {}
+      try { current = await readTasks() } catch {}
     }
   } finally { stream.close() }
 }
@@ -331,7 +342,7 @@ export async function runPackCommand(client: Client, name: string, argv: string[
     throw Error('Usage: wolfpackctl pack list | pack create --name <n> [--homebase <dir>] [--request <uuid>]')
   }
   if (name === 'chat') {
-    if (argv.length) throw Error('Usage: wolfpackctl chat --pack <id|name> (--agent <name> | --thread <id>) --text <text|@file> [--wait] [--timeout <s>] [--request <uuid>]')
+    if (argv.length) throw Error('Usage: wolfpackctl chat --pack <id|name> (--agent <name> | --thread <id>) --text <text|@file> [--as <label>] [--wait] [--timeout <s>] [--request <uuid>]')
     return runChat(client, flags)
   }
   if (name === 'answer') return runAnswer(call, argv, flags)

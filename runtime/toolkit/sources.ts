@@ -696,8 +696,7 @@ async function index(p: Pack, job: Row, signal: AbortSignal) {
               )
             for (const c of batch)
               p.run(
-                'update kit_chunks set vector=?,model=?,content_hash=? where source=? and path=? and line=?',
-                cached.get(hash(c.text))!,
+                'update kit_chunks set vector=null,model=?,content_hash=? where source=? and path=? and line=?',
                 model.digest,
                 hash(c.text),
                 s.id,
@@ -713,6 +712,7 @@ async function index(p: Pack, job: Row, signal: AbortSignal) {
       }
     }
     if (model && !issue) await repositoryGraph(model.digest)
+    p.run('update kit_chunks set vector=null where source=? and vector is not null and exists(select 1 from kit_vectors v where v.source=kit_chunks.source and v.hash=kit_chunks.content_hash and v.model=kit_chunks.model)',s.id)
     p.run('delete from kit_vectors where source=? and (model is not ? or not exists(select 1 from kit_chunks c where c.source=kit_vectors.source and c.content_hash=kit_vectors.hash))',s.id,model?.digest??null)
     if (!model)
       p.run(
@@ -952,8 +952,8 @@ export async function search(
   for (;;) {
     signal.throwIfAborted()
     const batch = p.rows(
-      'select c.rowid cursor,c.*,f.hash' +
-        filter +
+      'select c.rowid cursor,c.source,c.path,c.line,c.text,c.model,c.content_hash,coalesce(v.vector,c.vector) vector,f.hash' +
+        filter.replace(' where ', ' left join kit_vectors v on v.source=c.source and v.hash=c.content_hash and v.model=c.model where ') +
         ' and c.rowid>? order by c.rowid limit 96',
       ...bindings,
       cursor,

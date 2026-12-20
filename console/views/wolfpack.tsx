@@ -1,4 +1,5 @@
-import { Pause, Play, Play as Run, RefreshCw } from 'lucide-react'
+import { Globe, Lock, Pause, Play, Play as Run, RefreshCw } from 'lucide-react'
+import { AccessEditor, describeAccess, type Access } from './page-sign-in.tsx'
 import { useEffect, useState } from 'react'
 import { api, fmt } from '../api.ts'
 import { Breakdown, Button, Panel, Status, Table, Tile } from '../charts.tsx'
@@ -225,16 +226,52 @@ export function Wolfpack() {
         ))}
         {data && !data.packs.length ? <div className="text-[var(--muted)]">No Packs yet.</div> : null}
       </div>
-      <Pages />
+      <Pages packs={(data?.packs ?? []).map((p) => ({ id: p.id, name: p.name }))} />
     </div>
   )
 }
 
-type PublishedPage = { token: string; title: string; author: string; published: string; url: string; markdown: string; json: string; pack: string; packName: string }
+type PublishedPage = { token: string; title: string; author: string; published: string; url: string; markdown: string; json: string; pack: string; packName: string; access?: Access; accessInherited?: boolean }
 
-function Pages() {
+function PackDefault({ pack, changed }: { pack: { id: string; name: string }; changed: () => void }) {
+  const { data, reload } = usePoll<{ access: Access | null }>(`/v1/viewer-auth/packs/${pack.id}/access`, 0)
+  const [editing, setEditing] = useState(false)
+  if (!data) return null
+  return (
+    <div className="border-b border-[var(--line)] pb-2">
+      <div className="flex items-center justify-between gap-3">
+        <span className="font-medium">{pack.name}</span>
+        <button className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] px-2 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+          onClick={() => setEditing(!editing)} aria-expanded={editing}>
+          {data.access?.mode === 'signed-in' ? <Lock size={11} /> : <Globe size={11} />}{describeAccess(data.access ?? undefined)}
+        </button>
+      </div>
+      {editing ? <AccessEditor value={data.access ?? undefined} onCancel={() => setEditing(false)} onSave={async (access) => {
+        await api(`/v1/viewer-auth/packs/${pack.id}/access`, { access }, 'PUT')
+        setEditing(false)
+        reload()
+        changed()
+      }} /> : null}
+    </div>
+  )
+}
+
+function Pages({ packs }: { packs: { id: string; name: string }[] }) {
   const { data, reload } = usePoll<{ pages: PublishedPage[]; publicUrl?: string }>('/v1/console/pages', 15_000)
+  const viewers = usePoll<{ counts: Record<string, { viewers: number; last: number }> }>('/v1/viewer-auth/views', 30_000)
   const [busy, setBusy] = useState<string>()
+  const [editing, setEditing] = useState<string>()
+  const [error, setError] = useState<string>()
+  const setAccess = async (page: PublishedPage, access: Access | null) => {
+    setError(undefined)
+    try {
+      await api(`/v1/viewer-auth/packs/${page.pack}/pages/${page.token}/access`, { access })
+      setEditing(undefined)
+      reload()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
   const revoke = async (page: PublishedPage) => {
     if (!confirm(`Revoke “${page.title}”? Its link stops working for everyone.`)) return
     setBusy(page.token)
@@ -254,6 +291,13 @@ function Pages() {
             Links open only on this Mac until wolfpackd runs with Tailscale Funnel: set <span className="mono">{'{"expose":"funnel"}'}</span> in server/public.json and restart.
           </div>
         ) : null}
+        {error ? <div className="mb-2 text-[12px] text-[var(--critical)]" role="alert">{error}</div> : null}
+        {packs.length ? (
+          <details className="mb-3 text-[13px]">
+            <summary className="cursor-pointer text-[12px] text-[var(--muted)]">Who can open each Pack’s pages by default</summary>
+            <div className="mt-2 grid gap-2">{packs.map((pack) => <PackDefault key={pack.id} pack={pack} changed={reload} />)}</div>
+          </details>
+        ) : null}
         <div className="grid gap-2 text-[13px]">
           {(data?.pages ?? []).map((page) => (
             <div key={page.token} className="flex items-center justify-between gap-3 border-b border-[var(--line)] pb-2">
@@ -264,8 +308,16 @@ function Pages() {
                   <a className="hover:underline" href={page.markdown} target="_blank" rel="noreferrer">Markdown</a> ·{' '}
                   <a className="hover:underline" href={page.json} target="_blank" rel="noreferrer">JSON</a>
                 </div>
+                <button className="mt-1 inline-flex items-center gap-1 rounded-full border border-[var(--line)] px-2 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+                  onClick={() => setEditing(editing === page.token ? undefined : page.token)} aria-expanded={editing === page.token}>
+                  {page.access?.mode === 'signed-in' ? <Lock size={11} /> : <Globe size={11} />}
+                  {describeAccess(page.access)}{page.accessInherited && page.access?.mode === 'signed-in' ? ' (Pack default)' : ''}
+                  {viewers.data?.counts[page.token] ? ` · ${viewers.data.counts[page.token].viewers} viewer${viewers.data.counts[page.token].viewers === 1 ? '' : 's'}` : ''}
+                </button>
+                {editing === page.token ? <AccessEditor value={page.access} inherited={page.accessInherited} canInherit
+                  onSave={(access) => setAccess(page, access)} onCancel={() => setEditing(undefined)} /> : null}
               </div>
-              <div className="flex shrink-0 gap-2">
+              <div className="flex shrink-0 gap-2 self-start">
                 <Button onClick={() => navigator.clipboard.writeText(page.url)}>Copy link</Button>
                 <Button disabled={busy === page.token} onClick={() => revoke(page)}>Revoke</Button>
               </div>

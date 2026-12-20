@@ -62,7 +62,7 @@ export function followThrough(p: Pack, task: {id:string; thread:string; owner:st
       where w.thread=? and w.member=? and w.status='watching' and ${watchState}='OPEN'
       and receipt.stamp like 'owner-merge:%' and e.author='owner' and e.kind='text'
       and not exists(select 1 from hidden_messages where event=e.id)
-      and not exists(select 1 from expired_context where context=e.task)
+      and not context_expired(e.task)
       and not (${inaccessibleWatch})
       group by w.id`,task.thread,task.owner) as Merge[],
     routines: p.rows(`select every_minutes everyMinutes,instruction from chat_routines

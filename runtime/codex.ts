@@ -1,5 +1,6 @@
 import { dirname } from 'node:path'
 import { realpathSync } from 'node:fs'
+import { lowPriority } from './agent-priority.ts'
 
 export function codexSandbox(cwd?: string, toolkit?: { tools: ReadonlyArray<{ id: string }> }) {
   return cwd && toolkit?.tools.some(tool => tool.id === 'workspace.edit')
@@ -64,7 +65,7 @@ export function codexServer(
   const args = ['app-server', '--listen', 'stdio://', ...extra]
   const { child, close } = runtimeChild(() => {
     const confined = launch?.(args)
-    const child = confined?.child ?? spawn(executable, args, {
+    const child = confined?.child ?? spawn(...lowPriority(executable, args), {
       cwd,
       env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: codexHome },
       stdio: ['pipe', 'pipe', 'ignore'],

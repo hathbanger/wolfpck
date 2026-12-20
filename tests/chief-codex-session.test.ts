@@ -209,3 +209,107 @@ test('only the exact missing-rollout response to the matching thread resume prov
     }
   } finally { await app.close() }
 })
+
+test('Chief replies to the exact selected message outside the resumed native history', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'wp-chief-quoted-reply-'))
+  const packs = new Set<Pack>()
+  let center = setupCommandCenter(dir,packs)
+  t.after(() => {center.db.close(); rmSync(dir,{recursive:true,force:true})})
+  const chief = chiefChat(center)!
+  center.applySwitch(center.one('select * from threads where id=?',chief.thread),JSON.stringify(binding))
+  const selected = 'Anvil approved the pin. '+ 'Evidence in the selected original message. '.repeat(5)+'0/5 receipts. Claude integration unverified.'
+  const request = 'Rewrite this message to 20% of its length.'
+  const rewrite = 'Anvil approved. 0/5 receipts; Claude integration unverified.'
+  const session = randomUUID()
+  let calls = 0
+  let hideDuring: string | undefined
+  const engine = () => new Engine(packs,async () => {throw Error('Unexpected broker call')},undefined,{
+    available: () => true,
+    turn: async input => {
+      if (++calls === 2) {
+        assert.equal(input.prior,session)
+        assert.ok(input.prompt.includes(selected),'The full pinned source must survive native resume and history eviction')
+        assert.match(input.prompt,/owner selected the following exact chat message/i)
+        assert.ok(input.prompt.includes(request))
+      }
+      input.opened(session)
+      input.reserve()
+      if (hideDuring) center.run('insert into hidden_messages(event) values(?)',hideDuring)
+      return {id:session,text:calls===1 ? selected : rewrite,draft:undefined,usage:undefined,context:undefined,rateLimits:undefined}
+    },
+  })
+  const first = center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),'Summarize the evidence.',{ownerComposer:true}))
+  await engine().run(center,center.claim()!,new AbortController())
+  const target = center.one("select id from events where task=? and author=? and kind='text'",first,chief.member).id
+  for (let i=0;i<20;i++) center.event(chief.thread,null,chief.member,'text',{text:'Unrelated deployment status '+i})
+  center.db.close()
+  packs.delete(center)
+  center = new Pack(dir,center.id)
+  packs.add(center)
+  const key = randomUUID()
+  const send = () => center.tx(()=>chiefMessage(center,chief.thread,key,request,{ownerComposer:true,replyTo:target}))
+  const task = send()
+  assert.equal(send(),task)
+  const owner = center.one("select id,body from events where task=? and author='owner'",task)
+  assert.equal(JSON.parse(owner.body).quote.text.length,160)
+  await engine().run(center,center.claim()!,new AbortController())
+  assert.equal(center.one('select state from tasks where id=?',task).state,'completed')
+  const replies = center.rows("select body from events where task=? and author=? and kind='text'",task,chief.member)
+  assert.equal(replies.length,1)
+  assert.deepEqual(JSON.parse(replies[0].body).quote,{id:owner.id,author:'owner',text:request})
+  assert.equal(JSON.parse(replies[0].body).text,rewrite)
+  assert.equal(calls,2)
+  const correction = center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),'Reply directly to my earlier request.',{replyTo:owner.id}))
+  await engine().run(center,center.claim()!,new AbortController())
+  const corrected = JSON.parse(center.one("select body from events where task=? and author=? and kind='text'",correction,chief.member).body)
+  assert.deepEqual(corrected.quote,{id:owner.id,author:'owner',text:request})
+  assert.equal(calls,3)
+  const unrelated = center.agent('Other','Private source','O',{provider:'ollama',model:'fixture'})
+  const wrongThread = center.event(unrelated,null,'owner','text',{text:'Unrelated private message'})
+  assert.throws(()=>center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),request,{replyTo:wrongThread})),/selected message is no longer available/)
+  const revoked = center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),request,{replyTo:target}))
+  center.run('insert into hidden_messages(event) values(?)',target)
+  await engine().run(center,center.claim()!,new AbortController())
+  assert.equal(center.one('select state from tasks where id=?',revoked).state,'blocked')
+  assert.match(JSON.parse(center.one("select body from events where task=? and kind='error'",revoked).body).text,/selected message is no longer available/)
+  assert.equal(calls,3)
+  assert.throws(()=>center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),request,{replyTo:target})),/selected message is no longer available/)
+  hideDuring = center.event(chief.thread,null,chief.member,'text',{text:'Selected evidence revoked while the provider runs.'})
+  const inFlight = center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),request,{replyTo:hideDuring}))
+  await engine().run(center,center.claim()!,new AbortController())
+  assert.equal(center.one('select state from tasks where id=?',inFlight).state,'blocked')
+  assert.equal(center.rows("select 1 from events where task=? and author=? and kind='text'",inFlight,chief.member).length,0)
+  assert.equal(calls,4)
+  const expiredOwnerTarget = center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),'Summarize my earlier request.',{replyTo:owner.id}))
+  center.run('insert into source_context(context,doc,version,name) values(?,?,?,?)',task,randomUUID(),randomUUID(),'unavailable.txt')
+  assert.ok(center.rows('select 1 from expired_source_tasks where task=?',task).length)
+  await engine().run(center,center.claim()!,new AbortController())
+  assert.equal(center.one('select state from tasks where id=?',expiredOwnerTarget).state,'blocked')
+  assert.match(JSON.parse(center.one("select body from events where task=? and kind='error'",expiredOwnerTarget).body).text,/selected message is no longer available/)
+  assert.equal(center.rows("select 1 from events where task=? and author=? and kind='text'",expiredOwnerTarget,chief.member).length,0)
+  assert.equal(calls,4)
+})
+
+test('an input budget checkpoint is recorded on the task and the turn still completes', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'wp-budget-checkpoint-'))
+  const packs = new Set<Pack>()
+  const center = setupCommandCenter(dir,packs)
+  t.after(() => {center.db.close(); rmSync(dir,{recursive:true,force:true})})
+  const chief = chiefChat(center)!
+  center.applySwitch(center.one('select * from threads where id=?',chief.thread),JSON.stringify(binding))
+  const task = center.tx(() => chiefMessage(center,chief.thread,randomUUID(),'Summarize what is pending.',{ownerComposer:true}))
+  const engine = new Engine(packs,async () => {throw Error('Unexpected broker call')},undefined,{
+    available: () => true,
+    turn: (async input => {
+      const id = randomUUID()
+      input.opened(id)
+      input.reserve()
+      input.checkpoint!({thread:id,checkpoint:1,input:1_620_000,budget:1_500_000,operations:2})
+      return {id,text:'Nothing is pending.',draft:undefined,usage:undefined,context:undefined,rateLimits:undefined}
+    }) satisfies Codex['turn'],
+  })
+  await engine.run(center,center.claim()!,new AbortController())
+  assert.equal(center.one('select state from tasks where id=?',task).state,'completed')
+  const [event] = center.rows("select kind,json_extract(body,'$.text') text,json_extract(body,'$.inputBudgetCheckpoint.input') input from events where task=? and json_extract(body,'$.inputBudgetCheckpoint') is not null",task)
+  assert.deepEqual({...event},{kind:'status',text:'This turn read 1620K input tokens, past its 1500K budget. Wolfpack compacted the Codex session and is continuing from a checkpoint.',input:1_620_000})
+})

@@ -1,6 +1,8 @@
 import { snapshotTranscripts } from './snapshot-transcript.ts'
 import type { iosPush } from './apns.ts'
 import { buildInfo } from '../runtime/version.ts'
+import { snapshotStats } from '../runtime/pack-revisions.ts'
+import { slowQueries } from '../runtime/store.ts'
 import { messageReactionSnapshot, withMessageReactionActor } from '../runtime/message-reactions.ts'
 import { listFolder, PathPolicyError, withRemotePaths } from '../runtime/path-policy.ts'
 import type { appFrames } from './app-frames.ts'
@@ -61,7 +63,7 @@ export function requestSource(req: Req) {
   return { remote, source: forwarded ?? (remote ? 'remote' : 'local') }
 }
 
-export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[] = []): Route[] {
+export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[] = [], admin: Route[] = []): Route[] {
   const transcripts = snapshotTranscripts()
   const deny = (status: number, error: string): never => {
     log('auth.failed', { status })
@@ -175,6 +177,8 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         deny(403, 'Only the owner can start this request.')
       if (!control && action === 'toolkitTest' && (args?.tool === 'agentmail.read' || args?.tool === 'agentmail.send'))
         deny(403, 'The desktop control credential is required to test an AgentMail inbox')
+      if (!control && device.role !== 'admin' && action === 'toolkitTest' && args?.tool === 'desktop.verify' && args?.input?.showPreview === true)
+        deny(403, 'Only the owner can open an interactive desktop preview.')
       if (!control && !mayRun(device.role, action, args?.pack)) {
         audited(device, 'command.denied', { action, need: roleFor(action, args?.pack) })
         deny(403, `This device's role (${device.role}) cannot run ${action}`)
@@ -196,6 +200,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         // Set by this authenticated boundary, not by the requesting client.
         if (action === 'ownerPageRead') input.ownerPageDeviceRead = !control
         if (action === 'message' || action === 'chiefMessage' || action === 'answerInput') input.connectedOwner = control || device.role==='admin'
+        if (action === 'attachFiles') input.peopleOwner = control || device.role==='admin'
         if (action === 'message') {
           input.peopleOwner = control || device.role === 'admin'
           if (input.client === 'ios') input.desktopConnected = !!d.events.latestDesktop()
@@ -209,8 +214,9 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         d.frames?.changed(action, input)
         if (write) audited(device, 'command', { action, ok: true })
         if (action === 'snapshot') {
-          const reacted = messageReactionSnapshot(result, device.id)
-          return await compressedJson(req, res, 200, { result: transcripts.project(reacted, input.transcriptVersion) })
+          const full = input.transcriptVersion === undefined && !!result && typeof result === 'object' && !('unchanged' in result)
+          const body = () => ({ result: transcripts.project(messageReactionSnapshot(result, device.id), input.transcriptVersion) })
+          return await compressedJson(req, res, 200, full ? body : body(), full ? { owner: result, variant: device.id } : undefined)
         }
         json(res, 200, { result })
       } catch (e) {
@@ -230,8 +236,19 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
     ['GET', /^\/healthz$/, (_req, res) =>
     {
       const runtime = d.health()
-      json(res, runtime === 'ready' ? 200 : 503, { ok: runtime === 'ready', runtime, version: d.version, commit: buildInfo().commit, uptime: Math.round((Date.now() - d.started) / 1000) })
+      const lag = d.telemetry?.gauges().find(g => g.name === 'process.event_loop.delay_p99')?.value
+      json(res, runtime === 'ready' ? 200 : 503, { ok: runtime === 'ready', runtime, version: d.version, commit: buildInfo().commit, uptime: Math.round((Date.now() - d.started) / 1000), ...(typeof lag === 'number' ? { lagMs: Math.round(lag) } : {}) })
     }],
+
+    ['GET', /^\/v1\/perf$/, authed((_req, res) => {
+      const t = d.telemetry
+      const gauges = Object.fromEntries((t?.gauges() ?? []).filter(g => /^process\.(cpu|memory\.rss|memory\.heap_used|event_loop|gc\.ms)/.test(g.name)).map(g => [g.name, typeof g.value === 'number' ? Math.round(g.value * 10) / 10 : g.value]))
+      const series = (name: string) => (t?.series(name) ?? []).map(s => ({ ...s.labels, count: s.count, errors: s.errors, perMinute: s.perMinute, p50: s.p50, p95: s.p95, max: s.max }))
+      const slowest = (name: string) => series(name).sort((a, b) => (b.p95 ?? 0) - (a.p95 ?? 0)).slice(0, 15)
+      const failing = (t?.series('wolfpack.command.duration') ?? []).filter(s => s.errors).sort((a, b) => b.errors - a.errors).slice(0, 15)
+        .map(s => ({ action: s.labels.action, count: s.count, errors: s.errors }))
+      json(res, 200, { runtime: d.health(), uptime: Math.round((Date.now() - d.started) / 1000), gauges, commands: slowest('wolfpack.command.duration'), failing, slowQueries: slowQueries(10), http: slowest('http.server.duration'), snapshots: snapshotStats() })
+    }, 'admin')],
 
     ['POST', /^\/v1\/pair$/, async (req, res) => {
       gate(req)
@@ -329,16 +346,17 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       const { remote, lockdown } = d.devices.settings()
       json(res, 200, { device: { id: device.id, name: device.name, role: device.role, control: device.id === d.controlDeviceId }, access: { remote, lockdown } })
     })],
-    ['GET', /^\/v1\/device\/push$/, authed((_req, res) => {
-      json(res, 200, { configured: d.push?.configured === true && d.devices.settings().remote })
+    ['GET', /^\/v1\/device\/push$/, authed((_req, res, _p, _u, device) => {
+      const answerPreviews = d.push?.answerPreviews(device.id)
+      json(res, 200, { configured: d.push?.configured === true && d.devices.settings().remote, ...(answerPreviews !== undefined && {answerPreviews}) })
     })],
     ['PUT', /^\/v1\/device\/push$/, authed(async (req, res, _p, _u, device) => {
       if (!d.push?.configured || !d.devices.settings().remote) throw new HttpError(503, 'push_unavailable')
-      const { token, environment } = await readJson(req, 2048)
+      const { token, environment, answerPreviews } = await readJson(req, 2048)
       if (typeof token !== 'string' || token.length < 2 || token.length > 512 || token.length % 2 !== 0 || !/^[0-9a-f]+$/.test(token) ||
-          (environment !== 'development' && environment !== 'production')) throw new HttpError(400, 'Invalid APNs registration')
+          (environment !== 'development' && environment !== 'production') || (answerPreviews!==undefined && typeof answerPreviews!=='boolean')) throw new HttpError(400, 'Invalid APNs registration')
       if (d.devices.get(device.id)?.revoked !== null) throw new HttpError(401, 'Pair this device with wolfpackd first')
-      d.push.register(device.id, token, environment)
+      d.push.register(device.id, token, environment, device.role==='admin' ? answerPreviews : false)
       json(res, 200, { ok: true })
     })],
     ['DELETE', /^\/v1\/device\/push$/, authed((_req, res, _p, _u, device) => {
@@ -514,5 +532,6 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
 
     ...[...secured, ...fileDownloadRoutes(d.command)].map(([method, path, handle]): Route => [method, path, authed(handle, 'member')]),
     ...control.map(([method, path, handle]): Route => [method, path, authed((req, res, params, url) => handle(req, res, params, url), 'control')]),
+    ...admin.map(([method, path, handle]): Route => [method, path, authed((req, res, params, url) => handle(req, res, params, url), 'admin')]),
   ]
 }

@@ -174,9 +174,9 @@ test('existing completed owner task recovers only its exact approved card, once 
     resolves++
     assert.equal(op,'slackResolveReportChannel')
     assert.deepEqual(args,{pack:f.id,thread:f.thread,recipient:grant.recipient})
-    return resolves===1 ? {destination:{...f.destination,name:'ambiguous'}} : {destination:f.destination}
+    return resolves<=5 ? {destination:{...f.destination,name:'ambiguous'}} : {destination:f.destination}
   },grant,()=>now)
-  let now = winter-61_000
+  let now = winter-601_000
   let sync = makeSync()
   await sync(p)
   submit('No')
@@ -191,10 +191,19 @@ test('existing completed owner task recovers only its exact approved card, once 
   assert.equal(p.rows('select 1 from slack_report_routines').length,0)
   p.db.close();p=new Pack(f.base,f.id)
   sync=makeSync()
-  now += 60_000
+  for (let attempt=1; attempt<5; attempt++) {
+    now += 60_000*attempt
+    await sync(p)
+  }
+  assert.equal(p.one('select attempts from slack_report_requests').attempts,5)
+  assert.equal(p.rows('select 1 from slack_report_routines').length,0)
+  await sync(p)
+  assert.equal(resolves,5)
+  writeFileSync(join(f.base,'../server/slack.json'),JSON.stringify({team:f.destination.team,pack:f.id,thread:f.thread,
+    channel:{id:f.destination.channel,name:f.destination.name,app:f.destination.app,bot:f.destination.bot,access:'operator',repository:'example/reports'}}),{mode:0o600})
   await sync(p)
   await sync(p)
-  assert.equal(resolves,2)
+  assert.equal(resolves,6)
   assert.deepEqual({...p.one('select event,task,card,source_page from slack_report_requests')},
     {event,task,card,source_page:old.token})
   const receipt = JSON.parse(p.one(`select json_extract(body,'$.slackReportSchedule') receipt from events

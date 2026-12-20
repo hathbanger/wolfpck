@@ -1,3 +1,4 @@
+import { wolfpackBrandMark } from '../../runtime/public-brand.ts'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,7 +16,7 @@ type Turn = (i: NonNullable<ReturnType<InterviewStore['get']>>, text: string | u
 function pageHeaders(res: Res, nonce: string, frameSrc = '') {
   res.setHeader(
     'content-security-policy',
-    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'${frameSrc}`,
+    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'${frameSrc}`,
   )
   res.setHeader('referrer-policy', 'no-referrer')
   res.setHeader('x-robots-tag', 'noindex, nofollow')
@@ -44,6 +45,7 @@ export function interviewRoutes(store: InterviewStore, turn: Turn, publicUrl?: (
         .replace('</head>',() => metadata+'\n</head>')
         .replace('</body>',() => (insights?.frame('interview') ?? '')+'</body>')
         .replaceAll('{{nonce}}', nonce)
+        .replace('{{wolfpackMark}}', () => wolfpackBrandMark)
         .replaceAll('{{name}}', plain(i.name))
         .replaceAll('{{focus}}', i.setup?.roles.length ? ' · ' + plain(i.setup.roles.join(', ')) : '')
         .replaceAll('{{length}}', i.setup ? `Plan on about ${i.setup.minutes} minutes.` : 'Plan on 45–60 minutes.'))

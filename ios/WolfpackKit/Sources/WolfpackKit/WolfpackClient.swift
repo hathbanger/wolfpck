@@ -78,6 +78,10 @@ public actor WolfpackClient {
     private var refreshing: Task<Void, Error>?
     private var shareGeneration = UUID()
     private var shareConfiguring = false
+    private var windows: [String: SnapshotWindow] = [:]
+    private var windowFetchedAt: [String: Date] = [:]
+    static let windowRefreshInterval: TimeInterval = 10
+    private var olderByPack: [String: [String: OlderThread]] = [:]
 
     public init(config: ServerConfig = .production, store: TokenStore = KeychainTokenStore(), session: URLSession = .shared) {
         self.config = config
@@ -96,6 +100,9 @@ public actor WolfpackClient {
     }
 
     public func signOut() {
+        windows = [:]
+        windowFetchedAt = [:]
+        olderByPack = [:]
         tokens = nil
         store.clear()
         forgetShareHandoff()
@@ -193,14 +200,20 @@ public actor WolfpackClient {
         try await get("/v1/device/push", timeout: 8)["configured"]?.bool == true
     }
 
-    public func registerPush(token: String, environment: String) async throws {
-        _ = try await send("/v1/device/push", method: "PUT", body: .object([
-            "token": .string(token), "environment": .string(environment),
-        ]), auth: true, origin: false, timeout: 8)
+    public func registerPush(token: String, environment: String, answerPreviews: Bool? = nil) async throws {
+        var registration: [String: JSONValue] = ["token": .string(token), "environment": .string(environment)]
+        if let answerPreviews { registration["answerPreviews"] = .bool(answerPreviews) }
+        _ = try await send("/v1/device/push", method: "PUT", body: .object(registration),
+                           auth: true, origin: false, timeout: 8)
     }
 
     public func removePush() async throws {
         _ = try await send("/v1/device/push", method: "DELETE", body: nil, auth: true, origin: false, timeout: 5)
+    }
+
+    private func commandData(_ action: String, _ args: [String: JSONValue], timeout: TimeInterval? = nil) async throws -> Data {
+        try await sendData("/v1/command", method: "POST", body: .object(["action": .string(action), "args": .object(args)]),
+                           auth: true, origin: false, timeout: timeout)
     }
 
     public func command(_ action: String, _ args: [String: JSONValue] = [:], timeout: TimeInterval? = nil) async throws -> JSONValue {
@@ -800,23 +813,76 @@ public actor WolfpackClient {
 
     /// Pass the last rev you rendered; the server answers `.unchanged` when nothing moved.
     public func snapshot(pack: String, rev: Int? = nil) async throws -> SnapshotResult {
-        var args: [String: JSONValue] = ["pack": .string(pack)]
+        if rev != nil, let synced = await syncWindow(pack: pack) { return synced }
+        var args: [String: JSONValue] = ["pack": .string(pack), "history": .string("window")]
         if let rev { args["rev"] = .number(Double(rev)) }
-        let result = try await command("snapshot", args, timeout: 15)
-        let currentRev = Int(result["rev"]?.number ?? 0)
-        if result["unchanged"]?.bool == true { return .unchanged(rev: currentRev) }
-        func list<T: Decodable>(_ key: String, _ type: T.Type) throws -> [T] {
-            guard let value = result[key] else { return [] }
-            return try decode([T].self, from: value)
+        let data = try await commandData("snapshot", args, timeout: 15)
+        let result = try await Self.decodeSnapshot(data)
+        windowFetchedAt[pack] = Date()
+        guard case .snapshot(let value) = result else { return result }
+        let next = SnapshotWindow(snapshot: value)
+        if let previous = windows[pack] {
+            olderByPack[pack] = SnapshotHistory.retain(olderByPack[pack] ?? [:], previous: previous, next: next)
         }
-        return .snapshot(PackSnapshot(
-            rev: currentRev,
-            agents: try list("agents", Agent.self),
-            threads: try list("threads", ChatThread.self),
-            events: try list("events", ChatEvent.self),
-            tasks: try list("tasks", WorkTask.self),
-            cards: result["cards"]?.array ?? [],
-            raw: result))
+        windows[pack] = next
+        return .snapshot(SnapshotHistory.merge(next, older: olderByPack[pack] ?? [:]))
+    }
+
+    private func syncWindow(pack: String) async -> SnapshotResult? {
+        guard let window = windows[pack], let seq = SyncFeed.seq(of: window.snapshot),
+              let fetched = windowFetchedAt[pack], Date().timeIntervalSince(fetched) < Self.windowRefreshInterval,
+              let data = try? await commandData("sync", ["pack": .string(pack), "since": .number(seq)], timeout: 8),
+              let delta = try? await Self.decodeSync(data),
+              let current = windows[pack], SyncFeed.seq(of: current.snapshot) == seq else { return nil }
+        var older = olderByPack[pack] ?? [:]
+        guard let next = SyncFeed.apply(delta, to: current, older: &older) else { return nil }
+        windows[pack] = next
+        olderByPack[pack] = older
+        if delta.isEmpty { return .unchanged(rev: next.snapshot.rev) }
+        return .snapshot(SnapshotHistory.merge(next, older: older))
+    }
+
+    private nonisolated static func decodeSync(_ data: Data) async throws -> SyncDelta {
+        try SyncDelta.decode(data)
+    }
+
+    public func chatList(pack: String) async throws -> PackSnapshot? {
+        let data = try await commandData("snapshot", ["pack": .string(pack), "history": .string("list")], timeout: 8)
+        guard case .snapshot(let value) = try await Self.decodeSnapshot(data),
+              value.raw["history"]?.string == "list" else { return nil }
+        return value
+    }
+
+    private nonisolated static func decodeSnapshot(_ data: Data) async throws -> SnapshotResult {
+        try SnapshotHistory.snapshot(from: data, enveloped: true)
+    }
+
+    public func olderMessages(pack: String, thread: String) async throws -> PackSnapshot? {
+        try await loadHistory(pack: pack, thread: thread, through: nil)
+    }
+
+    public func messages(pack: String, thread: String, through event: String) async throws -> PackSnapshot? {
+        try await loadHistory(pack: pack, thread: thread, through: event)
+    }
+
+    private func loadHistory(pack: String, thread: String, through event: String?) async throws -> PackSnapshot? {
+        guard let window = windows[pack] else { return nil }
+        let loaded = olderByPack[pack]?[thread]
+        guard let cursor = loaded == nil ? window.cursors[thread] : loaded?.before else { return nil }
+        var args: [String: JSONValue] = ["pack": .string(pack), "thread": .string(thread), "before": .string(cursor)]
+        if let event { args["through"] = .string(event) }
+        let page = try decode(HistoryPage.self, from: try await command("history", args, timeout: 15))
+        guard page.thread == thread, let current = windows[pack] else { return nil }
+        var older = olderByPack[pack] ?? [:]
+        if SnapshotHistory.add(page, cursor: cursor, to: &older) { olderByPack[pack] = older }
+        return SnapshotHistory.merge(current, older: olderByPack[pack] ?? [:])
+    }
+
+    public func searchMessages(pack: String, query: String, limit: Int = 40) async throws -> [ChatHistoryMatch] {
+        struct Matches: Decodable { let matches: [ChatHistoryMatch] }
+        return try decode(Matches.self, from: try await command("messageSearch", [
+            "pack": .string(pack), "query": .string(query), "limit": .number(Double(limit)),
+        ], timeout: 15)).matches
     }
 
     /// Sends an owner message to a chat. The key makes a retried send idempotent.
@@ -874,6 +940,10 @@ public actor WolfpackClient {
         try decode(MobileNavigation.Contact.self, from: try await command("packAlphaSet", [
             "pack": .string(pack), "member": .string(member),
         ]))
+    }
+
+    public func commandCenterCost() async throws -> CommandCenterCost {
+        try decode(CommandCenterCost.self, from: try await command("commandCenterCost"))
     }
 
     public func commandCenterHome(admin: Bool = false, activityFeed: Bool = false) async throws -> CommandCenterHome {
@@ -1039,6 +1109,11 @@ public actor WolfpackClient {
     }
 
     private func send(_ path: String, method: String, body: JSONValue?, auth: Bool, origin: Bool, timeout: TimeInterval? = nil) async throws -> JSONValue {
+        let data = try await sendData(path, method: method, body: body, auth: auth, origin: origin, timeout: timeout)
+        return (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null
+    }
+
+    private func sendData(_ path: String, method: String, body: JSONValue?, auth: Bool, origin: Bool, timeout: TimeInterval? = nil) async throws -> Data {
         let config = self.config
         let build = { @Sendable (access: String?) -> URLRequest in
             var request = URLRequest(url: config.api.appendingPathComponent(String(path.dropFirst())))
@@ -1065,9 +1140,11 @@ public actor WolfpackClient {
             do { (data, response) = try await session.data(for: build(nil)) } catch { throw WolfpackError.unreachable }
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let value = (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null
-        guard (200..<300).contains(status) else { throw WolfpackError.server(status: status, code: value["error"]?.string ?? "HTTP \(status)") }
-        return value
+        guard (200..<300).contains(status) else {
+            let value = (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null
+            throw WolfpackError.server(status: status, code: value["error"]?.string ?? "HTTP \(status)")
+        }
+        return data
     }
 
     /// Runs a request with the current access token; on `token_expired` refreshes once and retries once.

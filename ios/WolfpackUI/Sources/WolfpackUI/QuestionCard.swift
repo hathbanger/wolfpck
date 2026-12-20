@@ -34,127 +34,214 @@ struct QuestionCard: View {
     let submit: ((WolfpackChatQuestion, String) async throws -> Void)?
     let stop: ((WolfpackChatQuestion) async throws -> Void)?
 
+    private enum Action: Equatable {
+        case choice(Int), write, send, proceed, stop
+    }
+
+    private struct Request {
+        let action: Action
+        let title: String
+        let answer: String? // nil is the existing stop action
+    }
+
     @State private var draft = ""
     @State private var showsDraft = false
-    @State private var busy = false
-    @State private var outcome: String?
-    @State private var error: String?
+    @State private var inFlight: Request?
+    @State private var failure: (request: Request, message: String)?
+    @State private var stopped = false
     @FocusState private var editing: Bool
 
+    private var resolution: String? {
+        if question.recordedAnswer != nil { return "Answer recorded" }
+        return stopped ? "Assignment stopped" : nil
+    }
+
+    private var draftAnswer: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
-        let resolution = question.recordedAnswer == nil ? outcome : "Answer recorded"
         VStack(alignment: .leading, spacing: 10) {
             Label(resolution ?? "Needs your answer",
                   systemImage: resolution == nil ? "questionmark.bubble" : "checkmark.circle")
                 .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
                 .foregroundStyle(palette.accent)
             Text(question.text)
-                .font(WolfpackType.font(16, relativeTo: .headline, weight: .semibold))
-            if let context = question.context, !context.isEmpty { detail(context) }
-            if let answer = question.recordedAnswer { Text(answer).foregroundStyle(palette.quiet) }
-            if submit != nil && resolution == nil {
-                ForEach(Array(question.answers.enumerated()), id: \.offset) { index, answer in
-                    Button { send(answer) } label: {
-                        HStack(spacing: 8) {
-                            Text(question.answerLabels[index]).frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "arrow.right").foregroundStyle(palette.accent)
+                .font(WolfpackType.font(18, relativeTo: .headline, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let answer = question.recordedAnswer {
+                Text(answer)
+                    .foregroundStyle(palette.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if resolution == nil {
+                // The agent's context can contain the exact targets or consequences of a choice.
+                if let context = question.context, !context.isEmpty { detail(context) }
+                if submit != nil { answerControls }
+                if stop != nil && question.canStop {
+                    let title = question.packMessageBody ? "Cancel message" : "Stop assignment"
+                    actionButton(title, symbol: "xmark.circle", action: .stop, secondary: true) {
+                        perform(.init(action: .stop, title: title, answer: nil))
+                    }
+                }
+                if let failure {
+                    Text("Couldn’t confirm: \(failure.request.title). \(failure.message)")
+                        .foregroundStyle(palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Retry") { perform(failure.request) }
+                        .buttonStyle(ChatCardActionStyle(palette: palette, pending: false))
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHint(failure.request.title)
+                        .disabled(inFlight != nil)
+                }
+                if question.answers != question.answerLabels {
+                    DisclosureGroup("Decision details") {
+                        ForEach(Array(question.answers.enumerated()), id: \.offset) { index, answer in
+                            detail(question.answerLabels[index] + ": " + answer)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .frame(minHeight: 44)
-                        .background(palette.canvas, in: RoundedRectangle(cornerRadius: 9))
-                        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(palette.line) }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(busy)
                 }
-                if question.answers.isEmpty && question.canStop && !question.packMessageBody {
-                    Button("Continue where possible") {
-                        send("Continue any useful work that does not require the missing detail. Leave blocked steps on hold and tell me what remains.")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(palette.accent)
-                    .frame(minHeight: 44)
-                    .disabled(busy)
-                }
-                if showsDraft || question.packMessageBody {
-                    HStack(alignment: .bottom, spacing: 8) {
-                        TextField(question.packMessageBody ? "Message to the Pack" : "Your answer", text: $draft, axis: .vertical)
-                            .lineLimit(1...4)
-                            .padding(9)
-                            .background(palette.canvas, in: RoundedRectangle(cornerRadius: 9))
-                            .focused($editing)
-                        Button(question.packMessageBody ? "Send to Pack" : "Send answer", systemImage: "arrow.up") { send(draft) }
-                            .labelStyle(.iconOnly)
-                            .frame(width: 44, height: 44)
-                            .foregroundStyle(palette.accent)
-                            .buttonStyle(.plain)
-                            .disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf16.count > 2000)
-                    }
-                } else {
-                    Button(question.answers.isEmpty ? "Reply with a detail" : "Write a different answer") {
-                        showsDraft = true
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(palette.accent)
-                    .frame(minHeight: 44)
-                    .disabled(busy)
-                }
+                if let nextStep = question.nextStep, !nextStep.isEmpty { detail(nextStep) }
             }
-            if let stop, question.canStop, resolution == nil {
-                Button(question.packMessageBody ? "Cancel message" : "Stop assignment") {
-                    resolve(as: "Assignment stopped") { try await stop(question) }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.quiet)
-                .frame(minHeight: 44)
-                .disabled(busy)
-            }
-            if question.answers != question.answerLabels, resolution == nil {
-                DisclosureGroup("Decision details") {
-                    ForEach(Array(question.answers.enumerated()), id: \.offset) { index, answer in
-                        detail(question.answerLabels[index] + ": " + answer)
-                    }
-                }
-            }
-            if busy { detail("Saving…") }
-            if resolution == nil, let error { detail(error) }
-            if let nextStep = question.nextStep, !nextStep.isEmpty { detail(nextStep) }
         }
         .font(WolfpackType.font(14, relativeTo: .body))
-        .padding(13)
-        .frame(maxWidth: 560, alignment: .leading)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(palette.line) }
+        .foregroundStyle(palette.ink)
+        .chatCardSurface(palette, maxWidth: 560)
         .onChange(of: showsDraft) { _, shown in editing = shown }
+        .onChange(of: draft) { _, _ in
+            if failure?.request.action == .send { failure = nil }
+        }
+    }
+
+    private var answerControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(question.answers.enumerated()), id: \.offset) { index, answer in
+                let title = question.answerLabels[index]
+                actionButton(title, symbol: "arrow.right", action: .choice(index)) {
+                    send(answer, title: title, action: .choice(index))
+                }
+            }
+            if showsDraft || question.packMessageBody || question.answers.isEmpty {
+                TextField(question.packMessageBody ? "Message to the Pack" : "Your answer", text: $draft, axis: .vertical)
+                    .lineLimit(2...5)
+                    .padding(10)
+                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(palette.line).allowsHitTesting(false) }
+                    .focused($editing)
+                    .disabled(inFlight != nil)
+                let title = question.packMessageBody ? "Send to Pack" : "Send answer"
+                actionButton(title, symbol: "arrow.up", action: .send) {
+                    send(draftAnswer, title: title, action: .send)
+                }
+                .disabled(draftAnswer.isEmpty || draftAnswer.utf16.count > 2000)
+            } else {
+                actionButton("Write a different answer", symbol: "pencil", action: .write, secondary: true) {
+                    showsDraft = true
+                }
+            }
+            if question.answers.isEmpty && question.canStop && !question.packMessageBody {
+                let title = "Continue where possible"
+                actionButton(title, symbol: "arrow.right", action: .proceed, secondary: true) {
+                    send("Continue any useful work that does not require the missing detail. Leave blocked steps on hold and tell me what remains.",
+                         title: title, action: .proceed)
+                }
+            }
+        }
+    }
+
+    private func actionButton(_ title: String, symbol: String, action: Action,
+                              secondary: Bool = false, activate: @escaping () -> Void) -> some View {
+        let pending = inFlight?.action == action
+        return Button(action: activate) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if pending {
+                        Text(action == .stop ? "Stopping…" : "Submitting…")
+                            .font(WolfpackType.font(12, relativeTo: .footnote))
+                            .foregroundStyle(palette.quiet)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if pending {
+                        ProgressView().controlSize(.small).tint(palette.accent)
+                    } else {
+                        Image(systemName: symbol).foregroundStyle(palette.accent)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(ChatCardActionStyle(palette: palette, pending: pending))
+        .font(WolfpackType.font(14, relativeTo: .body, weight: secondary ? .regular : .semibold))
+        .foregroundStyle(secondary ? palette.quiet : palette.ink)
+        .accessibilityValue(pending ? (action == .stop ? "Stopping" : "Submitting") : "")
+        .disabled(inFlight != nil)
     }
 
     private func detail(_ text: String) -> some View {
         Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
              ?? AttributedString(text))
             .foregroundStyle(palette.quiet)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func send(_ text: String) {
-        guard let submit else { return }
+    private func send(_ text: String, title: String, action: Action) {
         let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !answer.isEmpty, answer.utf16.count <= 2000 else { return }
-        resolve(as: "Answer sent") { try await submit(question, answer) }
+        guard submit != nil, !answer.isEmpty, answer.utf16.count <= 2000 else { return }
+        perform(.init(action: action, title: title, answer: answer))
     }
 
-    private func resolve(as label: String, _ operation: @escaping () async throws -> Void) {
-        guard !busy, outcome == nil else { return }
-        busy = true
+    private func perform(_ request: Request) {
+        guard inFlight == nil, resolution == nil else { return }
+        inFlight = request
+        failure = nil
         editing = false
-        error = nil
         Task {
-            defer { busy = false }
+            defer { inFlight = nil }
             do {
-                try await operation()
-                outcome = label
+                if let answer = request.answer, let submit {
+                    // The updated question's receipt, not a local success flag, renders the answer.
+                    try await submit(question, answer)
+                } else if request.action == .stop, let stop {
+                    try await stop(question)
+                    stopped = true
+                }
             } catch {
-                self.error = error.localizedDescription
+                failure = (request, error.localizedDescription)
             }
         }
+    }
+}
+
+extension View {
+    func chatCardSurface(_ palette: WolfpackPalette, maxWidth: CGFloat = .infinity) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14)
+        return padding(13)
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .background(palette.surface, in: shape)
+            .overlay { shape.strokeBorder(palette.line).allowsHitTesting(false) }
+    }
+}
+
+struct ChatCardActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    let palette: WolfpackPalette
+    let pending: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let highlighted = pending || configuration.isPressed
+        return configuration.label
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(highlighted ? palette.hover : palette.canvas, in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9).strokeBorder(highlighted ? palette.accent : palette.line)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .opacity(isEnabled || pending ? 1 : 0.65)
     }
 }

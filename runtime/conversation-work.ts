@@ -9,6 +9,10 @@ import { retireSupersededConsultationQuestions } from './parallel-consultations.
 import type { Row } from './toolkit/contracts.ts'
 
 export const conversationSchema = `
+  create table if not exists deployment_steering(
+    task text not null references tasks, epoch integer not null,
+    request text not null, digest text not null, received_turn text,
+    primary key(task,epoch), unique(task,request));
   create table if not exists conversation_turns(
     id text primary key references events, thread text not null references threads,
     member text not null references agents, options text not null, state text not null,
@@ -76,6 +80,7 @@ const change = z.discriminatedUnion('kind', [
     payload: z.object({ event: z.uuid() }),
   }),
   z.object({ kind: z.literal('steering_applied'), payload: z.object({}) }),
+  z.object({ kind: z.literal('artifact_amended'), payload: z.object({ event: z.uuid(), artifact: z.uuid() }) }),
   z.object({
     kind: z.literal('cancellation_requested'),
     payload: z.object({}),
@@ -279,6 +284,11 @@ function parseConversationTask(row: Row): Row {
 export function conversationTask(p: Pack, thread: string, member: string, id: string): Row | undefined {
   const [row] = p.rows(projection + ' where w.task=? and w.thread=? and t.owner=?', id, thread, member)
   return row && parseConversationTask(row)
+}
+
+export function conversationTasksById(p: Pack, ids: string[]): Row[] {
+  if (!ids.length) return []
+  return p.rows(projection + ' where w.task in (select value from json_each(?))', JSON.stringify(ids)).map(parseConversationTask)
 }
 
 export function conversationTasks(
@@ -488,12 +498,18 @@ export function steerConversationWork(
     throw Error('This task has finished or is stopping.')
   if (p.rows('select 1 from team_message_batches where task=?',id).length)
     throw Error('Stop this batch before sending a new Pack message.')
-  const event = origin ?? p.event(thread, id, 'owner', 'text', { text })
+  // An explicit Add instruction send is distinct from a chat message routed to this task.
+  const event = origin ?? p.event(thread, id, 'owner', 'text', { text, addedInstruction: true })
   if (
     p.rows('select 1 from conversation_instructions where event=?', event)
       .length
   )
     return
+  applySteering(p, work, event, text)
+}
+
+function applySteering(p: Pack, work: Row, event: string, text: string) {
+  const id = work.task
   const revision = work.revision + 1
   p.run(
     'insert into conversation_instructions values(?,?,?,?)',
@@ -512,6 +528,61 @@ export function steerConversationWork(
   )
   if (work.state !== 'running' && work.state !== 'queued')
     settleRevision(p, { ...work, revision }, { ...work, id })
+}
+
+type TaskAmendment = {
+  task: string
+  thread: string
+  member: string
+  revision: number
+  text: string
+  origin: { pack: string; thread: string; task: string; event: string; assignment?: string }
+} & ({ mode: 'steer' | 'continue' } | { mode: 'artifact'; artifact: string })
+
+// The caller binds the authenticated owner event and exact destination. Apply inside the receiver transaction.
+export function applyTaskAmendment(p: Pack, update: TaskAmendment) {
+  const { task, thread, member, revision, text, origin, mode } = update
+  const work = target(p, thread, task)
+  if (work.owner !== member || !p.rows(`select 1 from tasks t
+    join app_threads h on h.id=t.thread and h.owner=t.owner and h.peer is null
+    join active_agents g on g.id=t.owner where t.id=? and t.thread=? and t.owner=?
+    and t.parent is null and not exists(select 1 from groups where id=h.id)`,task,thread,member).length)
+    throw Error('The original amendment destination is no longer available.')
+  const binding = { origin, mode, revision, ...(mode === 'artifact' && { artifact: update.artifact }) }
+  const prior = p.rows(`select id,json_extract(body,'$.text') text,json_extract(body,'$.taskAmendment') binding
+    from events where task=? and thread=? and author='system' and kind='text'
+      and json_extract(body,'$.taskAmendment.origin.pack')=?
+      and json_extract(body,'$.taskAmendment.origin.event')=?`,task,thread,origin.pack,origin.event)[0]
+  if (prior) {
+    if (prior.binding !== JSON.stringify(binding) || prior.text !== text)
+      throw Error('This owner amendment already has a different receiving receipt.')
+    return { event: prior.id as string, revision: revision + 1, mode }
+  }
+  if (work.cancel_requested !== null || p.one('select cancelled from roots where id=?',work.root).cancelled)
+    throw Error('This task is cancelled or stopping.')
+  if (work.revision !== revision) throw Error('The amendment revision is stale. Nothing changed.')
+  if (p.rows('select 1 from team_message_batches where task=?',task).length)
+    throw Error('A Pack message batch cannot be amended.')
+  if (mode === 'artifact') {
+    if (work.state !== 'completed' || resultFor(p,task) !== update.artifact ||
+      p.rows('select 1 from hidden_messages where event=?',update.artifact).length)
+      throw Error('The specified completed task result is no longer current.')
+  } else {
+    if (mode === 'continue' ? !['completed','blocked','interrupted'].includes(work.state) : terminal.includes(work.state))
+      throw Error('Use an explicit continuation for finished or blocked work. Cancelled work cannot be amended into a new run.')
+    if (work.state === 'waiting_for_event') throw Error('This task is bound to another continuation event.')
+    if (conversationHasUnconfirmedEffects(p,work.root))
+      throw Error('An earlier action is unconfirmed. Verify the receiving side before continuing.')
+  }
+  const event = p.event(thread,task,'system','text',{text,taskAmendment:binding})
+  if (mode === 'artifact') {
+    // Attach a correction to the original output without adding an executable instruction.
+    p.run('update conversation_work set revision=?,applied=? where task=?',revision+1,revision+1,task)
+    record(p,{...work,revision:revision+1},{kind:'artifact_amended',payload:{event,artifact:update.artifact}})
+  } else {
+    applySteering(p,work,event,text)
+  }
+  return { event, revision: revision + 1, mode }
 }
 
 export function requestConversationCancellation(

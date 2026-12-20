@@ -14,6 +14,7 @@ import type { ReasoningEffort } from './providers.ts'
 import type { ChatImage } from './chat-uploads.ts'
 import { attachmentTypes, imageExtension, uploadLimits } from './upload-types.ts'
 import { scrub } from './toolkit/contracts.ts'
+import { lowPriority } from './agent-priority.ts'
 
 const legacyAliases = [
   { id: 'sonnet', name: 'Claude Sonnet', detail: 'Claude Code alias' },
@@ -122,7 +123,7 @@ async function localClaude(args: string[], signal: AbortSignal, input?: string, 
     const commandArgs = native
       ? ['-p', nativeClaudePolicy(nativeBinary, homedir()), nativeBinary, ...args] : args
     const { child, close } = runtimeChild(() => ({
-      child: execFile(command, commandArgs, { cwd, env, maxBuffer: native ? 32 * 1024 * 1024 : 1024 * 1024 }, (error, stdout) => {
+      child: execFile(...lowPriority(command, commandArgs), { cwd, env, maxBuffer: native ? 32 * 1024 * 1024 : 1024 * 1024 }, (error, stdout) => {
         resolve({ stdout, ok: !error })
       }),
     }))

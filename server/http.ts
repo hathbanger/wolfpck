@@ -29,6 +29,7 @@ type LogEvent =
   | [event: `${'' | 'chief-'}slack.${'image_unavailable' | 'files_scope_missing' | 'reactions_scope_missing'}`]
   | [event: 'push.configuration_failed' | 'push.delivery_failed', fields?: { status: number }]
   | [event: 'runtime.child.exit', fields: { code: number | null }]
+  | [event: 'runtime.start' | 'handoff.retire' | 'handoff.released', fields: { pid: number }]
   | [event: 'shutdown.watchdog_unavailable', fields: { code?: string }]
   | [event: 'console.resume' | 'console.heap_snapshot' | 'console.agent.failed' | 'engineer.restart']
   | [event: 'console.pack.paused', fields: { paused: boolean }]
@@ -51,6 +52,7 @@ export function log(...[event, fields]: LogEvent) {
     : event === 'public_port.unavailable' ? { at, event, port: fields.port }
     : event === 'command.failed' || event === 'auth.failed' ? { at, event, status: fields.status }
     : event === 'runtime.child.exit' ? { at, event, code: fields.code }
+    : event === 'runtime.start' || event === 'handoff.retire' || event === 'handoff.released' ? { at, event, pid: Number(fields.pid) }
     : event === 'shutdown.watchdog_unavailable' ? { at, event, code: fields.code }
     : event === 'console.pack.paused' ? { at, event, paused: fields.paused === true }
     : event === 'console.profile' ? { at, event, seconds: Number(fields.seconds) }
@@ -99,13 +101,27 @@ function acceptsGzip(header = '') {
 
 // Large Pack snapshots move over mobile connections. Keep small and conditional
 // responses on the immediate path and compress off the request's JS thread.
-export async function compressedJson(req: Req, res: Res, status: number, body: unknown) {
-  const raw = JSON.stringify(body)
+type Encoded = { raw: string | undefined; gzip?: Promise<Buffer | undefined> }
+const encodings = new WeakMap<object, Map<string, Encoded>>()
+
+export async function compressedJson(req: Req, res: Res, status: number, body: unknown, cache?: { owner: object; variant: string }) {
+  let variants = cache && encodings.get(cache.owner)
+  let encoded = cache && variants?.get(cache.variant)
+  if (!encoded) {
+    encoded = { raw: JSON.stringify(typeof body === 'function' ? body() : body) }
+    if (cache) {
+      if (!variants) encodings.set(cache.owner, (variants = new Map()))
+      if (variants.size >= 16) variants.delete(variants.keys().next().value!)
+      variants.set(cache.variant, encoded)
+    }
+  }
   const headers = { vary: 'Accept-Encoding' }
+  const raw = encoded.raw
   if (raw !== undefined && acceptsGzip(req.headers['accept-encoding'])) {
     const bytes = Buffer.byteLength(raw)
     if (bytes >= gzipMinimum) {
-      const packed = await gzipAsync(raw, { level: 1 }).catch(() => undefined)
+      encoded.gzip ??= gzipAsync(raw, { level: 1 }).catch(() => undefined)
+      const packed = await encoded.gzip
       if (packed && packed.length < bytes)
         return writeJson(res, status, packed, { ...headers, 'content-encoding': 'gzip' })
     }

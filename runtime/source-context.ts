@@ -1,5 +1,50 @@
 // Pack-local provenance for generated context. Store references only, never note bodies.
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { Pack } from './store.ts'
+
+const expiredSource = `exists(select 1 from source_context s where s.context=ids.c and not exists(select 1 from knowledge_docs d
+  where d.id=s.doc and d.active=1 and d.head=s.version and d.name=s.name))`
+const expiredExposure = `exists(select 1 from kit_exposure x join kit_epoch e on e.member=x.member and e.resource=x.resource
+  where x.context=ids.c and x.epoch<e.epoch)`
+
+export function contextExpiredFunction(db: DatabaseSync) {
+  let schema = -1, statement: StatementSync | undefined, versionOf: StatementSync | undefined
+  return (context: unknown) => {
+    if (context === null || context === undefined) return 0
+    versionOf ??= db.prepare('pragma schema_version')
+    const version = Number((versionOf.get() as { schema_version: number }).schema_version)
+    if (version !== schema) {
+      const tables = new Set((db.prepare("select name from sqlite_master where type='table' and name in ('source_context','knowledge_docs','kit_exposure','kit_epoch')").all() as { name: string }[]).map(r => r.name))
+      const checks = [
+        ...(tables.has('source_context') && tables.has('knowledge_docs') ? [expiredSource] : []),
+        ...(tables.has('kit_exposure') && tables.has('kit_epoch') ? [expiredExposure] : []),
+      ]
+      statement = checks.length ? db.prepare(`select 1 from (select ?1 c) ids where ${checks.join(' or ')} limit 1`) : undefined
+      schema = version
+    }
+    return statement?.get(String(context)) ? 1 : 0
+  }
+}
+
+export function expiredTaskFunction(db: DatabaseSync) {
+  let schema = -1, statement: StatementSync | undefined, versionOf: StatementSync | undefined
+  return (task: unknown) => {
+    if (task === null || task === undefined) return 0
+    versionOf ??= db.prepare('pragma schema_version')
+    const version = Number((versionOf.get() as { schema_version: number }).schema_version)
+    if (version !== schema) {
+      const tables = new Set((db.prepare("select name from sqlite_master where type='table' and name in ('source_context','knowledge_docs','kit_exposure','kit_epoch')").all() as { name: string }[]).map(r => r.name))
+      const checks = [
+        ...(tables.has('source_context') && tables.has('knowledge_docs') ? [expiredSource] : []),
+        ...(tables.has('kit_exposure') && tables.has('kit_epoch') ? [expiredExposure] : []),
+      ]
+      statement = checks.length ? db.prepare(`select 1 from (select ?1 c union all select id from segments where task=?1) ids
+        where ${checks.join(' or ')} limit 1`) : undefined
+      schema = version
+    }
+    return statement?.get(String(task)) ? 1 : 0
+  }
+}
 
 export type Source = { id: string; version: string; name: string }
 type Inputs = { tasks?: string[]; contexts?: string[] }
@@ -30,16 +75,10 @@ export function reconcileSources(p: Pack) {
   if (p.rows('select 1 from source_context limit 1').length) p.knowledge.sync()
 }
 export function contextExpired(p: Pack, context: string) {
-  return !!p.rows(
-    'select 1 from expired_context where context=? limit 1',
-    context,
-  ).length
+  return p.one('select context_expired(?) expired', context).expired === 1
 }
 export function taskExpired(p: Pack, task: string) {
-  return !!p.rows(
-    'select 1 from expired_source_tasks where task=? limit 1',
-    task,
-  ).length
+  return p.one('select expired_task(?) expired', task).expired === 1
 }
 // On a backend switch, reopen only direct citations of the last personal
 // segment. Match the recorded revision and path before exposing any text.

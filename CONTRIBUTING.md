@@ -1,5 +1,19 @@
 # Building Wolfpack with a Pack
 
+### Capacity-aware Pack assignments
+
+From the configured Pack Alpha’s owner chat, use `team.consult` in `mode=assign` with `capacityCandidates` instead of `member` for **one unnamed assignment**. Supply the offered roster IDs of equally qualified teammates, in preferred order based on their role, specialties, and ownership. Wolfpack rechecks each candidate’s access, then picks the first available candidate or queues with the least-loaded eligible candidate. The receipt names the owner and the reason. Use `member` for any named recipient or ordered handoff. If the owner requires approval, it applies to the selected recipient only.
+
+A replay of the same assignment within a root returns its original child and does not send new work, even after restart. If sharing is revoked, it fails closed instead of routing the work elsewhere. Do not use another assignment to recover a stale root: check its receiving-side receipt and use **Clear the deck**. Its guarded startup retry only acts on the original task after checking for prior effects and an existing retry receipt.
+
+An optional `capacitySkill` slug on a complete qualified pool groups saturation by specialty. Three distinct roots spanning at least a day within seven days surface a recommendation at most once in that window. This is a prompt to review workload and skills. Without standing owner authorization, recommend one specialist using the Pack builder review. Capacity routing never creates agents or changes grants.
+
+### Capacity-triggered recruitment and recovery
+
+The instance owner can enable automatic recruitment for the current Pack Alpha in Dashboard → Team workload. It is off by default, stays scoped to that Alpha, and turns off when the Alpha changes. When enabled, the Pack Alpha can call `team.hire` for the stable specialty in a sustained capacity receipt during its original assignment. Standing authorization covers one specialist per confirmed shortage with the existing model binding and inherited access restrictions. The new wolf receives the selected specialist's existing model binding and the union of that specialist's and the Alpha's denied resources. The receipt is consumed once and subsequent identical requests return the existing wolf. Owner-created agents are unaffected. The Pack resident groups unresolved workload by the same root or batched issue identity, automatically recovers eligible cold interruptions and delivery receipts through its existing paths, and retains the remaining assignments for review without repeating uncertain work.
+
+Run `node --test tests/toolkit.test.ts tests/pack-workload.test.ts tests/pack-resident.test.ts` to verify hiring, receiving permissions, deduplication and recovery review.
+
 ### Pack Dashboard Sentry review receipt
 
 Dashboard Overview's Outcomes card can display one curated review batch for the Pack’s configured repository. Only a trusted local operator imports the batch. Use the reviewed receipt ID, the target Pack UUID, a full reviewed and observed GitHub head for each pair, the observation time, and explicit verdicts. Do not generate pairs from PR bodies. Use a confirmed short-ID Sentry URL or omit the URL until verified. A changed head is marked for review and cannot contribute to Expected to close. Historical closures still come only from the scoped Sentry activity path; the import cannot write to those records or call either provider.

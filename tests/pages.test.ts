@@ -14,7 +14,8 @@ import { listPages, publishPage, revokePage } from '../runtime/pages.ts'
 import { sessionAllows, type Principal } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { router } from '../server/http.ts'
-import { funnelUrl } from '../server/main.ts'
+import { shareAssetRoutes } from '../server/share-metadata.ts'
+import { funnelUrl } from '../server/daemon.ts'
 import { niceTicks, pageHtml, pageJson, pageMarkdown } from '../server/pages/render.ts'
 import { pageRoutes, pageStore } from '../server/pages/routes.ts'
 
@@ -89,7 +90,7 @@ test('every format escapes agent text and carries the same data', () => {
   assert.equal((html.match(/<style(?![^>]*nonce="NONCE")/g) ?? []).length, 0)
   assert.match(html, /<link rel="alternate" type="text\/markdown"/)
   assert.match(html, /<meta property="og:title" content="Failed builds[^"<]+&#60;script&#62;/)
-  assert.ok(html.includes(`<meta property="og:image" content="${links.url}/card-v2.jpg">`))
+  assert.ok(html.includes(`<meta property="og:image" content="${links.url}/card-v3.jpg">`))
   assert.match(html, /<meta name="twitter:card" content="summary_large_image">/)
   assert.ok(html.includes(`<link rel="canonical" href="${links.url}">`))
   assert.match(html, /<meta property="article:published_time" content="2026-12-12T00:12:00.000Z">/)
@@ -112,7 +113,7 @@ test('every format escapes agent text and carries the same data', () => {
 test('the public port serves HTML, Markdown and JSON by link and hides revoked pages', async (t) => {
   const { root, p, member } = pack()
   const store = pageStore(join(root, 'packs'))
-  const server = createServer(router(pageRoutes(store, () => 'https://box.tail9.ts.net')))
+  const server = createServer(router([...shareAssetRoutes(), ...pageRoutes(store, () => 'https://box.tail9.ts.net')]))
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
   t.after(() => { server.close(); store.close(); p.db.close(); rmSync(root, { recursive: true, force: true }) })
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -122,6 +123,12 @@ test('the public port serves HTML, Markdown and JSON by link and hides revoked p
   assert.match(html.headers.get('content-type')!, /text\/html/)
   const csp = html.headers.get('content-security-policy')!
   assert.match(csp, /default-src 'none'/)
+  assert.match(csp, /font-src 'self'/)
+  const font = await fetch(`${base}/share-assets/instrument-sans-v1.woff2`)
+  assert.equal(font.headers.get('content-type'), 'font/woff2')
+  assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0,4).toString(), 'wOF2')
+  assert.equal((await fetch(`${base}/share-assets/wolfpack-mark-v3.png`)).headers.get('content-type'), 'image/png')
+  assert.equal((await fetch(`${base}/share-assets/unknown.woff2`)).status,404)
   const nonce = csp.match(/'nonce-([^']+)'/)![1]
   const body = await html.text()
   assert.match(body, new RegExp(`<script nonce="${nonce.replace(/[+/=]/g, '\\$&')}">`))
@@ -151,9 +158,9 @@ test('agent-written preview copy appears in the unfurl and its revocable JPEG', 
   const head = await (await fetch(`${base}/p/${token}`)).text()
   assert.ok(head.includes(`<meta property="og:title" content="${preview.title}">`))
   assert.ok(head.includes(`<meta name="twitter:description" content="${preview.description}">`))
-  assert.ok(head.includes(`<meta property="og:image" content="https://pages.wolfpck.dev/p/${token}/card-v2.jpg">`))
+  assert.ok(head.includes(`<meta property="og:image" content="https://pages.wolfpck.dev/p/${token}/card-v3.jpg">`))
   assert.match(head, /<h1>Failed builds, last 24h:/)
-  const card = `${base}/p/${token}/card-v2.jpg`
+  const card = `${base}/p/${token}/card-v3.jpg`
   const image = await fetch(card)
   assert.equal(image.headers.get('content-type'),'image/jpeg')
   assert.equal(image.headers.get('cache-control'),'no-store')
@@ -174,14 +181,14 @@ test('the Page card renderer recovers in the same process when artwork becomes a
   const project = join(import.meta.dirname,'..')
   const fixture = mkdtempSync(join(tmpdir(),'wolfpack-card-recovery-'))
   t.after(() => rmSync(fixture,{recursive:true,force:true}))
-  for (const dir of ['server/pages','server/share-assets','dist/icons']) mkdirSync(join(fixture,dir),{recursive:true})
-  for (const file of ['server/pages/share-card.ts','server/share-metadata.ts','server/share-assets/wolfpack-pages-art-v2.jpg']) {
+  for (const dir of ['server/pages','server/share-assets','runtime']) mkdirSync(join(fixture,dir),{recursive:true})
+  for (const file of ['server/pages/share-card.ts','server/share-metadata.ts','server/share-assets/wolfpack-pages-art-v3.jpg','server/share-assets/instrument-sans-v1.woff2','runtime/public-brand.ts','runtime/wolf-mark.ts']) {
     copyFileSync(join(project,file),join(fixture,file))
   }
   symlinkSync(join(project,'node_modules'),join(fixture,'node_modules'),'dir')
   const renderer = await import(pathToFileURL(join(fixture,'server/pages/share-card.ts')).href)
   await assert.rejects(() => renderer.pageCard(renderer.defaultPagePreview))
-  copyFileSync(join(project,'public/icons/wolfpack-192.png'),join(fixture,'dist/icons/wolfpack-192.png'))
+  copyFileSync(join(project,'server/share-assets/wolfpack-mark-v3.png'),join(fixture,'server/share-assets/wolfpack-mark-v3.png'))
   const image = await loadImage(await renderer.pageCard(renderer.defaultPagePreview))
   assert.deepEqual([image.width,image.height],[1200,630])
 })

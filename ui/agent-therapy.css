@@ -1,0 +1,20 @@
+.agent-therapy .therapy-section { display: grid; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line, rgba(127, 127, 127, 0.2)); }
+.agent-therapy .therapy-section:last-of-type { border-bottom: 0; }
+.agent-therapy .therapy-section h3 { margin: 0; font-size: 13px; }
+.agent-therapy .therapy-section p { margin: 0; }
+.agent-therapy .therapy-section textarea { width: 100%; font: inherit; }
+.agent-therapy .therapy-note { opacity: 0.85; }
+.agent-therapy .therapy-diff { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2, rgba(127, 127, 127, 0.08)); white-space: pre-wrap; font-size: 12px; line-height: 1.5; }
+.agent-therapy .therapy-diff .add { color: var(--success, #1f8a4c); }
+.agent-therapy .therapy-diff .del { color: var(--danger, #b3261e); text-decoration: line-through; }
+.agent-therapy .therapy-diff .label { font-weight: 600; }
+.agent-therapy .therapy-rehearsal { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.agent-therapy .therapy-rehearsal li { display: flex; gap: 6px; align-items: flex-start; }
+.agent-therapy .therapy-rehearsal li.pass svg { color: var(--success, #1f8a4c); }
+.agent-therapy .therapy-rehearsal li.fail svg { color: var(--danger, #b3261e); }
+.agent-therapy .therapy-case { margin: 4px 0; font-size: 11px; white-space: pre-wrap; }
+.agent-therapy .therapy-flag, .agent-therapy .therapy-version { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 12px; }
+.agent-therapy .therapy-flag button, .agent-therapy .therapy-version button { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; }
+.agent-therapy .therapy-watch { font-size: 12px; }
+.agent-therapy .therapy-watch.slipped { color: var(--danger, #b3261e); }
+.agent-therapy .therapy-auto { display: flex; gap: 8px; align-items: center; padding-top: 10px; font-size: 12px; }

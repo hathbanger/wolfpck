@@ -2,6 +2,7 @@ import { requestedReadOnlyScope, strictestReadOnlyScope, type ReadOnlyScope } fr
 import { lookupPeopleBindings } from './people.ts'
 import { addressedAlternatives, asksForAssignmentApproval, ownerCommandText, wantsQuestionDraft } from './consultation.ts'
 import { nativeXHandoffIntent } from './x-dm-intent.ts'
+import { ownerPageCopyIntent, ownerPageOutcome, ownerReportReceiptOnly, readOwnerReportPage, replaySelectedOwnerPage } from './owner-report-page.ts'
 import { slackAlphaOwner, slackChannelTask, slackOwnerPairing } from './slack-channel.ts'
 import { saveSlackForwards, type SlackForwards } from './slack-forwarding.ts'
 import type { SlackChannelInput } from './slack-attachments.ts'
@@ -18,9 +19,11 @@ import { commandCenterPack } from './command-center-id.ts'
 import { commandCenterDeck } from './command-center-home.ts'
 import { workshopIdentity } from './workshop/workspace.ts'
 import { conversationTask, trackConversationWork } from './conversation-work.ts'
+import { applyChiefOwnerTaskAmendment } from './chief-owner-task-amendment.ts'
 import { routineTitles } from './routine-kinds.ts'
 import { frontierModel } from './team-tailor.ts'
-import { KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
+import { isCoreTool, KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
+import { toolGrantDenial } from './toolkit/access.ts'
 import { ownerIntent, startOwnerIntent } from './extensions/registry.ts'
 
 const scope = new WeakMap<Pack, Set<Pack>>()
@@ -29,9 +32,11 @@ const terminal = new Set(['completed','blocked','failed','interrupted','cancelle
 const needsOwner = 'waiting_for_user'
 const chiefName = 'Chief'
 export const chiefLiveStatusInstructions =
-  '\nFor a current status question about a named teammate, look up the team and use current receipts before answering from chat history. For a Telegram guest’s activity, try telegram.guest_access status with the exact ID or handle the owner supplied. If the receipt is incomplete, use chief.staff to ask the named teammate for a bounded, read-only status check and follow the result. Report what the receipts establish and keep guest message contents out of the report. Ask for the exact account only if the existing evidence cannot resolve it.'
+  '\nFor quick questions, rewriting, translation, transcription, formatting, and other work you can complete from the supplied material, do it yourself and return the requested result immediately in the conversation. Consult or delegate when the owner asks for another teammate or when their access or expertise is needed. Use the existing conversation and attachments before asking for information again.'
+  + '\nFor a current status question about a named teammate, look up the team and use current receipts before answering from chat history. For a Telegram guest’s activity, try telegram.guest_access status with the exact ID or handle the owner supplied. If the receipt is incomplete, use chief.staff to ask the named teammate for a bounded, read-only status check and follow the result. Report what the receipts establish and keep guest message contents out of the report. Ask for the exact account only if the existing evidence cannot resolve it.'
   + '\nWhen the owner offers named teammate alternatives, use the directory to choose one eligible recipient based on fit and access, then dispatch a single assignment. If none can perform it, explain the blocker.'
   + '\nEach Chief assignment must include the relevant owner context and constraints in its request and completion check. The recipient works from that scoped brief.'
+  + '\nWhen the owner asks to run or preview work locally, delegate to the owning Pack with the exact revision and an observable result. Use chief.staff directory with tool=desktop.verify for Wolfpack desktop previews to inspect the destination member’s grant. The engineer checks session and build readiness and sets showPreview when the owner asks to see the local build. Seek eligible teammates or a supported recovery before asking the owner. Return the verified result or concrete remaining blocker briefly; shell instructions are only for an owner request for instructions.'
   + '\nIn Wolfpack, the deck means the Command Center’s Clear the deck queue unless the owner explicitly refers to a presentation or attached slide file. For reviewing the deck, call chief.staff action=deck to read the current pending decisions across Packs. Review one actual item at a time: its Pack, agent, request, blocker, prior answer, pending question, cached GitHub reference status with its check time and unconfirmed effects. Unknown or absent status needs a fresh provider read before any action. Explain why the owner is needed, suggest a handling policy, and ask what the owner would prefer. Use root and pack to reread the exact item before discussing it again. Distinguish a teaching preference from a decision on a specific task; capture explicit reusable owner preferences with private memory.write, and when the owner asks to train Wolfpack, send a scoped policy-improvement assignment to the relevant Pack lead or Workshop with the specific case and the owner’s preferred handling. Do not invent a slide deck or ask the owner to supply a listing they already have. Keep review read-only unless the owner separately directs an action.'
   + '\nFor a Librarian request, use chief.staff librarian with the exact ID from the Pack directory, or all=true when the owner asks for all Packs. Attribute each finding and blocker to its Pack.'
 const briefsSchema = `
@@ -209,24 +214,38 @@ export function chiefSlackContext(p: Pack, task: string): string | undefined {
       and json_extract(e.body,'$.chiefConnector') like 'slack:%' limit 1`,task,task)[0]?.boundary
 }
 
-function staffDirectory(center: Pack, packs: Set<Pack>) {
-  return [...packs].filter(pack=>pack!==center).map(pack=>({
-    id:pack.id,name:pack.one('select name from pack').name,
-    agents:pack.rows(`select distinct a.id,a.name,substr(a.role,1,160) role from app_threads h
+function staffDirectory(center: Pack, packs: Set<Pack>, input: Row = {}) {
+  const tool = input.tool
+  if (tool !== undefined && (typeof tool!=='string' || !isCoreTool(tool)))
+    throw new KitError('failed','Choose a core Toolkit operation from the catalog.')
+  return [...packs].filter(pack=>pack!==center && (!tool || !input.pack || pack.id===input.pack)).map(pack=>{
+    const agents = pack.rows(`select distinct a.id,a.name,substr(a.role,1,160) role from app_threads h
       join active_agents a on a.id=h.owner where h.peer is null
-      and not exists(select 1 from groups where id=h.id) order by a.name`) as { id:string; name:string; role:string }[],
-  }))
+      and not exists(select 1 from groups where id=h.id) order by a.name,a.id`) as { id:string; name:string; role:string }[]
+    return {id:pack.id,name:pack.one('select name from pack').name,agents:tool
+      ? agents.map(agent=>({...agent,toolGrant:toolGrantDenial(pack,tool,[agent.id]) ?? 'granted'})) : agents}
+  })
 }
 
 type ChiefTeammateChoice = { choices:{ pack:string; member:string }[]; review?:string }
 
 export function chiefMessage(p: Pack, thread: string, key: string, text: string,
-  {replyTo,fresh,slackThread,ownerComposer,reportAuthorized}: {replyTo?:string;fresh?:boolean;slackThread?:string;ownerComposer?:boolean;reportAuthorized?:boolean} = {}) {
+  {replyTo,fresh,slackThread,ownerComposer,authenticatedDirectOwner,reportAuthorized}: {
+    replyTo?:string;fresh?:boolean;slackThread?:string;ownerComposer?:boolean;
+    authenticatedDirectOwner?:boolean;reportAuthorized?:boolean;
+  } = {}) {
   const chief = chiefChat(p)
   if (!chief || chief.thread!==thread) throw Error('Open Chief’s chat from Command Center.')
   const prior = p.rows('select task from chief_requests where task=(select result from commands where id=?)',key)[0]
   if (prior) return prior.task
-  if (ownerIntent(p,text)) {
+  if (ownerComposer && reportAuthorized && replyTo && !fresh && !slackThread) {
+    const inline = replaySelectedOwnerPage(p,thread,replyTo,key,text)
+    if (inline) {
+      p.run('insert into commands values(?,?)',key,inline.task)
+      return inline.task
+    }
+  }
+  if (!replyTo && ownerIntent(p,text)) {
     const started = startOwnerIntent(p,{thread,key,text,surface:'chief'})!
     p.run('insert into commands values(?,?)',key,started.task)
     p.run('insert into chief_requests values(?)',started.task)
@@ -238,7 +257,11 @@ export function chiefMessage(p: Pack, thread: string, key: string, text: string,
   p.run('insert into roots(id,objective,context_root) values(?,?,?)',root,text,contextRoot)
   if (!slackThread) p.run('update threads set root=? where id=?',root,thread)
   const task = p.task(root,chief.member,thread,text)
-  const quote = replyTo ? p.rows('select author, json_extract(body,\'$.text\') text from events where id=? and thread=? and kind=\'text\'',replyTo,thread)[0] : undefined
+  const quote = replyTo ? p.rows(`select author,json_extract(body,'$.text') text from events where id=? and thread=? and kind='text'
+    and not exists(select 1 from hidden_messages h where h.event=events.id)
+    and not expired_task(events.task)
+    and not context_expired(json_extract(events.body,'$.segment'))`,replyTo,thread)[0] : undefined
+  if (replyTo && !quote?.text) throw Error('The selected message is no longer available in this conversation.')
   const packs = ownerComposer && !replyTo && !slackThread && /\bor\b/iu.test(text) && scope.get(p)
   const alternative = packs && addressedAlternatives(text,staffDirectory(p,packs).flatMap(pack=>
     pack.agents.map(agent=>({...agent,pack:pack.id}))),chiefName)
@@ -247,6 +270,8 @@ export function chiefMessage(p: Pack, thread: string, key: string, text: string,
     ...(alternative.readOnly && {review:alternative.scope}),
   } : undefined
   const origin = p.event(thread,task,'owner','text',{text,requestKey:key,
+    ...(authenticatedDirectOwner && !replyTo && !slackThread && {chiefDirectOwnerAmendment:true}),
+    ...(ownerComposer && reportAuthorized && !slackThread && {nativeOwnerAnswer:1}),
     ...(ownerComposer && reportAuthorized && !replyTo && !slackThread && {ownerReportAuthorized:1}),
     ...(chiefTeammateChoice && {chiefTeammateChoice}),
     ...(quote?.text && {quote:{id:replyTo,author:quote.author,text:String(quote.text).slice(0,160)}})})
@@ -280,10 +305,30 @@ export function chiefConnectorMessage(p: Pack, source: string, key: string, text
   })
 }
 
+/** Copy only a Page produced for the exact authenticated connector thread parent. */
+export function chiefConnectorPageCopy(p: Pack, task: string, text: string) {
+  if (!ownerPageCopyIntent(text)) return
+  const rows = p.rows(`select r.id,r.source,r.task from events request
+    join events parent on parent.id=json_extract(request.body,'$.quote.id')
+      and parent.thread=request.thread and parent.author='owner' and parent.kind='text'
+      and json_extract(parent.body,'$.chiefConnector')=json_extract(request.body,'$.chiefConnector')
+      and json_extract(parent.body,'$.chiefSlackThread') is json_extract(request.body,'$.chiefSlackThread')
+    join owner_report_pages r on r.source=parent.id and r.task=parent.task
+    join tasks original on original.id=r.task and original.state='completed'
+    where request.task=? and request.author='owner' and request.kind='text'
+      and json_type(request.body,'$.slackForwards') is null and json_type(request.body,'$.slackFiles') is null
+      and not exists(select 1 from hidden_messages h where h.event in(request.id,parent.id))
+      and not exists(select 1 from events upload where upload.task=request.task and upload.kind='upload')`,task)
+  if (rows.length!==1) return
+  const saved = readOwnerReportPage(p,rows[0].id)
+  if (saved && saved.source===rows[0].source && saved.task===rows[0].task) return saved.result as string
+}
+
 export function chiefConnectorReplies(p: Pack, source: string, origins: string[]) {
   const chief = chiefChat(p)
   if (!chief) return []
-  return p.rows(`select e.id,w.origin,case
+  return p.rows(`select e.id,w.origin,e.task,json_extract(e.body,'$.ownerPage') page,
+    json_extract(origin.body,'$.text') request,case
     when e.kind='card' then '**Needs your input**'||char(10)||char(10)||coalesce(json_extract(c.scope,'$.question'),'Open Chief’s chat to see the question.')||
       case when json_extract(origin.body,'$.chiefConnector') like 'telegram:%' and json_extract(c.scope,'$.assignmentQuestion')=1
       then char(10)||char(10)||'Reply here with \`answer '||substr(c.id,1,8)||'-'||c.version||': your answer\`.'
@@ -305,7 +350,16 @@ export function chiefConnectorReplies(p: Pack, source: string, origins: string[]
       or c.state='pending' and c.kind='input' or o.state='pending')
     order by e.rowid`,source,chief.thread,JSON.stringify(origins),chief.member)
     .filter(row=>typeof row.text==='string' && row.text.trim())
-    .map(row=>({...row,text:source.startsWith('telegram:') ? scrub(row.text) : scrub(row.text).slice(0,3900)}))
+    .map(row=>{
+      const saved = typeof row.page==='string' && readOwnerReportPage(p,row.page)
+      let text = row.text
+      if (saved && saved.source===row.origin && saved.task===row.task) {
+        text = typeof row.request==='string' && ownerReportReceiptOnly(row.request)
+          ? `${ownerPageOutcome(saved.result)}Saved to your Wolfpack Page.`
+          : saved.result
+      }
+      return {id:row.id,origin:row.origin,text:scrub(text)}
+    })
 }
 
 export function chiefTelegramAnswer(p: Pack, source: string, origins: string[], key: string, reference: string, answer: string) {
@@ -1141,7 +1195,16 @@ function checkChiefAssignmentBudget(p: Pack,plan:ReturnType<typeof prepareChiefA
     throw new KitError('limited','This request already assigned eight jobs. Review their outcomes before starting another request.')
 }
 
+export function chiefStaffOwnerAmendment(p: Pack, c: Principal, input: Row, checkOnly = false) {
+  const {packs,lead} = staffScope(p,c)
+  return applyChiefOwnerTaskAmendment(p,c,packs,lead.task,input,checkOnly)
+}
+
 export function checkChiefStaff(p: Pack,c: Principal,input: Row) {
+  if (input.action==='find_task' || input.action==='amend_task') {
+    chiefStaffOwnerAmendment(p,c,input,true)
+    return
+  }
   const staff = staffScope(p,c)
   if (input.action==='librarian') {
     prepareChiefLibrary(staff,input)
@@ -1159,7 +1222,21 @@ export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:Connect
   if (input.action==='brief') return {outcomes:routineOutcomes(packs).slice(0,12).map(({evidence,label,...row})=>({
     ...row,summary:column(evidence,500),
   }))}
-  if (input.action==='directory') return {packs:staffDirectory(p,packs)}
+  if (input.action==='directory') {
+    const directory = staffDirectory(p,packs,input)
+    if (!input.tool) return {packs:directory}
+    directory.sort((a,b)=>a.id.localeCompare(b.id))
+    const offset = input.offset ?? 0, limit = input.limit ?? 10
+    const count = directory.reduce((sum,pack)=>sum+pack.agents.length,0)
+    let position = 0
+    const page = directory.flatMap(pack=>{
+      const start = position
+      position += pack.agents.length
+      const agents = pack.agents.slice(Math.max(0,offset-start),Math.max(0,offset+limit-start))
+      return agents.length ? [{...pack,agents}] : []
+    })
+    return {packs:page,tool:input.tool,total:count,offset,nextOffset:offset+limit<count ? offset+limit : null}
+  }
   if (input.action==='status') {
     const rows = p.rows('select * from chief_assignments where (? is null or id=?) order by created desc limit 16',
       input.assignment ?? null,input.assignment ?? null)

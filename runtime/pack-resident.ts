@@ -4,6 +4,7 @@ import { packEnvelope as envelope } from './pack-envelope.ts'
 import type { Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
+import { packWorkloadReviews } from './pack-workload.ts'
 
 export const packResidentSchema = `
   CREATE TABLE IF NOT EXISTS pack_resident (
@@ -325,6 +326,25 @@ function scanColdAttempts(p: Pack, resident: Row, now: number) {
   }
 }
 
+function scanWorkloadReviews(p: Pack, now: number) {
+  const existing = p.rows("select id,subject from pack_resident_incidents where kind='workload-review' and state='open'")
+  if (!existing.length && !p.rows("select 1 from tasks where state in ('blocked','interrupted','failed') limit 1").length) return
+  const handled = new Set(p.rows(`select t.root from pack_resident_incidents i join tasks t on t.id=i.subject
+    where i.kind='attempt' and i.state in ('open','retrying')`).map(row=>row.root))
+  const reviews = packWorkloadReviews(p).filter(row=>!handled.has(row.root))
+  const current = new Set(reviews.map(row=>row.subject))
+  p.tx(() => {
+    for (const row of reviews) {
+      const detail = `${row.name} has an unresolved ${row.state} assignment. Review its original task and any recorded side effects before retrying or handing it off.`
+      const id = observe(p,'workload-review',row.subject,row.thread,null,detail,now)
+      p.run('update pack_resident_incidents set thread=?,detail=? where id=? and (thread!=? or detail!=?)',row.thread,detail,id,row.thread,detail)
+    }
+    for (const row of existing) {
+      if (!current.has(row.subject)) p.run("update pack_resident_incidents set state='dismissed' where id=?",row.id)
+    }
+  })
+}
+
 function scanWatches(p: Pack, now: number) {
   const candidates =
     p.rows(`select w.id,w.thread,w.number,w.checked from github_watches w join watch_details d on d.watch=w.id
@@ -563,6 +583,7 @@ export function scanPackResident(p: Pack, now = Date.now(), force = false) {
   nextScan.set(p, now + minute)
   scanHandoffs(p, now)
   scanColdAttempts(p, resident, now)
+  scanWorkloadReviews(p, now)
   scanWatches(p, now)
   scanRoutines(p, now)
   scanIssueQueue(p, now)

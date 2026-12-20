@@ -13,7 +13,7 @@ import { currentSlackOwnerDM } from '../slack-dm.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
 import { extensionEnabledFor, extensionPrincipal, extensionSummary, extensionTool, ownerExtensionFacts } from '../extensions/registry.ts'
 import type { ConnectorScope, ToolContext } from '../extensions/api.ts'
-import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefLibrarians, chiefDeck, chiefPrincipal, checkChiefStaff, chiefStaff, chiefNativeX, chiefNativeXDestination } from '../command-center.ts'
+import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefLibrarians, chiefDeck, chiefPrincipal, checkChiefStaff, chiefStaff, chiefStaffOwnerAmendment, chiefNativeX, chiefNativeXDestination, chiefAssignmentOrigin } from '../command-center.ts'
 import { conveneCouncil } from '../council-convene.ts'
 import { agentLiveMessage } from '../live-messages.ts'
 import { isPackResident } from '../pack-resident.ts'
@@ -34,7 +34,10 @@ import { searchBirdSkills } from './integrations.ts'
 import { sentryMcp, sentryMedia } from './sentry-mcp.ts'
 import { recordSentryOutcomes, type SentryResolution } from '../pack-outcomes.ts'
 import { workshopOf, workshopIdentity, workshopPack } from '../workshop/workspace.ts'
+import { permissionsRole, permissionCaseTool, permissionNotificationAuthorized } from '../workshop/permissions-cases.ts'
 import { nativeModelReview } from '../workshop/model-finding.ts'
+import { registeredModelEvaluator, recordModelEvaluation } from '../workshop/model-evaluations.ts'
+import { modelAdvisor, workshopModelMetrics } from '../workshop/model-advisor.ts'
 import { reportRunbookStep } from '../library-runs.ts'
 import { readSkill, recordOutcome, skillCatalog } from '../workshop/skills.ts'
 import { verifyDesktop, desktopPublication } from './desktop-proof.ts'
@@ -57,6 +60,9 @@ import { checkProjectDirectoryScope, inspectRepository, projectDirectory, reposi
 import { pushBranch } from './workspace-push.ts'
 import { commandSetupError, gitDirectories, listCommands, runCommand, type CommandWorkspace } from './computer.ts'
 import { describeInputError } from './input-errors.ts'
+import { capacityHire, capacityHiringEnabled } from '../pack-capacity-hire.ts'
+import { packAlphaContacts } from '../command-center-home.ts'
+import { defaultAsk, openSession, retireCase, saveCase, submitProposal, therapyBoard, therapyTurn, TherapyError, type Ask } from '../agent-therapy.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
 import { runTerminal, type TerminalInput } from './terminal.ts'
 import { npmTrust } from './npm-trust.ts'
@@ -69,13 +75,13 @@ import { MissingIssueLookup } from '../work-handoffs.ts'
 import { authenticatedIssueHandoff, publicIssueHandoffAllowed } from '../public-issue-handoff.ts'
 import { chiefConsultation, consultTeammate, prepareConsultation, leaveOriginalMessage } from '../goal-consultation.ts'
 import { recordAssignmentLaunch, stageAssignmentApproval } from '../assignment-approval.ts'
-import { lookupPeople, lookupPeopleBindings, recordPersonSuggestion } from '../people.ts'
+import { lookupDossiers, lookupPeople, lookupPeopleBindings, recordPersonSuggestion, rememberPerson, reviewedOwnerProfile } from '../people.ts'
 import { asksForAssignmentApproval, namedTeammates, ownerCommandText, requestsPersonSuggestion } from '../consultation.ts'
 import { rememberSources } from '../source-context.ts'
 import { safeProviderErrors } from '../provider-errors.ts'
 import {chromeObservation as chromeObservationSchema,nativeWindowImage,nativeWindowObservation,scheduledWorkWatchDescription,scheduledWorkWatchInput,toolAudience,toolSpec,toolOutput,isCoreTool,packTools} from './contracts.ts'
 import { requestsWindowPilot } from '../browser-intent.ts'
-import { recordAccess } from './access.ts'
+import { recordAccess, toolGrantDenial } from './access.ts'
 import { basename, isAbsolute, join, normalize, relative } from 'node:path'
 import { storedWorkspace } from '../pack-config.ts'
 import { stat, realpath, readFile as fsReadFile } from 'node:fs/promises'
@@ -130,7 +136,8 @@ import {
 import { checkCodeSource, checkDocsSource, inspectCode, lookupDocs } from './workspace.ts'
 import { holdForSource, legacySourceCards, recordSourceFailure, recoverLegacySourceCards, recoverSourceWaits } from './source-recovery.ts'
 import { knowledgeGraph } from './graph.ts'
-import { listPages, publishPage } from '../pages.ts'
+import { agentPageAccess, listPages, packPageAccess, pageLinks, publishPage } from '../pages.ts'
+import { describeAccess, effectiveAccess } from '../page-access.ts'
 import { ownerReportDelivery } from '../owner-report-page.ts'
 import { packQuery, packQueryRepair, packSchema, QueryError } from '../pack-query.ts'
 import { readCouncilRecords } from '../council-records.ts'
@@ -148,6 +155,10 @@ import { sendMailInput } from '../agentmail.ts'
 
 type DiagnosticsBroker = (op: string, args: Row,signal?:AbortSignal) => Promise<any>
 let broker: DiagnosticsBroker | undefined
+let therapyAskOverride: ((p: Pack, member: string) => Ask) | undefined
+export function setTherapyAsk(override: ((p: Pack, member: string) => Ask) | undefined) { therapyAskOverride = override }
+const therapyAsk = (p: Pack, member: string) => therapyAskOverride?.(p, member) ??
+  defaultAsk(p, member, broker ?? (async () => { throw Error('This provider needs the desktop broker for therapy.') }))
 export function bindDiagnostics(call: DiagnosticsBroker) {
   broker = call
 }
@@ -238,8 +249,49 @@ function connectedChannelRequest(p:Pack,task:string,thread:string) {
   const request = slackChannelTask(p,event.root)
   if (!request?.policy || !slackPairedOwner(p,request.scope)) return
   const intent = connectedMessageIntent(event.input,event.name)
-  if (!intent?.channel) return
+  if (!intent?.channel || 'contextualLink' in intent) return
   return {origin:event.id,...intent,target:undefined,context:undefined}
+}
+
+// Resolve only an unrevoked Page already delivered in the original private chat.
+function contextualConnectedLink(p:Pack, task:string, thread:string, origin:string, quote:unknown) {
+  const answers = p.rows(`select json_extract(e.body,'$.text') text, c.id card from events origin
+    join events e on e.task=origin.task and e.thread=origin.thread and e.author='owner' and e.kind='text' and e.rowid>origin.rowid
+    left join cards c on c.id=json_extract(e.body,'$.request') and c.task=e.task and c.kind='input' and c.state='submitted'
+      and json_extract(c.answer,'$.answer')=json_extract(e.body,'$.text')
+      and not exists(select 1 from hidden_messages where event=e.id)
+    where origin.id=? and origin.task=? and origin.thread=?`,origin,task,thread)
+  // A submitted answer may confirm the original self route but cannot amend it.
+  const profile = answers.length ? reviewedOwnerProfile(join(p.dir,'..','..'),p.id) : undefined
+  const aliases = (profile?.aliases ?? []).map(alias=>alias.replace(/^@/u,'').toLowerCase())
+  if (answers.some(({card,text})=>!card || typeof text!=='string' ||
+    !/^\s*(?:me|my (?:dm|direct message))\s*[.!]?\s*$/iu.test(text) &&
+    !(/^@[a-z_0-9-]+$/iu.test(text.trim()) && aliases.includes(text.trim().slice(1).toLowerCase())))) return
+  const selected = typeof quote==='object' && quote!==null && 'id' in quote && typeof quote.id==='string' ? quote.id : null
+  if (quote && !selected) return
+  const reply = p.rows(`select e.id,e.task,e.body,t.owner,t.state,t.root from events origin
+    join tasks current on current.id=origin.task and current.thread=origin.thread
+    join active_threads chat on chat.id=current.thread and chat.owner=current.owner and chat.peer is null
+    join events e on e.thread=chat.id and e.author=chat.owner and e.kind='text' and e.rowid<origin.rowid
+    join tasks t on t.id=e.task and t.thread=e.thread and t.owner=e.author
+    where origin.id=? and current.id=? and chat.id=? and (? is null or e.id=?)
+      and not exists(select 1 from groups where id=chat.id)
+    order by e.rowid desc limit 1`,origin,task,thread,selected,selected)[0]
+  if (!reply || reply.state!=='completed' || p.rows(`select 1 from hidden_messages where event=?
+    union all select 1 from events where id=? and expired_task(task)
+    union all select 1 from expired_context where context=json_extract(?,'$.segment')`,reply.id,reply.id,reply.body).length) return
+  if (p.rows('select 1 from slack_conversations where thread=?',thread).length) {
+    const source = p.rows("select id,body from events where task=? and thread=? and author='owner' and kind='text' order by rowid limit 1",reply.task,thread)[0]
+    if (!source || !connectedSlackOwner(p,thread,source.id,JSON.parse(source.body))) return
+  }
+  const telegram = telegramTaskScope(p,reply.root)
+  if (telegram && !currentTelegramOwner(p,telegram)) return
+  const text = JSON.parse(reply.body).text
+  if (typeof text!=='string') return
+  const urls = text.match(/https:\/\/[^\s<>()[\]"'`]+/gu)?.map(url=>url.replace(/[.,!?;:]+$/u,'')) ?? []
+  const pages = p.rows('select token from pages where task=? and member=? and revoked is null',reply.task,reply.owner)
+  const matched = pages.map(page=>pageLinks(page.token).url).filter(url=>urls.includes(url))
+  if (matched.length===1 && matched[0].length<=3500) return matched[0]
 }
 
 function connectedOwnerRequest(p: Pack, task:string, thread:string, chief:boolean, telegramOwner:boolean) {
@@ -253,7 +305,9 @@ function connectedOwnerRequest(p: Pack, task:string, thread:string, chief:boolea
   if (!connectedSlackOwner(p,thread,owner.id,body)) return
   if (body.connectedScheduleOwner===true || body.text!==owner.input || !(body.connectedOwner===true || chief && typeof body.requestKey==='string' || telegramOwner)) return
   const intent = connectedMessageIntent(owner.input,owner.name)
-  return intent && {origin:owner.id,...intent,target:undefined,context:undefined}
+  if (!intent || chief && 'contextualLink' in intent) return
+  const literal = 'contextualLink' in intent ? contextualConnectedLink(p,task,thread,owner.id,body.quote) : intent.literal
+  return {origin:owner.id,...intent,literal,target:undefined,context:undefined}
 }
 
 function scheduledConnection(p: Pack, task:string) {
@@ -291,7 +345,7 @@ export async function sendLiteralConnectedMessage(p:Pack, c:Principal, task:Row,
   if (!c.connectedSend || c.explicitNativeX || c.scheduled && /\r?\n\s*\r?\n/u.test(task.input)) return
   const telegram = telegramTaskScope(p,c.root)
   const requests = connectedDeliveryRequests(p,task.id,c.session,!!c.chiefStaff,!!telegram && currentTelegramOwner(p,telegram),!!c.scheduled)
-  if (!requests.length || requests.some(request=>!request.channel || !request.literal || request.canCompose)) return
+  if (!requests.length || requests.some(request=>!request.channel || (!request.literal && !('contextualLink' in request)) || request.canCompose)) return
   opened()
   const answers: string[] = []
   for (const request of requests) {
@@ -318,11 +372,16 @@ export function connectedDeliveryAuthorized(p:Pack, input:unknown) {
     const task = p.rows('select * from tasks where id=? and thread=? and epoch=?',a.task,a.thread,a.epoch)[0]
     if (!task) return false
     const c = agentPrincipal(p,task,a.run)
+    if (c.permissionsRole==='resident') {
+      access(p,c,'workshop.permissions')
+      return permissionNotificationAuthorized(p,c,request,verifyPermissionInvocation)
+    }
     access(p,c,'connections.send')
     const telegram = telegramTaskScope(p,c.root)
     const current = connectedDeliveryRequests(p,a.task,a.thread,!!c.chiefStaff,!!telegram && currentTelegramOwner(p,telegram),!!c.scheduled)
       .find(value=>value.origin===request.origin && value.recipient===request.recipient && value.deliveryGroup===request.deliveryGroup)
-    if (!current) return false
+    if (!current || ('contextualLink' in current &&
+      (!current.literal || request.text!==current.literal || target.channel!==current.channel || target.scope.pack!==p.id))) return false
     const pin = p.rows('select target from connected_delivery_targets where id=?',current.binding)[0]
     if (!pin || JSON.stringify(connectionTarget.parse(JSON.parse(pin.target)))!==JSON.stringify(target)) return false
     const destination = ownerConnectedPacks(p).find(pack=>pack.id===target.scope.pack)
@@ -419,6 +478,8 @@ export function agentPrincipal(
   const extension = extensionPrincipal(p,{id:c.id,owner:c.owner,thread:c.thread,root:c.root,parent:c.parent ?? null},connectorScope(p,c.root),
     !c.parent && !c.peer && !c.grouped && (!schedule || ownerRoutineOccurrence))
   const chief = chiefPrincipal(p,c)
+  const meter = workshopOf(p) === p ? modelAdvisor(p) : undefined
+  const evaluator = registeredModelEvaluator(p)
   // Connectors share Chief's personal thread. A connector turn cannot request a Mac window.
   const chiefFromConnector = chief && !!p.rows(`select 1 from events
     where task=? and thread=? and author='owner' and kind='text'
@@ -448,6 +509,7 @@ export function agentPrincipal(
     telegramOwnerRepository:telegram?.repository,
     telegramGuestLevel:telegram?.level,
     connectorOperator:extension.operator,
+    connectorPublisher:!c.parent && !c.peer && !c.grouped ? extension.publisher : undefined,
     connectorGrants:Object.freeze(extension.connectorGrants),
     ext:extension.ext,
     care,
@@ -459,12 +521,16 @@ export function agentPrincipal(
     runbookTask: p.rows("select 1 from sqlite_schema where type='table' and name='library_runs'").length
       ? p.rows('select r.task from library_runs r join tasks t on t.id=r.task where t.root=? and t.owner=? and t.thread=?',c.root,c.owner,c.thread)[0]?.task : undefined,
     workshopAvailable: !!workshopOf(p),
+    permissionsRole: permissionsRole(p,task),
     reviewApps: workshopOf(p) === p && !!p.rows("select 1 from improvement_reviews r join dexter_review_access a on a.task=r.task where r.task=? and json_array_length(r.snapshot,'$.apps')>0",c.id).length,
     reviewId: workshopOf(p) === p ? reviewForTask(p,c.id) : undefined,
     dexter: workshopOf(p) === p && workshopIdentity(p)?.dexter === c.owner,
+    modelAdvisor: meter?.member === c.owner && meter?.thread === c.thread,
+    modelEvaluator: evaluator?.member === c.owner && evaluator?.thread === c.thread,
     workshopAlpha: workshopOf(p) === p && !!p.rows("select 1 from sqlite_schema where type='table' and name='workshop_alpha'").length &&
       !!p.rows('select 1 from workshop_alpha where member=? and thread=?',c.owner,c.thread).length,
     actor: 'agent',
+    packCapacityAlpha: !c.parent && !c.peer && !c.grouped && !schedule && packAlphaContacts(p).alpha?.member===c.owner && (!!chiefConsultation(p,c.id) || !!p.rows(`select 1 from tasks lead join events e on e.task=lead.id join app_threads h on h.id=lead.thread where lead.root=? and lead.owner=? and lead.parent is null and h.peer is null and e.author='owner' and e.kind='text' limit 1`,c.root,c.owner).length),
     prReview: p.rows('select child,url,head from consultation_pr_reviews where child=?',c.id)[0] as Principal['prReview'],
     appDraft:p.rows('select draft from app_build_assignments where task=?',c.id)[0]?.draft,
     monitorAssist:!!p.rows('select 1 from watch_events e join tasks t on t.id=e.task where t.root=? limit 1',c.root).length,
@@ -621,6 +687,12 @@ function consultationContextError(p: Pack, c: Principal) {
 
 export function access(p: Pack, c: Principal, t: ToolId, input?: Row) {
   c.guard()
+  checkAccessPolicy(p,c,t,input)
+}
+
+// This also serves read-only inspection of a recorded blocked invocation.
+// Executing a tool always uses access(), including its live run guard.
+function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
   if (c.authenticatedIssue && !publicIssueHandoffAllowed(p,c.authenticatedIssue.child))
     throw new KitError('denied','The issue handoff scope is no longer authorized.','grant')
   if (!isCoreTool(t) && !extensionEnabledFor(p,t.split('.',1)[0]))
@@ -647,15 +719,9 @@ export function access(p: Pack, c: Principal, t: ToolId, input?: Row) {
     if (blocked) throw blocked
     return
   }
-  if (
-    p.rows(
-      'select 1 from kit_disabled where tool=? union all select 1 from kit_denials where resource=? and member in(select value from json_each(?))',
-      t,
-      t,
-      JSON.stringify(toolAudience(c,t)),
-    ).length
-  )
-    throw new KitError('denied', p.rows('select 1 from kit_disabled where tool=?',t).length
+  const grantDenial = toolGrantDenial(p,t,toolAudience(c,t))
+  if (grantDenial)
+    throw new KitError('denied', grantDenial==='pack_disabled'
       ? t+' is disabled for this Pack. The owner can enable it in Toolkit settings.'
       : c.actor === 'owner'
         ? `Owner test blocked: the selected agent lacks the ${t} grant. In Toolkit → Settings → Agent permissions, enable Agent for ${t}, then retry.`
@@ -664,6 +730,36 @@ export function access(p: Pack, c: Principal, t: ToolId, input?: Row) {
   // Revoking its write grant must prevent a fallback to an unsandboxed command.
   if (t==='computer.terminal' && terminalWorkspaceDenied(p,c))
     throw new KitError('denied','Workspace editing is disabled for this assignment. Unrestricted Terminal commands could write to the homebase. Use computer.run for a read-only workspace check, or have the owner restore the workspace.edit grant.','grant','tool-grant-required')
+}
+
+/** Recheck the affected invocation's actual policy without executing it or impersonating its owner. */
+function verifyPermissionInvocation(p:Pack,resource:string,member:string|undefined,invocation:string|undefined,repairAt:number):Row {
+  const prior=p.rows(`select a.id,a.member,a.tool,a.run,a.at,s.task from kit_activity a join segments s on s.id=a.run
+    where a.id=? and a.tool=? and (? is null or a.member=?) and a.outcome='denied'`,invocation??null,resource,member??null,member??null)[0]
+  if (!prior || !prior.member || !isCoreTool(resource)) return {state:'grant_only',reason:'The exact blocked operation could not be matched to an agent invocation.'}
+  const task=p.rows('select * from tasks where id=? and owner=?',prior.task,prior.member)[0]
+  if (!task || !p.rows('select 1 from active_agents where id=?',prior.member).length) return {state:'blocked',reason:'The original agent or assignment is unavailable.'}
+  try {
+    const principal=agentPrincipal(p,task,prior.run)
+    const id=toolId(resource)
+    checkAccessPolicy(p,principal,id)
+    if (isExternal(id) && !p.rows('select 1 from kit_integrations where tool=?',id).length)
+      return {state:'blocked',kind:'permission',reason:'Connect this integration in Pack settings.',invocation:prior.id}
+    // When the source Pack retains canonical invocation scope, only the same input can establish operation success.
+    if (p.rows("select 1 from sqlite_schema where name='dexter_scopes'").length) {
+      const same=p.rows(`select a.id,a.outcome,f.kind,f.detail from kit_activity a join dexter_scopes s on s.invocation=a.id
+        join dexter_scopes original on original.invocation=? and original.scope=s.scope
+        left join toolkit_failures f on f.invocation=a.id where a.member=? and a.tool=? and a.at>? and a.finished is not null
+        order by a.at desc,a.rowid desc limit 1`,prior.id,prior.member,resource,Math.max(prior.at,repairAt-1))[0]
+      if (same?.outcome==='ok') return {state:'operation_verified',invocation:prior.id,receipt:same.id}
+      if (same && same.kind!=='grant') return {state:'blocked',invocation:prior.id,receipt:same.id,kind:same.kind,reason:scrub(same.detail??'The operation still failed after the grant repair.')}
+    }
+    if (['computer.chrome','computer.window','desktop.app','computer.terminal'].includes(id))
+      return {state:'needs_operation',invocation:prior.id,reason:'The local grant is eligible; verify the original host operation and OS permissions before claiming access.'}
+    return {state:'grant_verified',invocation:prior.id,originalOperation:'awaiting_retry',reason:'The local grant and assignment policy were rechecked. The original input and provider operation still need a normal retry.'}
+  } catch(error) {
+    return {state:'blocked',invocation:prior.id,reason:error instanceof Error?scrub(error.message):'The original permission policy remains unavailable.'}
+  }
 }
 
 function ownerRequest(p: Pack, c: Principal, denied = 'Send the request from the Wolfpack desktop chat.') {
@@ -883,14 +979,16 @@ function checkHostAction(c: Principal, t: ToolId, a: Row) {
       ...(a.additional ?? []).flatMap((step: Row)=>[step.issueTarget,step.reviewTarget])].some(wrongRepository))
       throw new KitError('denied','Choose a target in the Telegram owner’s configured repository.','context')
     if (t==='github.pull_request' && (a.action ?? 'inspect')!=='inspect') {
-      if (!c.connectorOperator || c.readOnlyTask || (a.directory && a.directory!=='.') ||
-          !['check','open','update'].includes(a.action))
+      const publisher = !c.connectorOperator && c.privateAccess ? c.connectorPublisher : undefined
+      if (!(c.connectorOperator || publisher) || c.readOnlyTask || (a.directory && a.directory!=='.') ||
+          !(publisher ? ['check','open'] : ['check','open','update']).includes(a.action))
         throw new KitError('denied','This Telegram assignment can inspect pull requests. An operator can check or publish through its configured checkout.','context')
       if (a.action==='open') {
         if (a.base && a.base!=='main') throw new KitError('denied','Open draft pull requests from Telegram against main.','context')
         a.base = 'main'
         a.draft = true
       }
+      publisher?.admit(a)
     }
     if (t==='github.create_issue' && readOnlyEffects(c)) throw new KitError('denied','This Telegram assignment has read-only issue access.','context')
     if (t==='github.issue_update' && !['inspect','diff',...(readOnlyEffects(c) ? [] : c.telegramGuestLevel && !c.connectorOperator ? ['comment'] : ['comment','close','review','line_comment','resolve_thread','edit_pr_description'])].includes(a.action ?? 'inspect'))
@@ -956,6 +1054,68 @@ function checkCommandSource(p: Pack,c: Principal,t: ToolId,a: Row) {
   if (patch && !canEditWorkspace(p,c)) deny()
   if (pinned) for (const file of a.files) checkIndexedFile(p,c,source,file.path,file.hash)
   return {useWorkspace,source}
+}
+
+// Only the recorded owner's own request can authorize a visible preview.
+// A request to verify or discuss a build alone remains an offscreen capture.
+function ownerRequestedVisiblePreview(text: string, addressee: string) {
+  const request = ownerCommandText(text,addressee).replace(/```[\s\S]*?```|`[^`]*`|"[^"]*"|“[^”]*”|‘[^’]*’/gu,' ')
+  // Match a complete affirmative command. Do not isolate a positive sentence
+  // from a message that also contains an unrecognized instruction, such as a
+  // later deferral or destination. Offscreen verification can precede reveal.
+  const local=String.raw`(?:locally|on (?:(?:my|our|the owner['’]s|this|the) )?(?:Mac|desktop|computer)|in (?:a|the|this) local (?:window|preview))`
+  const artifact=String.raw`(?:it|this|that|(?:(?!(?:on|in|inside|via|over|through|to|within|at|for)\b)[\w-]+\s+){0,8}(?:app|build|renderer|change|frontend))`
+  const pr=String.raw`(?:the )?(?:PR|pull request) #?\d+`
+  const subject=String.raw`(?:\s+(?:of|for|from)\s+(?:${artifact}(?:\s+in ${pr})?|${pr}|#\d+))?`
+  const ending=String.raw`(?:\s+(?:please|now|for me|for us))?[.!?]?\s*$`
+  const recipient=String.raw`(?:(?:me|us)\s+)?`
+  const article=String.raw`(?:(?:the|a|an|my|our|this|that)\s+)?`
+  const explicitWindow=new RegExp(String.raw`^(open|launch|show|see|preview)\s+${recipient}${article}((?:interactive|clickable) (?:preview|window)|(?:preview|desktop|native) window|preview)${subject}(?:\s+(${local}))?${ending}`,'iu')
+  const runningApp=new RegExp(String.raw`^(?:show|see)\s+${recipient}${artifact}\s+(?:running|working|live|in action)\s+${local}${ending}`,'iu')
+  const openLocalApp=new RegExp(String.raw`^(?:open|launch|preview)\s+${recipient}(?:${artifact}|${article}preview)\s+${local}${ending}`,'iu')
+  const openLocalPreview=new RegExp(String.raw`^(?:open|launch)\s+${article}(?:local|native|desktop) preview${subject}(?:\s+${local})?${ending}`,'iu')
+  const preparatoryCheck=new RegExp(String.raw`^(?:please\s+)?(?:verify|check|test)\s+${artifact}\s+offscreen(?:\s+first)?[.!?]?$`,'iu')
+  const clauses=request.split(/(?<=[.!?;])\s+|\n/u).map(clause=>clause.trim()).filter(clause=>clause && !/^(?:thanks|thank you|please)[.!?]?$/iu.test(clause))
+  const last=clauses.pop()
+  if (!last || !clauses.every(clause=>preparatoryCheck.test(clause))) return false
+  const command=last
+    .replace(/^(?:(?:please|go ahead|(?:can|could|would|will) (?:you|we|u)|I (?:want|would like) (?:to|you to)|I['’]d like (?:to|you to)|let['’]s)\s+)*/iu,'')
+    .replace(/^(?:have|ask|tell|get)\s+[\w-]+(?:\s+to)?\s+/iu,'')
+  if (/\b(?:if|unless|until|after|before|when|once|pending|provided|never|avoid|without)\b|\b(?:do not|don['’]t)\b/iu.test(command)) return false
+  const window=explicitWindow.exec(command)
+  if (window) return !!window[3] || window[2].toLowerCase()!=='preview' && (/window$/iu.test(window[2]) || /^(?:open|launch)$/iu.test(window[1]))
+  return runningApp.test(command) || openLocalApp.test(command) || openLocalPreview.test(command)
+}
+
+function checkVisibleDesktopPreview(p: Pack,c: Principal,input: Row) {
+  if (!input.showPreview) return
+  if (input.scene==='project-library')
+    throw new KitError('failed','The project library journey captures evidence only. Choose a renderer fixture for an interactive preview.')
+  if (c.actor==='owner') return
+  if (c.scheduled || c.care || c.monitorAssist || c.externalConversation || c.telegramOwnerRepository || c.telegramGuestLevel || readOnlyEffects(c))
+    throw new KitError('denied','Opening a local preview needs an active owner assignment. Capture an offscreen screenshot for this task.','context')
+  const task=p.rows(`select t.id,t.root,t.parent,t.input from tasks t join segments s on s.task=t.id and s.thread=t.thread
+    where s.id=? and t.thread=? and t.owner=? and t.state='running'`,c.run,c.session,c.member)[0]
+  if (task && !task.parent && c.privateAccess && c.ownerPeople) {
+    const owner=p.rows(`select 1 from events e where e.task=? and e.thread=? and e.author='owner' and e.kind='text'
+      and json_extract(e.body,'$.peopleOwner')=1 and json_extract(e.body,'$.text')=?
+      and not exists(select 1 from hidden_messages x where x.event=e.id)`,task.id,c.session,task.input)[0]
+    if (owner && ownerRequestedVisiblePreview(task.input,p.one('select name from agents where id=?',c.member).name)) return
+  }
+  const lead=task?.parent && c.workHandoff ? p.rows('select id from tasks where root=? and parent is null',task.root)[0]?.id : task?.parent ? undefined : task?.id
+  const origin=lead && chiefAssignmentOrigin(p,lead)
+  if (origin && ownerRequestedVisiblePreview(origin.original,'Chief')) return
+  throw new KitError('denied','Opening a visible preview requires the owner’s recorded request to see or open the local build. Use offscreen proof for verification.','context')
+}
+
+async function desktopProofDirectory(p: Pack,c: Principal,input: Row,resources: Set<string>) {
+  checkVisibleDesktopPreview(p,c,input)
+  access(p,c,'source.read')
+  const source=homeSource(p,c)
+  await mountedRoot(p,source)
+  const directory=input.directory ?? '.'
+  const root=await projectDirectory(p,c,{directory},resources)
+  return {source,root,directory}
 }
 
 async function checkAction(
@@ -1043,7 +1203,8 @@ async function checkAction(
       const {source} = checkCommandSource(p,c,id,input)
       if (id === 'workspace.edit') await mountedRoot(p,source!)
     }
-    if ((isCoding(id) && (id !== 'browser.verify' || input.spec)) || id === 'desktop.verify') {
+    if (id==='desktop.verify') await desktopProofDirectory(p,c,input,new Set())
+    if (isCoding(id) && (id !== 'browser.verify' || input.spec)) {
       access(p,c,'source.read')
       homeSource(p,c)
     }
@@ -1387,8 +1548,8 @@ export async function invoke(
           order by rowid desc limit 1`, task.id, a.question, a.context ?? '', JSON.stringify([...new Set<string>(a.answers ?? [])]))[0]
         if (answered) return { card: answered.id, alreadyAnswered: true }
         if (a.answer) {
-          const lead=p.one('select thread from tasks where root=? and parent is null order by rowid limit 1',task.root)
-          p.event(lead.thread,task.id,task.owner,'text',{text:scrub(a.answer)})
+          const target = p.ownerQuestionTarget(task)
+          p.event(target.thread,task.id,target.author,'text',{text:scrub(a.answer),...(target.routedBuildQuestion && {routedBuildQuestion:true})})
         }
         const card=p.askOwner(task,a.question,a.answers,a.nextStep,a.context,a.answerLabels)
         p.finish(task,'waiting_for_input')
@@ -1399,6 +1560,48 @@ export async function invoke(
         : 'build' in (result.data as Row)
         ? 'Recorded the blocker for the backlog lead to review.'
         : 'Your question is waiting in the owner’s conversation.'
+      return result
+    }
+    if (t.startsWith('team.therapy_')) {
+      if (c.actor !== 'agent' || !c.packCapacityAlpha || packAlphaContacts(p).alpha?.member !== c.member) deny()
+      const who = { actor: 'agent' as const, member: c.member }
+      try {
+        if (t === 'team.therapy_list') {
+          if (a.dismiss?.length && (c.readOnlyTask || readOnlyEffects(c))) deny()
+          const board = therapyBoard(p, a as {dismiss?:string[]})
+          result.data = board
+          result.summary = `${board.flags.length} flag${board.flags.length === 1 ? '' : 's'}, ${board.sessions.length} open session${board.sessions.length === 1 ? '' : 's'}, ${board.watches.length} fix${board.watches.length === 1 ? '' : 'es'} under watch.`
+        } else if (t === 'team.therapy_open') {
+          const opened = openSession(p, who, a as {member:string;tasks?:string[];flag?:string;note:string})
+          result.data = opened
+          result.summary = `Opened therapy with ${opened.name} on ${opened.incident.runs.length} run${opened.incident.runs.length === 1 ? '' : 's'}. Continue with team.therapy_turn session=${opened.session}.`
+          result.provenance = ['member/' + opened.member]
+        } else if (t === 'team.therapy_turn') {
+          const s = a as {session:string;message:string}
+          const member = String(p.one('select member from therapy_sessions where id=?', s.session).member)
+          const turn = await therapyTurn(p, who, s, therapyAsk(p, member))
+          result.data = turn
+          result.summary = turn.proposal
+            ? turn.proposal.rehearsal.length
+              ? `Proposal ${turn.proposal.passed ? 'passed' : 'failed'} rehearsal (${turn.proposal.rehearsal.filter((r: {pass:boolean}) => r.pass).length}/${turn.proposal.rehearsal.length}). Cause: ${turn.cause ?? 'unclear'}.`
+              : `Proposal not rehearsed: there is no regression check yet. Ask the teammate for one or save it with team.therapy_case, then continue. Cause: ${turn.cause ?? 'unclear'}.`
+            : `Reply received. Cause: ${turn.cause ?? 'unclear'}. No edit proposed yet.`
+        } else if (t === 'team.therapy_case') {
+          const input = a as {session:string;prompt?:string;expect?:unknown;retire?:string}
+          const saved = input.retire ? retireCase(p, who, {session:input.session, case:input.retire}) : saveCase(p, who, {...input, expect:input.expect})
+          result.data = saved
+          result.summary = input.retire ? `Retired that regression case; ${saved.cases} remain for this teammate.` : `Saved regression case ${saved.cases} for this teammate.`
+        } else {
+          const s = a as {session:string;summary:string}
+          const member = String(p.one('select member from therapy_sessions where id=?', s.session).member)
+          const submitted = await submitProposal(p, who, s, therapyAsk(p, member))
+          result.data = submitted
+          result.summary = submitted.state === 'applied' ? 'Applied under the owner’s auto-apply policy.' : 'Submitted for the owner to apply.'
+        }
+      } catch (error) {
+        if (error instanceof TherapyError) throw new KitError('denied', error.message, 'context')
+        throw error
+      }
       return result
     }
     if (t === 'team.leave_message') {
@@ -1413,6 +1616,16 @@ export async function invoke(
       p.one("select id from app_builds where id=? and builder=? and thread=? and status in ('draft','failed')",a.draft,c.member,c.session)
       const child=consultTeammate(p,c,{member:a.member,topic:a.topic,focus:'recommendation'},key,{appDraft:a.draft})
       result.data=child;result.summary='Draft delegated to the selected Pack builder.';result.provenance=['task/'+child.child]
+      return result
+    }
+    if (t === 'team.hire') {
+      const hire = capacityHire(p,c,{skill:a.skill,name:a.name,role:a.role})
+      const member = {id:hire.member,name:hire.name}
+      if (!c.consultationMembers?.some(m=>m.id===hire.member)) c.consultationMembers = [...(c.consultationMembers ?? []),member]
+      if (c.consultationScope?.kind==='eligible' && !c.consultationScope.members.some(m=>m.id===hire.member)) c.consultationScope = {kind:'eligible',members:[...c.consultationScope.members,member]}
+      result.data = hire
+      result.summary = `${hire.reused ? 'Reused' : 'Recruited'} ${hire.name} for ${hire.skill}. Assign new work using team.consult member=${hire.member}.`
+      result.provenance = ['member/'+hire.member]
       return result
     }
     if (t === 'team.consult') {
@@ -1437,8 +1650,24 @@ export async function invoke(
       const children = [group, ...(group.additional ?? [])]
       const tiers = [a, ...(a.additional ?? [])].map((spec: Parameters<typeof handoffTier>[0]) =>
         c.swarmRole === 'coordinator' ? 'standard' as const : handoffTier(spec, a.mode))
-      children.forEach((child, i) => { if (child?.child) setTaskTier(p, child.child, tiers[i]) })
-      result.summary = group.mode==='assign' ? 'Background work queued. Continue this assignment. Reports will arrive in this conversation.' : children.length === 1 ? 'Queued a question for the teammate.' : 'Queued questions for ' + children.length + ' specialists.'
+      children.forEach((child, i) => { if (child?.child && !child.capacity?.reused) setTaskTier(p, child.child, tiers[i]) })
+      const route = group.capacity
+      if (route) {
+        const reason = {
+          available: 'the preferred qualified teammate was available',
+          available_backup: 'an eligible backup was available ahead of busier or ineligible choices',
+          qualified_pool_busy: 'all eligible candidates were busy; this is the least-loaded eligible queue',
+          pack_paused: 'the Pack is paused; the work will wait for resume',
+        }[route.reason]
+        result.summary = route.reused ? `Reused the existing assignment to ${route.member.name}; no new work was queued.`
+          : `Queued with ${route.member.name}: ${reason}.`
+        if (route.shortage) {
+          result.summary += ` ${route.shortage.roots} distinct ${route.shortage.skill} requests queued while the qualified pool was busy in the last ${route.shortage.windowDays} days.`
+          result.summary += capacityHiringEnabled(p,c.member)
+            ? ' Owner-enabled automatic recruitment allows one additional specialist with team.hire; no specialist has been created yet.'
+            : ' Automatic recruitment is off. Recommend one additional specialist to the owner; no specialist has been created.'
+        }
+      } else result.summary = group.mode==='assign' ? 'Background work queued. Continue this assignment. Reports will arrive in this conversation.' : children.length === 1 ? 'Queued a question for the teammate.' : 'Queued questions for ' + children.length + ' specialists.'
       result.provenance = children.map(child => 'task/' + child.child)
       return result
     }
@@ -1493,6 +1722,16 @@ export async function invoke(
         result.data = built
         result.summary = 'Created the '+a.product+' Pack with '+a.crew.length+' agents and started their Build group chat.'
       }
+    } else if (t === 'workshop.permissions') {
+      result.data=await permissionCaseTool(p,c,a,(target,input)=>toolkitCommand(target,'toolkitAccess',input),broker,signal,verifyPermissionInvocation)
+      result.summary='Read or updated the tracked Workshop permission case. Check the returned repair and delivery evidence.'
+    } else if (t === 'workshop.model_evaluation') {
+      const task=p.one('select task from segments where id=? and thread=?',c.run,c.session).task
+      result.data=recordModelEvaluation(p,task,a,undefined,c.run)
+      result.summary='Recorded matching model acceptance and cost observations for Command Center.'
+    } else if (t === 'workshop.model_metrics') {
+      result.data = workshopModelMetrics(p,a)
+      result.summary = 'Read aggregate model performance cohorts from authorized Packs.'
     } else if (t === 'workshop.activity') {
       if (a.after!==undefined && !a.pack) throw new KitError('failed','Choose a Pack to resume its sequence.')
       result.data=operationalActivity(p,a.pack,a.after)
@@ -1601,7 +1840,7 @@ export async function invoke(
       if (a.action === 'evidence') {
         const evidence = p.rows(`select e.kind,e.bytes from kit_evidence e join kit_activity k on k.id=e.invocation
           where e.id=? and e.member=? and e.session=? and e.expires>? and k.tool='sentry.mcp'
-            and not exists(select 1 from expired_context x where x.context in(e.id,k.id,k.run))`,
+            and not (context_expired(e.id) or context_expired(k.id) or context_expired(k.run))`,
         a.id ?? '',c.member,c.session,Date.now())[0]
         if (!evidence || evidence.kind !== 'text/plain') deny()
         const text = Buffer.from(evidence.bytes).toString('utf8')
@@ -1658,18 +1897,19 @@ export async function invoke(
         const page = p.tx(() => {
           c.guard()
           const task = p.rows("select t.id,t.root,t.thread,t.owner from tasks t join segments s on s.task=t.id where s.id=?", c.run)[0]
-          if (task && !c.externalConversation) {
-            const report = ownerReportDelivery(p,{ id:task.id,root:task.root,thread:task.thread,owner:task.owner })
-            if (report && report.format !== 'public')
-              throw new KitError('denied','This report is not authorized for a public Page. Return the full result for authenticated delivery instead.')
-          }
-          return publishPage(p, c.member, task?.id ?? null, a)
+          const report = task && !c.externalConversation
+            ? ownerReportDelivery(p,{ id:task.id,root:task.root,thread:task.thread,owner:task.owner }) : undefined
+          const { audience, ...body } = a
+          const requested = agentPageAccess(p, audience)
+          const access = report && report.format !== 'public' && effectiveAccess(requested, packPageAccess(p)).mode === 'link'
+            ? { mode: 'signed-in' as const, allow: [] } : requested
+          return publishPage(p, c.member, task?.id ?? null, body, access)
         })
         result.data = page
         const leadershipDelivery = p.rows(`select 1 from segments s join chat_routine_ticks x on x.task=s.task
           join routine_leadership_reports r on r.routine=x.routine and r.enabled=1
           where s.id=? and x.slot>=r.first_slot`,c.run).length
-        result.summary = 'Page published: ' + page.url + (leadershipDelivery
+        result.summary = 'Page published: ' + page.url + ' · ' + describeAccess(page.access) + (leadershipDelivery
           ? ' · Wolfpack will deliver this report to the Pack Alpha and Chief automatically. No additional handoff is needed.' : '')
         result.provenance = [page.url]
       } catch (e) {
@@ -2113,25 +2353,24 @@ export async function invoke(
       }
     } else if (t === 'desktop.verify') {
       if (!broker || process.platform !== 'darwin') throw new KitError('setup_required','Open Wolfpack on a Mac to verify the desktop.')
-      access(p,c,'source.read')
-      const source = homeSource(p,c)
-      await projectDirectory(p,c,{},projectResources)
-      const root = await mountedRoot(p,source)
+      const {source,root,directory}=await desktopProofDirectory(p,c,a,projectResources)
       const guard = () => {
         signal.throwIfAborted()
         access(p,c,t)
         access(p,c,'source.read')
-        if (homeSource(p,c).id !== source.id) deny()
+        checkVisibleDesktopPreview(p,c,a)
+        if (homeSource(p,c).id !== source.id || checkProjectDirectoryScope(p,c,{directory},projectResources)!==root) deny()
       }
       running.get(key)!.source = source.id
       projectResources.add('source.read')
       projectResources.add(source.id)
-      const proof = await verifyDesktop(p,c,root,source.id,key,a.baseline,a.flow,a.scene,broker,signal,guard)
+      const proof = await verifyDesktop(p,c,root,source.id,key,a.baseline,a.flow,a.scene,broker,signal,guard,directory,a.showPreview===true)
       result.data = proof.report
       result.artifacts = proof.artifacts
       result.provenance = ['Wolfpack renderer build '+proof.report.build]
-      result.summary = a.baseline ? 'Compared two native desktop captures.' : 'Captured the native desktop baseline.'
-      if (!Object.values(proof.report.checks).every(Boolean)) {
+      result.summary = proof.report.preview ? 'Opened the interactive Wolfpack preview on the owner’s Mac.' : a.baseline ? 'Compared two native desktop captures.' : 'Captured the native desktop baseline.'
+      const checks=Object.values(proof.report.checks)
+      if (!checks.length || checks.some(check=>check!==true)) {
         result.outcome='failed'
         result.summary='The native desktop check failed. Open the screenshot and check results.'
       }
@@ -2146,7 +2385,7 @@ export async function invoke(
         join segments current on current.id=? and current.thread=k.session and current.task=old.task
         where e.id=? and e.kind=? and e.member=? and e.session=? and k.root=? and e.expires>?
           and k.tool in ('computer.run','computer.terminal') and k.outcome in ('ok','failed')
-          and not exists(select 1 from expired_context x where x.context in (k.id,k.run))`,
+          and not (context_expired(k.id) or context_expired(k.run))`,
         c.run,a.id,commandLogKind,c.member,c.session,c.root,Date.now())[0]
       if (!row) throw new KitError('denied','Use a current outputEvidence ID from a command in this task.','context')
       access(p,c,toolId(row.tool))
@@ -2261,7 +2500,7 @@ export async function invoke(
       result.provenance = [data.pullRequest ?? data.url]
       result.summary = (data.unchanged ? data.remoteBranch+' already points at '+data.sha.slice(0,12)+'.' : (data.created ? 'Created ' : data.forced ? 'Force-updated ' : 'Updated ')+data.repo+':'+data.remoteBranch+' at '+data.sha.slice(0,12)+'.')+(data.pullRequest ? ' PR: '+data.pullRequest : '')
     } else if(t==='github.pull_request') {
-      if (c.connectorOperator && (a.action ?? 'inspect')!=='inspect') {
+      if ((c.connectorOperator || c.connectorPublisher) && (a.action ?? 'inspect')!=='inspect') {
         if ((await repository(p,c,a,signal,projectResources)).toLowerCase()!==c.telegramOwnerRepository) deny()
         access(p,c,t)
       }
@@ -2416,9 +2655,11 @@ export async function invoke(
       const requests = connectedDeliveryRequests(p,task,c.session,!!c.chiefStaff,!!ownerTelegram && currentTelegramOwner(p,ownerTelegram),!!c.scheduled)
       const request = a.recipient ? requests.find(value=>value.recipient.toLowerCase()===a.recipient.toLowerCase()) : requests.length===1 ? requests[0] : undefined
       if (!request) throw new KitError('denied',requests.length ? 'Select an exact authorized recipient: '+requests.map(value=>value.recipient).join(', ') : 'Ask directly to send a message to the named contact through a connected channel or Pack agent.')
+      const contextual = 'contextualLink' in request
       if (!request.literal && !request.canCompose)
-        throw new KitError('denied','Ask the owner what they want to say before sending.')
-      const packs = (c.chiefStaff ? chiefConnectedPacks(p,c) : request.via && request.channel ? ownerConnectedPacks(p) : [p])
+        throw new KitError('denied',contextual ? 'No unique, available Page link was verified in this chat for the original self-DM request and its clarification.'
+          : 'Ask the owner what they want to say before sending.')
+      const packs = (contextual ? [p] : c.chiefStaff ? chiefConnectedPacks(p,c) : request.via && request.channel ? ownerConnectedPacks(p) : [p])
         .filter(pack=>!pack.rows("select 1 from pack where paused=1 union all select 1 from kit_disabled where tool='connections.send'").length)
       const scopes: ConnectionScope[] = packs.flatMap(pack => {
         if (!request.via) return [{pack:pack.id}]
@@ -2487,7 +2728,7 @@ export async function invoke(
         : delivered.state==='unconfirmed' ? 'Delivery is unconfirmed. Check the recipient conversation before trying again.'
         : delivered.state==='rejected' ? 'The connected provider rejected the message.'
         : delivered.reason ?? 'The connected conversation is unavailable.'
-    } else if (t === 'people.lookup' || t === 'people.suggest') {
+    } else if (t === 'people.lookup' || t === 'people.suggest' || t === 'people.remember') {
       const owner = p.rows(`select e.id, json_extract(e.body,'$.text') text, m.name
         from segments s join events e on e.task=s.task and e.thread=s.thread
         join app_threads chat on chat.id=s.thread and chat.peer is null
@@ -2497,8 +2738,18 @@ export async function invoke(
         order by e.rowid limit 1`, c.run,c.session,c.member)[0]
       if (!owner) throw new KitError('denied','Use People from a direct owner conversation.')
       const root = join(p.dir,'..','..')
-      if (t === 'people.lookup') {
-        const matches = lookupPeople(root,p.id,a.query)
+      if (t === 'people.remember') {
+        const saved = rememberPerson(root,p.id,a,{source:'owner',ref:String(owner.id),label:`You, in ${owner.name}’s chat`,learnedBy:String(owner.name)})
+        result.data = saved
+        const changed = [...saved.added,...saved.updated]
+        if (changed.length || saved.pending.length || saved.accounts.length) p.event(c.session,p.rows('select task from segments where id=?',c.run)[0]?.task ?? null,c.member,'dossier',
+          {person:saved.person,facts:[...changed.map(({kind,value})=>({kind,value})),...saved.accounts.map(value=>({kind:'account',value}))],pending:saved.pending.map(({kind,value})=>({kind,value}))})
+        result.summary = `${saved.person.created ? 'Created' : 'Updated'} ${saved.person.name}’s dossier: ${changed.length} saved`+
+          (saved.accounts.length ? `, linked ${saved.accounts.join(', ')}` : '')+
+          (saved.pending.length ? `, ${saved.pending.length} waiting because they conflict with what the owner said` : '')+
+          (saved.unchanged.length ? `, ${saved.unchanged.length} already known` : '')+'.'
+      } else if (t === 'people.lookup') {
+        const matches = lookupDossiers(root,p.id,a.query)
         result.data = {matches}
         result.summary = matches.length > 1 ? 'Several people match. Ask the owner which person they mean.'
           : matches.length ? 'Found one approved contact for this Pack.' : 'No approved contact matches in this Pack.'
@@ -2507,7 +2758,7 @@ export async function invoke(
           throw new KitError('denied','Queue People suggestions only from a direct owner contact statement or “Remember this contact…” request.')
         const {name, aliases, context, email, github, telegram, x} = a
         const suggestion = recordPersonSuggestion(root,owner.id,
-          {name,aliases,memberships:[{pack:p.id,context,email,github,telegram,x}]})
+          {name,aliases,accounts:[],memberships:[{pack:p.id,context,email,github,telegram,x}]})
         result.data = {suggestion}
         result.summary = 'Contact suggestion queued for owner review in Command Center → People.'
       }
@@ -2515,7 +2766,11 @@ export async function invoke(
       result.data = alphaHandoff(p,c,a)
       result.summary = a.action==='dispatch' ? 'Assignment recorded in the destination Pack.' : a.action==='result' ? 'Read the verified handoff result.' : a.action==='results' ? 'Read this Slack thread’s handoff receipts.' : 'Read configured Pack leads.'
     } else if (t === 'chief.staff') {
-      if (a.action==='deck') {
+      if (a.action==='find_task' || a.action==='amend_task') {
+        result.data = chiefStaffOwnerAmendment(p,c,a)
+        result.summary = a.action==='find_task' ? 'Resolved the original tasks named in the current owner instruction.' :
+          'The original task recorded the amendment. This receipt does not confirm execution.'
+      } else if (a.action==='deck') {
         result.data = await chiefDeck(p,c,a)
         access(p,c,t,a)
         result.summary = 'Read the current Clear the deck queue.'
@@ -2953,6 +3208,7 @@ export async function invoke(
           /timed? out|rate limit|retry after|temporar(?:y|ily)|finishing a previous turn/i.test(result.summary)
             ? 'transient':runtimeFault?'runtime':'input'
         p.run('insert or replace into toolkit_failures values(?,?,?)',key,kind,scrub(result.summary).slice(0,360))
+        if (input!=null) p.run('insert or replace into toolkit_failure_inputs values(?,?)',key,scrub(JSON.stringify(input)).slice(0,600))
       }
       recordAgentOperation(p,c,t,input,key,result.outcome,handoffReason)
     })

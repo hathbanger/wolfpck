@@ -3,8 +3,8 @@ export { commandCenterPack } from './command-center-id.ts'
 // Commands a trusted client may send to the runtime. The desktop shell and wolfpackd both enforce this list.
 export const runtimeCommands: ReadonlySet<string> = new Set(
   `
-  hostPermissions hostPermissionsCheck hostPermissionsOpen ownerPageRead
-  commandCenter commandCenterHome commandCenterSetup commandCenterBrief chiefMessage chiefForwardOptions chiefForwardReply peopleDirectory peopleReview externalConversations externalForwardOptions externalForwardSend
+  hostPermissions hostPermissionsCheck hostPermissionsOpen ownerPageRead answerNotificationNotify
+  commandCenter commandCenterHome commandCenterCost commandCenterCostEvidence commandCenterSetup commandCenterBrief chiefMessage chiefForwardOptions chiefForwardReply peopleDirectory peopleReview externalConversations externalForwardOptions externalForwardSend
   chiefIntakeOptions chiefIntakeSend chiefIntakeSource chiefIntakeStatus chiefIntakeCancel
   council councilAssess councilReport councilSession councilIssue councilSeat councilHearing councilSettingsSave councilSetArchived groupSetArchived councilIssueRun councilIssuePost
   councilHearingEnd groupFormat groupAppearance groupGuestInvite groupGuestEnd councilWatchCreate councilWatchList councilWatchRevoke interviewList interviewCreate serverUpdate serverUpdateCheck serverUpdateRun liveMessageAction packResidentScan packResidentMonitoring
@@ -17,16 +17,16 @@ export const runtimeCommands: ReadonlySet<string> = new Set(
   toolkitCodingCheck toolkitCodingResult toolkitCodingDecide toolkitConnectGoogle
   managementConnection inboxReview githubTriageAction packNotificationCounts chatRoutineStop chatRoutineControl workWatchCheckNow
   watchStop watchCheck packPullRequestWatches startPullRequestWatch setPullRequestWatchPaused setPullRequestWatchMerge routineState routineLeadershipReports routineSave routineCreate routinePause routineRun packDashboard agentDesign
-  agentInterviewState agentInterviewTurn agentInterviewApply resetTeam githubLinkStates deck deckClear deckRestore deckResume enterTeam
+  agentInterviewState agentInterviewTurn agentInterviewApply therapyList therapySession therapyOpen therapyTurn therapyCase therapyCaseRetire therapySubmit therapyApply therapyReject therapyClose therapyVersions therapyRollback therapySettings resetTeam githubLinkStates deck deckClear deckRestore deckResume enterTeam
   answerTeam retryTeam refreshTeamConnections teamReview refreshTeam addRecommendedTeam
   startFirstAssignment packIcon toolkitHomebase toolkitAutoSearch agentPattern agentGlasses
   agentOrder attachFiles attachmentSendStatus readAttachment sendStoredAttachment toolkitConnector toolkitIntegrations
   toolkitConfigureIntegration workHandoff agentWorkExamples toolkitProfiles toolkitReuse toolkitGraph
-  toolkitState toolkitTest toolkitActivity taskTrace toolkitEvidence toolkitCancel toolkitInclude
+  toolkitState toolkitTest toolkitActivity taskTrace taskFeedActivity toolkitEvidence toolkitCancel toolkitInclude
   toolkitReindex toolkitRemove toolkitAccess toolkitSettings packs version discovery modelOptions register
-  group renameGroup agentInstructionOptions previewAgentInstruction memberInstructions createPack editPack packAlphaSet packThemeSet
+  group renameGroup agentInstructionOptions previewAgentInstruction memberInstructions createPack editPack packAlphaSet packThemeSet packCapacityHiringSet
   packProjectOverview reviewReadySettings reviewReadySave reviewReadyAdopt issueRemote repositoryIssues repositoryIssueAction repositoryIssueDetail createDesignReview
-  repositoryIssueOptions previewPackWorkspace importDesigns snapshot notes readMemory saveMemory
+  repositoryIssueOptions previewPackWorkspace importDesigns snapshot sync history messageSearch taskHistory notes readMemory saveMemory
   shareMemory knowledgeList projectDocs projectLibrary runbookPlan libraryRuns startRunbook
   enableLibraryCleanup librarianDesk librarianQuestions librarianHistory librarianAsk libraryGarden
   libraryGardenStatus tendLibrary codeGardenRound librarySweep codeGardenPreview runbookCatalog runbookCleanupRound saveRunbookSchema reindexGarden summarizeDocuments libraryDocument libraryImage
@@ -45,5 +45,5 @@ export const runtimeCommands: ReadonlySet<string> = new Set(
 // Commands the desktop shell sends for its own native work: app frames, exports, reveal in Finder and .env import.
 export const shellCommands: ReadonlySet<string> = new Set([
   'appsOpen', 'appsInstall', 'appsList', 'appsCall', 'appsAction', 'appsItemDetail', 'appsClose', 'appsManage',
-  'importSentryPrReviewReceipt', 'firstRun', 'firstRunChecklist', 'secretMetadata', 'messageText', 'councilReportText', 'workshopPackage', 'toolkitResolve', 'toolkitMount', 'toolkitPreviewSourceRename', 'toolkitConfirmSourceRename', 'reviewProof', 'githubSignal', 'deploymentDrain', 'agentMailSettings',
+  'importSentryPrReviewReceipt', 'firstRun', 'firstRunChecklist', 'secretMetadata', 'messageText', 'councilReportText', 'workshopPackage', 'toolkitResolve', 'toolkitMount', 'toolkitPreviewSourceRename', 'toolkitConfirmSourceRename', 'reviewProof', 'githubSignal', 'deploymentDrain', 'ownerTasks', 'agentMailSettings',
 ])

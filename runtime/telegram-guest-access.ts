@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { Pack } from './store.ts'
 import type { Principal } from './toolkit/contracts.ts'
+import { lookupPeopleBindings } from './people.ts'
 
 const userId = z.string().regex(/^[1-9]\d{0,15}$/)
 export const telegramGuestHandle = z.string().regex(/^@?[A-Za-z0-9_]{3,32}$/)
@@ -24,6 +25,10 @@ export const telegramGuestSchema = `
     scope text not null, user text not null, handle text not null, seen_at integer not null,
     primary key(scope,user)
   );
+  create table if not exists telegram_guest_denials(
+    scope text not null, user text not null, handle text, seen_at integer not null,
+    primary key(scope,user)
+  );
   create table if not exists telegram_guest_access(
     scope text not null, user text not null, allowed integer not null check(allowed in (0,1)),
     level text not null default 'brief' check(level in ('brief','read','work')),
@@ -33,6 +38,14 @@ export const telegramGuestSchema = `
 
 export function guestAccessDecision(db: DatabaseSync, scope: string, user: string) {
   return db.prepare('select allowed from telegram_guest_access where scope=? and user=?').get(scope,user)?.allowed
+}
+
+/** Both the live inbox and permission inspection use the same admission policy. */
+export function telegramAdmission(db:DatabaseSync,scope:string,user:string,users:string[],invites:{hash:string}[],allowOverrides=true) {
+  const explicit=allowOverrides?guestAccessDecision(db,scope,user):undefined
+  if (explicit!==undefined) return explicit===1
+  return users.includes(user) || !!db.prepare(`select 1 from telegram_links where scope=? and user=?
+    and invite in(select value from json_each(?)) limit 1`).get(scope,user,JSON.stringify(invites.map(invite=>invite.hash)))
 }
 
 export function guestLevelDecision(db: DatabaseSync, scope: string, user: string) {
@@ -69,8 +82,7 @@ export function currentTelegramOwner(p:Pack, scope:{source:string;member:string;
   } catch { return false }
 }
 
-export function manageTelegramGuest(p: Pack, c: Principal, input: z.infer<z.ZodObject<typeof telegramGuestInput>>): z.infer<typeof telegramGuestOutput> {
-  c.guard()
+function guestRoute(p: Pack) {
   const profile = resolve(p.dir,'../..')
   const dir = join(profile,'server')
   const config = z.object({
@@ -79,12 +91,73 @@ export function manageTelegramGuest(p: Pack, c: Principal, input: z.infer<z.ZodO
     owner:z.object({user:userId,repository:z.string().transform(value => value.toLowerCase())}),
   }).parse(JSON.parse(privateFile(dir,'telegram.json')))
   const pin = z.object({user:userId}).parse(JSON.parse(privateFile(dir,'chief-telegram.json'))).user
+  const bot = userId.parse(privateFile(dir,'telegram-bot-token').split(':',1)[0])
+  if (config.owner.user!==pin) throw Error('The Telegram owner connection must be reverified.')
+  return {profile,dir,config,pin,bot,scope:[bot,config.pack,config.member].join(':')}
+}
+
+type GuestRoute = ReturnType<typeof guestRoute>
+
+function guestGrant(db: DatabaseSync, route: GuestRoute, user: string) {
+  const {config,scope}=route
+  const allowed=telegramAdmission(db,scope,user,config.users,config.invites)
+  return {allowed,level:allowed ? guestLevelDecision(db,scope,user) ?? 'brief' as const : undefined}
+}
+
+function writeGuestGrant(db: DatabaseSync,scope:string,user:string,allowed:boolean,level:TelegramGuestLevel = 'brief') {
+  db.prepare(`insert into telegram_guest_access values(?,?,?,?)
+    on conflict(scope,user) do update set allowed=excluded.allowed,level=excluded.level`)
+    .run(scope,user,Number(allowed),level)
+}
+
+// Case authority is checked by the Workshop permission host before this helper
+// is called. The same pinned route and admission rows serve the live inbox.
+export function inspectPermissionGuest(p:Pack,query:string,change?:{enabled:boolean;level?:TelegramGuestLevel},guard:()=>void=()=>{}) {
+  const route=guestRoute(p), {config,scope,pin,profile,dir}=route
+  if (config.pack!==p.id || !p.rows('select 1 from active_agents where id=?',config.member).length)
+    throw Error('The selected Pack does not own the active Telegram guest connection.')
+  const matches=lookupPeopleBindings(profile,p.id,query)
+  if (matches.length>1) throw Error('Several approved contacts match this name. Choose the exact Telegram account.')
+  const recipient=matches[0]?.telegram || query
+  const db=new DatabaseSync(join(dir,'server.sqlite'),{timeout:5000})
+  try {
+    db.exec(telegramGuestSchema)
+    const id=userId.safeParse(recipient)
+    const handle=telegramGuestHandle.safeParse(recipient)
+    if (!id.success && !handle.success) throw Error('No approved contact or valid Telegram handle matches this person.')
+    const observed = db.prepare(`select user from telegram_guest_handles where scope=? and (${id.success ? 'user' : 'handle'}=?)
+      union select user from telegram_guest_denials where scope=? and (${id.success ? 'user' : 'handle'}=?)`).all(scope,id.success ? recipient : normalizeTelegramGuestHandle(recipient),scope,id.success ? recipient : normalizeTelegramGuestHandle(recipient))
+    if (observed.length!==1) throw Error(observed.length ? 'Several observed Telegram accounts match. Choose the exact user ID.' : 'No verified private Telegram conversation matches this person. Have them open the Pack bot chat, or provide their observed exact ID.')
+    const user=userId.parse(observed[0].user)
+    if (user===pin) throw Error('Choose a guest account rather than the pinned instance owner.')
+    const enabled=()=>!!db.prepare('select 1 from telegram_guest_admin where scope=?').get(scope)
+    const state=()=>({enabled:enabled(),...guestGrant(db,route,user)})
+    const before=state()
+    if (change) {
+      if (change.enabled && !change.level) throw Error('Specify brief, read or work access for the verified guest.')
+      guard()
+      db.exec('begin immediate')
+      try {
+        if (change.enabled) db.prepare('insert or ignore into telegram_guest_admin values(?)').run(scope)
+        writeGuestGrant(db,scope,user,change.enabled,change.level)
+        db.exec('commit')
+      } catch(error) {db.exec('rollback');throw error}
+    }
+    const after=state()
+    const agent=p.one('select name from active_agents where id=?',config.member).name
+    const previousLevel=telegramGuestLevel.optional().parse(db.prepare('select level from telegram_guest_access where scope=? and user=?').get(scope,user)?.level)
+    return {user,recipient:matches[0]?.name ?? query,member:config.member,agent,scope,before,after,previousLevel,contactVersion:matches[0]?.version,contactId:matches[0]?.id}
+  } finally {db.close()}
+}
+
+export function manageTelegramGuest(p: Pack, c: Principal, input: z.infer<z.ZodObject<typeof telegramGuestInput>>): z.infer<typeof telegramGuestOutput> {
+  c.guard()
+  const route=guestRoute(p), {dir,config,pin,bot,scope}=route
   const agent = String(p.rows('select name from agents where id=?',config.member)[0]?.name ?? 'the Telegram agent')
   if (config.owner.user!==pin || input.user===pin) throw Error('Choose a guest account for '+agent+'.')
   if (input.action==='allow' && !input.level) throw Error('Choose a Telegram access level: brief, read, or work.')
   if (input.handle && (input.action!=='status' || input.user)) throw Error('Use a handle by itself to read status. Access changes require a numeric Telegram user ID.')
   if (input.action!=='enable' && !input.user && !input.handle) throw Error('Supply the exact Telegram user ID or use a Telegram handle to look up status for '+agent+'.')
-  const bot = userId.parse(privateFile(dir,'telegram-bot-token').split(':',1)[0])
   if (!(c.chiefStaff || c.privateAccess && !c.readOnlyTask && p.id===config.pack && c.member===config.member &&
       c.telegramOwnerRepository===config.owner.repository && !c.telegramGuestLevel))
     throw Error('Use the owner’s private Chief or '+agent+' chat.')
@@ -109,7 +182,6 @@ export function manageTelegramGuest(p: Pack, c: Principal, input: z.infer<z.ZodO
     if (!authorized || reversed)
       throw Error('The owner’s message must request this change for the exact Telegram user ID.')
   }
-  const scope = [bot,config.pack,config.member].join(':')
   const db = new DatabaseSync(join(dir,'server.sqlite'),{timeout:5000})
   try {
     db.exec(telegramGuestSchema)
@@ -127,16 +199,9 @@ export function manageTelegramGuest(p: Pack, c: Principal, input: z.infer<z.ZodO
     if (user===pin) throw Error('Choose a guest account for '+agent+'.')
     if (input.action!=='status') {
       c.guard()
-      db.prepare(`insert into telegram_guest_access values(?,?,?,?)
-        on conflict(scope,user) do update set allowed=excluded.allowed,level=excluded.level`)
-        .run(scope,user,Number(input.action==='allow'),input.level ?? 'brief')
+      writeGuestGrant(db,scope,user,input.action==='allow',input.level)
     }
-    const explicit = guestAccessDecision(db,scope,user)
-    const invited = explicit===undefined && db.prepare(`select 1 from telegram_links
-      where scope=? and user=? and invite in(select value from json_each(?)) limit 1`)
-      .get(scope,user,JSON.stringify(config.invites.map(invite=>invite.hash)))
-    const allowed = explicit===undefined ? config.users.includes(user)||!!invited : explicit===1
-    const level = allowed ? guestLevelDecision(db,scope,user) ?? 'brief' : undefined
+    const {allowed,level}=guestGrant(db,route,user)
     const activity = input.action==='status' && allowed && db.prepare("select 1 from sqlite_master where name='telegram_turns'").get()
       ? db.prepare(`select count(*) filter(where delivery='accepted') accepted,
         count(*) filter(where delivery='sent') sent, count(*) filter(where delivery='queued') queued,

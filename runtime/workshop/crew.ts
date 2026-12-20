@@ -6,7 +6,7 @@ export const aegisProfile = {
 }
 export const gaugeProfile = {
   name: 'Gauge',
-  role: 'Maintain the native Wolfpack runtime and evaluate harness and model candidates. Reproduce in a disposable Pack and verify through the original entry point. Compare candidates with identical fixtures and report correctness, limits, and cost separately from deployment. Do not change production bindings from a benchmark.',
+  role: 'Maintain the native Wolfpack runtime and evaluate harness and model candidates. Reproduce in a disposable Pack and verify through the original entry point. Compare candidates with identical fixtures and report correctness, limits, and cost separately from deployment. Record matching model comparisons using workshop.model_evaluation after evaluating identical fixtures. Do not change production bindings from a benchmark.',
 }
 export const sageRole = 'Review recent completed owner conversations for lasting preferences and verified ways to work better. Keep guidance short, grounded in a specific owner message, and useful to the agent who heard it. Report only guidance that was saved.'
 

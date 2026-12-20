@@ -20,6 +20,7 @@ export type DeckItem = {
   root: string
   task: string
   thread: string
+  event?: string
   agent: { id: string; name: string }
   state: string
   kind: DeckKind
@@ -118,10 +119,16 @@ export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStat
       r.root,
     ).length > 0
     const card = p.rows(
-      `select c.id,c.version,c.scope
+      `select c.id,c.version,c.scope,c.task
         from cards c join tasks t on t.id=c.task where t.root=? and c.kind='input' and c.state='pending' order by c.rowid desc limit 1`,
       r.root,
     )[0]
+    const questionEvent = card && p.rows(`select e.id,e.thread,e.author,a.name,json_extract(e.body,'$.routedBuildQuestion') routed
+      from events e join active_threads h on h.id=e.thread left join active_agents a on a.id=e.author
+      where e.task=? and e.kind='card' and json_extract(e.body,'$.id')=?
+        and e.thread=coalesce(json_extract(?,'$.originThread'),?)
+        and not exists(select 1 from hidden_messages m where m.event=e.id)
+      order by e.rowid desc limit 1`, card.task, card.id, card.scope, r.thread)[0]
     const said = p.rows(
       `select e.body from events e join tasks t on t.id=e.task
         where t.root=? and e.kind='text' and e.author=t.owner order by e.rowid desc limit 1`,
@@ -159,8 +166,10 @@ export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStat
     return {
       root: r.root,
       task: r.id,
-      thread: r.thread,
-      agent: { id: r.owner, name: r.name },
+      thread: questionEvent?.thread ?? r.thread,
+      ...(questionEvent && { event: questionEvent.id }),
+      agent: questionEvent?.routed && questionEvent.name
+        ? { id: questionEvent.author, name: questionEvent.name } : { id: r.owner, name: r.name },
       state: r.state,
       kind,
       fromOwner,

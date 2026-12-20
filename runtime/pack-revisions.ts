@@ -26,7 +26,7 @@ function watchTables(db: DatabaseSync, watched: Set<string>, tables: Iterable<st
     if (watched.has(table)) continue
     watched.add(table)
     const row = db.prepare("select sql from main.sqlite_master where type='table' and name=?").get(table) as { sql: string } | undefined
-    if (!row || /^\s*create\s+virtual/i.test(row.sql) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) continue
+    if (!row || /^\s*create\s+virtual/i.test(row.sql) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(table) || /^sqlite_/i.test(table)) continue
     for (const op of ['insert', 'update', 'delete'])
       db.exec(`create temp trigger if not exists wolfpack_snapshot_${op}_${table} after ${op} on main.${table} begin update wolfpack_snapshot_writes set n=n+1; end`)
   }
@@ -197,11 +197,18 @@ export type PackRevisions = ReturnType<typeof packRevisions>
 // Serves a cached snapshot while the Pack's internal revision has not moved. When it moves the snapshot is rebuilt
 // and hashed; the revision callers see only advances when the content differs, so writes that change nothing
 // shown cost one build and no client fetch.
+let snapshotStatsOf: (() => object) | undefined
+export function snapshotStats() {
+  return snapshotStatsOf?.() ?? null
+}
+
 export function snapshotCache<P extends Watched, S extends object>(revisions: { current: (p: P) => number; learn?: (p: P, tables: Iterable<string>) => boolean }, build: (p: P) => S) {
   type Entry = { internal: number | undefined; hash: string; served: number; value: S & { rev: number } }
   const cache = new WeakMap<P, Entry>()
   const counts = { unchanged: 0, cache_hit: 0, built: 0, same: 0, warmed: 0, projection_hit: 0, projection_read: 0 }
   const changed = new Map<string, number>()
+  const builds = new Map<string, { ms: number; bytes: number; at: number; count: number; totalMs: number }>()
+  snapshotStatsOf = () => ({ ...counts, builds: Object.fromEntries(builds) })
   // The last revision settle announced, kept apart from the cache: a read may rebuild first, and settle still owes the event.
   const sent = new WeakMap<P, number>()
 
@@ -210,11 +217,15 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
     const hit = cache.get(p)
     if (hit && hit.internal === internal) return { entry: hit, built: false }
     const written = totalChanges(p.db)
+    const started = performance.now()
     const read = revisions.learn ? readsDuring(p.db, () => build(p)) : { value: build(p), tables: [] as string[] }
     // A build that wrote is not trusted under any revision, so the next request builds again.
     const clean = totalChanges(p.db) === written
     if (revisions.learn?.(p, read.tables) && clean) internal = revisions.current(p)
-    const hash = createHash('sha1').update(JSON.stringify(read.value)).digest('hex')
+    const text = JSON.stringify(read.value)
+    const hash = createHash('sha1').update(text).digest('hex')
+    const ms = Math.round(performance.now() - started), last = builds.get(p.id)
+    builds.set(p.id, { ms, bytes: text.length, at: Date.now(), count: (last?.count ?? 0) + 1, totalMs: (last?.totalMs ?? 0) + ms })
     const served = !hit ? 1 : hit.hash === hash ? hit.served : hit.served + 1
     const entry: Entry = { internal: clean && revisions.current(p) === internal ? internal : undefined, hash, served, value: { ...read.value, rev: served } }
     cache.set(p, entry)

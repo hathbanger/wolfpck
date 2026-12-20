@@ -28,6 +28,7 @@ targets:
       - package: WolfpackKit
       - package: WolfpackUI
       - target: WolfpackShare
+      - target: WolfpackNotificationService
     entitlements:
       path: App/Wolfpack.entitlements
       properties:
@@ -54,6 +55,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.wolfpck.app
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": $(WOLFPACK_APP_ENTITLEMENTS)
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": App/WolfpackCommunicationSimulator.entitlements
         WOLFPACK_APP_ENTITLEMENTS: App/Wolfpack.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
@@ -92,6 +94,29 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.wolfpck.app.share
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1"
+  WolfpackNotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - NotificationService
+    dependencies:
+      - package: WolfpackUI
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Wolfpack Notification Service
+        NSExtension:
+          NSExtensionAttributes:
+            IntentsSupported: [INSendMessageIntent]
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.wolfpck.app.notifications
         APPLICATION_EXTENSION_API_ONLY: YES
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES

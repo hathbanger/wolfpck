@@ -92,6 +92,19 @@ WOLFPACK_NO_OPEN=1 sh -c "$(curl -fsSL https://wolfpck.app/install)"
 wolfpack --help
 ```
 
+## Merge every open PR now
+
+When the owner asks to merge everything now, without waiting for CI, run:
+
+```sh
+node scripts/merge-open-prs.ts --dry-run   # list what would merge
+node scripts/merge-open-prs.ts
+```
+
+The script turns off the active branch rulesets (today, "Main requires Wolfpack CI"), merges every open non-draft PR into `main` with a merge commit, oldest first and the `changeset-release/main` Version PR last, then turns the rulesets back on, even if a merge fails or the run is interrupted. A PR that can't merge, such as one with conflicts, is reported and skipped. `--include-drafts` also merges drafts, and `--keep-off` leaves the rulesets off. It uses the `gh` login on the machine, which needs admin access to the repository.
+
+Use it only on the owner's explicit request. Afterwards, run the full suite on the new `main` (`node --test tests/*.test.ts`) and fix what the merges broke before deploying.
+
 ## Running workflows on a self-hosted runner
 
 Every workflow job (except the signed Mac release) runs on `${{ vars.CI_RUNNER || <GitHub-hosted default> }}`. Set the repository variable `CI_RUNNER` to a self-hosted runner label to run CI, versioning, the public sync and releases on your own machine without using Actions minutes. Delete the variable to go back to GitHub-hosted runners. Nothing else changes: the `test` check the `main` ruleset requires still comes from GitHub Actions.

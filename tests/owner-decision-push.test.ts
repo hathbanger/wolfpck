@@ -50,10 +50,24 @@ test('new owner questions and approvals generate one private push each; history 
   const notices = feed.collect(p)
   assert.equal(notices.length, 3)
   for (const event of [direct.event, approvalEvent]) {
-    assert.deepEqual(notices.find(n => n.event === event), {
+    const notice = notices.find(n => n.event === event)
+    assert.ok(notice)
+    const { sender, ...decisionNotice } = notice
+    assert.deepEqual(decisionNotice, {
       pack: p.id, thread: chat, event, attention: true, pushOnly: true,
       title: 'Wolfpack', body: 'A decision needs your attention.',
     })
+    assert.ok(sender && typeof sender === 'object')
+    assert.deepEqual({ ...sender }, {
+      member: agent, portrait_index: 0, color: null, pattern: 'solid', glasses: 'none',
+    })
+    const payload = JSON.parse(pushPayload({ pack: p.id, thread: chat, event, attention: true, sender }, true).body)
+    assert.deepEqual(payload.wolfpack, { pack: p.id, thread: chat, event })
+    assert.deepEqual(payload.aps.alert, { title: 'Wolfpack', body: 'A decision needs your attention.' })
+    assert.equal(payload.aps['mutable-content'], 1)
+    const { id, ...traits } = payload.wolfpackSender
+    assert.match(id, /^[a-f0-9]{64}$/)
+    assert.deepEqual(traits, { portrait: 0, color: 'coral', pattern: 'solid', glasses: 'none' })
   }
   assert.equal(notices.find(n => n.event === assignment.event)?.attention, true)
   assert.equal(notices.find(n => n.event === assignment.event)?.pushOnly, undefined)

@@ -25,8 +25,8 @@ struct PackTeamView: View {
     @State private var deck: PackDeck?
     @State private var showingDeck = false
     @State private var deckChat: String?
-    @State private var selection: String?
     @State private var archiveTarget: WolfpackMember?
+    @Binding var selection: String?
     @Binding var showingArchived: Bool
     @Binding var archiveFeedback: String?
     @FocusState private var searching: Bool

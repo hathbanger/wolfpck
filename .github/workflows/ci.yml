@@ -45,8 +45,17 @@ jobs:
         shell: bash
         env:
           CI_SCOPE: ${{ needs.scope.outputs.scope }}
+          CI_TEST_WORKERS: ${{ vars.CI_TEST_WORKERS || (vars.CI_RUNNER != '' && '3' || '') }}
         run: |
           set -euo pipefail
+          # Several self-hosted runners can share a computer with the live app.
+          # Give each a bounded pool; keep Node's default on hosted machines.
+          workers="${CI_TEST_WORKERS:-$(node -p 'Math.max(1, require("node:os").availableParallelism() - 1)')}"
+          if [[ ! "$workers" =~ ^[1-9][0-9]*$ ]]; then
+            printf 'CI_TEST_WORKERS must be a positive integer.\n' >&2
+            exit 1
+          fi
+          printf 'Node test workers: %s\n' "$workers"
           npm run check &
           types=$!
           trap 'kill "$types" 2>/dev/null || true' EXIT
@@ -59,18 +68,18 @@ jobs:
 
           case "$CI_SCOPE" in
             renderer)
-              node --test tests/appearance.test.ts tests/builders-list.test.ts \
+              node --test --test-concurrency="$workers" tests/appearance.test.ts tests/builders-list.test.ts \
                 tests/other-pack-activity.test.ts tests/pack-home.test.ts tests/pack-inbox.test.ts \
                 tests/pasted-message.test.ts tests/reply-format.test.ts tests/sidebar-file-drop.test.ts \
                 tests/stop-reply-icon.test.ts tests/transcript-scroll.test.ts tests/visit-history.test.ts
               ;;
             server)
-              npm run test:server
+              npm run test:server -- --test-concurrency="$workers"
               npm run test:plugins
               ;;
             full)
               node scripts/build-codex-guard.mjs
-              npm test
+              npm test -- --test-concurrency="$workers"
               npm run test:plugins
               ;;
             *)

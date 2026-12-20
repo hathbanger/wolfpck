@@ -3,7 +3,7 @@ import { api, fmt } from '../api.ts'
 import { BarList, Button, Panel, Status, Table, Tile, TimeChart, type Column, type Point } from '../charts.tsx'
 import { usePoll } from '../live.ts'
 
-export type Money = { billed: number; equivalent: number; unpriced: number }
+export type Money = { billed: number; equivalent: number; unpriced: number; reportedUsd?: number; reportedCostCalls?: number; estimatedMeteredUsd?: number }
 export type Spend = { today: Money; week: Money; month: Money; calendarMonth: Money }
 export type Budget = { monthlyUsd: number; billedMonth: number; used: number; exceeded: boolean } | null
 type Price = { input: number; cached: number; output: number }
@@ -38,7 +38,7 @@ export function SpendTiles({ u }: { u: SpendUsage }) {
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-7">
       {windows.map(([label, m]) => (
-        <Tile key={'b' + label} label={`Billed · ${label}`} value={usd(m.billed)} sub={m.unpriced ? `${tok(m.unpriced)} tokens unpriced` : 'pay-per-token providers'} tone={m.unpriced ? 'warning' : undefined} />
+        <Tile key={'b' + label} label={`Metered · ${label}`} value={usd(m.billed)} sub={m.unpriced ? `${tok(m.unpriced)} tokens unpriced` : `${usd(m.reportedUsd ?? 0)} reported across providers · ${usd(m.estimatedMeteredUsd ?? 0)} metered estimates`} tone={m.unpriced ? 'warning' : undefined} />
       ))}
       {windows.map(([label, m]) => (
         <Tile key={'e' + label} label={`API-equivalent · ${label}`} value={usd(m.equivalent)} sub="subscription traffic at API prices" />
@@ -46,7 +46,7 @@ export function SpendTiles({ u }: { u: SpendUsage }) {
       <Tile
         label="Monthly budget"
         value={u.budget ? Math.round(u.budget.used * 100) + '%' : '–'}
-        sub={u.budget ? `${usd(u.budget.billedMonth)} of ${usd(u.budget.monthlyUsd)} billed this month` : 'Set one in Prices'}
+        sub={u.budget ? `${usd(u.budget.billedMonth)} of ${usd(u.budget.monthlyUsd)} metered this month` : 'Set one in Prices'}
         tone={u.budget ? (u.budget.exceeded ? 'critical' : u.budget.used >= 0.8 ? 'warning' : 'good') : undefined}
       />
     </div>
@@ -58,7 +58,7 @@ export function BudgetWarning({ u }: { u: SpendUsage }) {
     <>
       {u.budget?.exceeded ? (
         <div role="alert" className="rounded-xl border border-[var(--critical)] bg-[var(--panel)] p-3">
-          <Status tone="critical">Over budget</Status> Billed spend this month is {usd(u.budget.billedMonth)}, past the {usd(u.budget.monthlyUsd)} monthly budget.
+          <Status tone="critical">Over budget</Status> Metered model cost this month is {usd(u.budget.billedMonth)}, past the {usd(u.budget.monthlyUsd)} monthly budget.
         </div>
       ) : null}
       {u.pricesError ? (
@@ -86,7 +86,7 @@ export function SpendChart({ u }: { u: SpendUsage }) {
     <TimeChart
       title={'Spend per ' + fmt.duration(u.bucket / 1000)}
       lines={[
-        { name: 'Billed', color: 'var(--series-1)', points: line('billed') },
+        { name: 'Metered cost', color: 'var(--series-1)', points: line('billed') },
         { name: 'API-equivalent (subscription)', color: 'var(--series-2)', points: line('equivalent') },
       ]}
       format={usd}
@@ -106,7 +106,7 @@ export function TopSpenders({ u }: { u: SpendUsage }) {
       actions={
         <div className="flex gap-1">
           <Button tone={kind === 'billed' ? 'primary' : 'default'} onClick={() => setKind('billed')}>
-            Billed
+            Metered
           </Button>
           <Button tone={kind === 'equivalent' ? 'primary' : 'default'} onClick={() => setKind('equivalent')}>
             API-equivalent
@@ -268,11 +268,11 @@ export function PriceEditor({ u, saved }: { u: SpendUsage; saved: () => void }) 
           </div>
         </div>
         <div>
-          <div className="mb-2 text-[var(--muted)]">Monthly billed-spend budget</div>
+          <div className="mb-2 text-[var(--muted)]">Monthly metered-cost budget</div>
           <div className="flex items-center gap-2">
             <span>$</span>
             <input aria-label="Monthly budget in dollars" type="number" min={0} step="any" placeholder="none" className={numberInput + ' w-28'} value={budget} onChange={(e) => setBudget(e.target.value)} />
-            <span className="text-[11px] text-[var(--muted)]">Counts billed spend only. Past it, the console warns and logs spend.budget_exceeded.</span>
+            <span className="text-[11px] text-[var(--muted)]">Counts reported and estimated metered model cost. Past it, the console warns and logs spend.budget_exceeded.</span>
           </div>
         </div>
       </div>

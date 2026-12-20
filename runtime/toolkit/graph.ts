@@ -399,7 +399,7 @@ export function knowledgeGraph(
          where c.parent=t.id order by w.rowid limit 1) question
       from work_outcomes o join tasks t on t.id=o.task join events e on e.id=o.event
       join active_threads h on h.id=t.thread join active_agents lead on lead.id=t.owner
-      where not exists(select 1 from expired_source_tasks where task=t.id)
+      where not expired_task(t.id)
       and not exists(select 1 from hidden_messages where event=e.id or event in
         (select w.request from work_handoffs w join tasks c on c.id=w.child where c.parent=t.id))
       and ((t.owner=? and exists(select 1 from tasks c join work_handoffs w on c.id=w.child
@@ -458,7 +458,7 @@ export function knowledgeGraph(
         join events leadReply on leadReply.id=?
         join active_threads pair on pair.id=c.thread join active_agents a on a.id=c.owner
         where c.parent=? and (w.answer=json_extract(leadReply.body,'$.source') or w.answer in(select value from json_each(leadReply.body,'$.sources')))
-        and not exists(select 1 from expired_source_tasks where task=c.id)
+        and not expired_task(c.id)
         and not exists(select 1 from kit_disabled where tool='team.consult')
         and not exists(select 1 from kit_denials where resource='team.consult' and member in (?,?,c.owner))
         order by w.rowid limit 3`,

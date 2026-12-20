@@ -120,6 +120,7 @@ export function upgradeProfileDeclarations(p: Pack) {
     from events e join threads h on h.id=e.thread join agents a on a.id=h.owner
     where e.kind='text' and e.author='owner' and h.peer is null
       and length(json_extract(e.body,'$.text'))<=? and json_extract(e.body,'$.workingRequest') is null
+      and coalesce(json_extract(e.body,'$.lane'),'')<>'operator'
       and not exists(select 1 from groups g where g.id=h.id) order by e.rowid desc`,
     )
     .iterate(maxProfileMessage)

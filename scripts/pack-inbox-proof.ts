@@ -120,6 +120,11 @@ await runWatchCheck(
 const watchEvent = p.one("select id from events where task=? and thread=? and kind='text'", next, patch).id
 const watchText = `[#42](${pr.url}) · **CI failed:** \`CLI smoke test\`. [Read logs](${pr.url}/checks) ${'diagnostic context '.repeat(24)}\n\nhttps://github.com/org/repo/pull/42/files`
 p.run("update events set body=json_set(body,'$.text',?) where id=?", watchText, watchEvent)
+const retryPoll = dispatchWatch(p, Date.now(), p.one('select id from github_watches').id)!
+await runWatchCheck(p, current(retryPoll), new AbortController().signal, async () => ({
+  id: randomUUID(), outcome: 'failed', summary: 'Fixture connection unavailable.', data: null,
+  next: null, provenance: [], artifacts: [],
+}))
 const root = randomUUID()
 p.run('insert into roots(id,objective) values(?,?)', root, 'Fixture')
 const task = p.task(
@@ -272,6 +277,13 @@ try {
     const [above, below] = await Promise.all([decisions.boundingBox(), updates.boundingBox()])
     assert(above && below && above.y < below.y)
     await expect(github).toContainText('GitHub')
+    await expect(github.getByText('Blocker', { exact: true })).toBeVisible()
+    await expect(github.getByText('Open the PR to see which checks failed and what to fix.')).toBeVisible()
+    const first = updates.getByRole('listitem').first()
+    const last = updates.getByRole('listitem').last()
+    await expect(first.getByText('Win', { exact: true })).toBeVisible()
+    await expect(last.getByText('Routine retry', { exact: true })).toBeVisible()
+    for (const row of [first, github, last]) await expect(row.locator('.pack-notification-kind svg')).toBeVisible()
     await expect(github).not.toContainText(/https?:|\*\*|`|\]\(/)
     await expect(github.getByRole('button', { name: 'Open PR #42' })).toBeVisible()
     await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
@@ -283,16 +295,30 @@ try {
     await expect(markUpdates).toBeFocused()
     await expect(markUpdates).toBeInViewport()
   }
-  await page.keyboard.press('Enter')
-  await expect(inbox.getByRole('status')).toHaveText('1 decision 0 unread')
-  await expect(updates.getByText('No unread updates.')).toBeVisible()
-  await expect(decisions.getByText('Which rollout should I check?')).toBeVisible()
+  const unreadBefore = await updates.getByRole('listitem').count()
   await answer.press('Enter')
   const question = page.locator(`[id="${event}"]`)
   await expect(question.getByRole('heading', { name: 'Which rollout should I check?' })).toBeVisible()
   await question.getByRole('textbox', { name: 'Response shared with the model' }).fill('Canary first')
   await question.getByRole('button', { name: 'Submit response' }).click()
   await expect(question.getByText('Canary first')).toBeVisible()
+  await expect(notices).toHaveText(String(unreadBefore), { timeout: 15_000 })
+  for (const [colorScheme, reducedMotion] of [['light', 'no-preference'], ['dark', 'reduce']] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion })
+    await notices.click()
+    await expect(inbox.getByRole('status')).toHaveText(`0 decisions ${unreadBefore} unread`)
+    const allClear = decisions.getByText('You’re all caught up on decisions', { exact: true })
+    await expect(allClear).toBeVisible()
+    await expect(allClear).toHaveCSS('animation-name', reducedMotion === 'reduce' ? 'none' : 'pack-decisions-clear-in')
+    await expect(markUpdates).toBeEnabled()
+    const [above, below] = await Promise.all([decisions.boundingBox(), updates.boundingBox()])
+    assert(above && below && above.y < below.y)
+    await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await openSettings()
+  }
+  await notices.click()
+  await markUpdates.press('Enter')
+  await expect(inbox.getByRole('status')).toHaveText('0 decisions 0 unread')
   await expect(notices).toHaveCount(0, { timeout: 15_000 })
   const singleBadge = packs.getByRole('button', { name: 'Notifications for Single Update', exact: true })
   await expect(singleBadge).toHaveText('1')
@@ -309,7 +335,7 @@ try {
   await expect(singleBadge).toHaveCount(0, { timeout: 15_000 })
   await expectInboxOnly('Single Update')
   await expect(inbox.getByText('No unread updates.')).toBeVisible()
-  await expect(inbox.getByText('No pending decisions.')).toBeVisible()
+  await expect(inbox.getByText('You’re all caught up on decisions', { exact: true })).toBeVisible()
   await page.keyboard.press('Meta+k')
   const search = page.getByRole('dialog').getByRole('combobox')
   await search.fill('Notifications')

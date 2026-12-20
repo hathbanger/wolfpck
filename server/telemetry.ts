@@ -171,6 +171,10 @@ export async function telemetry(o: { service?: string; version?: string; endpoin
     return g
   }
 
+  function current(g: Gauge) {
+    try { return g.read() } catch { return undefined }
+  }
+
   function sample(now = Date.now()) {
     for (const g of gauges.values()) {
       let v: number | undefined
@@ -364,7 +368,7 @@ export async function telemetry(o: { service?: string; version?: string; endpoin
     minuteTimeline,
     gaugeMinutes,
     flush,
-    gauges: () => [...gauges.values()].map((g) => ({ name: g.name, unit: g.unit, help: g.help, value: g.value })),
+    gauges: () => [...gauges.values()].map((g) => ({ name: g.name, unit: g.unit, help: g.help, value: g.value ?? current(g) })),
     gaugeHistory: (name: string, seconds = 300) => {
       const since = Date.now() - seconds * 1000
       return gauges.get(name)?.history.filter(([t]) => t >= since) ?? []

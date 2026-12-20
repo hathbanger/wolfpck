@@ -91,7 +91,7 @@ public struct ChatEvent: Codable, Hashable, Identifiable, Sendable {
 
     /// The fields the chat transcript needs when displaying a saved preview.
     public func transcriptPreview() -> Self {
-        let keys = ["text", "groupRecipient", "files", "requestKey"]
+        let keys = ["text", "groupRecipient", "files", "requestKey", "lane", "operator"]
         var fields = Dictionary(uniqueKeysWithValues: keys.compactMap { key in body[key].map { (key, $0) } })
         if case .object(var quote) = body["quote"] {
             if quote["issue"] != nil { quote["issue"] = .bool(true) }
@@ -134,9 +134,14 @@ public struct PackSnapshot: Sendable {
     public let tasks: [WorkTask]
     public let cards: [JSONValue]
     public let raw: JSONValue
+    public let olderCursors: [String: String]
+    public let pinnedEvents: Set<String>
 
     public init(rev: Int, agents: [Agent], threads: [ChatThread], events: [ChatEvent],
-                tasks: [WorkTask], cards: [JSONValue], raw: JSONValue) {
+                tasks: [WorkTask], cards: [JSONValue], raw: JSONValue, olderCursors: [String: String] = [:],
+                pinnedEvents: Set<String> = []) {
+        self.olderCursors = olderCursors
+        self.pinnedEvents = pinnedEvents
         self.rev = rev
         self.agents = agents
         self.threads = threads

@@ -126,10 +126,12 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
     public let received: Bool
     public let addressedTo: WolfpackMember?
     public let canEditQueuedSend: Bool
+    public let isAddedInstruction: Bool
+    public let operatorLane: String?
 
     public init(id: String, content: Content, timestamp: Date? = nil, quote: Quote? = nil,
                 reactions: [Reaction] = [], received: Bool = false, addressedTo: WolfpackMember? = nil,
-                canEditQueuedSend: Bool = false) {
+                canEditQueuedSend: Bool = false, isAddedInstruction: Bool = false, operatorLane: String? = nil) {
         self.id = id
         self.content = content
         self.timestamp = timestamp
@@ -138,6 +140,8 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
         self.received = received
         self.addressedTo = addressedTo
         self.canEditQueuedSend = canEditQueuedSend
+        self.isAddedInstruction = isAddedInstruction
+        self.operatorLane = operatorLane
     }
 }
 
@@ -345,6 +349,7 @@ public struct WolfpackChat: View {
     private let groups: [WolfpackChatGroup]
     private let group: WolfpackChatGroup?
     @State private var creatingGroup = false
+    @State private var expandedOperatorLanes: Set<String> = []
     @State private var editingGroup: WolfpackChatGroup?
     @State private var choosingGroupRecipient = false
     @State private var showsGroupRoom = false
@@ -360,6 +365,7 @@ public struct WolfpackChat: View {
     private let location: WolfpackChatLocation?
     private let notificationReveal: UUID?
     private let chatSwitcherEnabled: Bool
+    private let navigationActive: Bool
     private let unreadMembers: [String: Int]
     private let chatDirectory: WolfpackChatDirectorySource?
     private let pinnedChats: Binding<Set<String>>?
@@ -415,6 +421,7 @@ public struct WolfpackChat: View {
     @Binding private var showsPackPicker: Bool
     private let packPicker: WolfpackPackPicker?
     private let openSettings: (() -> Void)?
+    private let openWolfProfile: (() -> Void)?
     @State private var activityID: String?
     @State private var showsSearch = false
     @State private var localSearchPreferences = WolfpackPackChatSearch.Preferences()
@@ -423,7 +430,9 @@ public struct WolfpackChat: View {
     @State private var jumpApplied: WolfpackChatLocation?
     @State private var viewportAtLatest = false
     @State private var highlightedEntry: String?
+    @State private var loadingEarlier = false
     private let packSearch: WolfpackPackChatSearch?
+    private let earlier: (() async -> Void)?
 
     private var activeGitHubCard: GitHubActivityCard? {
         guard let activityID, let entry = entries.first(where: { $0.id == activityID }),
@@ -447,6 +456,8 @@ public struct WolfpackChat: View {
     @State private var followsLatest = true
     @State private var isScrollingByHand = false
     @State private var needsInitialTranscriptScroll = true
+    @State private var followMotion = TranscriptFollowMotion()
+    @State private var transcriptTrackingOnly = false
     @State private var legacyTranscriptGeometry: TranscriptGeometry?
     @State private var viewportEntry: String?
     @State private var tracksReading = false
@@ -469,6 +480,7 @@ public struct WolfpackChat: View {
         location: WolfpackChatLocation? = nil,
         notificationReveal: UUID? = nil,
         chatSwitcherEnabled: Bool = true,
+        navigationActive: Bool = true,
         unreadMembers: [String: Int] = [:],
         unreadGroups: [String: Int] = [:],
         chatDirectory: WolfpackChatDirectorySource? = nil,
@@ -479,12 +491,14 @@ public struct WolfpackChat: View {
         firstUnread: String? = nil,
         readRevision: Int? = nil,
         packSearch: WolfpackPackChatSearch? = nil,
+        earlier: (() async -> Void)? = nil,
         notice: String? = nil,
         retryConnection: (() -> Void)? = nil,
         showsChatDirectory: Binding<Bool>,
         showsPackPicker: Binding<Bool> = .constant(false),
         packPicker: WolfpackPackPicker? = nil,
         openSettings: (() -> Void)? = nil,
+        openWolfProfile: (() -> Void)? = nil,
         actions: Actions
     ) {
         self.packName = packName
@@ -504,6 +518,7 @@ public struct WolfpackChat: View {
         self.location = location
         self.notificationReveal = notificationReveal
         self.chatSwitcherEnabled = chatSwitcherEnabled
+        self.navigationActive = navigationActive
         self.unreadMembers = unreadMembers
         self.unreadGroups = unreadGroups
         self.chatDirectory = chatDirectory
@@ -514,12 +529,14 @@ public struct WolfpackChat: View {
         self.firstUnread = firstUnread
         self.readRevision = readRevision
         self.packSearch = packSearch
+        self.earlier = earlier
         self.notice = notice
         self.retryConnection = retryConnection
         self._showsMembers = showsChatDirectory
         self._showsPackPicker = showsPackPicker
         self.packPicker = packPicker
         self.openSettings = openSettings
+        self.openWolfProfile = openWolfProfile
         self.actions = actions
     }
 
@@ -579,21 +596,31 @@ public struct WolfpackChat: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                 } else {
+                    attachmentStaging(palette)
                     composerDock(palette)
                 }
             }
+            // Animate the reveal and the dock's height change together, not preparation or send updates.
+            .animation(showsAttachmentStaging && !reduceMotion ? .easeOut(duration: 0.24) : nil,
+                       value: showsAttachmentStaging)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(palette.ink)
         .tint(palette.accent)
         .background(palette.canvas.ignoresSafeArea())
         .contentShape(Rectangle())
-        .modifier(WolfpackLeadingSwipe(enabled: sizeClass == .compact && actions.choosePack != nil) {
-            composerFocused = false
-            actions.choosePack?()
-        })
         .coordinateSpace(name: ChatSwipe.space)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chatWidth = $0 }
+        // The reply gesture already excludes this physical edge. Filter before recognition,
+        // even on newer iOS, so a vertical drag that starts here still scrolls.
+        .modifier(LegacyChatPan(enabled: sizeClass == .compact && openWolfProfile != nil
+                                && !showsHiddenMessages && !showsDraftEditor && designReview == nil,
+                                start: .trailing, movesRight: false) { distance, _ in
+            guard distance >= ChatSwipe.edgeCommitDistance else { return }
+            restoreComposerFocus = false
+            composerFocused = false
+            openWolfProfile?()
+        })
         .modifier(WolfpackPanel(isPresented: switcherPresented, palette: palette,
                                 maxWidth: sizeClass == .compact ? .infinity : 360,
                                 inset: sizeClass == .compact ? 0 : 40, edgeSwipe: false) {
@@ -615,6 +642,12 @@ public struct WolfpackChat: View {
                 agentDrawer(palette)
             }
         })
+        .onChange(of: navigationActive) { _, active in
+            if !active {
+                restoreComposerFocus = false
+                composerFocused = false
+            }
+        }
         .onChange(of: showsMembers) { _, open in
             if !open {
                 creatingGroup = false
@@ -823,6 +856,11 @@ public struct WolfpackChat: View {
         .modifier(ChatMenuOverlay(active: $chatMenu, palette: palette) { menu in
             menuContents(menu, palette: palette)
         })
+        .background {
+            if chatMenu != nil || showsPhotoPicker || showsFilePicker || showsHiddenMessages || showsDraftEditor || designReview != nil {
+                NavigationPanExclusion().allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .transformEnvironment(\.chatGesturesCovered) {
             $0 = $0 || chatMenu != nil || showsPhotoPicker || showsFilePicker
         }
@@ -863,11 +901,40 @@ public struct WolfpackChat: View {
 
     private var visibleReadRevision: Int? {
         let target = transcriptDestination
-        guard followsLatest, !isScrollingByHand, !showsMembers, !showsPackPicker, !showsSearch,
+        guard followsLatest, viewportAtLatest, !isScrollingByHand, !followMotion.isAnimating,
+              !showsMembers, !showsPackPicker, !showsSearch,
               !choosingGroupRecipient, openContent == nil, teammateDraft == nil, handoffQuote == nil,
               activityID == nil, queuedEdit == nil, chatMenu == nil, !showsDraftEditor, designReview == nil,
               target == nil || jumpApplied == target else { return nil }
         return readRevision
+    }
+
+    private func earlierButton(_ load: @escaping () async -> Void, anchor: String?, reader: ScrollViewProxy,
+                               palette: WolfpackPalette) -> some View {
+        Button {
+            guard !loadingEarlier else { return }
+            loadingEarlier = true
+            followsLatest = false
+            followMotion.cancel()
+            Task {
+                await load()
+                loadingEarlier = false
+                if let anchor { reader.scrollTo(anchor, anchor: .top) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if loadingEarlier { ProgressView().controlSize(.small) }
+                Text(loadingEarlier ? "Loading earlier messages" : "Earlier messages")
+            }
+            .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
+            .foregroundStyle(palette.accent)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(loadingEarlier)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("chat-earlier-messages")
     }
 
     private var transcriptDestination: WolfpackChatLocation? {
@@ -1081,6 +1148,8 @@ public struct WolfpackChat: View {
         .font(WolfpackType.font(13, relativeTo: .subheadline))
         .foregroundStyle(palette.quiet)
         .padding(.horizontal, sizeClass == .compact ? 4 : 12)
+        // A minimum height alone leaves almost no inset when the picker grows.
+        .padding(.vertical, sizeClass == .compact ? 6 : 0)
         .frame(minHeight: sizeClass == .compact ? 50 : 58)
         .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
     }
@@ -1249,9 +1318,13 @@ public struct WolfpackChat: View {
         return history + live
     }
 
+    private var transcriptHorizontalInset: CGFloat { sizeClass == .compact ? 14 : 24 }
+    private static let transcriptMaxWidth: CGFloat = 798
+
     private func transcript(_ palette: WolfpackPalette) -> some View {
         ScrollViewReader { reader in
             let entries = transcriptEntries
+            let operatorRuns = OperatorLane.runs(entries, id: \.id, label: \.operatorLane)
             let latestReply = entries.last { entry in
                 if case .reply = entry.content { return true }
                 return false
@@ -1276,15 +1349,26 @@ public struct WolfpackChat: View {
                                 .padding(.vertical, 24)
                         }
                     }
-                    ForEach(entries) { entry in
+                    if let earlier, !entries.isEmpty {
+                        earlierButton(earlier, anchor: entries.first?.id, reader: reader, palette: palette)
+                    }
+                    ForEach(entries.filter { entry in
+                        operatorRuns[entry.id].map { $0.head == entry.id || expandedOperatorLanes.contains($0.head) } ?? true
+                    }) { entry in
                         VStack(spacing: 0) {
-                            if entry.id == firstUnread { unreadDivider(palette) }
-                            row(entry, palette: palette, showsReplyActions: entry.id == latestReply)
-                                .background {
-                                    if highlightedEntry == entry.id {
-                                        RoundedRectangle(cornerRadius: 16).fill(palette.accent.opacity(0.12))
+                            if entry.id == firstUnread && (!followsLatest || (destination != nil && jumpApplied != destination)) { unreadDivider(palette) }
+                            if let run = operatorRuns[entry.id], run.head == entry.id {
+                                operatorLane(run, palette: palette)
+                            }
+                            if operatorRuns[entry.id].map({ expandedOperatorLanes.contains($0.head) }) ?? true {
+                                row(entry, palette: palette, isLatestReply: entry.id == latestReply)
+                                    .background {
+                                        if highlightedEntry == entry.id {
+                                            RoundedRectangle(cornerRadius: 16).fill(palette.accent.opacity(0.12))
+                                        }
                                     }
-                                }
+                                    .padding(.top, operatorRuns[entry.id]?.head == entry.id ? 8 : 0)
+                            }
                         }
                         .padding(.top, entry.id == entries.first?.id ? 0 : transcriptSpacing(before: entry))
                         .onGeometryChange(for: Bool.self) { proxy in
@@ -1298,9 +1382,9 @@ public struct WolfpackChat: View {
                     Color.clear.frame(height: 1).padding(.top, 17).id("chat-bottom").accessibilityHidden(true)
                 }
                 .padding(.top, 19)
-                .padding(.horizontal, sizeClass == .compact ? 14 : 24)
+                .padding(.horizontal, transcriptHorizontalInset)
                 .padding(.bottom, 10)
-                .frame(maxWidth: 798)
+                .frame(maxWidth: Self.transcriptMaxWidth)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: legacyTranscriptGeometry?.viewportHeight,
                        alignment: entries.isEmpty ? .center : .bottom)
@@ -1320,6 +1404,7 @@ public struct WolfpackChat: View {
                     let previous = legacyTranscriptGeometry
                     legacyTranscriptGeometry = geometry
                     viewportAtLatest = geometry.distanceToBottom <= 44
+                    guard !followMotion.isJumpingToLatest else { return }
                     guard let previous else {
                         if destination == nil { reader.scrollTo("chat-bottom", anchor: .bottom) }
                         return
@@ -1339,6 +1424,10 @@ public struct WolfpackChat: View {
             .task(id: destination) {
                 highlightedEntry = nil
                 guard let destination else { return }
+                if let run = operatorRuns[destination.entry], !expandedOperatorLanes.contains(run.head) {
+                    expandedOperatorLanes.insert(run.head)
+                    await Task.yield()
+                }
                 let anchor: UnitPoint
                 if case .designDecision? = entries.first(where: { $0.id == destination.entry })?.content {
                     anchor = .top
@@ -1347,6 +1436,7 @@ public struct WolfpackChat: View {
                 }
                 tracksReading = false
                 followsLatest = false
+                followMotion.cancel()
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 reader.scrollTo(destination.entry, anchor: anchor)
@@ -1365,72 +1455,134 @@ public struct WolfpackChat: View {
                 do { try await Task.sleep(for: .seconds(1.25)) } catch { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { highlightedEntry = nil }
             }
-            ZStack(alignment: .bottom) {
-                if #available(iOS 18, *) {
-                    content
-                        .defaultScrollAnchor(destination == nil ? .bottom : nil, for: .initialOffset)
-                        .defaultScrollAnchor(entries.isEmpty ? .center : .bottom, for: .alignment)
-                        .onScrollPhaseChange { old, phase, context in
-                            let wasScrollingByHand = old == .interacting || old == .decelerating
-                            isScrollingByHand = phase == .interacting || phase == .decelerating
-                            if wasScrollingByHand || isScrollingByHand {
-                                needsInitialTranscriptScroll = false
-                                followsLatest = nearLatest(context.geometry)
-                                tracksReading = true
+            if #available(iOS 18, *) {
+                TranscriptEdgeScroll { position in
+                    ZStack(alignment: .bottom) {
+                        content
+                            .defaultScrollAnchor(destination == nil ? .bottom : nil, for: .initialOffset)
+                            .defaultScrollAnchor(entries.isEmpty ? .center : .bottom, for: .alignment)
+                            .scrollPosition(position)
+                            .onScrollPhaseChange { old, phase, context in
+                                let wasMoving = old == .interacting || old == .decelerating
+                                let moving = phase == .interacting || phase == .decelerating
+                                isScrollingByHand = phase == .tracking || moving
+                                transcriptTrackingOnly = phase == .tracking
+                                if isScrollingByHand {
+                                    needsInitialTranscriptScroll = false
+                                    if followMotion.isJumpingToLatest { followsLatest = false }
+                                    followMotion.cancel()
+                                }
+                                if moving || (wasMoving && phase == .idle && !followMotion.isAnimating) {
+                                    followsLatest = nearLatest(context.geometry)
+                                    tracksReading = true
+                                }
+                                if phase == .idle && old == .tracking && followsLatest {
+                                    followBottom(reader, animated: true)
+                                }
                             }
-                        }
-                        .onScrollGeometryChange(for: Bool.self, of: nearLatest) { _, near in
-                            viewportAtLatest = near
-                            if isScrollingByHand { followsLatest = near }
-                        }
-                        .onScrollGeometryChange(for: CGFloat.self, of: { $0.containerSize.height }) { _, _ in
-                            if followsLatest && !isScrollingByHand { reader.scrollTo("chat-bottom", anchor: .bottom) }
-                        }
-                        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.height }) { _, _ in
-                            // Keep layout corrections immediate so lazy rows can settle after their height changes.
-                            if followsLatest && !isScrollingByHand {
-                                reader.scrollTo("chat-bottom", anchor: .bottom)
+                            .onScrollGeometryChange(for: Bool.self, of: nearLatest) { _, near in
+                                viewportAtLatest = near
+                                if isScrollingByHand && !transcriptTrackingOnly { followsLatest = near }
                             }
-                        }
-                } else {
-                    content
-                }
-                if actions.returnToReply != nil || !followsLatest {
-                    HStack {
-                        if let returnToReply = actions.returnToReply {
-                            transcriptReturnButton(actions.returnToReplyTitle, icon: "arrow.uturn.backward", palette: palette) {
-                                composerFocused = false
-                                returnToReply()
+                            .onScrollGeometryChange(for: TranscriptLayout.self, of: { geometry in
+                                TranscriptLayout(contentHeight: geometry.contentSize.height,
+                                                 viewportHeight: geometry.containerSize.height)
+                            }) { previous, current in
+                                guard followsLatest && !isScrollingByHand else { return }
+                                // Don't replace the explicit edge animation with a layout correction.
+                                guard !followMotion.isJumpingToLatest else { return }
+                                // UIKit is already animating keyboard/composer changes. Only animate
+                                // changes to the transcript itself, and serialize rapid layout updates.
+                                let grew = current.contentHeight > previous.contentHeight
+                                let resized = current.viewportHeight != previous.viewportHeight
+                                if resized || needsInitialTranscriptScroll {
+                                    followBottom(reader, animated: false)
+                                } else if grew || followMotion.isAnimating {
+                                    followBottom(reader, animated: true)
+                                } else if !viewportAtLatest {
+                                    followBottom(reader, animated: false)
+                                }
                             }
-                        } else if let result = searchLocation?.entry ?? packSearch?.returnAnchor {
-                            transcriptReturnButton("Back to results", icon: "magnifyingglass", palette: palette) {
-                                openSearch(restoring: result)
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        if !followsLatest {
-                            Button {
-                                followsLatest = true
-                                tracksReading = false
-                                actions.rememberReading?(nil)
-                                reader.scrollTo("chat-bottom", anchor: .bottom)
-                            } label: {
-                                Image(systemName: "arrow.down")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .frame(width: 44, height: 44)
-                                    .background(palette.surface, in: Circle())
-                                    .overlay { Circle().strokeBorder(palette.line) }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Jump to latest")
-                            .accessibilityIdentifier("chat-jump-to-latest")
+                        transcriptControls(palette) {
+                            // An edge target doesn't need to resolve the off-screen lazy sentinel.
+                            jumpToLatest { position.wrappedValue.scrollTo(edge: .bottom) }
                         }
                     }
-                    .frame(maxWidth: 798)
-                    .padding(12)
+                }
+            } else {
+                ZStack(alignment: .bottom) {
+                    content.simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { value in
+                        guard followMotion.isJumpingToLatest,
+                              abs(value.translation.height) > abs(value.translation.width) else { return }
+                        followsLatest = false
+                        followMotion.cancel()
+                    })
+                    transcriptControls(palette) {
+                        jumpToLatest { reader.scrollTo("chat-bottom", anchor: .bottom) }
+                    }
                 }
             }
         }
+    }
+
+    @ViewBuilder private func transcriptControls(_ palette: WolfpackPalette, jump: @escaping () -> Void) -> some View {
+        if actions.returnToReply != nil || !followsLatest {
+            HStack {
+                if let returnToReply = actions.returnToReply {
+                    transcriptReturnButton(actions.returnToReplyTitle, icon: "arrow.uturn.backward", palette: palette) {
+                        composerFocused = false
+                        returnToReply()
+                    }
+                } else if let result = searchLocation?.entry ?? packSearch?.returnAnchor {
+                    transcriptReturnButton("Back to results", icon: "magnifyingglass", palette: palette) {
+                        openSearch(restoring: result)
+                    }
+                }
+                Spacer(minLength: 8)
+                if !followsLatest {
+                    Button(action: jump) {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .background(palette.surface, in: Circle())
+                            .overlay { Circle().strokeBorder(palette.line) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Jump to latest")
+                    .accessibilityIdentifier("chat-jump-to-latest")
+                }
+            }
+            .frame(maxWidth: 798)
+            .padding(12)
+        }
+    }
+
+    @available(iOS 18, *)
+    private struct TranscriptEdgeScroll<Content: View>: View {
+        @State private var position = ScrollPosition(idType: String.self)
+        let content: (Binding<ScrollPosition>) -> Content
+
+        var body: some View { content($position) }
+    }
+
+    private func jumpToLatest(_ scroll: () -> Void) {
+        followsLatest = true
+        tracksReading = false
+        needsInitialTranscriptScroll = false
+        isScrollingByHand = false
+        transcriptTrackingOnly = false
+        followMotion.cancel()
+        if case .animated(let token) = followMotion.request(animated: !reduceMotion && navigationActive, jumpingToLatest: true) {
+            withAnimation(.easeInOut(duration: 0.35), completionCriteria: .removed) {
+                scroll()
+            } completion: {
+                // A gesture or a newer command can invalidate this token. Never scroll from here.
+                _ = followMotion.complete(token)
+            }
+        } else {
+            withAnimation(nil) { scroll() }
+        }
+        actions.rememberReading?(nil)
     }
 
     private func openSearch(restoring result: String? = nil) {
@@ -1466,6 +1618,42 @@ public struct WolfpackChat: View {
         .padding(.bottom, 10)
     }
 
+    private struct TranscriptLayout: Equatable, Sendable {
+        let contentHeight: CGFloat
+        let viewportHeight: CGFloat
+    }
+
+    private func followBottom(_ reader: ScrollViewProxy, animated: Bool) {
+        guard followsLatest && !isScrollingByHand else { return }
+        let move = followMotion.request(animated: animated && !reduceMotion && navigationActive)
+        performFollowMove(move, reader: reader)
+    }
+
+    private func performFollowMove(_ move: TranscriptFollowMotion.Move, reader: ScrollViewProxy) {
+        switch move {
+        case .none:
+            break
+        case .immediate:
+            reader.scrollTo("chat-bottom", anchor: .bottom)
+        case .animated(let token):
+            guard !reduceMotion && navigationActive else {
+                followMotion.cancel()
+                reader.scrollTo("chat-bottom", anchor: .bottom)
+                return
+            }
+            withAnimation(.easeOut(duration: 0.22)) {
+                reader.scrollTo("chat-bottom", anchor: .bottom)
+            } completion: {
+                let next = followMotion.complete(token)
+                guard followsLatest && !isScrollingByHand else {
+                    followMotion.cancel()
+                    return
+                }
+                performFollowMove(next, reader: reader)
+            }
+        }
+    }
+
     private struct TranscriptGeometry: Equatable, Sendable {
         let contentHeight: CGFloat
         let viewportHeight: CGFloat
@@ -1485,7 +1673,7 @@ public struct WolfpackChat: View {
     }
 
     @ViewBuilder
-    private func row(_ entry: WolfpackChatEntry, palette: WolfpackPalette, showsReplyActions: Bool) -> some View {
+    private func row(_ entry: WolfpackChatEntry, palette: WolfpackPalette, isLatestReply: Bool) -> some View {
         if let addressedTo = entry.addressedTo {
             VStack(alignment: .trailing, spacing: 4) {
                 HStack(spacing: 4) {
@@ -1495,15 +1683,23 @@ public struct WolfpackChat: View {
                         .foregroundStyle(palette.quiet)
                 }
                 .padding(.trailing, 4)
-                rowContent(entry, palette: palette, showsReplyActions: showsReplyActions)
+                rowContent(entry, palette: palette, isLatestReply: isLatestReply)
+            }
+        } else if case .owner = entry.content, let label = entry.operatorLane {
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(label)
+                    .font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
+                    .foregroundStyle(palette.quiet)
+                    .padding(.trailing, 4)
+                rowContent(entry, palette: palette, isLatestReply: isLatestReply)
             }
         } else {
-            rowContent(entry, palette: palette, showsReplyActions: showsReplyActions)
+            rowContent(entry, palette: palette, isLatestReply: isLatestReply)
         }
     }
 
     @ViewBuilder
-    private func rowContent(_ entry: WolfpackChatEntry, palette: WolfpackPalette, showsReplyActions: Bool) -> some View {
+    private func rowContent(_ entry: WolfpackChatEntry, palette: WolfpackPalette, isLatestReply: Bool) -> some View {
         switch entry.content {
         case .owner(let text):
             replyable(entry, text: text, author: nil, palette: palette)
@@ -1555,7 +1751,7 @@ public struct WolfpackChat: View {
             ChatFailureRow(failure: failure, palette: palette, retry: actions.recover)
                 .id(failure.recovery?.attempt)
         case .reply(let member, let text):
-            replyable(entry, text: text, author: member, palette: palette, showsReplyActions: showsReplyActions)
+            replyable(entry, text: text, author: member, palette: palette, isLatestReply: isLatestReply)
         case .githubActivity(let card):
             GitHubActivityView(entryID: entry.id, card: card, palette: palette) {
                 composerFocused = false
@@ -1621,11 +1817,9 @@ public struct WolfpackChat: View {
                         composerFocused = false
                         instructionTarget = .init(id: taskID, title: title)
                     } label: {
-                        Label("Add instruction", systemImage: "text.badge.plus")
-                            .font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 4)
-                            .frame(minHeight: 44)
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1636,14 +1830,42 @@ public struct WolfpackChat: View {
                     .disabled(instructionTarget != nil)
                 }
             }
-            if let status = progress.instructionStatus {
-                Label(status.label, systemImage: status == .saved ? "checkmark" : "checkmark.circle")
-                    .font(WolfpackType.font(12, relativeTo: .caption))
-                    .foregroundStyle(palette.accent)
+            if progress.instructionTarget != nil || progress.instructionStatus != nil {
+                instructionReceipt(progress.instructionStatus, palette: palette)
                     .padding(.leading, queued ? 0 : 25)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func instructionReceipt(_ status: WolfpackProgress.InstructionStatus?, palette: WolfpackPalette) -> some View {
+        // Both labels size the slot at the current width and Dynamic Type size.
+        ZStack(alignment: .leading) {
+            instructionChip(.saved, palette: palette).hidden().accessibilityHidden(true)
+            instructionChip(.pickedUp, palette: palette).hidden().accessibilityHidden(true)
+        }
+        .overlay(alignment: .leading) {
+            if let status { instructionChip(status, palette: palette) }
+        }
+        .transaction {
+            $0.animation = nil
+            $0.disablesAnimations = true
+        }
+    }
+
+    private func instructionChip(_ status: WolfpackProgress.InstructionStatus, palette: WolfpackPalette) -> some View {
+        Label {
+            Text(status.label).foregroundStyle(palette.ink)
+        } icon: {
+            Image(systemName: status == .saved ? "checkmark" : "checkmark.circle.fill")
+                .foregroundStyle(palette.accent)
+                .accessibilityHidden(true)
+        }
+        .font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(palette.hover, in: Capsule())
     }
 
     private func byline(_ author: WolfpackMember?, timestamp: Date?, palette: WolfpackPalette,
@@ -1670,31 +1892,24 @@ public struct WolfpackChat: View {
     }
 
     private func replyable(_ entry: WolfpackChatEntry, text: String, author: WolfpackMember?, palette: WolfpackPalette,
-                           showsReplyActions: Bool = false) -> some View {
+                           isLatestReply: Bool = false) -> some View {
         let message = ChatMessageReader.Message(entry: entry, text: text, author: author, canReply: true)
         let prepare = { prepareReply(to: message.quote) }
         let react: ((String) -> Void)? = actions.react.map { send in
             { emoji in send(entry.id, emoji, entry.reactions.first { $0.emoji == emoji }?.mine != true) }
         }
         let showActions = { chatMenu = .message(message, react: react) }
+        // Keep the latest reply's menu available even when sending and saving are unavailable.
+        let showsReadActions = isLatestReply || actions.setSavedMessage != nil
         return VStack(alignment: author == nil ? .trailing : .leading, spacing: 3) {
             bubble(entry, text: text, by: author, palette: palette,
                    received: entry.received, selectable: !canSend,
-                   replyGesture: ReplyGesture(enabled: canSend, showsReadActions: actions.setSavedMessage != nil,
+                   replyGesture: ReplyGesture(enabled: canSend, showsReadActions: showsReadActions,
                                               swipeRight: sizeClass == .compact && !usesTranscriptSwipes,
                                               start: usesTranscriptSwipes ? .transcriptReply : (sizeClass == .compact ? .interior : .anywhere),
                                               chatWidth: chatWidth, palette: palette, reply: prepare,
                                               showActions: showActions))
             reactionChips(entry.reactions, react: react, palette: palette)
-            if showsReplyActions, let author {
-                HStack(spacing: 0) {
-                    iconButton("Copy reply from " + author.name, icon: "doc.on.doc", palette: palette) {
-                        copyMessage(message.quote)
-                    }
-                    iconButton("More actions for reply from " + author.name, icon: "ellipsis", palette: palette,
-                               perform: showActions)
-                }
-            }
         }
     }
 
@@ -1755,6 +1970,7 @@ public struct WolfpackChat: View {
                         palette: WolfpackPalette, received: Bool = false, selectable: Bool = true,
                         replyGesture: ReplyGesture? = nil) -> some View {
         let mine = author == nil
+        let instruction = mine && entry.isAddedInstruction
         let shell = UnevenRoundedRectangle(
             topLeadingRadius: 16, bottomLeadingRadius: mine ? 16 : 5,
             bottomTrailingRadius: mine ? 5 : 16, topTrailingRadius: 16
@@ -1763,6 +1979,16 @@ public struct WolfpackChat: View {
             byline(author, timestamp: entry.timestamp, palette: palette,
                    received: received, saved: savedMessageIDs.contains(entry.id))
             VStack(alignment: .leading, spacing: 6) {
+                if instruction {
+                    Label {
+                        Text("Added instruction").foregroundStyle(palette.ink)
+                    } icon: {
+                        Image(systemName: "text.badge.plus")
+                            .foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
+                    }
+                    .font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
+                }
                 if let quote = entry.quote {
                     if quote.thread != nil || quote.crossPack == true, let open = actions.openQuote {
                         Button {
@@ -1794,7 +2020,10 @@ public struct WolfpackChat: View {
             }
                 .padding(.vertical, 9)
                 .padding(.horizontal, 12)
-                .background(mine ? palette.mine : palette.bubble, in: shell)
+                .background(instruction ? palette.surface : (mine ? palette.mine : palette.bubble), in: shell)
+                .overlay {
+                    if instruction { shell.strokeBorder(palette.accent) }
+                }
         }
         return Group {
             if let replyGesture { content.modifier(replyGesture) }
@@ -1860,6 +2089,40 @@ public struct WolfpackChat: View {
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.line) }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: state)
         .accessibilityElement(children: .combine)
+    }
+
+    private func operatorLane(_ run: OperatorLane.Run, palette: WolfpackPalette) -> some View {
+        let expanded = expandedOperatorLanes.contains(run.head)
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                if expanded {
+                    expandedOperatorLanes.remove(run.head)
+                } else {
+                    expandedOperatorLanes.insert(run.head)
+                }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "terminal")
+                    .accessibilityHidden(true)
+                Text(run.summary)
+                    .lineLimit(1)
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+            }
+            .font(WolfpackType.font(12, relativeTo: .caption))
+            .foregroundStyle(palette.quiet)
+            .padding(.horizontal, 11)
+            .frame(minHeight: 44)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.line) }
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityLabel(run.summary)
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        .accessibilityHint(expanded ? "Hides the operator updates" : "Shows the operator updates")
     }
 
     private func iconButton(_ label: String, icon: String, palette: WolfpackPalette, perform: @escaping () -> Void) -> some View {
@@ -1960,10 +2223,38 @@ public struct WolfpackChat: View {
         }
     }
 
+    private var showsAttachmentStaging: Bool {
+        !composerDraft.attachments.isEmpty || loadingAttachments || attachmentError != nil
+    }
+
+    private func attachmentStaging(_ palette: WolfpackPalette) -> some View {
+        VStack(spacing: 0) {
+            if showsAttachmentStaging {
+                attachmentDraft(palette)
+                    .padding(.horizontal, transcriptHorizontalInset)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: Self.transcriptMaxWidth)
+                    .transition(.asymmetric(insertion: reduceMotion ? .identity : .move(edge: .bottom),
+                                            removal: .identity))
+            }
+        }
+        // Keep the entering card from drawing over the composer.
+        .clipped()
+    }
+
     private func attachmentDraft(_ palette: WolfpackPalette) -> some View {
         let photos = composerDraft.attachments.filter(\.isImage)
-        return VStack(alignment: .leading, spacing: 5) {
-            if !composerDraft.attachments.isEmpty {
+        let hasAttachments = !composerDraft.attachments.isEmpty
+        let title = hasAttachments ? "Ready to attach" : (loadingAttachments ? "Preparing attachments…" : "Couldn’t add attachments")
+        return VStack(alignment: .leading, spacing: 10) {
+            Label("Attachments", systemImage: "paperclip")
+                .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
+                .foregroundStyle(palette.accent)
+            Text(title)
+                .font(WolfpackType.font(18, relativeTo: .headline, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if hasAttachments {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         ForEach(composerDraft.attachments) { file in
@@ -1989,28 +2280,35 @@ public struct WolfpackChat: View {
                                              recipient: groupRecipient?.id)
                     } label: {
                         Label("Review designs", systemImage: "photo.on.rectangle.angled")
-                            .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(palette.accent)
+                    .buttonStyle(ChatCardActionStyle(palette: palette, pending: false))
+                    .font(WolfpackType.font(14, relativeTo: .body, weight: .semibold))
+                    .foregroundStyle(palette.ink)
                     .disabled(loadingAttachments || savingDraft || groupRecipientBlocked)
                     .accessibilityIdentifier("review-draft-designs")
                 }
             }
-            if loadingAttachments { WolfpackLoadingLine("Preparing attachments…", palette: palette) }
-            if let attachmentError {
-                HStack {
-                    Text(attachmentError)
-                    Button("Dismiss", systemImage: "xmark") { self.attachmentError = nil }
-                        .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
+            if loadingAttachments {
+                if hasAttachments {
+                    WolfpackLoadingLine("Preparing attachments…", palette: palette)
+                } else {
+                    WolfpackLoadingDots(palette: palette).accessibilityHidden(true)
                 }
-                .foregroundStyle(palette.quiet)
+            }
+            if let attachmentError {
+                Text(attachmentError)
+                    .foregroundStyle(palette.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Dismiss", systemImage: "xmark") { self.attachmentError = nil }
+                    .buttonStyle(ChatCardActionStyle(palette: palette, pending: false))
+                    .foregroundStyle(palette.quiet)
             }
         }
+        .font(WolfpackType.font(14, relativeTo: .body))
+        .foregroundStyle(palette.ink)
+        .chatCardSurface(palette)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-attachment-staging")
     }
 
     private func attachmentMessage(_ entry: WolfpackChatEntry, attachments: [WolfpackChatAttachment], caption: String?,
@@ -2095,8 +2393,7 @@ public struct WolfpackChat: View {
     private func composerDock(_ palette: WolfpackPalette) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22)
         return VStack(spacing: 3) {
-            if composerDraft.quote != nil || composerDraft.groupRecipient != nil || !composerDraft.attachments.isEmpty
-                || loadingAttachments || attachmentError != nil || sendError != nil {
+            if composerDraft.quote != nil || composerDraft.groupRecipient != nil || sendError != nil {
                 composerContext(palette)
             }
             composer(palette)
@@ -2108,7 +2405,8 @@ public struct WolfpackChat: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-composer-dock")
         .padding(.horizontal, sizeClass == .compact ? 12 : 24)
-        .padding(.bottom, 7)
+        // The chat stack already ends at the home-indicator or keyboard safe area.
+        .padding(.bottom, UIDevice.current.userInterfaceIdiom == .phone ? 0 : 7)
         .frame(maxWidth: 846)
     }
 
@@ -2150,7 +2448,6 @@ public struct WolfpackChat: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Replying to " + reply.sender)
             }
-            if !composerDraft.attachments.isEmpty || loadingAttachments || attachmentError != nil { attachmentDraft(palette) }
             if let sendError {
                 Text(sendError).font(WolfpackType.font(13, relativeTo: .caption))
                     .foregroundStyle(palette.quiet)
@@ -2561,6 +2858,12 @@ private struct ReplyGesture: ViewModifier {
                                         held: showActions) { distance, _ in
                     if distance >= Self.threshold { reply() }
                 })
+                .background {
+                    if swipeRight {
+                        NavigationPanExclusion(openingOnly: true)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
                 .accessibilityAction(named: Text("Reply"), reply)
         } else if showsReadActions {
             content.simultaneousGesture(LongPressGesture().onEnded { _ in showActions() })

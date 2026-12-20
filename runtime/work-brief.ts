@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS work_brief_runs (
 PRAGMA user_version=81;`
 
 const digest = (value:unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+export const workBriefSource = (pack:string, member:string, thread:string, stream:string) => 'work-brief/'+digest([pack,member,thread,stream])
 const escape = (text:string) => text.replace(/[\\`*_{}\[\]()#+.!|>~\-]/g,'\\$&')
 
 export function briefRenderings(brief:Brief, author:string) {
@@ -67,7 +68,7 @@ export function workBrief(p:Pack,c:Principal,raw:unknown) {
   const brief = {...input,changes:[...input.changes].sort((a,b)=>a.key.localeCompare(b.key))}
   const task = p.one('select task from segments where id=? and thread=?',c.run,c.session).task
   const author = p.one('select name from active_agents where id=?',c.member).name
-  const source = 'work-brief/'+digest([p.id,c.member,c.session,brief.stream])
+  const source = workBriefSource(p.id,c.member,c.session,brief.stream)
   const {body,slack,codex} = briefRenderings(brief,author)
   return p.tx(()=>{
     const recorded = submittedWorkBrief(p,task)

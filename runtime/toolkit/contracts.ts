@@ -1,9 +1,11 @@
+import { modelEvaluationInput } from '../workshop/model-evaluation-schema.ts'
+import { expectationSchema } from '../therapy-schema.ts'
 import { swarmPostInput, swarmReadInput } from './swarm-contract.ts'
 import { coordinationPublishInput, coordinationPublishOutput, coordinationReadInput, coordinationReadOutput } from './coordination-contract.ts'
 import { requestedReadOnlyScope, type ReadOnlyScope } from '../read-only.ts'
 import type { HandoffReason } from '../workshop/handoff-reasons.ts'
 import { connectedMessageInput, connectedMessageResult } from '../connected-message-contract.ts'
-import { personAliases, personMembership, personName } from '../people.ts'
+import { personAliases, personMembership, personName, rememberInput } from '../people.ts'
 import { telegramGuestInput, telegramGuestOutput, type TelegramGuestLevel } from '../telegram-guest-access.ts'
 import { agentLiveMessageInput } from '../live-messages.ts'
 import { extensionTool, extensionToolIds, setCoreTools } from '../extensions/registry.ts'
@@ -11,7 +13,8 @@ import { workBriefInput } from '../work-brief.ts'
 import { appImprovementFields, proposalFields } from '../workshop/format.ts'
 import { z } from 'zod'
 import { githubAuthorPattern } from './github-author.ts'
-import { pageInput as pageInputShape } from '../page-schema.ts'
+import { pageInput } from '../page-schema.ts'
+import { audienceRule } from '../page-access.ts'
 import { readMailFields, sendMailFields } from '../agentmail.ts'
 
 const text = z.string().trim().min(1).max(500)
@@ -136,6 +139,9 @@ export const catalog = {
       homebase:z.string().trim().min(1).max(4096).optional(),
       crew:z.array(z.object({name:z.string().trim().min(1).max(40),role:z.string().trim().min(12).max(1500),firstTask:z.string().trim().min(8).max(600)})).min(2).max(6).optional()}),timeoutMs:120000},
   'workshop.activity': tool('Workshop activity','Workshop','read','Read subscribed Pack snapshots and recent task transitions, failed tools, typed handoff reasons, delivery receipts and app refreshes. Supply a Pack and sequence to read subsequent events.',{pack:z.uuid().optional(),after:z.number().int().nonnegative().optional()}),
+  'workshop.model_evaluation': tool('Workshop model evaluation','Wolfpack','write','Record Gauge’s matched model comparison from this owner-evaluation task. Include actual matching fixture counts, accepted results and measured costs. Distinguish reference rates and reported charges. This does not change model bindings or establish cash savings.', modelEvaluationInput.shape),
+  'workshop.model_metrics': tool('Workshop model advisor','Wolfpack','read','Read aggregate model metrics across the owner’s Packs. Compare equal current and previous windows by Pack, member, provider, model, effort, surface and tier. Narrow to a Pack or member ID for a targeted comparison. Use the same asOf and nextOffset to continue the evidence page. A completed task is not a quality grade; absent reported cost means unknown spend. No task text or raw events are returned.',{days:z.number().int().min(1).max(14).optional(),asOf:z.number().int().positive().optional(),pack:z.uuid().optional(),member:z.uuid().optional(),offset:z.number().int().nonnegative().optional(),limit:z.number().int().min(1).max(100).optional()}),
+  'workshop.permissions': {...tool('Workshop','Latch','repair access','Request an on-call permission case from Chief or a Pack Alpha, or work the current case as Latch. Request with the affected Pack, recipient and issue when known; the original request and selected screenshot follow. Directory lists exact Packs and agents. Inspect a member’s tool or mounted source with member and resource, or a verified Telegram guest with kind=telegram_guest and recipient. Repair an authorized local grant using enabled and, for Telegram, brief/read/work level. A member-specific case stays bound to that member; use scope=pack for an explicitly Pack-wide tool setting. Pass invocation when the exact denied receipt is known. Bind the repair and affected person in the request, use notify=false for repair without outreach. Verify the actual permission before notify; send the affected contact one direct retry message through their existing connection. Status and cases return durable repair and delivery receipts. Report a precise unresolved provider blocker with request. Escalate a reproduced runtime policy bug to Workshop engineering with sanitized technical evidence.',{action:z.enum(['request','directory','cases','status','inspect','repair','notify','report','escalate']),case:z.uuid().optional(),pack:z.string().trim().min(1).max(120).optional(),request:z.string().trim().min(1).max(4000).optional(),mode:z.enum(['inspect','repair']).optional(),kind:z.enum(['tool','telegram_guest']).optional(),member:z.string().trim().min(1).max(120).optional(),resource:z.string().trim().min(1).max(160).optional(),scope:z.enum(['pack']).optional(),invocation:z.uuid().optional(),notify:z.boolean().optional(),recipient:z.string().trim().min(1).max(120).optional(),level:z.enum(['brief','read','work']).optional(),enabled:z.boolean().optional(),channel:z.enum(['telegram','slack']).optional()}),timeoutMs:40000},
   'builders.list': tool('Project','Wolfpack Builders','read','Read live Builders rows and blockers across your Pack. Pass issue with its full GitHub URL to read that issue directly, or start with {} for unfinished work. Follow next as the offset until it is null. Use uniqueIssues to count distinct issues across backlogs. To include completed history, set state to all. Workshop may name a subscribed Pack.',{
     pack:z.string().trim().min(1).max(80).optional(),
     issue:z.string().trim().min(1).max(512).optional(),
@@ -179,6 +185,21 @@ export const catalog = {
   }),
   'coding.semgrep':tool('Coding','Semgrep','source','Scan indexed JS, JSX, TS or TSX with the Pack’s local rules. Report findings and coverage. Use the project tests for behavioral verification.',{path:text.optional()}),
   'coding.context7':tool('Coding','Context7','external docs','Retrieve API documentation for a public package. Send a short public API question. Check dependency version, returned evidence and sources before applying recipes.',{library:z.string().regex(/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]{0,100}$/),question:z.string().trim().min(3).max(300),libraryId:z.string().regex(/^\/[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/).optional()}),
+  'team.therapy_list': tool('Team','Pack','read',
+    'Pack Alpha only. List behavior flags waiting for therapy (owner corrections, repeated tool denials, slipped fixes), open therapy sessions and fixes under watch. Dismiss flags that need no session.',
+    { dismiss: z.array(z.uuid()).max(20).optional() }),
+  'team.therapy_open': tool('Team','Pack','write',
+    'Pack Alpha only. Open a therapy session to adjust a teammate’s behavior, anchored on real runs: give the teammate, the task ids of the incident (or a flag id from team.therapy_list) and a note on what went wrong and what the owner wants instead. The session captures the owner request, the teammate’s replies and tool calls.',
+    { member: teammateMember, tasks: z.array(z.uuid()).max(5).optional(), flag: z.uuid().optional(), note: z.string().trim().min(10).max(1200) }),
+  'team.therapy_turn': tool('Team','Pack','write',
+    'Pack Alpha only. Send the next therapist message in a therapy session. The teammate answers as itself, classifies the cause (instructions, context, permission, setup, model) and may propose the smallest edit to its role, notebook or profile. Each proposal is rehearsed against the teammate’s saved regression cases before you see it. Be constructive: name the behavior and its cost, ask what led to it, ask for the smallest lasting fix and a walk-through of the incident under the fix.',
+    { session: z.uuid(), message: z.string().trim().min(1).max(3000) }),
+  'team.therapy_case': tool('Team','Pack','write',
+    'Pack Alpha only. Save a regression case for this teammate from the session: the owner message to replay (defaults to the incident request) and the checks a correct handling must pass (tool ids it must or must not call, phrases its reply must or must not mention, and keywords for which future requests the check applies to). Every later proposal for this teammate is rehearsed against its cases. To drop a case whose check is wrong, pass retire with its id instead of expect.',
+    { session: z.uuid(), prompt: z.string().trim().min(1).max(2000).optional(), expect: expectationSchema.optional(), retire: z.uuid().optional() }),
+  'team.therapy_submit': tool('Team','Pack','write',
+    'Pack Alpha only. Submit the session’s latest proposal for the owner to apply once it passes every rehearsal and the session has a regression case. Summarize the cause and the fix in one or two sentences. Only the owner applies changes, unless the owner turned on auto-apply.',
+    { session: z.uuid(), summary: z.string().trim().min(10).max(1200) }),
   'team.leave_message': tool(
     'Team',
     'Pack',
@@ -201,6 +222,11 @@ export const catalog = {
   'people.lookup': tool('Team','People','contacts',
     'Look up an owner-approved human contact shared with this Pack by exact name, alias, or handle. Use before identifying a human recipient. If there are multiple matches, ask the owner. This tool cannot send messages or grant access.',
     { query: z.string().trim().min(1).max(254) }),
+  'people.remember': tool('Team','People','contacts',
+    'Save work-relevant facts about a person the moment you learn them: birthday (MM-DD), work_anniversary, role, team, location, timezone, relationship to the owner, project, preference or note. Creates the contact if new. Never record health, religion, politics, sexuality, finances or family details.',
+    { person: personName, aliases: personAliases.default([]), email: personMembership.shape.email.default(''),
+      github: personMembership.shape.github.default(''), telegram: personMembership.shape.telegram.default(''),
+      accounts: rememberInput.shape.accounts.describe('Other accounts that are the same person, like github:login on another computer or email:address'), facts: rememberInput.shape.facts }),
   'people.suggest': tool('Team','People','contacts',
     'Queue contact facts from a direct owner statement in this personal chat. Leave unknown fields empty. The owner reviews the draft in Command Center → People.',
     { name: personName, aliases: personAliases.default([]), context: personMembership.shape.context.default(''),
@@ -210,23 +236,30 @@ export const catalog = {
     'Verified Slack owner: directory lists leads; dispatch sends selected evidence to a Pack/member with request and criteria. results lists same-thread receipts; result reads a completed assignment (offset for more). Never redispatch to read.',
     {action:z.enum(['directory','dispatch','results','result']),pack:z.uuid().optional(),member:z.uuid().optional(),request:z.string().trim().min(1).max(4000).optional(),criteria:z.string().trim().min(1).max(800).optional(),assignment:z.uuid().optional(),offset:z.number().int().min(0).optional()}),
   'chief.staff': {...tool('Team','Command Center','coordinate',
-    'Use directory for Pack and agent IDs, dispatch with a self-contained request and criteria including relevant owner context and constraints, status for receipts, and brief for outcomes. Use deck for the live Clear the deck pending owner decisions (pack/root for a specific item, offset/limit for pages). Use includeForwarded only to share necessary forwarded evidence with a teammate in its source Pack. For librarian, supply a question with a Pack ID or all=true. During review, follow_up uses the assignment ID, at most three per owner request.',
-    {action:z.enum(['directory','dispatch','status','brief','follow_up','librarian','deck']),pack:z.uuid().optional(),member:z.uuid().optional(),
+    'Directory lists Pack and agent IDs (tool queries grants, offset/limit for pages), dispatch with a self-contained request and criteria including relevant owner context and constraints, status for receipts, and brief for outcomes. Use deck for the live Clear the deck pending owner decisions (pack/root for a specific item, offset/limit for pages). Use includeForwarded only to share necessary forwarded evidence with a teammate in its source Pack. For librarian, supply a question with a Pack ID or all=true. During review, follow_up uses the assignment ID, at most three per owner request. For a direct native owner instruction to amend existing tasks, use find_task without IDs to discover only the original tasks named by the owner (work description, agent plus work description, or task ID/prefix). Use amend_task separately with each returned Pack, task, root, thread, member and revision. Never supply amendment text, infer missing targets, or dispatch replacement tasks. Completed work resumes only at explicit owner direction. For a correction without execution use Correct result <event ID> of task <task ID> in Pack <Pack ID> with this correction: <literal text>.',
+    {action:z.enum(['directory','dispatch','status','brief','follow_up','librarian','deck','find_task','amend_task']),pack:z.uuid().optional(),member:z.uuid().optional(),tool:z.string().min(1).max(80).optional(),
+      task:z.uuid().optional(),thread:z.uuid().optional(),revision:z.number().int().positive().max(Number.MAX_SAFE_INTEGER-1).optional(),
       root:z.uuid().optional(),offset:z.number().int().nonnegative().optional(),limit:z.number().int().min(1).max(10).optional(),
       request:z.string().trim().min(1).max(4000).optional(),criteria:z.string().trim().min(1).max(800).optional(),assignment:z.uuid().optional(),
       question:z.string().trim().min(1).max(3000).optional(),all:z.literal(true).optional(),includeForwarded:z.literal(true).optional()}),timeoutMs:300000},
   'team.ask_owner': tool('Team','Wolfpack','ask','Ask one short question only when safe progress requires an owner-only decision, exact fact, or approval. Check prior decisions, receipts and authorized sources first. Recover missing evidence when possible. For optional details, state your assumption and continue. Put your best verified answer and its limits in answer; it posts first. For confirmations name each exact action and target, include a decline, and label choices in order. Include exact PRs and base in merge context. Toolkit Sources: only if a failed read offers a source wait, set sourceBlocker to its invocation ID to wait for the existing homebase instead of posting another approval question. Otherwise offer Yes and No; Yes requires rechecking workspace access, and No stops that path. Offer two or three feasible choices with the recommended one first, or free text for an exact fact. Isolated issue builds ask the backlog lead when available.',{sourceBlocker:z.uuid().optional(),answer:z.string().trim().min(1).max(1500).optional(),context:z.string().trim().min(1).max(1800).optional(),nextStep:z.string().trim().min(1).max(240).optional(),question:z.string().trim().min(1).max(300),answers:z.array(z.string().trim().min(1).max(160)).min(2).max(4).optional(),answerLabels:z.array(z.string().trim().min(1).max(32)).min(2).max(4).optional()}),
+  'team.hire': tool('Team','Pack','hire','Pack Alpha: hire one specialist from a verified shortage if owner-enabled. Inherit the selected model and both agents’ access restrictions. Retries reuse the hire.', {
+    skill:z.string().regex(/^[a-z][a-z0-9-]{1,39}$/u),name:z.string().trim().min(2).max(60).regex(/^[^\u0000-\u001f\u007f]+$/u),role:z.string().trim().min(10).max(1200),
+  }),
   'team.consult': tool(
     'Team',
     'Pack',
     'consult',
-    'Delegate to Pack specialists. Quote owner wording as topic or useOwnerRequest for the whole request. Attach results with replyId, context with contextReplyId. Use mode=ask for shared answers or ordered work, mode=assign or background=true for separate deliverables; additional for up to seven more specialists. Use plan, review, closeout for plan cycles. Do your own steps. Implement filed issues with issueTarget. For Sentry read live evidence, then use sentryIssue and focus=review. For published PR review use focus=review and the returned PR URL as topic.',
+    'Delegate to Pack specialists. Quote owner text as topic or useOwnerRequest. Attach results via replyId, context via contextReplyId. mode=ask: shared or ordered work; mode=assign or background=true: separate deliverables; additional: up to seven specialists. Do your own steps. Plan cycles: plan, review, closeout. Filed implementation: issueTarget. Sentry review: read live evidence, then sentryIssue with focus=review. PR review: focus=review and returned PR URL as topic.',
     {
       ...specialist.shape,
+      member: teammateMember.optional(),
+      capacityCandidates: z.array(z.uuid()).min(1).max(8).optional().describe('Alpha assign: equally qualified offered IDs in expertise order. Omit member.'),
+      capacitySkill: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/u).optional().describe('Stable skill slug for a complete capacity pool.'),
       mode:z.enum(['ask','assign']).optional(),
-      approval: z.boolean().optional().describe('When the owner asks to approve a background assignment before launch, set this to true. Send one assignment at a time for approval.'),
-      openingReply: z.string().trim().min(1).max(600).optional().describe('Deliver this short answer in the owner chat as part of this handoff. Use it for the portion you can answer now while teammates handle the rest.'),
-      deliveryText: z.string().trim().min(1).max(600).regex(/^[^\u0000-\u001f\u007f]+$/u).optional().describe('Send just this computed result to the named Pack member when the owner explicitly requested that later step. Use one member, focus=fact, topic quoting “send … to NAME”, and replyId of a completed preceding consultation. The source reply verifies the dependency and is not forwarded.'),
+      approval: z.boolean().optional().describe('Owner requests preapproval of background work: true. Send one assignment per approval.'),
+      openingReply: z.string().trim().min(1).max(600).optional().describe('Immediately send your own portion of the answer in the owner chat while teammates work.'),
+      deliveryText: z.string().trim().min(1).max(600).regex(/^[^\u0000-\u001f\u007f]+$/u).optional().describe('Send only computed result when owner requests the later step. One member, focus=fact, topic quoting “send … to NAME”, completed replyId as dependency. Source reply stays private.'),
       additional: z.array(specialist).max(7).optional(),
     },
   ),
@@ -251,7 +284,8 @@ export const catalog = {
     directory, threadId:z.string().regex(/^[A-Za-z0-9_=-]{1,150}$/).optional(), page:z.number().int().min(1).max(300).optional(), offset:z.number().int().min(0).max(4000000).optional(), action:z.enum(['inspect','diff','comment','review','line_comment','resolve_thread','close','edit_pr_description','retire_draft']).optional(),replacement:z.string().max(300).optional(),revision:z.string().regex(/^[a-f0-9]{40}$/).optional(),path:z.string().min(1).max(500).regex(/^[^\x00-\x1f]+$/).optional(),line:z.number().int().positive().optional(),side:z.enum(['LEFT','RIGHT']).optional(),target:z.string().max(300).optional(),updated:z.iso.datetime().optional(),beforeText:z.string().min(1).max(6000).optional(),body:z.string().trim().min(1).max(6000).optional(),reason:z.enum(['completed','not_planned']).optional()
   }),
   'chat.live_message': tool('Team','Wolfpack','compose','Compose a durable card in this chat. Pass operation with action create, update, update_block, get, save_layout or get_layout. Use a UUID requestId for writes, expectedRevision for updates, and stable keys for blocks. Keep quick replies as text.',agentLiveMessageInput.shape),
-  'pages.publish': tool('Pages','Wolfpack','publish','Publish HTML, Markdown and JSON from evidence. Include a headline, summary, brief share copy, up to four stats and Markdown sections with optional charts or tables. Anyone with the link can open it. Share cleared material only. Cite sources and give dataAsOf.',pageInputShape),
+  'pages.publish': tool('Pages','Wolfpack','publish','Publish HTML, Markdown and JSON from evidence. Include a headline, summary, brief share copy, up to four stats and Markdown sections with optional charts or tables. If the owner names who may open it, set audience. Share cleared material only. Cite sources and give dataAsOf.',{...pageInput,
+    audience: z.array(audienceRule).min(1).max(50).optional().describe('Owner-named readers: ada@x.com, @x.com, github:<login>, github-org:<org>. They sign in to read.')}),
   'pack.schema': tool('Data','Wolfpack','read','Read the actual columns for a Pack table before writing SQL. Supply the table name, or omit it to list Pack tables. Timestamps are epoch milliseconds.',{table:z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/i).optional()}),
   'pack.query': tool('Data','Wolfpack','read','Before querying an uninspected table, call pack.schema for that table (via tools.call if needed). Run one read-only SELECT or WITH. Group unfamiliar categories by stored values before filtering. Retry with verified repair columns. Times are epoch milliseconds. Date a task with min(events.at) and filter the last day with at > (strftime(\'%s\',\'now\')-86400)*1000. Up to 200 rows and 10 seconds. Credential columns read as null.',{sql:z.string().trim().min(8).max(8000),limit:z.number().int().min(1).max(200).optional()}),
   'pages.list': tool('Pages','Wolfpack','read','List recent report pages published in this Pack with their HTML, Markdown and JSON links. Set mine to list only your own pages.',{mine:z.boolean().optional(),limit:z.number().int().min(1).max(50).optional()}),
@@ -264,7 +298,7 @@ export const catalog = {
     occurrences:z.number().int().min(1).max(525600).optional(), id:z.uuid().optional(),
   }),
   'work.watch': tool('Team','Wolfpack','watch',
-    'Check a condition once, then wait for a change. Link an existing github.watch ID from this chat with githubWatch to recheck on its changes. Otherwise the owner uses Check now when there is new evidence. Report current evidence, status and stable facts on each check.', {
+    'Check a condition once, then wait for a change. everyMinutes delays the first check (default 10; at least 5 without githubWatch). Link a github.watch ID from this chat with githubWatch to check on its changes. Otherwise the owner uses Check now when there is new evidence. Report current evidence, status and stable facts on each check.', {
       action:z.enum(['start','list','stop','report']), id:z.uuid().optional(),
       title:z.string().trim().min(1).max(140).optional(), condition:z.string().trim().min(1).max(700).optional(),
       everyMinutes:z.number().int().min(1).max(525600).optional(),
@@ -294,8 +328,8 @@ export const catalog = {
     kind:z.enum(['issue','pull_request']).optional(),
     action:z.enum(['start','list','stop','pause','resume','configure','report','merge_when_ready','rerun_failed']),runId:z.number().int().positive().optional(),attempt:z.number().int().positive().optional(),independentThreads:z.array(z.string().trim().min(1).max(160)).min(1).max(50).optional(),revision:z.string().regex(/^[0-9a-f]{40}$/).optional(),watcher:text.optional(),care:z.boolean().optional(),disposition:z.enum(['handled','waiting','critical','needs_decision']).optional(),dependency:z.string().trim().min(1).max(180).optional(),impact:z.enum(['production_outage','data_loss','confirmed_compromise']).optional(),evidence:z.string().url().max(500).optional(),note:z.string().trim().min(1).max(420).optional(),policy:z.enum(['milestones','blocked','all']).optional(),assist:z.boolean().optional(),minutes:z.number().int().min(1).max(1440).nullable().optional(), target:z.string().trim().min(1).max(350).optional(),
   }),
-  'github.pull_request': {...tool('Project','GitHub CLI','publish','For review fixes on an existing PR in the Pack repository, supply its URL as target to inspect, check or update. Update commits exact edits to the reviewed head with a commit title and returns the verified revision. Use draft=true to publish a draft PR. To open a new PR, inspect the base branch and supply its revision, exact edits, title and body. Each edit replaces one unique before string, or creates a new file when before is empty. Use check with tests and a revision to run the unmodified baseline. To apply those edits again, pass reuseDraft=true and the same target, branch and revision, leaving edits and formatPaths out. After a teammate reply resumes interrupted work, first use action=check to recover its original draft at the same revision. For an unpublished new PR draft whose base advanced, use action=check, reuseDraft=true, draftRevision for the saved commit, and revision for the current base. Exact edits must apply and checks must pass before the draft moves. For a saved conflict resolution also include its exact baseRevision. For recurring behavior repairs, reviewFix describes the contract source (a tracked file or owner), behavior when uncertain, distinct supportedTest and restrictedTest names, and the ciManifest and ciScript that run them. Set kind=independent with a reason for unrelated findings. For a failed Prettier check on an existing PR, pass formatPaths instead of edits to check or update. Supply the filenames from job_diagnostics or an empty array to check changed source files. The host formats and verifies them. For a branch conflict, use inspect to get baseRevision, then check with revision and baseRevision. Use the returned conflict text and exact edits to resolve the files, and run relevant tests before update with the same inputs and a commit title. Supply test file paths. Node, Python and pnpm 9 Jest or Vitest suites run in an isolated checkout. The host checks changes, pushes a task branch and returns the PR URL. Paginate directory listings or file text with offset. To include native desktop screenshots in a new PR, pass desktopProof from a completed desktop.verify comparison.',{
-    directory,reviewFix:reviewFix.optional(),target:z.string().max(300).optional(),desktopProof:z.uuid().optional(),draft:z.boolean().optional(),reuseDraft:z.boolean().optional(),draftRevision:z.string().regex(/^[0-9a-f]{40}$/).optional(),action:z.enum(['inspect','check','open','update']).optional(),base:z.string().trim().min(1).max(160).optional(),baseRevision:z.string().regex(/^[0-9a-f]{40}$/).optional(),revision:z.string().regex(/^[0-9a-f]{40}$/).optional(),path:z.string().min(1).max(360).optional(),offset:z.number().int().min(0).max(262144).optional(),formatPaths:z.array(z.string().min(1).max(360)).max(32).optional(),edits:z.array(z.strictObject({path:z.string().min(1).max(360),before:z.string().max(10000),after:z.string().max(16000)})).min(1).max(16).optional(),tests:z.array(z.string().min(1).max(360)).max(4).optional(),title:z.string().trim().min(1).max(160).optional(),body:z.string().trim().min(1).max(4000).optional()
+  'github.pull_request': {...tool('Project','GitHub CLI','publish','For review fixes on an existing PR in the Pack repository, supply its URL as target to inspect, check or update. Update commits exact edits to the reviewed head with a commit title and returns the verified revision. Use draft=true to publish a draft PR. To open a new PR, inspect the base branch and supply its revision, exact edits, title and body. Each edit replaces one unique before string, or creates a new file when before is empty. Use check with tests and a revision to run the unmodified baseline. To apply those edits again, pass reuseDraft=true and the same target, branch and revision, leaving edits and formatPaths out. After a teammate reply resumes interrupted work, first use action=check to recover its original draft at the same revision. For an unpublished new PR draft whose base advanced, use action=check, reuseDraft=true, draftRevision for the saved commit, and revision for the current base. Exact edits must apply and checks must pass before the draft moves. For a saved conflict resolution also include its exact baseRevision. For recurring behavior repairs, reviewFix describes the contract source (a tracked file or owner), behavior when uncertain, distinct supportedTest and restrictedTest names, and the ciManifest and ciScript that run them. Set kind=independent with a reason for unrelated findings. For a failed Prettier check on an existing PR, pass formatPaths instead of edits to check or update. Supply the filenames from job_diagnostics or an empty array to check changed source files. The host formats and verifies them. For a branch conflict, use inspect to get baseRevision, then check with revision and baseRevision. Use the returned conflict text and exact edits to resolve the files, and run relevant tests before update with the same inputs and a commit title. Supply test file paths. Node, Python and pnpm 9 Jest or Vitest suites run in an isolated checkout. The host checks changes, pushes a task branch and returns the PR URL. Paginate directory listings or file text with offset. To include native desktop screenshots in a new PR, pass desktopProof from a completed desktop.verify comparison. For a registered fixture only, hostedFixtureFallback=true requires draft=true, one registered test, and exact edits at the inspected revision. An existing PR must already be an open draft and contain the current target commit. A hosted-required receipt is not a local pass and does not mark the PR ready or merge it.',{
+    directory,reviewFix:reviewFix.optional(),target:z.string().max(300).optional(),desktopProof:z.uuid().optional(),draft:z.boolean().optional(),hostedFixtureFallback:z.boolean().optional().describe('Defer only a matching registered loopback denial on the reviewed and edited trees to required hosted CI. Supports explicit new or existing drafts; no ready or merge.'),reuseDraft:z.boolean().optional(),draftRevision:z.string().regex(/^[0-9a-f]{40}$/).optional(),action:z.enum(['inspect','check','open','update']).optional(),base:z.string().trim().min(1).max(160).optional(),baseRevision:z.string().regex(/^[0-9a-f]{40}$/).optional(),revision:z.string().regex(/^[0-9a-f]{40}$/).optional(),path:z.string().min(1).max(360).optional(),offset:z.number().int().min(0).max(262144).optional(),formatPaths:z.array(z.string().min(1).max(360)).max(32).optional(),edits:z.array(z.strictObject({path:z.string().min(1).max(360),before:z.string().max(10000),after:z.string().max(16000)})).min(1).max(16).optional(),tests:z.array(z.string().min(1).max(360)).max(4).optional(),title:z.string().trim().min(1).max(160).optional(),body:z.string().trim().min(1).max(4000).optional()
   }), timeoutMs:360000},
   'github.review_build': tool('Project','Wolfpack','record','Record the assigned backlog review for the exact PR commit. A ready verdict requires a successful test of the unchanged PR through github.pull_request check. Use changes to record an unmet acceptance check.',{
     target:z.string().url().max(300),head:z.string().regex(/^[a-f0-9]{40}$/),verdict:z.enum(['ready','changes','waiting']),detail:z.string().trim().min(1).max(360),
@@ -496,8 +530,8 @@ export const catalog = {
       stdin:z.string().max(32000).optional(),
     }),timeoutMs:120000},
   'desktop.verify': {...tool('Computer', 'Wolfpack Electron', 'verify',
-    'Verify a built Wolfpack renderer in a disposable Pack. Default checks the Rivet sidebar and chat. Supply flow for up to six exact button names and an expected heading. scene=project-library checks runbook citations and refresh with a signed-in Codex account. scene=sent-attachments checks a caption, PNG and text file. Capture a baseline before editing and pass its ID after rebuilding. A failing baseline is usable. Return screenshot evidence and the comparison ID for github.pull_request. Requires source.read and member opt-in.',
-    {baseline:z.uuid().optional(), scene:z.enum(['sent-attachments','project-library']).optional(), flow:z.strictObject({buttons:z.array(z.string().trim().min(1).max(100)).min(1).max(6), heading:z.string().trim().min(1).max(120)}).optional()}),timeoutMs:155000},
+    'Verify a built Wolfpack renderer in a disposable Pack (directory selects a checkout in the homebase). showPreview opens the fixture on the owner’s Mac when the owner asks to see the local build. Default checks the sidebar; flow selects up to six buttons and a heading. Scenes: project-library, sent-attachments, task-activity. Capture a baseline before editing and replay its ID after rebuilding. Return screenshots and comparison ID for github.pull_request. Requires source.read and member opt-in.',
+    {baseline:z.uuid().optional(), directory, showPreview:z.boolean().optional(), scene:z.enum(['sent-attachments','project-library','task-activity']).optional(), flow:z.strictObject({buttons:z.array(z.string().trim().min(1).max(100)).min(1).max(6), heading:z.string().trim().min(1).max(120)}).optional()}),timeoutMs:155000},
   'browser.verify': tool(
     'Browser',
     'Playwright Chromium',
@@ -565,6 +599,15 @@ export function toolOutput(id: ToolId): z.ZodType {
   if (!e) throw Error('Unknown toolkit operation.')
   return e.spec.output
 }
+/** A connector-scoped publisher that opens new draft PRs from a separate GitHub account. */
+export type DraftPublisher = {
+  remote: string
+  footer: string
+  admit(input: Row): void
+  profile(): Promise<string>
+  authorize(kind: 'push' | 'api', args: readonly string[]): Promise<void>
+  confirm(pr: Row, expected: { repository: string; branch: string; commit: string }): Promise<void>
+}
 export type Principal = {
   swarmRole?: 'coordinator' | 'worker'
   awakeDeadline?: number
@@ -597,7 +640,11 @@ export type Principal = {
   councilDiscussing?: boolean
   councilHearing?: boolean
   dexter?: boolean
+  modelAdvisor?: boolean
+  modelEvaluator?: boolean
   workshopAlpha?: boolean
+  packCapacityAlpha?: boolean
+  permissionsRole?: import('../workshop/permissions-cases.ts').PermissionsRole
   reviewApps?: boolean
   reviewId?: string
   readOnlyTask?: boolean
@@ -634,6 +681,7 @@ export type Principal = {
   telegramOwnerRepository?: string
   telegramGuestLevel?: TelegramGuestLevel
   connectorOperator?: boolean
+  connectorPublisher?: DraftPublisher
   connectorGrants?: Readonly<Record<string, 'read' | 'write'>>
   ext?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   privateAccess: boolean
@@ -650,7 +698,7 @@ export function explicitlyReadOnly(objective: string) {
 const readOnlyBlockedTools = new Set<ToolId>([
   'agentmail.send', 'connections.send', 'pages.publish', 'council.convene',
   'workspace.edit', 'workspace.push', 'builders.retry', 'apps.delegate', 'pack.handoff',
-  'team.leave_message', 'chat.live_message', 'people.suggest', 'work.artifact_publish',
+  'team.leave_message', 'chat.live_message', 'people.suggest', 'people.remember', 'work.artifact_publish', 'team.hire', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit',
 ])
 
 // Mixed tools keep their inspection operations. Every dispatch uses this same policy.
@@ -661,6 +709,7 @@ export const readOnlyActions: Partial<Record<ToolId, readonly string[]>> = {
   'github.watch': ['list','report','stop','pause'],
   'desktop.app': ['observe','observe_login'],
   'telegram.guest_access': ['status'],
+  'workshop.permissions': ['request','directory','cases','status','inspect','report'],
   'slack.channel': ['latest_alert'],
   'apps.author': ['describe','preview'],
   'apps.improve': ['inspect'],
@@ -705,6 +754,12 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (c.workshopModelReview && !modelReviewTools.has(t)) return false
   if (c.readOnlyScope === 'task' && readOnlyBlockedTools.has(t)) return false
   if (c.teammateChoiceReview && !teammateReviewTools.has(t)) return false
+  if (t==='team.hire') return c.actor==='agent' && c.packCapacityAlpha===true && c.privateAccess && !c.scheduled && !c.readOnlyTask && !readOnlyEffects(c) && !c.goalRecipient && !c.workHandoff && !c.externalConversation && !c.telegramGuestLevel && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft && !c.issueBuild && !c.batchRepair && !c.batchReview && !c.buildConversation && !c.publicIssueOnly
+  if (t==='workshop.permissions') return c.actor==='agent' && !!c.permissionsRole && c.privateAccess && !c.telegramGuestLevel && !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft && !c.issueBuild && !c.batchRepair && !c.batchReview && !c.buildConversation
+  if (c.permissionsRole==='resident') return ['toolkit.list','toolkit.check','team.ask_owner','work.proof','work.brief'].includes(t)
+  if (t==='workshop.model_evaluation') return c.actor==='agent' && c.modelEvaluator===true && c.privateAccess && !c.readOnlyTask && !readOnlyEffects(c) && !c.externalConversation && !c.telegramGuestLevel && !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft
+  if (t==='workshop.model_metrics') return c.actor==='agent' && c.modelAdvisor===true && c.privateAccess && !c.externalConversation && !c.telegramGuestLevel && !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft
+  if (c.modelAdvisor && !['toolkit.list','toolkit.check','routine.chat','team.consult','team.ask_owner','work.proof','work.brief','memory.search','memory.write','memory.update','pages.list','pages.publish','assignment.brief','chat.suggest_actions'].includes(t)) return false
   if (t==='pack.handoff') return c.actor==='agent' && c.slackAlphaHandoff===true
   if (t==='connections.send') return c.actor==='agent' && c.connectedSend===true && (c.privateAccess || c.externalConversation===true && c.slackProjectReader===true) && !c.telegramGuestLevel && !readOnlyEffects(c) &&
     !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.appDraft &&
@@ -733,7 +788,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     if (c.connectorOperator) read.push('toolkit.check','project.context')
     if (!read.includes(t) && !extension?.spec.guestTool) return false
   }
-  if (t==='people.lookup' || t==='people.suggest')
+  if (t==='people.lookup' || t==='people.suggest' || t==='people.remember')
     return c.actor==='agent' && c.privateAccess && c.ownerPeople===true && !c.chiefStaff && !c.externalConversation && !c.telegramOwnerRepository &&
       !c.telegramGuestLevel && !c.scheduled && !c.council && !c.reviewId && !c.care && !c.monitorAssist &&
       !c.goalRecipient && !c.workHandoff && !c.appDraft && !c.issueBuild && !c.batchReview && !c.batchRepair && !c.buildConversation
@@ -812,6 +867,10 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (t === 'assignment.brief') return c.privateAccess
   if (t === 'team.leave_message')
     return c.actor === 'agent' && !!c.handoffMembers?.length && !c.goalRecipient
+  if (t === 'team.therapy_list')
+    return c.actor === 'agent' && c.packCapacityAlpha === true && !c.goalRecipient
+  if (t === 'team.therapy_open' || t === 'team.therapy_turn' || t === 'team.therapy_case' || t === 'team.therapy_submit')
+    return c.actor === 'agent' && c.packCapacityAlpha === true && !c.readOnlyTask && !readOnlyEffects(c) && !c.goalRecipient
   if (t === 'team.ask_owner') return c.actor==='agent' && (!c.scheduled || !!c.workHandoff || !!c.workWatch) && (c.privateAccess || !!c.workspaceAssignment)
   if (t === 'team.consult')
     return (
@@ -906,7 +965,7 @@ export const outputs: Record<ToolId, z.ZodType> = {
   'index.refresh':z.object({job:str}),
   'graph.refresh':z.object({report:str,files:num,revision:str}),
   'graph.query':z.object({text:str,revision:str}),
-  'workshop.onboard':object, 'workshop.activity':object, 'runbook.report':object,'sessions.inspect':object,'skills.propose':object,'skills.list':object,'skills.discover_public':object,'skills.scout_draft':object,'bird.search':object,'skills.read':object,'skills.recordOutcome':object,
+  'workshop.onboard':object, 'workshop.activity':object, 'workshop.model_metrics':object, 'workshop.model_evaluation':object, 'workshop.permissions':z.record(z.string(),z.unknown()), 'runbook.report':object,'sessions.inspect':object,'skills.propose':object,'skills.list':object,'skills.discover_public':object,'skills.scout_draft':object,'bird.search':object,'skills.read':object,'skills.recordOutcome':object,
   'builders.list':object,
   'builders.retry':z.object({issue:str,batch:str,previousBuild:str,resumedBuild:str.optional()}),
   'apps.improve':object,'apps.delegate':object,'apps.list':object,'apps.author':object,'apps.invoke':object,
@@ -958,14 +1017,21 @@ export const outputs: Record<ToolId, z.ZodType> = {
   'project.context': z.object({directory:str,remotes:z.array(z.object({name:str,url:str,tracker:maybe})),facts:z.array(z.object({kind:str,value:str,source:str})),checkouts:z.array(str),checkedAt:num}),
   'github.issues': z.object({repository:str,configuredRepository:str,tracker:str,searchUrl:str.optional(),homepage:maybe,total:num.nullable(),next:maybe,checkedAt:num,issues:z.array(z.object({number:num,author:githubActor,providerId:str.optional(),kind:z.enum(['issue','pull_request']),baseBranch:str.optional(),totalComments:num.optional(),recentComments:z.array(z.object({id:str,url:str,by:str,at:str,mine:z.boolean(),excerpt:z.string().max(1200)})).max(5).optional(),title:str,state:str,url:str,updated:str,labels:z.array(str),references:z.array(str).max(100).optional(),assessment:z.object({project:str.optional(),affected:num.optional(),level:num.optional(),needsPerson:z.boolean(),reason:str.optional(),summary:str}).optional(),triage:z.object({assignees:num.nullable(),closingPRs:num.nullable(),pullStatus:z.array(z.object({url:str,draft:z.boolean(),review:str,mergeable:str,mergeState:str.optional(),checks:str})).max(3).optional()}).optional(),tracking:z.object({latestComment:feedbackNoteSchema,latestReview:feedbackNoteSchema,latestInline:feedbackNoteSchema,providerId:str.optional(),repositoryId:str.optional(),threads:num.nullable().optional(),outdatedUnresolved:num.nullable().optional(),threadExamples:z.array(z.object({path:str,url:str,threadId:str.optional(),excerpt:str,outdated:z.boolean(),author:str.optional(),line:num.optional(),severity:str.optional(),suggestion:str.optional()})).max(10).optional(),coverage:str.optional(),checks:z.array(z.object({name:str,state:str,url:str.optional(),required:z.boolean().optional(),appId:num.optional()})).optional(),assignees:z.array(str),comments:num,reviews:num,review:str,mergeable:str,ci:str,draft:z.boolean(),linked:z.array(str),failed:z.array(str),head:str}).optional(),excerpt:str}))}),
   'team.leave_message': z.object({ task: str }),
+  'team.therapy_list': z.object({ flags: z.array(z.object({ id: str, member: str, name: str, trigger: str, evidence: z.unknown() })), sessions: z.array(z.object({ id: str, member: str, name: str, state: str, trigger: str })), watches: z.array(z.object({ session: str, member: str, name: str, state: str, runs: num, passed: num })), autoApply: z.boolean() }),
+  'team.therapy_open': z.object({ session: str, member: str, name: str, incident: z.unknown(), role: str, profile: z.unknown(), cases: num }),
+  'team.therapy_turn': z.object({ reply: str, cause: str.nullable(), proposal: z.unknown().nullable(), suggestedCase: z.unknown().nullable(), cases: num }),
+  'team.therapy_case': z.object({ case: str, cases: num }),
+  'team.therapy_submit': z.object({ state: str, proposal: str.optional(), session: str.optional(), version: num.optional() }),
   'telegram.guest_access': telegramGuestOutput,
   'connections.send': connectedMessageResult,
   'slack.channel': z.object({channel:z.string(),ts:z.string(),permalink:z.url(),summary:z.string(),reacted:z.boolean(),emoji:z.string().optional()}),
-  'people.lookup': z.object({matches:z.array(personMembership.omit({pack:true}).extend({name:personName,aliases:personAliases}))}),
+  'people.lookup': z.object({matches:z.array(personMembership.omit({pack:true}).extend({name:personName,aliases:personAliases,accounts:z.array(z.string()).optional(),facts:z.array(z.record(z.string(),z.unknown())).optional()}))}),
+  'people.remember': z.object({person:z.object({id:str,name:str,created:z.boolean()}),accounts:z.array(str),added:z.array(z.unknown()),updated:z.array(z.unknown()),pending:z.array(z.unknown()),unchanged:z.array(z.unknown())}),
   'people.suggest': z.object({suggestion:str}),
   'pack.handoff': z.record(z.string(),z.unknown()),
   'chief.staff': z.record(z.string(),z.unknown()),
   'team.ask_owner': z.union([z.object({card:str}),z.object({build:str,child:str.optional(),thread:str.optional()})]),
+  'team.hire': z.object({member:str,name:str,thread:str,skill:str,shortage:str,reused:z.boolean()}),
   'team.consult': z.object({ child: str, thread: str, mode:z.literal('assign').optional(), additional: z.array(z.object({child:str,thread:str})).optional() }),
   'toolkit.check':object,
   'toolkit.list': z.object({

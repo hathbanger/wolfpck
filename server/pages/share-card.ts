@@ -1,9 +1,8 @@
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { SKRSContext2D } from '@napi-rs/canvas'
 import type { PageBody } from '../../runtime/page-schema.ts'
 import { previewText } from '../share-metadata.ts'
+import { publicBrand } from '../../runtime/public-brand.ts'
 
 const width = 1200, height = 630, column = 540
 const assets = join(import.meta.dirname,'..','share-assets')
@@ -22,17 +21,15 @@ export function pagePreview(page: Pick<PageBody,'title' | 'summary' | 'preview'>
   }
 }
 
-export const pageCardPath = (token: string) => '/p/'+token+'/card-v2.jpg'
+export const pageCardPath = (token: string) => '/p/'+token+'/card-v3.jpg'
 
 async function loadArtwork() {
   const {createCanvas,GlobalFonts,loadImage} = await import('@napi-rs/canvas')
-  const fontPath = fileURLToPath(import.meta.resolve('@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2'))
+  const fontPath = join(assets,'instrument-sans-v1.woff2')
   GlobalFonts.registerFromPath(fontPath,font)
-  const project = join(import.meta.dirname,'..','..')
-  const sourceIcon = join(project,'public','icons','wolfpack-192.png')
   const [background,icon] = await Promise.all([
-    loadImage(join(assets,'wolfpack-pages-art-v2.jpg')),
-    loadImage(existsSync(sourceIcon) ? sourceIcon : join(project,'dist','icons','wolfpack-192.png')),
+    loadImage(join(assets,'wolfpack-pages-art-v3.jpg')),
+    loadImage(join(assets,'wolfpack-mark-v3.png')),
   ])
   return {createCanvas,background,icon}
 }
@@ -72,13 +69,13 @@ export async function renderPageCard(copy: typeof defaultPagePreview) {
   const {createCanvas,background,icon} = await artwork
   const canvas = createCanvas(width,height), ctx = canvas.getContext('2d')
   ctx.drawImage(background,0,0,width,height)
-  ctx.drawImage(icon,72,102,73,73)
-  ctx.fillStyle = '#f7f8ff'
+  ctx.drawImage(icon,72,97,64,64)
+  ctx.fillStyle = publicBrand.ink
   ctx.textBaseline = 'top'
   ctx.font = `650 38px "${font}", sans-serif`
-  ctx.fillText('Wolfpack',154,119)
+  ctx.fillText('Wolfpack',148,108)
   const end = drawCopy(ctx,copy.title,215,72,50,2,700)
-  ctx.fillStyle = '#c6d3f0'
+  ctx.fillStyle = publicBrand.quiet
   drawCopy(ctx,copy.description,end+22,32,28,3,400)
   return canvas.encode('jpeg',{quality:90})
 }

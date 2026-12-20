@@ -39,7 +39,8 @@ extension ChatEvent {
             body["consultationOpening"]?.bool != true &&
             body["forwardedFrom"] == nil &&
             body["heldReceipt"] == nil &&
-            body["appBuild"] == nil
+            body["appBuild"] == nil &&
+            operatorLane == nil
     }
 }
 

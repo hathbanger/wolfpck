@@ -1,11 +1,50 @@
-import { ArrowUpRight, Check } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Check } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import type { TaskFeedItem } from '../runtime/task-trace'
+import { publicReplyProgress, taskBreadcrumbs } from './task-feed-activity'
 import { Button } from './Button'
 import { api, type Row } from './cards'
 import { displayTime } from './display-time'
-import { toolPhrases, workingPhrases } from './activity-phrases'
+import { workingPhrases } from './activity-phrases'
 import './conversation-task.css'
-import { TaskThinking } from './TaskThinking'
+
+function useTaskFeed(pack: string, task: string, running: boolean, version: number) {
+  const target = useRef<HTMLElement>(null)
+  const [visible, setVisible] = useState(false)
+  const [items, setItems] = useState<TaskFeedItem[]>([])
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  useEffect(() => {
+    const node = target.current
+    if (!node) return
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting))
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    if (!visible) return
+    let live = true
+    let loading = false
+    const load = async () => {
+      if (loading || document.hidden) return
+      loading = true
+      try {
+        const result: TaskFeedItem[] = await api.command('taskFeedActivity', { pack, task })
+        if (live) { setItems(result); setState('ready') }
+      } catch {
+        if (live) setState('failed')
+      } finally { loading = false }
+    }
+    void load()
+    document.addEventListener('visibilitychange', load)
+    const timer = running ? window.setInterval(load, 3000) : undefined
+    return () => {
+      live = false
+      document.removeEventListener('visibilitychange', load)
+      window.clearInterval(timer)
+    }
+  }, [pack, task, running, version, visible])
+  return { target, items, state }
+}
 
 const state: Record<string, string> = {
   queued: 'Queued',
@@ -64,8 +103,10 @@ function Elapsed({ startedAt }: { startedAt: number }) {
 }
 
 export function ConversationTask({
+  pack,
   task,
   replyComplete = false,
+  liveReply = false,
   act,
   details,
   jump,
@@ -74,8 +115,10 @@ export function ConversationTask({
   execution,
   switchModel,
 }: {
+  pack: string
   task: Row
   replyComplete?: boolean
+  liveReply?: boolean
   act: Action
   details: () => void
   jump: (id: string) => void
@@ -89,19 +132,22 @@ export function ConversationTask({
   const description = error || task.updatePayload?.detail
   const activity = replyComplete ? 'replied' : task.state !== 'running' ? task.state :
     paused ? 'paused' : execution?.state === 'waiting_for_teammate' ? 'waiting_for_teammate' : 'running'
-  const detail = task.updateKind === 'progress' && task.updatePayload?.detail
-  const progress = activity === 'running'
-    ? [task.thought, detail].find(value => typeof value === 'string' && value.trim())?.trim()
-    : undefined
+  const { target, items, state: feedState } = useTaskFeed(pack, task.id, activity === 'running', task.updatedAt)
+  const crumbs = taskBreadcrumbs(items)
+  const progress = liveReply && !replyComplete ? publicReplyProgress(items) : undefined
   const startedAt = typeof execution?.started === 'number' && execution.started > 0 ? execution.started : undefined
   return (
-    <section className="conversation-task" aria-label={'Task: ' + task.title} data-activity={activity}>
+    <section ref={target} className="conversation-task" aria-label={liveReply ? 'Reply activity' : 'Task: ' + task.title} data-activity={activity}>
+      {!!progress?.recent.length && (
+        <ol className="task-crumbs" aria-label="Recent progress">
+          {progress.recent.map(item => <li key={item.id}>{item.text}</li>)}
+        </ol>
+      )}
       <div className="task-status-row">
-        {!replyComplete && <ActivityPhrase activity={activity} progress={activity === 'running' && !progress ? toolPhrases[task.activeTool] : undefined} />}
+        {!replyComplete && <ActivityPhrase activity={activity} progress={activity === 'running' ? progress?.label : undefined} />}
         <DeliveryStatus task={task} />
         {activity === 'running' && startedAt && <Elapsed startedAt={startedAt} />}
         {!replyComplete && saved && <small>Update saved</small>}
-        <Button className="task-view" variant="ghost" onClick={details} aria-label="View task" title="View task"><ArrowUpRight size={14} aria-hidden="true" /></Button>
         {!replyComplete && task.pendingInput && task.state === 'waiting_for_user' && (
           <Button onClick={() => jump(task.pendingInput)}>Respond</Button>
         )}
@@ -111,8 +157,21 @@ export function ConversationTask({
         {activity === 'failed' && switchModel && <Button onClick={switchModel}>Switch work model</Button>}
       </div>
       {!replyComplete && description && !open && <p className="task-activity-error">{description}</p>}
-      {progress && <p className="task-reply-update" aria-live="polite">{progress}</p>}
-      <TaskThinking chatActivity task={task.id} running={!replyComplete && task.state === 'running'} thoughts={task.thoughts} act={act} />
+      {feedState === 'failed' && <small className="task-feed-note">Couldn’t load activity.</small>}
+      {!liveReply && activity === 'running' && crumbs.length > 0 && (
+        <ol className="task-crumbs" aria-label="Recent thoughts">
+          {crumbs.map(item => <li key={item.id}>{item.text}</li>)}
+        </ol>
+      )}
+      <div className="task-feed-actions">
+        <button type="button" className="task-view" onClick={details}>View task</button>
+      </div>
+      {progress && <details className="reply-public-activity">
+        <summary>Show activity</summary>
+        {progress.updates.length > 0
+          ? <ol>{progress.updates.map(item => <li key={item.id}>{item.text}</li>)}</ol>
+          : feedState !== 'failed' && <p>{feedState === 'loading' ? 'Loading activity…' : 'No public updates yet.'}</p>}
+      </details>}
     </section>
   )
 }

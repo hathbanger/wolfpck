@@ -43,8 +43,8 @@ function linkedSource(p: Pack, ref: {thread: string; event: string}) {
     join active_threads h on h.id=e.thread left join agents a on a.id=e.author
     where e.thread=? and e.id=? and e.kind='text' and json_type(e.body,'$.text')='text'
     and not exists(select 1 from hidden_messages x where x.event=e.id)
-    and not exists(select 1 from expired_source_tasks x where x.task=e.task)
-    and not exists(select 1 from expired_context x where x.context=json_extract(e.body,'$.segment'))`,
+    and not expired_task(e.task)
+    and not context_expired(json_extract(e.body,'$.segment'))`,
     ref.thread,
     ref.event,
   )[0]

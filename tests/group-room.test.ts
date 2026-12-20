@@ -526,3 +526,30 @@ test('the Build chat reports which step of the build is running', (t) => {
   ])
   assert.equal(progress(), 'Build complete')
 })
+
+test('switching a member’s personal thread updates agents.binding for group chats without clobbering on group-thread switches', (t) => {
+  const { p, ids, thread: groupThread } = fixture(t)
+  const memberId = ids[1]!
+  const coordId = ids[0]!
+  const personalThread = randomUUID()
+  p.run('insert into threads(id,owner,peer) values(?,?,null)', personalThread, memberId)
+  const before = JSON.parse(p.one('select binding from active_agents where id=?', memberId).binding)
+  const next = JSON.stringify({ provider: 'claude-code', model: 'claude-opus-5-5' })
+  assert.notEqual(JSON.stringify(before), next)
+
+  p.tx(() => p.applySwitch(p.one('select * from threads where id=?', personalThread), next))
+  assert.equal(p.one('select binding from threads where id=?', personalThread).binding, next)
+  assert.equal(p.one('select binding from active_agents where id=?', memberId).binding, next)
+  const groupResolved = p.one(
+    'select case when h.owner=a.id then h.binding else a.binding end binding from active_threads h,active_agents a where h.id=? and a.id=?',
+    groupThread,
+    memberId,
+  ).binding
+  assert.equal(groupResolved, next)
+
+  const coordBefore = p.one('select binding from active_agents where id=?', coordId).binding
+  const groupNext = JSON.stringify({ provider: 'openai', model: 'gpt-5' })
+  p.tx(() => p.applySwitch(p.one('select * from threads where id=?', groupThread), groupNext))
+  assert.equal(p.one('select binding from threads where id=?', groupThread).binding, groupNext)
+  assert.equal(p.one('select binding from active_agents where id=?', coordId).binding, coordBefore)
+})

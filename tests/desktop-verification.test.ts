@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
   mkdtemp,
+  cp,
   realpath,
   mkdir,
   writeFile,
@@ -176,6 +177,85 @@ test(
           id: comparison.artifacts[2],
         }),
       )
+      // The desktop owner path may build a candidate worktree inside the mounted homebase.
+      // Its built bytes and receipt must describe that candidate, and cannot escape grants.
+      passed = true
+      const candidate = join(root, 'preview-candidate')
+      await mkdir(candidate)
+      await cp(join(root,'dist'),join(candidate,'dist'),{recursive:true})
+      await cp(join(root,'package.json'),join(candidate,'package.json'))
+      await writeFile(join(candidate,'dist/assets/main-fixture.js'),'document.title = "Candidate"')
+      const candidateSegment=randomUUID()
+      p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',candidateSegment,thread,task,
+        JSON.stringify({workspace:{homebase:root}}))
+      const candidatePrincipal=agentPrincipal(p,p.one('select * from tasks where id=?',task),candidateSegment)
+      const candidateAdapter=()=>accountToolkit(p,candidatePrincipal,AbortSignal.timeout(15000))
+      const candidateBuild = await readDesktopBuild(candidate)
+      assert.notEqual(candidateBuild.digest,build.digest)
+      const candidateProof = await candidateAdapter().call('desktop.verify',{directory:'preview-candidate'})
+      assert.equal(candidateProof.outcome,'ok',candidateProof.summary)
+      const candidateReport = candidateProof.data as {directory:string;build:string}
+      assert.equal(candidateReport.directory,'preview-candidate')
+      assert.equal(candidateReport.build,candidateBuild.digest)
+      assert.equal((await candidateAdapter().call('desktop.verify',{baseline:candidateProof.id})).outcome,'conflict')
+      assert.equal((await candidateAdapter().call('desktop.verify',{directory:'preview-candidate',baseline:candidateProof.id})).outcome,'ok')
+      const candidateSource = await mount(p,candidate)
+      await toolkitCommand(p,'toolkitAccess',{member,resource:candidateSource,enabled:false})
+      assert.equal((await candidateAdapter().call('desktop.verify',{directory:'preview-candidate'})).outcome,'denied')
+      const deniedPreflight=await candidateAdapter().call('toolkit.check',{tool:'desktop.verify',input:{directory:'preview-candidate'}})
+      assert.equal((deniedPreflight.data as {status:string}).status,'denied')
+      await toolkitCommand(p,'toolkitAccess',{member,resource:candidateSource,enabled:true})
+
+      // A regular agent without authenticated owner provenance can still capture
+      // offscreen, but cannot open a visible preview. The owner test can.
+      assert.equal((await candidateAdapter().call('desktop.verify',{directory:'preview-candidate',showPreview:true})).outcome,'denied')
+      const previewId=randomUUID()
+      let calls:string[]=[]
+      let revokeDuringCapture=false, revokeDuringReveal=false, loseRevealReply=false, walkthroughPassed=true
+      bindDiagnostics(async (op,args)=>{
+        calls.push(op)
+        if (op==='desktopPreviewShow') {
+          if (revokeDuringReveal) p.run('insert or ignore into kit_denials values(?,?)',member,candidateSource)
+          if (loseRevealReply) throw Error('No desktop connected')
+          return {id:args.id,title:'Wolfpack Preview — sample data',visible:true}
+        }
+        if (op==='desktopPreviewConfirm') return {id:args.id,visible:true}
+        if (op==='desktopPreviewClose') return {id:args.id,closed:true}
+        assert.equal(op,'desktopCapture')
+        assert.equal(args.showPreview,true)
+        if (revokeDuringCapture) p.run('insert or ignore into kit_denials values(?,?)',member,candidateSource)
+        return {png:image.toString('base64'),pendingPreview:previewId,electron:'fixture',viewport:{width:1000,height:720,zoom:1},measurements:{},checks:{sevenRows:walkthroughPassed}}
+      })
+      const previewTest=()=>toolkitCommand(p,'toolkitTest',{member,tool:'desktop.verify',input:{directory:'preview-candidate',scene:'task-activity',showPreview:true}})
+      const shown=await previewTest()
+      assert.equal(shown.outcome,'ok',shown.summary)
+      assert.deepEqual(shown.data.preview,{id:previewId,title:'Wolfpack Preview — sample data',visible:true})
+      assert.deepEqual(calls,['desktopCapture','desktopPreviewShow','desktopPreviewConfirm'])
+      calls=[]
+      walkthroughPassed=false
+      const failedWalkthrough=await previewTest()
+      assert.equal(failedWalkthrough.outcome,'failed')
+      assert.equal(failedWalkthrough.data.preview,undefined)
+      assert.ok(failedWalkthrough.artifacts.length>0)
+      assert.deepEqual(calls,['desktopCapture','desktopPreviewClose'])
+      calls=[]
+      walkthroughPassed=true
+      revokeDuringCapture=true
+      const revoked=await previewTest()
+      assert.equal(revoked.outcome,'denied')
+      assert.deepEqual(calls,['desktopCapture','desktopPreviewClose'])
+      p.run('delete from kit_denials where member=? and resource=?',member,candidateSource)
+      calls=[]
+      revokeDuringCapture=false
+      revokeDuringReveal=true
+      assert.equal((await previewTest()).outcome,'denied')
+      assert.deepEqual(calls,['desktopCapture','desktopPreviewShow','desktopPreviewClose'])
+      p.run('delete from kit_denials where member=? and resource=?',member,candidateSource)
+      calls=[]
+      revokeDuringReveal=false
+      loseRevealReply=true
+      assert.notEqual((await previewTest()).outcome,'ok')
+      assert.deepEqual(calls,['desktopCapture','desktopPreviewShow','desktopPreviewClose'])
     } finally {
       p.db.close()
       await rm(base, { recursive: true, force: true })

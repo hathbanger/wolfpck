@@ -393,7 +393,7 @@ export function chatMergeStatuses(p: Pack, watch: string | null = null) {
     left join watch_merge m on m.watch=w.id
     join active_threads h on h.id=e.thread and h.owner=w.member
     where receipt.stamp like 'owner-merge:%' and e.author='owner' and e.kind='text'
-    and h.peer is null and not exists(select 1 from expired_context where context=e.task)
+    and h.peer is null and not context_expired(e.task)
     and not exists(select 1 from kit_disabled where tool in ('github.watch','github.issues'))
     and not exists(select 1 from kit_denials where member=w.member and (resource in ('github.watch','github.issues') or resource in (select value from json_each(w.resources))))
     and not exists(select 1 from json_each(w.resources) r where not exists(select 1 from kit_sources where id=r.value))
@@ -451,7 +451,7 @@ function chatMergeInstruction(p: Pack, task: Row) {
   const ownerEvent = p.rows(`select e.id,e.body from events e join active_threads h on e.thread=h.id
     where e.thread=? and e.task=? and e.author='owner' and e.kind='text'
     and h.owner=? and h.peer is null and h.id not in(select id from groups)
-    and not exists(select 1 from expired_context where context=e.task) order by e.rowid desc limit 1`,
+    and not context_expired(e.task) order by e.rowid desc limit 1`,
     task.thread,task.id,task.owner)[0]
   if (!ownerEvent) return
   const {text,request,appContext:selected} = JSON.parse(ownerEvent.body)
@@ -997,8 +997,48 @@ export function dispatchWatch(p: Pack, now = Date.now(), id?: string) {
     p.run('delete from watch_attempts where at<?',now-86400000)
     p.run('insert into watch_attempts values(?,?)',task,now)
     attachWakeSignals(p,w.id,task,now)
+    prunePollTasks(p)
     return task
   })
+}
+const foreignKeys = new WeakMap<Pack, {version: number, refs: Row[]}>()
+function referencing(p: Pack, table: string, own: string[]) {
+  const version = p.one('pragma schema_version').schema_version
+  const cached = foreignKeys.get(p)
+  const refs = cached && cached.version === version ? cached.refs : p.rows(`select m.name tbl,f."from" col,f."table" parent from sqlite_master m
+    join pragma_foreign_key_list(m.name) f where m.type='table' and f."table" in ('tasks','segments','roots')`)
+  if (cached?.version !== version) foreignKeys.set(p, {version, refs})
+  return refs.filter(r => r.parent === table && !own.includes(r.tbl))
+}
+function referenced(p: Pack, refs: Row[], ids: string[]) {
+  const json = JSON.stringify(ids), used = new Set<string>()
+  for (const r of refs)
+    for (const row of p.rows(`select distinct "${r.col}" id from "${r.tbl}" where "${r.col}" in (select value from json_each(?))`, json))
+      used.add(row.id)
+  return used
+}
+export function prunePollTasks(p: Pack, keep = 20, limit = 25) {
+  const candidates = p.rows(`with ranked as (select task,row_number() over (partition by watch order by rowid desc) n from github_watch_checks)
+    select t.id,t.root from ranked k join tasks t on t.id=k.task
+    where k.n>? and t.state in ('completed','failed','cancelled') limit ?`,keep,limit)
+  if (!candidates.length) return 0
+  const blocked = referenced(p, referencing(p,'tasks',['github_watch_checks','segments']), candidates.map(t => t.id))
+  const segments = p.rows('select id,task from segments where task in (select value from json_each(?))', JSON.stringify(candidates.map(t => t.id)))
+  const usedSegments = referenced(p, referencing(p,'segments',[]), segments.map(s => s.id))
+  for (const s of segments) if (usedSegments.has(s.id)) blocked.add(s.task)
+  const stale = candidates.filter(t => !blocked.has(t.id))
+  if (!stale.length) return 0
+  const ids = JSON.stringify(stale.map(t => t.id))
+  for (const table of ['segments','github_watch_checks','watch_attempts'])
+    p.run(`delete from ${table} where task in (select value from json_each(?))`, ids)
+  p.run('delete from tasks where id in (select value from json_each(?))', ids)
+  const roots = p.rows(`select r.id from roots r where r.id in (select value from json_each(?)) and r.objective like 'Check GitHub #%'
+    and not exists(select 1 from tasks where root=r.id)`, JSON.stringify([...new Set(stale.map(t => t.root))])).map(r => r.id)
+  const usedRoots = referenced(p, referencing(p,'roots',['tasks']), roots)
+  for (const r of p.rows('select coalesce(context_root,id) v from roots where coalesce(context_root,id) in (select value from json_each(?)) and context_root is not null and context_root!=id', JSON.stringify(roots)))
+    usedRoots.add(r.v)
+  p.run('delete from roots where id in (select value from json_each(?))', JSON.stringify(roots.filter(r => !usedRoots.has(r))))
+  return stale.length
 }
 // Spread periodic reads over the hour if the Pack requests more than its shared budget.
 function periodicPollDelay(p: Pack, minutes: number, desired: number) {
@@ -1357,7 +1397,12 @@ export async function runWatchCheck(
           observeTaskInbox(p,w,Number(inserted.lastInsertRowid),homebase,observationRead,state,previous)
           wakeWorkWatchesFromGitHub(p,w.id,now)
         }
-        const blocked=!!failure||!!state&&(['FAILURE','ERROR','CANCELLED'].includes(state.ci)&&(previous.ci!==state.ci||previous.head!==state.head)||state.review==='CHANGES_REQUESTED'&&previous.review!==state.review||state.mergeable==='CONFLICTING'&&previous.mergeable!==state.mergeable)
+        const blocker = state && (
+          ['FAILURE','ERROR','CANCELLED'].includes(state.ci) && (previous.ci !== state.ci || previous.head !== state.head) ? 'checks' :
+          state.review === 'CHANGES_REQUESTED' && previous.review !== state.review ? 'review' :
+          state.mergeable === 'CONFLICTING' && previous.mergeable !== state.mergeable ? 'conflict' : undefined
+        )
+        const blocked = !!failure || !!blocker
         if(!managed && inserted.changes && blocked && state)assistBlocker(p,{...w,snapshot:JSON.stringify(state)},d,stamp,now)
         if (inserted.changes && feedback?.messages.length)
           p.run('insert into watch_feedback(watch,event,detail,url) values(?,?,?,?) on conflict(watch) do update set event=excluded.event,detail=excluded.detail,url=excluded.url',w.id,inserted.lastInsertRowid,feedback.messages.join(' · '),feedback.link||null)
@@ -1378,6 +1423,7 @@ export async function runWatchCheck(
             ') · ' +
             safeMessage + (feedback?.link ? ' · [View feedback]('+feedback.link+')' : '') +
             (status === 'finished' ? '. Watch complete.' : ''),
+          watchNotice: halt ? 'stopped' : failure ? 'retry' : state?.state === 'MERGED' ? 'merged' : blocker,
           segment: seg,
         })
       }

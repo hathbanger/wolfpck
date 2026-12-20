@@ -1066,3 +1066,35 @@ test('the paired Slack DM receives only the verdict filed for its original reque
   assert.match(file?.text ?? '',/28 \/ 100/)
   assert.match(file?.text ?? '',/Missing baseline/)
 })
+
+test('Slack backs off a delivery pass that keeps failing instead of retrying every tick', {timeout:20_000}, async t => {
+  const dir = mkdtempSync(join(tmpdir(),'wolfpack-slack-backoff-'))
+  const pairing = '1234ABCD5678EF90'
+  const config = {team:'T123',pack:crypto.randomUUID(),thread:crypto.randomUUID(),pairingHash:createHash('sha256').update(pairing).digest('hex'),pairingExpires:Date.now()+60_000}
+  const event = {channel:'D123',ts:'123.456',root:'120.456',user:'U123',text:'Get PR status'}
+  writeFileSync(join(dir,'slack.json'),JSON.stringify(config),{mode:0o600})
+  writeFileSync(join(dir,'slack-bot-token'),'xoxb-fixture',{mode:0o600})
+  writeFileSync(join(dir,'slack-app-token'),'xapp-fixture',{mode:0o600})
+  const inbox = slackInbox(join(dir,'server.sqlite'),config)
+  inbox.receive({...event,text:'link '+pairing})
+  inbox.receive(event)
+  const socket = new EventTarget()
+  t.mock.method(globalThis,'WebSocket',function () { return Object.assign(socket,{close() { socket.dispatchEvent(new Event('close')) }}) })
+  t.mock.method(globalThis,'fetch',async (url: string) => {
+    if (url.endsWith('auth.test')) return Response.json({ok:true,team_id:config.team})
+    if (url.endsWith('apps.connections.open')) return Response.json({ok:true,url:'wss://fixture.slack.com'})
+    return Response.json({ok:true})
+  })
+  const failures: number[] = []
+  const bridge = slackBridge(dir,async (action) => {
+    if (action === 'slackDMMessage') return crypto.randomUUID()
+    if (action === 'slackDMReplies') { failures.push(Date.now()); throw Error('Pack is busy') }
+    return []
+  },() => true)
+  t.after(() => { bridge.close(); inbox.close(); rmSync(dir,{recursive:true,force:true}) })
+  for (let i=0;i<100 && !failures.length;i++) await delay(50)
+  await delay(9_000)
+  assert.ok(failures.length >= 2 && failures.length <= 3, 'failed passes: ' + failures.length)
+  const gaps = failures.slice(1).map((at,i) => at - failures[i])
+  assert.ok(gaps.every((gap,i) => gap >= 2_000 * 2 ** i - 100), 'gaps: ' + gaps)
+})

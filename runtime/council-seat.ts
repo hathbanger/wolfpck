@@ -45,7 +45,7 @@ export function loadSeat(p: Pack, input: unknown) {
             "select a.binding from council_members m join active_agents a on a.id=m.id where m.council=? and m.chair=1",
             a.council,
           )[0]?.binding) ??
-        p.rows('select binding from active_agents order by rowid desc limit 1')[0]?.binding
+        p.rows('select binding from agents where id in (select id from active_agents) order by rowid desc limit 1')[0]?.binding
       if (!binding) throw Error('Add an agent to this Pack first so the seat can use its model.')
       const thread = p.agent(seat.name, seat.role, seat.name[0].toUpperCase(), JSON.parse(binding))
       member = p.one('select owner from threads where id=?', thread).owner

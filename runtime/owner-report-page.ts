@@ -3,6 +3,7 @@ import type { Pack } from './store.ts'
 import { scrub } from './credential-redaction.ts'
 import { ownerReportIntent, publicPageCreationIntent } from './report-intent.ts'
 import { pageBody, pageLinks } from './pages.ts'
+import { commandCenterPack } from './command-center-id.ts'
 
 // Owner results do not participate in public Page routes, lists or fan-out.
 export const ownerReportPageSchema = `
@@ -15,15 +16,35 @@ export const ownerReportPageSchema = `
 
 export const substantialOwnerOutput = (text: string) => text.trim().split(/\s+/u).length > 180
 
+function reportInstruction(text: string) {
+  return text.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`|^>[^\n]*/gmu, ' ')
+}
+
+export function ownerReportReceiptOnly(text: string) {
+  const instruction = reportInstruction(text)
+  return instruction.split(/[.!?;\n]+/u).some(clause => {
+    const request = clause.trim().replace(/^(?:in (?:this|the) (?:(?:slack|telegram) )?(?:thread|chat)|here|for (?:slack|telegram))\s*,?\s*/iu, '')
+    return /^(?:(?:please|initially|now|then|also)\s+)*(?:(?:can|could|will|would)\s+you\s+)?(?:send|post|reply|respond|return|give|provide)\s+(?:(?:me|here|with)\s+)*(?:just|only)\s+(?:(?:a|an|the)\s+)?(?:(?:one[- ]line|single[- ]line|short|brief|concise)\s+)?(?:outcome|summary|confirmation|receipt|acknowledg(?:e)?ment)\b/iu.test(request)
+  })
+}
+
 export function ownerReportDirective(text: string) {
-  const instruction = text.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`|^>[^\n]*/gmu, ' ')
-  if (/\b(?:in (?:this )?chat(?: only| instead)?|here in (?:the )?chat|(?:do not|don['’]t) (?:publish|use|make) (?:a |the )?(?:wolfpack )?page)\b/iu.test(instruction)) return 'chat'
+  const instruction = reportInstruction(text)
+  const noPage = /\b(?:do not|don['’]t|never)\s+(?:publish|use|make|create|generate|save|write|deliver)\s+(?:(?:a|an|the|my)\s+)?(?:(?:authenticated|private)\s+)?(?:wolfpack\s+)?pages?\b/iu.test(instruction)
+  const inlineOnly = /\b(?:in (?:this )?chat (?:only|instead)|here in (?:the )?chat only)\b/iu.test(instruction)
+  if (noPage || inlineOnly) return 'chat'
   const intent = ownerReportIntent(instruction)
   const report = intent === 'format' || intent === 'request'
   const publicDestination = report && /\b(?:in|on|as|to) (?:a |the )?public (?:wolfpack )?page\b/iu.test(instruction)
   const publicPageRequest = publicPageCreationIntent(instruction)
+  const explicitPage = publicPageRequest || /\b(?:in|on|as|to|into|create|make|publish|write|deliver)\s+(?:me\s+)?(?:(?:a|an|the|my)\s+)?(?:(?:authenticated|private|public)\s+)?(?:wolfpack\s+)?page\b/iu.test(instruction)
+  const chatOutput = /\b(?:in (?:this )?chat(?: only| instead)?|here in (?:the )?chat)\b/iu.test(instruction)
+  if (chatOutput && !(explicitPage && ownerReportReceiptOnly(text))) return 'chat'
   if ((publicDestination || publicPageRequest) &&
       !/\b(?:not|never|private|internal|owner.only|if|unless|provided(?: that)?|subject to|(?:once|after|when) (?:approved|approval|authorized|authorization|confirmed|confirmation)|do not|don['’]t)\b/iu.test(instruction)) return 'public'
+  const inlineOutput = /\b(?:simple|quick)\s+(?:request|question|ask)\b/iu.test(instruction) ||
+    /\b(?:in|into|as|with)\s+(?:(?:a|an|the|one|two|three|four|five|six|seven|eight|nine|ten|\d+|separate|distinct|individual|markdown)\s+){0,4}code\s+blocks?\b/iu.test(instruction)
+  if (!explicitPage && inlineOutput) return 'chat'
   if (report) return 'page'
 }
 
@@ -31,7 +52,7 @@ type Task = { id: string; thread: string; owner: string; root: string }
 
 export function ownerReportDelivery(p: Pack, task: Task) {
   const events = p.rows(`select e.id,json_extract(e.body,'$.text') text,json_extract(e.body,'$.ownerReportAuthorized') authorized,
-    json_extract(e.body,'$.ownerPageRequired') required from events e
+    json_extract(e.body,'$.ownerPageRequired') required,json_extract(e.body,'$.chiefConnector') connector from events e
     join app_threads h on h.id=e.thread and h.owner=? and h.peer is null
     where e.task=? and e.thread=? and e.author='owner' and e.kind='text'
       and not exists(select 1 from hidden_messages where event=e.id)
@@ -43,7 +64,7 @@ export function ownerReportDelivery(p: Pack, task: Task) {
     const next = ownerReportDirective(event.text)
     format = next === 'public' && event.authorized !== 1 ? 'page' : next ?? format
   }
-  return { source: String(events[0].id), format }
+  return { source: String(events[0].id), format: format ?? (events[0].connector ? 'chat' as const : undefined) }
 }
 
 export function matchingPublicReportPage(p: Pack, task: Task, result: string) {
@@ -76,18 +97,50 @@ export function saveOwnerReportPage(p: Pack, task: Task, segment: string, source
 
 export function readOwnerReportPage(p: Pack, id: string, deviceScope?: { thread: string }) {
   if (!/^[\da-f]{48}$/u.test(id)) return
+  // Chief's private connector bridge persists the pinned owner's identity on
+  // the source event. Device reads can trust that provenance in Command Center.
+  // Publication authorization still uses ownerReportAuthorized separately.
   return p.rows(`select r.id,r.task,r.root,r.source,r.segment,r.result,r.created
     from owner_report_pages r join tasks t on t.id=r.task and t.root=r.root
     join events e on e.id=r.source and e.task=t.id and e.thread=t.thread and e.author='owner'
     join segments s on s.id=r.segment and s.task=t.id and s.thread=t.thread
     join active_threads h on h.id=t.thread and h.owner=t.owner and h.peer is null
     where r.id=? and not exists(select 1 from groups where id=h.id)
-      and (? is null or (t.thread=? and e.kind='text' and json_extract(e.body,'$.ownerReportAuthorized')=1))
-      and not exists(select 1 from expired_context where context=s.id)
-      and not exists(select 1 from expired_source_tasks where task=t.id)
+      and (? is null or (t.thread=? and e.kind='text' and (
+        json_extract(e.body,'$.ownerReportAuthorized')=1 or
+        (?=1 and json_type(e.body,'$.chiefConnector')='text'))))
+      and not context_expired(s.id)
+      and not expired_task(t.id)
       and not exists(select 1 from hidden_messages where event in (e.id,r.recovered_event))
       and not exists(select 1 from events receipt join hidden_messages hidden on hidden.event=receipt.id
-        where receipt.task=r.task and receipt.author=t.owner and json_extract(receipt.body,'$.ownerPage')=r.id)`, id, deviceScope?.thread ?? null, deviceScope?.thread ?? null)[0]
+        where receipt.task=r.task and receipt.author=t.owner and json_extract(receipt.body,'$.ownerPage')=r.id)`, id, deviceScope?.thread ?? null, deviceScope?.thread ?? null, Number(p.id===commandCenterPack))[0]
+}
+
+export function ownerPageCopyIntent(text: string) {
+  const directive = ownerReportDirective(text)
+  if (directive === 'page' || directive === 'public') return
+  const request = text.trim()
+  const copy = /^(?:(?:please|also|actually|now|just)[,\s]+)*(?:(?:can|could|will|would)\s+you\s+)?(?:(?:please|just)\s+)*(?:put|paste|return|repeat|copy|show|give)\s+(?:me\s+)?(?:this|that|it|(?:the|your|my)\s+(?:(?:full|complete|exact|saved|preceding|original|two)\s+){0,5}(?:report|result|answer|output|code blocks?))\b/iu.exec(request)
+  if (!copy) return
+  const plainCopy = /^\s*(?:(?:here(?: in (?:this |the )?chat)?|in (?:this |the )?chat)(?: only)?\s*)?(?:please\s*)?[.!?]*$/iu.test(request.slice(copy[0].length))
+  const exactCopy = (directive === 'chat' || /\bhere\b/iu.test(request)) && /\b(?:exact|verbatim|unchanged)\b/iu.test(request) &&
+    !/\b(?:but|except|summarize|summarise|shorten|shorter|rewrite|translate|redact|compare|explain|change|edit|adjust|update|correct|extract)\b/iu.test(request)
+  return plainCopy || exactCopy
+}
+
+/** An authenticated owner can copy an already delivered Page back into its own chat. */
+export function replaySelectedOwnerPage(p: Pack, thread: string, event: string, key: string, text: string) {
+  if (!ownerPageCopyIntent(text)) return
+  const row = p.rows(`select e.task,e.author,json_extract(e.body,'$.ownerPage') page from events e
+    join tasks t on t.id=e.task and t.thread=e.thread and t.owner=e.author
+    where e.id=? and e.thread=? and e.kind='text' and t.state='completed'
+      and not exists(select 1 from hidden_messages where event=e.id)`,event,thread)[0]
+  if (typeof row?.page !== 'string') return
+  const saved = readOwnerReportPage(p,row.page,{thread})
+  if (!saved || saved.task !== row.task) return
+  const id = p.event(thread,row.task,'owner','text',{text,requestKey:key,selectedResult:event},key)
+  p.event(thread,row.task,row.author,'text',{text:saved.result,selectedResult:event,defaultView:'full'})
+  return {id,task:row.task}
 }
 
 

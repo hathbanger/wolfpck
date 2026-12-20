@@ -26,7 +26,7 @@ create table if not exists slack_report_requests(
   source_text text not null, card text references cards, source_page text references pages,
   source_reply text references events, approved_answer text,
   readiness_routine text references chat_routines, readiness_instruction text,
-  repository text, retry_at integer, attempts integer not null default 0
+  repository text, retry_at integer, attempts integer not null default 0, route_revision text
 );
 create table if not exists slack_report_routines(
   routine text primary key references chat_routines, owner_event text not null unique references events,
@@ -41,7 +41,7 @@ create table if not exists slack_report_deliveries(
 // Only the primary operator channel is eligible, never notes or monitoring.
 function policyMatches(p: Pack, target: SlackReportDestination) {
   const policy = currentSlackChannel(p, target)
-  return policy?.id === target.channel && policy.app === target.app && policy.bot === target.bot
+  return policy?.id === target.channel && policy.app === target.app && policy.bot === target.bot && (!policy.name || policy.name === target.name)
 }
 
 const authorized = `
@@ -62,8 +62,8 @@ const authorized = `
     join events reply on reply.id=q.source_reply and reply.task=report.id and reply.thread=t.thread and reply.author=t.owner and reply.kind='text'
       and reply.rowid<e.rowid and instr(json_extract(reply.body,'$.text'),'/p/'||pg.token)>0
       and not exists(select 1 from hidden_messages where event=reply.id)
-      and not exists(select 1 from expired_source_tasks where task=report.id)
-      and not exists(select 1 from expired_context where context=json_extract(reply.body,'$.segment'))
+      and not expired_task(report.id)
+      and not context_expired(json_extract(reply.body,'$.segment'))
     join events a on a.task=t.id and a.thread=t.thread and a.author='owner' and a.kind='text' and e.rowid<a.rowid
       and json_extract(a.body,'$.request')=c.id and json_extract(a.body,'$.text')=json_extract(c.answer,'$.answer')
     where t.state='completed' and q.event=e.id and q.task=t.id and q.source_text=json_extract(e.body,'$.text')

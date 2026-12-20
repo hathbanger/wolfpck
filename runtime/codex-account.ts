@@ -1,7 +1,8 @@
 import type { ReasoningEffort } from './providers.ts'
 import { nativeToolReply } from './toolkit/native-wire.ts'
+import { steerNativeTurn } from './deployment-steering.ts'
 import { runtimeChild } from './runtime-children.ts'
-import { rateLimitSummary, turnUsageTracker, type RateLimits } from './model-usage.ts'
+import { carryUsage, rateLimitSummary, turnCheckpointLimit, turnInputBudget, turnUsageTracker, type RateLimits, type TurnCheckpoint } from './model-usage.ts'
 import { codexPolicy, run } from './sandbox.ts'
 import { suspendsForTeam } from './toolkit/adapters.ts'
 import type { DesktopImageReceipt } from './toolkit/host.ts'
@@ -43,6 +44,7 @@ import { readConsultationReply, type Teammate } from './consultation.ts'
 import { AccountToolArgumentsError, readAccountPacket } from './account-packet.ts'
 import { AccountDeadlineError, IncompleteAccountTurn, accountSignInNeeded, accountSignInExpired, accountReadUnavailable, accountTurnBusy, expiredCodexLogin } from './account-errors.ts'
 import { codexSandbox, codexServer, workspaceFlags } from './codex.ts'
+import { lowPriority } from './agent-priority.ts'
 import { sessionDynamicTools, registered, directTools, toolCall, toolCallInput, toolFind } from './toolkit/native-wire.ts'
 import { awakeNow } from './awake-clock.ts'
 
@@ -260,7 +262,7 @@ export function assertAccountIdle(packDir: string, owner: string, build?: string
   )
     throw Error(accountTurnBusy)
 }
-function accountConfig(catalog: string, dir: string) {
+function accountConfig(catalog: string, dir: string, state = dir) {
   const args: string[] = []
   for (const [k, v] of Object.entries({
     model_catalog_json: catalog,
@@ -270,7 +272,7 @@ function accountConfig(catalog: string, dir: string) {
     project_doc_max_bytes: 0,
     'tools.update_plan.enabled': false,
     'tools.experimental_request_user_input.enabled': false,
-    sqlite_home: dir,
+    sqlite_home: state,
     log_dir: dir,
     'analytics.enabled': false,
     check_for_update_on_startup: false,
@@ -285,10 +287,10 @@ function accountConfig(catalog: string, dir: string) {
     'skip_host_skill_discovery',
   ]
 }
-export function accountFlags(model: string, catalog: string, dir: string, sandbox: ReturnType<typeof codexSandbox> = 'read-only') {
+export function accountFlags(model: string, catalog: string, dir: string, sandbox: ReturnType<typeof codexSandbox> = 'read-only', state = dir) {
   return [
     'exec', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check',
-    '--json', '-s', sandbox, '-m', model, ...accountConfig(catalog, dir),
+    '--json', '-s', sandbox, '-m', model, ...accountConfig(catalog, dir, state),
   ]
 }
 export function textOnlyCatalog(
@@ -340,7 +342,7 @@ type AccountInput = {
   prior?: string
   seed?: string
   ephemeral?: boolean
-  ceremony?: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation'
+  ceremony?: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation'
   documentEdit?: boolean
   teammates?: Teammate[]
   draftRecipient?: string
@@ -353,6 +355,9 @@ type AccountInput = {
   opened: (id: string) => void
   whisper?: (fragment: string, kind: 'say' | 'think') => void
   thought?: (summary: unknown) => void
+  publicUpdate?: (text: string) => void
+  bindSteer?: (send: (text: string) => Promise<string>) => (() => void) | undefined
+  checkpoint?: (state: TurnCheckpoint) => void
   toolkit?: Omit<AccountToolkit, 'desktopImageStillShared'> & Partial<Pick<AccountToolkit, 'desktopImageStillShared'>>
 }
 
@@ -386,51 +391,151 @@ export async function accountAppServerTurn(input: AccountInput) {
   }
   const catalog = join(home,'chat-model.json')
   writeFileSync(catalog,JSON.stringify(textOnlyCatalog(input.model,false,'',selected.images)),{mode:0o600})
+  return appServerTaskTurn(input,{
+    opts:{cwd:home,model:input.model,modelProvider:'openai',approvalPolicy:'never',sandbox:'read-only',
+      baseInstructions:input.system+'\n'+(input.workspaceInstructions ?? '')+
+        '\nUse the available Wolfpack tools while an authorized step can advance the assignment. Return the final answer as text.'+
+        (input.thought ? ' Before you start a new step with tools, write one very short sentence, under 12 words, about what you are checking. The owner sees these as breadcrumbs while you work, so dry humor is welcome. Never name tools or commands.' : '')},
+    open:(notify,dynamic)=>codexServer(bin,home,home,[...accountConfig(catalog,home),'-c','cli_auth_credentials_store="file"'],
+      notify,home,dynamic,args=>{
+        const child = spawnAccount(input,bin,profile,lock,home,home,args)
+        return {child,stop:()=>child.stdio[3]!.destroy()}
+      }),
+    verify:async rpc=>{
+      const {account} = await rpc('account/read',{refreshToken:false})
+      if (account?.type !== 'chatgpt' || !account.email || account.email !== session.account.email ||
+          account.planType !== session.account.planType)
+        throw Error('The file-backed ChatGPT login differs from the active Codex account.')
+    },
+  })
+}
+
+type AppServer = Pick<ReturnType<typeof codexServer>, 'rpc' | 'init' | 'close' | 'exited'>
+export type CheckpointOperation = { tool: string; outcome: string; summary: string; receipt?: string }
+
+const clip = (text: string, max: number) => text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text
+
+export function checkpointPrompt(state: { objective: string; messages: string[]; operations: CheckpointOperation[]; input: number; last: boolean }) {
+  const objective = state.objective.length > 12_000
+    ? state.objective.slice(0, 4_000) + '\n…\n' + state.objective.slice(-8_000)
+    : state.objective
+  return [
+    'Wolfpack checkpointed this task after the turn read ' + state.input + ' input tokens. The earlier context was compacted. Continue the same task from this state and finish it.',
+    'Objective (the original request):\n' + objective,
+    state.messages.length
+      ? 'Your latest progress notes and decisions:\n' + state.messages.map(m => '- ' + m).join('\n')
+      : 'You had not written progress notes yet.',
+    state.operations.length
+      ? 'Operations Wolfpack already executed in this task. Their side effects are done. Use these results and do not run a completed write again:\n' +
+        state.operations.map(o => '- ' + o.tool + ': ' + o.outcome + (o.receipt ? ' (receipt ' + o.receipt + ')' : '') + (o.summary ? ' — ' + o.summary : '')).join('\n')
+      : 'Wolfpack had not executed any operations in this task yet.',
+    'Read state again only when you need fresh evidence.' +
+      (state.last ? ' This is the final checkpoint for this turn. Finish with the evidence you have and report any unfinished work.' : ''),
+  ].join('\n\n')
+}
+
+function operationNote(call: {tool?: unknown; arguments?: unknown}, reply: unknown): CheckpointOperation {
+  const args = call.arguments as {tool?: unknown} | undefined
+  let tool = typeof call.tool === 'string' ? call.tool : 'unknown'
+  try { tool = registered(tool) } catch {}
+  if (tool === toolCall && typeof args?.tool === 'string') tool = args.tool.replace(/^pack_/, '')
+  let meta: {id?: unknown; outcome?: unknown; summary?: unknown} = {}
+  try { meta = JSON.parse((reply as {contentItems?: {text?: string}[]}).contentItems?.[0]?.text ?? '{}') } catch {}
+  return {
+    tool,
+    outcome: typeof meta.outcome === 'string' ? meta.outcome : 'unknown',
+    summary: typeof meta.summary === 'string' ? clip(meta.summary.replace(/\s+/g, ' ').trim(), 300) : '',
+    ...(typeof meta.id === 'string' ? {receipt: meta.id} : {}),
+  }
+}
+
+export async function appServerTaskTurn(input: AccountInput, setup: {
+  opts: Record<string, unknown>
+  open: (notify: (method: string, params: any) => void, dynamic: (call: any) => Promise<unknown>) => AppServer
+  verify?: (rpc: AppServer['rpc']) => Promise<void>
+}) {
+  const toolkit = input.toolkit
+  if (!toolkit || (input.prior && !nativeId.test(input.prior))) throw Error('Invalid Codex toolkit session')
   const allowed = new Map(toolkit.tools.map(tool=>[tool.id,tool]))
   const tools = sessionDynamicTools(toolkit).flatMap(spec=>{
     const tool = allowed.get(registered(spec.name))
     return tool ? [{name:spec.name,description:tool.description,inputSchema:{...spec.inputSchema,properties:tool.fields}}] : []
   })
-  const done = Promise.withResolvers<string>()
-  done.promise.catch(()=>{})
+  let ended = Promise.withResolvers<string>()
+  let compacted: ReturnType<typeof Promise.withResolvers<void>> | undefined
   let thread = '', turn = '', text = ''
+  let unbind: (() => void) | undefined
+  let steering: Promise<string> | undefined
   let rateLimits: RateLimits | undefined
   const usage = turnUsageTracker()
   const calls = new Map<string,Promise<unknown>>()
-  const app = codexServer(bin,home,home,[...accountConfig(catalog,home),'-c','cli_auth_credentials_store="file"'],
-    (method,params)=>{
-      if (method==='account/rateLimits/updated') rateLimits = rateLimitSummary(params?.rateLimits) ?? rateLimits
-      if (params?.threadId!==thread || !thread) return
-      if (method==='turn/started') turn=params.turn.id
-      if (params.turnId!==turn && method!=='turn/completed') return
-      if (method==='thread/tokenUsage/updated') usage.observe(params.tokenUsage)
-      if (input.whisper && typeof params.delta==='string' &&
-          (method==='item/agentMessage/delta' || method==='item/reasoning/summaryTextDelta' || method==='item/reasoning/textDelta'))
-        input.whisper(params.delta, method==='item/agentMessage/delta' ? 'say' : 'think')
-      if (method==='item/completed' && params.item?.type==='reasoning') input.thought?.(params.item.summary)
-      if (method==='item/completed' && params.item?.type==='agentMessage') {
-        if (params.item.phase==='commentary') input.thought?.(params.item.text)
-        text=params.item.text
-        input.whisper?.('\n\n','say')
+  const operations: CheckpointOperation[] = []
+  let awaitingTaskTurn = false
+  const stopSteering = () => {
+    unbind?.()
+    unbind = undefined
+  }
+  const messages: string[] = []
+  let spent = 0, interrupting = false
+  const note = (message: string) => {
+    const line = clip(message.replace(/\s+/g, ' ').trim(), 1_200)
+    if (line) messages.splice(0, Math.max(0, messages.push(line) - 6))
+  }
+  const app: AppServer = setup.open((method,params)=>{
+    if (method==='account/rateLimits/updated') rateLimits = rateLimitSummary(params?.rateLimits) ?? rateLimits
+    if (params?.threadId!==thread || !thread) return
+    if (method==='turn/started' && typeof params.turn?.id === 'string') {
+      turn = params.turn.id
+      if (awaitingTaskTurn) {
+        awaitingTaskTurn = false
+        const expected = turn
+        unbind = input.bindSteer?.(async text => {
+          input.signal.throwIfAborted()
+          if (!unbind || turn !== expected) throw Error('The active Codex turn changed.')
+          steering = race(steerNativeTurn(app.rpc, thread, expected, text))
+          return steering
+        })
       }
-      if (method==='turn/completed' && params.turn?.id===turn) {
-        if (params.turn.status==='completed' && text) done.resolve(text)
-        else done.reject(new IncompleteAccountTurn('Codex stopped before returning a complete reply. Retry the task.'))
+    }
+    if (method==='thread/compacted' || (method==='item/completed' && params.item?.type==='contextCompaction')) compacted?.resolve()
+    if (params.turnId!==turn && method!=='turn/completed') return
+    if (method==='thread/tokenUsage/updated') {
+      usage.observe(params.tokenUsage)
+      if (!interrupting && !compacted && (usage.usage()?.input ?? 0) - spent > turnInputBudget) {
+        interrupting = true
+        stopSteering()
+        void app.rpc('turn/interrupt',{threadId:thread,turnId:turn}).catch(()=>{})
       }
-    },home,async call=>{
-      input.signal.throwIfAborted()
-      if (!thread || !turn || call.threadId!==thread || call.turnId!==turn || call.namespace ||
-          typeof call.callId!=='string' || !call.callId || call.callId.length>180)
-        throw Error('Mismatched native session')
-      const existing = calls.get(call.callId)
-      if (existing) return existing
-      const result = accountToolReply(toolkit,allowed,call.tool,call.arguments,call.callId)
-      calls.set(call.callId,result)
-      return result
-    },args=>{
-      const child = spawnAccount(input,bin,profile,lock,home,home,args)
-      return {child,stop:()=>child.stdio[3]!.destroy()}
+    }
+    if (input.whisper && typeof params.delta==='string' &&
+        (method==='item/agentMessage/delta' || method==='item/reasoning/summaryTextDelta' || method==='item/reasoning/textDelta'))
+      input.whisper(params.delta, method==='item/agentMessage/delta' ? 'say' : 'think')
+    if (method==='item/completed' && params.item?.type==='reasoning') input.thought?.(params.item.summary)
+    if (method==='item/completed' && params.item?.type==='agentMessage') {
+      if (params.item.phase==='commentary') input.publicUpdate?.(params.item.text)
+      else text=params.item.text
+      if (typeof params.item.text==='string') note(params.item.text)
+      input.whisper?.('\n\n','say')
+    }
+    if (method==='turn/completed' && params.turn?.id===turn) {
+      stopSteering()
+      ended.resolve(String(params.turn.status))
+      compacted?.resolve()
+    }
+  },async call=>{
+    input.signal.throwIfAborted()
+    if (!thread || !turn || call.threadId!==thread || call.turnId!==turn || call.namespace ||
+        typeof call.callId!=='string' || !call.callId || call.callId.length>180)
+      throw Error('Mismatched native session')
+    const existing = calls.get(call.callId)
+    if (existing) return existing
+    const result = accountToolReply(toolkit,allowed,call.tool,call.arguments,call.callId).then(reply=>{
+      operations.splice(0, Math.max(0, operations.push(operationNote(call,reply)) - 40))
+      return reply
     })
+    calls.set(call.callId,result)
+    return result
+  })
   const stopped = app.exited.then((code)=>{
     input.signal.throwIfAborted()
     if (code===124) throw new AccountDeadlineError()
@@ -438,37 +543,61 @@ export async function accountAppServerTurn(input: AccountInput) {
     throw new IncompleteAccountTurn('Codex stopped before returning a complete reply. Retry the task.')
   })
   stopped.catch(()=>{})
+  const race = <T>(step: Promise<T>) => Promise.race([step,stopped])
   const abort = ()=>void app.close()
   input.signal.addEventListener('abort',abort,{once:true})
   if (input.signal.aborted) abort()
   try {
-    await Promise.race([app.init(),stopped])
-    const {account} = await Promise.race([app.rpc('account/read',{refreshToken:false}),stopped])
-    if (account?.type !== 'chatgpt' || !account.email || account.email !== session.account.email ||
-        account.planType !== session.account.planType)
-      throw Error('The file-backed ChatGPT login differs from the active Codex account.')
-    const opts={cwd:home,model:input.model,modelProvider:'openai',approvalPolicy:'never',sandbox:'read-only',
-      baseInstructions:input.system+'\n'+(input.workspaceInstructions ?? '')+
-        '\nUse the available Wolfpack tools while an authorized step can advance the assignment. Return the final answer as text.'+
-        (input.thought ? ' Before you start a new step with tools, write one short sentence saying what you are checking and why.' : '')}
-    const started = await Promise.race([input.prior
-      ? app.rpc('thread/resume',{...opts,threadId:input.prior})
-      : app.rpc('thread/start',{...opts,dynamicTools:tools}),stopped])
+    await race(app.init())
+    if (setup.verify) await race(setup.verify(app.rpc))
+    const started = await race(input.prior
+      ? app.rpc('thread/resume',{...setup.opts,threadId:input.prior})
+      : app.rpc('thread/start',{...setup.opts,dynamicTools:tools}))
     thread = started.thread.id
     if (!nativeId.test(thread) || (input.prior && input.prior!==thread)) throw Error('Codex checkpoint mismatch')
     input.opened(thread)
     input.signal.throwIfAborted()
     input.reserve()
-    await Promise.race([app.rpc('turn/start',{threadId:thread,...(input.effort && {effort:input.effort}),...(input.thought && {summary:'concise'}),input:[
+    let prompt: unknown[] = [
       {type:'text',text:input.prompt,text_elements:[]},
       ...(input.images ?? []).map(i=>({type:'image',url:'data:'+i.mimeType+';base64,'+i.data})),
-    ]}),stopped])
-    const answer = await Promise.race([done.promise,stopped])
-    return {id:thread,text:answer,draft:undefined,usage:usage.usage(),context:usage.context(),rateLimits}
+    ]
+    for (let checkpoints = 0; ; checkpoints++) {
+      ended = Promise.withResolvers<string>()
+      text = ''
+      awaitingTaskTurn = true
+      await race(app.rpc('turn/start',{threadId:thread,...(input.effort && {effort:input.effort}),...(input.thought && {summary:'concise'}),input:prompt}))
+      const status = await race(ended.promise)
+      // Settle the receiving RPC before the engine advances to another turn.
+      await steering?.catch(() => {})
+      steering = undefined
+      if (text && status==='completed') return {id:thread,text,draft:undefined,usage:usage.usage(),context:usage.context(),rateLimits}
+      if (status!=='interrupted' || !interrupting) throw new IncompleteAccountTurn('Codex stopped before returning a complete reply. Retry the task.')
+      await Promise.allSettled(calls.values())
+      const read = usage.usage()?.input ?? 0
+      if (checkpoints>=turnCheckpointLimit)
+        throw carryUsage(new IncompleteAccountTurn('Codex stopped this turn after it read ' + read + ' input tokens across ' + (checkpoints+1) +
+          ' checkpoints. Review the progress and completed operations before retrying.'), usage.usage())
+      input.signal.throwIfAborted()
+      input.checkpoint?.({thread,checkpoint:checkpoints+1,input:read,budget:turnInputBudget,operations:operations.length})
+      const interrupted = turn
+      compacted = Promise.withResolvers<void>()
+      ended = Promise.withResolvers<string>()
+      await race(app.rpc('thread/compact/start',{threadId:thread}))
+      await race(compacted.promise)
+      if (turn!==interrupted && await race(ended.promise)!=='completed')
+        throw new IncompleteAccountTurn('Codex could not compact this task at its input budget. Retry the task.')
+      compacted = undefined
+      spent = usage.usage()?.input ?? 0
+      interrupting = false
+      input.signal.throwIfAborted()
+      prompt = [{type:'text',text:checkpointPrompt({objective:input.prompt,messages,operations,input:read,last:checkpoints+1>=turnCheckpointLimit}),text_elements:[]}]
+    }
   } catch (e) {
     if (input.signal.aborted && e && typeof e === 'object') Object.assign(e,{usage:usage.usage(),rateLimits})
     throw e
   } finally {
+    unbind?.()
     input.signal.removeEventListener('abort',abort)
     await app.close()
   }
@@ -621,6 +750,13 @@ async function accountStep(input: AccountInput) {
     rmSync(scratch, {recursive:true, force:true})
   }
 }
+export function accountState(profile: string, home: string) {
+  const work = profile + '.codex-work'
+  if (home.startsWith(work + '/')) return home
+  const state = join(work, 'account-state')
+  mkdirSync(state, { recursive: true, mode: 0o700 })
+  return state
+}
 function accountStorage(input: AccountInput) {
   const lock = accountRunLock(input.packDir, input.owner, input.isolatedBuild ? input.thread : undefined)
   mkdirSync(dirname(lock),{recursive:true,mode:0o700})
@@ -669,7 +805,7 @@ function spawnAccount(input: AccountInput, bin: string, profile: string, lock: s
   const child = run(codexPolicy(profile, account.startsWith(profile + '/') ? account : undefined), {
     argv: [bin, ...args],
     guard: { file: guardPath, lock, timeoutMs: remainingMs },
-    launch: (command, argv) => spawn(command, argv, {
+    launch: (command, argv) => spawn(...lowPriority(command, argv), {
       cwd,env:{PATH:'/usr/bin:/bin',HOME:dir,CODEX_HOME:home},stdio:['pipe','pipe','ignore','pipe'],
     }),
   })
@@ -688,6 +824,7 @@ async function runAccountStep(input: AccountInput, paths: string[]) {
     throw Error('This model does not accept images. Choose an image-capable model in this chat and retry the message.')
   const {profile,lock,dir} = accountStorage(input)
   const home = input.ceremony === 'conversation' ? conversationHome(profile, input.ephemeral) : accountHome()
+  const state = accountState(profile, home)
   const catalog = join(dir, 'chat-model.json'),
     temp = catalog + '.' + randomUUID()
   writeFileSync(
@@ -707,7 +844,7 @@ async function runAccountStep(input: AccountInput, paths: string[]) {
   )
   renameSync(temp, catalog)
   const args = [
-    ...accountFlags(input.model, catalog, dir, codexSandbox(input.cwd, input.toolkit)),
+    ...accountFlags(input.model, catalog, dir, codexSandbox(input.cwd, input.toolkit), state),
     ...(input.effort ? ['-c','model_reasoning_effort='+JSON.stringify(input.effort)] : []),
     ...workspaceFlags(input.cwd),
   ]
@@ -788,7 +925,7 @@ export async function stagedLinuxAccountTurn(input: Pick<AccountInput, 'model' |
         ...accountFlags(input.model, home + '/catalog.json', home),
         '-c', 'cli_auth_credentials_store="file"', '--cd', home, '--ephemeral', '-'],
       guard: { file: guardPath, lock, timeoutMs: remainingMs },
-      launch: (file, args) => spawn(file, args, {
+      launch: (file, args) => spawn(...lowPriority(file, args), {
         cwd: '/', env: { PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
       }),
     }))
@@ -878,6 +1015,6 @@ async function readAccountTurn(input: Pick<AccountInput, 'signal' | 'prior' | 'o
 }
 
 // The Pack planner shares the account supervisor and has its own session and read broker.
-export function ceremonyTurn(input: AccountInput & { ceremony: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' }) {
+export function ceremonyTurn(input: AccountInput & { ceremony: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' }) {
   return accountStep(input)
 }

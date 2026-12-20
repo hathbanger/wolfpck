@@ -28,11 +28,12 @@ function fixture(t: test.TestContext) {
   }
   const drains: string[] = []
   let restarts = 0
-  const make = (build: [string, string[]] = ['true', []], ready = true) => serverUpdates({
-    repo: live, root, supervised: () => true, restart: () => { restarts++ }, poll: 5, drainTimeout: 200, build,
+  const colds: boolean[] = []
+  const make = (build: [string, string[]] = ['true', []], ready = true, replace?: () => Promise<void>) => serverUpdates({
+    repo: live, root, supervised: () => true, restart: ({ cold }) => { restarts++; colds.push(cold); return replace?.() }, poll: 5, drainTimeout: 200, build,
     command: async (_action, args) => { drains.push(String(args.mode)); return { ready, active: ready ? 0 : 1, expires: 1 } },
   })
-  return { live, root, commit, make, drains, restarts: () => restarts }
+  return { live, root, commit, make, drains, colds, restarts: () => restarts }
 }
 
 test('reports how far the live checkout is behind main and lists the commits', async (t) => {
@@ -75,6 +76,37 @@ test('a failed build puts the checkout back and releases the drain', async (t) =
   assert.match(u.status().last!.error!, /build failed[\s\S]*back on/)
   assert.deepEqual(f.drains.at(-1), 'cancel')
   assert.equal(f.restarts(), 0)
+})
+
+test('a replacement that does not start puts the checkout back, reverses the deploy record and releases the drain', async (t) => {
+  const f = fixture(t)
+  const from = git(f.live, 'rev-parse', 'HEAD')
+  const replacement = Promise.withResolvers<void>()
+  const u = f.make(['true', []], true, () => replacement.promise)
+  const to = f.commit('b.txt', '2', 'Add b')
+  const { done } = await u.start()
+  while (f.restarts() === 0) await new Promise(r => setTimeout(r, 10))
+  assert.equal(u.status().running?.step, 'Restarting', 'the update stays running until the replacement takes over')
+  assert.equal(JSON.parse(readFileSync(join(f.root, 'server', 'update.json'), 'utf8')).ok, true, 'the replacement reads the result')
+  replacement.reject(Error('The replacement wolfpackd did not start, so the running one kept serving.'))
+  await done
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), from)
+  assert.equal(u.status().last?.ok, false)
+  assert.match(u.status().last!.error!, /did not start[\s\S]*back on/)
+  assert.equal(JSON.parse(readFileSync(join(f.root, 'server', 'update.json'), 'utf8')).ok, false)
+  const deploys = readFileSync(join(f.root, 'console', 'engineer', 'deploys.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
+  assert.deepEqual(deploys.map(d => [d.from, d.to]), [[from, to], [to, from]])
+  assert.equal(f.drains.at(-1), 'cancel')
+  assert.deepEqual(f.colds, [false])
+})
+
+test('an update that changes the supervisor asks for a cold restart', async (t) => {
+  const f = fixture(t)
+  const u = f.make()
+  f.commit('server/supervisor.ts', 'export {}\n', 'Change the supervisor')
+  await (await u.start()).done
+  assert.equal(u.status().last?.ok, true)
+  assert.deepEqual(f.colds, [true])
 })
 
 test('runs private/deploy.mjs after the build with the server root, and a failing hook rolls back', async (t) => {
@@ -149,4 +181,63 @@ test('the installation hook runs once per private tree at startup, skips without
   assert.equal(installationHook(repo, root, line => lines.push(line)), 'failed')
   assert.equal(installationHook(repo, root, line => lines.push(line)), 'failed')
   assert.equal(lines.length, 2)
+})
+
+test('a root version-only release can update through the drain while other package edits remain blocked', async t => {
+  const f = fixture(t)
+  const manifest = (version: string, dependency = '1.0.0') => JSON.stringify({
+    name: 'wolfpack', version, dependencies: { example: dependency }, scripts: { build: 'true' },
+  })
+  const lock = (version: string, dependency = '1.0.0') => JSON.stringify({
+    name: 'wolfpack', version, lockfileVersion: 3, packages: {
+      '': { name: 'wolfpack', version, dependencies: { example: dependency } },
+      'node_modules/example': { version: dependency, integrity: 'unchanged' },
+    },
+  })
+  f.commit('package.json', manifest('0.1.1'), 'Initial package')
+  f.commit('package-lock.json', lock('0.1.1'), 'Initial lock')
+  git(f.live, 'fetch', '-q', 'origin')
+  git(f.live, 'checkout', '-q', '--detach', 'origin/main')
+  f.commit('package.json', manifest('0.2.0'), 'Bump package version')
+  const to = f.commit('package-lock.json', lock('0.2.0'), 'Bump root lock version')
+  const u = f.make()
+  assert.equal((await u.check()).dependencies, false)
+  await (await u.start()).done
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), to)
+  assert.equal(u.status().last?.ok, true)
+
+  f.commit('package.json', manifest('0.2.1', '2.0.0'), 'Change dependency')
+  f.commit('package-lock.json', lock('0.2.1', '2.0.0'), 'Change locked dependency')
+  assert.equal((await u.check()).dependencies, true)
+  await assert.rejects(u.start(), /npm ci/)
+})
+
+test('inconsistent release metadata and other manifest or lock changes remain blocked', async t => {
+  const f = fixture(t)
+  const originalManifest = { name: 'wolfpack', version: '0.1.1', scripts: { build: 'true' } }
+  const originalLock = {
+    name: 'wolfpack', version: '0.1.1', lockfileVersion: 3,
+    packages: { '': { name: 'wolfpack', version: '0.1.1' }, 'node_modules/example': { version: '1.0.0', integrity: 'before' } },
+  }
+  f.commit('package.json', JSON.stringify(originalManifest), 'Initial package')
+  f.commit('package-lock.json', JSON.stringify(originalLock), 'Initial lock')
+  git(f.live, 'fetch', '-q', 'origin')
+  git(f.live, 'checkout', '-q', '--detach', 'origin/main')
+  const u = f.make()
+  f.commit('package.json', JSON.stringify({...originalManifest, version:'0.2.0'}), 'Only one version changed')
+  assert.equal((await u.check()).dependencies, true)
+  const nextLock = { ...originalLock, version:'0.2.0', packages:{
+    ...originalLock.packages, '': {...originalLock.packages[''], version:'0.2.0'},
+  } }
+  f.commit('package-lock.json', JSON.stringify(nextLock), 'Consistent version')
+  assert.equal((await u.check()).dependencies, false)
+  f.commit('package.json', JSON.stringify({...originalManifest, version:'0.2.0', scripts:{build:'other'}}), 'Change build script')
+  assert.equal((await u.check()).dependencies, true)
+  f.commit('package.json', JSON.stringify({...originalManifest, version:'0.2.0'}), 'Restore build')
+  f.commit('package-lock.json', JSON.stringify({...nextLock, packages:{
+    ...nextLock.packages, 'node_modules/example':{version:'1.0.0',integrity:'after'},
+  }}), 'Change integrity')
+  assert.equal((await u.check()).dependencies, true)
+  f.commit('package-lock.json', '{malformed', 'Invalid lock')
+  assert.equal((await u.check()).dependencies, true)
 })

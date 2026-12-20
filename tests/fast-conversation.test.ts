@@ -1453,3 +1453,60 @@ test('authenticated report preference survives restart, is Pack-scoped and not t
   assert.deepEqual(p.guidance(newAgent,'Could you give me a report?'),[])
   assert.equal(ownerReportPreference(outside),undefined)
 })
+
+test('fast native replies read the whole selected message and link back to its owner request', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-fast-quoted-reply-'))
+  const p = new Pack(dir, uuid(), 'Quote Pack')
+  const thread = p.agent('Tally', 'Reviewer', 'T', binding)
+  const member = p.one('select owner from threads where id=?', thread).owner
+  setConversationModel(p, member, binding.model)
+  const original = 'Selected source. '+ 'Words to preserve through native reply routing. '.repeat(5)+'Important tail: five checks remain.'
+  const target = p.event(thread,null,member,'text',{text:original})
+  for(let i=0;i<14;i++) p.event(thread,null,member,'text',{text:'Decoy '+i})
+  const request = 'Make this much shorter.'
+  let calls = 0
+  const fast = new FastConversation(new Set([p]), async () => { throw Error('Unexpected broker call') }, () => {}, async (_p, _turn, _b, _s, payload) => {
+    calls++
+    const prompt = JSON.parse(payload)
+    assert.equal(prompt.quote.text,original)
+    assert.equal(prompt.request,request)
+    return {text:JSON.stringify({action:'reply',text:'Five checks remain.'})}
+  })
+  t.after(()=>{fast.stop();p.db.close();rmSync(dir,{recursive:true,force:true})})
+  const {id,worker} = p.tx(()=>acceptConversationMessage(p,thread,uuid(),request,{replyTo:target}))
+  assert.equal(worker,false)
+  fast.tick()
+  const reply = await until(async ()=>p.rows("select body from events where author=? and json_extract(body,'$.conversationTurn')=?",member,id)[0])
+  assert.equal(JSON.parse(reply.body).text,'Five checks remain.')
+  assert.deepEqual(JSON.parse(reply.body).quote,{id,author:'owner',text:request})
+  assert.equal(calls,1)
+})
+
+test('revoked native selection cannot be published or resent to the fast fallback', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'wp-fast-quote-revocation-'))
+  const p = new Pack(dir,uuid())
+  const thread = p.agent('Probe','Review source','P',{provider:'openai',model:'execution-fixture'})
+  const member = p.one('select owner from threads where id=?',thread).owner
+  setConversationModel(p,undefined,'fast-fixture')
+  let selected = '', fails = false, calls = 0
+  const fast = new FastConversation(new Set([p]),async()=>{throw Error('Unexpected broker call')},()=>{},async(_p,_turn,model,_sys,prompt)=>{
+    calls++
+    assert.equal(model.model,'fast-fixture')
+    assert.equal(JSON.parse(prompt).quote.text,'Private selected evidence.')
+    p.run('insert into hidden_messages(event) values(?)',selected)
+    if (fails) throw Error('Initial provider unavailable')
+    return {text:JSON.stringify({action:'reply',text:'Derived private reply.'})}
+  })
+  t.after(()=>{fast.stop();p.db.close();rmSync(dir,{recursive:true,force:true})})
+  for(const providerFailure of [false,true]) {
+    fails=providerFailure
+    selected=p.event(thread,null,member,'text',{text:'Private selected evidence.'})
+    const {id,worker}=p.tx(()=>acceptConversationMessage(p,thread,uuid(),'Summarize this.',{replyTo:selected}))
+    assert.equal(worker,false)
+    fast.tick()
+    await until(async()=>p.rows("select 1 from conversation_turns where id=? and state='failed'",id)[0])
+    assert.equal(p.rows("select 1 from events where author=? and json_extract(body,'$.conversationTurn')=?",member,id).length,0)
+    assert.equal(p.rows('select 1 from conversation_work where origin=?',id).length,0)
+  }
+  assert.equal(calls,2)
+})

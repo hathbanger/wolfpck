@@ -21,11 +21,11 @@
 | `agent create --pack <p> --name <n> --role <text\|@file> [--provider <p> --model <m>]` | Add an agent and print its personal chat thread. Without a binding, it uses the one most agents in the Pack share. |
 | `agent edit --pack <p> --agent <a> [--name] [--role] [--specialties] [--ownership] [--day-to-day] [--description]` | Change the profile. Fails if someone else changed the same field first. |
 | `agent archive --pack <p> --agent <a>` | Archive the agent and stop its work. |
-| `agent message --pack <p> --agent <a> --text <t>` | Send as the owner without waiting. |
-| `chat --pack <p> --agent <a> --text <t> [--wait] [--timeout <s>]` | Send to the agent's personal chat. With `--wait`, follow the reply and any work it starts, then print the result. |
+| `agent message --pack <p> --agent <a> --text <t> [--as <label>]` | Send as an operator without waiting. |
+| `chat --pack <p> --agent <a> --text <t> [--as <label>] [--wait] [--timeout <s>]` | Send to the agent's personal chat as an operator. With `--wait`, follow the reply and any work it starts, then print the result. |
 | `answer [<question id>] --pack <p> --agent <a> [--text <t>]` | List the questions waiting in that chat, or answer one. |
 | `tasks --pack <p> --agent <a> [--watch] [--timeout <s>]` | List the chat's tasks, or print each change until every task settles (exit 124 if `--timeout`, default 900 s, runs out first). |
-| `tasks cancel <id> …`, `tasks steer <id> … --text <t>` | Cancel a task, or give it a new instruction. Task ids can be prefixes. |
+| `tasks cancel <id> …`, `tasks steer <id> … --text <t> [--as <label>]` | Cancel a task, or give it a new instruction as an operator. Task ids can be prefixes. |
 | `trace <task id> --pack <p>` | The task's steps, tool calls and model usage (`taskTrace`). |
 | `group list\|create\|message --pack <p>` | List groups, create one with `--members a,b[,…] [--title t]`, or post to one with `--group <title\|id> --text <t>`. |
 | `snapshot --pack <p> [--only agents,tasks,…]` | The Pack read model the desktop renders. |
@@ -41,7 +41,20 @@
 | 6 | The work finished but its delivery is blocked or unverified. |
 | 124 | Still running when `--timeout` (default 900 s) ran out. Nothing is cancelled. |
 
-With `--json`, `chat --wait` prints `{ pack, thread, key, accepted, task, code, reply, messages, questions }`. `task` is the task the message started, or `null` for a direct reply. `chat` and `tasks --watch` wake on wolfpackd's `/v1/events` stream and poll every 1.5 s if the stream is unavailable.
+With `--json`, `chat --wait` prints `{ pack, thread, key, accepted, task, code, reply, messages, questions }`. Each message has `seq`, `id`, `author` (`owner`, `operator`, `system` or the agent's name), `text`, `turn`, `lane` and `operator`. `task` is the task the message started, or `null` for a direct reply. `chat` and `tasks --watch` wake on wolfpackd's `/v1/events` stream and poll every 1.5 s if the stream is unavailable.
+
+## Operator messages
+
+`chat`, `agent message` and `tasks steer` are for agents, scripts and CLI sessions, so they send as an **operator**, not as the owner in person. `--as <label>` names the sender (1–60 characters, default `Operator`), for example `--as "Claude Code"` or `--as "nightly triage"`.
+
+- **Authority.** The message is still stored with author `owner` and follows every owner path: the agent treats it as an instruction from the owner, it can start, steer and cancel work, and owner-only checks such as `connectedOwner` behave as before. Only the record and the reply style change.
+- **Record.** The stored event body carries `lane: "operator"` and `operator: "<label>"`. `personalChat` reads, and so `chat --json` messages, report these messages with author `operator` plus the same `lane` and `operator` fields. `chat --wait` never treats them as the agent's reply.
+- **Replies.** When an operator message triggers a turn, the agent is told the sender is an automated operator session and to answer with a short receipt (what it did or started, the verified result, any ID to follow up), not an owner-facing summary. The agent's reply to that turn carries the same `lane` and `operator` fields. A direct reply follows the message that triggered it. The result of tracked work follows the message that started the task, so an operator steering the owner's task does not hide its result from the owner.
+- **Steering.** `tasks steer` records its added instruction as an operator message. A task in a live recovery turn receives it as a recovery instruction from the named operator acting with the owner's authority.
+- **Owner notifications.** Desktop banners, iPhone push alerts, direct-answer alerts, iPhone in-app alerts and unread counts skip operator-lane messages and replies. Questions, approvals, reports and Pack Pages still notify the owner, whoever started the work.
+- **Owner learning.** Operator messages never become owner context: no standing teammate instructions, profile facts or report-delivery preference are saved from them, including during the profile backfill. Command Center and iPhone recent-chat previews show the last message outside the operator lane.
+- **Clients.** The desktop and iPhone chats fold consecutive operator-lane messages with the same label into one compact row such as `Claude Code · 3 updates`. Click or tap it to expand the messages inline. Opening a link to a message inside a folded row expands that row. The owner's own messages and normal replies look the same as before.
+- **Not operator sends.** Messages from the desktop, iPhone, Slack, Telegram and the interactive terminal chat client stay plain owner messages. Raw `run message` and `run conversationSteer` calls are unchanged; pass `--arg operator=<label>` to mark one.
 
 `chat`, `answer` and `tasks` work on personal chats through the `personalChat` command, which runs the same read, send, steer, cancel and answer logic as the terminal chat client (`runtime/terminal-chat.ts`). To post in a group chat, use `group message`. To follow a group conversation, read `snapshot` or use `run conversationState`.
 

@@ -259,3 +259,26 @@ test('public skill discovery compares publisher entries and reads description me
   )
   assert(!JSON.stringify(result).includes('Untrusted instructions'))
 })
+
+test('resident groups unresolved work by assignment and retires its review when a later attempt completes', t => {
+  const {p} = fixture(t)
+  const thread = p.agent('Rivet','Engineer','R',binding)
+  const member = p.one('select owner from threads where id=?',thread).owner
+  provisionPackResident(p)
+  const first = p.message(thread,'Resume the fixture after review')
+  const root = p.one('select root from tasks where id=?',first).root
+  p.run("update tasks set state='blocked' where id=?",first)
+  const attempt = p.task(root,member,thread,'Repeated attempt','interrupted')
+  p.run('update roots set requests=1 where id=?',root)
+  scanPackResident(p,Date.now(),true)
+  scanPackResident(p,Date.now(),true)
+  const incidents = () => p.rows("select * from pack_resident_incidents where kind='workload-review' and state='open'")
+  assert.equal(incidents().length,1)
+  assert.match(incidents()[0].detail,/Rivet.*interrupted assignment/)
+  assert.equal(incidents()[0].thread,thread)
+  assert.equal(p.one('select state from tasks where id=?',attempt).state,'interrupted')
+  p.task(root,member,thread,'Successful completion','completed')
+  scanPackResident(p,Date.now(),true)
+  assert.equal(incidents().length,0)
+  assert.equal(p.one("select state from pack_resident_incidents where kind='workload-review'").state,'dismissed')
+})

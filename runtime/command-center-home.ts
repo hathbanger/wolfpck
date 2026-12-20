@@ -1,4 +1,5 @@
 import { deckState } from './deck.ts'
+import { defaultAgentColor } from './agent-colors.ts'
 import { cachedGithubLinkStates } from './github-link-states.ts'
 import { routineTitles } from './routine-kinds.ts'
 import { dashboardOutcomes } from './pack-outcomes.ts'
@@ -11,7 +12,7 @@ const recentChatLimit = 5
 
 function recentChats(p: Pack, destination: {pack: string; packName: string}, excludedThread: string | null = null, limit = recentChatLimit) {
   return p.rows(`select h.id thread, e.at, e.kind, e.author, e.body,
-    g.id is not null isGroup, a.id avatarKey, a.color, a.glasses, sender.name senderName,
+    g.id is not null isGroup, a.id avatarKey, a.color, a.glasses, a.portrait_index portraitIndex, a.name agentName, sender.name senderName,
     json_extract(caption.body,'$.text') caption,
     coalesce(nullif(n.title,''), (select group_concat(member.name, ', ' order by roster.key)
       from json_each(g.members) roster join roster_agents member on member.id=roster.value), a.name) title
@@ -24,6 +25,7 @@ function recentChats(p: Pack, destination: {pack: string; packName: string}, exc
           where json_extract(file.value,'$.hash') is not null and json_extract(file.value,'$.name')!=''))
       and (candidate.author='owner' or candidate.author glob 'guest:*'
         or exists(select 1 from roster_agents sender where sender.id=candidate.author))
+      and coalesce(json_extract(candidate.body,'$.lane'),'')<>'operator'
       and not exists(select 1 from hidden_messages hidden where hidden.event=candidate.id)
       and not exists(select 1 from issue_build_chat hidden where hidden.task=candidate.task)
       and not exists(select 1 from issue_build_tasks hidden where hidden.task=candidate.task)
@@ -35,7 +37,7 @@ function recentChats(p: Pack, destination: {pack: string; packName: string}, exc
     where h.peer is null and (? is null or h.id<>?)
       and not exists(select 1 from group_archive archived where archived.thread=h.id)
       and not exists(select 1 from councils council where council.id=h.id)
-    order by e.at desc,h.id limit ?`,excludedThread,excludedThread,limit).map(({thread,at,title,kind,author,body,caption,isGroup,avatarKey,color,glasses,senderName})=>{
+    order by e.at desc,h.id limit ?`,excludedThread,excludedThread,limit).map(({thread,at,title,kind,author,body,caption,isGroup,avatarKey,color,glasses,portraitIndex,agentName,senderName})=>{
     const message: { text?: string; guest?: string; files?: Array<{ hash?: string; name?: string } | null> } = JSON.parse(body)
     const fileCount = Array.isArray(message.files)
       ? message.files.filter(file => file?.hash && typeof file.name === 'string' && file.name.trim()).length
@@ -49,20 +51,20 @@ function recentChats(p: Pack, destination: {pack: string; packName: string}, exc
     return {
       ...destination, thread:String(thread), at:Number(at), title:label(title) || 'Chat',
       preview, sender, isGroup:!!isGroup,
-      ...(isGroup ? {} : {avatarKey, color, glasses:!!glasses && glasses!=='none'}),
+      ...(isGroup ? {} : {avatarKey, color:color ?? defaultAgentColor(portraitIndex,agentName), glasses:!!glasses && glasses!=='none'}),
     }
   })
 }
 
 /** Primary owner chats only. An archived lead, connector conversation, or group must never become an Alpha destination. */
 export function packAlphaContacts(p: Pack) {
-  const contacts = p.rows(`select a.id member,h.id thread,a.name,a.color,a.glasses
+  const contacts = p.rows(`select a.id member,h.id thread,a.name,a.color,a.glasses,a.portrait_index
     from active_agents a join app_threads h on h.owner=a.id
     where h.peer is null and not exists(select 1 from groups g where g.id=h.id)
     and not exists(select 1 from councils c where c.id=h.id)
     order by a.name collate nocase,a.id,h.id`).map(row=>({
     member:String(row.member),thread:String(row.thread),name:label(row.name),
-    color:row.color,glasses:!!row.glasses && row.glasses!=='none',
+    color:row.color ?? defaultAgentColor(row.portrait_index,row.name),glasses:!!row.glasses && row.glasses!=='none',
   }))
   const saved = p.rows('select member from pack_alpha where singleton=1')[0]?.member
   const resident = p.rows('select member from pack_resident where id=1')[0]?.member
@@ -75,7 +77,10 @@ export function packAlphaContacts(p: Pack) {
 export function setPackAlpha(p: Pack, member: string) {
   const choices = packAlphaContacts(p).contacts.filter(contact=>contact.member===member)
   if (choices.length!==1) throw Error('Choose an active agent with an available personal chat.')
-  p.run('insert into pack_alpha(member,singleton) values(?,1) on conflict(singleton) do update set member=excluded.member',member)
+  p.tx(() => {
+    p.run('delete from pack_capacity_hiring where member<>?',member)
+    p.run('insert into pack_alpha(member,singleton) values(?,1) on conflict(singleton) do update set member=excluded.member',member)
+  })
   return choices[0]
 }
 

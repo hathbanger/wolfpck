@@ -289,7 +289,7 @@ test('the default tool surface is a fraction of the catalog and older native thr
   const toolBytes = Buffer.byteLength(JSON.stringify(dynamicTools))
   assert.ok(toolBytes < 85_000 / 2, String(toolBytes))
   assert.equal(threadSurface(p, 'legacy-thread'), undefined)
-  recordThreadSurface(p, 'old-consult-schema', 'discovery-1')
+  recordThreadSurface(p, 'old-consult-schema', 'discovery-3')
   assert.notEqual(threadSurface(p, 'old-consult-schema'), toolSurface)
   recordThreadSurface(p, 'new-thread', toolSurface)
   assert.equal(threadSurface(p, 'new-thread'), toolSurface)

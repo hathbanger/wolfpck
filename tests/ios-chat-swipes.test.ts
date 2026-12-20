@@ -9,15 +9,23 @@ const legacy = read('WolfpackUI/Sources/WolfpackUI/LegacyChatPan.swift')
 const root = read('WolfpackApp/Sources/WolfpackRootView.swift')
 const reader = read('WolfpackUI/Sources/WolfpackUI/ChatMessageReader.swift')
 const leading = read('WolfpackUI/Sources/WolfpackUI/WolfpackLeadingSwipe.swift')
+const navigation = read('WolfpackApp/Sources/PushMenuWorkspace.swift')
+const navigationPan = read('WolfpackUI/Sources/WolfpackUI/WolfpackNavigationPan.swift')
 
 // Guards the source wiring. Touch arbitration still needs an iPhone or Simulator.
-test('compact chat has one leading-edge return to the same global index as the back button', () => {
-  assert.match(chat, /WolfpackLeadingSwipe\(enabled: sizeClass == \.compact && actions\.choosePack != nil\) \{\s*composerFocused = false\s*actions\.choosePack\?\(\)/)
-  assert.match(leading, /LegacyChatPan\(enabled: enabled, start: \.leading, movesRight: true\)[\s\S]*?distance >= ChatSwipe\.edgeCommitDistance \{ action\(\) \}/)
+test('chat has one root push to the same global index as the back button', () => {
+  assert.doesNotMatch(chat, /WolfpackLeadingSwipe|packEdgeSwipe|openPackFromEdge/)
   assert.match(chat, /Label\(backTitle, systemImage: "chevron.left"\)[\s\S]*?accessibilityIdentifier\("mobile-back-to-chats"\)/)
   assert.match(root, /choosePack: openGlobalMenu/)
-  assert.match(root, /func openGlobalMenu\(\) \{[\s\S]*?model\.drafts\.flush\(\)[\s\S]*?showsChatDirectory = false[\s\S]*?homePack = nil[\s\S]*?showsHome = true/)
-  assert.doesNotMatch(chat, /packEdgeSwipe|openPackFromEdge/)
+  assert.match(root, /setMenuOpen: setPushMenuOpen/)
+  assert.match(root, /func openGlobalMenu\(\) \{[\s\S]*?pushMenuRequest = \.init\(destination: \.open\)/)
+  assert.match(root, /func setPushMenuOpen\(_ open: Bool\) \{[\s\S]*?model\.drafts\.flush\(\)[\s\S]*?showsChatDirectory = false[\s\S]*?homePack = nil[\s\S]*?navigationRoute = member != nil && snapshot != nil \? \.menu : \.home/)
+  assert.match(navigation, /offset\(x: home \? 0 : reveal - width\)/)
+  assert.match(navigation, /let reveal = motion\.progress \* width/)
+  assert.match(navigation, /chat\s*\.frame\(width: width,[\s\S]*?offset\(x: reveal\)/)
+  assert.match(navigationPan, /origin = touch\.location\(in: window\)/)
+  assert.match(navigationPan, /canOpen && ChatSwipe\.isHorizontal\(dx, vertical: dy\)[\s\S]*?canClose && ChatSwipe\.isHorizontal\(-dx, vertical: dy\)/)
+  assert.match(chat, /if swipeRight \{\s*NavigationPanExclusion\(openingOnly: true\)/)
 })
 
 test('a message drag, menu, and reader all quote the same message in the unsent draft', () => {
@@ -36,6 +44,21 @@ test('a message drag, menu, and reader all quote the same message in the unsent 
   assert.match(swipe, /threshold: CGFloat = 52/)
   assert.match(swipe, /distance >= Self\.threshold \{ reply\(\) \}/)
   assert.match(chat, /iconButton\("Cancel reply"[^\n]*\{ composerDraft\.quote = nil \}/)
+})
+
+test('agent replies use the bubble menu instead of inline Copy and More controls', () => {
+  assert.match(chat, /row\(entry, palette: palette, isLatestReply: entry\.id == latestReply\)/)
+  assert.match(chat, /case \.reply\(let member, let text\):\s*replyable\(entry, text: text, author: member, palette: palette, isLatestReply: isLatestReply\)/)
+  const message = chat.slice(chat.indexOf('private func replyable('), chat.indexOf('private func copyMessage('))
+  assert.match(message, /let showActions = \{ chatMenu = \.message\(message, react: react\) \}/)
+  assert.match(message, /let showsReadActions = isLatestReply \|\| actions\.setSavedMessage != nil/)
+  assert.match(message, /ReplyGesture\(enabled: canSend, showsReadActions: showsReadActions,[\s\S]*?showActions: showActions\)\)\s*reactionChips\(entry\.reactions, react: react, palette: palette\)\s*\}/)
+  const swipe = chat.slice(chat.indexOf('private struct ReplyGesture:'), chat.indexOf('private struct TeammateDraft:'))
+  assert.match(swipe, /if enabled \{\s*withLongPress\(content\)\s*\.accessibilityAction\(named: Text\("Message actions"\), showActions\)/)
+  assert.match(swipe, /else if showsReadActions \{\s*content\.simultaneousGesture\(LongPressGesture\(\)\.onEnded \{ _ in showActions\(\) \}\)\s*\.accessibilityAction\(named: Text\("Message actions"\), showActions\)/)
+  assert.match(swipe, /content\.onLongPressGesture\(perform: showActions\)/)
+  assert.match(chat, /menuButton\("Copy message", icon: "doc\.on\.doc"\) \{ copyMessage\(quote\) \}/)
+  assert.match(chat, /UIPasteboard\.general\.string = quote\.text/)
 })
 
 test('compact chats open the local directory explicitly, without a competing transcript navigation drag', () => {

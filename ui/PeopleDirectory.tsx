@@ -1,14 +1,17 @@
 import { useState, useEffect, type FormEvent } from 'react'
-import { ChevronRight, Plus, UserRound, X } from 'lucide-react'
+import { Check, ChevronRight, Copy, Link2, Plus, Trash2, UserRound, X } from 'lucide-react'
 import type { PersonFields } from '../runtime/people.ts'
 import { api } from './api'
 import { Dialog } from './Chrome'
+import { factLabel, factValue } from './dossier-facts'
 import './people-directory.css'
+import './dossier-update.css'
 
-type Person = PersonFields & {id: string; version: number}
+type Fact = {id: string; kind: string; value: string; detail?: string; source: string; sourceLabel?: string; learnedBy?: string; at: number; state: 'active'|'pending'}
+type Person = PersonFields & {id: string; version: number; facts?: Fact[]}
 type Suggestion = {id: string; source: string; observedAt: number; fields: PersonFields}
 type Directory = {people: Person[]; suggestions: Suggestion[]; packs: {id: string; name: string}[]}
-type Editor = { person?: Person; suggestion?: Suggestion; name: string; aliases: string; memberships: PersonFields['memberships'] }
+type Editor = { person?: Person; suggestion?: Suggestion; name: string; aliases: string; accounts: string; memberships: PersonFields['memberships'] }
 type Membership = PersonFields['memberships'][number]
 const emptyMembership = (pack: string): Membership => ({pack,context:'',email:'',telegram:'',github:''})
 
@@ -23,11 +26,11 @@ function openEditor(person?: Person, suggestion?: Suggestion): Editor {
     } : item
   }) ?? []
   const aliases = [...new Set([...(person?.aliases ?? []), ...(observed?.aliases ?? [])])]
-  return {person,suggestion,name:person?.name ?? observed?.name ?? '',aliases:aliases.join(', '),
+  return {person,suggestion,name:person?.name ?? observed?.name ?? '',aliases:aliases.join(', '),accounts:(person?.accounts ?? observed?.accounts ?? []).join(', '),
     memberships:[...memberships.filter(item=>!proposed.some(member=>member.pack===item.pack)),...proposed]}
 }
 
-export function PeopleDirectory({close}: {close: () => void}) {
+export function PeopleDirectory({close, focus}: {close: () => void; focus?: string}) {
   const [data,setData] = useState<Directory>()
   const [editor,setEditor] = useState<Editor>()
   const [busy,setBusy] = useState(false)
@@ -35,11 +38,40 @@ export function PeopleDirectory({close}: {close: () => void}) {
   const [status,setStatus] = useState('')
   const [confirmDelete,setConfirmDelete] = useState(false)
   const [query,setQuery] = useState('')
+  const [invite,setInvite] = useState<{person: string; url: string; expires: number}>()
 
   async function load() {
-    setData(await api.command('peopleDirectory'))
+    const next: Directory = await api.command('peopleDirectory')
+    setData(next)
+    setEditor(current => current?.person ? openEditor(next.people.find(person=>person.id===current.person!.id), current.suggestion) : current)
+    return next
   }
-  useEffect(()=>{void load().catch(e=>setError(e.message))},[])
+  useEffect(()=>{void load().then(next=>{
+    const person = focus && next.people.find(item=>item.id===focus)
+    if (person) setEditor(openEditor(person))
+  }).catch(e=>setError(e.message))},[])
+
+  async function reviewFact(id: string, action: 'delete'|'accept') {
+    setBusy(true)
+    setError('')
+    try {
+      await api.command('peopleFactReview',{id,action})
+      setStatus(action === 'delete' ? 'Fact removed.' : 'Fact accepted.')
+      await load()
+    } catch (e) { setError((e as Error).message) }
+    finally { setBusy(false) }
+  }
+
+  async function createInvite(person: string) {
+    setBusy(true)
+    setError('')
+    try {
+      const made: {url: string; expires: number} = await api.command('peopleInvite',{person})
+      setInvite({person,...made})
+      await navigator.clipboard?.writeText(made.url).then(()=>setStatus('Invite link copied.'),()=>{})
+    } catch (e) { setError((e as Error).message) }
+    finally { setBusy(false) }
+  }
 
   function edit(person?: Person, suggestion?: Suggestion) {
     setEditor(openEditor(person,suggestion))
@@ -64,7 +96,7 @@ export function PeopleDirectory({close}: {close: () => void}) {
     event.preventDefault()
     if (!editor || busy) return
     void review({action:'save', id:editor.person?.id, version:editor.person?.version, suggestion:editor.suggestion?.id,
-      fields:{name:editor.name,aliases:editor.aliases.split(',').map(alias=>alias.trim()).filter(Boolean),memberships:editor.memberships}},
+      fields:{name:editor.name,aliases:editor.aliases.split(',').map(alias=>alias.trim()).filter(Boolean),accounts:editor.accounts.split(',').map(account=>account.trim()).filter(Boolean),memberships:editor.memberships}},
       editor.suggestion ? 'Suggestion approved.' : 'Contact saved.')
   }
 
@@ -98,7 +130,8 @@ export function PeopleDirectory({close}: {close: () => void}) {
           {!filtered.length && <p>{query ? 'No matching contacts.' : 'Add a person or review a suggestion to get started.'}</p>}
           <ul className="people-list">{filtered.map(person=><li key={person.id}>
             <button type="button" onClick={()=>edit(person)}><span><strong>{person.name}</strong>
-              <small>{person.memberships.map(item=>data.packs.find(pack=>pack.id===item.pack)?.name ?? 'Unavailable Pack').join(' · ') || 'Owner only'}</small></span><ChevronRight size={16}/></button>
+              <small>{[person.memberships.map(item=>data.packs.find(pack=>pack.id===item.pack)?.name ?? 'Unavailable Pack').join(' · ') || 'Owner only',
+                person.facts?.length ? `${person.facts.length} ${person.facts.length === 1 ? 'fact' : 'facts'}` : ''].filter(Boolean).join(' · ')}</small></span><ChevronRight size={16}/></button>
           </li>)}</ul>
         </section>
       </>}
@@ -113,7 +146,29 @@ export function PeopleDirectory({close}: {close: () => void}) {
           </label>}
           <label>Name <input required maxLength={100} value={editor.name} onChange={event=>setEditor({...editor,name:event.target.value})}/></label>
           <label>Aliases <input placeholder="Separate aliases with commas" value={editor.aliases} onChange={event=>setEditor({...editor,aliases:event.target.value})}/></label>
+          <label>Other accounts <input placeholder="github:work-login, email:me@work.com" value={editor.accounts} onChange={event=>setEditor({...editor,accounts:event.target.value})}/></label>
         </fieldset>
+        {editor.person && <fieldset disabled={busy} className="people-invite">
+          <legend>Invite to fill in</legend>
+          <p>Send {editor.person.name.split(/\s+/)[0]} a one-time link. They sign in with Google or GitHub, then see, fix and confirm their own profile.</p>
+          {invite?.person === editor.person.id
+            ? <div className="invite-link"><input readOnly value={invite.url} onFocus={event=>event.currentTarget.select()} aria-label="Invite link"/>
+                <button type="button" onClick={()=>void navigator.clipboard?.writeText(invite.url).then(()=>setStatus('Invite link copied.'))}><Copy size={13}/> Copy</button>
+                <small>Works once · expires {new Date(invite.expires).toLocaleDateString()}</small></div>
+            : <button type="button" onClick={()=>void createInvite(editor.person!.id)}><Link2 size={13}/> Create invite link</button>}
+        </fieldset>}
+        {!!editor.person?.facts?.length && <fieldset disabled={busy}>
+          <legend>What Wolfpack knows</legend>
+          <ul className="people-facts">{editor.person.facts.map(fact=><li key={fact.id} className={fact.state}>
+            <span className="kind">{factLabel(fact.kind)}</span>
+            <span className="value">{factValue(fact)}{fact.detail && <> · {fact.detail}</>}
+              <span className="source">{fact.state === 'pending' ? 'Conflicts with what you said · ' : ''}{fact.sourceLabel ?? fact.source} · {new Date(fact.at).toLocaleDateString()}</span></span>
+            <span className="actions">
+              {fact.state === 'pending' && <button type="button" aria-label={`Accept ${factLabel(fact.kind)}`} onClick={()=>void reviewFact(fact.id,'accept')}><Check size={12}/> Accept</button>}
+              <button type="button" aria-label={`Remove ${factLabel(fact.kind)}`} onClick={()=>void reviewFact(fact.id,'delete')}><Trash2 size={12}/></button>
+            </span>
+          </li>)}</ul>
+        </fieldset>}
         <fieldset disabled={busy}>
           <legend>Pack access</legend>
           <p>Selected Packs can look up this name and its aliases. Context and handles are shared per Pack.</p>

@@ -6,58 +6,43 @@
 <title>Get Wolfpack</title>
 <meta name="description" content="Install Wolfpack, a persistent team of AI agents that lives on your Mac.">
 <link rel="canonical" href="https://wolfpck.app/download/">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#07090f">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f8fcff">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="wolfpck">
+<meta property="og:site_name" content="Wolfpack">
 <meta property="og:url" content="https://wolfpck.app/download/">
 <meta property="og:title" content="Get Wolfpack">
 <meta property="og:description" content="A persistent team of AI agents that lives on your Mac.">
-<meta property="og:image" content="https://wolfpck.app/og.jpg?v=2">
+<meta property="og:image" content="https://wolfpck.app/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Wolfpack. Your agent team, built around your work.">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="apple-mobile-web-app-title" content="Wolfpack">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,200;0,300;0,400;1,200&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/brand.css">
 <style>
-  :root { --night-high: #07090f; --night-low: #0f1522; --frost: #c4ccd8; --drift: #74839c; --amber: #e0a85a; --line: #1d2638; }
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  html { background: var(--night-low); }
-  body {
-    min-height: 100vh;
-    background: linear-gradient(to bottom, var(--night-high), var(--night-low)) fixed;
-    color: var(--frost);
-    font-family: "Spectral", Georgia, serif;
-    font-weight: 300;
-    -webkit-font-smoothing: antialiased;
-  }
-  main { max-width: 44rem; margin: 0 auto; padding: clamp(3rem, 12vh, 8rem) clamp(1.5rem, 6vw, 3rem) 5rem; }
-  a { color: var(--frost); }
-  .home { color: var(--drift); text-decoration: none; font-size: 1rem; letter-spacing: .02em; }
-  h1 { margin-top: 2.5rem; font-weight: 200; font-size: clamp(2.6rem, 6vw, 4rem); letter-spacing: -.025em; line-height: 1; }
-  .lede { margin-top: 1rem; color: var(--drift); font-size: 1.15rem; line-height: 1.55; max-width: 38ch; }
-  h2 { margin-top: 3rem; font-weight: 300; font-size: 1.3rem; }
-  .step { margin-top: .6rem; color: var(--drift); line-height: 1.6; }
-  .command {
-    margin-top: 1rem; display: flex; align-items: center; gap: .75rem;
-    border: 1px solid var(--line); border-radius: 10px; padding: .85rem 1rem; background: #0b101b;
-  }
-  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .92rem; color: var(--frost); overflow-x: auto; white-space: nowrap; flex: 1; }
-  button, .button {
-    font: inherit; font-size: .95rem; cursor: pointer; text-decoration: none;
-    border: 1px solid var(--amber); color: var(--amber); background: transparent; border-radius: 8px; padding: .45rem .9rem;
-  }
-  button:hover, .button:hover { background: #e0a85a1a; }
-  .button { display: inline-block; margin-top: 1rem; }
-  .meta { margin-top: .75rem; color: var(--drift); font-size: .9rem; line-height: 1.5; }
-  .meta code { font-size: .8rem; color: var(--drift); white-space: normal; word-break: break-all; }
-  ol { margin: .75rem 0 0 1.2rem; color: var(--drift); line-height: 1.7; }
-  footer { margin-top: 4rem; color: var(--drift); font-size: .9rem; }
+  h2 { margin-top: 2.5rem; }
+  .lede { max-width: 46ch; }
+  .step, .meta { margin-top: .6rem; color: var(--quiet); }
+  .meta { font-size: .9rem; }
+  .meta code { white-space: normal; overflow-wrap: anywhere; }
+  .command, main .button { margin-top: .85rem; }
+  ol { margin: .75rem 0 0; padding-left: 1.25rem; color: var(--quiet); }
 </style>
 </head>
-<body>
+<body class="interior download">
+<header class="site-header">
+  <nav aria-label="Wolfpack links">
+    <a class="home" href="/"><img src="/favicon.svg" alt="" width="28" height="28">Wolfpack</a>
+    <a href="/download/" aria-current="page">Download</a>
+    <a href="/plugins/">Plugins</a>
+  </nav>
+</header>
 <main>
-  <a class="home" href="/">wolfpck</a>
   <h1>Get Wolfpack</h1>
   <p class="lede">A persistent team of AI agents that lives on your Mac. They remember, coordinate and build with you.</p>
 

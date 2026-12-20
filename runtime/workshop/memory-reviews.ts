@@ -56,7 +56,7 @@ function ownerEvidence(p: Pack, member: string, event: string) {
     and json_extract(e.body,'$.workingRequest') is null
     and json_extract(e.body,'$.relayReceipt') is null
     and not exists(select 1 from working_writes where task=e.task)
-    and not exists(select 1 from expired_source_tasks where task=e.task)
+    and not expired_task(e.task)
   `, member, event)[0]
 }
 
@@ -122,8 +122,11 @@ function recentReplies(p: Pack, member: string, cursor: number) {
     and not exists(select 1 from groups where id=h.id)
     and not exists(select 1 from hidden_messages where event=r.id)
     and not exists(select 1 from working_writes where task=r.task)
-    and not exists(select 1 from expired_source_tasks where task=r.task)
-    and not exists(select 1 from expired_context where context=json_extract(r.body,'$.segment'))
+    and not expired_task(r.task)
+    and not exists(select 1 from source_context s where s.context=json_extract(r.body,'$.segment')
+      and not exists(select 1 from knowledge_docs d where d.id=s.doc and d.active=1 and d.head=s.version and d.name=s.name))
+    and not exists(select 1 from kit_exposure x join kit_epoch e on e.member=x.member and e.resource=x.resource
+      where x.context=json_extract(r.body,'$.segment') and x.epoch<e.epoch)
     and not exists(select 1 from working_exposures where segment=json_extract(r.body,'$.segment'))
     and not exists(select 1 from retired_working_segments where segment=json_extract(r.body,'$.segment'))
     and json_extract(r.body,'$.privateRevision') is null

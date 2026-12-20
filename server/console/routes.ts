@@ -2,6 +2,7 @@ import { mergeUsage } from './usage.ts'
 import { z } from 'zod'
 import { pricesView, pricing, readPrices, writePrices } from '../prices.ts'
 import { spendWatch, totalSpend } from '../spend.ts'
+import { costReport, costRevision, readCostFile, writeCostFile } from '../../runtime/cost-ledger.ts'
 import { buildInfo } from '../../runtime/version.ts'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
@@ -72,7 +73,8 @@ export function consoleRoutes(d: ConsoleDeps, logs: LogRing) {
   }
 
   const packList = async () => (await d.command('packs', {})) as { id: string; name: string; paused?: number }[]
-  const spend = spendWatch({ root: d.root, command: d.command, packList, telemetry: d.telemetry })
+  const costPackList = async () => (await d.command('modelCostPacks', {})) as { id: string; name: string; paused?: number }[]
+  const spend = spendWatch({ root: d.root, command: d.command, packList: costPackList, telemetry: d.telemetry })
 
   async function overview() {
     const t = d.telemetry
@@ -221,7 +223,7 @@ export function consoleRoutes(d: ConsoleDeps, logs: LogRing) {
     ['GET', /^\/v1\/console\/usage$/, async (req, res) => {
       const hours = Math.min(24 * 30, Math.max(1, Number(new URL(req.url ?? '/', 'http://x').searchParams.get('hours')) || 24))
       const until = Date.now(), since = until - hours * 3_600_000
-      const packs = await packList()
+      const packs = await costPackList()
       const { file, error } = readPrices(d.root)
       const prices = pricing(file)
       const [reports, totals] = await Promise.all([
@@ -230,6 +232,23 @@ export function consoleRoutes(d: ConsoleDeps, logs: LogRing) {
       ])
       const budget = spend.observe(totals, file.monthlyBudgetUsd)
       json(res, 200, { hours, packs: packs.map((p) => ({ id: p.id, name: p.name })), ...mergeUsage(reports, since, until), spend: totals, budget, ...(error ? { pricesError: error } : {}) })
+    }],
+    ['GET', /^\/v1\/console\/costs$/, (_req, res) => {
+      const { file, error } = readCostFile(d.root)
+      json(res, 200, { file, revision:costRevision(file), report: costReport(file), ...(error ? { error } : {}) })
+    }],
+    ['POST', /^\/v1\/console\/costs$/, async (req, res) => {
+      const body = await readJson(req, 2_000_000)
+      try {
+        const update=z.object({file:z.unknown(),revision:z.string().optional()}).strict().safeParse(body)
+        if(update.success&&update.data.revision!==undefined&&update.data.revision!==costRevision(readCostFile(d.root).file))
+          throw new HttpError(409,'The cost ledger changed. Reload it before saving.')
+        const file = writeCostFile(d.root, update.success?update.data.file:body)
+        json(res, 200, { file, revision:costRevision(file), report: costReport(file) })
+      } catch (e) {
+        if (e instanceof z.ZodError) throw new HttpError(400, z.prettifyError(e))
+        throw e
+      }
     }],
     ['GET', /^\/v1\/console\/prices$/, (_req, res) => json(res, 200, pricesView(d.root))],
     ['POST', /^\/v1\/console\/prices$/, async (req, res) => {

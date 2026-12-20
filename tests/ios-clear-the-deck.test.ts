@@ -37,3 +37,12 @@ test('a deck card puts the decision and its exact choices before optional task h
   assert.ok(send >= 0 && send < display && display < history)
   assert.ok(card.includes('.accessibilityIdentifier("deck-card-" + item.root)'))
 })
+
+test('the deck sizes its scroll region to the measured content and shows only one interactive card', () => {
+  const stack = view.slice(view.indexOf('private var stack:'), view.indexOf('private func canResume('))
+  assert.match(stack, /ZStack\(alignment: \.top\)/)
+  assert.match(stack, /ForEach\(Array\(queue\.prefix\(1\)\)/)
+  const card = view.slice(view.indexOf('private func card('), view.indexOf('private func cardHeader('))
+  assert.match(card, /\.onGeometryChange\(for: CGFloat\.self\) \{ \$0\.size\.height \} action: \{ contentHeight = \$0 \}/)
+  assert.match(card, /\.frame\(maxHeight: contentHeight \?\? \.infinity\)[\s\S]*?actions\(item\)/)
+})

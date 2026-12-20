@@ -177,6 +177,18 @@ for (const scenario of ['recover','revoked','uncertain','legacy'] as const) test
     modelCalls++
     const content = `data: ${JSON.stringify({choices:[{index:0,delta:{role:'assistant',content:'Verified: the public release is ready.'},finish_reason:'stop'}]})}\n\ndata: [DONE]\n\n`
     return {type:'text/event-stream',content}
+  },async input=>{
+    // Exercise the real Engine request and receipt path without opening a Pi
+    // loopback transport in this receipt-specific, network-denied fixture.
+    assert.doesNotMatch(input.prompt,/PRIVATE-OTHER-PACK/)
+    mkdirSync(input.dir,{recursive:true})
+    const id=randomUUID(), file=join(input.dir,'fixture.jsonl')
+    writeFileSync(file,'')
+    input.opened?.(file,id)
+    const response=await input.request('{}')
+    assert.equal(response.type,'text/event-stream')
+    const payload=JSON.parse(response.content.split('\n')[0].slice('data: '.length))
+    return {text:payload.choices[0].delta.content as string,id,file,leaf:'fixture',usage:undefined}
   })
   await engine.run(center,resumed,new AbortController())
   syncChiefReceipts(packs,now+10_000)

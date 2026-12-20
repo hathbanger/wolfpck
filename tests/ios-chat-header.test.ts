@@ -18,6 +18,12 @@ test('compact chat keeps one picker and the existing edge controls', () => {
   assert.match(chat, /let wrapsName = sizeClass == \.compact \|\| typeSize\.isAccessibilitySize[\s\S]*?\.lineLimit\(wrapsName \? nil : 1\)/)
 })
 
+test('compact chat reserves vertical clearance even when the picker outgrows the minimum header height', () => {
+  const chat = readFileSync(chatURL, 'utf8')
+  const header = chat.slice(chat.indexOf('private func header('), chat.indexOf('private func packPickerButton('))
+  assert.match(header, /\.padding\(\.vertical, sizeClass == \.compact \? 6 : 0\)\s+\.frame\(minHeight: sizeClass == \.compact \? 50 : 58\)\s+\.overlay\(alignment: \.bottom\)/)
+})
+
 // The isolated PR runner deliberately disallows compiler execution; macOS CI can typecheck the layout.
 test('Swift compact header geometry fits titles between the controls or gives them a second row', {
   skip: process.platform !== 'darwin' || process.env.GITHUB_ACTIONS !== 'true',

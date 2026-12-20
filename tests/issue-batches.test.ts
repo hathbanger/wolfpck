@@ -1214,7 +1214,8 @@ test('a builder question reaches its backlog lead and resumes the same build aft
 
 test('isolated builders leave blockers for triage and recover existing owner cards', async t=>{
   const root=mkdtempSync(join(tmpdir(),'builder-question-'))
-  const p=new Pack(root,randomUUID(),'Wolfpack')
+  const packId=randomUUID()
+  let p=new Pack(root,packId,'Wolfpack')
   t.after(()=>{p.db.close();rmSync(root,{recursive:true,force:true})})
   const model={provider:'ollama',model:'fixture'} as const
   const tally=p.agent('Tally','Backlog','T',model)
@@ -1231,11 +1232,23 @@ test('isolated builders leave blockers for triage and recover existing owner car
   assert.equal(result.outcome,'ok',result.summary)
   assert.deepEqual(result.data,{build:live.id})
   assert.equal(p.one('select state from tasks where id=?',live.id).state,'blocked')
+  const sessionThread=p.agent('Bolt · build session 2','Legacy build session','B',model)
+  const session=p.one('select owner from threads where id=?',sessionThread).owner
+  const builder=p.one('select owner from threads where id=?',bolt).owner
+  p.run('insert into issue_build_members(builder,slot,member) values(?,?,?)',builder,2,session)
+  p.run('update tasks set owner=?,thread=? where id=?',session,sessionThread,old.id)
   const prior=p.tx(()=>{
-    const card=p.askOwner(old,'Can Tally resolve the blocked builder handoff?')
-    p.finish(old,'waiting_for_input')
+    const legacy=p.one('select * from tasks where id=?',old.id)
+    const card=p.askOwner(legacy,'Can Tally resolve the blocked builder handoff?')
+    p.finish(legacy,'waiting_for_input')
     return card
   })
+  assert.equal(p.rows("select 1 from events where task=? and thread=? and kind='card'",old.id,bolt).length,0)
+  p.db.close()
+  p=new Pack(root,packId)
+  assert.equal(p.rows("select 1 from events where task=? and thread=? and kind='card'",old.id,bolt).length,0, 'Legacy lead-owned work must not be mirrored on Pack startup')
+  retireLegacyIssueBuilders(p)
+  recoverIssueBuildWorkflow(p)
   recoverBuilderQuestions(p)
   recoverBuilderQuestions(p)
   assert.equal(p.one('select state from cards where id=?',prior).state,'cancelled')
@@ -1251,6 +1264,16 @@ test('isolated builders leave blockers for triage and recover existing owner car
   assert.equal(recovery.thread,tally)
   assert.deepEqual(p.tx(()=>askLeadToRecoverIssue(p,batch,selected.url)),recovery)
   assert.equal(issueBuildersView(p,bolt,live.id).detail?.recoveryState,'queued')
+  const leadTask=p.one('select * from tasks where id=?',recovery.task)
+  const real=p.askOwner(leadTask,'Approve moving this issue to the next release?',['Approve','Hold'])
+  p.run("update tasks set state='waiting_for_input' where id=?",leadTask.id)
+  recoverBuilderQuestions(p)
+  assert.equal(p.one('select state from cards where id=?',real).state,'pending', 'An actual backlog-lead decision remains answerable')
+  assert.equal(JSON.parse(p.one('select scope from cards where id=?',real).scope).originThread,tally)
+  const card=p.one('select * from cards where id=?',real)
+  p.answerAssignmentQuestion({...card,thread:tally},'Hold')
+  assert.equal(p.one('select state from tasks where id=?',leadTask.id).state,'queued')
+  assert.throws(()=>p.answerAssignmentQuestion({...card,thread:tally},'Approve'),/already closed/)
 })
 
 test('a rejected builder handoff is recovered once with the assigned lead and verified context', async t=>{

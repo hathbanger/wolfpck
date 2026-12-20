@@ -5,6 +5,13 @@ import type { Pack } from './store.ts'
 import { KitError, deny, scrub, workWatchObservationLimit, type Principal, type Row } from './toolkit/contracts.ts'
 
 export const sourceAccessProof = 'source-access/'
+export const workWatchDefaultMinutes = 10
+export const workWatchMinimumMinutes = 5
+
+export function workWatchFirstCheckMinutes(everyMinutes: number | undefined, github: boolean) {
+  const minutes = everyMinutes ?? workWatchDefaultMinutes
+  return github ? minutes : Math.max(workWatchMinimumMinutes, minutes)
+}
 
 export const workWatchMigration = `
 CREATE TABLE IF NOT EXISTS work_watches (
@@ -76,8 +83,8 @@ function workWatchSource(p: Pack, github: string, member: string, thread: string
 export function wakeWorkWatchesFromGitHub(p: Pack, github: string, now: number) {
   for (const row of p.rows(`select r.id,r.member,r.thread from work_watch_sources src
     join work_watches w on w.routine=src.routine join chat_routines r on r.id=w.routine
-    where src.github=? and r.stopped=0 and w.status!='done' and r.next_at is null
-    and not exists(select 1 from chat_routine_controls c where c.routine=r.id and c.paused_next is not null)`,github)) {
+    where src.github=? and r.stopped=0 and w.status!='done' and (r.next_at is null or r.next_at>?)
+    and not exists(select 1 from chat_routine_controls c where c.routine=r.id and c.paused_next is not null)`,github,now)) {
     if (!workWatchSource(p,github,row.member,row.thread,true)) continue
     p.run('update chat_routines set next_at=? where id=?',now,row.id)
     publishWorkWatchStatus(p,row.id)
@@ -178,7 +185,8 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
   if (action === 'report') return p.tx(() => {
     const task = p.one("select t.id from segments s join tasks t on t.id=s.task where s.id=? and t.state='running'",c.run)
     const watch = workWatchCheck(p,task.id)
-    if (!watch || watch.stopped || watch.member !== c.member || watch.thread !== c.session) deny()
+    if (!watch) throw new KitError('failed','This run is not a watch check. Reports come from the scheduled check of a watch. In a normal turn, use action=list to see your watches, start to schedule one, or stop to end one.')
+    if (watch.stopped || watch.member !== c.member || watch.thread !== c.session) deny()
     if (watch.status === 'done') return { watches: chatRoutineList(p,c.session,watch.routine), changed:false }
     const observation = watchText(input.observation,'an observation')
     if (!input.status) throw new KitError('failed','Report waiting, blocked or done.')
@@ -240,7 +248,7 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
   return p.tx(() => {
     if (input.githubWatch && !workWatchSource(p,input.githubWatch,c.member,c.session))
       throw new KitError('failed','Choose an active GitHub watch owned by this agent in this chat.')
-    const { routines } = manageChatRoutines(p,c,{action:'start',everyMinutes:input.everyMinutes ?? 1,instruction},now)
+    const { routines } = manageChatRoutines(p,c,{action:'start',everyMinutes:workWatchFirstCheckMinutes(input.everyMinutes,!!input.githubWatch),instruction},now)
     const id = routines[0].id
     if (routines[0].instruction !== instruction)
       throw new KitError('conflict','This request already created a different routine at that interval.')

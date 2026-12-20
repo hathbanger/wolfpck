@@ -52,4 +52,23 @@ enum PackChatSearch {
         }
         return messages
     }
+
+    static func messages(matching matches: [ChatHistoryMatch], in snapshot: PackSnapshot,
+                         members: [WolfpackMember]) -> [WolfpackPackChatSearch.Message] {
+        let people = Dictionary(uniqueKeysWithValues: members.map { ($0.id, $0) })
+        let chats = Dictionary(uniqueKeysWithValues: personalThreads(in: snapshot).values.compactMap { thread in
+            people[thread.owner].map { (thread.id, $0) }
+        })
+        let groups = Dictionary(uniqueKeysWithValues: PackChatGroups.groups(in: snapshot, members: members).map { ($0.id, $0) })
+        return matches.reversed().compactMap { match in
+            let author = match.author.map { $0 == "owner" ? "You" : people[$0]?.name }
+            if let group = groups[match.thread] {
+                return .init(id: match.id, thread: match.thread, group: group, sender: (author ?? nil) ?? (group.title.isEmpty ? group.members.map(\.name).joined(separator: ", ") : group.title),
+                             text: match.text, timestamp: match.date)
+            }
+            guard let chat = chats[match.thread] else { return nil }
+            return .init(id: match.id, thread: match.thread, chat: chat, sender: (author ?? nil) ?? chat.name,
+                         text: match.text, timestamp: match.date)
+        }
+    }
 }

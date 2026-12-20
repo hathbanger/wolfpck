@@ -1,5 +1,7 @@
+import { notificationAuthor } from './notification-author.ts'
 import type { Pack } from './store.ts'
 import { pendingDecisions } from './pack-inbox.ts'
+import { answerNotice, directAnswer } from './answer-notifications.ts'
 
 // Start at the current end of each Pack's log. Opening an existing Pack or
 // restarting the desktop should never announce its chat history.
@@ -27,6 +29,7 @@ export function desktopMessages() {
          and json_extract(e.body,'$.forwardedFrom') is null
          and json_extract(e.body,'$.heldReceipt') is null
          and json_extract(e.body,'$.appBuild') is null
+         and coalesce(json_extract(e.body,'$.lane'),'')<>'operator'
          and not exists(select 1 from issue_build_chat b where b.task=e.task)
          and (e.kind!='text' or json_extract(e.body,'$.issueBatchWin')=1 or not exists(
            select 1 from serial_issue_batches serial join issue_batch_items item on item.batch=serial.batch
@@ -50,14 +53,18 @@ export function desktopMessages() {
         p.rows('select 1 from pages join report_push_notified using(token) where token=? and member=? and task is ? and revoked is null',token,r.author,r.task).length>0)
       const ownerPage = reportReceipts && r.ownerPage && p.rows('select 1 from report_push_notified where token=?',r.ownerPage).length>0
       const report = reportEvents.has(r.event) || !!r.pageReport || !!r.routineReport || containsPublication || ownerPage
+      const direct = !report && !needsAttention ? directAnswer(p,r.thread,r.event) : undefined
+      const answer = direct && answerNotice(direct)
       return [{ pack: p.id, thread: r.thread, event: r.event, title: r.agent + ' · ' + r.packName,
         ...(needsAttention ? { attention: true } : {}),
+        ...(answer && {answer:answer.answer,answerMode:answer.answerMode}),
         ...(r.acknowledgment === 1 || r.peer != null || report && !needsAttention ? { push: false } : {}),
-        sender: { name: r.agent, portrait_index: r.portrait_index, color: r.color, pattern: r.pattern, glasses: r.glasses, avatar: r.avatar },
+        sender: { member: r.author, name: r.agent, portrait_index: r.portrait_index, color: r.color, pattern: r.pattern, glasses: r.glasses, avatar: r.avatar },
         body: chars.length > 160 ? chars.slice(0, 159).join('').trimEnd() + '…' : preview }]
     })
     for (const { id, thread } of attention.values()) {
       notices.push({ pack: p.id, thread, event: id, attention: true, pushOnly: true,
+        sender: notificationAuthor(p,thread,id),
         title: 'Wolfpack', body: 'A decision needs your attention.' })
     }
     cursors.set(p, end)

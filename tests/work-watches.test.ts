@@ -8,7 +8,8 @@ import { dispatchChatRoutine, chatRoutineList } from '../runtime/chat-routines.t
 import { Pack } from '../runtime/store.ts'
 import { dispatchWatch, runWatchCheck } from '../runtime/github-watches.ts'
 import { controlOwnerRoutine } from '../runtime/owner-routines.ts'
-import { announceWatchCheck, checkWorkWatchNow, quietWatchCheck, wakeWorkWatchesFromGitHub, workWatchContext } from '../runtime/work-watches.ts'
+import { announceWatchCheck, checkWorkWatchNow, quietWatchCheck, wakeWorkWatchesFromGitHub, workWatchContext, workWatchDefaultMinutes, workWatchMinimumMinutes } from '../runtime/work-watches.ts'
+import { lightBinding, requestedTier, setLightModel, taskTier } from '../runtime/model-usage.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { accountToolkit, piToolkit } from '../runtime/toolkit/adapters.ts'
@@ -35,6 +36,9 @@ test('a watch retains its owner, evidence and decision across restart and stops 
   const started = await invoke(pack,owner,'work.watch',input)
   assert.equal(started.outcome,'ok',started.summary)
   const watch = (started.data as Row).watches[0]
+  const offCheck = await invoke(pack,owner,'work.watch',{action:'report',status:'waiting',observation:'Still waiting on CI'})
+  assert.equal(offCheck.outcome,'failed','a report outside a watch check is an input mistake, not a missing permission')
+  assert.match(offCheck.summary,/not a watch check.*action=list/)
   assert.equal((await invoke(pack,owner,'work.watch',input)).outcome,'ok')
   assert.equal(chatRoutineList(pack,thread).length,1)
   const early = watch.nextAt - 59 * 60_000
@@ -508,4 +512,67 @@ test('a watch receipt wakes the original owner goal once across restart; a verdi
   pack.tx(() => pack.finish(resumed,finishOwnerGoalTurn(pack,id)))
   assert.equal(pack.one('select state from tasks where id=?',id).state,'blocked')
   assert.equal(pack.claim(),undefined)
+})
+
+test('a watch delays its first check, starts early on a GitHub change and checks on the light tier', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'wolfpack-watch-cadence-'))
+  const pack = new Pack(dir,randomUUID(),'Watch cadence')
+  t.after(() => { pack.db.close(); rmSync(dir,{recursive:true,force:true}) })
+  const thread = pack.agent('Tally','Watch operations','T',{provider:'ollama',model:'fixture'})
+  const member = pack.one('select owner from threads where id=?',thread).owner
+  const github = randomUUID()
+  pack.run(`insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+    values(?,?,?,'example/repo',7,'https://github.com/example/repo/pull/7','[]','{}','watching',1,1)`,github,member,thread)
+  const before = Date.now()
+  async function start(text:string, input:Row) {
+    pack.message(thread,text)
+    const task = pack.claim()!
+    const run = randomUUID()
+    pack.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,thread,task.id,'{}')
+    const started = await invoke(pack,agentPrincipal(pack,task,run),'work.watch',{action:'start',condition:'Release verified',...input})
+    assert.equal(started.outcome,'ok',started.summary)
+    pack.finish(task,'completed')
+    return (started.data as Row).watches[0]
+  }
+  const defaulted = await start('Watch the default release.',{title:'Default'})
+  const clamped = await start('Watch the eager release.',{title:'Eager',everyMinutes:1})
+  const linked = await start('Watch the PR and check when it changes.',{title:'Linked',githubWatch:github})
+  const after = Date.now()
+  const delay = (watch:Row, minutes:number) => {
+    assert.ok(watch.nextAt >= before+minutes*60_000 && watch.nextAt <= after+minutes*60_000, String(watch.nextAt))
+  }
+  assert.equal(defaulted.everyMinutes,workWatchDefaultMinutes)
+  delay(defaulted,10)
+  assert.equal(clamped.everyMinutes,workWatchMinimumMinutes)
+  delay(clamped,5)
+  assert.equal(linked.everyMinutes,10)
+  delay(linked,10)
+  const now = after
+  assert.equal(dispatchChatRoutine(pack,now+60_000),undefined)
+  wakeWorkWatchesFromGitHub(pack,github,now+60_000)
+  assert.equal(chatRoutineList(pack,thread,linked.id)[0].nextAt,now+60_000)
+  assert.equal(chatRoutineList(pack,thread,defaulted.id)[0].nextAt,defaulted.nextAt)
+
+  const tick = dispatchChatRoutine(pack,now+60_000)!
+  assert.equal(pack.one('select routine from chat_routine_ticks where task=?',tick).routine,linked.id)
+  assert.equal(requestedTier(pack,tick),'auto')
+  assert.equal(taskTier(pack,tick,'ollama'),'light')
+  assert.equal(taskTier(pack,tick,'codex-account'),'light')
+  setLightModel(pack,'codex-account','gpt-light')
+  assert.equal(taskTier(pack,tick,'codex-account'),'light')
+  assert.equal(lightBinding(pack,{provider:'codex-account',model:'gpt-6.2-sol'}).model,'gpt-light')
+  assert.equal(chatRoutineList(pack,thread,linked.id)[0].nextAt,null)
+  pack.finish(pack.claim()!,'completed')
+
+  pack.message(thread,'Send me a joke every hour.')
+  const request = pack.claim()!
+  const run = randomUUID()
+  pack.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,thread,request.id,'{}')
+  const routine = await invoke(pack,agentPrincipal(pack,request,run),'routine.chat',{action:'start',everyMinutes:60,instruction:'Tell a joke.'})
+  assert.equal(routine.outcome,'ok',routine.summary)
+  pack.finish(request,'completed')
+  pack.run('update chat_routines set next_at=? where id in (?,?)',now+3*3600_000,defaulted.id,clamped.id)
+  const plain = dispatchChatRoutine(pack,Date.now()+3600_000)!
+  assert.equal(pack.one('select routine from chat_routine_ticks where task=?',plain).routine,(routine.data as Row).routines[0].id)
+  assert.equal(requestedTier(pack,plain),undefined)
 })

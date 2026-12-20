@@ -111,3 +111,26 @@ test('only actionable decisions and attributed updates enter the inbox; credenti
     ['secret'],
   )
 })
+
+test('decision choices display labels but retain exact answer, card version and canonical builder identity', () => {
+  const card = { id: 'card', kind: 'input', version: 3, state: 'pending', scope: {
+    assignmentQuestion: true, originThread: 'bolt-chat', question: 'Which rollout?', context: 'Repository A',
+    answers: ['Use canary in Repository A', 'Wait for CI'], answerLabels: ['Canary', 'Wait'],
+  } }
+  const data = { cards: [card], operations: [], reports: [], tasks: [{ id: 'task', owner: 'session', state: 'waiting_for_input' }], events: [
+    { id: 'old', thread: 'session-chat', author: 'session', task: 'task', kind: 'card', body: { id: 'card' }, at: 1 },
+    { id: 'visible', thread: 'bolt-chat', author: 'bolt', task: 'task', kind: 'card', body: { id: 'card', routedBuildQuestion: true }, at: 2 },
+  ] }
+  const [item] = packInbox(data)
+  assert.equal(packInbox(data).length, 1)
+  assert.equal(item.event, 'visible')
+  assert.equal(item.member, 'bolt')
+  assert.equal(item.detail, 'Repository A')
+  assert.deepEqual(item.question, { id: 'card', version: 3, choices: [
+    { label: 'Canary', answer: 'Use canary in Repository A' }, { label: 'Wait', answer: 'Wait for CI' },
+  ] })
+  card.scope.answers.push('third', 'fourth')
+  assert.equal(packInbox(data)[0].question, undefined, 'Longer lists must stay accessible in chat')
+  card.state = 'submitted'
+  assert.deepEqual(packInbox(data), [])
+})

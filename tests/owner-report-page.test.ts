@@ -10,11 +10,13 @@ import { trackConversationWork } from '../runtime/conversation-work.ts'
 import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { Engine } from '../runtime/engine.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
-import { captureOwnerReportReply, readOwnerReportPage } from '../runtime/owner-report-page.ts'
+import { captureOwnerReportReply, ownerReportDelivery, ownerReportDirective, ownerReportReceiptOnly, readOwnerReportPage } from '../runtime/owner-report-page.ts'
 import { packQuery } from '../runtime/pack-query.ts'
 import { listPages, publishPage } from '../runtime/pages.ts'
 import { reportNotifications } from '../runtime/report-notifications.ts'
 import { desktopMessages } from '../runtime/desktop-messages.ts'
+import { chiefChat, chiefConnectorMessage, chiefConnectorReplies, chiefMessage, setupCommandCenter } from '../runtime/command-center.ts'
+import { slackReplyParts } from '../server/slack-format.ts'
 import { apiRoutes } from '../server/api.ts'
 import { router, type Req, type Res } from '../server/http.ts'
 
@@ -81,6 +83,14 @@ test('owner Page completion preserves the entire result and one chat reply in th
   reportFeed.acknowledge(p,page.id)
   assert.equal(messages.collect(p).find(n=>n.event===delivery[0].notice.event)?.push,false)
   assert.deepEqual(reportNotifications().collect(p),[])
+  const inline=p.tx(()=>acceptConversationMessage(p,thread,uuid(),'Could you just paste that?',{
+    replyTo:delivery[0].notice.event,connectedOwner:true,
+  }))
+  assert.equal(inline.worker,false)
+  const copied=JSON.parse(p.one("select body from events where task=? and author=? and json_extract(body,'$.selectedResult')=?",task.id,task.owner,delivery[0].notice.event).body)
+  assert.equal(copied.text,full)
+  assert.equal(copied.ownerPage,undefined)
+  assert.deepEqual(reportNotifications().collect(p),[])
   await assert.rejects(packQuery(p,'select result from owner_report_pages'),/authorized read-only query/)
 
   const scope = { thread }
@@ -92,6 +102,8 @@ test('owner Page completion preserves the entire result and one chat reply in th
   p.run("update events set body=json_remove(body,'$.ownerReportAuthorized') where id=?", page.source)
   assert.equal(readOwnerReportPage(p, page.id, scope), undefined)
   assert.equal(readOwnerReportPage(p, page.id)?.result, full, 'legacy desktop read remains compatible')
+  p.run("update events set body=json_set(body,'$.chiefConnector','slack:TTEST123:UOWNER123') where id=?",page.source)
+  assert.equal(readOwnerReportPage(p,page.id,scope),undefined,'a connector marker in another Pack is insufficient')
   p.run('update events set body=? where id=?', sourceBody, page.source)
 
   p.run('insert into hidden_messages values(?)', page.source)
@@ -104,6 +116,10 @@ test('owner Page completion preserves the entire result and one chat reply in th
 
 for (const fixture of [
   {label:'a short non-report stays in chat',request:'What is the deployment status?',result:'Deploy is healthy.',deliver:false,blocked:false},
+  {label:'an explicitly requested short report still gets an authenticated Page',request:'Give me a short report on our latest Workshop improvement-pulse status. Return the complete result on an authenticated Wolfpack Page.',result:'Outcome: The latest check completed.\n\nTen checks recorded.',deliver:true,blocked:false},
+  {label:'a concise report explicitly requested in chat stays there',request:'Give me a concise report on the deployment in chat only.',result:'Deploy is healthy.',deliver:false,blocked:false},
+  {label:'simple image extraction in two code blocks stays in chat even above the Page threshold',request:'wat up chief simple request, will you grab all the sentences out of this pic and all the actions and separate them into two code blocks',result:'**Sentences**\n```text\n'+'Fixture sentence was extracted. '.repeat(60)+'\n```\n**Actions**\n```text\n'+'Fixture action was extracted. '.repeat(60)+'\n```',deliver:false,blocked:false},
+  {label:'an explicit authenticated Page can still contain two code blocks',request:'Give me a report in two code blocks on an authenticated Wolfpack Page.',result:'**Sentences**\n```text\nFixture sentence.\n```\n**Actions**\n```text\nFixture action.\n```',deliver:true,blocked:false},
   {label:'explicit detail stays in chat',request:'Give me a report on the deployment and put it in chat only.',result:'Verified stage. '.repeat(130).trim(),deliver:false,blocked:false},
   {label:'a substantial non-report gets an owner Page',request:'Compare both rollout plans.',result:'Verified stage. '.repeat(130).trim(),deliver:true,blocked:false},
   {label:'a failed Page save blocks completion without echoing the result',request:'Give me a report on the deployment.',result:'Fixture: Bearer ' + 'example.invalidValue',deliver:false,blocked:true},
@@ -123,6 +139,165 @@ for (const fixture of [
   if (fixture.deliver) assert.equal(readOwnerReportPage(p,reply.ownerPage)?.result,fixture.result)
   if (fixture.blocked) assert.match(reply.text,/No report was delivered/)
   if (!fixture.blocked && !fixture.deliver) assert.equal(reply.text,fixture.result)
+})
+
+test('Chief keeps requested two-block output in the chat and can return an exact selected Page without another task', async t => {
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-chief-inline-report-'))
+  const packs=new Set<Pack>()
+  const center=setupCommandCenter(dir,packs), chief=chiefChat(center)!
+  t.after(()=>{for(const p of packs)p.db.close();rmSync(dir,{recursive:true,force:true})})
+  center.applySwitch(center.one('select * from threads where id=?',chief.thread),JSON.stringify(binding))
+  const content='**Sentences**\n```text\n'+'Fixture sentence was extracted. '.repeat(60)+'\n```\n**Actions**\n```text\n'+'Fixture action was extracted. '.repeat(60)+'\n```'
+  const run=async(text:string)=>{
+    const id=center.tx(()=>chiefMessage(center,chief.thread,uuid(),text,{ownerComposer:true,reportAuthorized:true}))
+    const engine=new Engine(packs,async()=>workerReply(content))
+    await engine.run(center,center.claim()!,new AbortController())
+    return {id,event:center.one("select id,body from events where task=? and author=? and kind='text'",id,chief.member)}
+  }
+  const simple=await run('wat up chief simple request, will you grab all the sentences out of this pic and all the actions and separate them into two code blocks')
+  assert.equal(JSON.parse(simple.event.body).text,content)
+  assert.equal(center.rows('select id from owner_report_pages where task=?',simple.id).length,0)
+  const published=await run('Give me a report on an authenticated Wolfpack Page.')
+  const saved=JSON.parse(published.event.body).ownerPage
+  assert.equal(readOwnerReportPage(center,saved,{thread:chief.thread})?.result,content)
+  const count=center.one('select count(*) n from tasks where thread=?',chief.thread).n
+  const key=uuid(),text='Please put your exact two saved code blocks of sentences and actions here in this chat only.'
+  const replay=()=>center.tx(()=>chiefMessage(center,chief.thread,key,text,{replyTo:published.event.id,ownerComposer:true,reportAuthorized:true}))
+  assert.equal(replay(),published.id)
+  assert.equal(replay(),published.id)
+  assert.equal(center.one('select count(*) n from tasks where thread=?',chief.thread).n,count)
+  const inline=center.rows("select body from events where task=? and author=? and json_extract(body,'$.selectedResult')=?",published.id,chief.member,published.event.id)
+  assert.equal(inline.length,1)
+  assert.equal(JSON.parse(inline[0].body).text,content)
+  assert.equal(JSON.parse(inline[0].body).ownerPage,undefined)
+  assert.equal(center.rows('select id from owner_report_pages where task=?',published.id).length,1)
+  // An unauthenticated or hidden original receipt cannot replay the Page.
+  const denied=center.tx(()=>chiefMessage(center,chief.thread,uuid(),text,{replyTo:published.event.id,ownerComposer:true,reportAuthorized:false}))
+  assert.notEqual(denied,published.id)
+  assert.equal(center.rows("select 1 from events where task=? and author=? and kind='text'",denied,chief.member).length,0)
+  const revise=center.tx(()=>chiefMessage(center,chief.thread,uuid(),'Please show me that here with the dates corrected.',{replyTo:published.event.id,ownerComposer:true,reportAuthorized:true}))
+  assert.notEqual(revise,published.id)
+  assert.equal(center.rows("select 1 from events where task=? and author=? and kind='text'",revise,chief.member).length,0)
+})
+
+test('Chief answers quick Slack requests inline and returns a saved same-thread report without another model call', async t => {
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-chief-slack-inline-'))
+  const packs=new Set<Pack>()
+  const center=setupCommandCenter(dir,packs), chief=chiefChat(center)!
+  t.after(()=>{for(const p of packs)p.db.close();rmSync(dir,{recursive:true,force:true})})
+  center.applySwitch(center.one('select * from threads where id=?',chief.thread),JSON.stringify(binding))
+  const fetch=globalThis.fetch
+  t.mock.method(globalThis,'fetch',async (input:RequestInfo|URL,init?:RequestInit)=>{
+    if (String(input).endsWith('/api/show')) return Response.json({capabilities:['completion','vision']})
+    if (String(input).endsWith('/api/ps')) return Response.json({models:[]})
+    return fetch(input,init)
+  })
+  const sentences='Fixture sentence was extracted.\n'.repeat(90).trimEnd()
+  const actions='Fixture action was extracted.\n'.repeat(90).trimEnd()
+  const content='**Sentences**\n```text\n'+sentences+'\n```\n**Actions**\n```text\n'+actions+'\n```'
+  const source='slack:TTEST123:UOWNER123'
+  const run=async(origin:string,reply:string,expectModel=true)=>{
+    const task=center.claim()!
+    assert.equal(task.id,center.one('select task from events where id=?',origin).task)
+    let calls=0
+    await new Engine(packs,async(_op,args)=>{
+      calls++
+      assert.match(String(args.body),/do it yourself and return the requested result immediately/)
+      return workerReply(reply)
+    }).run(center,task,new AbortController())
+    assert.equal(center.one('select state from tasks where id=?',task.id).state,'completed',JSON.stringify(center.rows("select body from events where task=? and kind='error'",task.id)))
+    assert.equal(calls,expectModel?1:0)
+    return {task,reply:chiefConnectorReplies(center,source,[origin])}
+  }
+  const quick=chiefConnectorMessage(center,source,uuid(),'What does this screenshot say?',undefined,[{
+    name:'slack-image.png',bytes:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2wAAAABJRU5ErkJggg==',
+  }])
+  const direct=await run(quick,content)
+  assert.equal(direct.reply[0].text,content)
+  assert.equal(center.rows('select id from owner_report_pages where task=?',direct.task.id).length,0)
+  const actualBlocks=slackReplyParts(direct.reply[0].text).flatMap(part=>part.blocks.flatMap(block=>
+    block.type==='rich_text' ? block.elements.flatMap(element=>element.type==='rich_text_preformatted' ? element.elements.map(fragment=>fragment.text) : []) : []))
+  assert.equal(actualBlocks.join(''),sentences+actions)
+  const pageOrigin=chiefConnectorMessage(center,source,uuid(),'Give me a report on an authenticated Wolfpack Page.')
+  const page=await run(pageOrigin,content)
+  assert.equal(page.reply[0].text,content)
+  assert.equal(center.rows('select id from owner_report_pages where task=?',page.task.id).length,1)
+  const key=uuid(), request='Could you just paste that?'
+  const followup=chiefConnectorMessage(center,source,key,request,pageOrigin)
+  assert.equal(chiefConnectorMessage(center,source,key,request,pageOrigin),followup)
+  const recovered=await run(followup,'Model must not reconstruct the saved result.',false)
+  assert.equal(recovered.reply[0].text,content)
+  assert.equal(center.rows('select id from owner_report_pages where task=?',recovered.task.id).length,0)
+  const structured = 'Outcome: 42 of 45 Atlas smoke checks passed.\n\n**Evidence:** Two validation checks timed out and one formatting check failed.\n\n**Impact:** No production impact was measured.\n\n**Next steps:** Rerun the timeout cases and inspect the formatting diff.'
+  const receiptRequest = 'For this fictional Atlas smoke test, write a short report on an authenticated Wolfpack Page with four sections. In this Slack thread, initially send just a one-line outcome and confirmation that the report is saved. I will ask for the complete text separately.'
+  const receiptOrigin=chiefConnectorMessage(center,source,uuid(),receiptRequest)
+  const receipt=await run(receiptOrigin,structured)
+  assert.equal(receipt.reply[0].text,'42 of 45 Atlas smoke checks passed. Saved to your Wolfpack Page.')
+  const receiptPage=center.one('select id from owner_report_pages where task=?',receipt.task.id).id
+  assert.equal(readOwnerReportPage(center,receiptPage,{thread:chief.thread})?.result,structured)
+  const copyOrigin=chiefConnectorMessage(center,source,uuid(),request,receiptOrigin)
+  const copy=await run(copyOrigin,'Model must not reconstruct the saved result.',false)
+  assert.equal(copy.reply[0].text,structured)
+  assert.equal(center.rows('select id from owner_report_pages where task=?',copy.task.id).length,0)
+  assert.deepEqual(chiefConnectorReplies(center,'slack:TOTHER:UOWNER123',[receiptOrigin,copyOrigin]),[])
+  const noPageOrigin=chiefConnectorMessage(center,source,uuid(),'Write a short report in this chat only. Do not create a private Wolfpack Page. Reply with only a short summary.')
+  const noPage=await run(noPageOrigin,'Short inline summary.')
+  assert.equal(noPage.reply[0].text,'Short inline summary.')
+  assert.equal(center.rows('select id from owner_report_pages where task=?',noPage.task.id).length,0)
+  const revise=chiefConnectorMessage(center,source,uuid(),'Please show me that here with the dates corrected.',pageOrigin)
+  assert.equal((await run(revise,'Corrected dates.')).reply[0].text,'Corrected dates.')
+  assert.deepEqual(chiefConnectorReplies(center,'slack:TOTHER:UOWNER123',[pageOrigin,followup]),[])
+  const wrongSource='slack:TOTHER:UOWNER123'
+  const unauthorized=chiefConnectorMessage(center,wrongSource,uuid(),request,pageOrigin)
+  const denied=await run(unauthorized,'I need the relevant context.')
+  assert.deepEqual(denied.reply,[])
+  assert.equal(chiefConnectorReplies(center,wrongSource,[unauthorized])[0].text,'I need the relevant context.')
+})
+
+test('contextual report requests preserve explicit chat and private Page delivery directives', () => {
+  assert.equal(ownerReportDirective('For this rollout, write a short report on an authenticated Wolfpack Page.'),'page')
+  assert.equal(ownerReportDirective('Using the supplied facts, prepare a report on a private Wolfpack Page. Reply with only a short summary in this chat.'),'page')
+  assert.equal(ownerReportDirective('For this rollout, write a short report in chat only.'),'chat')
+  assert.equal(ownerReportDirective('Write a short report in this chat only. Do not create a private Wolfpack Page. Reply with only a short summary.'),'chat')
+  assert.equal(ownerReportDirective('Write a short report. Never create an authenticated Wolfpack Page. Reply with only a short summary.'),'chat')
+  assert.equal(ownerReportDirective('Write a short report on a private Wolfpack Page. Do not create a public Wolfpack Page.'),'page')
+  assert.equal(ownerReportDirective('Given these results, do not write a report.'),undefined)
+  assert.equal(ownerReportDirective('For this translation exercise, translate "write a report on a Wolfpack Page".'),undefined)
+  assert.equal(ownerReportReceiptOnly('In this Slack thread, initially send just a one-line outcome.'),true)
+  assert.equal(ownerReportReceiptOnly('Do not send just a one-line outcome; send the full report.'),false)
+  assert.equal(ownerReportReceiptOnly('Translate "send only a short summary".'),false)
+  assert.equal(ownerReportReceiptOnly('Document that the supervisor asked to send only a short summary.'),false)
+})
+
+for (const source of ['slack:TTEST123:UOWNER123','telegram:123:456']) test(`Chief's pinned ${source.split(':')[0]} owner report is readable by the owner device and notifies once`,async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-chief-connector-page-'))
+  const packs=new Set<Pack>()
+  const center=setupCommandCenter(dir,packs),chief=chiefChat(center)!
+  t.after(()=>{for(const p of packs)p.db.close();rmSync(dir,{recursive:true,force:true})})
+  center.applySwitch(center.one('select * from threads where id=?',chief.thread),JSON.stringify(binding))
+  const feed=reportNotifications();feed.watch(center)
+  const origin=chiefConnectorMessage(center,source,uuid(),'Give me a short report on an authenticated Wolfpack Page.')
+  const task=center.claim()!
+  const content='Outcome: Eighteen of twenty fixture tests passed.\n\nTwo fixture failures were payment parsing and token validation.'
+  await new Engine(packs,async()=>workerReply(content)).run(center,task,new AbortController())
+  assert.equal(center.one('select state from tasks where id=?',task.id).state,'completed')
+  const reply=chiefConnectorReplies(center,source,[origin])[0]
+  assert.equal(reply.text,content)
+  const id=center.one('select id from owner_report_pages where task=?',task.id).id
+  assert.equal(readOwnerReportPage(center,id,{thread:chief.thread})?.result,content)
+  assert.equal(readOwnerReportPage(center,id,{thread:uuid()}),undefined)
+  assert.equal(JSON.parse(center.one('select body from events where id=?',origin).body).ownerReportAuthorized,undefined)
+  const notices=feed.collect(center)
+  assert.equal(notices.length,1)
+  assert.equal(notices[0].notice.event,reply.id)
+  assert.equal(notices[0].notice.thread,chief.thread)
+  feed.acknowledge(center,id)
+  assert.deepEqual(feed.collect(center),[])
+  center.run('insert into hidden_messages values(?)',origin)
+  assert.equal(readOwnerReportPage(center,id,{thread:chief.thread}),undefined)
+  const publicOrigin=chiefConnectorMessage(center,source,uuid(),'Give me a report on a public Wolfpack Page.')
+  const publicTask=center.one('select t.* from tasks t join events e on e.task=t.id where e.id=?',publicOrigin)
+  assert.equal(ownerReportDelivery(center,{id:publicTask.id,root:publicTask.root,thread:publicTask.thread,owner:publicTask.owner})?.format,'page')
 })
 
 
@@ -164,7 +339,7 @@ for (const fixture of [{authorized:true,exact:true},{authorized:true,exact:false
 }
 
 
-test('owner report publication requires authenticated explicit public authorization at the host tool boundary', async t => {
+test('owner reports publish publicly only with authenticated explicit authorization, and otherwise as owner-only signed-in Pages', async t => {
   const cases = [
     {request:'Compare both rollout plans.',authorized:true,publicAllowed:false},
     {request:'Give me a report on yesterday’s rollout.',authorized:true,publicAllowed:false},
@@ -191,8 +366,15 @@ test('owner report publication requires authenticated explicit public authorizat
       p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",segment,thread,id)
       const principal=agentPrincipal(p,p.one('select * from tasks where id=?',id),segment)
       const reply=await invoke(p,principal,'pages.publish',{title:'Example report',summary:'An example report with verified fixture results.',sections:[{heading:'Details',body:'Exact fixture results.'}]})
-      assert.equal(reply.outcome==='ok',fixture.publicAllowed,fixture.request+' '+reply.summary)
-      assert.equal(listPages(p).length,fixture.publicAllowed ? 1 : 0)
+      assert.equal(reply.outcome,'ok',fixture.request+' '+reply.summary)
+      const [page]=listPages(p)
+      assert.deepEqual(page.access,fixture.publicAllowed ? {mode:'link'} : {mode:'signed-in',allow:[]},fixture.request)
+      if (!fixture.publicAllowed) assert.match(reply.summary,/Only you/)
+      if (!fixture.publicAllowed) {
+        const shared=await invoke(p,principal,'pages.publish',{title:'Shared report',summary:'A report shared with the owner-named reviewer.',sections:[{heading:'Details',body:'Exact fixture results.'}],audience:['ada@example.com']})
+        assert.equal(shared.outcome,'ok')
+        assert.deepEqual(listPages(p).find(x=>x.title==='Shared report')?.access,{mode:'signed-in',allow:['ada@example.com']})
+      }
     } finally {p.db.close();rmSync(dir,{recursive:true,force:true})}
   }
 })

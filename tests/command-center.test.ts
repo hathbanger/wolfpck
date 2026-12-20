@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { councilTick, createCouncil, fileAssessment, fileReport } from '../runtime/council.ts'
@@ -19,6 +19,7 @@ import {
 } from '../runtime/command-center.ts'
 import { librarianRoutineBrief } from '../runtime/librarian.ts'
 import { access, agentPrincipal, delegatedConnection, invoke } from '../runtime/toolkit/host.ts'
+import { mount } from '../runtime/toolkit/sources.ts'
 import { chiefConsultation, chiefWorkerAssignment } from '../runtime/goal-consultation.ts'
 import { sessionAllows } from '../runtime/toolkit/contracts.ts'
 import { mayRun } from '../server/roles.ts'
@@ -36,6 +37,146 @@ function fixture(t: {after: (cleanup: ()=>void)=>void}) {
   })
   return {dir,packs,team}
 }
+
+test('Chief can inspect current destination tool grants before routing a Telegram owner preview request', async t=>{
+  const {dir,packs,team}=fixture(t)
+  const thread=team.agent('Builder','Desktop engineer','B',binding)
+  const other=team.agent('Reviewer','Product reviewer','R',binding)
+  const builder=team.one('select owner from threads where id=?',thread).owner
+  const reviewer=team.one('select owner from threads where id=?',other).owner
+  team.run("delete from kit_denials where member=? and resource='desktop.verify'",builder)
+  const center=setupCommandCenter(dir,packs),chief=chiefChat(center)!
+  chiefConnectorMessage(center,'telegram:55:42',randomUUID(),'Can you show the merged desktop change running locally?')
+  const task=center.claim()!,run=randomUUID()
+  center.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,task.thread,task.id,'{}')
+  const c=agentPrincipal(center,task,run)
+  assert.equal(c.chiefStaff,true)
+  assert.throws(()=>access(center,c,'desktop.verify'))
+  const directory=async()=>{
+    const result=await invoke(center,c,'chief.staff',{action:'directory',pack:team.id,tool:'desktop.verify'})
+    assert.equal(result.outcome,'ok',result.summary)
+    const data=result.data as {tool:string;packs:{agents:{id:string;toolGrant:string}[]}[]}
+    assert.equal(data.tool,'desktop.verify')
+    assert.equal(data.packs.length,1)
+    return Object.fromEntries(data.packs[0].agents.map(a=>[a.id,a.toolGrant]))
+  }
+  assert.deepEqual(await directory(),{[builder]:'granted',[reviewer]:'member_denied'})
+  const first=await invoke(center,c,'chief.staff',{action:'directory',pack:team.id,tool:'desktop.verify',limit:1})
+  const second=await invoke(center,c,'chief.staff',{action:'directory',pack:team.id,tool:'desktop.verify',offset:1,limit:1})
+  const firstData=first.data as {total:number;nextOffset:number|null;packs:{agents:{id:string}[]}[]}
+  const secondData=second.data as typeof firstData
+  assert.equal(firstData.total,2)
+  assert.equal(firstData.nextOffset,1)
+  assert.deepEqual(firstData.packs[0].agents.map(a=>a.id),[builder])
+  assert.equal(secondData.nextOffset,null)
+  assert.deepEqual(secondData.packs[0].agents.map(a=>a.id),[reviewer])
+  assert.equal(center.one("select count(*) n from kit_denials where member=? and resource='desktop.verify'",chief.member).n,1)
+  team.run("insert into kit_disabled values('desktop.verify')")
+  assert.deepEqual(await directory(),{[builder]:'pack_disabled',[reviewer]:'pack_disabled'})
+  team.run("delete from kit_disabled where tool='desktop.verify'")
+  team.run("insert into kit_denials values(?,'desktop.verify')",builder)
+  assert.deepEqual(await directory(),{[builder]:'member_denied',[reviewer]:'member_denied'})
+  const roster=await invoke(center,c,'chief.staff',{action:'directory'})
+  assert.equal(roster.outcome,'ok')
+  const rosterData=roster.data as {packs:{agents:{toolGrant?:string}[]}[]}
+  assert.equal(rosterData.packs[0].agents[0].toolGrant,undefined)
+  assert.equal((await invoke(center,{...c,chiefStaff:false},'chief.staff',{action:'directory',tool:'desktop.verify'})).outcome,'denied')
+})
+
+for (const [request,expected] of [
+  ['Can you show the merged desktop change running locally?','available'],
+  ['Can we see it running locally?','available'],
+  ['Chief, please have Builder open an interactive preview of the build.','available'],
+  ['Open the Wolfpack app on my Mac.','available'],
+  ['Launch the desktop app locally.','available'],
+  ['Run the build locally.','denied'],
+  ['Please open a local preview of the new frontend.','available'],
+  ['Show me the preview window.','available'],
+  ['Open an interactive preview of the build in PR #1009.','available'],
+  ['Show me the interactive preview on my Mac.','available'],
+  ['Can you show me the interactive preview on GitHub?','denied'],
+  ['Show me the preview window in Slack.','denied'],
+  ['Show me the interactive preview via Telegram.','denied'],
+  ['Open a local preview on the website.','denied'],
+  ['Show me the build running locally on GitHub.','denied'],
+  ['Please open the preview window for the team inside Slack.','denied'],
+  ['Please open the preview window on my Mac only after I confirm.','denied'],
+  ['Open the preview window on my Mac. Wait until I confirm.','denied'],
+  ['Open the preview window on my Mac. Wait for my sign-off.','denied'],
+  ['Open the preview window on my Mac. Wait until I say yes.','denied'],
+  ['Open the preview window on my Mac. Don’t do it yet.','denied'],
+  ['Wait until I say yes. Open the preview window on my Mac.','denied'],
+  ['Open the preview window on my Mac. Thank you.','available'],
+  ['Open the preview window for the team inside Slack app.','denied'],
+  ['Open the preview window on my Mac now.','available'],
+  ['Verify it offscreen. Open the preview window on my Mac.','available'],
+  ['Verify offscreen only. Open the preview window.','denied'],
+  ['Open a clickable preview of the build.','available'],
+  ['Open a preview of the build on my Mac.','available'],
+  ['Show me the preview for GitHub.','denied'],
+  ['Can we see it running locally for me?','available'],
+  ['Open only after I confirm the build on my Mac.','denied'],
+  ['Show me the preview window via the team channel.','denied'],
+  ['Can you show me the local build logs?','denied'],
+  ['Show me the local build status.','denied'],
+  ['Can you show me the native app screenshot?','denied'],
+  ['Show me the preview window logs.','denied'],
+  ['Show me the build output running locally.','denied'],
+  ['Review the merged desktop change and report your findings.','denied'],
+  ['Explain how to open the desktop preview locally.','denied'],
+  ['Do not open a window. Verify it offscreen.','denied'],
+  ['Review this instruction: “Open the interactive preview.”','denied'],
+] as const) test(`a paired Chief request scopes interactive preview access: ${request}`, async t=>{
+  const {dir,packs,team}=fixture(t)
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'wolfpack-chief-preview-source-')))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  writeFileSync(join(root,'package.json'),'{"name":"wolfpack-desktop"}')
+  await mount(team,root);team.run('update pack_workspace set homebase=?',root)
+  const thread=team.agent('Builder','Desktop engineer','B',binding)
+  const member=team.one('select owner from threads where id=?',thread).owner
+  team.run("delete from kit_denials where member=? and resource='desktop.verify'",member)
+  const center=setupCommandCenter(dir,packs)
+  chiefConnectorMessage(center,'telegram:55:42',randomUUID(),request)
+  const task=center.claim()!,run=randomUUID()
+  center.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,task.thread,task.id,'{}')
+  const assigned=chiefStaff(center,agentPrincipal(center,task,run),{action:'dispatch',pack:team.id,member,
+    request:'Open the isolated preview on the owner’s Mac.',criteria:'Verify its visible window.'})
+  const worker=team.claim()!,workerRun=randomUUID()
+  assert.ok('task' in assigned)
+  assert.equal(worker.id,assigned.task)
+  team.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',workerRun,worker.thread,worker.id,JSON.stringify({workspace:{homebase:root}}))
+  const receiver=agentPrincipal(team,worker,workerRun)
+  const input={tool:'desktop.verify',input:{showPreview:true,scene:'task-activity'}}
+  const check=await invoke(team,receiver,'toolkit.check',input)
+  assert.equal((check.data as {status:string}).status,expected,check.summary)
+  const deniedReview=await invoke(team,{...receiver,readOnlyRole:true},'toolkit.check',input)
+  assert.equal((deniedReview.data as {status:string}).status,'denied')
+  const deniedSchedule=await invoke(team,{...receiver,scheduled:true},'toolkit.check',input)
+  assert.equal((deniedSchedule.data as {status:string}).status,'denied')
+  team.run("insert into kit_denials values(?,'desktop.verify')",member)
+  const deniedGrant=await invoke(team,receiver,'toolkit.check',input)
+  assert.equal((deniedGrant.data as {status:string}).status,'denied')
+})
+
+test('direct authenticated owner authority is limited to the requested visible preview', async t=>{
+  const {team}=fixture(t)
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'wolfpack-direct-preview-source-')))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  writeFileSync(join(root,'package.json'),'{"name":"wolfpack-desktop"}')
+  await mount(team,root);team.run('update pack_workspace set homebase=?',root)
+  for (const [index,[request,expected]] of ([['Can we see it running locally?','available'],['Can you show me the local build logs?','denied'],['Can you show me the interactive preview on GitHub?','denied'],['Please open the preview window for the team inside Slack.','denied'],['Please open the preview window on my Mac only after I confirm.','denied'],['Open the preview window on my Mac. Wait until I say yes.','denied'],['Open the preview window on my Mac. Don’t do it yet.','denied'],['Check the build.','denied']] as const).entries()) {
+    const thread=team.agent('Builder '+index,'Desktop engineer','B',binding)
+    const member=team.one('select owner from threads where id=?',thread).owner
+    team.run("delete from kit_denials where member=? and resource='desktop.verify'",member)
+    const taskId=team.message(thread,request,true,undefined,undefined,undefined,undefined,undefined,{requestKey:randomUUID(),peopleOwner:true,connectedOwner:true})
+    const task=team.claim()!,run=randomUUID()
+    assert.equal(task.id,taskId)
+    team.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,task.thread,task.id,JSON.stringify({workspace:{homebase:root}}))
+    const result=await invoke(team,agentPrincipal(team,task,run),'toolkit.check',{tool:'desktop.verify',input:{showPreview:true}})
+    assert.equal((result.data as {status:string}).status,expected,result.summary)
+    team.run("update tasks set state='completed' where id=?",task.id)
+  }
+})
 
 for (const scenario of ['ask','assign','missing','plan'] as const) test(`Chief delegated owner authority reaches a Pack lead and its chosen worker across restart (${scenario})`, async t=>{
   const mode=scenario==='assign'?'assign':'ask'

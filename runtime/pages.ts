@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { pageBody, type PageBody } from './page-schema.ts'
 import type { Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
+import { effectiveAccess, narrows, pageAccess, parseAccess, type PageAccess } from './page-access.ts'
 
 export const pageSchema = `
   CREATE TABLE IF NOT EXISTS pages (
@@ -11,12 +12,54 @@ export const pageSchema = `
 `
 
 export { pageBody, pageInput, type PageBody } from './page-schema.ts'
-export type Page = PageBody & { token: string; author: string; published: number }
+export type Page = PageBody & { token: string; author: string; published: number; access?: PageAccess; pack?: string; packName?: string }
 
 const clean = (body: PageBody) => {
   const text = JSON.stringify(body)
-  if (scrub(text) !== text) throw Error('This page contains credential-like text. Remove it before publishing: page links are public.')
+  if (scrub(text) !== text) throw Error('This page contains credential-like text. Remove it before publishing: pages are read outside Wolfpack.')
   return body
+}
+
+export function ensurePageAccessColumns(p: Pick<Pack, 'rows' | 'db'>) {
+  if (!p.rows('pragma table_info(pages)').some((c) => c.name === 'access')) p.db.exec('alter table pages add column access text')
+  if (!p.rows('pragma table_info(pack)').some((c) => c.name === 'page_access')) p.db.exec('alter table pack add column page_access text')
+}
+
+export function packPageAccess(p: Pack) {
+  return parseAccess(p.rows('select page_access from pack limit 1')[0]?.page_access)
+}
+
+export function setPackPageAccess(p: Pack, input: unknown) {
+  const access = input === null ? null : pageAccess.parse(input)
+  p.run('update pack set page_access=?', access ? JSON.stringify(access) : null)
+  return access
+}
+
+export function pageAccessFor(p: Pack, token: string) {
+  const row = p.rows('select access from pages where token=? and revoked is null', token)[0]
+  if (!row) throw Error('No such page')
+  return effectiveAccess(row.access, packPageAccess(p))
+}
+
+export function setPageAccess(p: Pack, token: string, input: unknown) {
+  const access = input === null ? null : pageAccess.parse(input)
+  if (!p.run('update pages set access=? where token=? and revoked is null', access ? JSON.stringify(access) : null, token).changes)
+    throw Error('No such page')
+  return pageAccessFor(p, token)
+}
+
+export function grantPageAccess(p: Pack, token: string, rule: string) {
+  const current = pageAccessFor(p, token)
+  if (current.mode === 'link') return current
+  return setPageAccess(p, token, { mode: 'signed-in', allow: [...current.allow, rule] })
+}
+
+export function agentPageAccess(p: Pack, requested: unknown): PageAccess | null {
+  if (requested === undefined || requested === null) return null
+  const base = effectiveAccess(packPageAccess(p))
+  const next: PageAccess = Array.isArray(requested) ? pageAccess.parse({ mode: 'signed-in', allow: requested }) : pageAccess.parse(requested)
+  if (!narrows(base, next)) throw Error('This Pack limits who can open its pages. Publish without access, or name only people the Pack already allows.')
+  return next
 }
 
 export function publicBase() {
@@ -29,20 +72,23 @@ export const pageLinks = (token: string, base = publicBase()) => ({
   json: `${base}/p/${token}.json`,
 })
 
-export function publishPage(p: Pack, member: string, task: string | null, input: unknown) {
+export function publishPage(p: Pack, member: string, task: string | null, input: unknown, access: PageAccess | null = null) {
   const body = clean(pageBody.parse(input))
   const token = randomBytes(24).toString('hex')
-  p.run('insert into pages values(?,?,?,?,?,?,null)', token, member, task, body.title, JSON.stringify(body), Date.now())
-  return { token, ...pageLinks(token) }
+  p.run('insert into pages(token,member,task,title,body,published,revoked,access) values(?,?,?,?,?,?,null,?)',
+    token, member, task, body.title, JSON.stringify(body), Date.now(), access ? JSON.stringify(access) : null)
+  const effective = access ?? effectiveAccess(packPageAccess(p))
+  return { token, ...pageLinks(token), access: effective }
 }
 
 export function listPages(p: Pack, member?: string, limit = 20) {
   return p.rows(
-    `select g.token,g.title,g.published,a.name author from pages g join agents a on a.id=g.member
+    `select g.token,g.title,g.published,g.access,a.name author from pages g join agents a on a.id=g.member
      where g.revoked is null and (? is null or g.member=?) order by g.published desc limit ?`,
     member ?? null, member ?? null, limit,
   ).map((r) => ({ token: r.token as string, title: r.title as string, author: r.author as string,
-    published: new Date(r.published as number).toISOString(), ...pageLinks(r.token as string) }))
+    published: new Date(r.published as number).toISOString(), ...pageLinks(r.token as string),
+    access: effectiveAccess(r.access, packPageAccess(p)), accessInherited: !parseAccess(r.access) }))
 }
 
 export function revokePage(p: Pack, token: string) {

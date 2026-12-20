@@ -1,7 +1,7 @@
 type Row = Record<string, any>
-type Group = { key: string; label: string; calls: number; input: number; cached: number; output: number; reasoning: number; total: number; failed: number; billed: number; equivalent: number; unpriced: number; p50?: number | null; p90?: number | null; pack?: string }
-const fields = ['calls', 'input', 'cached', 'output', 'reasoning', 'total', 'failed', 'billed', 'equivalent', 'unpriced'] as const
-const money = ['billed', 'equivalent', 'unpriced'] as const
+type Group = { key: string; label: string; calls: number; input: number; cached: number; output: number; reasoning: number; total: number; failed: number; billed: number; equivalent: number; unpriced: number; reportedUsd: number; reportedCostCalls: number; estimatedMeteredUsd: number; p50?: number | null; p90?: number | null; pack?: string }
+const fields = ['calls', 'input', 'cached', 'output', 'reasoning', 'total', 'failed', 'billed', 'equivalent', 'unpriced', 'reportedUsd', 'reportedCostCalls', 'estimatedMeteredUsd'] as const
+const money = ['billed', 'equivalent', 'unpriced', 'reportedUsd', 'reportedCostCalls', 'estimatedMeteredUsd'] as const
 const bySpend = (a: Row, b: Row) => b.billed - a.billed || b.equivalent - a.equivalent || b.total - a.total
 
 function merge(groups: Group[], keyOf: (g: Group) => string = (g) => g.key) {

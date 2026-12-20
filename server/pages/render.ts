@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm'
 import type { Page } from '../../runtime/pages.ts'
 import { escapeHtml as esc, shareImage, shareMetadata } from '../share-metadata.ts'
 import { pageCardPath, pagePreview } from './share-card.ts'
+import { publicBrand, publicBrandFontFace, wolfpackBrandMark } from '../../runtime/public-brand.ts'
 
 type Links = { url: string; markdown: string; json: string }
 type Section = Page['sections'][number]
@@ -85,15 +86,18 @@ function chartHtml(c: Chart, id: string) {
 }
 
 const style = `
-:root{color-scheme:light dark;--bg:#fbfbfa;--surface:#fff;--text:#191919;--muted:#666;--line:#e7e7e7;--accent:#257de0;
+${publicBrandFontFace}
+:root{color-scheme:light dark;--bg:${publicBrand.canvas};--surface:#fff;--text:${publicBrand.ink};--muted:${publicBrand.quiet};--line:#dde5ed;--accent:#275990;
 --series-1:#257de0;--series-2:#f47230;--series-3:#00b894;--series-4:#f2a600}
 @media (prefers-color-scheme:dark){:root{--bg:#111;--surface:#191919;--text:#efefef;--muted:#9c9c9c;--line:#303030;--accent:#338ced;
 --series-1:#338ced;--series-2:#e76624;--series-3:#00a888;--series-4:#d28e05}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Instrument Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
 .topbar{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;justify-content:space-between;padding:10px 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-.brand{font-weight:600;font-size:14px;letter-spacing:.02em}.brand span{color:var(--muted);font-weight:400}
+.brand{display:flex;align-items:center;gap:6px;flex-shrink:0;font-weight:650;font-size:14px;letter-spacing:-.02em}.brand span{color:var(--muted);font-weight:400}
+.brand svg{width:24px;height:24px;flex:none}.brand .wolfpack-mark-shape{fill:var(--text)}.brand .wolfpack-mark-eye{fill:var(--bg)}
 .actions{display:flex;gap:6px;flex-wrap:wrap}.actions a,.actions button{font:inherit;font-size:13px;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;text-decoration:none}
 .actions a:hover,.actions button:hover{border-color:var(--muted)}
+@media (max-width:560px){.topbar{flex-direction:column;align-items:flex-start;padding:12px 20px;gap:8px}.actions{width:100%}}
 main{max-width:780px;margin:0 auto;padding:40px 20px 64px}
 .kicker{color:var(--muted);font-size:13px;margin:0 0 10px}h1{font-size:clamp(28px,4.4vw,40px);line-height:1.15;letter-spacing:-.02em;margin:0 0 16px}
 .summary{font-size:19px;line-height:1.55;margin:0 0 28px;color:var(--text)}
@@ -152,19 +156,20 @@ export function pageHtml(page: Page, links: Links, nonce: string) {
   const sources = page.sources?.length
     ? `<section><h2>Sources</h2><ul class="sources">${page.sources.map((s) => `<li>${s.url ? `<a href="${esc(s.url)}" rel="nofollow noopener noreferrer">${esc(s.label)}</a>` : esc(s.label)}</li>`).join('')}</ul></section>` : ''
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/share-assets/wolfpack-mark-v3.png" type="image/png">
 <meta name="color-scheme" content="light dark"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <title>${esc(page.title)} · Wolfpack Pages</title>
 ${shareMetadata({surface:'pages',...copy,base:links.url,canonical:links.url,published,imagePath,
-    imageAlt:copy.title+' — '+copy.description+' Jade Wolfpack wolf.'})}
+    imageAlt:copy.title+' — '+copy.description+' Ink Wolfpack wolf.'})}
 <link rel="alternate" type="text/markdown" href="${esc(links.markdown)}" title="Markdown for agents">
 <link rel="alternate" type="application/json" href="${esc(links.json)}" title="JSON for agents">
 <script type="application/ld+json" nonce="${nonce}">${ld}</script><style nonce="${nonce}">${style}</style></head>
-<body><header class="topbar"><div class="brand">Wolfpack <span>· page</span></div><nav class="actions">
+<body><header class="topbar"><div class="brand">${wolfpackBrandMark}Wolfpack <span>· Pages</span></div><nav class="actions">
 <button type="button" data-copy="${esc(links.url)}">Copy link</button><button type="button" data-print>Download PDF</button>
 <a href="${esc(links.markdown)}">Markdown</a><a href="${esc(links.json)}">JSON</a></nav></header>
 <main><p class="kicker">${esc(page.author)} · published ${esc(date(page.published))}${page.dataAsOf ? ` · data as of ${esc(date(page.dataAsOf))}` : ''}</p>
 <h1>${esc(page.title)}</h1><p class="summary">${esc(page.summary)}</p>${stats}${sections}${sources}
-<footer><div>Published by ${esc(page.author)}, a Wolfpack agent. Anyone with this link can read it.</div>
+<footer><div>Published by ${esc(page.author)}, a Wolfpack agent. ${page.access?.mode === 'signed-in' ? 'Only people it was shared with can open this link.' : 'Anyone with this link can read it.'}</div>
 <div class="agents"><strong>For agents:</strong> the same page as <a href="${esc(links.markdown)}">Markdown</a> or <a href="${esc(links.json)}">JSON</a>. Request this URL with <code>Accept: text/markdown</code> or <code>Accept: application/json</code> to get either directly.</div></footer>
 </main><script nonce="${nonce}">${script}</script></body></html>`
 }

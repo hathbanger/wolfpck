@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { connectedScheduleIntent } from './connected-message.ts'
+import { setTaskTier } from './model-usage.ts'
 import { occurrence } from './routines.ts'
 import { slackReportRoutineAllowed, slackReportDestination } from './slack-report-routines.ts'
 import type { Pack } from './store.ts'
@@ -271,6 +272,7 @@ export function dispatchChatRoutine(p: Pack, now = Date.now()) {
     )
     const task = p.task(root, r.member, r.thread, instruction)
     p.run('insert into chat_routine_ticks values(?,?,?)', task, r.id, slot)
+    if (r.workWatch) setTaskTier(p, task, 'auto')
     p.run('insert into chat_routine_tick_schedule values(?,?)', task, scheduled)
     p.run(
       'update chat_routines set next_at=? where id=?',

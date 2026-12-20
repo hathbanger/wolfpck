@@ -56,7 +56,7 @@ export async function assessOwnerGoal(p:Pack, t:Row, run:string, mayRead:(tool:s
       where e.task=? and e.kind='goal_receipt' and e.author='system' and k.root=? and k.member=? and k.session=?
         and k.run=? and k.outcome='ok' and k.finished is not null
         and k.id in (select value from json_each(?))
-        and not exists(select 1 from expired_context x where x.context in(k.id,k.run)) order by e.rowid`,
+        and not (context_expired(k.id) or context_expired(k.run)) order by e.rowid`,
       Date.now(),t.id,t.root,t.owner,t.thread,run,JSON.stringify(evidence))
       .map(r=>({id:r.id,tool:r.tool,...JSON.parse(Buffer.from(r.bytes).toString())}))
     if (rows.length!==evidence.length || rows.some(r=>!mayRead(r.tool,r.input))) return

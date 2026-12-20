@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reply": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "tools",
+    "reply"
+  ],
+  "additionalProperties": false
+}

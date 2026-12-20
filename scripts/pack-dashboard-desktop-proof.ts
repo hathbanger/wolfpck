@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { _electron, expect, type ElectronApplication } from '@playwright/test'
 import { Pack } from '../runtime/store.ts'
+import { setPackAlpha } from '../runtime/command-center-home.ts'
 import { recordSentryOutcomes, sentryResolutions } from '../runtime/pack-outcomes.ts'
 
 import { saveWorkspace, workspaceForPack } from '../runtime/pack-config.ts'
@@ -37,6 +38,14 @@ const closure = sentryResolutions({organizationSlug:'demo',issueId:'123',issueUr
   activity:[{id:'resolution-1',type:'set_resolved',dateCreated:new Date(closureTime).toISOString()}]},
 'demo','123','CLI-19 · Request timed out')
 for (let retry = 0; retry < 2; retry++) recordSentryOutcomes(p,closure,wolves[0].id,randomUUID())
+if (process.argv.includes('--workload-only')) {
+  setPackAlpha(p,wolves[1].id)
+  const job = randomUUID()
+  p.run('insert into roots(id,objective) values(?,?)',job,'Workload fixture')
+  p.task(job,wolves[1].id,wolves[1].thread,'Attempt one','interrupted')
+  p.task(job,wolves[1].id,wolves[1].thread,'Attempt two','queued')
+  p.task(job,wolves[1].id,wolves[1].thread,'Continuation','queued')
+}
 p.run('update pack set paused=1')
 const dbPath = p.db.location()!
 p.db.close()
@@ -63,6 +72,27 @@ try {
   const stream = dashboard.getByRole('region', { name: 'Delivery stream' })
   await expect(map.getByRole('button', { name: 'Filter network traffic for Bolt' })).toBeVisible()
   await expect(dashboard).toContainText('Team workload')
+  if (process.argv.includes('--workload-only')) {
+    const workload = dashboard.getByRole('region',{name:'Team workload'})
+    const tally = workload.getByRole('listitem').filter({hasText:'Tally'})
+    await expect(tally).toContainText('1 queued')
+    await expect(tally).toContainText('Paused')
+    await expect(tally).not.toContainText('to review')
+    await expect(workload.getByRole('listitem').filter({hasText:'Bolt'})).toContainText('1 completed')
+    const policy = workload.getByRole('button',{name:'Automatic recruitment'})
+    await expect(policy).toHaveAttribute('aria-pressed','false')
+    await policy.click()
+    await expect(policy).toHaveAttribute('aria-pressed','true')
+    db = new DatabaseSync(dbPath,{readOnly:true,timeout:5000})
+    assert.equal((db.prepare('select member from pack_capacity_hiring').get() as {member:string}).member,wolves[1].id)
+    const capture = process.env.WOLFPACK_DASHBOARD_CAPTURE
+    if (capture) await workload.screenshot({path:capture,animations:'disabled'})
+    await policy.click()
+    await expect(policy).toHaveAttribute('aria-pressed','false')
+    assert.equal(db.prepare('select member from pack_capacity_hiring').get(),undefined)
+    console.log('PASS native Pack workload dashboard groups repeated attempts and owner enables and revokes Alpha recruitment')
+    return
+  }
   await expect(dashboard).toContainText('Good News')
   const outcomes = dashboard.getByRole('region', {name:'Outcomes',exact:true})
   await expect(outcomes.getByText('Sentry resolved',{exact:true})).toHaveCount(1)

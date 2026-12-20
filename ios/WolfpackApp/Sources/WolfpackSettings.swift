@@ -177,7 +177,22 @@ struct WolfpackSettings: View {
                 }))
                 .toggleStyle(SettingsToggleStyle(palette: palette))
                 Text(model.notifications.status)
+                    .font(WolfpackType.font(13, relativeTo: .footnote))
                     .foregroundStyle(palette.quiet)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, canReviewPeople ? 0 : 10)
+                if canReviewPeople {
+                    Toggle("Answer previews", isOn: Binding(get: { model.notifications.answerPreviews }, set: { enabled in
+                        Task { await model.notifications.setAnswerPreviews(enabled, client: model.client) }
+                    }))
+                    .toggleStyle(SettingsToggleStyle(palette: palette))
+                    .disabled(!model.notifications.enabled)
+                    Text("Include answers to your direct questions in iPhone notifications.")
+                        .font(WolfpackType.font(13, relativeTo: .footnote))
+                        .foregroundStyle(palette.quiet)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                }
                 if model.notifications.denied {
                     deviceButton("Open iPhone Settings", icon: "arrow.up.right") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }

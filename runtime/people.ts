@@ -1,5 +1,5 @@
 import { xMessageRecipient } from './x-dm-intent.ts'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,17 +15,25 @@ export const personMembership = z.strictObject({
   github: z.string().trim().regex(/^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)?$/),
   x: z.string().trim().regex(/^[a-zA-Z0-9_]{0,15}$/).optional(),
 })
+export const personAccount = z.string().trim().regex(
+  /^(?:github:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?|email:[^\s@:]+@[^\s@]+\.[^\s@]+|slack:[A-Z0-9]{6,15}|telegram:[a-zA-Z0-9_]{3,32}|x:[a-zA-Z0-9_]{1,15})$/,
+  'Write each account as github:login, email:address, slack:USERID, telegram:handle or x:handle.')
+export const personAccounts = z.array(personAccount).max(20)
 export const personFields = z.strictObject({
-  name: personName, aliases: personAliases, memberships: z.array(personMembership).max(100),
+  name: personName, aliases: personAliases, accounts: personAccounts.default([]), memberships: z.array(personMembership).max(100),
 }).refine(value => new Set(value.memberships.map(item => item.pack)).size === value.memberships.length, 'Choose each Pack once.')
 export type PersonFields = z.infer<typeof personFields>
 type PackChoice = {id: string; name: string}
 type Person = PersonFields & {id: string; version: number}
+type Membership = PersonFields['memberships'][number]
 type Suggestion = {id: string; fields: PersonFields; source: 'Telegram'|'Agent chat'; observedAt: number}
 type StoredPerson = { id: string; version: number; fields: string }
 type Observation = { scope: string; user: string; handle: string; seen_at: number }
 const scopePattern = /^(\d+):([a-f0-9-]{36}):([a-f0-9-]{36})$/i
 const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/^@/, '').trim()
+const accountHandle = (account: string) => account.slice(account.indexOf(':') + 1)
+const accountsOf = (accounts: readonly string[] | undefined, provider: string) =>
+  (accounts ?? []).filter(account => account.startsWith(provider + ':')).map(accountHandle)
 const pathFor = (root: string) => join(root, 'preferences.sqlite')
 
 function withDirectory<T>(root: string, operation: (db: DatabaseSync) => T): T {
@@ -35,9 +43,26 @@ function withDirectory<T>(root: string, operation: (db: DatabaseSync) => T): T {
       create table if not exists people_contacts(
         id text primary key, version integer not null, fields text not null
       );
+      create table if not exists people_owner(
+        slot integer primary key check(slot=1), contact text not null
+      );
       create table if not exists people_suggestions(
         id text primary key, source text not null, fields text, observed_at integer not null,
         state text not null default 'pending'
+      );
+      create table if not exists people_facts(
+        id text primary key, person text not null, kind text not null, value text not null, detail text,
+        source text not null, source_ref text, source_label text, learned_by text, pack text not null,
+        at integer not null, state text not null default 'active'
+      );
+      create index if not exists people_facts_person on people_facts(person, state);
+      create table if not exists people_invites(
+        id text primary key, token text not null unique, person text not null, pack text not null,
+        created integer not null, expires integer not null, claimed integer, provider text, subject text
+      );
+      create table if not exists people_identities(
+        provider text not null, subject text not null, person text not null, at integer not null, verified integer,
+        primary key(provider, subject)
       );`)
     return operation(db)
   } finally { db.close() }
@@ -87,7 +112,7 @@ function syncObservations(db: DatabaseSync, observations: Observation[], packIds
     const match = scopePattern.exec(scope)
     if (!match || !knownPacks.has(match[2]) || !/^[a-z0-9_]{3,32}$/i.test(handle)) continue
     saveSuggestion(db, 'Telegram', JSON.stringify([scope, user, normalize(handle)]), {
-      name: '@'+handle, aliases: [],
+      name: '@'+handle, aliases: [], accounts: [],
       memberships: [{pack: match[2], context: '', email: '', telegram: handle, github: ''}],
     }, seen_at)
   }
@@ -105,7 +130,9 @@ export function peopleDirectory(root: string, packs: PackChoice[]) {
   const observations = telegramObservations(root)
   return withDirectory(root, db => transaction(db, () => {
     syncObservations(db,observations,packs.map(pack=>pack.id))
-    const people = parseRows(db.prepare("select * from people_contacts order by lower(json_extract(fields,'$.name')),id").all() as StoredPerson[])
+    const contacts = parseRows(db.prepare("select * from people_contacts order by lower(json_extract(fields,'$.name')),id").all() as StoredPerson[])
+    const facts = (db.prepare("select * from people_facts where state in ('active','pending') order by at desc").all() as Record<string, unknown>[]).map(factRow)
+    const people = contacts.map(person => ({...person, facts: facts.filter(fact => fact.person === person.id)}))
     const suggestions = (db.prepare("select id,source,fields,observed_at from people_suggestions where state='pending' order by observed_at desc,id").all() as
       {id: string; source: Suggestion['source']; fields: string; observed_at: number}[])
       .map(row => ({id: row.id, source: row.source, fields: personFields.parse(JSON.parse(row.fields)), observedAt: row.observed_at}))
@@ -114,6 +141,7 @@ export function peopleDirectory(root: string, packs: PackChoice[]) {
 }
 
 const reviewSchema = z.discriminatedUnion('action', [
+  z.strictObject({action:z.literal('setOwner'), id:z.uuid(), version:z.number().int().positive()}),
   z.strictObject({action: z.literal('save'), id: z.uuid().optional(), version: z.number().int().positive().optional(),
     suggestion: z.string().regex(/^[a-f0-9]{64}$/).optional(), fields: personFields}),
   z.strictObject({action: z.literal('dismiss'), suggestion: z.string().regex(/^[a-f0-9]{64}$/)}),
@@ -125,9 +153,16 @@ export function reviewPerson(root: string, input: unknown, packs: PackChoice[]) 
   if (review.action === 'save' && review.fields.memberships.some(item => !packs.some(pack => pack.id === item.pack)))
     throw Error('A selected Pack is no longer available. Reload People and choose again.')
   return withDirectory(root, db => transaction(db, () => {
+    if (review.action === 'setOwner') {
+      if (!db.prepare('select 1 from people_contacts where id=? and version=?').get(review.id,review.version))
+        throw Error('This person changed. Reload People and review the current record.')
+      db.prepare('insert into people_owner values(1,?) on conflict(slot) do update set contact=excluded.contact').run(review.id)
+      return {id:review.id}
+    }
     if (review.action === 'delete') {
       if (!db.prepare('delete from people_contacts where id=? and version=?').run(review.id, review.version).changes)
         throw Error('This person changed. Reload People and review the current record.')
+      db.prepare('delete from people_owner where contact=?').run(review.id)
       return {id: review.id}
     }
     if (review.suggestion) {
@@ -149,6 +184,23 @@ export function reviewPerson(root: string, input: unknown, packs: PackChoice[]) 
   }))
 }
 
+/** Display identity only. Provider pairing is the authority for connected sends. */
+export function reviewedOwnerProfile(root:string, pack:string) {
+  const file=pathFor(root)
+  if (!existsSync(file)) return
+  const db=new DatabaseSync(file,{readOnly:true,timeout:1000})
+  try {
+    if (!db.prepare("select 1 from sqlite_schema where name='people_owner' and type='table'").get()) return
+    const row=db.prepare(`select c.fields from people_owner o join people_contacts c on c.id=o.contact where o.slot=1`).get()
+    if (typeof row?.fields!=='string') return
+    const {name,aliases,accounts,memberships}=personFields.parse(JSON.parse(row.fields))
+    const here=memberships.find(value=>value.pack===pack)
+    if (!here) return
+    const all=[...new Set([here.github && `github:${here.github}`, here.email && `email:${here.email}`, ...accounts].filter((a): a is string => !!a))]
+    return {name,aliases,...(all.length ? {accounts:all} : {})}
+  } finally { db.close() }
+}
+
 export function xPersonRequest(text: string) {
   const match = xMessageRecipient(text)
   if (match && !match.recipient.startsWith('@')) return match
@@ -158,20 +210,266 @@ export function lookupPeople(root: string, pack: string, query: string) {
   return lookupPeopleBindings(root,pack,query).map(({id,version,...contact})=>contact)
 }
 
-export function lookupPeopleBindings(root: string, pack: string, query: string) {
+export function lookupDossiers(root: string, pack: string, query: string) {
+  const matches = lookupPeopleBindings(root,pack,query)
+  const facts = personFacts(root, matches.map(person => person.id))
+  return matches.map(({id,version,...contact}) => ({...contact, facts: (facts.get(id) ?? []).filter(f => f.state === 'active')
+    .map(f => ({kind: f.kind, value: f.value, ...(f.detail ? {detail: f.detail} : {}), source: f.sourceLabel ?? f.source, at: new Date(f.at).toISOString().slice(0, 10)}))}))
+}
+
+export function approvedPeopleInPack(root: string, pack: string) {
   const file = pathFor(root)
   if (!existsSync(file)) return []
   const db = new DatabaseSync(file, {readOnly: true})
   try {
     db.exec('pragma busy_timeout=1000')
     if (!db.prepare("select 1 from sqlite_schema where name='people_contacts' and type='table'").get()) return []
-    const exact = normalize(query)
     return parseRows(db.prepare(`select id,version,fields from people_contacts
       where exists(select 1 from json_each(fields,'$.memberships') where json_extract(value,'$.pack')=?)
       order by lower(json_extract(fields,'$.name')),id`).all(pack) as StoredPerson[]).flatMap(person => {
       const {pack: _pack, ...contact} = person.memberships.find(item => item.pack === pack)!
-      if (![person.name, ...person.aliases, contact.email, contact.github, contact.telegram, contact.x].some(value => value && normalize(value) === exact)) return []
-      return [{id:person.id,version:person.version,name:person.name, aliases:person.aliases, ...contact}]
-    }).slice(0, 10)
+      return [{id:person.id,version:person.version,name:person.name, aliases:person.aliases, accounts:person.accounts ?? [], ...contact}]
+    })
   } finally { db.close() }
+}
+
+export function lookupPeopleBindings(root: string, pack: string, query: string) {
+  const exact=normalize(query)
+  return approvedPeopleInPack(root,pack).filter(person=>[person.name,...person.aliases,person.email,person.github,person.telegram,person.x,
+    ...person.accounts,...person.accounts.map(accountHandle)].some(value=>value && normalize(value)===exact)).slice(0,10)
+}
+
+export const factKinds = ['birthday','work_anniversary','role','team','location','timezone','relationship','project','preference','note'] as const
+export type FactKind = typeof factKinds[number]
+const singleKinds = new Set<FactKind>(['birthday','work_anniversary','role','team','location','timezone','relationship'])
+const datePattern = /^(?:\d{4}-)?(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
+export const personFact = z.strictObject({
+  kind: z.enum(factKinds),
+  value: z.string().trim().min(1).max(200),
+  detail: z.string().trim().max(500).optional(),
+}).refine(fact => fact.kind !== 'birthday' && fact.kind !== 'work_anniversary' || datePattern.test(fact.value),
+  'Write birthdays and anniversaries as MM-DD, or YYYY-MM-DD when the year is known.')
+export type PersonFact = z.infer<typeof personFact>
+export type FactSource = { source: 'owner'|'self'|'slack'|'github'|'email'|'telegram'|'agent'; ref?: string; label?: string; learnedBy?: string }
+const trusted = (source: string) => source === 'owner' || source === 'self'
+export type StoredFact = PersonFact & { id: string; person: string; source: FactSource['source']; sourceRef?: string; sourceLabel?: string
+  learnedBy?: string; pack: string; at: number; state: 'active'|'superseded'|'pending' }
+export const rememberInput = z.strictObject({
+  person: personName,
+  aliases: personAliases.default([]),
+  email: personMembership.shape.email.default(''),
+  github: personMembership.shape.github.default(''),
+  telegram: personMembership.shape.telegram.default(''),
+  accounts: personAccounts.default([]),
+  facts: z.array(personFact).max(20).default([]),
+})
+
+const factRow = (row: Record<string, unknown>): StoredFact => ({
+  id: String(row.id), person: String(row.person), kind: row.kind as FactKind, value: String(row.value),
+  ...(row.detail ? { detail: String(row.detail) } : {}), source: row.source as FactSource['source'],
+  ...(row.source_ref ? { sourceRef: String(row.source_ref) } : {}), ...(row.source_label ? { sourceLabel: String(row.source_label) } : {}),
+  ...(row.learned_by ? { learnedBy: String(row.learned_by) } : {}), pack: String(row.pack), at: Number(row.at), state: row.state as StoredFact['state'],
+})
+
+const sameValue = (a: string, b: string) => normalize(a) === normalize(b)
+
+function keysOf(person: Person) {
+  return [person.name, ...person.aliases, ...(person.accounts ?? []).map(accountHandle),
+    ...person.memberships.flatMap(m => [m.email, m.github, m.telegram, m.x ?? ''])].filter(Boolean).map(normalize)
+}
+const mergeAccounts = (existing: readonly string[], added: readonly string[], memberships: readonly Membership[]) => {
+  const held = new Set([...existing.map(normalize), ...memberships.flatMap(m => [m.github && 'github:' + m.github, m.email && 'email:' + m.email]).filter(Boolean).map(a => normalize(a as string))])
+  return [...existing, ...added.filter(account => !held.has(normalize(account)) && held.add(normalize(account)))].slice(0, 20)
+}
+
+export function rememberPerson(root: string, pack: string, raw: unknown, source: FactSource, now = Date.now()) {
+  const input = rememberInput.parse(raw)
+  return withDirectory(root, db => transaction(db, () => {
+    const people = parseRows(db.prepare('select id,version,fields from people_contacts').all() as StoredPerson[])
+    const wanted = [input.person, ...input.aliases, input.email, input.github, input.telegram, ...input.accounts.map(accountHandle)].filter(Boolean).map(normalize)
+    const matches = people.filter(person => keysOf(person).some(key => wanted.includes(key)))
+    const inPack = matches.filter(person => person.memberships.some(m => m.pack === pack))
+    const chosen = inPack.length === 1 ? inPack : matches
+    if (chosen.length > 1) throw Error(`Several people match ${input.person}: ${chosen.map(p => p.name).join(', ')}. Ask the owner which one they mean.`)
+    let person = chosen[0]
+    const created = !person
+    const before = new Set(person?.accounts ?? [])
+    const fill = (m: Membership) => ({ ...m, email: m.email || input.email, github: m.github || input.github, telegram: m.telegram || input.telegram })
+    if (!person) {
+      const memberships = [{ pack, context: '', email: input.email, github: input.github, telegram: input.telegram }]
+      const fields = personFields.parse({ name: input.person, aliases: input.aliases, accounts: mergeAccounts([], input.accounts, memberships), memberships })
+      person = { id: randomUUID(), version: 1, ...fields }
+      db.prepare('insert into people_contacts(id,version,fields) values(?,?,?)').run(person.id, 1, JSON.stringify(fields))
+    } else {
+      const aliases = [...new Set([...person.aliases, ...input.aliases.filter(a => !sameValue(a, person!.name))])].slice(0, 20)
+      const memberships = person.memberships.some(m => m.pack === pack)
+        ? person.memberships.map(m => m.pack === pack ? fill(m) : m)
+        : [...person.memberships, fill({ pack, context: '', email: '', github: '', telegram: '' })]
+      const fields = personFields.parse({ name: person.name, aliases, accounts: mergeAccounts(person.accounts ?? [], input.accounts, memberships), memberships })
+      if (JSON.stringify(fields) !== JSON.stringify({ name: person.name, aliases: person.aliases, accounts: person.accounts ?? [], memberships: person.memberships })) {
+        db.prepare('update people_contacts set version=version+1, fields=? where id=?').run(JSON.stringify(fields), person.id)
+        person = { ...person, ...fields, version: person.version + 1 }
+      }
+    }
+    return { person: { id: person.id, name: person.name, created }, accounts: (person.accounts ?? []).filter(account => !before.has(account)),
+      ...writeFacts(db, person.id, pack, input.facts, source, now) }
+  }))
+}
+
+function writeFacts(db: DatabaseSync, person: string, pack: string, facts: PersonFact[], source: FactSource, now: number) {
+    const result = { added: [] as PersonFact[], updated: [] as PersonFact[], pending: [] as PersonFact[], unchanged: [] as PersonFact[] }
+    const insert = db.prepare(`insert into people_facts(id,person,kind,value,detail,source,source_ref,source_label,learned_by,pack,at,state)
+      values(?,?,?,?,?,?,?,?,?,?,?,?)`)
+    for (const fact of facts) {
+      const active = (db.prepare("select * from people_facts where person=? and kind=? and state='active' order by at desc").all(person, fact.kind) as Record<string, unknown>[]).map(factRow)
+      if (active.some(existing => sameValue(existing.value, fact.value))) { result.unchanged.push(fact); continue }
+      let state: StoredFact['state'] = 'active'
+      if (singleKinds.has(fact.kind) && active.length) {
+        if (active.some(existing => trusted(existing.source)) && !trusted(source.source)) state = 'pending'
+        else db.prepare("update people_facts set state='superseded' where person=? and kind=? and state='active'").run(person, fact.kind)
+      }
+      insert.run(randomUUID(), person, fact.kind, fact.value, fact.detail ?? null, source.source, source.ref ?? null,
+        source.label ?? null, source.learnedBy ?? null, pack, now, state)
+      ;(state === 'pending' ? result.pending : singleKinds.has(fact.kind) && active.length ? result.updated : result.added).push(fact)
+    }
+    return result
+}
+
+export function personFacts(root: string, ids: readonly string[]) {
+  if (!ids.length || !existsSync(pathFor(root))) return new Map<string, StoredFact[]>()
+  return withDirectory(root, db => {
+    const out = new Map<string, StoredFact[]>()
+    const rows = db.prepare(`select * from people_facts where state in ('active','pending')
+      and person in (select value from json_each(?)) order by at desc`).all(JSON.stringify(ids)) as Record<string, unknown>[]
+    for (const fact of rows.map(factRow)) out.set(fact.person, [...(out.get(fact.person) ?? []), fact])
+    return out
+  })
+}
+
+const factReview = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('delete'), id: z.uuid() }),
+  z.strictObject({ action: z.literal('accept'), id: z.uuid() }),
+])
+
+export function reviewFact(root: string, raw: unknown) {
+  const review = factReview.parse(raw)
+  return withDirectory(root, db => transaction(db, () => {
+    const row = db.prepare("select * from people_facts where id=? and state in ('active','pending')").get(review.id) as Record<string, unknown> | undefined
+    if (!row) throw Error('This fact changed. Reload People.')
+    const fact = factRow(row)
+    if (review.action === 'delete') db.prepare('delete from people_facts where id=?').run(fact.id)
+    else {
+      if (singleKinds.has(fact.kind)) db.prepare("update people_facts set state='superseded' where person=? and kind=? and state='active'").run(fact.person, fact.kind)
+      db.prepare("update people_facts set state='active' where id=?").run(fact.id)
+    }
+    return { id: fact.id }
+  }))
+}
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+export function mentionedPeople(root: string, pack: string, text: string, limit = 5) {
+  if (!text.trim()) return []
+  const people = approvedPeopleInPack(root, pack)
+  const hits = people.filter(person => [person.name, ...person.aliases].some(name => name.length >= 3 &&
+      new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(name)}($|[^\\p{L}\\p{N}])`, 'iu').test(text)) ||
+    [person.github, person.telegram, person.x ?? '', ...accountsOf(person.accounts, 'github'), ...accountsOf(person.accounts, 'telegram'), ...accountsOf(person.accounts, 'x')]
+      .some(handle => handle && new RegExp(`@${escapeRegex(handle)}(?![\\w-])`, 'i').test(text)) ||
+    [person.email, ...accountsOf(person.accounts, 'email')].some(email => !!email && text.toLowerCase().includes(email.toLowerCase()))).slice(0, limit)
+  const facts = personFacts(root, hits.map(person => person.id))
+  return hits.map(({ id, version: _version, ...person }) => ({ ...person,
+    facts: (facts.get(id) ?? []).filter(f => f.state === 'active').slice(0, 15)
+      .map(f => ({ kind: f.kind, value: f.value, ...(f.detail ? { detail: f.detail } : {}), source: f.sourceLabel ?? f.source, at: new Date(f.at).toISOString().slice(0, 10) })) }))
+}
+
+export function personFactStatement(text: string) {
+  return /\b(?:birthday|b-?day|anniversary|time ?zone|reports? to|moved to|joined|promoted|prefers|works? (?:on|in|at|from)|based in|lives in|is (?:now )?(?:our|the|a|an) [a-z]+ (?:lead|manager|engineer|designer|pm|director|vp|head))\b/i.test(text) &&
+    /(?:^|[^.!?]\s)\p{Lu}[\p{L}'’-]+|@[a-z0-9_-]{2,}/u.test(text)
+}
+
+export class DossierError extends Error {}
+export const inviteDays = 7
+export type DossierViewer = { provider: 'google'|'github'; subject: string; email?: string; login?: string; name?: string }
+const inviteDigest = (token: string) => createHash('sha256').update(token).digest('hex')
+const contactFields = (db: DatabaseSync, id: unknown) => {
+  const row = db.prepare('select fields from people_contacts where id=?').get(String(id)) as { fields: string } | undefined
+  return row && JSON.parse(row.fields) as PersonFields
+}
+
+export function createPersonInvite(root: string, person: string, now = Date.now()) {
+  return withDirectory(root, db => transaction(db, () => {
+    const fields = contactFields(db, person)
+    if (!fields) throw new DossierError('This person changed. Reload People.')
+    db.prepare('delete from people_invites where person=? and claimed is null').run(person)
+    const token = randomBytes(32).toString('base64url')
+    const expires = now + inviteDays * 86_400_000
+    db.prepare('insert into people_invites(id,token,person,pack,created,expires) values(?,?,?,?,?,?)')
+      .run(randomUUID(), inviteDigest(token), person, fields.memberships[0]?.pack ?? '', now, expires)
+    return { token, expires, name: fields.name }
+  }))
+}
+
+export function claimPersonInvite(root: string, token: string, viewer: DossierViewer, now = Date.now()) {
+  return withDirectory(root, db => transaction(db, () => {
+    const invite = db.prepare('select * from people_invites where token=?').get(inviteDigest(token)) as Record<string, unknown> | undefined
+    if (!invite) throw new DossierError('This invite link isn’t valid. Ask the person who sent it for a new one.')
+    if (invite.claimed) {
+      if (invite.provider === viewer.provider && invite.subject === viewer.subject) return String(invite.person)
+      throw new DossierError('This invite link was already used. Ask the person who sent it for a new one.')
+    }
+    if (Number(invite.expires) <= now) throw new DossierError('This invite link expired. Ask the person who sent it for a new one.')
+    const fields = contactFields(db, invite.person)
+    if (!fields) throw new DossierError('This invite no longer points to anyone. Ask the person who sent it for a new one.')
+    db.prepare('update people_invites set claimed=?, provider=?, subject=? where id=?').run(now, viewer.provider, viewer.subject, String(invite.id))
+    db.prepare(`insert into people_identities(provider,subject,person,at) values(?,?,?,?)
+      on conflict(provider,subject) do update set person=excluded.person, at=excluded.at, verified=null`).run(viewer.provider, viewer.subject, String(invite.person), now)
+    const memberships = fields.memberships.map(m => ({ ...m, email: m.email || (viewer.email ?? ''), github: m.github || (viewer.login ?? '') }))
+    const seen = [viewer.login && `github:${viewer.login}`, viewer.email && `email:${viewer.email}`].filter((a): a is string => !!a && personAccount.safeParse(a).success)
+    const filled = personFields.safeParse({ ...fields, accounts: mergeAccounts(fields.accounts ?? [], seen, memberships), memberships })
+    if (filled.success && JSON.stringify(filled.data) !== JSON.stringify(fields))
+      db.prepare('update people_contacts set version=version+1, fields=? where id=?').run(JSON.stringify(filled.data), String(invite.person))
+    return String(invite.person)
+  }))
+}
+
+export function personForViewer(root: string, viewer: DossierViewer) {
+  if (!existsSync(pathFor(root))) return undefined
+  return withDirectory(root, db => (db.prepare(`select person from people_identities where provider=? and subject=?
+    and person in (select id from people_contacts)`).get(viewer.provider, viewer.subject) as { person: string } | undefined)?.person)
+}
+
+export function selfDossier(root: string, person: string) {
+  return withDirectory(root, db => {
+    const fields = contactFields(db, person)
+    if (!fields) return undefined
+    const facts = (db.prepare("select * from people_facts where person=? and state in ('active','pending') order by at desc").all(person) as Record<string, unknown>[]).map(factRow)
+    const verified = (db.prepare('select max(verified) v from people_identities where person=?').get(person) as { v: number | null }).v
+    return { id: person, name: fields.name, aliases: fields.aliases, facts, ...(verified ? { verified } : {}) }
+  })
+}
+
+const selfEdit = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('add'), kind: z.enum(factKinds), value: z.string(), detail: z.string().optional() }),
+  z.strictObject({ action: z.literal('delete'), id: z.uuid() }),
+  z.strictObject({ action: z.literal('verify') }),
+])
+
+export function editSelfDossier(root: string, person: string, viewer: DossierViewer, raw: unknown, now = Date.now()) {
+  const edit = selfEdit.parse(raw)
+  return withDirectory(root, db => transaction(db, () => {
+    const fields = contactFields(db, person)
+    if (!fields) throw new DossierError('Your dossier changed. Reload the page.')
+    if (edit.action === 'verify') {
+      db.prepare('update people_identities set verified=? where provider=? and subject=? and person=?').run(now, viewer.provider, viewer.subject, person)
+      return { verified: now }
+    }
+    if (edit.action === 'delete') {
+      if (!db.prepare('delete from people_facts where id=? and person=?').run(edit.id, person).changes) throw new DossierError('That detail changed. Reload the page.')
+      return { deleted: edit.id }
+    }
+    const fact = personFact.parse({ kind: edit.kind, value: edit.value, ...(edit.detail?.trim() ? { detail: edit.detail } : {}) })
+    const pack = fields.memberships[0]?.pack ?? ''
+    return writeFacts(db, person, pack, [fact], { source: 'self', ref: `${viewer.provider}:${viewer.subject}`,
+      label: `${fields.name.split(/\s+/)[0]}, on their own dossier`, learnedBy: fields.name }, now)
+  }))
 }

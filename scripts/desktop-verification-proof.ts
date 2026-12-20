@@ -28,6 +28,14 @@ await writeFile(
   JSON.stringify({ name: 'wolfpack-desktop' }),
 )
 await cp('dist', join(root, 'dist'), { recursive: true })
+const candidate=join(root,'preview-candidate')
+await mkdir(candidate)
+await cp(join(root,'package.json'),join(candidate,'package.json'))
+await cp(join(root,'dist'),join(candidate,'dist'),{recursive:true})
+const originalBuild=await readDesktopBuild(root)
+await appendFile(join(candidate,'dist','assets',originalBuild.css),'\n/* Candidate renderer fixture */\n')
+const candidateBuild=await readDesktopBuild(candidate)
+assert.notEqual(candidateBuild.digest,originalBuild.digest)
 const id = randomUUID(),
   p = new Pack(packs, id, 'Engineering')
 saveWorkspace(
@@ -69,6 +77,71 @@ try {
     resource: 'desktop.verify',
     enabled: true,
   })
+  const candidateCapture=await verify({directory:'preview-candidate'})
+  assert.equal(candidateCapture.outcome,'ok',candidateCapture.summary)
+  assert.equal(candidateCapture.data.directory,'preview-candidate')
+  assert.equal(candidateCapture.data.build,candidateBuild.digest)
+  const visible=await verify({directory:'preview-candidate',scene:'task-activity',showPreview:true})
+  assert.equal(visible.outcome,'ok',visible.summary+JSON.stringify(visible.data?.checks))
+  assert.equal(visible.data.preview.visible,true)
+  assert.equal(visible.data.build,candidateBuild.digest)
+  const previews=()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().filter(win=>win.getTitle()==='Wolfpack Preview — sample data').map(win=>({id:win.id,visible:win.isVisible()})))
+  assert.equal((await previews()).length,1)
+  assert.equal((await previews())[0].visible,true)
+  const preview=app.windows().find(win=>win.url().startsWith('wolfpack-proof://'))
+  assert.ok(preview,'The actual interactive preview window is missing.')
+  const feed=preview.getByRole('list',{name:'Recent activity'})
+  await expect(feed.getByRole('listitem')).toHaveCount(7)
+  await preview.getByRole('button',{name:'View task'}).click()
+  await expect(preview.getByRole('heading',{name:'Review the desktop activity feed.',exact:true})).toBeVisible()
+  await preview.getByRole('button',{name:'Open chat',exact:true}).click()
+  await expect(feed.getByRole('listitem')).toHaveCount(7)
+  await expect(preview.getByText('Could not load the saved attachment draft.',{exact:false})).toHaveCount(0)
+  const visibleEvidence=resolve('.proof','desktop-verification',visible.id)
+  await mkdir(visibleEvidence,{recursive:true})
+  await preview.screenshot({path:join(visibleEvidence,'interactive-preview.png')})
+  await writeFile(join(visibleEvidence,'preview.json'),JSON.stringify(visible.data,null,2))
+  const secondPreview=await verify({directory:'preview-candidate',scene:'task-activity',showPreview:true})
+  assert.equal(secondPreview.outcome,'ok',secondPreview.summary)
+  assert.notEqual(secondPreview.data.preview.id,visible.data.preview.id)
+  assert.equal((await previews()).length,1)
+  assert.equal((await previews())[0].visible,true)
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().filter(win=>win.getTitle()==='Wolfpack Preview — sample data').forEach(win=>win.close()))
+  await expect.poll(async()=>(await previews()).length,{timeout:10000}).toBe(0)
+
+  // Hold the real broker reveal response so the server cannot confirm it. The
+  // native window must disappear on its own even if the reply is lost.
+  await app.evaluate(()=>{
+    const globals=globalThis as typeof globalThis & {previewReply?:{url:string;init:RequestInit};originalPreviewFetch?:typeof fetch}
+    const nativeFetch=globals.fetch
+    globals.originalPreviewFetch=nativeFetch
+    globals.fetch=async (input,init)=>{
+      if (typeof input==='string' && /\/v1\/broker\/[a-f0-9-]+$/.test(input) && typeof init?.body==='string') {
+        const reply=JSON.parse(init.body)
+        if (reply.result?.title==='Wolfpack Preview — sample data') {
+          globals.previewReply={url:input,init}
+          return new Response('{}',{status:200})
+        }
+      }
+      return nativeFetch(input,init)
+    }
+  })
+  const unconfirmed=verify({directory:'preview-candidate',scene:'task-activity',showPreview:true})
+  try {
+    await expect.poll(async()=>(await previews()).length,{timeout:30000}).toBe(1)
+    await expect.poll(async()=>(await previews()).length,{timeout:22000}).toBe(0)
+  } finally {
+    await app.evaluate(async ()=>{
+      const globals=globalThis as typeof globalThis & {previewReply?:{url:string;init:RequestInit};originalPreviewFetch?:typeof fetch}
+      if (globals.originalPreviewFetch) globals.fetch=globals.originalPreviewFetch
+      const reply=globals.previewReply
+      delete globals.previewReply
+      delete globals.originalPreviewFetch
+      if (reply) await globals.fetch(reply.url,{...reply.init,signal:AbortSignal.timeout(10000)})
+    })
+  }
+  assert.notEqual((await unconfirmed).outcome,'ok')
+  assert.equal((await previews()).length,0)
   if (process.argv.includes('--project-library')) {
     const library=await verify({scene:'project-library'})
     console.log('Project library', library.outcome, library.data?.build, library.data?.checks, library.data?.note ?? library.summary)

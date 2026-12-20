@@ -1,0 +1,352 @@
+import { randomBytes } from 'node:crypto'
+import { z } from 'zod'
+import { HttpError, json, readJson, type Req, type Res, type Route } from '../http.ts'
+import { allows, audienceRule, matchesRule, type PageAccess, type Viewer } from '../../runtime/page-access.ts'
+import { authorizeUrl, completeSignIn, defaultEndpoints, jwksCache, SignInError, type Endpoints } from './providers.ts'
+import { deniedScreen, dossierScreen, errorScreen, homeScreen, requestedScreen, signedOutScreen, signInScreen, viewerBadge } from './screens.ts'
+import { claimPersonInvite, DossierError, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
+import { authConfig, providers, type Provider, type ViewerAuthStore } from './store.ts'
+
+type Command = (action: string, args: Record<string, unknown>) => Promise<any>
+export type GatedPage = { token: string; pack: string; access: PageAccess }
+export type ListedPage = GatedPage & { title: string; summary?: string; author: string; published: number; packName: string }
+
+const pagePath = /^\/(?:p\/[a-f0-9]{48}|invite\/[A-Za-z0-9_-]{43}|me\/dossier)$/
+const safeNext = (next: string | null) => (next && pagePath.test(next) ? next : '/')
+
+function readCookies(req: Req) {
+  const out: Record<string, string> = {}
+  for (const part of String(req.headers.cookie ?? '').split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim())
+  }
+  return out
+}
+
+async function readForm(req: Req, limit = 4096) {
+  if (!/^application\/x-www-form-urlencoded\b/.test(req.headers['content-type'] ?? '')) return new URLSearchParams()
+  let size = 0
+  const chunks: Buffer[] = []
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > limit) throw new HttpError(413, 'Request too large')
+    chunks.push(chunk)
+  }
+  return new URLSearchParams(Buffer.concat(chunks).toString('utf8'))
+}
+
+export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string | undefined; fetch?: typeof fetch; endpoints?: Endpoints; now?: () => number }) {
+  const fetcher = o.fetch ?? fetch
+  const endpoints = o.endpoints ?? defaultEndpoints
+  const jwks = jwksCache(fetcher, endpoints.google.jwks, o.now)
+  const base = () => (o.publicUrl() ?? '').replace(/\/+$/, '')
+  const secure = () => base().startsWith('https://')
+  const sessionCookie = () => (secure() ? '__Host-wolfpack_viewer' : 'wolfpack_viewer')
+  const flowCookie = () => (secure() ? '__Host-wolfpack_signin' : 'wolfpack_signin')
+  const cookie = (name: string, value: string, maxAge: number) =>
+    `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure() ? '; Secure' : ''}`
+  const redirectUri = (provider: Provider) => `${base()}/auth/${provider}/callback`
+  const ready = (provider: Provider) => {
+    const c = store.config()[provider]
+    return !!c && c.enabled && store.hasSecret(provider)
+  }
+  const enabled = () => providers.filter(ready)
+  let pageFor: (token: string) => GatedPage | undefined = () => undefined
+  let listPages: () => ListedPage[] = () => []
+  let run: Command | undefined
+  let dossierRoot: string | undefined
+  const attach = (resolve: typeof pageFor, list?: typeof listPages) => {
+    if (list) listPages = list
+    return (pageFor = resolve)
+  }
+  const isOwner = (v: Viewer) => matchesRule('owner', v, store.config().owner)
+  const needsOrgs = (next?: string) => {
+    const access = next && next !== '/' ? pageFor(next.slice(3))?.access : undefined
+    const rules = [...store.config().owner, ...(access?.mode === 'signed-in' ? access.allow : [])]
+    return rules.some((r) => r.startsWith('github-org:'))
+  }
+
+  function headers(res: Res, nonce: string) {
+    res.setHeader('content-security-policy',
+      `default-src 'none'; style-src 'nonce-${nonce}'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`)
+    res.setHeader('x-frame-options', 'DENY')
+    res.setHeader('x-content-type-options', 'nosniff')
+    res.setHeader('referrer-policy', 'no-referrer')
+    res.setHeader('cache-control', 'no-store')
+    res.setHeader('x-robots-tag', 'noindex, nofollow')
+    res.setHeader('cross-origin-opener-policy', 'same-origin')
+    res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=(), interest-cohort=()')
+    if (secure()) res.setHeader('strict-transport-security', 'max-age=31536000')
+  }
+  function html(res: Res, status: number, render: (nonce: string) => string, extra: string[] = []) {
+    const nonce = randomBytes(16).toString('base64')
+    headers(res, nonce)
+    if (extra.length) res.setHeader('set-cookie', extra)
+    res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(render(nonce))
+  }
+  function redirect(res: Res, location: string, cookies: string[] = []) {
+    res.setHeader('cache-control', 'no-store')
+    res.setHeader('referrer-policy', 'no-referrer')
+    if (cookies.length) res.setHeader('set-cookie', cookies)
+    res.writeHead(303, { location })
+    res.end()
+  }
+  function sameOrigin(req: Req) {
+    const origin = req.headers.origin
+    if (!origin || origin === 'null') return req.headers['sec-fetch-site'] === undefined || req.headers['sec-fetch-site'] === 'same-origin'
+    const expected = base() ? new URL(base()).origin : undefined
+    const host = req.headers.host ? `${secure() ? 'https' : 'http'}://${req.headers.host}` : undefined
+    return origin === expected || origin === host
+  }
+
+  const viewer = (req: Req) => store.session(readCookies(req)[sessionCookie()])?.viewer
+
+  async function decide(id: string, decision: 'approved' | 'denied') {
+    const request = store.request(id)
+    if (!request || request.decided) throw new HttpError(404, 'No open request')
+    if (decision === 'approved') {
+      const v = request.viewer
+      const rule = v.email ?? (v.login ? `github:${v.login}` : undefined)
+      if (!rule) throw new HttpError(400, 'This account has no email or GitHub login to allow.')
+      if (!run) throw new HttpError(503, 'Wolfpack is still starting. Try again.')
+      await run('grantPageAccess', { pack: request.pack, token: request.page, rule })
+    }
+    store.decideRequest(id, decision)
+  }
+
+  function home(req: Req, res: Res) {
+    const v = viewer(req)
+    if (!v) return html(res, 200, (n) => signInScreen(n, { next: '/', providers: enabled() }))
+    const owner = isOwner(v)
+    const rules = store.config().owner
+    const pages = listPages().filter((p) => owner || (p.access.mode === 'signed-in' && allows(p.access, v, rules)))
+    const titles = new Map(pages.map((p) => [p.token, p.title]))
+    html(res, 200, (n) => homeScreen(n, {
+      viewer: v, owner, pages, now: Date.now(),
+      counts: owner ? store.viewCounts() : {},
+      requests: owner ? store.requests().map((r) => ({ ...r, title: titles.get(r.page) })) : [],
+      sessions: owner ? store.sessions().length : 0,
+      dossier: !!dossierRoot && !!personForViewer(dossierRoot, v),
+    }))
+  }
+
+  async function start(req: Req, res: Res, [provider]: string[], url: URL) {
+    const p = provider as Provider
+    const next = safeNext(url.searchParams.get('next'))
+    if (!ready(p)) return html(res, 404, (n) => errorScreen(n, 'That sign-in option isn’t available on this server.', next))
+    const config = store.config()[p]!
+    const flow = store.beginFlow(p, next)
+    const domains = store.config().owner.filter((r) => r.startsWith('@'))
+    const location = authorizeUrl(p, endpoints, { clientId: config.clientId, redirectUri: redirectUri(p) },
+      { ...flow, orgs: needsOrgs(next), hint: domains.length === 1 ? { domain: domains[0].slice(1) } : undefined })
+    redirect(res, location, [cookie(flowCookie(), flow.state, 600)])
+  }
+
+  async function callback(req: Req, res: Res, [provider]: string[], url: URL) {
+    const p = provider as Provider
+    const state = url.searchParams.get('state') ?? ''
+    const code = url.searchParams.get('code') ?? ''
+    const clear = cookie(flowCookie(), '', 0)
+    if (url.searchParams.get('error')) return html(res, 400, (n) => errorScreen(n, 'Sign-in was cancelled.'), [clear])
+    if (!state || !code || readCookies(req)[flowCookie()] !== state)
+      return html(res, 400, (n) => errorScreen(n, 'This sign-in started in another browser or expired. Open the page link again.'), [clear])
+    const flow = store.takeFlow(p, state)
+    if (!flow) return html(res, 400, (n) => errorScreen(n, 'This sign-in expired. Open the page link again.'), [clear])
+    const config = store.config()[p]
+    const secret = store.secret(p)
+    if (!config || !secret) return html(res, 404, (n) => errorScreen(n, 'That sign-in option isn’t available on this server.', flow.next), [clear])
+    try {
+      const signedIn = await completeSignIn(p, {
+        fetch: fetcher, endpoints, code, verifier: flow.verifier, nonce: flow.nonce, orgs: needsOrgs(flow.next),
+        client: { clientId: config.clientId, clientSecret: secret, redirectUri: redirectUri(p) },
+        jwks,
+      })
+      if (!signedIn.email && !signedIn.login) throw new SignInError('Your account has no verified email address.')
+      const session = store.createSession(signedIn, String(req.headers['user-agent'] ?? ''))
+      redirect(res, flow.next, [clear, cookie(sessionCookie(), session.secret, session.maxAge)])
+    } catch (e) {
+      const message = e instanceof SignInError ? e.message : 'The provider could not be reached. Try again.'
+      html(res, 400, (n) => errorScreen(n, message, flow.next), [clear])
+    }
+  }
+
+  const publicRoutes: Route[] = [
+    ['GET', /^\/(?:me)?$/, home],
+    ['POST', /^\/auth\/requests\/([0-9a-f-]{36})$/, async (req, res, [id]) => {
+      if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
+      const v = viewer(req)
+      if (!v || !isOwner(v)) throw new HttpError(403, 'Only the owner can decide access requests')
+      const decision = (await readForm(req)).get('decision')
+      if (decision !== 'approved' && decision !== 'denied') throw new HttpError(400, 'Choose approve or decline')
+      await decide(id, decision)
+      redirect(res, '/#requests')
+    }],
+    ['GET', /^\/auth\/signin$/, (_req, res, _p, url) => html(res, 200, (n) => signInScreen(n, { next: safeNext(url.searchParams.get('next')), providers: enabled() }))],
+    ['GET', /^\/auth\/(google|github)\/start$/, start],
+    ['GET', /^\/auth\/(google|github)\/callback$/, callback],
+    ['GET', /^\/auth\/me$/, (req, res) => {
+      const v = viewer(req)
+      json(res, 200, { viewer: v ? { provider: v.provider, email: v.email, login: v.login, name: v.name } : null, providers: enabled() })
+    }],
+    ['POST', /^\/auth\/signout$/, (req, res, _p, url) => {
+      if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
+      store.endSession(readCookies(req)[sessionCookie()])
+      const next = safeNext(url.searchParams.get('next'))
+      html(res, 200, (n) => signedOutScreen(n, next === '/' ? undefined : next), [cookie(sessionCookie(), '', 0)])
+    }],
+  ]
+
+  function requestRoute(resolve: (token: string) => GatedPage | undefined): Route {
+    return ['POST', /^\/auth\/request$/, async (req, res, _p, url) => {
+      if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
+      const next = safeNext(url.searchParams.get('next'))
+      const v = viewer(req)
+      if (!v) return redirect(res, `/auth/signin?next=${encodeURIComponent(next)}`)
+      const page = next === '/' ? undefined : resolve(next.slice(3))
+      if (!page) throw new HttpError(404, 'Not found')
+      const form = await readForm(req)
+      store.requestAccess(page.token, page.pack, v, form.get('note')?.trim() || undefined)
+      html(res, 200, (n) => requestedScreen(n, v))
+    }]
+  }
+
+  function gate(req: Req, res: Res, page: GatedPage, format: string): { viewer?: Viewer; badge?: (nonce: string) => string } | false {
+    if (page.access.mode === 'link') return {}
+    const next = `/p/${page.token}`
+    const v = viewer(req)
+    if (!v) {
+      if (format !== 'html') {
+        res.setHeader('www-authenticate', `Bearer realm="wolfpack-pages"`)
+        json(res, 401, { error: 'sign_in_required', signIn: `${base()}/auth/signin?next=${encodeURIComponent(next)}` })
+      } else redirect(res, `/auth/signin?next=${encodeURIComponent(next)}`)
+      return false
+    }
+    if (!allows(page.access, v, store.config().owner)) {
+      if (format !== 'html') json(res, 403, { error: 'not_shared_with_you' })
+      else html(res, 403, (n) => deniedScreen(n, { viewer: v, next, request: store.pendingRequest(page.token, v) ?? undefined, canRequest: true }))
+      return false
+    }
+    store.recordView(page.token, v)
+    res.setHeader('cache-control', 'private, no-store')
+    return { viewer: v, badge: (nonce) => viewerBadge(nonce, v, next) }
+  }
+
+  const providerInput = z.object({
+    clientId: z.string().trim().min(8).max(256).optional(),
+    clientSecret: z.string().trim().min(8).max(512).nullable().optional(),
+    enabled: z.boolean().optional(),
+  })
+  const configInput = z.object({
+    google: providerInput.optional(),
+    github: providerInput.optional(),
+    owner: z.array(audienceRule).max(20).optional(),
+    sessionDays: z.number().int().min(1).max(90).optional(),
+  })
+  const summary = () => {
+    const c = store.config()
+    return {
+      publicUrl: base() || undefined,
+      secure: secure(),
+      owner: c.owner,
+      sessionDays: c.sessionDays,
+      providers: Object.fromEntries(providers.map((p) => [p, {
+        clientId: c[p]?.clientId, enabled: c[p]?.enabled ?? false, secret: store.hasSecret(p), ready: ready(p), redirectUri: redirectUri(p),
+      }])),
+      sessions: store.sessions().length,
+      requests: store.requests().length,
+    }
+  }
+
+  function ownerRoutes(command: Command): Route[] {
+    run = command
+    return [
+      ['GET', /^\/v1\/viewer-auth$/, (_req, res) => json(res, 200, summary())],
+      ['PUT', /^\/v1\/viewer-auth$/, async (req, res) => {
+        const input = configInput.parse(await readJson(req, 16_000))
+        const current = store.config()
+        const next = { ...current, ...(input.owner && { owner: input.owner }), ...(input.sessionDays && { sessionDays: input.sessionDays }) }
+        for (const p of providers) {
+          const change = input[p]
+          if (!change) continue
+          const clientId = change.clientId ?? current[p]?.clientId
+          if (!clientId) throw new HttpError(400, `Add the ${p === 'google' ? 'Google' : 'GitHub'} client ID first.`)
+          next[p] = { clientId, enabled: change.enabled ?? current[p]?.enabled ?? true }
+          if (change.clientSecret !== undefined) store.saveSecret(p, change.clientSecret)
+        }
+        store.saveConfig(authConfig.parse(next))
+        json(res, 200, summary())
+      }],
+      ['GET', /^\/v1\/viewer-auth\/sessions$/, (_req, res) => json(res, 200, store.sessions())],
+      ['DELETE', /^\/v1\/viewer-auth\/sessions(?:\/([A-Za-z0-9_-]{16}))?$/, (_req, res, [id]) =>
+        json(res, 200, { revoked: store.revokeSessions(id ? { id } : { all: true }) })],
+      ['GET', /^\/v1\/viewer-auth\/views$/, (_req, res, _p, url) => {
+        const page = url.searchParams.get('page')
+        json(res, 200, { views: store.views(page && /^[a-f0-9]{48}$/.test(page) ? page : undefined), counts: store.viewCounts() })
+      }],
+      ['GET', /^\/v1\/viewer-auth\/requests$/, (_req, res) => json(res, 200, store.requests())],
+      ['POST', /^\/v1\/viewer-auth\/requests\/([0-9a-f-]{36})$/, async (req, res, [id]) => {
+        const { decision } = z.object({ decision: z.enum(['approved', 'denied']) }).parse(await readJson(req, 1000))
+        await decide(id, decision)
+        json(res, 200, { decision })
+      }],
+      ['POST', /^\/v1\/viewer-auth\/packs\/([0-9a-f-]{36})\/pages\/([a-f0-9]{48})\/access$/, async (req, res, [pack, token]) => {
+        const body = await readJson(req, 32_000)
+        json(res, 200, { access: await command('setPageAccess', { pack, token, access: body.access ?? null }) })
+      }],
+      ['GET', /^\/v1\/viewer-auth\/packs\/([0-9a-f-]{36})\/access$/, async (_req, res, [pack]) =>
+        json(res, 200, await command('packPageAccess', { pack }))],
+      ['PUT', /^\/v1\/viewer-auth\/packs\/([0-9a-f-]{36})\/access$/, async (req, res, [pack]) => {
+        const body = await readJson(req, 32_000)
+        json(res, 200, await command('packPageAccess', { pack, access: body.access ?? null }))
+      }],
+    ]
+  }
+
+  function dossierRoutes(root: string): Route[] {
+    dossierRoot = root
+    const clock = () => (o.now ?? Date.now)()
+    const show = (res: Res, status: number, v: Viewer, extra: { welcome?: boolean; verified?: boolean; error?: string } = {}) => {
+      const person = personForViewer(root, v)
+      html(res, status, (n) => dossierScreen(n, { viewer: v, dossier: person ? selfDossier(root, person) : undefined, now: clock(), ...extra }))
+    }
+    return [
+      ['GET', /^\/invite\/([A-Za-z0-9_-]{43})$/, (req, res, [token]) => {
+        const v = viewer(req)
+        if (!v) return html(res, 200, (n) => signInScreen(n, { next: `/invite/${token}`, providers: enabled() }))
+        try {
+          claimPersonInvite(root, token, v, clock())
+        } catch (error) {
+          if (error instanceof DossierError) return html(res, 410, (n) => errorScreen(n, error.message, undefined, false))
+          throw error
+        }
+        redirect(res, '/me/dossier?welcome=1')
+      }],
+      ['GET', /^\/me\/dossier$/, (req, res, _p, url) => {
+        const v = viewer(req)
+        if (!v) return redirect(res, '/auth/signin?next=%2Fme%2Fdossier')
+        show(res, 200, v, { welcome: url.searchParams.has('welcome'), verified: url.searchParams.has('verified') })
+      }],
+      ['POST', /^\/me\/dossier$/, async (req, res) => {
+        if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
+        const v = viewer(req)
+        if (!v) return redirect(res, '/auth/signin?next=%2Fme%2Fdossier')
+        const person = personForViewer(root, v)
+        if (!person) return show(res, 404, v)
+        const form = Object.fromEntries([...(await readForm(req))].filter(([, value]) => value !== ''))
+        try {
+          editSelfDossier(root, person, v, form, clock())
+        } catch (error) {
+          if (error instanceof DossierError) return show(res, 409, v, { error: error.message })
+          if (error instanceof z.ZodError) return show(res, 400, v, { error: error.issues[0]?.message ?? 'Check that detail and try again.' })
+          throw error
+        }
+        redirect(res, form.action === 'verify' ? '/me/dossier?verified=1' : '/me/dossier#facts')
+      }],
+    ]
+  }
+
+  return { viewer, gate, attach, publicRoutes, requestRoute, ownerRoutes, dossierRoutes, summary }
+}
+
+export type ViewerAuth = ReturnType<typeof viewerAuth>

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import ts from 'typescript-compiler'
 import * as wolfShape from '../ui/wolf-shape.ts'
+import * as denCrest from '../ui/DenCrest.ts'
 
 const require = createRequire(import.meta.url)
 const { createElement } = require('react') as typeof import('react')
@@ -15,7 +16,7 @@ function load() {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   })
   const module = { exports: {} as { DenGate: typeof import('../ui/DenGate.tsx').DenGate } }
-  const local = (id: string) => (id === './wolf-shape' ? wolfShape : require(id))
+  const local = (id: string) => (id === './DenCrest.ts' ? denCrest : require(id))
   new Function('require', 'module', 'exports', outputText)(local, module, module.exports)
   return module.exports.DenGate
 }
@@ -34,9 +35,14 @@ test('the opening view names the Pack and states only what the client knows', ()
 
 test('a failed open stops the waiting treatment', () => {
   const DenGate = load()
-  const html = renderToStaticMarkup(createElement(DenGate, { name: 'Studio', status: 'Pack data didn’t load.', failed: true }))
+  const html = renderToStaticMarkup(createElement(DenGate, {
+    name: 'Studio', status: 'The server didn’t respond. Check your connection, then try again.', failed: true,
+  }, createElement('button', null, 'Try again')))
   assert.match(html, /data-state="failed"/)
   assert.match(html, /<h2>Couldn’t open Studio<\/h2>/)
+  assert.match(html, /Check your connection/)
+  assert.match(html, /<button>Try again<\/button>/)
+  assert.doesNotMatch(html, /den-orbit|Wolfpack is getting an update/)
 })
 
 test('the crest reuses the wolf contour as one closed path', () => {
@@ -46,21 +52,23 @@ test('the crest reuses the wolf contour as one closed path', () => {
   assert.equal(d.match(/C/g)?.length, wolfShape.wolfRightSide.length * 2)
 })
 
-test('the orbit only animates when motion is allowed', () => {
+test('only ordinary opening animates, and only when motion is allowed', () => {
   const css = readFileSync(new URL('../ui/den-gate.css', import.meta.url), 'utf8')
-  const orbit = css.indexOf('animation: den-orbit')
-  assert.ok(orbit > css.indexOf('@media (prefers-reduced-motion: no-preference)'))
-  assert.equal(css.match(/animation: den-orbit/g)?.length, 1)
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.den-gate\[data-state='opening'\]\s*\{\s*animation: den-gate-in[^}]+\}\s*\.den-gate\[data-state='opening'\] \.den-orbit\s*\{\s*animation: den-orbit/)
+  assert.match(css, /\.den-landing \.den-orbit\s*\{\s*animation: den-orbit/)
+  assert.equal(css.match(/animation:/g)?.length, 3)
 })
 
-
-test('planned maintenance names the intended view without reporting a failed load', () => {
+test('confirmed maintenance shows a static crest and automatic recovery copy for Pack and Chief', () => {
   const DenGate = load()
-  const html = renderToStaticMarkup(createElement(DenGate, {
-    name: 'Chief', status: 'This view will open automatically.', maintenance: true, failed: true,
-  }))
-  assert.match(html, /data-state="maintenance"/)
-  assert.match(html, /<h2>Waiting to open Chief<\/h2>/)
-  assert.match(html, /<p role="status">This view will open automatically\.<\/p>/)
-  assert.doesNotMatch(html, /Couldn’t open/)
+  for (const name of ['Studio', 'Chief chat']) {
+    const html = renderToStaticMarkup(createElement(DenGate, {
+      name, status: 'Load failed', maintenance: true, failed: true,
+    }, createElement('button', null, 'Try again')))
+    assert.match(html, /data-state="maintenance"/)
+    assert.match(html, /<svg class="den-crest"[^>]*aria-hidden="true"/)
+    assert.match(html, /<h2>Wolfpack is getting an update<\/h2>/)
+    assert.ok(html.includes(`<p role="status">We’ll open ${name} automatically when the server is ready.</p>`))
+    assert.doesNotMatch(html, /den-orbit|Couldn’t open|Load failed|Try again|<progress|role="progressbar"|aria-valuenow|%/)
+  }
 })

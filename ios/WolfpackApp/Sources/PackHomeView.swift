@@ -80,6 +80,7 @@ struct PackHomeView: View {
     @Binding var showingArchivedAgents: Bool
     @Binding var archiveFeedback: String?
     @Binding var page: Page
+    @Binding var teamProfile: String?
 
     private var paused: Bool {
         let value = snapshot?.raw["pack"]?["paused"]
@@ -127,6 +128,7 @@ struct PackHomeView: View {
                                  live: !paused && !reconnecting, openChat: openTeamChat, editProfile: editAgentProfile,
                                  openNotes: openAgentNotes,
                                  addAgent: addAgent, changeRoster: changeRoster, canClearDeck: canManagePack, signedOut: signedOut,
+                                 selection: $teamProfile,
                                  showingArchived: $showingArchivedAgents, archiveFeedback: $archiveFeedback)
                 } else if reconnecting {
                     Button(retrying ? "Retrying…" : "Retry loading Team", action: retry)

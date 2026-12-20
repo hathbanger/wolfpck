@@ -17,19 +17,60 @@
   min-inline-size: 0;
 }
 
-.task-status-row .task-view {
-  flex: none;
-  inline-size: 26px;
-  block-size: 26px;
-  border-radius: 6px;
+.task-feed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
 }
 
-.task-reply-update {
-  margin: 0;
-  color: var(--ink);
-  font-size: 15px;
-  line-height: 1.55;
+.conversation-task .task-feed-actions button {
+  min-inline-size: 0;
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.task-feed-actions button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.task-feed-actions .task-view {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.task-crumbs {
+  display: grid;
+  gap: 1px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.task-crumbs li {
+  opacity: 0.45;
+  animation: task-crumb-drop 260ms ease-out both;
+}
+
+.task-crumbs li:nth-last-child(2) { opacity: 0.65; }
+
+.task-crumbs li:last-child { opacity: 1; }
+
+@keyframes task-crumb-drop {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-crumbs li { animation: none; }
 }
 
 .task-activity {
@@ -79,7 +120,10 @@
 }
 
 .task-phrase {
-  overflow-wrap: anywhere;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -117,7 +161,10 @@
 .task-elapsed::before { content: "·"; margin-inline: 2px 5px; }
 .conversation-task button, .chat-reply-progress .button { padding: 4px; }
 .task-activity-error { width: 100%; margin: 0; overflow-wrap: anywhere; }
-.chat-reply-progress { gap: 8px; }
+.chat-reply-progress { gap: 8px; min-inline-size: 0; }
+.reply-public-activity { min-inline-size: 0; overflow-wrap: anywhere; }
+.reply-public-activity summary { cursor: pointer; }
+.reply-public-activity ol, .reply-public-activity p { margin-block: 4px; }
 
 .conversation-history {
   display: grid;

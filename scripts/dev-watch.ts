@@ -19,7 +19,7 @@ export function watchDevelopment(electron: string, args: string[]) {
   }
   const watchers: FSWatcher[] = []
   const pending = new Set<Change>()
-  const runtimeChecks = new Set(['runtime/service.ts', 'server/main.ts'])
+  const runtimeChecks = new Set(['runtime/service.ts', 'server/main.ts', 'server/daemon.ts'])
   let app: ChildProcess | undefined
   let build: ChildProcess | undefined
   let timer: ReturnType<typeof setTimeout> | undefined

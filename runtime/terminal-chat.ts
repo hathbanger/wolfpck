@@ -6,11 +6,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
+import { defaultOperatorLabel, operatorLabel } from './operator-lane.ts'
 
 const scope = z.object({ pack: z.uuid(), thread: z.uuid() })
 const operation = z.discriminatedUnion('action', [
   z.object({ action: z.literal('read'), after: z.number().int().nonnegative().optional() }).strict(),
-  z.object({ action: z.literal('send'), text: z.string().trim().min(1).max(16000), key: z.uuid() }).strict(),
+  z.object({ action: z.literal('send'), text: z.string().trim().min(1).max(16000), key: z.uuid(), as: operatorLabel.optional() }).strict(),
   z.object({ action: z.literal('steer'), id: z.uuid(), text:z.string().trim().min(1).max(16000) }).strict(),
   z.object({ action: z.literal('cancel'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('answer'), id: z.uuid(), version: z.number().int().positive(), text: z.string().trim().min(1).max(2000) }).strict(),
@@ -40,12 +41,14 @@ const questions = `select c.id,c.version,json_extract(c.scope,'$.question') ques
   where c.kind='input' and c.state='pending' and t.state='waiting_for_input' and r.cancelled=0
   and json_extract(c.scope,'$.assignmentQuestion')=1 and json_extract(c.scope,'$.originThread')=?`
 
-export async function terminalChat(p: Pack, thread: string, raw: unknown, command: (name: string, args: Row) => Promise<any>) {
+export async function terminalChat(p: Pack, thread: string, raw: unknown, command: (name: string, args: Row) => Promise<any>, sender: 'owner' | 'operator' = 'owner') {
   const { agent } = p.one(`select a.name agent from active_threads h join active_agents a on a.id=h.owner
     where h.id=? and h.peer is null and not exists(select 1 from groups g where g.id=h.id)`, thread)
   const input = operation.parse(raw)
   if (input.action === 'send') {
-    const accepted = await command('message', { pack: p.id, thread, key: input.key, text: input.text, connectedOwner: /^\s*\/goal\s+swarm\b/i.test(input.text) })
+    if (input.as !== undefined && sender !== 'operator') throw Error('Only an operator send can carry a label.')
+    const accepted = await command('message', { pack: p.id, thread, key: input.key, text: input.text, connectedOwner: /^\s*\/goal\s+swarm\b/i.test(input.text),
+      ...(sender === 'operator' && { operator: input.as ?? defaultOperatorLabel }) })
     // A teammate handoff is accepted as the teammate's task; this chat tracks the lead task in the same root.
     const lead = typeof accepted === 'string' && p.rows(`select w.task from conversation_work w join tasks t on t.id=w.task
       where w.thread=? and t.root=(select root from tasks where id=?) and t.parent is null order by w.rowid limit 1`, thread, accepted)[0]?.task
@@ -59,8 +62,9 @@ export async function terminalChat(p: Pack, thread: string, raw: unknown, comman
     return command('answerInput', { pack: p.id, id: input.id, version: input.version, answer: input.text })
   }
   const initial = input.after === undefined
-  const messages = p.rows(`select e.rowid seq, e.id, coalesce(a.name, e.author) author, json_extract(e.body,'$.text') text,
-    json_extract(e.body,'$.conversationTurn') turn
+  const messages = p.rows(`select e.rowid seq, e.id, case when e.author='owner' and json_extract(e.body,'$.lane')='operator' then 'operator'
+    else coalesce(a.name, e.author) end author, json_extract(e.body,'$.text') text,
+    json_extract(e.body,'$.conversationTurn') turn, json_extract(e.body,'$.lane') lane, json_extract(e.body,'$.operator') operator
     from events e left join agents a on a.id=e.author
     where e.thread=? and e.rowid>? and e.kind in ('text','outcome','error') and json_type(e.body,'$.text')='text'
       and not exists(select 1 from hidden_messages m where m.event=e.id)

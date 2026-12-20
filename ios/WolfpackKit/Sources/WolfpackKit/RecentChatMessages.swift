@@ -14,7 +14,7 @@ public struct RecentChatMessage: Equatable, Sendable {
         for event in snapshot.events.reversed() {
             if remaining.isEmpty || Task.isCancelled { break }
             guard remaining.contains(event.thread), (event.hidden ?? 0) == 0,
-                  !ownerOnly || event.isOwner,
+                  !ownerOnly || event.isOwner, event.operatorLane == nil,
                   let sender = event.isOwner ? "You" : agents[event.author] ?? event.outsideAgentName else { continue }
             let text: String
             switch event.kind {

@@ -23,9 +23,12 @@ import type { Pack } from '../store.ts'
 import { watchBuildOutput, type BuildOutput } from '../issue-builder-view.ts'
 import { githubItemLink } from './evidence-url.ts'
 import { appleDeveloperGit } from './host-executable.ts'
+import { fixtureCases, FixtureBindDenied, fixturePins, fixtureRequestAllowed, hostedCheckRequired,
+  registeredFixture, sameFixtureDenial, scopedFixtureTests } from './pr-hosted-fixture.ts'
 
 const exec = promisify(execFile)
 const gitBin = '/usr/bin/git'
+const publisherWriteFlags = new Set(['-X','--method','-f','-F','--field','--raw-field','--input'])
 const oid = /^[a-f0-9]{40}$/
 const activePublications = new Set<string>()
 
@@ -128,6 +131,7 @@ export async function runSelectedTests(
   record?: (path: string, outcome: string) => void,
   trustedLock?: TrustedPackageLock,
   output?: BuildOutput,
+  fixturePath?: string,
 ) {
   if (!paths.length && !behavior) return []
   if (process.platform !== 'darwin')
@@ -158,7 +162,7 @@ export async function runSelectedTests(
   const packagePaths = trustedLock && !behavior ? await runPackageSuites(scratch, paths, signal, trustedLock, record,output) : []
   results.push(...packagePaths.map(path=>'Passed '+path))
   const runs = paths.filter(path=>!packagePaths.includes(path)).map(path => ({label:path,command:path.endsWith('.py')
-    ? [py,'-B','./'+path] : [node,'--test','./'+path],suite:false}))
+    ? [py,'-B','./'+path] : [node,'--test','--test-reporter=tap','./'+path],suite:false}))
   if (behavior) {
     const selectors = await stagedReviewSuite(scratch,behavior,reviewed)
     runs.unshift({label:behavior.ciScript,command:[node,'--test','--test-reporter=tap',...selectors],suite:true})
@@ -211,6 +215,12 @@ export async function runSelectedTests(
       const output = String(failure.stdout ?? '')+'\n'+String(failure.stderr ?? '')
       const missing = missingTestDependency(error,scratch)
       if (!run.suite) record?.(run.label, missing ? 'missing-dependency' : 'failed')
+      const denied = !missing && !run.suite && fixturePath === run.label && fixtureCases(error)
+      if (denied) throw new FixtureBindDenied(run.label,denied)
+      // Child test output may describe a denial, but never changes the runner's policy.
+      const detail = !missing && !failure.killed && !run.label.endsWith('.py') &&
+        /^  error: 'listen EPERM: operation not permitted 127\.0\.0\.1(?::\d+)?'$/m.test(failure.stdout ?? '')
+        ? ' Node reported a denied IPv4 loopback listen (EPERM); no local pass.' : ''
       const cause = failure.killed ? 'Reached the 20-second test limit.' :
         missing ? 'A dependency is missing in the isolated checkout.' :
         /(?:EPERM|Operation not permitted|PermissionError)/.test(output) ? 'The test requested an operation outside its sandbox.' :
@@ -218,7 +228,7 @@ export async function runSelectedTests(
         'The test process exited with '+(failure.code ?? 'an error')+'.'
       throw new KitError(
         'failed',
-        'Isolated test failed: '+run.label+'. '+cause+' Compare with the same test on the unmodified revision.',
+        'Isolated test failed: '+run.label+'. '+cause+' Compare with the same test on the unmodified revision.'+detail,
       )
     }
     if (!run.suite) record?.(run.label, 'passed')
@@ -278,12 +288,16 @@ export async function pullRequest(
   checkpoint?: (stage: Row) => void,
 ) {
   const {action,target} = checkPullRequestScope(p,c,input)
+  const publisher = action === 'open' && !c.connectorOperator ? c.connectorPublisher : undefined
+  if (publisher && (hostCommand || !c.privateAccess)) deny()
+  publisher?.admit(input)
+  const profile = publisher ? await publisher.profile() : undefined
   const repo = await repository(p, c, input, signal, resources),
     gh = await ghBin(),
-    env = environment()
-  const reviewPolicy = action === 'open' ? policyForPublication(p,c,repo) : undefined
-  const draft=input.draft===true || c.draftRequested===true || !!reviewPolicy
-  const run = (file: string, args: string[], cwd = userInfo().homedir) =>
+    env = profile ? {...environment(), GH_CONFIG_DIR: profile} : environment()
+  const reviewPolicy = action === 'open' && !publisher ? policyForPublication(p,c,repo) : undefined
+  const draft=input.draft===true || c.draftRequested===true || !!reviewPolicy || !!publisher
+  const execute = (file: string, args: string[], cwd: string) =>
     hostCommand
       ? hostCommand(file, args, cwd)
       : exec(file, args, {
@@ -293,6 +307,15 @@ export async function pullRequest(
           timeout: file===gitBin && args.includes('fetch') ? 100000 : 50000,
           maxBuffer: 4 * 1024 * 1024,
         }).then((r) => r.stdout.trimEnd())
+  const run = async (file: string, args: string[], cwd = userInfo().homedir) => {
+    const write = file===gitBin ? args.includes('push') && 'push' as const :
+      file===gh && (args[0]!=='api' || args.some(arg => publisherWriteFlags.has(arg))) && 'api' as const
+    if (publisher && write) {
+      await publisher.authorize(write,args)
+      guard()
+    }
+    return execute(file,args,cwd)
+  }
   const api = async (endpoint: string, ...args: string[]) =>
     JSON.parse(
       await run(gh, [
@@ -528,6 +551,37 @@ export async function pullRequest(
   const publication = action==='open' || action==='update' ? repo.toLowerCase()+'/'+result.branch : undefined
   let ownsPublication = false
   let savedEdits: string | undefined
+  const hostedBase = currentPR?.base.ref ?? base
+  const capability = input.hostedFixtureFallback === true ? registeredFixture(repo,hostedBase,input.tests) : undefined
+  const fixture = capability?.fixture
+  if (input.hostedFixtureFallback === true && (!capability || !fixtureRequestAllowed(action,input.draft,currentPR) ||
+    baseline || behavior || syncBase || format || proof || reviewPolicy || c.care || c.issueBuild ||
+    c.connectorOperator || c.connectorPublisher || c.batchReview || c.batchRepair ||
+    !(c.privateAccess || (c.workHandoff && c.draftRequested))))
+    throw new KitError('denied','Hosted fixture fallback requires an explicitly authorized draft and one registered test at the inspected revision. An existing PR must already be a draft.','context')
+  const hostedBaseRevision = capability && currentPR ? await targetRevision(hostedBase) : sha
+  let hostedRequired = false
+  async function verifyHostedRequirement() {
+    const {workflow: expected,gate} = capability!.contract
+    const [workflow,rules,classic] = await Promise.all([
+      api('actions/workflows/'+expected.id),api('rules/branches/'+encodeURIComponent(hostedBase)).catch(()=>null),
+      api('branches/'+encodeURIComponent(hostedBase)+'/protection/required_status_checks').catch(()=>null),
+    ])
+    if (workflow.id !== expected.id || workflow.path !== expected.path || workflow.state !== 'active' || !hostedCheckRequired(rules,classic,gate))
+      throw new KitError('failed','Could not verify the active registered workflow and required GitHub Actions check.')
+  }
+  async function verifyHostedBase(pr?: Row) {
+    if (pr && (pr.draft !== true || !currentPR.node_id || pr.node_id !== currentPR.node_id))
+      throw new KitError('stale','The existing PR is no longer the same open draft. Inspect GitHub before retrying.')
+    if (await targetRevision(hostedBase) !== hostedBaseRevision)
+      throw new KitError('stale','The registered target branch moved. Recheck the draft against the current target.')
+  }
+  function hostedReceipt(candidateRevision?: string) {
+    return { status: 'hosted-required' as const, localPass: false as const, test: fixture!.path, cases: fixture!.cases,
+      base: hostedBase, baseRevision: hostedBaseRevision, reviewedRevision: sha, candidateRevision,
+      workflow: capability!.contract.workflow.path, workflowId: capability!.contract.workflow.id,
+      requiredCheck: capability!.contract.gate, ...(currentPR ? { pullRequest: target!.url, pullRequestId: currentPR.node_id } : {}) }
+  }
   const note=(stage:string,head?:string)=>{
     if (action==='open') checkpoint?.({repository:repo,base,revision:sha,branch:result.branch,stage,head})
   }
@@ -675,10 +729,30 @@ export async function pullRequest(
           throw new KitError('failed','Supply a relevant test for the integration before updating the PR branch.')
       }
     } else {
-      await git('fetch', '--no-tags', '--depth=1', ...filters, 'origin', 'refs/heads/' + base)
-      if ((await git('rev-parse', 'FETCH_HEAD')) !== sha)
-        throw new KitError('conflict','Base branch moved. Inspect the current revision and retry.')
+      if (capability && currentPR) {
+        await git('fetch','--no-tags','--depth=64',...filters,'origin',
+          'refs/heads/'+base+':refs/wolfpack/head','refs/heads/'+hostedBase+':refs/wolfpack/base')
+        if (await git('rev-parse','refs/wolfpack/head') !== sha || await git('rev-parse','refs/wolfpack/base') !== hostedBaseRevision)
+          throw new KitError('stale','The draft or target moved. Inspect both revisions before retrying.')
+        if (!await git('merge-base','--is-ancestor',hostedBaseRevision,sha).then(() => true, () => false))
+          throw new KitError('stale','The draft must already contain the exact current target revision before using hosted fixture fallback.')
+      } else {
+        await git('fetch', '--no-tags', '--depth=1', ...filters, 'origin', 'refs/heads/' + base)
+        if ((await git('rev-parse', 'FETCH_HEAD')) !== sha)
+          throw new KitError('conflict','Base branch moved. Inspect the current revision and retry.')
+      }
       await git('checkout', '--detach', '-q', sha)
+    }
+    const fixtureBase = join(temp,'fixture-base')
+    if (capability) {
+      for (const [path,blob] of Object.entries(fixturePins(capability))) {
+        if (await git('ls-tree',hostedBaseRevision,'--',path) !== '100644 blob '+blob+'\t'+path)
+          throw new KitError('failed','The registered hosted suite changed at '+path+'. Verify its CI contract before using the fallback.')
+      }
+      if (currentPR && !scopedFixtureTests(await git('diff','--raw','--no-renames','-z',hostedBaseRevision,sha),capability,false))
+        throw new KitError('failed','The existing draft changes files outside the registered hosted fixture scope.')
+      await fs.mkdir(fixtureBase)
+      await git('checkout-index','--all','--prefix='+fixtureBase+'/')
     }
     let changed = syncBase ? 'Integrated the target branch at '+input.baseRevision : 'Tested unmodified revision '+sha
     if (!baseline && !syncBase) {
@@ -727,23 +801,42 @@ export async function pullRequest(
       const scratch = join(temp, 'tests')
       await fs.mkdir(scratch)
       await git('checkout-index', '--all', '--prefix=' + scratch + '/')
-      result.checks.push(
-        ...(await runSelectedTests(scratch, input.tests ?? [], signal, behavior, reviewed, (path, outcome) => {
+      const additional = capability ? scopedFixtureTests(await git('diff','--cached','--raw','--no-renames','-z',hostedBaseRevision),capability,true) : []
+      if (!additional) throw new KitError('failed','The complete draft changes files outside the registered hosted fixture scope.')
+      const execute = (directory: string, tests = input.tests ?? [], fixturePath = fixture?.path) => runSelectedTests(directory, tests, signal, behavior, reviewed, (path, outcome) => {
           if (!c.care || (outcome==='passed' && !baseline)) return
           guard()
           p.run('insert or replace into watch_runner_checks values(?,?,?,?,?)',c.care.task,sha,path,outcome,Date.now())
         }, async (oid, file = 'pnpm-lock.yaml') => {
-          const trusted = syncBase ? input.baseRevision : currentPR?.base.sha ?? (requested ? (await api('')).default_branch : sha)
+          const trusted = capability ? hostedBaseRevision : syncBase ? input.baseRevision : currentPR?.base.sha ?? (requested ? (await api('')).default_branch : sha)
           if (!trusted || !branchPattern.test(trusted)) return false
-          // A reconciled tree incorporates the verified target commit, including its dependency updates.
-          const lockRevision = syncBase || trusted === sha ? trusted :
+          // Both registered copies contain this exact trusted target, including its dependency lock.
+          const lockRevision = capability || syncBase || trusted === sha ? trusted :
             (await api('compare/'+encodeURIComponent(trusted)+'...'+sha+'?per_page=1')).merge_base_commit?.sha
           return /^[a-f0-9]{40}$/.test(lockRevision) &&
             (await api('contents/'+file+'?ref='+lockRevision).catch(() => null))?.sha === oid
-        },output)),
-      )
+        },output,fixturePath)
+      try { result.checks.push(...await execute(scratch)) }
+      catch (error) {
+        if (!fixture || !(error instanceof FixtureBindDenied)) throw error
+        let before: unknown
+        try { await execute(fixtureBase) } catch (failure) { before = failure }
+        signal.throwIfAborted()
+        if (!sameFixtureDenial(before,error,fixture)) throw error
+        await verifyHostedRequirement()
+        hostedRequired = true
+      }
+      // A test directory is writable. Never let one changed suite contaminate
+      // the registered fixture or another suite's exact candidate copy.
+      for (const [i,path] of additional.entries()) {
+        const isolated = join(temp,'additional-test-'+i)
+        await fs.mkdir(isolated)
+        await git('checkout-index','--all','--prefix='+isolated+'/')
+        result.checks.push(...await execute(isolated,[path]))
+      }
+      if (hostedRequired) output?.('status','Hosted CI required; the exact candidate did not pass the registered test locally.')
     }
-    result.text = changed || 'Selected PR files already satisfy Prettier.'
+    result.text = hostedRequired ? 'Hosted CI required · no local pass for '+fixture!.path : changed || 'Selected PR files already satisfy Prettier.'
     await check()
     if (sourceDraft && draftScope) {
       if (await targetRevision(base)!==sha) throw new KitError('stale','The base changed during draft checks. Inspect it again.')
@@ -756,9 +849,10 @@ export async function pullRequest(
     }
     if (format && (await pullHead()).head.sha !== sha) throw new KitError('stale','PR changed during formatting. Read the new revision.')
     if (action === 'check' || (format && !changed)) {
-      if (currentPR) await verifyCurrentPull()
+      const fresh = currentPR ? await verifyCurrentPull() : undefined
+      if (capability) await verifyHostedBase(fresh)
       workspace.assertOwned()
-      return result
+      return hostedRequired ? {...result,hostedFixture:hostedReceipt()} : result
     }
     if (await git('rev-parse', 'HEAD') !== sha || await git('write-tree') !== checkedTree)
       throw new KitError('stale','The isolated checkout changed after verification. Recheck the exact draft before publishing.')
@@ -776,6 +870,12 @@ export async function pullRequest(
         throw new KitError('conflict','The integration commit must preserve both the reviewed PR head and exact target revision.')
       const ref = 'refs/heads/' + base
       // This commit is a child of the reviewed head. The lease also rejects a deleted or replaced branch.
+      if (hostedRequired) await verifyHostedRequirement()
+      if (capability) {
+        await verifyHostedBase(await verifyCurrentPull())
+        if (await git('show','-s','--format=%T %P',commit) !== checkedTree+' '+sha)
+          throw new KitError('stale','The commit does not contain the exact checked tree and reviewed parent.')
+      }
       await check()
       let acknowledged = false
       try {
@@ -788,6 +888,8 @@ export async function pullRequest(
       await check()
       const after = await pullHead()
       const sameTarget = after.head.ref === base && after.base.ref === currentPR.base.ref
+      if (capability && (!sameTarget || after.head.sha !== commit || after.draft !== true || after.node_id !== currentPR.node_id))
+        throw new KitError('stale','Inspect '+target!.url+' before retrying. GitHub has not confirmed the same open draft at '+commit+'.')
       if (!sameTarget || after.head.sha !== commit) {
         // The PR API sometimes serves the previous SHA after Git has accepted the commit.
         // Check the exact remote ref without repeating the write.
@@ -799,12 +901,13 @@ export async function pullRequest(
             'Recheck '+target!.url+' before continuing. GitHub has not confirmed '+commit+' as the current PR head.')
       }
       result.revision = commit
-      result.text = 'Updated the existing pull request · ' + changed
+      result.text = hostedRequired ? 'Updated the existing draft · hosted CI required for '+fixture!.path+' at '+commit+'; no local pass.' :
+        'Updated the existing pull request · ' + changed
       result.draftSaved = false
       if (contractJob && c.care && input.reviewFix)
         p.run('insert or replace into watch_behavior_checks(task,revision,verification) values(?,?,?)',
           c.care.task,commit,JSON.stringify(input.reviewFix))
-      return result
+      return hostedRequired ? {...result,hostedFixture:hostedReceipt(commit)} : result
     }
     const find = async () => {
       const matches = await api(
@@ -828,7 +931,9 @@ export async function pullRequest(
       await fs.writeFile(join(dir,'after.png'),proof.after,{flag:'wx'})
       await git('add','-f','--',proof.dir+'/before.png',proof.dir+'/after.png')
     }
+    if (hostedRequired) await verifyHostedRequirement()
     const tree = await git('write-tree')
+    if (hostedRequired && tree !== checkedTree) throw new KitError('stale','The hosted fixture candidate changed after verification.')
     const remoteHead = await git(
       'ls-remote',
       '--heads',
@@ -857,11 +962,15 @@ export async function pullRequest(
       if (await targetRevision(base) !== sha)
         throw new KitError('stale','The target branch changed during verification. Inspect the new base before publishing.')
       note('pushing',await git('rev-parse','HEAD'))
-      await git('push', '--force-with-lease=' + ref + ':', 'origin', 'HEAD:' + ref)
+      await git('push', '--force-with-lease=' + ref + ':', publisher?.remote ?? 'origin', 'HEAD:' + ref)
     }
     await check()
     const evidenceCommit = await git('rev-parse',remoteHead ? 'FETCH_HEAD' : 'HEAD')
     note('pushed',evidenceCommit)
+    const hostedNotice = hostedRequired ? '\n\n### Hosted CI required — not verified locally\n'+
+      'Registered test `'+fixture!.path+'` hit the same direct loopback fixture denial on base `'+sha+
+      '` and candidate `'+evidenceCommit+'`. Keep this draft until `'+capability!.contract.workflow.path+'` succeeds '+
+      'on this exact head and the required GitHub Actions `'+capability!.contract.gate.name+'` check is green. No local test pass is recorded.' : ''
     let pr = await find()
     if (!pr) {
       const ref = 'refs/heads/' + result.branch
@@ -886,7 +995,7 @@ export async function pullRequest(
           'body=' +
             input.body +
             '\n\nVerified by Wolfpack:\n' +
-            result.checks.map((s) => '- ' + s).join('\n') + (proof?.markdown(repo,evidenceCommit) ?? ''),
+            result.checks.map((s) => '- ' + s).join('\n') + hostedNotice + (proof?.markdown(repo,evidenceCommit) ?? '') + (publisher?.footer ?? ''),
         )
       } catch {
         pr = await find()
@@ -900,7 +1009,13 @@ export async function pullRequest(
       }
     }
     if (!Number.isSafeInteger(pr.number) || pr.number < 1) throw Error()
-    if (reviewPolicy) pr = await api('pulls/'+pr.number)
+    if (reviewPolicy || hostedRequired || publisher) pr = await api('pulls/'+pr.number)
+    if (publisher) {
+      await check()
+      await publisher.confirm(pr,{repository:repo,branch:result.branch,commit:evidenceCommit})
+    }
+    if (hostedRequired && (pr.draft !== true || pr.state !== 'open' || !pr.body?.includes(hostedNotice.trim())))
+      throw new KitError('conflict','GitHub did not confirm the exact hosted-required draft receipt. Inspect the existing PR before retrying.')
     const publishedHead = pr.head?.sha ?? (await api('pulls/' + pr.number)).head?.sha
     if (!oid.test(publishedHead)) throw new KitError('failed','GitHub did not confirm the published PR commit.')
     if (draft && !reviewPolicy && (pr.draft ?? (await api('pulls/'+pr.number)).draft)!==true) throw new KitError('conflict','The existing PR is not a draft. Inspect its current state.')
@@ -909,8 +1024,9 @@ export async function pullRequest(
     result.url = 'https://github.com/' + repo + '/pull/' + pr.number
     result.draftSaved = false
     note('published',publishedHead)
-    result.text = (pr.draft ?? draft ? 'Draft pull request ' : 'Pull request ') + pr.state + ' · ' + changed
-    if (!reviewPolicy) return result
+    result.text = (pr.draft ?? draft ? 'Draft pull request ' : 'Pull request ') + pr.state + ' · ' +
+      (hostedRequired ? 'Hosted CI required for '+fixture!.path+' at '+publishedHead+'; no local pass.' : changed)
+    if (!reviewPolicy) return hostedRequired ? {...result,hostedFixture:hostedReceipt(publishedHead)} : result
     try {
       // Enrollment is committed before the publication tool reports success.
       // Retry finds the task branch's existing GitHub PR before any new POST.

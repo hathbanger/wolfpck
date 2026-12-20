@@ -81,6 +81,10 @@ export function publish(root: string, destination: string, at: number, keep: num
     assets(join(root, 'interviews'), join(data, 'interviews'))
     mkdirSync(join(data, 'server'), folderMode)
     database(join(root, 'server', 'server.sqlite'), join(data, 'server', 'server.sqlite'), false, true)
+    for (const name of ['costs.json', 'prices.json']) {
+      const from = join(root, 'server', name)
+      if (entry(from, false, true)) copy(from, join(data, 'server', name))
+    }
     const snapshot = `wolfpack-${new Date(at).toISOString().replaceAll(':', '-')}-${randomUUID()}`
     writeFileSync(join(stage, 'manifest.json'), JSON.stringify({ version: 1, at, snapshot }), fileMode)
     renameSync(stage, join(target, snapshot))

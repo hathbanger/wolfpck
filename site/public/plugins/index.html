@@ -6,91 +6,70 @@
 <title>Wolfpack plugins</title>
 <meta name="description" content="Plugins that give your Wolfpack agents new tools. Install any of them with one command.">
 <link rel="canonical" href="https://wolfpck.app/plugins/">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#07090f">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f8fcff">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="wolfpck">
+<meta property="og:site_name" content="Wolfpack">
 <meta property="og:url" content="https://wolfpck.app/plugins/">
 <meta property="og:title" content="Wolfpack plugins">
 <meta property="og:description" content="New tools for your agent team, one command each.">
-<meta property="og:image" content="https://wolfpck.app/og.jpg?v=2">
+<meta property="og:image" content="https://wolfpck.app/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Wolfpack. Your agent team, built around your work.">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="apple-mobile-web-app-title" content="Wolfpack">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,200;0,300;0,400;1,200&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/brand.css">
 <style>
-  :root { --night-high: #07090f; --night-low: #0f1522; --frost: #c4ccd8; --drift: #74839c; --amber: #e0a85a; --line: #1d2638; --card: #0b101b; }
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  html { background: var(--night-low); }
-  body {
-    min-height: 100vh;
-    background: linear-gradient(to bottom, var(--night-high), var(--night-low)) fixed;
-    color: var(--frost);
-    font-family: "Spectral", Georgia, serif;
-    font-weight: 300;
-    -webkit-font-smoothing: antialiased;
-  }
-  main { max-width: 72rem; margin: 0 auto; padding: clamp(3rem, 10vh, 6rem) clamp(1.25rem, 5vw, 3rem) 5rem; }
-  a { color: var(--frost); }
-  .home { color: var(--drift); text-decoration: none; font-size: 1rem; letter-spacing: .02em; }
-  h1 { margin-top: 2.5rem; font-weight: 200; font-size: clamp(2.6rem, 6vw, 4rem); letter-spacing: -.025em; line-height: 1; }
-  .lede { margin-top: 1rem; color: var(--drift); font-size: 1.15rem; line-height: 1.55; max-width: 52ch; }
-  .tools { margin-top: 2.5rem; display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+  .tools { margin-top: 2rem; display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
   input[type=search] {
-    flex: 1 1 16rem; font: inherit; font-size: 1rem; color: var(--frost); background: var(--card);
-    border: 1px solid var(--line); border-radius: 10px; padding: .7rem 1rem; outline: none;
+    flex: 1 1 16rem; min-width: 0; font: inherit; color: var(--ink); background: var(--paper);
+    border: 1px solid var(--control-line); border-radius: 8px; padding: .65rem .85rem;
   }
-  input[type=search]:focus { border-color: var(--drift); }
-  .tags { display: flex; flex-wrap: wrap; gap: .4rem; }
-  .tag {
-    font: inherit; font-size: .85rem; cursor: pointer; color: var(--drift); background: transparent;
-    border: 1px solid var(--line); border-radius: 999px; padding: .25rem .7rem;
-  }
-  .tag[aria-pressed=true] { color: var(--amber); border-color: var(--amber); }
-  .grid { margin-top: 1.75rem; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+  .tags, .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .tag { border-radius: 999px; font-size: .85rem; padding: .25rem .7rem; }
+  .tag[aria-pressed=true] { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+  .grid { margin-top: 1.5rem; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
   .card {
-    display: flex; flex-direction: column; gap: .7rem; background: var(--card);
-    border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem 1.25rem 1.1rem;
+    display: flex; flex-direction: column; gap: .7rem; min-width: 0; background: var(--paper);
+    border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem;
   }
-  .card:hover { border-color: #2a3650; }
   .head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
-  .name { font-size: 1.35rem; font-weight: 400; }
-  .version { color: var(--drift); font-size: .85rem; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-  .tagline { color: var(--drift); line-height: 1.5; }
-  .chips { display: flex; flex-wrap: wrap; gap: .35rem; }
-  .chip { font-size: .78rem; color: var(--drift); border: 1px solid var(--line); border-radius: 6px; padding: .1rem .45rem; }
-  .chip.perm { color: #b9c3d4; }
-  .chip.warn { color: var(--amber); border-color: #5a4426; }
-  .command {
-    margin-top: auto; display: flex; align-items: center; gap: .6rem;
-    border: 1px solid var(--line); border-radius: 10px; padding: .55rem .6rem .55rem .85rem; background: #080c15;
-  }
-  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .84rem; color: var(--frost); overflow-x: auto; white-space: nowrap; flex: 1; }
-  button.copy {
-    font: inherit; font-size: .85rem; cursor: pointer; border: 1px solid var(--amber); color: var(--amber);
-    background: transparent; border-radius: 7px; padding: .3rem .7rem;
-  }
-  button.copy:hover { background: #e0a85a1a; }
-  details { color: var(--drift); font-size: .92rem; }
+  .name { font-size: 1.25rem; font-weight: 650; }
+  .version { color: var(--quiet); font-size: .85rem; font-family: var(--mono); }
+  .tagline, details, .empty, .step { color: var(--quiet); }
+  .chip { font-size: .78rem; color: var(--quiet); border: 1px solid var(--line); border-radius: 6px; padding: .1rem .45rem; overflow-wrap: anywhere; }
+  .chip.perm { background: var(--wash); }
+  .chip.warn { color: #704786; background: #f7effa; border-color: #e7d5ee; }
+  .command { margin-top: auto; }
+  details { font-size: .92rem; }
   summary { cursor: pointer; }
   details pre {
-    margin-top: .6rem; white-space: pre-wrap; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .78rem;
-    line-height: 1.5; color: #a9b3c4; max-height: 22rem; overflow: auto; border-top: 1px solid var(--line); padding-top: .6rem;
+    margin-top: .6rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .78rem/1.5 var(--mono);
+    max-height: 22rem; overflow: auto; border-top: 1px solid var(--line); padding-top: .6rem;
   }
-  .empty { margin-top: 2rem; color: var(--drift); }
-  h2 { margin-top: 4rem; font-weight: 300; font-size: 1.4rem; }
-  .step { margin-top: .6rem; color: var(--drift); line-height: 1.6; max-width: 60ch; }
+  .empty { margin-top: 1.5rem; }
+  h2 { margin-top: 3rem; }
+  .step { margin-top: .6rem; max-width: 65ch; }
   .block {
-    margin-top: 1rem; border: 1px solid var(--line); border-radius: 10px; padding: .9rem 1rem; background: var(--card);
-    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .85rem; line-height: 1.7; white-space: pre; overflow-x: auto;
+    margin-top: .8rem; border: 1px solid var(--line); border-radius: 8px; padding: .85rem 1rem;
+    background: var(--wash); font: .85rem/1.7 var(--mono); white-space: pre; overflow-x: auto;
   }
-  footer { margin-top: 4rem; color: var(--drift); font-size: .9rem; }
 </style>
 </head>
-<body>
+<body class="interior plugins">
+<header class="site-header">
+  <nav aria-label="Wolfpack links">
+    <a class="home" href="/"><img src="/favicon.svg" alt="" width="28" height="28">Wolfpack</a>
+    <a href="/download/">Download</a>
+    <a href="/plugins/" aria-current="page">Plugins</a>
+  </nav>
+</header>
 <main>
-  <a class="home" href="/">wolfpck</a>
   <h1>Plugins</h1>
   <p class="lede">New tools for your agent team. Each plugin is pinned by its SHA-256, shows exactly which hosts, secrets and commands it can use, and installs with one command.</p>
 

@@ -324,7 +324,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
   const source = chief ? 'slack:'+config.team+':'+pinnedUser : undefined
   let socket: WebSocket | undefined
   let verifiedChannel: SlackConfig['channel'], reportBotId: string | undefined
-  let closed = false, running = false, opening = false, authorized = false, dirty = true
+  let closed = false, running = false, opening = false, authorized = false, dirty = true, flushFailures = 0, flushRetryAt = 0
   let nextConnect = 0
   let retryDelay = 1000
   const dmReactions = reactionQueue(), channelReactions = reactionQueue()
@@ -366,7 +366,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
     try {
       if (privateText(name+'-bot-token')!==bot || privateText(name+'-app-token')!==app) return
     } catch { return }
-    return {team:config.team,thread:config.thread,channel:policy.id,app:policy.app,bot:policy.bot,botId:reportBotId}
+    return {team:config.team,thread:config.thread,channel:policy.id,app:policy.app,bot:policy.bot,botId:reportBotId,channelName:policy.name}
   }
   const {resolveReportChannel,flushPageReports} = slackReportBridge({
     pack:config.pack,reportOrigin,command,
@@ -841,9 +841,10 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
     catch { if (!closed) { dirty=true; log(`${name}.ingress_failed`) } }
   }
   async function flush() {
-    if (closed || !authorized || !allowed() || running || !dirty) return
+    if (closed || !authorized || !allowed() || running || !dirty || Date.now() < flushRetryAt) return
     running = true
     dirty = false
+    let failed = false
     try {
       const turns = inbox.queued()
       if (turns.length === 8) dirty = true
@@ -1003,8 +1004,12 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
         }
         await command('slackChannelReportDelivered',{...binding,id:report.id,status})
       }
-    } catch { if (!closed) { dirty = true; log(`${name}.delivery_failed`) } }
-    finally { running = false }
+    } catch { failed = true; if (!closed) { dirty = true; log(`${name}.delivery_failed`) } }
+    finally {
+      running = false
+      flushFailures = failed ? flushFailures + 1 : 0
+      flushRetryAt = failed ? Date.now() + Math.min(30_000, 2_000 * 2 ** (flushFailures - 1)) : 0
+    }
   }
   const outbound: OutboundConnection | undefined = chief ? undefined : {
     channel:'slack',identity:config.team,scope:{pack:config.pack,thread:config.thread},

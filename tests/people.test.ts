@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { requestsPersonSuggestion } from '../runtime/consultation.ts'
 import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
-import { lookupPeople, peopleDirectory, peoplePending, reviewPerson, xPersonRequest } from '../runtime/people.ts'
+import { claimPersonInvite, createPersonInvite, lookupDossiers, lookupPeople, mentionedPeople, peopleDirectory, peoplePending, personFactStatement, rememberPerson, reviewedOwnerProfile, reviewFact, reviewPerson, xPersonRequest } from '../runtime/people.ts'
 import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { roleFor } from '../server/roles.ts'
@@ -119,7 +119,7 @@ test('personal chat keeps the full case with the lead and tool dispatch requires
   const result = await runContactTool('Who is Charlie?','people.lookup',{query:'Charlie'},true)
   assert.equal(result.outcome,'ok')
   assert.deepEqual(result.data,{matches:[{
-    name:'Charlie Example',aliases:['Charlie'],github:'charlie-fixture',context:'',telegram:'',email:'',
+    name:'Charlie Example',aliases:['Charlie'],accounts:[],github:'charlie-fixture',context:'',telegram:'',email:'',facts:[],
   }]})
 })
 
@@ -141,4 +141,88 @@ test('an X recipient stays with the lead and quoted X requests or explicit handl
   const body = JSON.parse(pack.one("select body from events where task=? and author='owner'",id).body)
   assert.equal(body.xRecipient,'Charlie Example')
   assert.equal(body.peopleOwner,1)
+})
+
+test('dossier facts save with their source, supersede single values, defer conflicts with the owner and surface when a person is mentioned', async t=>{
+  const root = mkdtempSync(join(tmpdir(),'wolfpack-dossiers-'))
+  const pack = new Pack(join(root,'packs'),uuid(),'Team')
+  t.after(()=>{pack.db.close();rmSync(root,{recursive:true,force:true})})
+  const owner = {source:'owner' as const,label:'You, in Summit’s chat',learnedBy:'Summit'}
+  const created = rememberPerson(root,pack.id,{person:'Sam Rivera',aliases:['Sam'],github:'samr',facts:[
+    {kind:'birthday',value:'03-03'},{kind:'team',value:'Platform'},{kind:'preference',value:'Async updates over meetings'}]},owner,1000)
+  assert.equal(created.person.created,true)
+  assert.equal(created.added.length,3)
+  assert.throws(()=>rememberPerson(root,pack.id,{person:'Sam',facts:[{kind:'birthday',value:'March 3'}]},owner),/MM-DD/)
+
+  const moved = rememberPerson(root,pack.id,{person:'@samr',facts:[{kind:'team',value:'Payments'},{kind:'birthday',value:'03-03'}]},owner,2000)
+  assert.equal(moved.person.created,false)
+  assert.deepEqual([moved.updated.map(f=>f.value),moved.unchanged.map(f=>f.kind)],[['Payments'],['birthday']])
+  const slack = rememberPerson(root,pack.id,{person:'Sam',facts:[{kind:'team',value:'Growth'},{kind:'project',value:'Ledger v2'}]},
+    {source:'slack',label:'Slack #eng',learnedBy:'Bastion'},3000)
+  assert.deepEqual([slack.pending.map(f=>f.value),slack.added.map(f=>f.value)],[['Growth'],['Ledger v2']])
+
+  const [sam] = lookupDossiers(root,pack.id,'Sam')
+  assert.deepEqual(sam.facts.filter(f=>f.kind==='team').map(f=>f.value),['Payments'])
+  const directory = peopleDirectory(root,[{id:pack.id,name:'Team'}])
+  const pending = directory.people[0].facts.find(f=>f.state==='pending')!
+  assert.equal(pending.sourceLabel,'Slack #eng')
+  reviewFact(root,{action:'accept',id:pending.id})
+  assert.deepEqual(lookupDossiers(root,pack.id,'Sam')[0].facts.filter(f=>f.kind==='team').map(f=>f.value),['Growth'])
+
+  const mentioned = mentionedPeople(root,pack.id,'Can you draft a note for sam about the launch?')
+  assert.equal(mentioned[0].name,'Sam Rivera')
+  assert.ok(mentioned[0].facts.some(f=>f.kind==='birthday' && f.value==='03-03' && f.source==='You, in Summit’s chat'))
+  assert.deepEqual(mentionedPeople(root,pack.id,'Samples are ready.'),[])
+  assert.equal(mentionedPeople(root,uuid(),'sam').length,0)
+
+  assert.equal(personFactStatement('Sam’s birthday is March 3'),true)
+  assert.equal(personFactStatement('Priya moved to the payments team'),true)
+  assert.equal(personFactStatement('Run the tests again'),false)
+
+  const binding = {provider:'ollama',model:'fixture'} as const
+  const thread = pack.agent('Summit','Lead','S',binding)
+  const accepted = acceptConversationMessage(pack,thread,uuid(),'Priya moved to the payments team.',{},true)
+  assert.equal(pack.one("select json_extract(body,'$.personRequest') kind from events where task=? and author='owner'",accepted.id).kind,null)
+  pack.run("update events set body=json_set(body,'$.peopleOwner',1) where task=? and author='owner'",accepted.id)
+  const row = pack.one('select * from tasks where id=?',accepted.id)
+  pack.run("update tasks set state='running' where id=?",accepted.id)
+  const segment = uuid()
+  pack.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",segment,thread,accepted.id)
+  const saved = await invoke(pack,agentPrincipal(pack,row,segment),'people.remember',{person:'Priya Shah',aliases:['Priya'],facts:[{kind:'team',value:'Payments'}]})
+  assert.equal(saved.outcome,'ok',saved.summary)
+  assert.match(saved.summary,/Created Priya Shah’s dossier: 1 saved/)
+  const card = pack.one("select body from events where thread=? and kind='dossier'",thread)
+  assert.deepEqual(JSON.parse(card.body),{person:{id:(saved.data as {person:{id:string}}).person.id,name:'Priya Shah',created:true},facts:[{kind:'team',value:'Payments'}],pending:[]})
+  const owned = acceptConversationMessage(pack,thread,uuid(),'Sam’s birthday is March 3.',{peopleOwner:true},true)
+  assert.equal(pack.one("select json_extract(body,'$.personRequest') kind from events where task=? and author='owner'",owned.id).kind,'remember')
+  assert.equal(roleFor('peopleFactReview'),'admin')
+})
+
+test('one person can hold several accounts, and any of them finds the same dossier and owner profile', t=>{
+  const root = mkdtempSync(join(tmpdir(),'wolfpack-accounts-'))
+  const pack = new Pack(join(root,'packs'),uuid(),'Team')
+  t.after(()=>{pack.db.close();rmSync(root,{recursive:true,force:true})})
+  const owner = {source:'owner' as const,label:'You'}
+  const first = rememberPerson(root,pack.id,{person:'Andy Example',github:'andy-home',facts:[{kind:'role',value:'Founder'}]},owner)
+  assert.deepEqual(first.accounts,[])
+  const linked = rememberPerson(root,pack.id,{person:'Andy Example',accounts:['github:andy-work','email:andy@work.test','github:andy-home']},owner)
+  assert.equal(linked.person.id,first.person.id)
+  assert.deepEqual(linked.accounts,['github:andy-work','email:andy@work.test'])
+  assert.deepEqual(rememberPerson(root,pack.id,{person:'@andy-work',accounts:['github:andy-work']},owner).accounts,[])
+  assert.throws(()=>rememberPerson(root,pack.id,{person:'Andy Example',accounts:['gitlab:andy']},owner),/github:login/)
+
+  for (const query of ['andy-work','github:andy-work','andy@work.test','andy-home'])
+    assert.equal(lookupDossiers(root,pack.id,query)[0]?.name,'Andy Example',query)
+  assert.equal(mentionedPeople(root,pack.id,'Review the PR from @andy-work please')[0]?.name,'Andy Example')
+  assert.equal(mentionedPeople(root,pack.id,'Ping @andy-workshop').length,0)
+
+  const [person] = peopleDirectory(root,[{id:pack.id,name:'Team'}]).people
+  reviewPerson(root,{action:'setOwner',id:person.id,version:person.version},[{id:pack.id,name:'Team'}])
+  assert.deepEqual(reviewedOwnerProfile(root,pack.id),{name:'Andy Example',aliases:[],accounts:['github:andy-home','github:andy-work','email:andy@work.test']})
+
+  const { token } = createPersonInvite(root,person.id)
+  claimPersonInvite(root,token,{provider:'github',subject:'42',login:'andy-laptop',email:'andy@home.test'})
+  const after = lookupDossiers(root,pack.id,'andy-laptop')[0]
+  assert.deepEqual(after.accounts,['github:andy-work','email:andy@work.test','github:andy-laptop'])
+  assert.equal(after.email,'andy@home.test')
 })

@@ -189,11 +189,12 @@ export function recordAgentOperation(
   if (tool === 'team.consult') {
     if (!failed || c.scheduled) return // Recurring issue work has a dedicated incident and recovery monitor.
     const attempt = catalog['team.consult'].input.safeParse(input)
-    if (attempt.success && !attempt.data.additional?.length) {
+    if (attempt.success && attempt.data.member && !attempt.data.additional?.length) {
+      const recipient = attempt.data.member
       const members = c.consultationMembers?.filter(
         (m) =>
-          m.id === attempt.data.member ||
-          m.name.toLowerCase() === attempt.data.member.toLowerCase(),
+          m.id === recipient ||
+          m.name.toLowerCase() === recipient.toLowerCase(),
       )
       if (members?.length === 1)
         subject = handoffKey(

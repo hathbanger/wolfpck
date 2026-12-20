@@ -255,7 +255,7 @@ function waitForReviewPhase(p:Pack,lead:Row,watch:Row,head:string,reviewer:Row,p
       p.rows(`select 1 from kit_activity attempt join toolkit_failures failure on failure.invocation=attempt.id
         join tasks t on t.id=? and t.root=attempt.root and t.owner=attempt.member
         where attempt.tool='github.pull_request' and attempt.outcome='failed' and attempt.finished<=?
-        and (failure.detail like 'Isolated test failed: %. The test requested an operation outside its sandbox. Compare with the same test on the unmodified revision.'
+        and (failure.detail like 'Isolated test failed: %. The test requested an operation outside its sandbox. Compare with the same test on the unmodified revision.%'
           or failure.detail like 'Isolated test failed: %. The selected test file is absent from the exact checkout. Choose an existing test path from the assigned PR.'
           or failure.detail in (?, 'Supply the exact source edits to check.'))
         limit 1`,recheck.task,waitingSince,unchangedCheckTestsRequired).length>0

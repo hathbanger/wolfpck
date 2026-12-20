@@ -47,6 +47,7 @@ mkdirSync(dirname(guard), { recursive: true })
 copyFileSync('.build/native/codex-guard', guard)
 copyFileSync('.build/native/coding-edit',join(dirname(guard),'coding-edit'))
 copyFileSync('.build/native/desktop-app', join(dirname(guard), 'desktop-app'))
+copyFileSync('.build/native/notification-communication.node', join(dirname(guard), 'notification-communication.node'))
 const vaultHelper = 'Wolfpack Secrets.app'
 cpSync(join('.build/native', vaultHelper), join(dest, 'Contents/Helpers', vaultHelper), { recursive: true })
 const peerBinary = existsSync('private/extensions') && readdirSync('private/extensions').map((id) => `private/extensions/${id}/peer/target/debug/wolfpack-peer`).find((path) => existsSync(path))

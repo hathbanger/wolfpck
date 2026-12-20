@@ -1,0 +1,88 @@
+import { z } from 'zod'
+
+const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const domain = /^@(?:[a-z0-9-]+\.)+[a-z]{2,}$/
+const login = /^github:[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/
+const org = /^github-org:[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/
+
+export const audienceRule = z.string().trim().toLowerCase().max(320).refine(
+  (rule) => rule === 'owner' || email.test(rule) || domain.test(rule) || login.test(rule) || org.test(rule),
+  'Use an email (ada@example.com), a domain (@example.com), github:<login>, github-org:<org> or owner',
+)
+
+export const pageAccess = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('link') }),
+  z.object({ mode: z.literal('signed-in'), allow: z.array(audienceRule).max(200).transform((rules) => [...new Set(rules)]) }),
+])
+export type PageAccess = z.infer<typeof pageAccess>
+export const linkAccess: PageAccess = { mode: 'link' }
+
+export type Viewer = {
+  provider: 'google' | 'github'
+  subject: string
+  email?: string
+  emails?: string[]
+  hostedDomain?: string
+  login?: string
+  orgs?: string[]
+  name?: string
+  picture?: string
+}
+
+export function parseAccess(raw: unknown): PageAccess | undefined {
+  if (raw === null || raw === undefined || raw === '') return
+  const parsed = pageAccess.safeParse(typeof raw === 'string' ? safeJson(raw) : raw)
+  return parsed.success ? parsed.data : undefined
+}
+
+function safeJson(text: string) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+export function effectiveAccess(...levels: unknown[]): PageAccess {
+  for (const level of levels) {
+    const access = parseAccess(level)
+    if (access) return access
+  }
+  return linkAccess
+}
+
+export function viewerEmails(viewer: Viewer) {
+  return [...new Set([viewer.email, ...(viewer.emails ?? [])].filter((e): e is string => !!e).map((e) => e.toLowerCase()))]
+}
+
+export function matchesRule(rule: string, viewer: Viewer, owner: readonly string[] = []): boolean {
+  if (rule === 'owner') return owner.some((r) => r !== 'owner' && matchesRule(r, viewer))
+  const emails = viewerEmails(viewer)
+  if (rule.startsWith('github-org:')) return viewer.provider === 'github' && (viewer.orgs ?? []).some((o) => o.toLowerCase() === rule.slice(11))
+  if (rule.startsWith('github:')) return viewer.provider === 'github' && viewer.login?.toLowerCase() === rule.slice(7)
+  if (rule.startsWith('@')) {
+    const host = rule.slice(1)
+    if (viewer.provider === 'google' && viewer.hostedDomain) return viewer.hostedDomain.toLowerCase() === host
+    return emails.some((e) => e.endsWith('@' + host))
+  }
+  return emails.includes(rule)
+}
+
+export function allows(access: PageAccess, viewer: Viewer | undefined, owner: readonly string[] = []) {
+  if (access.mode === 'link') return true
+  if (!viewer) return false
+  return [...access.allow, 'owner'].some((rule) => matchesRule(rule, viewer, owner))
+}
+
+export function narrows(base: PageAccess, next: PageAccess) {
+  if (base.mode === 'link') return true
+  if (next.mode === 'link') return false
+  return next.allow.every((rule) => rule === 'owner' || base.allow.includes(rule) ||
+    (email.test(rule) && base.allow.includes('@' + rule.split('@')[1])))
+}
+
+export function describeAccess(access: PageAccess) {
+  if (access.mode === 'link') return 'Anyone with the link'
+  const people = access.allow.filter((r) => r !== 'owner')
+  return people.length ? `Signed in: ${people.join(', ')}` : 'Only you'
+}

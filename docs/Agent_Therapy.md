@@ -1,0 +1,70 @@
+# Agent therapy
+
+Therapy is how a Pack changes the way one of its agents works. Use it instead of one-off reminders in chat. A reminder lasts a single turn. A therapy fix changes the agent's saved instructions, is tested before it is applied and is watched afterwards.
+
+The Pack Alpha runs sessions with its teammates through the toolkit, and the owner can run them from **Agent details → Therapy**. Only the owner applies a change, unless the owner turns on auto-apply for the Pack.
+
+## When a session starts
+
+| Trigger | What raises it |
+| --- | --- |
+| Owner correction | In the agent's personal chat, the owner writes something like “no no no”, “why didn't you…”, “you should always…”, or most of the message is in capitals. Messages over 600 characters, such as handoffs that quote a rule, are skipped. The flag points at the run that drew the correction. |
+| Repeated denials | The agent has 5 or more denials of the same tool within 24 hours. The flag carries the host's top recorded rejection reasons. Some are real permissions. Others are input rules the instructions or the tool contract should fix, such as a required exact quote. |
+| Slipped fix | A fix applied earlier fails more than 30% of at least 3 later relevant runs. |
+| Alpha or owner | Anyone with the authority to run therapy opens a session on runs they choose. |
+
+Flags are checked at most every five minutes when the Alpha starts a turn, and whenever `team.therapy_list` or the Therapy panel is opened. While flags wait, the Alpha's instructions name each flagged agent and its trigger.
+
+## How a session works
+
+1. **Anchor on the incident.** `team.therapy_open` (or **Start session**) records up to five runs: the owner's request, the agent's last replies and the tools it called, with outcomes. For each failed or denied call it also records the host's reason and the call's arguments (scrubbed, up to 600 characters), so the agent can see what it actually tried. A flag adds its own runs and evidence.
+2. **Find the cause.** The agent answers as itself and classifies the cause:
+   - `instructions`: its role, notebook or profile led it there.
+   - `context`: it lacked information that its notebook or the Pack docs should give it.
+   - `permission`: a tool was denied or excluded.
+   - `setup`: a connector, credential or environment problem.
+   - `model`: it had what it needed and still got it wrong.
+   - `none`.
+
+   Only `instructions` and `context` are fixed by editing the agent. For `permission` and `setup`, the session names the control the owner should change.
+3. **Propose the smallest edit.** A lesson about how to handle a situation goes in the agent's private notebook by default: every run reads it, and roles are near their 4000-character limit. The role changes only when its own wording caused the problem or a responsibility changes, and a profile field only when it contradicts the fix. The agent proposes an edit to its role, private notebook or profile fields (description, *What I look after*, *A day in my life*; up to 360 characters each). Profile fields count as instructions because runs and teammates read them. A rule that says what not to do comes with what to do instead, including what to do when blocked. The proposal is shown as a sentence-level diff with a one-line reason.
+4. **Rehearse.** Every proposal is rehearsed against the agent's regression cases, and the current instructions are rehearsed against the incident for comparison. In a rehearsal the agent receives the proposed instructions, its full notebook (up to 8000 characters), its available tool ids and the owner message, and returns the tools it would call and the reply it would send. It assumes every tool call succeeds, except tools the case lists under `denied`, which return the given message as an error, and it uses placeholders for results such as issue links. Nothing is executed: this is a plan check, not a run. The Therapy panel shows each rehearsed plan, and the agent sees its last rehearsal result on the next turn, so it can repair a check that failed for the wrong reason. A passing baseline does not prove that the fix helped. The panel calls that out and suggests an alternate request if the old settings fail it and the proposed settings pass the same check. That suggestion is not saved or required for applying the fix.
+5. **Save a regression case.** `team.therapy_case` stores the owner message to replay and the checks a correct handling must pass:
+   - `mustCall` and `mustNotCall`: tool ids.
+   - `mustMention`: one or two key words that prove the behavior (for example `filed`). Every word must appear in the reply, and plural or tense variants count.
+   - `mustNotMention`: exact phrases that must not appear, such as `want me to file`.
+   - `appliesTo` (optional): keywords that pick out future requests of this kind.
+
+   The agent suggests a case with its proposal. Each agent keeps its 8 most recent cases, and every later proposal for it is rehearsed against all of them. When the incident turns on a denial or tool error, the case lists that tool and its message under `denied` (`[{tool, message}]`, up to four), so the rehearsal returns that error while the owner message stays the real incident request. The check looks at the reply rather than one particular recovery tool. A case whose check turns out to be wrong can be retired during a session (**Retire case**, `therapyCaseRetire`, or `team.therapy_case` with `retire`); it then stops guarding proposals and watches. The owner can also retire any case without an open session (`therapyCaseRetire` with only `case`).
+6. **Submit and apply.** `team.therapy_submit` requires at least one case from the session and a proposal that passes every active saved case. Cases saved after the proposal was rehearsed are rehearsed at submit. The agent's unsaved suggested check and retired cases no longer count once the session has a saved case. The owner reviews the diff and rehearsal results in the Therapy panel and chooses **Apply fix** or **Reject**. Notebook edits appear to the owner as their own diff and always require manual approval. The Alpha sees only that the notebook changed. **Apply fix** names the proposal on screen, so a newer proposal that arrives in the meantime is refused rather than applied in its place, as is one with cases it was never rehearsed against. If the owner applies a session that has no case saved, the agent's suggested case is saved automatically. A proposal that comes without its own check is rehearsed against the latest check suggested earlier in the session. With no check at all, the proposal is not rehearsed, and the Alpha is told to get one first.
+7. **Watch.** After a fix is applied, the agent's next completed runs are checked against the session's cases. A case judges a run when the request contains one of its `appliesTo` keywords, or, for a case with `denied`, when the run actually had that tool denied. A case with neither never judges real runs. On real runs only `mustCall`, `mustNotCall` and `mustNotMention` count: `mustMention` words were chosen for rehearsals and are left out. The fix is **holding** after 10 judged runs, or **slipped** if more than 30% of at least 3 runs fail. A slipped fix raises a new flag. The watch re-judges its runs on every check, so a slipped fix that recovers (for example after a wrong case is retired) returns to watching and its flag is dismissed. A watch with no case a real run can satisfy is marked `no_case`.
+
+A session allows 12 exchanges. Each agent can have only one session open at a time. If the agent's role, notebook or profile changes during a session, the session must be closed and reopened on the current settings.
+
+## Versions and rollback
+
+Each applied change records a version with the role, notebook and profile, who approved it and why. The first change also stores the previous settings as a version. **Restore** in the Therapy panel (or `therapyRollback`) brings back any version and records the rollback as a new version. Rolling back closes the agent's open sessions and stops their watches.
+
+## Auto-apply
+
+**Auto-apply fixes in this Pack once they pass every rehearsal** lets a submitted proposal apply itself. The proposal must pass all of the agent's regression cases and include a session case. Auto-applied versions are recorded as `auto-apply (owner policy)`. Auto-apply is off by default.
+
+## Tools and commands
+
+| Alpha tool | Purpose |
+| --- | --- |
+| `team.therapy_list` | Flags, open sessions and fixes under watch. `dismiss` drops flags that need no session. |
+| `team.therapy_open` | Open a session on a teammate with incident task ids, a flag id and a note. |
+| `team.therapy_turn` | Send the next therapist message. Returns the reply, the cause and any proposal with its diff and rehearsal. |
+| `team.therapy_case` | Save a regression case, or retire one with `retire`. |
+| `team.therapy_submit` | Submit a passing proposal for the owner. |
+
+The tools are offered only to the Pack Alpha, outside read-only tasks. They are not part of any other agent's tool list. The Alpha cannot run therapy on itself.
+
+Owner commands: `therapyList` (with `member` for that agent's sessions and versions), `therapySession`, `therapyOpen`, `therapyTurn`, `therapyCase`, `therapyCaseRetire`, `therapyApply`, `therapyReject`, `therapyClose`, `therapyVersions`, `therapyRollback` and `therapySettings`. Viewers may read `therapyList`, `therapySession` and `therapyVersions`. Applying, rolling back and changing settings require operator access.
+
+The model call uses the agent's own chat model, the same one as **Interview**. On a Codex account, therapy turns and rehearsals each send their own output schema (`runtime/ceremony-agent-therapy.json`, `runtime/ceremony-agent-rehearsal.json`) instead of the Interview one, so the cause, profile edit, check and rehearsed tools are not dropped. Each rehearsal runs in its own scratch thread, so rehearsals don't block each other or the agent's chats. A reply that isn't valid JSON is retried up to three times. JSON wrapped in prose is accepted, and fields the agent leaves out count as null. A proposed role over 4000 characters, or a notebook over 8000, is refused with that limit, so the therapist can ask for a tighter edit.
+
+## Source
+
+`runtime/agent-therapy.ts` holds sessions, rehearsal, cases, apply, versions, watches and flags. `runtime/therapy-schema.ts` holds the regression check schema, the tools are in `runtime/toolkit/contracts.ts` and `runtime/toolkit/host.ts`, the Alpha brief is in `runtime/alpha-lead.ts`, and the panel is `ui/AgentTherapy.tsx`. Tests: `node --test tests/agent-therapy.test.ts`. `node scripts/therapy-e2e.ts <provider> <model> <out.json>` runs a full session in a disposable Pack against a real model. It plants an agent told to file only when asked, plus a matching incident and owner correction, then plays three therapist turns, saves the suggested case, submits and applies. Use `claude-code` or `codex-exec` (calls the `codex` CLI directly) as the provider.

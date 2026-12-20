@@ -3,6 +3,7 @@ import { api, fmt } from '../api.ts'
 import { BarList, Button, Panel, Table, Tile, TimeChart, type Column, type Line, type Point } from '../charts.tsx'
 import { usePoll } from '../live.ts'
 import { Header } from './overview.tsx'
+import { CostLedgerPanel } from './cost-ledger.tsx'
 import { BudgetWarning, PriceEditor, SpendChart, SpendTiles, TopSpenders, usd, type Budget, type Money, type Spend } from './spend.tsx'
 
 type Group = { key: string; label: string; calls: number; input: number; cached: number; output: number; reasoning: number; total: number; failed: number; p50?: number | null; p90?: number | null } & Money
@@ -19,7 +20,7 @@ type Usage = {
   byPack: Group[]
   series: ({ t: number; model: string; total: number; output: number; calls: number } & Money)[]
   topTasks: ({ task: string; member: string; input: string; calls: number; total: number; output: number; model: string; tier: string; pack: string } & Money)[]
-  recent: { at: number; surface: string; provider: string; model: string; effort: string | null; tier: string; total: number; output: number; ms: number | null; outcome: string; measured: number; member: string; pack: string; billing: 'token' | 'subscription'; usd: number | null }[]
+  recent: { at: number; surface: string; provider: string; model: string; effort: string | null; tier: string; total: number; output: number; ms: number | null; outcome: string; measured: number; member: string; pack: string; billing: 'token' | 'subscription'; usd: number | null; reportedUsd: number | null }[]
   rateLimits: { provider: string; at: number; limitName?: string; planType?: string; windows: { name: string; usedPercent: number; windowMinutes?: number; resetsAt?: number }[] }[]
   lightModels: { provider: string; model: string; pack: string; packName: string }[]
   spend: Spend
@@ -171,6 +172,7 @@ export function Models() {
             <Tile label="Light share" value={pct(u.byTier.find((t) => t.key === 'light')?.calls ?? 0, u.totals.calls)} sub="of calls ran light" />
             <Limits u={u} />
           </div>
+          <CostLedgerPanel modelSpend={u.spend.month} />
           <SpendTiles u={u} />
           {u.totals.unmeasured ? (
             <div className="text-[11px] text-[var(--muted)]">{fmt.n(u.totals.unmeasured)} calls returned no token counts (local models or older turns). They count as calls with zero tokens.</div>
@@ -224,7 +226,7 @@ export function Models() {
                   { key: 'model', label: 'Model', value: (t) => t.model, render: (t) => <span className="mono">{t.model}</span> },
                   { key: 'calls', label: 'Calls', align: 'right', value: (t) => t.calls },
                   { key: 'total', label: 'Tokens', align: 'right', value: (t) => t.total, render: (t) => tok(t.total) },
-                  { key: 'billed', label: 'Billed', align: 'right', value: (t) => t.billed, render: (t) => usd(t.billed) },
+                  { key: 'billed', label: 'Metered cost', align: 'right', value: (t) => t.billed, render: (t) => usd(t.billed) },
                   { key: 'equivalent', label: 'API-eq.', align: 'right', value: (t) => t.equivalent, render: (t) => usd(t.equivalent) },
                 ]}
                 initial={{ key: 'total', desc: true }}
@@ -236,7 +238,7 @@ export function Models() {
           </div>
           {u.byPack.length > 1 ? (
             <Panel title="By Pack">
-              <Table rows={u.byPack} columns={groupColumns('Pack')} initial={{ key: 'total', desc: true }} dense />
+              <Table rows={u.byPack} columns={[...groupColumns('Pack'), {key:'metered',label:'Metered cost',align:'right',value:g=>g.billed,render:g=>usd(g.billed)}, {key:'equivalent',label:'API-equivalent',align:'right',value:g=>g.equivalent,render:g=>usd(g.equivalent)}]} initial={{ key: 'total', desc: true }} dense />
             </Panel>
           ) : null}
           <PriceEditor u={u} saved={() => setTick((n) => n + 1)} />
@@ -250,7 +252,7 @@ export function Models() {
                 { key: 'model', label: 'Model', value: (r) => r.model, render: (r) => <span className="mono">{r.model}{r.effort ? ' · ' + r.effort : ''}</span> },
                 { key: 'tier', label: 'Tier', value: (r) => r.tier },
                 { key: 'total', label: 'Tokens', align: 'right', value: (r) => r.total, render: (r) => (r.measured ? tok(r.total) : '–') },
-                { key: 'usd', label: 'Cost', align: 'right', value: (r) => r.usd ?? -1, render: (r) => (r.usd == null ? (r.measured ? <span className="text-[var(--warning)]">set a price</span> : '–') : r.billing === 'subscription' ? usd(r.usd) + ' eq.' : usd(r.usd)) },
+                { key: 'usd', label: 'Cost', align: 'right', value: (r) => r.usd ?? -1, render: (r) => (r.reportedUsd != null ? usd(r.reportedUsd) + ' reported' : r.usd == null ? (r.measured ? <span className="text-[var(--warning)]">set a price</span> : '–') : r.billing === 'subscription' ? usd(r.usd) + ' eq.' : usd(r.usd)) },
                 { key: 'ms', label: 'Time', align: 'right', value: (r) => r.ms ?? 0, render: (r) => fmt.ms(r.ms) },
                 { key: 'outcome', label: 'Result', value: (r) => r.outcome, render: (r) => (r.outcome === 'ok' ? 'ok' : <span className="text-[var(--critical)]">{r.outcome}</span>) },
               ]}

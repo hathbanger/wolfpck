@@ -4,11 +4,17 @@ import { sse, type Res } from './http.ts'
 type Client = { send: ReturnType<typeof sse>; res: Res; deviceId: string; desktop: boolean; chief?: () => boolean; presence: boolean; closed: AbortController }
 type Kept = { seq: number; at: number; event: Record<string, unknown> }
 
+function restarting(res: Res) {
+  if (!res.headersSent) sse(res)
+  res.end(`retry: 250\ndata: ${JSON.stringify({ type: 'restarting' })}\n\n`)
+}
+
 export function eventHub(heartbeat = 25_000, keep = { count: 200, ms: 15 * 60_000 }) {
   const clients = new Set<Client>()
   const boot = randomBytes(6).toString('hex')
   const notices: Kept[] = [], chiefNotices: Kept[] = []
   let seq = 0
+  let closed = false
   const id = (n: number) => boot + '.' + n
   const timer = setInterval(() => {
     for (const c of clients) c.send({ type: 'ping' })
@@ -34,6 +40,7 @@ export function eventHub(heartbeat = 25_000, keep = { count: 200, ms: 15 * 60_00
   }
   return {
     subscribe(res: Res, o: { deviceId: string; desktop?: boolean; chief?: () => boolean; presence?: boolean; lastEventId?: string | null }) {
+      if (closed) return restarting(res)
       const hadDesktop = desktopConnected()
       const client = { send: sse(res), res, deviceId: o.deviceId, desktop: !!o.desktop, chief: o.chief, presence: !!o.presence, closed: new AbortController() }
       clients.add(client)
@@ -75,11 +82,13 @@ export function eventHub(heartbeat = 25_000, keep = { count: 200, ms: 15 * 60_00
     get size() {
       return clients.size
     },
-    close() {
+    close(handoff = false) {
+      closed = handoff
       clearInterval(timer)
       for (const client of clients) {
         disconnect(client)
-        client.res.end()
+        if (handoff) restarting(client.res)
+        else client.res.end()
       }
     },
   }

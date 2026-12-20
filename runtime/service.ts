@@ -2,8 +2,10 @@ import { swarmCriteria, swarmStatus } from './swarm-state.ts'
 import { adoptReviewReadyWatch, reviewReadyPolicy, setReviewReadyPolicy } from './apps/watch-review-ready.ts'
 import { slackChannelInput, slackDMFilesInput } from './slack-attachments.ts'
 import { externalConversations } from './external-conversations.ts'
-import { peopleDirectory, peoplePending, reviewPerson } from './people.ts'
+import { peopleDirectory, peoplePending, createPersonInvite, reviewFact, reviewPerson } from './people.ts'
 import { saveSlackForwards, slackForwardsInput } from './slack-forwarding.ts'
+import { recordModelEvaluation } from './workshop/model-evaluations.ts'
+import { CommandCenterCosts } from './command-center-cost.ts'
 import { commandCenterHome, mobileActivityOutcomes, mobileNavigation, setPackAlpha } from './command-center-home.ts'
 import { CommandCenterWork } from './command-center-work.ts'
 import { assertCouncilActive, councilSeriesSettings, saveCouncilSettings, setCouncilArchived } from './council-settings.ts'
@@ -12,20 +14,22 @@ import { telegramOwnerAnswer, telegramOwnerMessage, telegramOwnerReplies, telegr
 import { commandCenterPack } from './command-center-id.ts'
 import { deploymentDrainMessage } from './deployment-maintenance.ts'
 import { chiefNotifications } from './chief-notifications.ts'
-import { reportNotifications } from './report-notifications.ts'
+import { reportNotificationAuthor, reportNotifications } from './report-notifications.ts'
+import { answerNotifications, answerNotice, directAnswer, directAnswerForPush } from './answer-notifications.ts'
 import { alphaReplyAccess, chiefChat, chiefConnectorMessage, chiefConnectorReplies, chiefTelegramAnswer, chiefMessage, linkCommandCenter, commandCenterState, refreshCommandCenterBrief, routineOutcomes, setupCommandCenter, syncAlphaReceipts, syncChiefReceipts } from './command-center.ts'
 import { answerSlackQuestion, slackConversation, slackDMReplies, slackDMVerdict } from './slack-dm.ts'
 import { acknowledgeSlackChannelReport, slackChannelMessage, slackChannelReplies, slackChannelReports, slackChannelScope, slackUser } from './slack-channel.ts'
-import { withGithubActivity } from './github-activity.ts'
+import { activityTranscript, withGithubActivity } from './github-activity.ts'
 import { actionReceipts } from './orchestration-receipts.ts'
-import { messageReactionRows, setMessageReaction } from './message-reactions.ts'
+import { setMessageReaction } from './message-reactions.ts'
 import { conversationModes, isPersonalAgentChat, setConversationMode } from './conversation-profile.ts'
 import { remotePathAllowed } from './path-policy.ts'
 import { routineLeadershipReports, syncRoutineLeadershipReports } from './routine-page-reports.ts'
-import { listPages, revokePage } from './pages.ts'
+import { audienceRule } from './page-access.ts'
+import { grantPageAccess, listPages, packPageAccess, revokePage, publicBase, setPackPageAccess, setPageAccess } from './pages.ts'
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { pricingSchema, setLightModel, setTaskTier, spendReport, usageReport } from './model-usage.ts'
-import { taskTrace } from './task-trace.ts'
+import { recordPublicTaskUpdate, recordThought, taskFeedActivity, taskTrace } from './task-trace.ts'
 import { quietWatchCheck, visibleTask } from './task-visibility.ts'
 import { decideAssignmentApproval } from './assignment-approval.ts'
 import { buildInfo } from './version.ts'
@@ -44,7 +48,7 @@ import { chiefIntake, chiefIntakeOptions, chiefIntakeRecovery, chiefIntakeSource
 import { externalForwardOptions, externalForwardSend } from './external-forward.ts'
 import { copiedChatQuote } from './issue-chat-context.ts'
 import {acceptConversationMessage, answerTelegramDM, applyDirectTaskControl, conversationModelSettings, FastConversation, fastConversationEnabled, retryConversationTurn, setConversationModel, usesAntigravity, warmConversationModels} from './fast-conversation.ts'
-import {conversationTaskEvents, conversationTasks, requestConversationCancellation, steerConversationWork, trackConversationWork} from './conversation-work.ts'
+import {conversationTaskEvents, conversationTasks, conversationTasksById, requestConversationCancellation, steerConversationWork, trackConversationWork} from './conversation-work.ts'
 import { repositoryIssueAction } from './repository-issue-actions.ts'
 import { cachedIssueRemote, repositoryIssues, repositoryIssueDetail, repositoryIssueOptions } from './repository-issues.ts'
 import {enableCleanup} from './library-cleanup.ts'
@@ -58,6 +62,7 @@ import { librarianDesk, librarianQuestions, librarianAsk, librarianHistory } fro
 import { projectLibrary, libraryDocument, libraryImage, summarizeDocuments, maxCardBatch } from './project-library.ts'
 import { projectDocs } from './project-docs.ts'
 import { interviewState, interviewTurn, applyInterview } from './agent-interview.ts'
+import { therapyCommand, therapyCommands } from './agent-therapy.ts'
 import { installWorkshopBabysitting } from './workshop/miniapps.ts'
 import { setBabysittingMonitor } from './workshop/babysitting.ts'
 import { dispatchMemoryReviews, memoryVerdict, recordMemoryFeedback, undoMemoryReview } from './workshop/memory-reviews.ts'
@@ -66,6 +71,8 @@ import { impactReportRoutes, setImpactReport, syncImpactReports } from './worksh
 import { dispatchSkillScout, queueScoutExample, setSkillScout, skillScoutState } from './workshop/skill-scout.ts'
 import { DependencyWatches, aegisThread } from './workshop/dependency-watches.ts'
 import { HomebaseAudits, auditorThread, installHomebaseAuditor } from './workshop/homebase-audit.ts'
+import { installPermissionsResident, permissionsResident } from './workshop/permissions-resident.ts'
+import { installModelAdvisor } from './workshop/model-advisor.ts'
 import { installReviews, previewReview, submitReview, decide } from './workshop/reviews.ts'
 import { improvementsState } from './workshop/activity.ts'
 import { skillCatalog, inspectVersion, releaseSkill, portableSkill } from './workshop/skills.ts'
@@ -79,8 +86,10 @@ import { githubLinkStates } from './github-link-states.ts'
 import { clearDeckItem, deckState, restoreDeckItem, resumeDeckItem, sweepDeck } from './deck.ts'
 import { designAgent } from './agent-design.ts'
 import { packDashboard } from './pack-dashboard.ts'
+import { setCapacityHiringPolicy } from './pack-capacity-hire.ts'
 import { acceptSentryPrReviewReceipt } from './sentry-pr-reviews.ts'
 import { chiefReleaseGoalCommand, syncChiefReleaseGoals } from './chief-release-goals.ts'
+import { chiefTaskAmendment, isChiefTaskAmendment } from './chief-task-amendments.ts'
 import { continueOwnerGoal, registerOwnerGoal } from './durable-goals.ts'
 import { dispatchReleaseGoal, isReleaseGoalCommand, releaseGoalCommand } from './release-goals.ts'
 import { chatRoutineList, dispatchChatRoutine, stopChatRoutine } from './chat-routines.ts'
@@ -95,6 +104,7 @@ import { desktopMessages } from './desktop-messages.ts'
 import { recoverWatches, resumeWatchReads, dispatchWatch, stopWatch, packWatchList, packPullRequestWatches, setPullRequestWatchPaused, setPullRequestWatchMerge, chatMergeStatuses } from './github-watches.ts'
 import {startManagement,connection} from './management.ts'
 import { terminalChat } from './terminal-chat.ts'
+import { markOperatorSend } from './operator-lane.ts'
 import { endHearing, hearingSnapshot, openHearing } from './council-hearing.ts'
 import { archivedGroups, endGroupGuest, formats as groupFormats, onBuildProgress, groupRoomSnapshot, groupWelcome, guestCall, guestPeerMessage, inviteGroupGuest, setGroupAppearance, setGroupArchived, setGroupFormat } from './group-room.ts'
 import { recoverRoutines, dispatchRoutine, routineState, routineChatState, saveRoutine, pauseRoutine } from './routines.ts'
@@ -102,7 +112,7 @@ import { actOnGithubFinding, githubTriageReceipts } from './github-triage-action
 import { workBrief, publicBrief } from './work-handoffs.ts'
 import { answerPublicIssue, isPublicIssueAnswer } from './public-issue-handoff.ts'
 import { finishWithReplies } from './parallel-consultations.ts'
-import { catalog as toolCatalog, toolId } from './toolkit/contracts.ts'
+import { catalog as toolCatalog, toolId, type Row } from './toolkit/contracts.ts'
 import { patchAgentProfile, saveTeammateProfile, workExamples } from './teammate-profile.ts'
 import { checkoutRemotes } from './team-evidence.ts'
 import { discoverProjectFacts } from './toolkit/project.ts'
@@ -139,6 +149,7 @@ import { createCouncilWatch, listCouncilWatches, revokeCouncilWatch } from './co
 import { attachCouncilFiles, councilMurmurs, councilSittings, councilStreams, createCouncil, isCouncil, openSession, opensRound, requestReport, startAssessment } from './council.ts'
 import { agentColors, agentGlasses, agentPatterns } from './agent-colors.ts'
 import { randomUUID as uuid } from 'node:crypto'
+import type { SQLInputValue } from 'node:sqlite'
 import { resumeBehaviorDecision, suspendCare } from './apps/watch-care.ts'
 import {
   mkdirSync,
@@ -172,6 +183,7 @@ import { accountReadUnavailable, canRetryAccountError } from './account-errors.t
 import { codexServer, includesInstruction, workspaceFlags } from './codex.ts'
 import { commandError, forkHost, type Host } from './host.ts'
 import { packRevisions, snapshotCache } from './pack-revisions.ts'
+import { syncKeys, syncSeq } from './sync-feed.ts'
 import { snapshotEvents } from './snapshot-events.ts'
 import { volatileGeneration } from './volatile-state.ts'
 import { RuntimeChildren } from './runtime-children.ts'
@@ -197,6 +209,7 @@ const packs = new Set(
     .map((id) => new Pack(base, id)),
 )
 let workshop = connectWorkshop(packs)
+const commandCenterCosts = new CommandCenterCosts()
 let commandCenter = linkCommandCenter(packs)
 const releaseProjectPacks = () => [...packs].filter(p=>p.id!==commandCenterPack && p!==workshop)
 const packDirectory = (projects: Pack[]) => projects.map(p => ({ id: p.id, ...p.one('select * from pack') }))
@@ -213,7 +226,41 @@ const revisions = packRevisions({
   onMove: (p: Pack) => refreshing.request(p, 'settle'),
 })
 const projectSnapshotEvents = snapshotEvents<Pack>()
+const projectFullEvents = snapshotEvents<Pack>()
 const snapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p))
+const fullSnapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p, true))
+const fullAtRev = new WeakMap<object, { rev: number; value: object }>()
+const listCache = new WeakMap<object, object>()
+const settledWork = new Set(['completed', 'cancelled', 'failed', 'interrupted', 'blocked'])
+function listSnapshot(window: Row) {
+  const hit = listCache.get(window)
+  if (hit) return hit
+  const latest = new Map<string, Row>()
+  for (const event of window.events as Row[])
+    if (!event.hidden && (latest.get(event.thread)?.at ?? -Infinity) <= event.at) latest.set(event.thread, event)
+  const events = (window.events as Row[]).filter(event => latest.get(event.thread) === event || event.kind === 'card' || event.kind === 'approval')
+  const referenced = new Set(events.map(event => event.task).filter(Boolean))
+  const active = (row: Row) => !settledWork.has(row.state)
+  const value = {
+    ...window,
+    history: 'list',
+    events,
+    tasks: (window.tasks as Row[]).filter(task => referenced.has(task.id) || active(task)),
+    conversationWork: (window.conversationWork as Row[]).filter(active),
+    conversationTurns: (window.conversationTurns as Row[]).filter(active),
+    liveMessages: [], serialIssues: [], roots: [], consultations: [], outbox: [],
+  }
+  listCache.set(window, value)
+  return value
+}
+function fullSnapshot(p: Pack, rev: number) {
+  const full = fullSnapshots.get(p)
+  const hit = fullAtRev.get(full)
+  if (hit?.rev === rev) return hit.value
+  const value = { ...full, rev }
+  fullAtRev.set(full, { rev, value })
+  return value
+}
 const notificationCount = snapshots.project(snapshot => snapshot.pendingNotificationItems.length, pendingNotifications)
 const remotes = cachedIssueRemote()
 const refreshing = snapshots.schedule({
@@ -257,10 +304,11 @@ for (const p of packs) {
 const desktopFeed = desktopMessages()
 const chiefFeed = chiefNotifications()
 const reportFeed = reportNotifications()
-for (const p of packs) reportFeed.watch(p)
+const answerFeed = answerNotifications()
+for (const p of packs) { reportFeed.watch(p); answerFeed.watch(p) }
 for (const p of packs) if (p !== commandCenter) desktopFeed.watch(p)
 if (commandCenter) chiefFeed.watch(commandCenter)
-if (workshop) {installSkillTables(workshop);installReviews(workshop);installHomebaseAuditor(workshop)}
+if (workshop) {installSkillTables(workshop);installReviews(workshop);installHomebaseAuditor(workshop);installPermissionsResident(workshop);installModelAdvisor(workshop)}
 const broker = host.broker.bind(host)
 const homebaseAudits = new HomebaseAudits()
 const dependencyWatches = new DependencyWatches()
@@ -278,7 +326,7 @@ bindDiagnostics(async (op, args, signal) => {
     try {
       for (const name of ['Scout', 'Rivet'])
         fixture.agent(name, name === 'Rivet' ? 'Desktop engineer' : 'Issue intake', name[0], {provider:'ollama',model:'fixture'})
-      let uploads
+      let uploads,activity
       if (args.scene === 'sent-attachments') {
         const thread = fixture.one("select h.id from threads h join agents a on a.id=h.owner where a.name='Rivet' and h.peer is null").id
         const event = attachFiles(fixture,{thread,key:uuid(),caption:'Review the attached pattern.',files:[
@@ -288,8 +336,33 @@ bindDiagnostics(async (op, args, signal) => {
         const {files} = JSON.parse(fixture.one('select body from events where id=?',event).body)
         uploads = {thread,event,files:files.map(({hash}: {hash:string}) => readAttachment(fixture,{thread,event,hash}))}
       }
+      if (args.scene==='task-activity') {
+        const thread=fixture.one("select h.id from threads h join agents a on a.id=h.owner where a.name='Rivet' and h.peer is null").id
+        const title='Review the desktop activity feed.'
+        const task=fixture.message(thread,title)
+        trackConversationWork(fixture,thread,task,title)
+        const claimed=fixture.claim()!
+        const run=uuid(),at=Date.now()-40000
+        fixture.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",run,thread,task)
+        const addTool=(tool:string,outcome:string,offset:number)=>fixture.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome)
+          values(?,'agent',?,'fixture',?,?,?,?,'fixture',0,?,?,?)`,uuid(),claimed.owner,thread,run,claimed.root,tool,at+offset,outcome==='running' ? null : at+offset+100,outcome)
+        recordPublicTaskUpdate(fixture,task,'Older update outside the recent feed.',at)
+        addTool('source.read','ok',1000)
+        recordPublicTaskUpdate(fixture,task,'I found the activity feed in the current renderer.',at+2000)
+        addTool('code.inspect','ok',3000)
+        addTool('browser.verify','failed',4000)
+        addTool('computer.run','ok',5000)
+        recordPublicTaskUpdate(fixture,task,'Checking the exact task link next.',at+6000)
+        addTool('desktop.verify','ok',7000)
+        addTool('github.pull_request','ok',8000)
+        recordThought(fixture,task,run,'Private fixture thought excluded from the feed.',at+9000)
+        activity={task,title,items:taskFeedActivity(fixture,task),labels:[
+          'I found the activity feed in the current renderer.','Used code.inspect','Website check · failed','Ran a local command',
+          'Checking the exact task link next.','Checked the desktop app','Finished the pull request step',
+        ]}
+      }
       const snapshot = buildPackSnapshot(fixture)
-      return await broker(op, {...args, fixture: {uploads,packs:[{id:fixture.id, name:'Desktop proof'}], snapshot, kit:{tools:toolkitSummary(fixture,undefined,true).tools}}}, signal)
+      return await broker(op, {...args, fixture: {uploads,activity,packs:[{id:fixture.id, name:'Desktop proof'}], snapshot, kit:{tools:toolkitSummary(fixture,undefined,true).tools}}}, signal)
     } finally { fixture.db.close() }
   } finally { await rm(dir, {recursive:true, force:true}) }
 })
@@ -429,21 +502,192 @@ function workshopNews(w: Pack): number {
   return w.one('select count(*) n from workshop_inbox_updates n left join inbox_reviewed r on r.event=n.event where r.event is null and not exists(select 1 from hidden_messages h where h.event=n.event)').n
 }
 
-function buildPackSnapshot(p: Pack) {
+const snapshotWindow = 60
+const finishedTask = "('completed','cancelled','failed')"
+const visibleEvent = `(not exists(select 1 from issue_build_chat b where b.task=e.task) and not exists(select 1 from issue_build_tasks b where b.task=e.task)
+  or (e.kind in ('card','text') and json_extract(e.body,'$.routedBuildQuestion')=1))
+  and (json_extract(e.body,'$.pair') is null or json_extract(e.body,'$.pair') in (select id from active_threads))`
+const recentEvents = `select seq,thread,n from (select e.rowid seq,e.thread,row_number() over (partition by e.thread order by e.rowid desc) n
+  from events e where e.thread in (select id from active_threads)) where n<=${snapshotWindow * 3 + 1}`
+const pinnedEvents = `select e.rowid seq from events e where e.id in (select value from json_each(?))
+  union select e.rowid from tasks t join events e on e.task=t.id and e.kind in ('card','approval','report') where t.state not in ${finishedTask}
+  union select e.rowid from teammate_preferences x join events e on e.id=x.source
+  union select e.rowid from owner_relays x join events e on e.id=x.source
+  union select e.rowid from profile_facts x join events e on e.id=x.source`
+
+function eventWindow(p: Pack, inbox: string[]) {
+  const recent = p.rows(recentEvents)
+  const crowded = new Set(recent.filter(row => row.n > snapshotWindow * 3).map(row => row.thread))
+  const candidates = JSON.stringify(recent.filter(row => row.n <= snapshotWindow * 3).map(row => row.seq))
+  const threads = new Map<string, Row[]>()
+  const visible = p.rows(`select e.rowid seq,e.thread,e.id from events e where e.rowid in (select value from json_each(?)) and ${visibleEvent} order by e.rowid desc`, candidates)
+  for (const row of visible) {
+    const rows = threads.get(row.thread) ?? []
+    rows.push(row)
+    threads.set(row.thread, rows)
+  }
+  const seqs = p.rows(pinnedEvents, JSON.stringify(inbox)).map(row => row.seq as number)
+  const cursors: Record<string, string> = {}
+  for (const [thread, rows] of threads) {
+    const shown = rows.slice(0, snapshotWindow)
+    seqs.push(...shown.map(row => row.seq))
+    if (rows.length > snapshotWindow || crowded.has(thread)) cursors[thread] = shown.at(-1)!.id
+  }
+  return { seqs, cursors }
+}
+
+function snapshotEventRows(p: Pack, scope: string, ...params: SQLInputValue[]) {
+  return p.rows(
+    `select e.*,exists(select 1 from segments s join tasks t on t.id=s.task where ${citationSegments}) hasSources,exists(select 1 from hidden_messages hm where hm.event=e.id) as hidden,exists(select 1 from relay_decisions rd where rd.source=e.id) as relay_recorded,(select topic from teammate_preferences where source=e.id) as teammate_topic,(select group_concat(field, ', ' order by field) from profile_facts where source=e.id) as profile_field,
+          exists(select 1 from github_watch_checks poll where poll.task=e.task) as watch_observation,
+          case when e.kind='error' then (
+            select json_extract(r.operation,'$.action') || coalesce(
+              ' · ' || case json_extract(w.snapshot,'$.kind') when 'pull_request' then 'PR #' else 'Issue #' end || w.number,'')
+            from app_requests r left join watch_details d on 'github:'||d.provider_id=json_extract(r.operation,'$.id')
+            left join github_watches w on w.id=d.watch or 'watch:'||w.id=json_extract(r.operation,'$.id')
+            where r.task=e.task and r.thread=e.thread and r.app in ('babysitting','pr-desk') limit 1
+          ) end as watch_action,c.result as sent_task,l.label as relay_label,a.name as relay_audience from events e left join owner_relays l on l.source=e.id left join agents a on a.id=l.audience join active_threads h on h.id=e.thread left join commands c on c.id=e.id
+    where ${visibleEvent} and ${scope} order by e.rowid`,
+    ...params,
+  )
+}
+
+function referencedTasks(p: Pack, events: Row[], open: boolean) {
+  const ids = JSON.stringify([...new Set(events.map(event => event.task).filter(Boolean))])
+  const tasks = p.rows(
+    `select t.*${p === workshop ? ',exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview' : ''} from tasks t
+    where t.thread in (select id from active_threads) and not ${quietWatchCheck}
+    and (${open ? `t.state not in ${finishedTask} or ` : ''}t.id in (select value from json_each(?1))
+      or t.id in (select parent from tasks where id in (select value from json_each(?1)))
+      or t.id in (select continuation from consultations where child in (select value from json_each(?1)))
+      or t.id in (select child from consultations where continuation in (select value from json_each(?1))))
+    order by t.rowid`,
+    ids,
+  )
+  const roots = p.rows('select * from roots where id in (select value from json_each(?))', JSON.stringify([...new Set(tasks.map(task => task.root))]))
+  return { tasks, roots }
+}
+
+function allTasks(p: Pack) {
+  const tasks = p.rows(
+    p === workshop
+      ? `select t.*,exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`
+      : `select * from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`,
+  )
+  const roots = p.rows(
+    `select * from roots where id in (select t.root from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck})`,
+  )
+  return { tasks, roots }
+}
+
+function taskHistory(p: Pack) {
+  return {
+    ...allTasks(p),
+    replied: p.rows("select distinct e.task,e.author from events e join agents a on a.id=e.author where e.kind='text' and e.task is not null")
+      .map(row => row.task + '/' + row.author),
+  }
+}
+
+const searchText = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+function messageSearch(p: Pack, a: Record<string, any>) {
+  const query = z.string().max(500).parse(a.query).trim()
+  const terms = searchText(query).split(/\s+/).filter(Boolean)
+  const limit = z.number().int().min(1).max(100).optional().parse(a.limit) ?? 40
+  if (query.length < 2 || !terms.length) return { matches: [] }
+  const rows = p.rows(`select e.id,e.thread,e.author,e.at,e.body,exists(select 1 from hidden_messages hm where hm.event=e.id) hidden,c.result sent_task
+    from events e join active_threads h on h.id=e.thread left join commands c on c.id=e.id
+    where e.kind='text' and ${visibleEvent} order by e.rowid desc`)
+  const parsed: Row[] = rows.map(row => ({ ...row, body: JSON.parse(row.body) }))
+  const sent = JSON.stringify([...new Set(parsed.filter(row => row.sent_task && row.body.draft).map(row => row.sent_task))])
+  const edited = new Set(p.rows('select request from consultations where child in (select value from json_each(?))', sent).map(row => row.request))
+  const matches: { id: string; thread: string; author: string; at: number; text: string }[] = []
+  for (const row of parsed) {
+    if (matches.length >= limit) break
+    const { body } = row
+    if (row.hidden || body.heldReceipt || edited.has(row.id) || (body.draft && row.sent_task) || body.forwardedFrom || typeof body.text !== 'string') continue
+    const line = body.text.replace(/\s+/g, ' ').trim()
+    const searchable = searchText(line)
+    if (terms.every(term => searchable.includes(term))) matches.push({ id: row.id, thread: row.thread, author: row.author, at: row.at, text: line })
+  }
+  return { matches }
+}
+
+function syncChanges(p: Pack, a: Record<string, any>) {
+  const since = z.number().int().nonnegative().parse(a.since)
+  const { seq, reset, keys } = syncKeys(p, since)
+  if (reset) return { reset: true, seq }
+  const archived = new Set([...councilSittings(p,'archived').map(sitting=>sitting.id),...archivedGroups(p).map(group=>group.id)])
+  const live = (rows: Row[]) => rows.filter(row => !archived.has(row.thread))
+  const eventIds = keys.event ?? []
+  const rows = eventIds.length ? snapshotEventRows(p, `e.id in (select value from json_each(?)) and ${visibleEvent}`, JSON.stringify(eventIds)) : []
+  const events = live(rows.map(row => ({ ...row, body: JSON.parse(row.body) })))
+  const present = new Set(p.rows('select id from events where id in (select value from json_each(?))', JSON.stringify(eventIds)).map(row => row.id))
+  const work = referencedTasks(p, (keys.task ?? []).map(task => ({ task })), false)
+  const cards = (keys.card ?? []).length ? p.rows('select * from cards where id in (select value from json_each(?)) and task in (select id from tasks where thread in (select id from active_threads))', JSON.stringify(keys.card))
+    .map(c => ({ ...c, scope: JSON.parse(c.scope), answer: c.answer ? JSON.parse(c.answer) : null })) : []
+  const turns = (keys.turn ?? []).length ? p.rows('select id,thread,member,state,queued,diagnostics from conversation_turns where id in (select value from json_each(?))', JSON.stringify(keys.turn))
+    .map(row => ({ ...row, diagnostics: JSON.parse(row.diagnostics ?? 'null') })) : []
+  return {
+    seq,
+    events,
+    removedEvents: eventIds.filter(id => !present.has(id)),
+    tasks: live(work.tasks),
+    roots: work.roots,
+    cards,
+    conversationWork: live(conversationTasksById(p, keys.work ?? [])),
+    conversationTurns: turns,
+    liveMessages: (keys.live ?? []).length ? live(liveMessageView(p, keys.live, null)) : [],
+  }
+}
+
+function threadHistory(p: Pack, a: Record<string, any>) {
+  const thread = uid(a.thread)
+  p.one('select id from active_threads where id=?', thread)
+  const limit = z.number().int().min(1).max(500).optional().parse(a.limit) ?? snapshotWindow
+  const position = (id: string, label: string) => {
+    const row = p.rows('select rowid seq from events where id=? and thread=?', uid(id), thread)[0]
+    if (!row) throw Error(label)
+    return row.seq as number
+  }
+  const before = a.before === undefined ? Number.MAX_SAFE_INTEGER : position(a.before, 'This conversation history is no longer available.')
+  const page = p.rows(`select e.rowid seq from events e where e.thread=? and e.rowid<? and ${visibleEvent} order by e.rowid desc limit ?`, thread, before, limit)
+  const through = a.through === undefined ? Number.MAX_SAFE_INTEGER : position(a.through, 'This message is no longer available.')
+  const lowest = Math.min(page.at(-1)?.seq ?? before, through)
+  const rows = snapshotEventRows(p, 'e.thread=? and e.rowid>=? and e.rowid<?', thread, lowest, before)
+  const events = activityTranscript(rows.map(row => ({ ...row, body: JSON.parse(row.body) })), {}, [])
+  const ids = rows.map(row => row.id)
+  const older = rows.length > 0 && !!p.rows(`select 1 from events e where e.thread=? and e.rowid<? and ${visibleEvent} limit 1`, thread, lowest).length
+  return {
+    thread, events, ...referencedTasks(p, events, false),
+    liveMessages: liveMessageView(p, ids, null),
+    historyBefore: older ? rows[0].id : null,
+  }
+}
+
+function buildPackSnapshot(p: Pack, full = false) {
     const councils = councilSittings(p)
     const archivedCouncils = councilSittings(p,'archived')
     const removedGroups = archivedGroups(p)
     const archivedThreads = new Set([...archivedCouncils.map(sitting=>sitting.id),...removedGroups.map(group=>group.id)])
+    const updates = inboxUpdates(p)
+    const window = full ? undefined : eventWindow(p, updates.map(update => update.id))
+    const events = window
+      ? projectSnapshotEvents(p, snapshotEventRows(p, 'e.rowid in (select value from json_each(?))', JSON.stringify(window.seqs)), archivedThreads)
+      : projectFullEvents(p, snapshotEventRows(p, '1'), archivedThreads)
+    const work = window ? referencedTasks(p, events, true) : allTasks(p)
+    const cursors = window?.cursors ?? {}
+    const since = Object.fromEntries(events.filter(event => cursors[event.thread] === event.id).map(event => [event.thread, event.at]))
     return withGithubActivity({
       workshopNews: workshop ? workshopNews(workshop) : 0,
       resident: packResidentState(p),
       serialIssues: serialIssueBatchView(p),
-      liveMessages: liveMessageView(p),
-      workshop: workshopOf(p) === p ? {...workshopIdentity(p), auditor:auditorThread(p), alpha:workshopAlphaThread(p)} : null,
+      liveMessages: window ? liveMessageView(p, events.map(event => event.id), since) : liveMessageView(p),
+      workshop: workshopOf(p) === p ? {...workshopIdentity(p), auditor:auditorThread(p), alpha:workshopAlphaThread(p), permissions:permissionsResident(p)} : null,
       sidebarOrder: JSON.parse(p.rows("select value from owner_inputs where key='sidebar-agent-order'")[0]?.value ?? '[]'),
       nextPortraitIndex: p.one('select coalesce(max(rowid),0) n from agents').n,
       lastAgentModel: JSON.parse(p.rows('select binding from roster_agents order by portrait_index desc limit 1')[0]?.binding || 'null'),
-      inboxUpdates: inboxUpdates(p),
+      inboxUpdates: updates,
       pendingNotificationItems: pendingNotificationItems(p),
       taskInbox: taskInboxView(p),
       issueBatchTasks: p.rows("select b.task from issue_batches b join tasks t on t.id=b.task where t.state='waiting_for_teammate'").map(row=>row.task),
@@ -515,18 +759,11 @@ function buildPackSnapshot(p: Pack) {
         case when s.thread is not null then 'slack' end surface
         from threads h left join slack_conversations s on s.thread=h.id
         where h.id in (select id from active_threads) order by h.rowid`).filter(thread=>!archivedThreads.has(thread.id)),
-      messageReactions: messageReactionRows(p.db),
-      events: projectSnapshotEvents(p, p.rows(
-          `select e.*,exists(select 1 from segments s join tasks t on t.id=s.task where ${citationSegments}) hasSources,exists(select 1 from hidden_messages hm where hm.event=e.id) as hidden,exists(select 1 from relay_decisions rd where rd.source=e.id) as relay_recorded,(select topic from teammate_preferences where source=e.id) as teammate_topic,(select group_concat(field, ', ' order by field) from profile_facts where source=e.id) as profile_field,
-          exists(select 1 from github_watch_checks poll where poll.task=e.task) as watch_observation,
-          case when e.kind='error' then (
-            select json_extract(r.operation,'$.action') || coalesce(
-              ' · ' || case json_extract(w.snapshot,'$.kind') when 'pull_request' then 'PR #' else 'Issue #' end || w.number,'')
-            from app_requests r left join watch_details d on 'github:'||d.provider_id=json_extract(r.operation,'$.id')
-            left join github_watches w on w.id=d.watch or 'watch:'||w.id=json_extract(r.operation,'$.id')
-            where r.task=e.task and r.thread=e.thread and r.app in ('babysitting','pr-desk') limit 1
-          ) end as watch_action,c.result as sent_task,l.label as relay_label,a.name as relay_audience from events e left join owner_relays l on l.source=e.id left join agents a on a.id=l.audience join active_threads h on h.id=e.thread left join commands c on c.id=e.id where not exists(select 1 from issue_build_chat b where b.task=e.task) and not exists(select 1 from issue_build_tasks b where b.task=e.task) and (json_extract(e.body,'$.pair') is null or json_extract(e.body,'$.pair') in (select id from active_threads)) order by e.rowid`,
-        ), archivedThreads),
+      messageReactions: p.rows('select r.event,r.emoji,r.device from message_reactions r join events e on e.id=r.event join active_threads h on h.id=e.thread order by r.event,r.emoji,r.device'),
+      hiddenEvents: p.rows('select m.event from hidden_messages m join events e on e.id=m.event join active_threads h on h.id=e.thread').map(row => row.event),
+      events,
+      eventHistory: cursors,
+      syncSeq: syncSeq(p),
       conversationWork: conversationTasks(p).filter(task=>!archivedThreads.has(task.thread)),
       groupRecipients: true,
       designReviewImports: true,
@@ -536,14 +773,8 @@ function buildPackSnapshot(p: Pack) {
       conversationTurns: p.rows(`select id,thread,member,state,queued,diagnostics from conversation_turns
         where state!='completed' or id in (select id from conversation_turns order by rowid desc limit 100)
         order by rowid desc`).map(row=>({...row,diagnostics:JSON.parse(row.diagnostics ?? 'null')})),
-      tasks: p.rows(
-        p === workshop
-          ? `select t.*,exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`
-          : `select * from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`,
-      ).filter(task=>!archivedThreads.has(task.thread)),
-      roots: p.rows(
-        `select * from roots where id in (select t.root from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck})`,
-      ),
+      tasks: work.tasks.filter(task=>!archivedThreads.has(task.thread)),
+      roots: work.roots,
       outbox: p.rows('select id,state,tries from outbox'),
       operations: p
         .rows(
@@ -573,7 +804,7 @@ function buildPackSnapshot(p: Pack) {
 
 const slackWorkspace = z.string().regex(/^T[A-Z0-9]+$/)
 
-const drainReads = new Set(['connectedMessageGuard','iosShareCatalog','attachmentSendStatus','hostPermissions','packs','snapshot','version','workshopInfo','workshopDependencyState','workshopDependencyItems','packNotificationCounts','slackDMReplies','slackChannelReplies','commandCenter','commandCenterHome','peopleDirectory','externalConversations','externalForwardOptions','chiefForwardOptions','chiefIntakeOptions','chiefIntakeSource','chiefIntakeStatus','chiefConnectorReplies','telegramOwnerReplies'])
+const drainReads = new Set(['answerNotificationRead','reportNotificationAuthorRead','connectedMessageGuard','iosShareCatalog','attachmentSendStatus','hostPermissions','packs','snapshot','sync','history','messageSearch','taskHistory','version','workshopInfo','workshopDependencyState','workshopDependencyItems','packNotificationCounts','slackDMReplies','slackChannelReplies','commandCenter','commandCenterHome','commandCenterCost','peopleDirectory','externalConversations','externalForwardOptions','chiefForwardOptions','chiefIntakeOptions','chiefIntakeSource','chiefIntakeStatus','chiefConnectorReplies','telegramOwnerReplies'])
 let foreground = 0
 const commandCenterWork = new CommandCenterWork()
 const command = async (action: string, args: Record<string, any>, attachmentSession?: string) => {
@@ -583,7 +814,18 @@ const command = async (action: string, args: Record<string, any>, attachmentSess
     if (mode === 'cancel') drainExpires = 0
     const expires = draining() ? drainExpires : null
     const active = engine.inFlight + conversation.inFlight + foreground + extensionWork.inFlight
-    return { expires, active, ready: expires !== null && active === 0 }
+    const tasks = expires === null ? [] : [...engine.active.values()].map(({ p, t, abort }) => ({
+      pack: p.id, thread: t.thread, task: t.id, attempt: t.epoch,
+      steerable: !abort.signal.aborted && !!engine.deploymentSteering.current(p, t.id, t.epoch),
+    }))
+    return { expires, active, ready: expires !== null && active === 0, tasks,
+      otherActive: { engine: engine.inFlight - engine.active.size, conversation: conversation.inFlight,
+        foreground, extensions: extensionWork.inFlight } }
+  }
+  if (action === 'ownerTasks') {
+    const p = findPack(uid(args.pack)), thread = uid(args.thread)
+    return engine.ownerTasks(p, thread, args.operation, draining(), engine.deploymentSteering,
+      (id, text, operator): Promise<unknown> => command('conversationSteer', { pack: p.id, thread, id, text, operator }))
   }
   if (drainReads.has(action)) return children.run(() => handleCommand(action, args, attachmentSession))
   if (draining()) {
@@ -627,6 +869,11 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   if (action === 'externalConversations') return externalConversations(dirname(base),releaseProjectPacks(),a)
   if (action === 'externalForwardOptions') return externalForwardOptions(dirname(base),commandCenter,releaseProjectPacks(),a)
   if (action === 'externalForwardSend') return externalForwardSend(dirname(base),commandCenter,releaseProjectPacks(),a)
+  if (action === 'peopleFactReview') return reviewFact(dirname(base), a)
+  if (action === 'peopleInvite') {
+    const invite = createPersonInvite(dirname(base), uid(a.person))
+    return { url: `${publicBase()}/invite/${invite.token}`, expires: invite.expires, name: invite.name }
+  }
   if (action === 'peopleDirectory' || action === 'peopleReview') {
     const choices = [...packs].filter(p=>p!==workshop && p.id!==commandCenterPack)
       .map(p=>({id:p.id,name:p.one('select name from pack').name as string}))
@@ -638,6 +885,11 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     const chief = action==='commandCenter' ? chiefChat(commandCenter) : undefined
     return {...mobileNavigation(releaseProjectPacks()),...(chief && {chief:{pack:commandCenterPack,thread:chief.thread}})}
   }
+  if (action==='commandCenterCostEvidence') {
+    if (!workshop) throw Error('Workshop is unavailable.')
+    return recordModelEvaluation(workshop,uid(a.task),a.evaluation,z.string().regex(/^[0-9a-f]{48}$/).parse(a.report))
+  }
+  if (action==='commandCenterCost') return commandCenterCosts.read(dirname(base), workshop)
   if (action==='commandCenterHome' || action==='commandCenter' && a.home===true) {
     const projects = [...packs].filter(p=>p!==workshop && p.id!==commandCenterPack)
     const summaries = a.workSummaries===true
@@ -692,8 +944,10 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   }
   if (action === 'commandCenterSetup') {
     commandCenter = setupCommandCenter(base,packs)
+    connectWorkshop(packs)
     chiefFeed.watch(commandCenter)
     reportFeed.watch(commandCenter)
+    answerFeed.watch(commandCenter)
     return {pack:commandCenterPack,thread:chiefChat(commandCenter)!.thread}
   }
   if (action === 'chiefForwardOptions') return chiefForwardOptions(commandCenter,releaseProjectPacks(),a)
@@ -703,6 +957,13 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     const center = commandCenter
     const thread = uid(a.thread)
     const text = str(a.text)
+    if (isChiefTaskAmendment(text)) {
+      return chiefTaskAmendment(center,packs,{
+        pack:uid(a.pack),thread,key:uid(a.key),text,authenticatedOwner:a.connectedOwner===true,
+        directComposer:!a.replyTo && !a.copiedQuote && !a.linkedMessage && !a.incomingShare &&
+          !a.draft && !a.recipient && !a.groupRecipient && !a.appSelection,
+      })
+    }
     if (isReleaseGoalCommand(text)) {
       if (a.connectedOwner !== true || a.draft || a.recipient || a.groupRecipient || a.appSelection)
         throw Error('Only the authenticated owner can manage a release goal from Chief’s personal chat.')
@@ -727,6 +988,9 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       const task = chiefMessage(center,thread,uid(a.key),text,{
         replyTo,fresh:a.fresh===true,ownerComposer:a.incomingShare !== true && !selected && !a.copiedQuote && !a.linkedMessage && !a.draft,
         reportAuthorized:a.connectedOwner === true,
+        authenticatedDirectOwner:a.connectedOwner === true && a.pack === center.id &&
+          !replyTo && !a.copiedQuote && !a.linkedMessage && !a.incomingShare &&
+          !a.draft && !a.recipient && !a.groupRecipient && !selected,
       })
       if (selected) saveMessageSelection(center,thread,task,selected)
       return task
@@ -739,9 +1003,12 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       workshop = createWorkshop(base,packs)
       desktopFeed.watch(workshop)
       reportFeed.watch(workshop)
+      answerFeed.watch(workshop)
       installSkillTables(workshop)
       installReviews(workshop)
       installHomebaseAuditor(workshop)
+      installPermissionsResident(workshop)
+      installModelAdvisor(workshop)
       teamAudits.sync(workshop)
       await syncHomebase(workshop)
       await installWorkshopBabysitting(workshop)
@@ -755,9 +1022,12 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     workshop = createWorkshop(base,packs,source,a.adopt ? uid(a.adopt) : undefined)
     desktopFeed.watch(workshop)
     reportFeed.watch(workshop)
+    answerFeed.watch(workshop)
     installSkillTables(workshop)
     installReviews(workshop)
     installHomebaseAuditor(workshop)
+    installPermissionsResident(workshop)
+    installModelAdvisor(workshop)
     teamAudits.sync(workshop)
     await syncHomebase(workshop)
     await installWorkshopBabysitting(workshop)
@@ -776,6 +1046,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   }
   if (action === 'version') return buildInfo()
   if (action === 'packs') return packDirectory(releaseProjectPacks())
+  if (action === 'modelCostPacks') return packDirectory([...packs])
   if (action === 'discovery') {
     const installed = (discovery ??= assistantPaths())
     return a.pack
@@ -844,6 +1115,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       packs.add(p)
       desktopFeed.watch(p)
       reportFeed.watch(p)
+      answerFeed.watch(p)
       connectWorkshop(packs)
       provisionPackResident(p)
       await syncHomebase(p)
@@ -859,6 +1131,19 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   if (action.startsWith('extension'))
     return extensionServiceCommand(action,a,{root:join(base,'..'),packs:()=>packs,findPack})
   const p = findPack(uid(a.pack))
+  if (action === 'answerNotificationRead') return directAnswerForPush(p,uid(a.thread),uid(a.event),a.manual===true)
+  if (action === 'reportNotificationAuthorRead') {
+    const thread = uid(a.thread), event = uid(a.event)
+    const report = z.string().regex(/^[a-f0-9]{64}$/).parse(a.report)
+    const sender = reportNotificationAuthor(p,thread,event,report)
+    return sender ? {pack:p.id,thread,event,report,sender} : null
+  }
+  if (action === 'answerNotificationNotify') {
+    const answer = directAnswer(p,uid(a.thread),uid(a.event),true)
+    if (!answer) throw Error('This direct owner answer is unavailable.')
+    host.notice(answerNotice(answer))
+    return {event:answer.event,thread:answer.thread}
+  }
   if (action === 'ownerPageRead') {
     const scope = a.ownerPageDeviceRead === true ? { thread: uid(a.thread) } : undefined
     const page = readOwnerReportPage(p, z.string().regex(/^[\da-f]{48}$/u).parse(a.id), scope)
@@ -1085,6 +1370,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   if (action === 'agentInterviewState') return interviewState(p, uid(a.member))
   if (action === 'agentInterviewTurn') return interviewTurn(p, uid(a.member), a, broker)
   if (action === 'agentInterviewApply') return applyInterview(p, uid(a.member), a.revision, a.draft)
+  if ((therapyCommands as readonly string[]).includes(action)) return therapyCommand(p, action, a, broker)
   if (action === 'agentDesign') return designAgent(p,a)
   if (action === 'resetTeam') {
     const members=resetRecommendation(p,uid(a.revision),z.boolean().parse(a.archive))
@@ -1098,7 +1384,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       const remote = await remotes.get(p, true)
       if (remote?.repository?.toLowerCase() !== view.sentryPrReviews.repository) view.sentryPrReviews = null
     }
-    return view
+    return p===workshop || p.id===commandCenterPack ? {...view,capacityHiring:null} : view
   }
   if (action === 'importSentryPrReviewReceipt') {
     const remote = await remotes.get(p, true)
@@ -1152,6 +1438,10 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     if (!validPackColor(a.colorTheme)) throw Error('Choose a Pack color from the available palette.')
     p.run('update pack set colorTheme=?', a.colorTheme)
     return a.colorTheme
+  }
+  if (action === 'packCapacityHiringSet') {
+    if (p===workshop || p.id===commandCenterPack) throw Error('Choose a project Pack.')
+    return setCapacityHiringPolicy(p,uid(a.member),z.boolean().parse(a.enabled))
   }
   if (action === 'packAlphaSet') {
     if (p===workshop || p.id===commandCenterPack) throw Error('Choose an Alpha from a project Pack.')
@@ -1444,11 +1734,21 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     return workExamples(p, member, [member])
   }
   if (action === 'snapshot') {
-    const snapshot = await refreshing.read(p, z.number().int().positive().optional().parse(a.rev))
+    const known = z.number().int().positive().optional().parse(a.rev)
+    const history = z.enum(['window','full','list']).optional().parse(a.history)
+    const windowed = history === 'window'
+    const current = await refreshing.read(p, windowed ? known : undefined)
+    const snapshot = windowed ? current
+      : known === current.rev ? { unchanged: true, rev: current.rev }
+      : history === 'list' ? listSnapshot(current as Row) : fullSnapshot(p, current.rev)
     // Drain state is process-wide and can change without a Pack revision. Do not cache it.
     return draining() ? { ...snapshot, deploymentMaintenance: true } : snapshot
   }
-  if (action === 'personalChat') return terminalChat(p, uid(a.thread), a.operation, (name: string, args: Record<string, unknown>): Promise<unknown> => command(name, args))
+  if (action === 'sync') return syncChanges(p, a)
+  if (action === 'history') return threadHistory(p, a)
+  if (action === 'messageSearch') return messageSearch(p, a)
+  if (action === 'taskHistory') return taskHistory(p)
+  if (action === 'personalChat') return terminalChat(p, uid(a.thread), a.operation, (name: string, args: Record<string, unknown>): Promise<unknown> => command(name, args), 'operator')
   if (action === 'conversationState') {
     const thread=uid(a.thread)
     return {tasks:conversationTasks(p,thread),events:conversationTaskEvents(p,thread,z.number().int().nonnegative().optional().parse(a.after) ?? 0,a.id===undefined ? undefined : uid(a.id))}
@@ -1858,7 +2158,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     if (!key || !p.rows('select 1 from commands where id=?', key).length)
       await checkAntigravityModel(bindingSchema.parse(a.binding).model)
   }
-  return p.tx(() => {
+  return p.tx(() => markOperatorSend(p, action, a, () => {
     switch (action) {
       case 'register': {
         const path = registrationPath(a.path)
@@ -2227,6 +2527,17 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
         return listPages(p, undefined, 100)
       case 'revokePage':
         return revokePage(p, z.string().regex(/^[a-f0-9]{48}$/).parse(a.token))
+      case 'setPageAccess':
+        return setPageAccess(p, z.string().regex(/^[a-f0-9]{48}$/).parse(a.token), a.access ?? null)
+      case 'grantPageAccess':
+        return grantPageAccess(p, z.string().regex(/^[a-f0-9]{48}$/).parse(a.token), audienceRule.parse(a.rule))
+      case 'packPageAccess':
+        return { access: 'access' in a ? setPackPageAccess(p, a.access ?? null) : packPageAccess(p) ?? null }
+      case 'taskFeedActivity': {
+        const task = uid(a.task)
+        if (!visibleTask(p, task)) throw Error('No such task')
+        return taskFeedActivity(p, task)
+      }
       case 'taskTrace': {
         const task = uid(a.task)
         if (!visibleTask(p, task)) throw Error('No such task')
@@ -2422,7 +2733,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       default:
         throw Error('Unknown action')
     }
-  })
+  }))
 }
 host.onCommand(command)
 host.onResume(() => {
@@ -2473,6 +2784,12 @@ const indexTimer = setInterval(() => {
         reportEvents.add(notice.event)
       }
     } catch (error) { console.error('Report notification:', error instanceof Error ? error.message : 'unexpected error') }
+    try {
+      for (const {event,notice} of answerFeed.collect(p)) {
+        host.notice(notice)
+        answerFeed.acknowledge(p,event)
+      }
+    } catch (error) { console.error('Answer notification:', error instanceof Error ? error.message : 'unexpected error') }
     for (const notice of p===commandCenter ? [] : desktopFeed.collect(p, reportEvents)) {
       host.notice(notice)
     }

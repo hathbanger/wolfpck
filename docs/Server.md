@@ -17,6 +17,7 @@ Electron (desktop/main.cjs)                     wolfpackd (server/main.ts)
 
 - Electron forks `server/main.ts --root <profile> --port 0 --public-port 0`. It reads the port from the `listening` log line and the token from `<root>/server/control.token`. It restarts this embedded server with backoff after an unexpected exit and shuts it down when Electron quits.
 - A standalone daemon has its own lifecycle. Keep it running with the per-user macOS LaunchAgent when routines and watches should continue between desktop sessions. When the loaded LaunchAgent owns the desktop’s profile, Electron connects directly on loopback and retains its local desktop controls. During a restart, it waits for the replacement daemon at the same profile.
+- Under the LaunchAgent (or with `WOLFPACK_SUPERVISE=1`), `server/main.ts` is a small supervisor (`server/supervisor.ts`, Node `cluster` with `SCHED_NONE`) that holds the listening sockets and runs the daemon (`server/daemon.ts`) as a worker. Restarts and deploys replace the worker without closing the ports; see [Restarts](#restarts). `WOLFPACK_SUPERVISE=0` turns it off. A manually started `node server/main.ts` and the desktop’s embedded server run the daemon directly, as before.
 - The renderer still uses `window.wolfpack`. `desktop/main.cjs` forwards each command over HTTP. Native work stays in Electron: dialogs, clipboard, `openExternal`, reveal in Finder, notifications, app frames and PDF export.
 - Window capture (`desktopCapture`) and app layout checks (`appLayout`) need a real window. The server sends these to a connected desktop with its control credential over the event stream and waits for its reply on `POST /v1/broker/:id`. With no desktop connected, or if the selected desktop disconnects during a request, the operation fails with `No desktop connected`. A new request can use a reconnected desktop.
 - To use a browser, build the renderer with `npm run build` and open `/` on the **API** origin, over HTTPS or loopback. The public interview port does not host this UI. Run `wolfpackctl pair` on the daemon host and enter the one-time code. The ordinary device credential is kept in tab session storage for refresh; it is not a cookie or the daemon control token. Use `wolfpackctl revoke <id>` to invalidate it. The web UI connects only to its own origin. Desktop-only file pickers, shell operations and app frames are not available in the browser.
@@ -32,8 +33,8 @@ Electron (desktop/main.cjs)                     wolfpackd (server/main.ts)
 | `<root>/sealed/<pack>/<ref>` | Secrets, AES-256-GCM under the server master key (`runtime/secrets.ts`). |
 | `<root>/server/server.sqlite` | Paired devices (hashed tokens) and pairing codes. |
 | `<root>/server/control.token` | Token for local clients: the desktop app and `wolfpackctl`. Mode 0600. |
-| `<root>/server/server.json` | Running server's pid, ports and public URL. Removed on clean exit. |
-| `<root>/server/wolfpackd.lock` | Single-writer lock. A second server on the same root refuses to start. |
+| `<root>/server/server.json` | Running server's pid, ports and public URL. Under the supervisor also `primary` (the supervisor's pid) and `supervisor` (the LaunchAgent job's pid). Removed on clean exit; a handoff replaces it. |
+| `<root>/server/wolfpackd.lock` | Single-writer lock: the pid that owns the runtime. A second server on the same root refuses to start; a handoff replacement waits for it. |
 | `<root>/interviews/<id>/` | Council seat interviews and finished seat files. |
 | `<root>/console/chats/<id>.json` | Console assistant conversations. |
 | `<root>/console/engineer/wolfpack` | The assistant's own git worktree (branch `engineer/workspace` to start), created on first use from the checkout wolfpackd runs from. |
@@ -53,7 +54,7 @@ Except for pairing, refresh and the frame resource URLs listed below, `/v1` rout
 
 | Route | Purpose |
 | --- | --- |
-| `GET /healthz` | `{ ok, runtime, version, uptime }`. No auth. 200 once the runtime is ready; 503 while it is `starting` or after it `failed`. |
+| `GET /healthz` | `{ ok, runtime, version, uptime }`. No auth. 200 once the runtime is ready; 503 while it is `starting` or after it `failed`. During a handoff the request waits (up to 30 seconds) for the replacement's runtime instead of answering 503. |
 | `GET /v1/session` | `{ device: { id, name, role, control }, access: { remote, lockdown } }` for the presented credential. |
 | `POST /v1/command` | `{ action, args }` → `{ result }`. Accepts only `runtimeCommands` from `runtime/command-surface.ts`. Runtime errors are 400 with the same message the desktop showed before. |
 | `POST /v1/desktop/command` | Uses the same request and response shape for `shellCommands`. Requires the server’s control credential. |
@@ -102,7 +103,7 @@ All `/v1/console` routes require the control credential.
 | `POST /v1/console/packs/:id/query` | `{ sql, limit? }` → `{ columns, rows }`. One read-only `SELECT`/`WITH`/`EXPLAIN` on a `query_only` connection; default 500 rows, maximum 2,000. |
 | `POST /v1/console/packs/:id/pause`, `POST /v1/console/resume` | Set whether a Pack is paused with `{ paused }`; run the wake checks, respectively. |
 | `POST /v1/console/profile`, `POST /v1/console/heap-snapshot` | `{ seconds }` CPU profile with the top functions; heap snapshot to `<root>/server/profiles`. |
-| `GET /v1/console/usage?hours=24` | Model calls and tokens from every Pack's `model_usage`, from 1 hour to 30 days: `totals`, `byModel`, `byMember`, `bySurface`, `byTier`, `byPack`, `series`, `topTasks`, `recent`, `rateLimits`, `lightModels`. Each of `totals`, the groups, the series buckets and `topTasks` carries `billed`, `equivalent` (both dollars) and `unpriced` (tokens with no price). `byModel` adds `provider`, `model` and `billing`; `recent` adds `usd` per call. `spend` gives `{ billed, equivalent, unpriced }` for `today` (since local midnight), `week` (7 days), `month` (30 days) and `calendarMonth`, whatever the range. `budget` is `{ monthlyUsd, billedMonth, used, exceeded }` or `null`. `pricesError` appears when `prices.json` is invalid and ignored. |
+| `GET /v1/console/usage?hours=24` | Model calls and tokens from every Pack's `model_usage`, from 1 hour to 30 days: `totals`, `byModel`, `byMember`, `bySurface`, `byTier`, `byPack`, `series`, `topTasks`, `recent`, `rateLimits`, `lightModels`. Each of `totals`, the groups, the series buckets and `topTasks` carries `billed` (metered reported and estimated dollars), `equivalent` (subscription API reference dollars), `reportedUsd`, `reportedCostCalls`, `estimatedMeteredUsd` and `unpriced` (tokens with no price). `byModel` adds `provider`, `model` and `billing`; `recent` adds `usd` per call. `spend` gives the same cost breakdown for `today` (since local midnight), `week` (7 days), `month` (30 days) and `calendarMonth`, whatever the range. `budget` is `{ monthlyUsd, billedMonth, used, exceeded }` or `null`. `pricesError` appears when `prices.json` is invalid and ignored. |
 | `GET /v1/console/prices`, `POST /v1/console/prices` | The effective price table (`prices`, each row with `source: default` or `override`), `billing` per provider, `monthlyBudgetUsd`, the file `path` and its saved overrides (`file`). POST the whole override file, `{ prices: { <provider>: { <model or *>: { input, cached, output } } }, billing: { <provider>: token \| subscription }, monthlyBudgetUsd }`; it is validated (400 with the reason) and written atomically. |
 | `GET /v1/console/agent/chats`, `GET /v1/console/agent/chats/:id`, `POST /v1/console/agent` | Assistant chats; `{ chat?, message }` streams a reply as server-sent events, including `approval` and `approval_result` events. |
 | `GET /v1/console/agent/approvals`, `POST /v1/console/agent/approvals/:id` | Actions waiting for the owner; answer with `{ approved, note? }`. Unanswered requests are declined after 30 minutes or when the turn stops. |
@@ -165,6 +166,8 @@ Electron-only routes (`/v1/desktop/command`, `/v1/broker/:id`, `/v1/console/*`) 
 
 **Pack changes.** `changed` is `{"type":"changed","pack":"<uuid>","rev":<int>}`. It fires when a Pack's snapshot content changes, at most once per Pack every 250 ms. The server watches for committed writes to the tables a snapshot reads (learned from each build with SQLite's authorizer), commits from other connections, changes to the workshop news count that every Pack shows, and in-memory Council state (streamed text, hearing status). When one of those moves it rebuilds the snapshot and compares a hash, so a write that leaves the snapshot identical sends nothing. `rev` is a per-Pack integer that only grows and starts again when the server restarts. The `snapshot` command takes an optional `rev`: when it matches the current one the reply is `{ "unchanged": true, "rev": n }`, otherwise the full snapshot with a top-level `rev`. Snapshots are built off the request path where possible: each Pack's cache is warmed the first time the revision poll sees it (after boot, or when a Pack is created or imported), one Pack per event-loop turn, and a moved revision is rebuilt on the poll before `changed` goes out. A `snapshot` request still builds when it arrives within the 250 ms poll window after a write. A once-a-minute `Snapshots:` log line counts replies (`unchanged`, `cache_hit`, `built`, `same` for rebuilds with identical content, `warmed` for builds done by warming), `changed` events per Pack and what moved them (`runtime/pack-revisions.ts`).
 
+**Snapshot window.** `snapshot` returns the whole Pack unless the request sends `history: "window"`, which the desktop renderer does. A windowed snapshot carries each conversation's 60 most recent events, not its whole history. It also keeps older events that the shell still needs: Pack notification updates, cards, approvals and reports of unfinished tasks, and the sources of remembered preferences, relays and profile facts. `tasks` and `roots` cover unfinished tasks, the tasks those events name, and their parents and consultation partners. `liveMessages` covers the events in the snapshot. `eventHistory` maps each conversation that has older events to the id of its oldest event in the window. `history {pack, thread, before, through?, limit?}` (default 60, max 500) returns the events before `before` in the snapshot's shape (`events`, `tasks`, `roots`, `liveMessages`, `messageReactions`) plus `historyBefore`, the cursor for the next page, or `null` at the start of the conversation. With `through` the page extends back to include that event, so a link to an old message can load in one request. `messageSearch {pack, query}` matches the palette's text search over all history, and `taskHistory {pack}` returns every task, its roots, and `replied` (`task/author` pairs) for the Tasks page. The desktop merges pages into its snapshot (`ui/snapshot-history.ts`), keeps events that slide out of the window while a conversation is open, and fills a short window before the owner reaches the top. Both modes share one `rev`, and `unchanged` holds in either mode. The window is the snapshot the server warms and rebuilds when a revision moves; the full snapshot is built on request and cached until the revision moves again. A change that touches only events outside the window does not move `rev`, so a full-history client (iOS, the CLI and any client that sends no `history`) can see it late. To see paging in the desktop against a disposable profile, run `npm run build && node scripts/snapshot-history-desktop-proof.ts` (set `WOLFPACK_HISTORY_CAPTURE=<png>` for a screenshot).
+
 **Issues remote.** `issueRemote` answers from a per-Pack cache: a value under 15 seconds old is returned as is; one under 10 minutes old is returned at once while a single background refresh reads the checkout's remotes again; anything older, a new homebase or a first call waits for the read. The cache is warmed with the snapshot. Issue writes still check the live remote first (`issueRepositoryGuard`), so a stale cached value cannot direct a write to the wrong repository (`runtime/repository-issues.ts`).
 
 **Pack data.** `data` is `{"type":"data","pack":"<uuid>"}`. It fires after any committed write to a Pack, at most once per Pack per second, including writes the snapshot never reads. Views that load their own data (Library, Knowledge, Toolkit, Routines, Builders, agent apps, document review) refresh on it, and with it available their own polling drops to a 30-second backstop (`ui/visible-interval.ts`). Workshop views still poll.
@@ -187,9 +190,93 @@ The public port serves each page in three forms from the same stored content:
 | `GET /p/<token>.md`, or `/p/<token>` with `Accept: text/markdown` | Markdown for agents. Each chart becomes a table of its values. |
 | `GET /p/<token>.json`, or `/p/<token>` with `Accept: application/json` | The stored content, `format: "wolfpack.page/1"`, author, publish time and links |
 
-The HTML lists both alternates in `<link rel="alternate">`, a `Link` header and schema.org JSON-LD. Pages carry `noindex` and a strict CSP (no external requests). Anyone with a link can read a page, so the agent instructions keep credentials and uncleared material out. The console's **Packs & data** view lists every page with **Copy link** and **Revoke**. A revoked page returns 404.
+The HTML lists both alternates in `<link rel="alternate">`, a `Link` header and schema.org JSON-LD. Pages carry `noindex` and a strict CSP (no external requests). By default anyone with a link can read a page, so the agent instructions keep credentials and uncleared material out. To limit a page to particular people, see [Signed-in pages](#signed-in-pages). The console's **Packs & data** view lists every page with **Copy link** and **Revoke**. A revoked page returns 404.
 
 Published Pages, Council Watch links and seat interviews serve Open Graph and X card tags in their HTML. A publishing agent can supply a short preview headline and description grounded in the page. Wolfpack renders that same copy on a jade share card served at `/p/<token>/card-v2.jpg` and in the page's social metadata. Older pages use their saved headline and summary. Revoking a page also revokes its card. Council Watch uses a graphite wolf and seat interviews use a copper wolf, each with copy that describes the link type. The public port serves the versioned shared artwork from `/share-assets/`.
+
+## Signed-in pages
+
+A page can require its reader to sign in with **Google** or **GitHub** and be on the page's audience. Use it for coworkers, a company domain or a GitHub organization; the link alone is no longer enough.
+
+### Who can open a page
+
+Access is decided per page, falling back to the Pack's default, then to anyone with the link:
+
+| Setting | Who can open |
+| --- | --- |
+| `link` (default) | Anyone holding the link, as before |
+| Signed in, no people | Only you: an identity listed under owner identities |
+| Signed in, with rules | You, plus anyone matching a rule |
+
+Rules:
+
+| Rule | Matches |
+| --- | --- |
+| `ada@company.com` | That verified email, from Google or GitHub |
+| `@company.com` | A Google Workspace account whose hosted domain (`hd`) is `company.com`; otherwise any verified email at that domain |
+| `github:octocat` | That GitHub login |
+| `github-org:acme` | Members of that GitHub organization, including private memberships (Wolfpack asks for `read:org` only when a rule needs it). If the organization restricts third-party OAuth apps, an owner of it must approve your OAuth app first; until then GitHub hides that membership. |
+
+Agents publish with the Pack default. When you name viewers ("share this with ada@company.com and the acme GitHub org"), the agent passes them in `pages.publish`'s `audience` and the reply says who can open it. An agent can only narrow a signed-in Pack's access, never make its pages public.
+
+### Set it up
+
+Signing in needs an HTTPS [public address](#public-address) (Funnel, a tunnel or your own domain), because providers only redirect to HTTPS and the session cookie is `Secure`.
+
+1. Run `wolfpackctl auth` to see each provider's exact redirect URI: `<public address>/auth/google/callback` and `<public address>/auth/github/callback`.
+2. **Google**: in Google Cloud → APIs & Services → Credentials, create an OAuth client ID of type *Web application* with that redirect URI. For coworkers only, set the consent screen to *Internal*. Then run `wolfpackctl auth google <client id>` and paste the client secret when asked.
+3. **GitHub**: register an OAuth app at Settings → Developer settings → OAuth Apps with that callback URL and generate a client secret. Run `wolfpackctl auth github <client id>`.
+4. Tell Wolfpack which accounts are you: `wolfpackctl auth owner you@company.com github:you`.
+5. Choose who opens a Pack's pages: `wolfpackctl auth pack <pack> @company.com github-org:acme`, or one page with `wolfpackctl auth page <pack> <token> ada@company.com`. `link` makes a page public again and `inherit` returns it to the Pack default.
+
+The server console's **Access** view has the same setup (provider cards with copyable redirect URIs, owner identities, access requests, signed-in viewers and recent views). **Packs & data → Published pages** shows each page's audience and viewer count and edits it in place.
+
+### What readers see
+
+A reader without a session is sent to a sign-in screen that names neither the page nor its Pack. Its link preview is a generic card, and the page's title card is not served. After signing in they return to the page, with a small badge showing their account and a **Sign out** button. A reader who is signed in but not on the audience sees **You don't have access yet** and can **Request access** with a note. You approve or decline it with `wolfpackctl auth approve|deny <id>` or in the console; approving adds their verified email (or GitHub login) to that page. Agents fetching `.md` or `.json` without a session get `401 {"error":"sign_in_required","signIn":"…"}`.
+
+### Your pages home
+
+The public address itself (`/`) is each signed-in person's home:
+
+- **A guest** sees the signed-in pages shared with their account. Pages that anyone with the link can open aren't listed, since a link is only shared by sending it.
+- **The owner** (anyone matching `wolfpackctl auth owner`) sees every page, grouped by Pack, with who can open each one and how many people have. Open access requests are listed with **Approve** and **Decline**. Approving one adds the requester to that page, as `wolfpackctl auth approve` does.
+- **Someone not signed in** sees the sign-in screen and returns home afterwards.
+
+Every screen links back there: the badge on each page, the no-access screen, the request-sent screen, and the sign-out and error screens.
+
+
+### Teammate profile invites
+
+From **People**, open a person and choose **Create invite link**. The link works once and expires after 7 days. The teammate opens `/invite/<token>`, signs in with Google or GitHub, and lands on `/me/dossier`. That sign-in is bound to their contact, and their email or GitHub login fills any empty handle.
+
+On `/me/dossier` they see every active and pending fact with its source. They can add or remove any fact and confirm the whole profile. Facts they add carry the `self` source, which replaces the owner's single-value facts and counts as strongly as the owner's. A second account opening a used link gets 410. An account with no linked profile sees how to get one. Form posts require same-origin, like the rest of sign-in. The owner command is `peopleInvite {person}` (admin only).
+
+### Security model
+
+- **Authorization code flow with PKCE (S256)** for both providers, a fresh `state` and `nonce` per sign-in, a 10-minute single-use flow record, and a `__Host-` cookie that binds the flow to the browser that started it, so a sign-in link can't be replayed or completed in another browser.
+- **Google identities are verified locally**: the ID token's RS256 signature against Google's published keys (cached per `Cache-Control`), issuer, audience/`azp`, expiry, issued-at and nonce. Only `email_verified` addresses count.
+- **GitHub**: only verified emails count. The access token is used once to read the profile, emails and (when needed) organizations, then revoked; nothing from GitHub is stored but the identity.
+- **Sessions** are random 256-bit values in a `__Host-wolfpack_viewer` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`). The server stores only their SHA-256, with a 14-day idle limit and a 30-day lifetime (`sessionDays`). Signing out, `auth signout` and the console end sessions immediately.
+- **Client secrets** are sealed with AES-256-GCM under the server's master key in `<root>/server/viewer-auth.sealed` (mode 0600). Client IDs, owner identities and the session lifetime live in `viewer-auth.json`. Sessions, views and access requests are in `<root>/server/viewers.sqlite`.
+- Signed-in responses are `Cache-Control: private, no-store` and drop the public pages' open CORS header. Sign-in screens use a nonce CSP with no scripts and `form-action 'self'`, `frame-ancestors 'none'`, COOP and HSTS on HTTPS. Sign-out and access requests check the request's origin.
+- Viewer sign-in only opens pages. It never reaches the private API, which still requires a paired device or passkey.
+
+### API
+
+The owner routes need an admin device or the control credential:
+
+| Route | Does |
+| --- | --- |
+| `GET /v1/viewer-auth` | Providers (client ID, ready, redirect URI; never the secret), owner identities, counts |
+| `PUT /v1/viewer-auth` | `{google?|github?: {clientId?, clientSecret?, enabled?}, owner?, sessionDays?}` |
+| `GET`/`DELETE /v1/viewer-auth/sessions[/<id>]` | List viewer sessions, or end one or all |
+| `GET /v1/viewer-auth/views[?page=<token>]` | Recent signed-in views and per-page viewer counts |
+| `GET /v1/viewer-auth/requests`, `POST …/requests/<id>` | Open requests; `{decision: "approved"|"denied"}` |
+| `GET`/`PUT /v1/viewer-auth/packs/<pack>/access` | A Pack's default access |
+| `POST /v1/viewer-auth/packs/<pack>/pages/<token>/access` | One page's access; `{access: null}` inherits |
+
+The public port serves `/auth/signin`, `/auth/<provider>/start`, `/auth/<provider>/callback`, `/auth/me`, `POST /auth/signout` and `POST /auth/request`, plus the home at `/` and `POST /auth/requests/<id>`, which only accepts a same-origin request from a signed-in owner.
 
 ## Public address
 
@@ -270,7 +357,11 @@ Every watch route is a `GET`; the public site has no route that writes to a Pack
 
 **Spend.** Cost is computed when the console asks, from the price table, never stored per call, so a price entered or corrected later applies to every past call in range, including calls that were unpriced. The exception is OpenRouter: Wolfpack sends `usage: { include: true }`, and when a response reports `usage.cost` (plus the upstream cost for a bring-your-own-key call) it is saved in `model_usage.cost` and used in place of the table. A call costs uncached input × input price + cached input × cached price + output × output price, per million tokens. Reasoning tokens are already inside output for every provider Wolfpack calls (OpenAI, Codex, OpenRouter; Anthropic counts thinking as output), so they are not charged twice. Cache writes are charged as ordinary input. Prices are looked up by provider and exact model, then the provider's `*` wildcard. Built in: `anthropic` `claude-opus-5-5` (4 / 0.20 / 20 for input / cached / output), `claude-sonnet-5-5` (2 / 0.10 / 10), `claude-haiku-5-5` (0.10 / 0.01 / 0.50), `claude-fable-5-2` (8 / 0.20 / 40), and $0 for `ollama` and `codex-local`, which run on this Mac. OpenAI, OpenRouter and Codex models have no built-in price; their calls count as unpriced tokens and the editor shows **set a price**.
 
-Each provider is either billed per token (`anthropic`, `openai`, `openrouter`, `ollama`, `codex-local`) or a subscription (`codex-account`, and by default any provider ending in `-account`). **Billed** is money spent on pay-per-token providers. **API-equivalent** is what subscription traffic would have cost at the prices you set; it is informative only. The API, the console and the gauges keep the two apart. Change a provider's class under **How each provider is paid for**.
+Each provider uses either token billing or a subscription. Signed-in Codex, Claude Code and Antigravity are subscription accounts by default. **API-equivalent** values compare subscription traffic using the configured token rates. The existing per-token spend figures may include price estimates where a provider does not return a cost receipt.
+
+**Operating costs** reads the owner-only `<root>/server/costs.json` ledger. Add recurring commitments, dated invoices, payment receipts, prepaid credits, explicit monthly estimates and pending costs in the Models & tokens console. A linked invoice and payment contribute once to the variable run rate while retaining separate invoice and cash totals. A payment with a known USD value remains counted when its linked invoice lacks a conversion rate. Use `recurringId` to link annual or monthly renewal bills to a recurring commitment and avoid counting the commitment twice. Provider-reported charges and rate-based estimates are shown independently of ledger totals until reconciled. The local backup includes the cost and price configuration. A normal run rate adds fixed monthly commitments and trailing 30-day variable costs; the cash funding pace also accounts for prepaid deposits. Use a shared account scope and enter the organization’s allocation fraction when known, with optional per-Pack fractions. Non-USD entries require an explicit conversion rate before inclusion in USD totals. The report retains unknowns, exposes aggregate evidence to the registered Workshop model advisor, and covers Workshop and Command Center as well as project Packs. To import or reconcile the ledger programmatically, use the owner-authenticated `GET` and `POST /v1/console/costs` endpoints. The API accepts a `file` and the readback `revision` for concurrent-edit protection.
+
+Command Center’s owner-only **Cost & efficiency** section reads `commandCenterCost`. Desktop and iPhone show the same current and prior ledger totals, seven-day model coverage, reported charges, API-reference cost drivers, and Meter’s latest native recommendation brief. The runtime caches aggregate model telemetry for five minutes and returns fresh ledger totals, including unknown costs, on each request. An API-reference reduction or an observed latency change needs matched task acceptance and reconciled cash evidence before it establishes an efficiency saving. The section provides a direct route to Meter for follow-up. Gauge can record matching model acceptance, latency and usage measurements through `workshop.model_evaluation` in its authorized personal evaluation task. Meter reads the durable receipts in `workshop.model_metrics`, and Command Center exposes the latest verdict and source conversation. The owner can attach measurements to an existing saved Gauge report via the admin `commandCenterCostEvidence` command. Failed or incomplete acceptance cannot establish reference savings. Cash savings remain unverified until the charges are reconciled.
 
 **Budget.** With `monthlyBudgetUsd` set, the Models view shows billed spend this calendar month against it and an **Over budget** banner once passed, and wolfpackd logs `spend.budget_exceeded` once per month. The gauges `wolfpack.spend.billed_month_usd` and `wolfpack.spend.equivalent_month_usd` (this calendar month, refreshed every minute and on each usage request) appear in the overview, the history and OTLP export.
 
@@ -314,7 +405,7 @@ node server/ctl.ts [--root <dir>] <command>
 | `backup` | Run a backup now using this root’s `backup.json`. |
 | `review-proof <file>` | Record an exact-head native PR check; see [Recording local native review proof](#recording-local-native-review-proof). |
 | `logs` | Read allowlisted events from this root’s supervisor log. |
-| `restart` | Gracefully restart the running LaunchAgent for this root. |
+| `restart [--cold]` | Replace the running daemon without closing its ports (a handoff, see [Restarts](#restarts)) and wait until the replacement is ready. `--cold`, or a daemon without the supervisor, restarts the LaunchAgent process instead. |
 | `pair [--name <n>]` | Print a one-time pairing code. The device supplies its name when it pairs. |
 | `devices` | List paired devices and their revocation state. |
 | `revoke <id>` | Revoke the specified device credential. |
@@ -322,14 +413,14 @@ node server/ctl.ts [--root <dir>] <command>
 | `invite <name> [--focus <role>]... [--minutes <n>] [--background <text>]` | Create a Council seat interview link for a person. A focus or background makes wolfpackd write a tailored plan first, which it prints above the link. |
 | `interviews` | List interview links and their state. |
 | `console [--open]` | Print a signed-in console link, or open it in the browser. Treat the link as sensitive. |
-| `deploy [--check]` | Update the live server to the latest `origin/main`: hold new work, wait until running work finishes and no Pack has a running task, fast-forward the checkout, build and restart. A failed build puts the checkout back and releases the hold. It refuses when the live commit is not on `main`, the checkout has uncommitted changes, or the update changes `package.json`/`package-lock.json` (run `npm ci` first). `--check` only reports how far behind `main` the server is. |
-| `rollback` | Undo the last deploy, rebuild the live checkout and request a daemon restart if it is running. |
-| `stop` | Send the current daemon a graceful stop signal. A loaded KeepAlive LaunchAgent can start its replacement. |
+| `deploy [--check]` | Update the live server to the latest `origin/main`: hold new work, wait until running work finishes and no Pack has a running task, fast-forward the checkout, build and hand off to a new daemon on the new code. A failed build, or a replacement that does not start, puts the checkout back and releases the hold; the running daemon keeps serving. It refuses when the live commit is not on `main`, the checkout has uncommitted changes, or the update changes `package.json`/`package-lock.json` (run `npm ci` first). `--check` only reports how far behind `main` the server is. |
+| `rollback` | Undo the last deploy, rebuild the live checkout and request a daemon restart (a handoff under the supervisor) if it is running. |
+| `stop` | Send the current daemon (its supervisor, when there is one) a graceful stop signal. A loaded KeepAlive LaunchAgent can start its replacement. |
 | `packs` | List Pack ids and names (the `packs` command). |
 | `agent list --pack <id\|name>` | List the Pack's agents with model, personal chat thread and role, read from the Pack snapshot. |
 | `agent create --pack <id\|name> --name <n> --role <text\|@file> [--provider <p>] [--model <m>] [--effort <e>] [--avatar <c>] [--specialties …] [--ownership …] [--day-to-day …] [--description …] [--request <uuid>]` | Add an agent (the `agent` command) and print its personal chat thread. Without `--provider` and `--model`, it uses the binding most agents in the Pack share; a tie goes to the most recently added agent. With only one of them, it picks the most common match. `--avatar` defaults to the first letter of the name. |
-| `agent message --pack <id\|name> (--thread <id> \| --agent <name>) --text <text\|@file> [--request <uuid>]` | Send a message as the owner (the `message` command with `connectedOwner`). `--agent` picks the agent's personal chat and fails if it has more than one. |
-| `agent edit`, `agent archive`, `pack list\|create`, `chat [--wait]`, `answer`, `tasks [--watch]`, `tasks cancel\|steer`, `trace`, `group list\|create\|message`, `snapshot`, `workshop` | Drive a Pack from the shell. See [Driving a Pack from the shell](CLI.md). |
+| `agent message --pack <id\|name> (--thread <id> \| --agent <name>) --text <text\|@file> [--as <label>] [--request <uuid>]` | Send a message as an operator with the owner's authority (the `message` command with `connectedOwner` and `operator`). `--as` sets the label, default `Operator`. `--agent` picks the agent's personal chat and fails if it has more than one. See [Operator messages](CLI.md#operator-messages). |
+| `agent edit`, `agent archive`, `pack list\|create`, `chat [--as <label>] [--wait]`, `answer`, `tasks [--watch]`, `tasks cancel\|steer [--as <label>]`, `trace`, `group list\|create\|message`, `snapshot`, `workshop` | Drive a Pack from the shell. See [Driving a Pack from the shell](CLI.md). |
 | `actions` | List every action wolfpackd accepts, its minimum role and whether it goes to `/v1/command` or `/v1/desktop/command`. |
 | `run <action> [--pack <id\|name>] [--arg key=value]... [--json-args <json\|@file\|->]` | Send any action and print its result as JSON. |
 
@@ -343,7 +434,7 @@ To use the same Codex sign-in in a supervised local daemon, install with `node s
 
 `--pack` and `--agent` take a name (case-insensitive) or an id; an ambiguous name fails and lists the ids. A value of `@path` is read from that file, `@-` from stdin, and `@@…` passes text that starts with `@`. `agent create` and `agent message` generate a request id and resend it if the connection fails, so the server applies the call once. Pass the same `--request <uuid>` to make a rerun of the whole command idempotent: `agent create` returns the original thread and `agent message` sends once. The `agent` command refuses a reused request with a different setup, or one whose agent was since removed.
 
-`wolfpackctl restart` requires a running macOS LaunchAgent matching the requested root. It requests graceful shutdown and waits for launchd’s replacement to be ready. It does not restart desktop-managed or manually started servers. `wolfpackctl import <profile>` remains an offline operation: quit the source desktop normally and stop the destination server before importing. It copies missing Packs and preferences, then the Pack secrets: sealed secrets are copied as they are (the login Keychain master key is shared by the profile and the server root on this Mac), and secrets that older desktop versions kept under `secure/` are decrypted with the desktop's protected storage inside the import helper and resealed for the server. A secret already on the server is never replaced. It prints how many secrets moved, were already there and failed, lists each failed one, and exits 2 if any failed (`server/profile-import.ts`).
+`wolfpackctl restart` hands off when `server.json` names a supervisor (`primary`): it sends that process `SIGHUP` and waits for a new pid whose `/healthz` is ready. Otherwise, and with `--cold`, it requires a running macOS LaunchAgent matching the requested root, requests graceful shutdown and waits for launchd’s replacement to be ready. It does not restart desktop-managed or manually started servers. `wolfpackctl import <profile>` remains an offline operation: quit the source desktop normally and stop the destination server before importing. It copies missing Packs and preferences, then the Pack secrets: sealed secrets are copied as they are (the login Keychain master key is shared by the profile and the server root on this Mac), and secrets that older desktop versions kept under `secure/` are decrypted with the desktop's protected storage inside the import helper and resealed for the server. A secret already on the server is never replaced. It prints how many secrets moved, were already there and failed, lists each failed one, and exits 2 if any failed (`server/profile-import.ts`).
 
 **Knowing when to update.** wolfpackd fetches `origin/main` 20 seconds after it starts and every 10 minutes after that (`server/update.ts`). The version tag at the top of the agent rail shows a badge when there is something to do: **N behind** when the server is behind `main`, **Restart** when the window runs an older build than the server, **Updating** while an update runs, and **Not on main** when the live commit is missing from `main`. Clicking the tag lists the waiting commits. **Update server** (admins) runs the same path as `wolfpackctl deploy`; **Restart Wolfpack** relaunches the desktop app so its main process and window both load the new build. The commands are `serverUpdate`, `serverUpdateCheck` and `serverUpdateRun`; the last two need the admin role.
 
@@ -353,11 +444,28 @@ Use `wolfpackctl drain begin` before a planned update if the server is busy. Act
 
 **Snapshot refreshes.** When a write touches a table a Pack's snapshot reads, the server rebuilds that snapshot to decide whether clients should refetch. The rebuild is synchronous, so it is paced per Pack: the first change after a quiet spell refreshes at once, and later ones wait at least twice the previous build's duration (between 250 ms and 5 s). A Pack that writes constantly therefore cannot hold the event loop more than about a third of the time.
 
-**Slow statements.** Set `WOLFPACK_SLOW_SQL_MS=<n>` to log every Pack statement that takes at least `n` ms to stderr as a JSON line (`{"event":"sql.slow","ms":…,"sql":…}`). It is off by default and costs nothing when unset. Use it with a CPU profile (`node --cpu-prof`) on a disposable copy of a profile to find what blocks the server.
+**Slow statements.** Every Pack statement that takes at least 50 ms is recorded in memory by statement: count, total and max ms, last time and its `EXPLAIN QUERY PLAN`. `slowQueries()` in `runtime/store.ts` returns the 20 with the most total time, keeping at most 200 statements. `GET /v1/perf` includes the top 10 as `slowQueries`, and `wolfpackctl perf` lists them under "slow queries". The first occurrence of a statement, and every 100th after it, is also written to stderr as a JSON line (`{"event":"sql.slow","ms":…,"count":…,"sql":…,"plan":[…]}`). Set `WOLFPACK_SLOW_SQL_MS=<n>` to change the threshold, or to `0` to turn recording off. With recording on, each statement costs one `performance.now()` pair.
 
-**Restarts.** On `SIGTERM` the server stops accepting connections, ends event streams, lets in-flight requests finish for up to 2 seconds, and answers anything that arrives meanwhile with `503` and `x-wolfpack-restarting: 1` without running it. The desktop opens a new connection per request, so it resends a call only when it provably never reached a server (the connection was refused or reset before opening, or the reply was that `503`). A call that fails after it was sent is reported as `Runtime restarted`, never replayed.
+**Compacting Pack databases.** Pack databases never return deleted pages to the disk on their own. With wolfpackd stopped, `wolfpackctl compact` takes the server lock, switches each Pack database to incremental auto-vacuum and runs `VACUUM` on any Pack with at least 10% free pages. It prints each file's size before and after. It takes about 30–70 s for a 650 MB Pack and refuses to run while wolfpackd holds the lock. Run it in a deploy window.
 
 `--root` defaults to `~/.wolfpack/server-root` for both. `wolfpackctl` first uses the root the loaded `com.wolfpack.wolfpackd` LaunchAgent serves (read from its stdout path), except for `install` and `import`, which change a root and so need it named or use the default. Point it at a desktop profile folder to operate the server the app started. Logs are JSON lines on stdout. The interviewer needs `ANTHROPIC_API_KEY` in the server's environment.
+
+### Restarts
+
+Under the supervisor, a deploy (`wolfpackctl deploy`, **Update server**, the console engineer's `deploy`), `wolfpackctl restart`, `wolfpackctl rollback` and `SIGHUP` to the supervisor replace the daemon with a **handoff**; the ports never close:
+
+1. The supervisor forks a replacement worker. It loads every module, including the runtime, while the old worker keeps serving. It does not open stores, start the runtime, connectors or tunnels, or take `wolfpackd.lock`.
+2. The replacement reports `warm`. The supervisor tells it to listen, and it joins the supervisor's listening sockets (the same API and public ports). Requests it accepts wait until its runtime is ready.
+3. The supervisor tells the old worker to retire. It stops accepting, answers its in-flight requests (up to 30 seconds) and any new request on a kept-alive connection with `Connection: close`, and ends each event stream with `retry: 250` and a `{"type":"restarting"}` event, so clients reconnect at once to the replacement. Then it stops its runtime, closes its stores and releases `wolfpackd.lock`.
+4. The replacement takes `wolfpackd.lock` only after that, opens the stores and starts the runtime, so the engine never runs in two processes. Requests that reach the old worker on a kept-alive connection once its in-flight requests are done are forwarded to the shared port unchanged and answered with `Connection: close`. The old worker exits once those connections close (at most the keep-alive timeout plus a second).
+
+If the replacement exits or does not report `warm` within 120 seconds, the supervisor kills it and the old worker keeps serving; a deploy then puts the checkout back, appends the reverse entry to `deploys.jsonl`, releases its hold and reports the failure. Once the old worker is told to retire there is no going back: a runtime that then fails to start reports `failed`, as on a cold start. An old worker that does not release the lock within 60 seconds is killed; the lock is pid-based, so the replacement can take it. The supervisor logs `handoff.start`, `handoff.done` (with `ms`) and `handoff.failed`; workers log `runtime.start`, `handoff.retire` and `handoff.released` with their pid.
+
+The supervisor runs the code it started with. A deploy that changes `server/main.ts` or `server/supervisor.ts` asks for a cold restart instead: the supervisor stops its workers and exits, and launchd starts the new code. `wolfpackctl restart --cold` does the same by hand. If the worker exits on its own, the supervisor exits with its code and launchd restarts it.
+
+Clients see at most a reconnect: no refused connection, no `503`. The wait is the replacement's runtime start (measured on large Pack databases with `node scripts/handoff-bench.ts --frozen <root> --code <checkout>`, which runs the server sandboxed without outbound network, keeps `/healthz` and authenticated commands going, and reports failed requests and latency per restart).
+
+**Cold stops.** On `SIGTERM` the server stops accepting connections, ends event streams, lets in-flight requests finish for up to 2 seconds, and answers anything that arrives meanwhile with `503` and `x-wolfpack-restarting: 1` without running it. The desktop opens a new connection per request, so it resends a call only when it provably never reached a server (the connection was refused or reset before opening, or the reply was that `503`). A call that fails after it was sent is reported as `Runtime restarted`, never replayed.
 
 ## Group chat formats and outside agents
 
@@ -403,10 +511,18 @@ In a group chat the desktop folds each run of consecutive code-tool results (`co
 
 | File | Does one thing |
 | --- | --- |
-| `server/main.ts` | Wires the parts together, handles the lifecycle and the CLI. |
+| `server/main.ts` | Entry point: runs the supervisor under the LaunchAgent or `WOLFPACK_SUPERVISE=1`, otherwise the daemon. Imports nothing heavy. |
+| `server/supervisor.ts` | Holds the listening sockets and runs the handoff between daemon workers; the worker side of its messages. |
+| `server/daemon.ts` | Wires the parts together, handles the lifecycle (cold stop and handoff retire) and the CLI. |
 | `server/http.ts` | Router, JSON body limits, SSE and log helpers. |
 | `server/api.ts` | `/v1` routes and device auth. |
 | `server/secrets.ts` | Secret routes. |
+| `server/viewer-auth/store.ts` | Viewer sign-in state: sealed provider secrets, sign-in flows, sessions, views and access requests. |
+| `server/viewer-auth/providers.ts` | Google (OIDC, ID-token verification) and GitHub (OAuth) authorization-code flows with PKCE. |
+| `server/viewer-auth/routes.ts` | Public sign-in routes, the signed-in page gate and the owner's `/v1/viewer-auth` routes. |
+| `server/viewer-auth/screens.ts` | Sign-in, no-access, request-sent and signed-out screens, and the signed-in badge. |
+| `server/viewer-auth/cli.ts` | `wolfpackctl auth`. |
+| `runtime/page-access.ts` | Page audience rules and matching, shared by the runtime and the server. |
 | `server/devices.ts` | Pairing codes and device tokens. |
 | `server/events.ts` | Event stream fan-out and notice replay on reconnect. |
 | `server/relay.ts` | Desktop-only work, sent to the connected desktop. |
@@ -533,7 +649,7 @@ This fixture exercises the server without building or opening a window. `npm run
 
 ## iPhone push notifications
 
-Install a push-enabled iPhone build and keep remote access enabled on wolfpackd. In the server state directory (`<root>/server`), place the APNs signing key at `apns-key.p8` with mode `0600`, and write `apns.json` with `{"teamId":"THE_TEAM_ID","keyId":"THE_KEY_ID"}`. Use an APNs key authorized for `dev.wolfpck.app` and the environment of the signed app. Restart wolfpackd after installing or rotating the key. Apple receives a generic alert and opaque conversation identifiers. The daemon keeps enrollment on the paired device, removes it on sign-out or revocation, and stops sending during lockdown or while remote access is off. Visit **Settings → Notifications** on the phone to enable push or retry registration.
+Install a push-enabled iPhone build and keep remote access enabled on wolfpackd. In the server state directory (`<root>/server`), place the APNs signing key at `apns-key.p8` with mode `0600`, and write `apns.json` with `{"teamId":"THE_TEAM_ID","keyId":"THE_KEY_ID"}`. Use an APNs key authorized for `dev.wolfpck.app` and the environment of the signed app. Restart wolfpackd after installing or rotating the key. Standard alerts contain a generic message and opaque conversation identifiers. An enrolled owner device can enable answer previews for ordinary direct questions. The authenticated owner can also explicitly select a saved answer for a one-time notification. Chat wording about notification delivery retains the generic alert. Answer notifications include a short preview, are limited to administrator devices, and open the exact reply. The daemon keeps enrollment on the paired device, removes it on sign-out or revocation, and stops sending during lockdown or while remote access is off. Visit **Settings → Notifications** on the phone to enable push or retry registration.
 
 ## Slack owner DMs and channel operators
 
@@ -573,7 +689,7 @@ An optional `owner` object in `telegram.json` contains `user` and `repository` (
 
 An agent in the configured owner chat can manage Telegram guests with `telegram.guest_access`, and Chief can use it on the owner's behalf. Specify the exact Telegram account and an access level. **Brief** answers from the shared brief, **Read** adds live repository reads, and **Work** adds same-Pack delegation plus GitHub issue creation and comments. Each account’s task history is separate. The same tool verifies or revokes an account. The invited account opens the Pack's Telegram bot to start its chat.
 
-Chief’s final replies from the in-app conversation can show a neutral macOS notification on the local owner Desktop. It uses the local desktop control connection, never the ordinary notice feed, paired clients or iPhone push. The banner contains no transcript or sender preview, respects Desktop notification preferences, and is suppressed while Chief’s exact chat is visible and focused. Clicking it checks current local owner access and the exact conversation before opening it. Slack and Telegram replies stay on their original connector routes.
+Chief’s final replies from the in-app conversation can show a neutral macOS notification on the local owner Desktop. The neutral desktop alert uses the local desktop control connection. Native Chief questions can also receive owner-authorized answer notifications on iPhone. The banner contains no transcript or sender preview, respects Desktop notification preferences, and is suppressed while Chief’s exact chat is visible and focused. Clicking it checks current local owner access and the exact conversation before opening it. Slack and Telegram replies stay on their original connector routes.
 
 ## Private Chief DMs
 

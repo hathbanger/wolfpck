@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync, lstatSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
+import { communicationSigning } from './mac-bundle.ts'
 
 if (process.platform !== 'darwin' || process.arch !== 'arm64') throw Error('Wolfpack releases are built on Apple Silicon macOS.')
 const args = process.argv.slice(2)
@@ -58,9 +59,13 @@ const walk = (dir) => {
 walk(join(app, 'Contents'))
 nested.sort((a, b) => b.split('/').length - a.split('/').length)
 const hardened = identity !== '-'
-const signArgs = (path) => ['--force', '--sign', identity, ...(hardened ? ['--timestamp', '--options', 'runtime', '--entitlements', 'desktop/entitlements.mac.plist'] : []), path]
-for (const path of nested) run('/usr/bin/codesign', signArgs(path), { stdio: 'ignore' })
-run('/usr/bin/codesign', signArgs(app))
+const communication = communicationSigning(app, 'app.wolfpck.wolfpack', identity)
+const signingIdentity = communication?.fingerprint ?? identity
+const signArgs = (path, entitlements = 'desktop/entitlements.mac.plist') => ['--force', '--sign', signingIdentity, ...(hardened ? ['--timestamp', '--options', 'runtime', '--entitlements', entitlements] : []), path]
+try {
+  for (const path of nested) run('/usr/bin/codesign', signArgs(path), { stdio: 'ignore' })
+  run('/usr/bin/codesign', signArgs(app, communication?.file))
+} finally { communication?.cleanup() }
 run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
 
 const name = `Wolfpack-${version}-arm64`
@@ -81,7 +86,7 @@ symlinkSync('/Applications', join(stage, 'Applications'))
 const dmg = join(out, name + '.dmg')
 run('/usr/bin/hdiutil', ['create', '-volname', 'Wolfpack', '-srcfolder', stage, '-ov', '-format', 'UDZO', '-fs', 'HFS+', dmg])
 rmSync(stage, { recursive: true, force: true })
-if (hardened) run('/usr/bin/codesign', ['--force', '--sign', identity, '--timestamp', dmg])
+if (hardened) run('/usr/bin/codesign', ['--force', '--sign', signingIdentity, '--timestamp', dmg])
 if (hardened && notaryProfile) {
   run('/usr/bin/xcrun', ['notarytool', 'submit', dmg, '--keychain-profile', notaryProfile, '--wait'])
   run('/usr/bin/xcrun', ['stapler', 'staple', dmg])

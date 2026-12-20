@@ -49,6 +49,7 @@ export function installSkillTables(w: Pack) {
     create table if not exists skill_heads(scope text,owner text,name text,version integer not null,status text not null, generation integer not null default 1, primary key(scope,owner,name));
     create table if not exists skill_uses(id text primary key,scope text,owner text,name text,version integer,pack text,agent text,task text,run text,at integer,outcome text,detail text,session text, unique(scope,owner,name,version,pack,agent,run));
     create table if not exists improvement_log(id integer primary key,kind text not null,subject text not null,detail text not null,at integer not null);
+    create index if not exists improvement_log_subject on improvement_log(subject,id);
   `)
   for (const name of ['review-execution','review-document-overlap']) {
     if (!w.rows("select 1 from skill_heads where scope='global' and owner='' and name=?",name).length)

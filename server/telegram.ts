@@ -1,5 +1,5 @@
 import { address, connectedReply, type OutboundConnection } from './connected-message.ts'
-import { guestAccessDecision, guestLevelDecision, normalizeTelegramGuestHandle, telegramGuestHandle, telegramGuestSchema, type TelegramGuestLevel } from '../runtime/telegram-guest-access.ts'
+import { guestAccessDecision, guestLevelDecision, telegramAdmission, normalizeTelegramGuestHandle, telegramGuestHandle, telegramGuestSchema, type TelegramGuestLevel } from '../runtime/telegram-guest-access.ts'
 import { imageExtension, uploadLimits } from '../runtime/upload-types.ts'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -99,18 +99,13 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
   const scope = ownerScope ? baseScope+':owner:'+ownerScope : baseScope
   const advance = db.prepare(`insert into telegram_cursor values(?,?)
     on conflict(bot) do update set next_update=max(next_update,excluded.next_update)`)
-  const admit = (user: string) => {
-    const override = acceptsPhotos ? undefined : guestAccessDecision(db,scope,user)
-    if (override!==undefined) return override===1
-    return config.users.includes(user) ||
-    db.prepare(`select 1 from telegram_links where scope=? and user=?
-      and invite in(select value from json_each(?)) limit 1`).get(scope,user,JSON.stringify(config.invites.map(x=>x.hash))) !== undefined
-  }
+  const admit = (user: string) => telegramAdmission(db,scope,user,config.users,config.invites,!acceptsPhotos)
   return {
     connectedUsers() {
       return (db.prepare(`select distinct user from telegram_turns where scope=? or scope like ?
-        union select user from telegram_guest_handles where scope=?`)
-        .all(baseScope,baseScope+':owner:%',baseScope) as {user:string}[])
+        union select user from telegram_guest_handles where scope=?
+        union select user from telegram_guest_denials where scope=?`)
+        .all(baseScope,baseScope+':owner:%',baseScope,baseScope) as {user:string}[])
         .map(row=>row.user).filter(user=>admit(user) || user===config.owner?.user)
     },
     offset() { return Number(db.prepare('select next_update from telegram_cursor where bot=?').get(bot)?.next_update ?? 0) },
@@ -149,6 +144,12 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
           if (dm.handle) db.prepare(`insert into telegram_guest_handles values(?,?,?,?)
             on conflict(scope,user) do update set handle=excluded.handle,seen_at=excluded.seen_at`).run(baseScope,dm.user,dm.handle,now)
           else db.prepare('delete from telegram_guest_handles where scope=? and user=?').run(baseScope,dm.user)
+          db.prepare('delete from telegram_guest_denials where scope=? and user=?').run(baseScope,dm.user)
+        } else if (dm && !received && !ownerScope && config.owner && dm.user!==config.owner.user) {
+          // Record only the verified account metadata needed to diagnose access.
+          // Never retain an unadmitted person's message body or attachment.
+          db.prepare(`insert into telegram_guest_denials values(?,?,?,?)
+            on conflict(scope,user) do update set handle=excluded.handle,seen_at=excluded.seen_at`).run(baseScope,dm.user,dm.handle??null,now)
         }
         advance.run(bot,id+1)
         db.exec('commit')

@@ -82,7 +82,7 @@ function semanticLinks(
   }
   for (const row of db
     .prepare(
-      'select path,vector from kit_chunks where source=? and model=? and vector is not null order by path,line',
+      'select c.path,coalesce(v.vector,c.vector) vector from kit_chunks c left join kit_vectors v on v.source=c.source and v.hash=c.content_hash and v.model=c.model where c.source=? and c.model=? and coalesce(v.vector,c.vector) is not null order by c.path,c.line',
     )
     .iterate(input.source, input.model)) {
     const bytes = row.vector as Uint8Array

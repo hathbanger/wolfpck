@@ -31,14 +31,15 @@ export function parseChatFiles(input: unknown) {
   })
 }
 
-export function storedIntakeFiles(p: Pack, ref: {thread:string;event:string}) {
-  if (!isIntakeOwnerChat(p,ref.thread)) throw Error('The selected attachment is unavailable.')
+export function storedIntakeFiles(p: Pack, ref: {thread:string;event:string}, authenticatedConnectorTask?: string) {
+  // Connector callers must independently verify the owner and pin the exact task.
+  if (!isIntakeOwnerChat(p,ref.thread) && !authenticatedConnectorTask) throw Error('The selected attachment is unavailable.')
   const rows = p.rows(`select f.value metadata,b.bytes from events e
     join json_each(e.body,'$.files') f left join chat_file_bytes b on b.hash=json_extract(f.value,'$.hash')
-    where e.id=? and e.thread=? and e.kind='upload' and e.author='owner'
+    where e.id=? and e.thread=? and (? is null or e.task=?) and e.kind='upload' and e.author='owner'
       and not exists(select 1 from hidden_messages x where x.event=e.id)
-      and not exists(select 1 from expired_source_tasks x where x.task=e.task)
-    order by f.key`,ref.event,ref.thread)
+      and not expired_task(e.task)
+    order by f.key`,ref.event,ref.thread,authenticatedConnectorTask??null,authenticatedConnectorTask??null)
   if (!rows.length || rows.some(file=>!(file.bytes instanceof Uint8Array)))
     throw Error('The selected attachment is unavailable.')
   return parseChatFiles(rows.map(row=>({name:JSON.parse(row.metadata).name,bytes:Buffer.from(row.bytes).toString('base64')})))
@@ -89,7 +90,7 @@ export function attachFiles(p: Pack, input: Record<string, unknown>, onAccept?: 
         file.raw,
       )
     if (!send) return p.event(thread, null, 'owner', 'upload', body, key)
-    const task = p.message(thread, caption || reviewRequest, fresh, undefined, false, caption ? 'caption' : 'only', undefined, quote, undefined, groupRecipient)
+    const task = p.message(thread, caption || reviewRequest, fresh, undefined, false, caption ? 'caption' : 'only', undefined, quote, {peopleOwner:input.peopleOwner===true}, groupRecipient)
     const owner = caption && p.one("select id from events where task=? and thread=? and author='owner' and kind='text'", task, thread)
     const event = p.event(thread, task, 'owner', 'upload', owner ? { ...body, captionEvent: owner.id } : body, key)
     onAccept?.(task)

@@ -1,4 +1,6 @@
 import { readSnapshotTranscript, restoreSnapshotTranscript, type SnapshotTranscript } from './snapshot-transcript'
+import { addHistoryPage, mergeSnapshotHistory, olderHistoryCursor, retainSnapshotHistory, type PackHistory } from './snapshot-history'
+import { applySyncDelta, syncedRecently } from './snapshot-sync'
 import { councilTitle } from '../runtime/council-title.ts'
 import { sidebarCouncils } from './sidebar-councils'
 import { CouncilDetails, CouncilWelcome, councilOutputStatus } from './CouncilDetails'
@@ -10,6 +12,8 @@ import { deploymentDrainMessage } from '../runtime/deployment-maintenance'
 import { assignmentAnswerNotice } from './assignment-answer'
 import { BrowserSession } from './BrowserSession'
 import { MergeReceipts, ReceiptLine, UpNext } from './Orchestration'
+import { OperatorLane } from './OperatorLane'
+import { operatorLaneLabel, operatorLanes } from './operator-lane'
 import { receiptInsertionIndex } from './receipt-position'
 import type { OrchestrationReceipt, ReceiptTarget, UpcomingWork } from '../runtime/orchestration-receipts'
 import { startVisibleInterval } from './visible-interval'
@@ -34,6 +38,7 @@ import { Routines } from './Routines'
 import { TaskInbox } from './TaskInbox'
 import { PackNotifications } from './PackNotifications'
 import { RoutineNotice } from './RoutineNotice'
+import { DossierUpdate } from './DossierUpdate'
 import { ReplyActions } from './ReplyActions'
 import { Improvements } from './agent-apps/Improvements'
 import { ReviewExecution } from './ReviewExecution'
@@ -65,7 +70,7 @@ import { restoreAppearance, Settings } from './Settings'
 import { ServerConnection, ServerConnectionGate, useConnection, useRecheckConnection } from './ServerConnection'
 import { chiefAccessFeedback, commandCenterAccess } from './command-center-access'
 import { WorkspaceDrawer } from './WorkspaceDrawer'
-import { packColorStyle } from './appearance'
+import { packChatStyle, packColorStyle } from './appearance'
 import { PacksColumn } from './PacksColumn'
 import { useLeftMenuLayout } from './LeftMenuResize'
 import { Runbooks } from './Runbooks'
@@ -330,6 +335,7 @@ function App() {
   const [fileStageErrors, setFileStageErrors] = useState<Record<string, string>>({})
   const [sendingFiles, setSendingFiles] = useState<string[]>([])
   const [sendingMessages, setSendingMessages] = useState<Record<string, string>>({})
+  const [sendingTexts, setSendingTexts] = useState<Record<string, { thread: string; text: string; at: number }>>({})
   const [sentMessages, setSentMessages] = useState<Set<string>>(() => new Set())
   const draftScope = pack + '/' + thread
   const loadedDraftScope = useRef('')
@@ -444,6 +450,12 @@ function App() {
     request = useRef(0),
     lastRev = useRef<number | undefined>(undefined),
     transcript = useRef<SnapshotTranscript | undefined>(undefined),
+    rawSnapshot = useRef<Row | undefined>(undefined),
+    windowAt = useRef(0),
+    windowPack = useRef(''),
+    syncFollowUp = useRef<number | undefined>(undefined),
+    histories = useRef(new Map<string, PackHistory>()),
+    historyLoads = useRef(new Set<string>()),
     scroll = useRef<HTMLDivElement>(null),
     positions = useRef<Record<string, ReadingPosition & { leftAt: number }>>({}),
     panelReading = useRef<{ viewport: HTMLDivElement; position: ReadingPosition; atEnd: boolean } | undefined>(undefined),
@@ -498,8 +510,10 @@ function App() {
   const [transcriptMotion] = useState(transcriptFollower)
   const jumpPending = useRef(false)
   const [historyStarts, setHistoryStarts] = useState<Record<string, string>>({})
+  const [taskArchive, setTaskArchive] = useState<{ pack: string; tasks: Row[]; roots: Row[]; replied: string[] }>()
   const [chatJump, setChatJump] = useState<{ key: string; event: string }>()
   const chatNavigation = useRef(0)
+  const wolfFocus = useRef<{ pack: string; thread: string; navigation: number } | undefined>(undefined)
   const prependReading = useRef<ReadingPosition | undefined>(undefined)
   const historyKey = pack + ':' + thread
 
@@ -544,6 +558,8 @@ function App() {
     active.current = id
     lastRev.current = undefined
     transcript.current = undefined
+    rawSnapshot.current = undefined
+    histories.current.delete(id)
     D(null)
     setUploads(null)
     P(id)
@@ -728,6 +744,11 @@ function App() {
       E(centerAccess.feedback)
     }
   }, [pack, page, centerAccess.home, centerAccess.chief, centerAccess.feedback])
+  function packHistory(id: string) {
+    const history = histories.current.get(id) ?? new Map()
+    histories.current.set(id, history)
+    return history
+  }
   async function refresh(conditional = false, navigationRead = false) {
     if (!active.current) return
     if (active.current === commandCenterPack && !currentCenterAccess.current.chief) return
@@ -745,13 +766,26 @@ function App() {
     }
     let s: Row
     try {
+      const base = rawSnapshot.current
+      if (conditional && base?.syncSeq !== undefined && windowPack.current === id && syncedRecently(windowAt.current, Date.now())) {
+        const delta = await api.command('sync', { pack: id, since: base.syncSeq })
+        if (!current()) return
+        if (!delta.reset && delta.deploymentMaintenance !== true) {
+          const next = applySyncDelta(base, delta)
+          rawSnapshot.current = next
+          D(mergeSnapshotHistory(next, packHistory(id)))
+          window.clearTimeout(syncFollowUp.current)
+          syncFollowUp.current = window.setTimeout(() => { void refresh(true, true).catch(() => {}) }, Math.max(0, windowAt.current + 10_000 - Date.now()))
+          return next
+        }
+      }
       const before = transcript.current?.pack === id ? transcript.current : undefined
-      s = await api.command('snapshot', { pack: id, rev, transcriptVersion: before?.version ?? null })
+      s = await api.command('snapshot', { pack: id, history: 'window', rev, transcriptVersion: before?.version ?? null })
       if (!current()) return
       const restored = restoreSnapshotTranscript(s, before)
       if (restored) s = restored
       else {
-        s = await api.command('snapshot', { pack: id, transcriptVersion: null })
+        s = await api.command('snapshot', { pack: id, history: 'window', transcriptVersion: null })
         if (!current()) return
       }
       if (s.deploymentMaintenance === true) {
@@ -791,7 +825,12 @@ function App() {
       if (s.unchanged === true) return
       lastRev.current = s.rev
       transcript.current = readSnapshotTranscript(s)
-      D(s)
+      const history = packHistory(id)
+      retainSnapshotHistory(history, rawSnapshot.current, s)
+      rawSnapshot.current = s
+      windowAt.current = Date.now()
+      windowPack.current = id
+      D(mergeSnapshotHistory(s, history))
       T((prev) =>
         s.threads.some((t: Row) => t.id === prev)
           ? prev
@@ -901,7 +940,7 @@ function App() {
         { duration: 900 },
       )
   }
-  function nav(id: string, event?: string) {
+  function nav(id: string, event?: string, focus = true) {
     const navigation = ++chatNavigation.current
     if(data?.threads.some((t:Row)=>t.id===id && t.peer)) {
       if(page!=='Chats'||id!==thread) previous.current.push({pack,page,thread,drawer,inspected,focus:document.activeElement as HTMLElement})
@@ -920,7 +959,7 @@ function App() {
     Page('Chats')
     T(id)
     setChatJump(event ? { key: pack + ':' + id, event } : undefined)
-    if (event) return
+    if (event || !focus) return
     requestAnimationFrame(() => {
       if (
         chatNavigation.current !== navigation || active.current !== pack ||
@@ -931,9 +970,31 @@ function App() {
       composer.current?.focus({ preventScroll: true })
     })
   }
+  function focusWolfComposer(id: string) {
+    const field = composer.current
+    if (page !== 'Chats' || thread !== id || active.current !== pack || data?.pack.id !== pack ||
+        !field?.isConnected || field.dataset.thread !== id || field.readOnly || field.matches(':disabled') ||
+        field.closest('[inert]') || document.querySelector('dialog[open]')) return
+    field.focus({ preventScroll: true })
+  }
+  function openWolfChat(id: string) {
+    if (page === 'Chats' && thread === id) {
+      focusWolfComposer(id)
+      return
+    }
+    nav(id, undefined, false)
+    wolfFocus.current = { pack, thread: id, navigation: chatNavigation.current }
+  }
+  // The rail offers only routes in the current snapshot. After navigation,
+  // focus once on the committed editor, not on a later background update.
+  useLayoutEffect(() => {
+    const intent = wolfFocus.current
+    wolfFocus.current = undefined
+    if (intent && intent.pack === pack && intent.navigation === chatNavigation.current) focusWolfComposer(intent.thread)
+  }, [pack, page, thread])
   async function openAuditDraft(target: AuditTarget, home: string, brief: string) {
     const origin = active.current
-    const snapshot = await api.command('snapshot', {pack:target.pack})
+    const snapshot = await api.command('snapshot', {pack:target.pack,history:'window'})
     await openOwnerInputs(target.pack, snapshot, E)
     if (active.current !== origin || snapshot.pack.workspace.homebase !== home || sending.current.has(target.thread) ||
         !snapshot.threads.some((row: Row) => row.id === target.thread))
@@ -992,6 +1053,7 @@ function App() {
   }
   const latestCouncilReport = (data?.councilReports ?? []).filter((r: Row) => r.session === councilSession?.id).at(-1) as Row | undefined
   const [transcriptReport, setTranscriptReport] = useState('')
+  const [openOperatorLanes, setOpenOperatorLanes] = useState<ReadonlySet<string>>(new Set())
   const councilReportKey = latestCouncilReport && pack + ':' + latestCouncilReport.id
   const councilHasResults = !!council && hasCouncilResults(latestCouncilReport?.at,
     councilHearing && { state: councilHearing.state, joined: !!councilHearing.joined, opened: councilHearing.opened }, councilSession?.phase)
@@ -1068,6 +1130,7 @@ function App() {
       (e: Row) =>
         e.thread === thread &&
         !e.hidden &&
+        !data.pinnedEvents?.has(e.id) &&
         !(e.kind === 'upload' && e.body.captionEvent) &&
         !forwardedIds.has(e.id) &&
         !e.body.heldReceipt &&
@@ -1081,6 +1144,10 @@ function App() {
   const sendingKey = sendingMessages[draftScope]
   const waitingForReceipt = !!sendingKey && !events.some(event =>
     event.author === 'owner' && (event.id === sendingKey || event.body.requestKey === sendingKey))
+  for (const [key, optimistic] of Object.entries(sendingTexts))
+    if (optimistic.thread === thread && Date.now() - optimistic.at < 60_000 &&
+        !events.some(event => event.author === 'owner' && (event.id === key || event.body.requestKey === key)))
+      events.push({ id: key, thread, author: 'owner', kind: 'text', at: optimistic.at, body: { text: optimistic.text, sending: true } })
   const conversationWork = new Map<string,Row>((data?.conversationWork ?? []).filter((task:Row)=>task.thread===thread).map((task:Row)=>[task.origin,task]))
   const conversationTurns = new Map<string,Row>(
     (data?.conversationTurns ?? []).filter((turn:Row)=>turn.thread===thread).map((turn:Row)=>[turn.id,turn]),
@@ -1264,11 +1331,35 @@ function App() {
     batch.events.push(event)
     for (const contact of contacts) if (contact) batch.members.set(contact.child, contact)
   }
+  const operatorRuns = operatorLanes(chatTimeline)
+  const operatorLaneSlot = (slot: Row, first: boolean, render: () => React.ReactNode) => {
+    const run = operatorRuns.get(slot.id)
+    if (!run) return render()
+    const open = openOperatorLanes.has(run.head)
+    if (slot.id !== run.head && !first) return open ? render() : null
+    const toggle = () => setOpenOperatorLanes(current => {
+      const next = new Set(current)
+      if (!next.delete(run.head)) next.add(run.head)
+      return next
+    })
+    return <React.Fragment key={slot.id}>
+      <OperatorLane run={run} open={open} toggle={toggle} />
+      {open && render()}
+    </React.Fragment>
+  }
+  const dockedTask = (task: Row) => task.state === 'running' && !(task.result && visibleEvents.has(task.result))
+  const dockedWork = chatTimeline.flatMap((slot: Row) => {
+    const live = slot.kind === 'live_message' ? liveMessages.get(slot.id) : undefined
+    const taskId = live?.source?.startsWith('task/') ? live.source.slice(5) : undefined
+    const task = taskId && !serialIssues.some(item => item.batch === taskId) ? liveWork.get(taskId) : undefined
+    return task && dockedTask(task) ? [{ slot, task }] : []
+  })
   const historyPageSize = 80
   const recentStart = Math.max(0, chatTimeline.length - historyPageSize)
-  const pinnedStart = historyStarts[historyKey]
+  const pinnedStart = historyStarts[historyKey] === '' ? 0 : historyStarts[historyKey]
     ? chatTimeline.findIndex(entry => entry.id === historyStarts[historyKey])
     : -1
+  const olderHistory = olderHistoryCursor(data, histories.current.get(pack) ?? new Map(), thread)
   const jumpEvent = chatJump?.key === historyKey ? chatJump.event : undefined
   const jumpIndex = jumpEvent ? chatTimeline.findIndex(entry => {
     if (entry.id === jumpEvent ||
@@ -1305,14 +1396,43 @@ function App() {
     transcriptMotion.follow(viewport)
     if (atTranscriptEnd(viewport)) finishTranscriptJump()
   }
+  async function loadHistory(target: string, o: { through?: string; reveal?: boolean } = {}) {
+    const id = pack
+    const snapshot = rawSnapshot.current
+    const history = packHistory(id)
+    const cursor = olderHistoryCursor(snapshot, history, target)
+    const key = id + ':' + target
+    if (!snapshot || !cursor || historyLoads.current.has(key)) return false
+    historyLoads.current.add(key)
+    try {
+      const page = await api.command('history', { pack: id, thread: target, before: cursor, through: o.through, limit: historyPageSize })
+      if (active.current !== id || histories.current.get(id) !== history || !addHistoryPage(history, cursor, page)) return false
+      const viewport = scroll.current
+      if (viewport && displayed.current === target) prependReading.current = captureReadingPosition(viewport)
+      if (o.reveal) setHistoryStarts(starts => ({ ...starts, [id + ':' + target]: '' }))
+      D(mergeSnapshotHistory(rawSnapshot.current ?? snapshot, history))
+      return true
+    } finally {
+      historyLoads.current.delete(key)
+    }
+  }
   function loadEarlierMessages() {
     const viewport = scroll.current
+    if (viewport && !visibleStart && olderHistory) {
+      setTranscriptFollow(false)
+      void loadHistory(thread, { reveal: true }).catch(error => E(error.message))
+      return
+    }
     if (!viewport || !visibleStart) return
     setTranscriptFollow(false)
     prependReading.current = captureReadingPosition(viewport)
     const earlier = chatTimeline[Math.max(0, visibleStart - historyPageSize)]
     setHistoryStarts(starts => ({ ...starts, [historyKey]: earlier.id }))
   }
+  useEffect(() => {
+    if (page !== 'Chats' || !thread || !olderHistory || visibleStart > 0 || chatTimeline.length >= historyPageSize) return
+    void loadHistory(thread).catch(() => {})
+  }, [pack, thread, page, olderHistory, visibleStart, chatTimeline.length])
   const queueNext = queueItems.find(item => item.workerState==='running') ?? queueItems.find(item => item.queueState==='Queued')
   const nextContact = events.findLast(event => event.kind === 'contact' && consultations.some(contact =>
     contact.child === event.task && !contact.answer && !contact.unavailable &&
@@ -1474,14 +1594,25 @@ function App() {
     if (jumpIndex >= 0) {
       if (jumpIndex < historyStart)
         setHistoryStarts(starts => ({ ...starts, [historyKey]: chatTimeline[jumpIndex].id }))
+      const folded = operatorRuns.get(jumpEvent)
+      if (folded && !openOperatorLanes.has(folded.head)) {
+        setOpenOperatorLanes(current => new Set(current).add(folded.head))
+        return
+      }
       const findRow = (id: string) => viewport.querySelector<HTMLElement>('#' + CSS.escape(id))
       const exact = findRow(jumpEvent)
       const hit = exact?.matches('.consult-anchor') ? exact.parentElement
         : exact ?? findRow(chatTimeline[jumpIndex].id)
       if (hit) revealChatMessage(hit)
+    } else if (olderHistory && !data?.events.some((event: Row) => event.id === jumpEvent)) {
+      if (historyLoads.current.has(historyKey)) return
+      const jump = chatJump
+      void loadHistory(thread, { through: jumpEvent }).then(loaded => { if (!loaded) setChatJump(current => current === jump ? undefined : current) },
+        () => setChatJump(current => current === jump ? undefined : current))
+      return
     }
     setChatJump(undefined)
-  }, [historyKey, visibleStart, chatJump, jumpIndex, page, !!data])
+  }, [historyKey, visibleStart, chatJump, jumpIndex, page, data, openOperatorLanes])
   useEffect(() => watchTranscriptMotion(() => {
     if (follow.current && scroll.current) transcriptMotion.follow(scroll.current, true)
   }), [transcriptMotion])
@@ -1564,6 +1695,20 @@ function App() {
     return()=>window.removeEventListener('keydown',escape)
   })
   const workspacePage = page==='Chats' && ch?.peer ? previous.current.findLast(l=>l.page!=='Chats')?.page : page
+  const showingTasks = workspacePage === 'Tasks' && !!data
+  useEffect(() => {
+    if (!showingTasks) return
+    let live = true
+    api.command('taskHistory', { pack }).then(
+      (archive: Row) => { if (live) setTaskArchive({ pack, tasks: archive.tasks, roots: archive.roots, replied: archive.replied }) },
+      (error: Error) => { if (live) E(error.message) })
+    return () => { live = false }
+  }, [pack, showingTasks])
+  const archive = taskArchive?.pack === pack ? taskArchive : undefined
+  const archived = new Set(archive?.tasks.map(task => task.id))
+  const taskList = archive ? [...archive.tasks.map(task => tasksById.get(task.id) ?? task), ...tasks.filter(task => !archived.has(task.id))] : tasks
+  const taskRoots = new Map<string, Row>([...(archive?.roots ?? []), ...(data?.roots ?? [])].map((root: Row) => [root.id, root]))
+  const taskReplied = new Set([...replied, ...(archive?.replied ?? [])])
 
   const formValue = (f: FormData, key: string) => String(f.get(key) ?? '')
   async function save(e: React.FormEvent<HTMLFormElement>) {
@@ -1751,8 +1896,17 @@ function App() {
               })
               key = reservation.key
               setSendingMessages(messages => ({ ...messages, [draftScope]: key }))
+              }
+            const sent = key
+            setSendingTexts(texts => ({ ...texts, [sent]: { thread, text: draft, at: Date.now() } }))
+            if (!(await act('message', {...payload, key}, true, reservation?.rejectBeforeAcceptance))) {
+              setSendingTexts(texts => {
+                const next = { ...texts }
+                delete next[sent]
+                return next
+              })
+              return
             }
-            if (!(await act('message', {...payload, key}, true, reservation?.rejectBeforeAcceptance))) return
           }
         }
         setSentMessages(messages => new Set(messages).add(key))
@@ -1764,6 +1918,11 @@ function App() {
         setReplyDrafts(drafts => drafts[draftScope] === replyDraft ? { ...drafts, [draftScope]: undefined } : drafts)
         apps.clearDraftItem()
       } catch (e) {
+        setSendingTexts(texts => {
+          const next = { ...texts }
+          delete next[key]
+          return next
+        })
         E((e as Error).message)
         return
       } finally {
@@ -1882,6 +2041,15 @@ function App() {
     : currentTask && !(currentTask.state === 'blocked' && data?.routineChat?.notices[currentTask.id]?.recoveredAt) && statusText[currentTask.state]
   const replies = [...conversationTurns.values()]
   const pendingReply = replies.find(turn => turn.state === 'running') ?? replies.find(turn => turn.state === 'queued')
+  // Personal DMs use one trailing status, preferring tracked work to a queued follow-up.
+  const directWork = ownerChat ? dockedWork.find(({ task }) => task.id === currentTask?.id) ?? dockedWork[0] : undefined
+  const directRuntimeReply = ownerChat && !directWork && !pendingReply && status === 'Working' ? currentTask : undefined
+  const pendingReplyProgress = pendingReply && (
+    <div className="work-status chat-reply-progress">
+      <Face agent={member(pendingReply.member) ?? agent} busy={pendingReply.state === 'running'} />
+      <ActivityPhrase activity={pendingReply.state} ariaLabel="Replying" />
+    </div>
+  )
   async function answerAssignment(args: Row) {
     E('')
     try {
@@ -2078,11 +2246,15 @@ function App() {
   const openingFailure = !data && packFailure?.pack === pack ? packFailure.message : undefined
   const desktopNotifications = !browser && page === 'Pack notifications' && !!data
   const connecting = localSetup && (!onboard || onboard.stage === 'connect')
+  const packColor = data?.pack?.id === pack ? data.pack.colorTheme : packs.find(p => p.id === pack)?.colorTheme
+  const packChat = !browser && !connecting && (!onboard || onboard.stage === 'done') && page === 'Chats' && pack !== commandCenterPack &&
+    !!data?.pack && data.pack.id === pack && !data.workshop && !!agent
   return (
     <>
     {connecting && <ConnectModel model={onboard?.stage === 'connect' ? onboard.model : undefined} recheck={() => setOnboardCheck(value => value + 1)} />}
     <OpenItemContext.Provider value={page==='Chats' && agent && !ch?.peer && !group && !details ? apps.openItem : null}>
-    <div className={onboard?.stage === 'alpha' ? 'pack-shell onboarding-focus' : 'pack-shell'} style={{...(onboard?.stage === 'alpha' ? {} : leftMenus.style), ...packColorStyle(data?.pack?.id === pack ? data.pack.colorTheme : packs.find(p => p.id === pack)?.colorTheme)}} inert={connecting}>
+    <div className={onboard?.stage === 'alpha' ? 'pack-shell onboarding-focus' : 'pack-shell'} data-pack-chat={packChat || undefined}
+      style={{...(onboard?.stage === 'alpha' ? {} : leftMenus.style), ...packColorStyle(packColor), ...(packChat ? packChatStyle(packColor) : {})}} inert={connecting}>
       <PacksColumn packs={packs} pack={pack} loading={loading} refresh={refreshPackRail}
         resize={leftMenus.packs}
         create={canCreatePack ? () => void newPackWithMason().catch(() => M('New Pack')) : undefined}
@@ -2150,10 +2322,8 @@ function App() {
         packOpen={drawer==='pack'}
         togglePack={()=>{setInspected('');if(drawer==='pack'&&page==='Dashboard'){closeTools();return}if(pack)goWorkspace('Dashboard');setDrawer('pack')}}
         modal={M}
-        nav={(id, latest) => {
-          if (latest) delete positions.current[pack + ':' + id]
-          nav(id)
-        }}
+        nav={nav}
+        openWolfChat={openWolfChat}
       />
       {drawer && <WorkspaceDrawer mode={drawer} page={page} pack={pack}
         current={data?.pack ?? packs.find(p => p.id === pack)}
@@ -2323,15 +2493,14 @@ function App() {
             ) : <ServerConnection />}
           </section>
         ) : !data ? (
-          <DenGate name={pack === commandCenterPack ? 'Chief' : packs.find(p => p.id === pack)?.name ?? 'Pack'}
+          <DenGate name={pack === commandCenterPack ? 'Chief chat' : packs.find(p => p.id === pack)?.name ?? 'your Pack'}
             maintenance={maintenance} failed={!!openingFailure}
-            status={maintenance ? 'Planned server maintenance. This view will open automatically when the server is ready.'
-              : openingFailure ?? 'Loading Pack data…'}>
-            {!maintenance && openingFailure && <Button onClick={() => { E(''); setPackFailure(undefined); void refresh(false, true) }}>Try again</Button>}
+            status={openingFailure ?? 'Loading Pack data…'}>
+            {openingFailure && <Button onClick={() => { E(''); setPackFailure(undefined); void refresh(false, true) }}>Try again</Button>}
           </DenGate>
         ) : page === 'Pack notifications' ? (
           <div className="panel pack-notifications-panel">
-            <PackNotifications key={pack} pack={pack} data={data} agents={agents} desktop={desktopNotifications} open={nav} refresh={refresh} />
+            <PackNotifications key={pack} pack={pack} data={data} agents={agents} desktop={desktopNotifications} maintenance={maintenance} open={nav} refresh={refresh} />
           </div>
         ) : page === 'Chats' ? (
           <>
@@ -2435,12 +2604,12 @@ function App() {
                       </button>
                     </AgentProfilePreview>
                   )}
-                  {visibleStart > 0 && (
+                  {(visibleStart > 0 || !!olderHistory) && (
                     <Button className="transcript-earlier" variant="ghost" onClick={loadEarlierMessages}>
                       Load earlier messages
                     </Button>
                   )}
-                  {chatTimeline.slice(visibleStart).map((slot, visibleIndex) => {
+                  {chatTimeline.slice(visibleStart).map((slot, visibleIndex) => operatorLaneSlot(slot, visibleIndex === 0, () => {
                     const index = visibleStart + visibleIndex
                     if (slot.kind === 'github_activity') return <GithubActivity key={slot.id} id={slot.id} body={slot.body}
                       author={member(slot.author)?.name ?? 'Wolfpack'} open={url => openReceipt({kind:'external',id:url})}/>
@@ -2494,13 +2663,19 @@ function App() {
                     const batchItems = taskId || supervisor ? serialIssues.filter(item=>item.batch===(supervisor?buildBatch:taskId)) : []
                     const liveTask = taskId && !batchItems.length ? liveWork.get(taskId) : undefined
                     const inlineResult = liveTask?.result ? visibleEvents.get(liveTask.result) : undefined
+                    if (liveTask && !inlineResult && dockedTask(liveTask)) return null
                     const e = inlineResult ?? slot
                     const messageKey = e.body.requestKey ?? e.id
                     const received = e.author === 'owner' && (sentMessages.has(messageKey) || sendingKey === messageKey)
                     const nextEvent = timeline[index + 1]
                     if (liveTask?.state === 'waiting_for_user' && liveTask.pendingInput === nextEvent?.id &&
                       nextEvent?.kind === 'card' && nextEvent.body.ownerQuestion) return null
-                    return <article
+                    const appSource = e.body.appContext?.title || e.body.appAction
+                    const retryStopped = conversationTurns.get(e.id)?.state === 'stopped'
+                    const retryConversation = e.kind === 'error' && conversationTurns.get(e.body.conversationTurn)?.state === 'failed'
+                    const renderEntry = (content: React.ReactNode) => {
+                      if (!content && !live && !batchItems.length && !appSource && !retryStopped && !retryConversation) return null
+                      return <article
                       id={slot.id}
                       key={slot.id}
                       {...(e.kind==='live_message' ? {} : messageActions.props(e))}
@@ -2511,6 +2686,7 @@ function App() {
                           ? 'arriving '
                           : '') +
                         (e.author === 'owner' ? 'mine ' : '') +
+                        (e.body.sending ? 'sending ' : '') +
                         (council && e.kind === 'text' && member(e.author) ? 'council-voice ' : '') +
                         'entry-' +
                         e.kind
@@ -2520,7 +2696,7 @@ function App() {
                       <div className="by">
                         {(!live || live.source) && member(e.author) && <Face agent={member(e.author)} />}
                         {live && !live.source ? live.app : e.author === 'owner'
-                          ? (['text', 'upload'].includes(e.kind) &&
+                          ? operatorLaneLabel(e) ?? (['text', 'upload'].includes(e.kind) &&
                              chatTimeline[index - 1]?.author === 'owner' &&
                              ['text', 'upload'].includes(chatTimeline[index - 1].kind) ? null : 'You')
                           : (member(e.author)?.name ?? e.body.guest ?? 'Wolfpack')}{e.body.routine && <>
@@ -2566,7 +2742,7 @@ function App() {
                       </div>
                       {inlineResult && <span id={inlineResult.id} aria-hidden="true"/>}
                       {!liveTask && e.kind==='text' && e.author!=='owner' && <DeliveryStatus task={e.body} />}
-                      {liveTask && <ConversationTask key={liveTask.id} task={liveTask} replyComplete={!!inlineResult} execution={tasksById.get(liveTask.id)} act={act} paused={!!data?.pack.paused}
+                      {liveTask && <ConversationTask key={liveTask.id} pack={pack} task={liveTask} replyComplete={!!inlineResult} execution={tasksById.get(liveTask.id)} act={act} paused={!!data?.pack.paused}
                         error={visibleEvents.get(liveTask.errorEvent)?.body.text}
                         switchModel={visibleEvents.get(liveTask.errorEvent)?.body.providerLimit === 'antigravity'
                           ? () => M('Conversation binding') : undefined}
@@ -2576,7 +2752,15 @@ function App() {
                       {live && !liveTask && !batchItems.length && <LiveMessage message={live} pack={pack} act={act} openChat={nav} fail={E}/>}
                       {e.body.appContext?.title && <small className="app-event-source"><PanelRight size={13}/> {e.body.appContext.title}</small>}
                       {e.body.appAction && <small className="app-event-source"><PanelRight size={13}/> {apps.list?.apps.find(a=>a.id===e.body.app)?.title??'Agent app'}</small>}
-                      {e.kind==='live_message' ? null : e.kind==='council_assessments' ? (
+                      {content}
+                      {e.kind === 'text' && messageActions.reaction(e.id)}
+                      {retryStopped &&
+                        <Button onClick={()=>act('conversationRetry',{thread,id:e.id})}>Retry stopped reply</Button>}
+                      {retryConversation &&
+                        <Button onClick={()=>act('conversationRetry',{thread,id:e.body.conversationTurn})}>Retry conversation</Button>}
+                    </article>
+                    }
+                    return renderEntry(e.kind==='live_message' ? null : e.kind==='council_assessments' ? (
                         <CouncilAssessments agents={agents} members={councilMembers} docked={e.body.session === councilSession?.id}
                           assessments={(data?.councilAssessments ?? []).filter((a: Row) => a.session === e.body.session)}
                           positions={(data?.councilPositions ?? []).filter((x: Row) => x.session === e.body.session)}
@@ -2768,6 +2952,8 @@ function App() {
                             </button>
                           )
                         })()
+                      ) : e.kind === 'dossier' ? (
+                        <DossierUpdate body={e.body} />
                       ) : e.kind === 'text' && e.body.routine && data?.routineChat?.notices[e.task] ? (
                         <RoutineNotice receipts={data.githubTriage} navigate={nav} agents={agents} draftInvestigation={draftInvestigation} event={e} notice={data.routineChat.notices[e.task]} dashboard={data.routineChat.dashboard} pack={pack} history={()=>goWorkspace('Routines',data.routineChat.notices[e.task].routine)} onError={E}/>
                       ) : e.kind === 'text' ? (
@@ -2839,8 +3025,17 @@ function App() {
                             </Button>
                           )}
                         </ChatReply>
-                      ) : (
-                        <p
+                      ) : (() => {
+                        const text = e.body.text === legacyAccountError ? 'Codex stopped before returning a complete reply.' :
+                          e.body.text === 'Root job budget exhausted' ? 'This task reached its model-call or runtime allowance.' : e.body.text ??
+                          (e.kind === 'switch' ? 'Conversation binding changed to ' + e.body.to.provider + ' / ' + e.body.to.model
+                            : e.kind === 'decision' ? 'Design decision saved' : '')
+                        const repairAgent = e.body.repairAgent && member(e.body.repairAgent)
+                        const continueTask = (e.body.budgetLimit || e.body.text === 'Root job budget exhausted') &&
+                          tasks.some(t => t.id === e.task && ['blocked','interrupted'].includes(t.state))
+                        const recoverTask = latestBlockedError?.id === e.id
+                        if (!String(text).trim() && !e.watch_action && !repairAgent && !e.body.repairWorkspace && !continueTask && !recoverTask) return null
+                        return <p
                           className={
                             'message ' + (e.kind === 'error' ? 'failure' : '')
                           }
@@ -2850,22 +3045,11 @@ function App() {
                             <time>{displayTime(e.at)}</time>
                             <button onClick={() => goWorkspace('Tasks',e.task)}>View task</button>
                           </span>}
-                          {e.body.repairAgent && member(e.body.repairAgent) && <Button onClick={() => inspect(member(e.body.repairAgent)!)}>Agent details</Button>}
+                          {repairAgent && <Button onClick={() => inspect(repairAgent)}>Agent details</Button>}
                           {e.body.repairWorkspace && <Button onClick={() => { E(''); goWorkspace('Edit Pack') }}>Repair Pack</Button>}
-                          {e.body.text === legacyAccountError ? 'Codex stopped before returning a complete reply.' :
-                            e.body.text === 'Root job budget exhausted' ? 'This task reached its model-call or runtime allowance.' : e.body.text ??
-                            (e.kind === 'switch'
-                              ? 'Conversation binding changed to ' +
-                                e.body.to.provider +
-                                ' / ' +
-                                e.body.to.model
-                              : e.kind === 'decision'
-                                ? 'Design decision saved'
-                                : '')}
-                          {(e.body.budgetLimit || e.body.text === 'Root job budget exhausted') &&
-                            tasks.some(t => t.id === e.task && ['blocked','interrupted'].includes(t.state)) &&
-                            <Button onClick={() => act('retry', { id: e.task })}>Continue task</Button>}
-                          {latestBlockedError?.id === e.id && <span className="chat-next-actions" role="group" aria-label="Task recovery">
+                          {text}
+                          {continueTask && <Button onClick={() => act('retry', { id: e.task })}>Continue task</Button>}
+                          {recoverTask && <span className="chat-next-actions" role="group" aria-label="Task recovery">
                             {e.body.providerLimit === 'antigravity' && agent &&
                               <Button onClick={() => M('Conversation binding')}>Switch work model</Button>}
                             {!e.body.budgetLimit && e.body.text !== 'Root job budget exhausted' &&
@@ -2873,14 +3057,8 @@ function App() {
                             <Button onClick={() => goWorkspace('Tasks', e.task)}>View task</Button>
                           </span>}
                         </p>
-                      )}
-                      {e.kind === 'text' && messageActions.reaction(e.id)}
-                      {conversationTurns.get(e.id)?.state==='stopped' &&
-                        <Button onClick={()=>act('conversationRetry',{thread,id:e.id})}>Retry stopped reply</Button>}
-                      {e.kind==='error' && conversationTurns.get(e.body.conversationTurn)?.state==='failed' &&
-                        <Button onClick={()=>act('conversationRetry',{thread,id:e.body.conversationTurn})}>Retry conversation</Button>}
-                    </article>
-                  })}
+                      })())
+                  }))}
                   {apps.current?.placement==='inline' && appView}
                   {council && councilSession?.phase === 'assessing' && (
                     <article className="entry entry-council_assessments">
@@ -2891,6 +3069,21 @@ function App() {
                   )}
                   {council && councilSession?.phase !== 'assessing' && <CouncilStreams agents={agents} members={councilMembers}
                     streams={(data?.councilStreams ?? []).filter((s: Row) => s.thread === thread)}/>}
+                  {dockedWork.map(({ slot, task }) => (!ownerChat || directWork?.slot.id === slot.id) && (
+                    <article key={slot.id} id={slot.id} className="entry entry-live_message entry-docked">
+                      <div className="by">{member(slot.author) && <Face agent={member(slot.author)} />}{member(slot.author)?.name ?? 'Wolfpack'}</div>
+                      <ConversationTask key={task.id} pack={pack} task={task} execution={tasksById.get(task.id)} act={act} paused={!!data?.pack.paused} liveReply={ownerChat}
+                        error={visibleEvents.get(task.errorEvent)?.body.text}
+                        details={()=>goWorkspace('Tasks',task.id)} jump={id=>nav(thread,id)}/>
+                    </article>
+                  ))}
+                  {directRuntimeReply && (
+                    <div className="entry entry-docked">
+                      <ConversationTask key={directRuntimeReply.id} pack={pack} task={directRuntimeReply} execution={directRuntimeReply} act={act} liveReply
+                        details={()=>goWorkspace('Tasks',directRuntimeReply.id)} jump={id=>nav(thread,id)}/>
+                    </div>
+                  )}
+                  {ownerChat && !directWork && pendingReplyProgress}
                   <div className="transcript-end" aria-hidden="true" />
                 </div>
                 </div>
@@ -2906,7 +3099,8 @@ function App() {
                       composer.current?.focus({ preventScroll: true })
                     }}>↓ Jump to latest</button>
                 )}
-                {status && (!pendingReply || teamWaiting || data?.pack.paused) && (
+                {status && !directRuntimeReply && !(directWork && (status === 'Working' || status === 'Pack paused')) &&
+                  (!pendingReply || teamWaiting || data?.pack.paused) && (
                   <div className="work-status">
                     <Face
                       agent={member(currentTask?.owner) ?? agent}
@@ -2920,11 +3114,7 @@ function App() {
                   </div>
                 )}
                 {waitingForReceipt && <div className="work-status" role="status">{fileBatch ? 'Uploading…' : 'Sending…'}</div>}
-                {pendingReply &&
-                  <div className="work-status chat-reply-progress">
-                    <Face agent={member(pendingReply.member) ?? agent} busy={pendingReply.state === 'running'} />
-                    <ActivityPhrase activity={pendingReply.state} ariaLabel="Replying" />
-                  </div>}
+                {!ownerChat && pendingReplyProgress}
                 {data?.resident?.thread===thread && <PackResidentPanel state={data.resident} paused={!!data.pack.paused}
                   act={act} openChat={nav} openProcedure={id=>goWorkspace('Knowledge',id)}/>}
                 {messageActions.undo}
@@ -3166,18 +3356,18 @@ function App() {
                 >
                   {data?.pack.paused ? 'Resume Pack' : 'Pause Pack'}
                 </Button>
-                {!tasks.length && <p>No tasks yet.</p>}
-                {[...tasks].reverse().map((t) => (
+                {!taskList.length && <p>No tasks yet.</p>}
+                {[...taskList].reverse().map((t) => (
                   <section className="card" id={'task-'+t.id} ref={node=>{if(node && destination.page==='Tasks' && destination.section===t.id && node.dataset.opened!==String(destination.key)){node.dataset.opened=String(destination.key);node.scrollIntoView({block:'center'})}}} key={t.id}>
                     <span className="eyebrow">
                       {member(t.owner)?.name} ·{' '}
                       {t.state === 'completed' &&
-                      replied.has(t.id + '/' + t.owner)
+                      taskReplied.has(t.id + '/' + t.owner)
                         ? 'Replied'
                         : t.state.replaceAll('_', ' ')}{' '}
                       ·{' '}
                       {(() => {
-                        const root = data?.roots.find((r: Row) => r.id === t.root)
+                        const root = taskRoots.get(t.root)
                         if (!root) return null
                         return root.requests + (root.request_limit == null ? '' : '/' + root.request_limit * root.budget_windows) + ' model calls or native turns used'
                       })()}
@@ -3190,17 +3380,17 @@ function App() {
                       <p>{t.criteria}</p>
                     )}
                     <Button onClick={() => nav(t.thread)}>Open chat</Button>{' '}
-                    {t.state === 'completed' && t.owner !== data.workshop?.dexter && replied.has(t.id + '/' + t.owner) && (
+                    {t.state === 'completed' && t.owner !== data.workshop?.dexter && taskReplied.has(t.id + '/' + t.owner) && (
                       <Button onClick={() => setReviewTask(t.id)}>Review with Dexter</Button>
                     )}
                     {consultations.some(
                       (c) => c.child === t.id && c.answer && !c.continuation,
                     ) &&
-                      !data?.roots.find((r: Row) => r.id === t.root)
+                      !taskRoots.get(t.root)
                         ?.cancelled && (
                         <Button
                           onClick={() => {
-                            const origin = tasks.find((x) => x.id === t.parent)
+                            const origin = taskList.find((x) => x.id === t.parent)
                             if (origin)
                               void act('finishConsultation', {
                                 id: t.id,

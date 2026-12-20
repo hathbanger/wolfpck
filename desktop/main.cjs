@@ -23,10 +23,10 @@ const path = require('node:path'),
   fs = require('node:fs'),
   crypto = require('node:crypto')
 const { pathToFileURL } = require('node:url')
-const { execFile } = require('node:child_process')
+const { execFile, execFileSync } = require('node:child_process')
 const execHost = require('node:util').promisify(execFile)
 process.umask(0o077)
-const { captureDesktop } = require('./desktop-proof.cjs')
+const { captureDesktop,showDesktopPreview,confirmDesktopPreview,closeDesktopPreview,abandonUnconfirmedDesktopPreviews } = require('./desktop-proof.cjs')
 const { desktopNotifications, chiefRoute } = require('./notifications.cjs')
 const { pairedProfile, deviceConnection } = require('./pairing.cjs')
 const { readProviderEnvFile } = require('../runtime/provider-env-file.cjs')
@@ -36,9 +36,25 @@ const explicitProfile = process.env.WOLFPACK_PROFILE
 // The locally assembled Mac bundle keeps Electron's executable name, so it can
 // report isPackaged=false even when loading its bundled Resources/app.
 const bundledApp = app.isPackaged || path.resolve(app.getAppPath()) === path.resolve(process.resourcesPath, 'app')
-const savedProfile = !explicitProfile && bundledApp && process.platform === 'darwin'
-  ? systemPreferences.getUserDefault('WolfpackProfilePath', 'string')
+const profilePreference = 'WolfpackProfilePath'
+const useMacProfilePreference = !explicitProfile && bundledApp && process.platform === 'darwin'
+const currentSavedProfile = useMacProfilePreference
+  ? systemPreferences.getUserDefault(profilePreference, 'string')
   : ''
+function readMacPlistString(file, key) {
+  try {
+    return execFileSync('/usr/bin/plutil', ['-extract', key, 'raw', '-expect', 'string', '-n', '-o', '-', '--', file], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 1000, killSignal: 'SIGKILL', maxBuffer: 16 * 1024,
+    })
+  } catch { return '' }
+}
+// Only the canonical bundle inherits the old local bundle's explicit choice.
+// A missing preference is not a request to search for other profiles.
+const legacyProfile = useMacProfilePreference && !currentSavedProfile &&
+  readMacPlistString(path.resolve(process.resourcesPath, '../Info.plist'), 'CFBundleIdentifier') === 'app.wolfpck.wolfpack'
+  ? readMacPlistString(path.join(app.getPath('home'), 'Library/Preferences/local.wolfpack.desktop.plist'), profilePreference)
+  : ''
+const savedProfile = currentSavedProfile || legacyProfile
 let savedProfileAvailable = !savedProfile
 if (savedProfile && path.isAbsolute(savedProfile)) {
   try { savedProfileAvailable = fs.statSync(savedProfile).isDirectory() } catch {}
@@ -100,6 +116,7 @@ if (!app.requestSingleInstanceLock()) {
   app.exit()
   return
 }
+if (legacyProfile) systemPreferences.setUserDefault(profilePreference, 'string', legacyProfile)
 let tray,
   server,
   win,
@@ -347,6 +364,9 @@ const useWindowPilot = require('./window-pilot.cjs').windowPilot({
 })
 const desktopOps = {
   desktopCapture: (args, signal) => captureDesktop(args, signal),
+  desktopPreviewShow: (args,signal) => showDesktopPreview(args,signal),
+  desktopPreviewConfirm: (args,signal) => confirmDesktopPreview(args,signal),
+  desktopPreviewClose: (args) => closeDesktopPreview(args),
   desktopApp: (args, signal, takeCredential) => args.action === 'attestChiefNativeX' ? attestChiefNativeX(args,signal)
     : args.app === 'chrome' ? useChrome.use(args, signal)
     : args.app === 'window-pilot' ? useWindowPilot.use(args, signal)
@@ -443,7 +463,12 @@ async function start() {
       if (!Object.hasOwn(desktopOps, op)) throw Error('Unsupported broker request')
       return desktopOps[op](args, signal, takeCredential)
     },
-    onExit: () => appFrames.clear(),
+    onBrokerDeliveryFailure: (op,args,reply) => {
+      if (op==='desktopPreviewShow' || op==='desktopPreviewConfirm') closeDesktopPreview(args)
+      if (op==='desktopCapture' && reply?.result?.pendingPreview) closeDesktopPreview({id:reply.result.pendingPreview})
+    },
+    onDisconnect: abandonUnconfirmedDesktopPreviews,
+    onExit: () => { appFrames.clear(); abandonUnconfirmedDesktopPreviews() },
   })
 }
 async function backend() {

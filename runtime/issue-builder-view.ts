@@ -113,13 +113,17 @@ export function consultedIssueBuild(p:Pack, task:string, member:string) {
 
 // Isolated builders prepare a single issue. The backlog lead owns escalation
 // and can decide whether anything actually needs the owner’s input.
-export function holdBuilderQuestion(p:Pack, task:Row, question:string) {
-  const build=p.rows(`select i.batch,i.url,a.name lead from issue_batch_items i
+export function builderQuestionLead(p:Pack, task:Row) {
+  return p.rows(`select i.batch,i.url,a.name lead from issue_batch_items i
     join issue_batch_parallel q on q.batch=i.batch join tasks parent on parent.id=i.batch
     join roots r on r.id=parent.root join active_agents a on a.id=parent.owner
     where i.worker=? and i.closed_at is null and parent.state='waiting_for_teammate' and r.cancelled=0
     and (i.worker in (select task from issue_build_tasks) or ? in (select member from issue_build_members))`,
   task.id,task.owner)[0]
+}
+
+export function holdBuilderQuestion(p:Pack, task:Row, question:string) {
+  const build=builderQuestionLead(p,task)
   if (!build || !['running','waiting_for_input'].includes(task.state)) return
   const detail='This build needs '+build.lead+'’s review.'
   p.run('insert or ignore into issue_batch_holds values(?,?,?)',build.batch,build.url,detail)

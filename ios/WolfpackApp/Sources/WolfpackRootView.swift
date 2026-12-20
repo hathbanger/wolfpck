@@ -18,11 +18,14 @@ struct WolfpackRootView: View {
     @State private var searchPreferences = WolfpackPackChatSearch.Preferences()
     @State private var searchResult: ChatPosition?
     @State private var snapshot: PackSnapshot?
-    @State private var showsHome = true
+    @State private var navigationRoute = PushMenuRoute.home
+    @State private var pushMenuRequest: PushMenuRequest?
+    @State private var pushMenuInMotion = false
     @State private var homeTab = MobileHomeTab.chats
     @State private var externalForwardAttempts: [ExternalForward.Source: ExternalForwardAttempt] = [:]
     @State private var packDetailsReturnToHome = false
     @State private var chiefPack: WolfpackKit.Pack?
+    @State private var workshopCostPack: WolfpackKit.Pack?
     @State private var showsChatDirectory = false
     @State private var showsSavedMessages = false
     @State private var savedMessageRefs: [SavedChatMessage]?
@@ -32,6 +35,8 @@ struct WolfpackRootView: View {
     @State private var changingSavedMessages: Set<SavedChatMessage.Key> = []
     @State private var homePack: WolfpackKit.Pack?
     @State private var homePage: PackHomeView.Page = .overview
+    @State private var teamProfile: String?
+    @State private var packHomeFromChatProfile = false
     @State private var showingArchivedAgents = false
     @State private var archiveFeedback: String?
     @State private var agentToEdit: Agent?
@@ -81,6 +86,8 @@ struct WolfpackRootView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let chiefPackID = "c65a3e02-37a5-43ad-bd53-805b2135f045"
 
@@ -239,7 +246,8 @@ struct WolfpackRootView: View {
         .task(id: savedLoadAttempt) { await loadSavedMessageRefs() }
         .modifier(WolfpackPanel(isPresented: Binding(
             get: { homePack != nil && !showsChatDirectory }, set: { if !$0 { closePackHome() } }
-        ), palette: palette, edge: .trailing, maxWidth: .infinity, inset: 0) {
+        ), palette: palette, edge: packHomeFromChatProfile && layoutDirection == .rightToLeft ? .leading : .trailing,
+           maxWidth: .infinity, inset: 0) {
             if let pack = homePack, selectedPack?.id == pack.id {
                 PackHomeView(pack: pack, client: model.client, snapshot: snapshot, members: members,
                              unread: unreadLedger?.counts(pack: pack.id) ?? [:], palette: palette,
@@ -325,10 +333,13 @@ struct WolfpackRootView: View {
                              } : nil,
                              showingArchivedAgents: $showingArchivedAgents,
                              archiveFeedback: $archiveFeedback,
-                             page: $homePage)
+                             page: $homePage, teamProfile: $teamProfile)
                     .id(pack.id)
             }
         })
+        .onChange(of: homePage) { _, page in
+            if page != .team { teamProfile = nil }
+        }
         .alert("Couldn’t open message", isPresented: Binding(
             get: { notificationError != nil }, set: { if !$0 { notificationError = nil } }
         )) { Button("OK", role: .cancel) {} } message: { Text(notificationError ?? "") }
@@ -546,49 +557,61 @@ struct WolfpackRootView: View {
         return (loadedPacks ? selectedPack?.id ?? "" : "") + "/" + String(connectionAttempt)
     }
 
-    private var allowsPackNavigation: Bool {
-        !showsHome && !showsSettings && !showsLibrary
-            && !showsSavedMessages && modelTarget == nil && setup == nil && workspaceEditor == nil
-            && agentToEdit == nil && agentNote == nil && openingPack == nil
+    private var showsHome: Bool { navigationRoute != .chat }
+
+    private var allowsPackNavigation: Bool { !showsHome && !pushMenuInMotion && !hasRootPanel }
+
+    private var hasRootPanel: Bool {
+        showsSettings || showsLibrary || showsSavedMessages || modelTarget != nil || setup != nil
+            || workspaceEditor != nil || agentToEdit != nil || agentNote != nil || openingPack != nil
+            || externalPack != nil
     }
 
     private var mainSurface: some View {
-        ZStack {
-            MobileHomeView(client: model.client, palette: palette, admin: session.device.role == "admin",
-                           canManage: canCreatePack, visible: showsHome, cachedPacks: packs,
-                           resumeCachedChat: showingChatPreview && member != nil ? { showsHome = false } : nil,
-                           unread: { pack, thread in unreadLedger?.count(pack: pack, thread: thread) ?? 0 },
-                           openChat: openCenterChat, openPack: requestPackSwitch,
-                           updatePacks: { updated in
-                               packs = updated
-                               if let current = selectedPack, let fresh = updated.first(where: { $0.id == current.id }) {
-                                   selectedPack = fresh
-                               }
-                           },
-                           createPack: { setup = .pack },
-                           settings: { settingsPage = .settings; showsSettings = true },
-                           signedOut: { await model.signOut() }, peoplePending: $peoplePending, tab: $homeTab)
-            .opacity(showsHome ? 1 : 0)
-            .allowsHitTesting(showsHome)
-            .accessibilityHidden(!showsHome)
-            if !showsHome {
-                if member == nil || snapshot == nil {
-                    VStack(spacing: 0) {
-                        HStack {
-                            Button(action: openGlobalMenu) { Label(homeTab.rawValue, systemImage: "chevron.left") }
-                                .frame(minHeight: 44)
-                            Spacer()
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 16)
-                        .foregroundStyle(palette.accent)
-                        chatWorkspace
-                    }
-                    .background(palette.canvas)
-                } else {
-                    chatWorkspace
+        PushMenuWorkspace(route: navigationRoute,
+                          allowsDrag: scenePhase == .active && !hasRootPanel && homePack == nil && !showsChatDirectory,
+                          request: pushMenuRequest, inMotion: $pushMenuInMotion,
+                          setMenuOpen: setPushMenuOpen, gestureBegan: cancelPackSwitch,
+                          menuBottomSurface: canCreatePack ? palette.surface : nil,
+                          menu: globalMenu, chat: workspace)
+        .background(palette.canvas.ignoresSafeArea())
+    }
+
+    private var globalMenu: some View {
+        MobileHomeView(client: model.client, palette: palette, admin: session.device.role == "admin",
+                       canManage: canCreatePack, visible: showsHome, canNavigate: { showsHome && !pushMenuInMotion }, cachedPacks: packs,
+                       resumeCachedChat: showingChatPreview && member != nil ? { navigate(to: .chat) } : nil,
+                       backToConversation: navigationRoute == .home ? nil : { pushMenuRequest = .init(destination: .close) },
+                       unread: { pack, thread in unreadLedger?.count(pack: pack, thread: thread) ?? 0 },
+                       openChat: { try await openCenterChat($0, animateMenuSelection: true) },
+                       openPack: { if showsHome && !pushMenuInMotion { requestPackSwitch($0) } },
+                       updatePacks: { updated in
+                           packs = updated
+                           if let current = selectedPack, let fresh = updated.first(where: { $0.id == current.id }) {
+                               selectedPack = fresh
+                           }
+                       },
+                       createPack: { if showsHome && !pushMenuInMotion { setup = .pack } },
+                       settings: { if showsHome && !pushMenuInMotion { settingsPage = .settings; showsSettings = true } },
+                       signedOut: { await model.signOut() }, peoplePending: $peoplePending, tab: $homeTab)
+    }
+
+    @ViewBuilder private var workspace: some View {
+        if member == nil || snapshot == nil {
+            VStack(spacing: 0) {
+                HStack {
+                    Button(action: openGlobalMenu) { Label(homeTab.rawValue, systemImage: "chevron.left") }
+                        .frame(minHeight: 44)
+                    Spacer()
                 }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .foregroundStyle(palette.accent)
+                chatWorkspace
             }
+            .background(palette.canvas)
+        } else {
+            chatWorkspace
         }
     }
 
@@ -602,6 +625,26 @@ struct WolfpackRootView: View {
     }
 
     private func openGlobalMenu() {
+        guard navigationRoute == .chat else { return }
+        if member != nil && snapshot != nil {
+            pushMenuRequest = .init(destination: .open)
+        } else {
+            setPushMenuOpen(true)
+        }
+    }
+
+    private func navigate(to route: PushMenuRoute) {
+        // An external navigation can supersede a gesture even when the route hasn't changed yet.
+        pushMenuRequest = .init(destination: .synchronize)
+        navigationRoute = route
+    }
+
+    private func setPushMenuOpen(_ open: Bool) {
+        guard open else {
+            if navigationRoute == .menu { navigationRoute = .chat }
+            return
+        }
+        guard navigationRoute == .chat else { return }
         model.drafts.flush()
         cancelPackSwitch()
         cancelNotificationOpening()
@@ -609,7 +652,7 @@ struct WolfpackRootView: View {
         showsSavedMessages = false
         homePack = nil
         packDetailsReturnToHome = false
-        showsHome = true
+        navigationRoute = member != nil && snapshot != nil ? .menu : .home
     }
 
     private func closePackHome() {
@@ -619,7 +662,9 @@ struct WolfpackRootView: View {
     }
 
     private func openPackHome(_ pack: WolfpackKit.Pack, page: PackHomeView.Page = .overview,
-                              returnToHome: Bool = false) {
+                              returnToHome: Bool = false, profile: String? = nil) {
+        teamProfile = profile
+        packHomeFromChatProfile = profile != nil
         homePage = page
         homePack = pack
         packDetailsReturnToHome = returnToHome
@@ -742,6 +787,7 @@ struct WolfpackRootView: View {
                 canSend: session.device.role != "viewer" && timeline.thread != nil && timeline.thread?.surface == nil && !loadingOutbox,
                 isReadOnly: session.device.role == "viewer",
                 location: chatLocation, notificationReveal: notificationReveal, chatSwitcherEnabled: !showingChatPreview,
+                navigationActive: !showsHome,
                 unreadMembers: unreadMembers, unreadGroups: unread,
                 chatDirectory: showingChatPreview ? nil : directorySource(in: snapshot, direct: direct, groups: groups),
                 pinnedChats: showingChatPreview ? nil : pinnedChatsBinding(pack: pack.id),
@@ -755,6 +801,7 @@ struct WolfpackRootView: View {
                 firstUnread: firstUnread(pack: pack.id, thread: timeline.thread?.id),
                 readRevision: unreadReadRevision(pack: pack.id, thread: timeline.thread?.id, snapshot: snapshot),
                 packSearch: showingChatPreview ? nil : packChatSearch(pack: pack, thread: timeline.thread?.id, snapshot: snapshot),
+                earlier: showingChatPreview ? nil : earlierMessages(pack: pack.id, thread: timeline.thread?.id, in: snapshot),
                 notice: loadError ?? outboxLoadError ?? (showingChatPreview ? "Showing recent messages" :
                     reconnecting ? (showsRecovery ? "Reconnecting…" : nil) : model.error)
                     ?? (timeline.thread?.surface == "slack" ? "Slack conversation" : nil),
@@ -765,9 +812,13 @@ struct WolfpackRootView: View {
                     settingsPreview = nil
                     showsSettings = true
                 },
+                openWolfProfile: chatProfileAction(pack: pack, timeline: timeline, isGroup: group != nil),
                 actions: chatActions(pack: pack, timeline: timeline, isGroup: group != nil)
             )
             .id(pack.id + "/" + (timeline.thread?.id ?? member.id))
+            .task(id: historyTarget(pack: pack.id, thread: timeline.thread?.id, in: snapshot)) {
+                await loadHistory(to: historyTarget(pack: pack.id, thread: timeline.thread?.id, in: snapshot))
+            }
         } else if let loadError {
             WolfpackLoading(palette: palette, status: loadError,
                             actionTitle: "Retry", action: { connectionAttempt += 1 })
@@ -785,6 +836,62 @@ struct WolfpackRootView: View {
             PackSetupWelcome(palette: palette, actionTitle: canAddAgent ? "Add an agent" : nil,
                              title: pack.name, detail: "This Pack has no agents yet.",
                              action: { setup = .agent(pack.id) }, secondaryTitle: "Open Pack Home", secondary: { openPackHome(pack) })
+        }
+    }
+
+    private func chatProfileAction(pack: WolfpackKit.Pack, timeline: PackTimeline, isGroup: Bool) -> (() -> Void)? {
+        let wolf = timeline.member
+        guard session.device.role != "viewer", !showingChatPreview, !isGroup, !wolf.isOutsideAgent,
+              let thread = timeline.thread, thread.peer == nil, thread.surface == nil,
+              personalThreads(in: timeline.snapshot)[wolf.id]?.id == thread.id,
+              timeline.snapshot.agents.contains(where: { $0.id == wolf.id }) else { return nil }
+        return {
+            guard allowsPackNavigation, homePack == nil, !showsChatDirectory, !showingChatPreview,
+                  selectedPack?.id == pack.id, let snapshot, let member, member.id == wolf.id,
+                  PackTimeline(snapshot: snapshot, member: member, selectedThread: selectedWorkThread,
+                               receivedMessages: []).thread?.id == thread.id,
+                  personalThreads(in: snapshot)[wolf.id]?.id == thread.id,
+                  snapshot.agents.contains(where: { $0.id == wolf.id }) else { return }
+            openPackHome(pack, page: .team, profile: wolf.id)
+        }
+    }
+
+    private struct HistoryTarget: Hashable {
+        let pack: String
+        let thread: String
+        let entry: String
+    }
+
+    private func earlierMessages(pack: String, thread: String?, in current: PackSnapshot) -> (() async -> Void)? {
+        guard let thread, current.olderCursors[thread] != nil else { return nil }
+        return {
+            do {
+                guard let value = try await model.client.olderMessages(pack: pack, thread: thread),
+                      selectedPack?.id == pack, !showingChatPreview else { return }
+                snapshot = value
+            } catch WolfpackError.signedOut {
+                await model.signOut()
+            } catch {
+                notificationError = "Earlier messages could not load. Try again."
+            }
+        }
+    }
+
+    private func historyTarget(pack: String, thread: String?, in current: PackSnapshot) -> HistoryTarget? {
+        guard !showingChatPreview, let thread, current.olderCursors[thread] != nil, let entry = chatLocation?.entry,
+              !current.events.contains(where: { $0.id == entry && $0.thread == thread }) else { return nil }
+        return .init(pack: pack, thread: thread, entry: entry)
+    }
+
+    private func loadHistory(to target: HistoryTarget?) async {
+        guard let target else { return }
+        let loaded = try? await model.client.messages(pack: target.pack, thread: target.thread, through: target.entry)
+        guard !Task.isCancelled, selectedPack?.id == target.pack, chatLocation?.entry == target.entry else { return }
+        if let loaded, loaded.events.contains(where: { $0.id == target.entry && $0.thread == target.thread && $0.hidden != 1 }) {
+            snapshot = loaded
+        } else if chatLocation?.resumesReading == true {
+            rememberReading(nil, pack: target.pack, thread: target.thread)
+            chatLocation = firstUnread(pack: target.pack, thread: target.thread).map { .init(entry: $0, catchUp: true) }
         }
     }
 
@@ -912,11 +1019,21 @@ struct WolfpackRootView: View {
             set: { if selectedPack?.id == pack.id { searchPreferences = $0 } }
         )
         let returnAnchor = searchResult.flatMap { $0.thread == thread ? $0.entry : nil }
-        return .init(revision: snapshot.rev, preferences: preferences, returnAnchor: returnAnchor, read: {
-            PackChatSearch.messages(in: snapshot, members: people)
-        }) { thread, entry in
-            guard selectedPack?.id == pack.id, let current = self.snapshot,
-                  current.events.contains(where: { $0.id == entry && $0.thread == thread && $0.hidden != 1 }) else { return false }
+        let client = model.client
+        let read: @Sendable () -> [WolfpackPackChatSearch.Message] = { PackChatSearch.messages(in: snapshot, members: people) }
+        var remote: (@Sendable (String) async -> [WolfpackPackChatSearch.Message])?
+        if !snapshot.olderCursors.isEmpty {
+            let id = pack.id
+            remote = { term in
+                let matches: [ChatHistoryMatch]
+                do { matches = try await client.searchMessages(pack: id, query: term) } catch { matches = [] }
+                return PackChatSearch.messages(matching: matches, in: snapshot, members: people)
+            }
+        }
+        return .init(revision: snapshot.rev, preferences: preferences, returnAnchor: returnAnchor, read: read, remote: remote) { thread, entry in
+            guard selectedPack?.id == pack.id, let current = self.snapshot else { return false }
+            let loaded = current.events.contains { $0.id == entry && $0.thread == thread && $0.hidden != 1 }
+            guard loaded || current.olderCursors[thread] != nil else { return false }
             let direct = personalThreads(in: current).values.first { $0.id == thread }
             let group = PackChatGroups.groups(in: current, members: members).first { $0.id == thread }
             guard let owner = direct?.owner ?? group?.members.first?.id,
@@ -1035,6 +1152,8 @@ struct WolfpackRootView: View {
                 unreadLedger?.markRead(pack: pack.id, thread: thread.id)
             },
             rememberReading: showingChatPreview ? nil : { entry in
+                // A covered viewport cannot write or clear its checkpoint. Snapshot and history validation still can.
+                guard !showsHome, !pushMenuInMotion else { return }
                 rememberReading(entry, pack: pack.id, thread: source?.id)
             },
             send: { text, quote in
@@ -1248,7 +1367,7 @@ struct WolfpackRootView: View {
             Button {
                 showsLibrary = false
                 showsSettings = false
-                showsHome = false
+                navigate(to: .chat)
                 openChat(member: alert.member, entry: alert.id)
             } label: {
                 HStack {
@@ -1316,7 +1435,9 @@ struct WolfpackRootView: View {
         packs = [cached.pack]
         selectedPack = cached.pack
         if session.device.role == "admin", cached.pack.id == Self.chiefPackID { chiefPack = cached.pack }
-        snapshot = cached.snapshot
+        let full = await model.startupCache.loadSnapshot(pack: cached.pack.id, in: startupScope)
+        guard !Task.isCancelled, selectedPack?.id == cached.pack.id else { return }
+        snapshot = full.flatMap { value in value.threads.contains { $0.id == cached.thread.id } ? value : nil } ?? cached.snapshot
         selectedMember = cached.thread.owner
         selectedWorkThread = cached.thread.id
         if lastThreadByPack?[cached.pack.id] == nil { lastThreadByPack?[cached.pack.id] = cached.thread.id }
@@ -1344,12 +1465,13 @@ struct WolfpackRootView: View {
                 unreadLedger?.retain(packs: activePacks)
                 readingPositions = readingPositions?.filter { activePacks.contains($0.key) }
                 lastThreadByPack = lastThreadByPack?.filter {
-                    activePacks.contains($0.key) || (session.device.role == "admin" && $0.key == Self.chiefPackID)
+                    activePacks.contains($0.key) || (session.device.role == "admin" && ($0.key == Self.chiefPackID || $0.key == workshopCostPack?.id))
                 }
                 if let selected = selectedPack, let updated = available.first(where: { $0.id == selected.id }) {
                     selectedPack = updated
-                } else if selectedPack?.id == chiefPack?.id, chiefPack != nil, session.device.role == "admin" {
-                    // Chief has his own reserved workspace outside the project directory.
+                } else if let selected = selectedPack, session.device.role == "admin",
+                          selected.id == chiefPack?.id || selected.id == workshopCostPack?.id {
+                    // The owner can open verified cost-evidence chats outside the project directory.
                 } else {
                     await discardChatPreview()
                     guard !Task.isCancelled else { return }
@@ -1459,6 +1581,18 @@ struct WolfpackRootView: View {
     }
 
     private func loadPackForSwitch(_ id: String, attempt: Int) async {
+        if id != selectedPack?.id, let pack = packs.first(where: { $0.id == id }) {
+            var first = await model.startupCache.loadSnapshot(pack: id, in: startupScope)
+            if first == nil, !Task.isCancelled, openingPack == id, packSwitchAttempt == attempt {
+                first = try? await model.client.chatList(pack: id)
+            }
+            if let first, !Task.isCancelled, openingPack == id, packSwitchAttempt == attempt, id != selectedPack?.id {
+                selectPack(id, initialSnapshot: first)
+                showingChatPreview = true
+                finishPackSwitch(pack)
+                return
+            }
+        }
         do {
             let result = try await model.client.snapshot(pack: id, rev: nil)
             guard !Task.isCancelled, openingPack == id, packSwitchAttempt == attempt else { return }
@@ -1509,12 +1643,12 @@ struct WolfpackRootView: View {
         openingPack = nil
         packError = nil
         showsChatDirectory = false
-        showsHome = false
+        navigate(to: .chat)
         openPackHome(pack, returnToHome: true)
     }
 
     private func selectPack(_ id: String, initialSnapshot: PackSnapshot? = nil) {
-        guard selectedPack?.id != id, let pack = packs.first(where: { $0.id == id }) ?? (chiefPack?.id == id ? chiefPack : nil) else { return }
+        guard selectedPack?.id != id, let pack = packs.first(where: { $0.id == id }) ?? (chiefPack?.id == id ? chiefPack : nil) ?? (workshopCostPack?.id == id ? workshopCostPack : nil) else { return }
         model.drafts.flush()
         showsChatDirectory = false
         showsSavedMessages = false
@@ -1559,25 +1693,40 @@ struct WolfpackRootView: View {
         return PackChatGroups.groups(in: value, members: roster).contains(where: { $0.id == id }) ? thread : nil
     }
 
-    private func openCenterChat(_ target: CommandCenterHome.Target) async throws {
+    private func openCenterChat(_ target: CommandCenterHome.Target, animateMenuSelection: Bool = false) async throws {
+        if animateMenuSelection && (!showsHome || pushMenuInMotion) { throw CancellationError() }
         cancelPackSwitch()
         let attempt = packSwitchAttempt
+        let openingTab = homeTab
         let result: SnapshotResult
         do {
             result = try await model.client.snapshot(pack: target.pack)
         } catch {
+            if animateMenuSelection, packSwitchAttempt != attempt || homeTab != openingTab { throw CancellationError() }
             guard !Task.isCancelled, packSwitchAttempt == attempt else { return }
             throw error
         }
+        if animateMenuSelection, packSwitchAttempt != attempt || homeTab != openingTab { throw CancellationError() }
         guard !Task.isCancelled, packSwitchAttempt == attempt else { return }
+        if animateMenuSelection && (!showsHome || pushMenuInMotion) { throw CancellationError() }
         guard case .snapshot(let value) = result,
               let thread = value.threads.first(where: { $0.id == target.thread }),
               value.agents.contains(where: { $0.id == thread.owner }) else { throw WolfpackError.invalidResponse }
         if !packs.contains(where: { $0.id == target.pack }) {
-            guard session.device.role == "admin", value.raw["pack"]?["name"]?.string == "Command Center" else {
-                throw WolfpackError.invalidResponse
+            guard session.device.role == "admin" else { throw WolfpackError.invalidResponse }
+            if target.pack == Self.chiefPackID, value.raw["pack"]?["name"]?.string == "Command Center" {
+                chiefPack = .init(id: target.pack, name: "Command Center")
+            } else {
+                let cost = try await model.client.commandCenterCost()
+                guard !Task.isCancelled, packSwitchAttempt == attempt,
+                      !animateMenuSelection || homeTab == openingTab else { throw CancellationError() }
+                // The aggregate cost endpoint authorizes exact Meter or recorded Gauge destinations.
+                let meter = cost.meter?.target.pack == target.pack && cost.meter?.target.thread == target.thread
+                let evaluation = cost.evaluations?.contains { $0.target.pack == target.pack && $0.target.thread == target.thread } == true
+                guard meter || evaluation,
+                      let name = value.raw["pack"]?["name"]?.string else { throw WolfpackError.invalidResponse }
+                workshopCostPack = .init(id: target.pack, name: name)
             }
-            chiefPack = .init(id: target.pack, name: "Command Center")
         }
         if selectedPack?.id == target.pack {
             snapshot = value
@@ -1586,10 +1735,14 @@ struct WolfpackRootView: View {
             reconcileOutgoing(pack: target.pack, snapshot: value)
         } else { selectPack(target.pack, initialSnapshot: value) }
         guard selectedPack?.id == target.pack else { throw WolfpackError.invalidResponse }
-        showsHome = false
-        showsChatDirectory = false
         homePack = nil
-        openChat(member: thread.owner, thread: thread.id, entry: target.event, catchUp: true)
+        openChat(member: thread.owner, thread: thread.id, entry: target.event, catchUp: true, updateNavigationRoute: false)
+        // Prepare the transcript offscreen; only the presentation position animates.
+        if animateMenuSelection, navigationRoute == .menu {
+            pushMenuRequest = .init(destination: .close)
+        } else {
+            navigate(to: .chat)
+        }
     }
 
     private func openNotification(_ destination: RemoteNotifications.Destination) async {
@@ -1650,6 +1803,7 @@ struct WolfpackRootView: View {
             chiefPack = .init(id: destination.pack, name: "Command Center")
         }
         let entry = value.events.first { $0.id == destination.event && $0.thread == thread.id && $0.hidden != 1 }?.id
+            ?? (value.olderCursors[thread.id] != nil ? destination.event : nil)
         if selectedPack?.id == destination.pack {
             snapshot = value
             showingChatPreview = false
@@ -1663,7 +1817,7 @@ struct WolfpackRootView: View {
         showsSettings = false
         homePack = nil
         showsLibrary = false
-        showsHome = false
+        navigate(to: .chat)
         notificationReveal = destination.id
         openChat(member: thread.owner, thread: thread.id, entry: entry, catchUp: true)
         if entry == nil { notificationError = "This message is no longer visible. Its conversation is open." }
@@ -1716,10 +1870,11 @@ struct WolfpackRootView: View {
     }
 
     private func openChat(member: String, thread: String? = nil, entry: String? = nil,
-                          quoteTrail: [ChatPosition] = [], catchUp: Bool = false, showsConsultationReplies: Bool = false) {
+                          quoteTrail: [ChatPosition] = [], catchUp: Bool = false, showsConsultationReplies: Bool = false,
+                          updateNavigationRoute: Bool = true) {
         cancelNotificationOpening()
         model.drafts.flush()
-        showsHome = false
+        if updateNavigationRoute { navigate(to: .chat) }
         packDetailsReturnToHome = false
         showsChatDirectory = false
         showsSavedMessages = false
@@ -1774,6 +1929,8 @@ struct WolfpackRootView: View {
             snapshot = value
             showingChatPreview = false
             unreadLedger?.receive(pack: id, snapshot: value)
+            let raw = value.raw, scope = startupScope, cache = model.startupCache
+            Task { await cache.saveSnapshot(raw, pack: id, in: scope) }
             if wasPreview, let thread = selectedWorkThread, resumableThread(thread, in: value) == nil {
                 lastThreadByPack?[id] = nil
                 selectedWorkThread = nil
@@ -1793,7 +1950,7 @@ struct WolfpackRootView: View {
             }
             if let member, let thread = PackTimeline(snapshot: value, member: member, selectedThread: selectedWorkThread,
                                                      receivedMessages: []).thread {
-                if let position = readingPositions?[id]?[thread.id],
+                if let position = readingPositions?[id]?[thread.id], value.olderCursors[thread.id] == nil,
                    !value.events.contains(where: { $0.id == position && $0.thread == thread.id && $0.hidden != 1 }) {
                     rememberReading(nil, pack: id, thread: thread.id)
                     if chatLocation?.resumesReading == true { chatLocation = nil }
@@ -1830,7 +1987,8 @@ struct WolfpackRootView: View {
     }
 
     private func unreadReadRevision(pack: String, thread: String?, snapshot: PackSnapshot) -> Int? {
-        guard scenePhase == .active, !showingChatPreview, !showsHome, !showsLibrary, !showsSettings, !showsSavedMessages,
+        guard scenePhase == .active, !showingChatPreview, !showsHome, !pushMenuInMotion,
+              !showsLibrary, !showsSettings, !showsSavedMessages,
               homePack == nil, modelTarget == nil, agentToEdit == nil, setup == nil, workspaceEditor == nil,
               let thread, (unreadLedger?.count(pack: pack, thread: thread) ?? 0) > 0 else { return nil }
         return snapshot.rev
@@ -2333,18 +2491,21 @@ struct WolfpackRootView: View {
     }
 
     private func answerQuestion(_ question: WolfpackChatQuestion, answer: String, pack: String) async throws {
+        guard selectedPack?.id == pack else { throw OwnerQuestionUnconfirmed() }
+        var failure: Error?
         do {
             try await model.client.answerInput(pack: pack, card: question.id, version: question.version, answer: answer)
         } catch {
-            try? await refresh(pack, force: true)
-            // A dropped reply can follow an accepted answer or a decision on another device.
-            guard selectedPack?.id == pack, let card = snapshot?.cards.first(where: {
-                $0["id"]?.string == question.id && $0["state"]?.string == "submitted"
-            }), let recorded = card["answer"]?["answer"]?.string else { throw error }
-            guard recorded == answer else { throw OwnerQuestionAlreadyAnswered() }
-            return
+            failure = error
         }
-        try? await refresh(pack)
+        // A dropped reply can follow an accepted answer or a decision on another device.
+        // Even a successful command must be reflected in the receiving card before showing it as answered.
+        do { try await refresh(pack, force: true) }
+        catch { if failure == nil { failure = error } }
+        guard selectedPack?.id == pack, let card = snapshot?.cards.first(where: {
+            $0["id"]?.string == question.id && $0["state"]?.string == "submitted"
+        }), let recorded = card["answer"]?["answer"]?.string else { throw failure ?? OwnerQuestionUnconfirmed() }
+        guard recorded == answer else { throw OwnerQuestionAlreadyAnswered() }
     }
 
     private func stopQuestion(_ question: WolfpackChatQuestion, pack: String) async throws {
@@ -2483,6 +2644,10 @@ private struct TaskInstructionUnavailable: LocalizedError {
     var errorDescription: String? { "This task is no longer accepting instructions." }
 }
 
+private struct OwnerQuestionUnconfirmed: LocalizedError {
+    var errorDescription: String? { "The server hasn’t confirmed this answer." }
+}
+
 private struct OwnerQuestionAlreadyAnswered: LocalizedError {
     var errorDescription: String? { "Another answer is already recorded in this chat." }
 }
@@ -2569,7 +2734,7 @@ private struct PackTimeline {
         let consultations = Dictionary((snapshot.raw["consultations"]?.array ?? []).compactMap { row in
             row["child"]?.string.map { ($0, row) }
         }, uniquingKeysWith: { first, _ in first })
-        let events = snapshot.events.filter { $0.thread == thread.id && $0.hidden != 1 }
+        let events = snapshot.events.filter { $0.thread == thread.id && $0.hidden != 1 && !snapshot.pinnedEvents.contains($0.id) }
         let failures = PackChatFailures(snapshot: snapshot, thread: thread.id)
         let recoveryRows = Array(failures.tasks.values) + Array(failures.replies.values)
         let anchored = Dictionary(grouping: recoveryRows.compactMap { item in item.anchor.map { ($0, item.entry) } }, by: \.0)
@@ -2810,9 +2975,12 @@ private struct PackTimeline {
             if event.isOwner {
                 rows.append(.init(id: event.id, content: .owner(text), timestamp: event.date, quote: quote,
                                   reactions: reactions, received: receivedMessages.contains(event.id),
-                                  addressedTo: (event.body["groupRecipient"]?.string).flatMap { agents[$0] }))
+                                  addressedTo: (event.body["groupRecipient"]?.string).flatMap { agents[$0] },
+                                  isAddedInstruction: event.body["addedInstruction"]?.bool == true,
+                                  operatorLane: event.operatorLane))
             } else if let author = agents[event.author] {
-                rows.append(.init(id: event.id, content: .reply(author, text), timestamp: event.date, quote: quote, reactions: reactions))
+                rows.append(.init(id: event.id, content: .reply(author, text), timestamp: event.date, quote: quote, reactions: reactions,
+                                  operatorLane: event.operatorLane))
                 rows.append(contentsOf: receiptsByReply[event.id, default: []])
             } else if inGroup, let name = event.outsideAgentName {
                 rows.append(.init(id: event.id, content: .reply(.outsideAgent(id: event.author, name: name), text),

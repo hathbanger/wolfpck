@@ -16,6 +16,8 @@ struct ActivityLine: View {
             indicator(working: working)
                 .accessibilityHidden(true)
             Text(phrase)
+                .lineLimit(1)
+                .truncationMode(.tail)
                 .contentTransition(.opacity)
             if working, let started = progress.startedAt {
                 Text(started, style: .timer)

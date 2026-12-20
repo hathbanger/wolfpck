@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { Pack } from '../runtime/store.ts'
 import { publishPage, revokePage } from '../runtime/pages.ts'
-import { reportNotifications } from '../runtime/report-notifications.ts'
+import { saveOwnerReportPage } from '../runtime/owner-report-page.ts'
+import { reportNotificationAuthor, reportNotifications } from '../runtime/report-notifications.ts'
 import { desktopMessages } from '../runtime/desktop-messages.ts'
 import { chiefChat, setupCommandCenter } from '../runtime/command-center.ts'
 
@@ -21,7 +22,7 @@ function fixture(t: test.TestContext) {
   const root=uuid()
   p.run('insert into roots(id,objective) values(?,?)',root,'Publish report')
   const task=p.task(root,member,thread,'Publish a report','running')
-  return {p,thread,member,task,dir,packs}
+  return {p,thread,member,task,root,dir,packs}
 }
 
 test('each new Page has one report-ready notice; two Pages in one reply do not collapse into one message',t=>{
@@ -87,4 +88,63 @@ test('a Council Page and a Chief report also get exact owner-visible destination
   assert.equal(notice.notice.pack,center.id)
   assert.equal(notice.notice.thread,chief.thread)
   assert.equal(notice.notice.event,event)
+})
+
+
+test('report portraits require the exact canonical receipt and a still-authorized page and author',t=>{
+  const {p,thread,member,task}=fixture(t)
+  const feed=reportNotifications();feed.watch(p)
+  const page=publishPage(p,member,task,report)
+  const event=p.event(thread,task,member,'text',{text:`[Report](${page.url})`})
+  const copy=p.event(thread,task,member,'text',{text:`[Copy](${page.url})`})
+  const [delivery]=feed.collect(p)
+  assert.equal(delivery.notice.event,event)
+  const id=delivery.notice.report
+  const resolve=()=>reportNotificationAuthor(p,thread,event,id)
+  assert.equal(resolve()?.member,member)
+  feed.acknowledge(p,page.token)
+  assert.equal(resolve()?.member,member)
+  assert.equal(reportNotificationAuthor(p,thread,copy,id),undefined)
+  assert.equal(reportNotificationAuthor(p,uuid(),event,id),undefined)
+  assert.equal(reportNotificationAuthor(p,thread,event,'0'.repeat(64)),undefined)
+  p.run('insert into hidden_messages(event) values(?)',event)
+  assert.equal(resolve(),undefined)
+  p.run('delete from hidden_messages where event=?',event)
+  p.run('insert into source_context(context,doc,version,name) values(?,?,?,?)',task,'revoked-doc','version','Source')
+  assert.equal(resolve(),undefined)
+  p.run('delete from source_context where context=?',task)
+  p.run('insert into removed_members values(?,?)',member,Date.now())
+  assert.equal(resolve(),undefined)
+  p.run('delete from removed_members where member=?',member)
+  assert.equal(resolve()?.member,member)
+  revokePage(p,page.token)
+  assert.equal(resolve(),undefined)
+  p.run('update pages set revoked=null where token=?',page.token)
+  p.run('delete from pages where token=?',page.token)
+  assert.equal(resolve(),undefined)
+})
+
+
+test('private Page sender uses the authorized native receipt rather than thread ownership',t=>{
+  const {p,thread,member,task,root}=fixture(t)
+  const feed=reportNotifications();feed.watch(p)
+  const source=p.event(thread,task,'owner','text',{text:'Make a private report.',ownerReportAuthorized:1})
+  const segment=uuid()
+  p.run('insert into segments(id,thread,task) values(?,?,?)',segment,thread,task)
+  const id=saveOwnerReportPage(p,{id:task,thread,owner:member,root},segment,source,'Private report text.')!
+  assert.ok(id)
+  const event=p.event(thread,task,member,'text',{text:`[Open report](#owner-page/${id})`,ownerPage:id})
+  const [delivery]=feed.collect(p)
+  assert.equal(delivery.notice.event,event)
+  feed.acknowledge(p,id)
+  const resolve=()=>reportNotificationAuthor(p,thread,event,delivery.notice.report)
+  assert.equal(resolve()?.member,member)
+  p.run("update events set body=json_remove(body,'$.ownerReportAuthorized') where id=?",source)
+  assert.equal(resolve(),undefined)
+  p.run("update events set body=json_set(body,'$.ownerReportAuthorized',1) where id=?",source)
+  p.run('insert into hidden_messages(event) values(?)',source)
+  assert.equal(resolve(),undefined)
+  p.run('delete from hidden_messages where event=?',source)
+  p.run('delete from owner_report_pages where id=?',id)
+  assert.equal(resolve(),undefined)
 })

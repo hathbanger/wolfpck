@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
+import { defaultOperatorLabel } from '../runtime/operator-lane.ts'
 
 export type Call = (method: string, path: string, body?: unknown, timeout?: number) => Promise<any>
 
@@ -21,6 +22,7 @@ export type AgentFlags = {
   agent?: string
   text?: string
   request?: string
+  as?: string
 }
 
 type PackRow = { id: string; name: string }
@@ -34,7 +36,7 @@ export type AgentSummary = Binding & { id: string; name: string; role: string; a
 const agentUsage = [
   'Usage: wolfpackctl agent list --pack <id|name>',
   '       wolfpackctl agent create --pack <id|name> --name <n> --role <text|@file> [--provider <p>] [--model <m>] [--effort <e>] [--avatar <c>] [--specialties <text|@file>] [--ownership <text|@file>] [--day-to-day <text|@file>] [--description <text|@file>] [--request <uuid>]',
-  '       wolfpackctl agent message --pack <id|name> (--thread <id> | --agent <name>) --text <text|@file> [--request <uuid>]',
+  '       wolfpackctl agent message --pack <id|name> (--thread <id> | --agent <name>) --text <text|@file> [--as <label>] [--request <uuid>]',
   '       wolfpackctl agent edit --pack <id|name> --agent <name> [--name <n>] [--role <text|@file>] [--specialties …] [--ownership …] [--day-to-day …] [--description …]',
   '       wolfpackctl agent archive --pack <id|name> --agent <name>',
 ].join('\n')
@@ -46,6 +48,13 @@ export function readValue(value: string | undefined, flag: string) {
   if (path === '-') return readFileSync(0, 'utf8')
   if (!existsSync(path)) throw Error(`--${flag}: no file at ${path}. Start the value with @@ to pass text that begins with @.`)
   return readFileSync(path, 'utf8')
+}
+
+export function operatorFlag(flags: AgentFlags) {
+  if (flags.as === undefined) return defaultOperatorLabel
+  const label = flags.as.trim()
+  if (!label || label.length > 60) throw Error('--as needs a label of 1 to 60 characters.')
+  return label
 }
 
 export function resolvePack(packs: PackRow[], ref: string | undefined) {
@@ -194,6 +203,6 @@ export async function runAgentCommand(call: Call, argv: string[], flags: AgentFl
   const thread = resolveThread(agents, flags)
   const text = readValue(flags.text, 'text')
   if (!text?.trim()) throw Error('agent message needs --text.')
-  const result = await command(call, 'message', { pack: pack.id, thread, key: request, text, connectedOwner: true })
+  const result = await command(call, 'message', { pack: pack.id, thread, key: request, text, connectedOwner: true, operator: operatorFlag(flags) })
   output(flags, { pack: pack.id, thread, key: request, result }, `Sent to ${agents.find(a => a.threads.includes(thread))?.name ?? thread} (${thread}).`)
 }

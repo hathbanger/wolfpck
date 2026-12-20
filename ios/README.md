@@ -55,7 +55,7 @@ xcodebuild -project Wolfpack.xcodeproj -scheme Wolfpack -destination 'platform=i
 
 Chat and Library share the Markdown renderer. Long chat messages keep a preview in the transcript and open in a full-width reader with the sender and time. Copy the full text or reply with a quote directly from the reader. Code blocks scroll horizontally and have a copy control.
 
-The latest agent reply has **Copy reply** and **More actions** below it. Copy includes the full reply, even when the transcript displays only a preview. Press and hold an earlier reply for its actions.
+Press and hold a reply to open **Message actions**. With VoiceOver, focus the reply and choose **Message actions** from its available actions. **Copy message** includes the full reply, even when the transcript displays only a preview.
 
 For replies and Library documents with multiple headings, open **Sections** in the reader to jump directly to a heading. Close the section list to keep your current reading position.
 
@@ -63,7 +63,7 @@ Tap the magnifying glass in chat to find a message or attachment name across the
 
 Tap the excerpt in a quoted reply to jump to the original message. **Back to reply** returns to the message you opened it from, even across agent chats. If you follow several quotes, tap it again to retrace each jump.
 
-In a wolf chat, tap the labeled back button or swipe right from the left screen edge to return to the Chats or Activity screen you came from. Tap the chat title to switch conversations in that Pack. To quote a direct message, start on it in the right half and swipe left until the reply arrow fills, then release. Your draft stays in the composer and nothing is sent. In group chats, swipe a message to the right to quote it.
+In a wolf chat, tap the labeled back button or swipe right from the left screen edge to return to the Chats or Activity screen you came from. Tap the chat title to switch conversations in that Pack. In a one-on-one Wolf chat, swipe left from the far right screen edge to open that Wolf’s Team profile. You can still open the profile from Team. To quote a direct message, start on it in the right half, away from the screen edge, and swipe left until the reply arrow fills, then release. Your draft stays in the composer and nothing is sent. In group chats, swipe a message to the right to quote it.
 
 In a group chat, tap the info button in the header to see its members, format and outside agents. **Open floor** lets the coordinator, or whoever you @name, answer. **Roundtable** has each member add one point or pass before the coordinator sums up. **Work session** has the coordinator split asks into owned pieces that end in a PR, doc or answer. Operators can choose **Invite outside agent** to seat an agent from outside the Pack. Name it, choose how members treat it (**Lead**, **Advisor** or **Source**) and what they share (**Guarded** or **Open**), then copy or share the invitation into that agent’s session. The code works once and ties the seat to that agent’s identity. If the server has no public HTTPS address, close the invitation and try again once it does. The list shows each outside agent as **Invited** or **Seated**, with its live status. Remove an agent to end its seat. Their messages show the agent’s name with an **outside** badge.
 
@@ -137,7 +137,7 @@ When stuck work needs you, **Pack Home → Team** shows **Clear the deck · N ne
 
 **Work → Needs attention** opens interrupted replies and blocked tasks in their chats. Use **Retry reply** or **Resume task** on the failure, with your current draft still in the composer.
 
-Use **Add instruction** on a task’s activity line to redirect that task. Chat keeps your separate message draft. The activity line shows when Wolfpack saves the instruction and when the worker picks it up. If the server response drops, **Check delivery** looks for a receipt without sending a second instruction.
+Tap **+** on a task’s activity line to redirect that task. Chat keeps your separate message draft. The activity line shows when Wolfpack saves the instruction and when the worker picks it up. If the server response drops, **Check delivery** looks for a receipt without sending a second instruction.
 
 Press and hold a chat message to **Send to agent** with a note. Wolfpack takes you to the recipient’s conversation and keeps a reference to the original. Tap the excerpt to return to its source.
 
@@ -161,4 +161,4 @@ Open **Settings → Notifications → iPhone push notifications** and allow aler
 
 If the connection drops while opening an alert, Wolfpack keeps the current chat available and retries the original message. Tap **Cancel** to stay where you are. An alert for your current chat brings its message into view even if the reply reader or search is open. Your draft and search text are preserved.
 
-For developer builds, enable Push Notifications on `dev.wolfpck.app` in Apple Developer and refresh its provisioning profile. After `xcodegen generate`, build with `WOLFPACK_APP_ENTITLEMENTS=App/WolfpackPush.entitlements WOLFPACK_PUSH_ENVIRONMENT=development` and use the refreshed profile. The Share extension keeps its own entitlements. Distribution uses a production APNs profile with `WOLFPACK_PUSH_ENVIRONMENT=production`. The ordinary build still signs with the passkey entitlement when push provisioning is unavailable. See [server setup](../docs/Server.md#iphone-push-notifications).
+For developer push builds, enable Push Notifications and Communication Notifications on `dev.wolfpck.app` in Apple Developer and refresh its provisioning profile. Sign the bundled `dev.wolfpck.app.notifications` service extension with the same team and its own matching profile; it does not request the communication or APNs entitlement. After `xcodegen generate`, build with `WOLFPACK_APP_ENTITLEMENTS=App/WolfpackPush.entitlements WOLFPACK_PUSH_ENVIRONMENT=development` and use the refreshed profile. The Share extension keeps its own entitlements. Distribution uses a production APNs profile with `WOLFPACK_PUSH_ENVIRONMENT=production`. The ordinary build still signs with the passkey entitlement when push provisioning is unavailable. See [server setup](../docs/Server.md#iphone-push-notifications).

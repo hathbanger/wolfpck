@@ -16,13 +16,16 @@ final class RemoteNotifications {
     }
 
     private static let preferenceKey = "wolfpack.remoteNotifications"
+    private static let answerPreviewsKey = "wolfpack.answerPreviews"
     private static let removalKey = "wolfpack.removeRemoteNotifications"
     private(set) var enabled = UserDefaults.standard.bool(forKey: preferenceKey)
+    private(set) var answerPreviews = UserDefaults.standard.bool(forKey: answerPreviewsKey)
     private(set) var status = "Off"
     private(set) var denied = false
     var destination: Destination?
     private var client: WolfpackClient?
     private var upload: Task<Void, Never>?
+    private var registeredToken: Data?
 
     func sync(_ client: WolfpackClient, requestPermission: Bool = false) async {
         self.client = client
@@ -74,15 +77,30 @@ final class RemoteNotifications {
             status = "Off"
             denied = false
             if wasEnabled { UIApplication.shared.unregisterForRemoteNotifications() }
+            registeredToken = nil
             upload?.cancel()
             await upload?.value
             if UserDefaults.standard.bool(forKey: Self.removalKey) { await remove(client) }
         }
     }
 
+    func setAnswerPreviews(_ next: Bool, client: WolfpackClient) async {
+        answerPreviews = next
+        UserDefaults.standard.set(next, forKey: Self.answerPreviewsKey)
+        guard enabled else { return }
+        if let registeredToken {
+            status = "Updating…"
+            registered(registeredToken)
+            await upload?.value
+        } else {
+            await sync(client)
+        }
+    }
+
     func registered(_ bytes: Data) {
         guard enabled, let client,
               let environment = Bundle.main.object(forInfoDictionaryKey: "WolfpackPushEnvironment") as? String else { return }
+        registeredToken = bytes
         let token = bytes.map { String(format: "%02x", $0) }.joined()
         let prior = upload
         prior?.cancel()
@@ -92,7 +110,7 @@ final class RemoteNotifications {
             await prior?.value
             guard !Task.isCancelled, enabled else { return }
             do {
-                try await client.registerPush(token: token, environment: environment)
+                try await client.registerPush(token: token, environment: environment, answerPreviews: answerPreviews)
                 if !Task.isCancelled, enabled { status = "On" }
             } catch {
                 if !Task.isCancelled, enabled { status = "Couldn’t register this iPhone. Try again." }
@@ -129,20 +147,25 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         RemoteNotifications.shared.registrationFailed()
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        // Reports deserve their own alert even when the owner is in another chat.
-        if let data = notification.request.content.userInfo["wolfpack"] as? [String: String], data["kind"] == "report",
-           await MainActor.run(body: { RemoteNotifications.shared.enabled }) {
-            return [.banner, .list, .sound]
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                           withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let kind = (notification.request.content.userInfo["wolfpack"] as? [String: String])?["kind"]
+        DispatchQueue.main.async {
+            let show = (kind == "report" || kind == "answer") && RemoteNotifications.shared.enabled
+            completionHandler(show ? [.banner, .list, .sound] : [])
         }
-        // Open chats already use the app's in-conversation and cross-chat feedback.
-        return []
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let data = response.notification.request.content.userInfo["wolfpack"] as? [String: String],
-              let pack = data["pack"], let thread = data["thread"], let event = data["event"] else { return }
-        await MainActor.run { RemoteNotifications.shared.destination = .init(pack: pack, thread: thread, event: event) }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                           withCompletionHandler completionHandler: @escaping () -> Void) {
+        let isOpen = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        let data = response.notification.request.content.userInfo["wolfpack"] as? [String: String]
+        // UIKit finalizes the scene transition in this completion block. The async
+        // Objective-C bridge can invoke it off-main even after a MainActor hop.
+        DispatchQueue.main.async {
+            defer { completionHandler() }
+            guard isOpen, let pack = data?["pack"], let thread = data?["thread"], let event = data?["event"] else { return }
+            RemoteNotifications.shared.destination = .init(pack: pack, thread: thread, event: event)
+        }
     }
 }

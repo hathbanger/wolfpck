@@ -38,12 +38,13 @@ export function messageReactionRows(db: DatabaseSync) {
 
 // The runtime snapshot is shared. Project a fresh view at the HTTP boundary without mutating it.
 export function messageReactionSnapshot(result: unknown, device: string) {
-  const snapshot = result as { messageReactions?: ReactionRow[]; events?: { id: string; hidden?: number }[] } | null
+  const snapshot = result as { messageReactions?: ReactionRow[]; events?: { id: string; hidden?: number }[]; hiddenEvents?: string[] } | null
   if (!Array.isArray(snapshot?.messageReactions)) return result
+  const hidden = Array.isArray(snapshot.hiddenEvents) ? new Set(snapshot.hiddenEvents) : undefined
   const visible = new Set(snapshot.events?.filter(event => !event.hidden).map(event => event.id))
   const groups = new Map<string, { event: string; emoji: string; count: number; mine: boolean }>()
   for (const row of snapshot.messageReactions) {
-    if (!visible.has(row.event)) continue
+    if (hidden ? hidden.has(row.event) : !visible.has(row.event)) continue
     const key = row.event + '/' + row.emoji
     const group = groups.get(key) ?? { event: row.event, emoji: row.emoji, count: 0, mine: false }
     group.count++

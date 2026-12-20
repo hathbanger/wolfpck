@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Inbox, Layers, MessagesSquare, Radio, UserRound } from 'lucide-react'
+import { CommandCenterCost } from './CommandCenterCost'
 import { ExternalConversations } from './ExternalConversations'
 import { useExternalForwardAttempts } from './ServerConnection'
 import { PeopleDirectory } from './PeopleDirectory'
@@ -110,6 +111,7 @@ export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }:
         </div>
         {showExternal && canUseChief && externalForwardAttempts && <ExternalConversations attempts={externalForwardAttempts} close={()=>setShowExternal(false)}/>}
         {showPeople && <PeopleDirectory close={()=>{setShowPeople(false);void reload.current()}}/>}
+        {canUseChief && <CommandCenterCost openChat={openChat}/>}
         <section className="command-center-packs" aria-labelledby="command-center-packs">
           <h2 id="command-center-packs">Packs</h2>
           {data.packs.length ? <ul>{data.packs.map(pack=><li key={pack.id}>

@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { run } from './console/tools.ts'
 
 export type UpdateCommit = { sha: string; subject: string }
@@ -28,7 +29,7 @@ type Options = {
   repo: string
   root: string
   command: Command
-  restart: () => void
+  restart: (o: { cold: boolean }) => void | Promise<void>
   supervised: () => boolean
   log?: (event: 'update.start' | 'update.done' | 'update.failed', fields: { from: string; to: string }) => void
   remote?: string
@@ -39,6 +40,23 @@ type Options = {
 }
 
 const env = { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' }
+
+// A Changesets release edits three copies of the package's own version.
+// Dependency versions, scripts, lock integrity and all other fields remain significant.
+function withoutReleaseVersion(manifestText: string, lockText: string) {
+  const manifest = JSON.parse(manifestText)
+  const lock = JSON.parse(lockText)
+  const root = lock?.packages?.['']
+  if (typeof manifest?.name !== 'string' || typeof manifest.version !== 'string'
+      || lock?.name !== manifest.name || root?.name !== manifest.name
+      || lock.version !== manifest.version || root.version !== manifest.version) {
+    throw Error('Package release metadata is inconsistent.')
+  }
+  delete manifest.version
+  delete lock.version
+  delete root.version
+  return { manifest, lock }
+}
 
 export function idleCheck(packs: string) {
   const busy: string[] = []
@@ -75,13 +93,31 @@ export function serverUpdates(o: Options) {
     commits: [], checked: null, error: null, running: null, last: saved, supervised: o.supervised(),
   }
   let checking: Promise<UpdateStatus> | undefined
+  let cold = false
 
-  const git = async (args: string[], timeout = 60_000) => {
-    const r = await run('git', args, timeout, 200_000, o.repo, env)
+  const git = async (args: string[], timeout = 60_000, cap = 200_000) => {
+    const r = await run('git', args, timeout, cap, o.repo, env)
     if (r.code !== 0) throw Error(`git ${args[0]} failed: ${r.output.trim().slice(-500)}`)
     return r.output.trim()
   }
   const ancestor = async (a: string, b: string) => (await run('git', ['merge-base', '--is-ancestor', a, b], 30_000, 2_000, o.repo, env)).code === 0
+
+  async function packageDependenciesChanged(from: string, to: string) {
+    try {
+      const readRelease = async (commit: string) => {
+        const [manifest, lock] = await Promise.all([
+          git(['show', commit + ':package.json'], 60_000, 8 * 1024 * 1024),
+          git(['show', commit + ':package-lock.json'], 60_000, 8 * 1024 * 1024),
+        ])
+        return withoutReleaseVersion(manifest, lock)
+      }
+      const [before, after] = await Promise.all([readRelease(from), readRelease(to)])
+      return !isDeepStrictEqual(before, after)
+    } catch {
+      // If either manifest cannot be read or parsed, retain the dependency guard.
+      return true
+    }
+  }
 
   async function inspect(fetch: boolean) {
     if (fetch) await git(['fetch', '--quiet', remote, branch], 120_000)
@@ -97,9 +133,11 @@ export function serverUpdates(o: Options) {
       : []
     const changed = behind ? (await git(['diff', '--name-only', `${commit}..${latest}`])).split('\n') : []
     const dirty = !!(await git(['status', '--porcelain', '--untracked-files=no']))
+    cold = changed.includes('server/main.ts') || changed.includes('server/supervisor.ts')
     Object.assign(state, {
       commit, latest, contained, behind, commits, dirty,
-      dependencies: changed.includes('package-lock.json') || changed.includes('package.json'),
+      dependencies: (changed.includes('package-lock.json') || changed.includes('package.json'))
+        && await packageDependenciesChanged(commit, latest),
       checked: Date.now(), error: null, supervised: o.supervised(),
     })
     return status()
@@ -119,11 +157,15 @@ export function serverUpdates(o: Options) {
       .finally(() => { checking = undefined }))
   }
 
+  function save(result: UpdateResult) {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify(result), { mode: 0o600 })
+  }
+
   function finish(result: UpdateResult) {
     state.last = result
     state.running = null
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(result), { mode: 0o600 })
+    save(result)
     log(result.ok ? 'update.done' : 'update.failed', { from: result.from.slice(0, 7), to: result.to.slice(0, 7) })
   }
 
@@ -147,6 +189,7 @@ export function serverUpdates(o: Options) {
       if (state.running) state.running.step = s
     }
     let moved = false
+    let recorded = false
     try {
       step('Waiting for running work to finish')
       await drain()
@@ -166,9 +209,13 @@ export function serverUpdates(o: Options) {
       }
       mkdirSync(dirname(deploys), { recursive: true })
       appendFileSync(deploys, JSON.stringify({ from, to, at: Date.now() }) + '\n', { mode: 0o600 })
+      recorded = true
       step('Restarting')
-      finish({ ok: true, from, to, at: Date.now() })
-      setTimeout(o.restart, 250).unref()
+      const result = { ok: true, from, to, at: Date.now() }
+      save(result)
+      await delay(250)
+      await o.restart({ cold })
+      finish(result)
     } catch (e) {
       let error = (e as Error).message
       if (moved) {
@@ -177,6 +224,7 @@ export function serverUpdates(o: Options) {
           const [cmd, args] = o.build ?? ['npm', ['run', 'build']]
           const rebuilt = await run(cmd, args, 15 * 60_000, 2_000, o.repo, env)
           error += rebuilt.code === 0 ? `\nThe live checkout is back on ${from.slice(0, 7)}.` : `\nThe checkout is back on ${from.slice(0, 7)}, but rebuilding it failed too.`
+          if (recorded) appendFileSync(deploys, JSON.stringify({ from: to, to: from, at: Date.now() }) + '\n', { mode: 0o600 })
         } catch (r) {
           error += `\nCould not put the checkout back on ${from.slice(0, 7)}: ${(r as Error).message}`
         }

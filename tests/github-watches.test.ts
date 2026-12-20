@@ -1394,3 +1394,81 @@ test('due GitHub polls can observe while their assigned agent is doing other wor
     rmSync(dir,{recursive:true,force:true})
   }
 })
+
+const viewChatMergeRows = `select distinct e.thread,w.url,coalesce(l.observed,w.checked) checked,
+  json_extract(coalesce(l.snapshot,w.snapshot),'$.state') state,(select paused from pack) paused
+  from watch_events receipt join events e on e.id=substr(receipt.stamp,13)
+  join github_watches w on w.id=receipt.watch and w.thread=e.thread
+  left join watch_live l on l.watch=w.id and l.generation=w.generation and l.observed>w.checked and w.status='watching'
+  left join watch_merge m on m.watch=w.id
+  join active_threads h on h.id=e.thread and h.owner=w.member
+  where receipt.stamp like 'owner-merge:%' and e.author='owner' and e.kind='text'
+  and h.peer is null and not exists(select 1 from expired_context where context=e.task)
+  and not exists(select 1 from kit_disabled where tool in ('github.watch','github.issues'))
+  and not exists(select 1 from kit_denials where member=w.member and (resource in ('github.watch','github.issues') or resource in (select value from json_each(w.resources))))
+  and not exists(select 1 from json_each(w.resources) r where not exists(select 1 from kit_sources where id=r.value))
+  order by w.number,w.url`
+
+test('chat merge statuses match the expired_context view for expiry, denial, pause, peers and live snapshots', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'chat-merge-view-'))
+  const p = new Pack(dir,randomUUID(),'Chat')
+  t.after(() => {p.db.close();rmSync(dir,{recursive:true,force:true})})
+  const binding = {provider:'ollama' as const,model:'fixture'}
+  const thread = p.agent('Rivet','Watch','R',binding)
+  const second = p.agent('Ledger','Watch','L',binding)
+  const member = p.one('select owner from threads where id=?',thread).owner
+  const peer = p.one('select owner from threads where id=?',second).owner
+  for (const [session,number] of [[thread,41],[thread,42],[second,43]] as const) {
+    const owner = ownerPrincipal(p,p.one('select owner from threads where id=?',session).owner)
+    const url = `https://github.com/org/repo/pull/${number}`
+    await manageWatches(p,owner,{action:'start',target:url},async()=>({configuredRepository:'org/repo',issues:[{
+      number,url,kind:'pull_request',state:'OPEN',baseBranch:'main',title:'Watch '+number,labels:[],
+      tracking:{providerId:'item'+number,repositoryId:'repo',comments:0,reviews:0,linked:[],failed:[],assignees:[]},
+    }]}),owner.guard)
+  }
+  const ask = (session: string, text: string) => {
+    const task = p.one('select * from tasks where id=?',p.message(session,text))
+    assert.ok(requestChatWatchMerge(p,task))
+    return task.id as string
+  }
+  const expiring = ask(thread,'Please merge PR #41 when ready.')
+  ask(thread,'Please merge PR #42 when ready.')
+  ask(second,'Please merge PR #43 when ready.')
+  const current = () => {
+    const viaView = p.rows(viewChatMergeRows).map(r => ({thread:r.thread,url:r.url,checked:r.checked,state:r.state,paused:r.paused}))
+    const statuses = chatMergeStatuses(p)
+    const rows = Object.entries(statuses).flatMap(([id,list]) => list.map(s => ({id,s})))
+      .sort((a,b) => a.s.number-b.s.number || a.s.url.localeCompare(b.s.url))
+    assert.deepEqual(rows.map(({id,s}) => ({thread:id,url:s.url,checked:s.checked,state:s.state})),
+      viaView.map(r => ({thread:r.thread,url:r.url,checked:r.checked,state:r.state.toLowerCase()})))
+    return rows.map(({s}) => s.number+':'+s.monitoring+':'+s.state)
+  }
+  assert.deepEqual(current(),['41:Merge when ready:open','42:Merge when ready:open','43:Merge when ready:open'])
+
+  const w42 = p.one('select * from github_watches where number=42')
+  p.run('insert into watch_live values(?,?,?,?)',w42.id,w42.generation,w42.checked+5000,
+    JSON.stringify({...JSON.parse(w42.snapshot),state:'MERGED'}))
+  assert.deepEqual(current(),['41:Merge when ready:open','42:Complete:merged','43:Merge when ready:open'])
+  assert.equal(chatMergeStatuses(p)[thread].find(s => s.number===42)!.checked,w42.checked+5000)
+  p.run('update watch_live set observed=? where watch=?',w42.checked-1,w42.id)
+  assert.deepEqual(current(),['41:Merge when ready:open','42:Merge when ready:open','43:Merge when ready:open'])
+
+  p.run("insert into kit_epoch values(?,'kit',2)",member)
+  p.run("insert into kit_exposure values(?,?,'kit',1)",expiring,member)
+  assert.deepEqual(current(),['42:Merge when ready:open','43:Merge when ready:open'])
+  p.run("update kit_epoch set epoch=1 where member=?",member)
+  assert.deepEqual(current(),['41:Merge when ready:open','42:Merge when ready:open','43:Merge when ready:open'])
+
+  p.run("insert into kit_denials values(?,'github.watch')",peer)
+  assert.deepEqual(current(),['41:Merge when ready:open','42:Merge when ready:open'])
+  p.run('delete from kit_denials')
+
+  p.run('update pack set paused=1')
+  assert.deepEqual(current(),['41:Paused:open','42:Paused:open','43:Paused:open'])
+  p.run('update pack set paused=0')
+
+  p.run('update threads set peer=? where id=?',peer,thread)
+  assert.deepEqual(current(),['43:Merge when ready:open'])
+  p.run('update threads set peer=null where id=?',thread)
+  assert.deepEqual(current(),['41:Merge when ready:open','42:Merge when ready:open','43:Merge when ready:open'])
+})

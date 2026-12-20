@@ -159,6 +159,9 @@ export const serialIssueBatchSchema = `
   CREATE TABLE IF NOT EXISTS toolkit_failures (
     invocation TEXT PRIMARY KEY REFERENCES kit_activity, kind TEXT NOT NULL, detail TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS toolkit_failure_inputs (
+    invocation TEXT PRIMARY KEY REFERENCES kit_activity, input TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS issue_build_routes (
     batch TEXT NOT NULL, url TEXT NOT NULL, builder TEXT NOT NULL REFERENCES agents, PRIMARY KEY(batch,url),
     FOREIGN KEY(batch,url) REFERENCES issue_batch_items(batch,url)

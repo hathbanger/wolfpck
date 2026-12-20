@@ -1,0 +1,167 @@
+{
+  "type": "object",
+  "properties": {
+    "reply": {
+      "type": "string"
+    },
+    "cause": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "instructions",
+        "context",
+        "permission",
+        "setup",
+        "model",
+        "none",
+        null
+      ]
+    },
+    "role": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "memory": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "profile": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ownership": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dayToDay": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "description",
+        "ownership",
+        "dayToDay"
+      ],
+      "additionalProperties": false
+    },
+    "expect": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "denied": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "tool": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tool",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "mustCall": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "mustNotCall": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "mustMention": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "mustNotMention": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "appliesTo": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "denied",
+        "mustCall",
+        "mustNotCall",
+        "mustMention",
+        "mustNotMention",
+        "appliesTo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "reply",
+    "cause",
+    "role",
+    "memory",
+    "reason",
+    "profile",
+    "expect"
+  ],
+  "additionalProperties": false
+}

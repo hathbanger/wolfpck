@@ -2,6 +2,7 @@ import { ConversationModelSetting } from './ConversationModelSetting'
 import './agent-profile.css'
 import { SharedExamples, TeammateFields } from './TeammateProfile'
 import { AgentInterview } from './AgentInterview'
+import { AgentTherapy } from './AgentTherapy'
 import { FirstAssignment } from './FirstAssignment'
 import { MemberInstructions } from './AgentInstructionPicker'
 import { instructionLabel } from './PackWorkspace'
@@ -97,7 +98,7 @@ export function AgentDetails({
       <div className="agent-portrait">
         <Face agent={agent} />
         <h3>{agent.name}</h3>
-        <small>{data.workshop?.dexter===agent.id?'Global agent · Workshop':data.resident?.member===agent.id?'Pack resident':data.pack.name}</small>
+        <small>{data.workshop?.permissions?.member===agent.id?'Permissions · Workshop':data.workshop?.dexter===agent.id?'Global agent · Workshop':data.resident?.member===agent.id?'Pack resident':data.pack.name}</small>
       </div>
       <div className="profile-tabs" role="tablist" aria-label={settings ? 'Agent settings' : 'Teammate profile'}>
         {tabs.map((name, i) => <button key={name} role="tab" id={'profile-tab-' + name}
@@ -120,6 +121,7 @@ export function AgentDetails({
         <AgentInterview pack={pack} agent={agent} unsaved={unsavedRole}
           examples={data.events.filter((e: Row) => e.thread === personal?.id && e.author === agent.id && !e.hidden &&
             e.kind === 'text' && typeof e.body.text === 'string' && e.body.text.trim()).slice(-6).reverse()} />
+        <AgentTherapy pack={pack} agent={agent} />
         {assignment && <section><h4>First assignment</h4><p>{assignment.objective}</p><FirstAssignment pack={pack} assignment={assignment} chat={openChat}/></section>}
         <SharedExamples pack={pack} member={agent.id} openChat={openChat} />
         {pending.length > 0 && (

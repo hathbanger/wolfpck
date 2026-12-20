@@ -105,6 +105,8 @@ test('iPhone-style direct sends retain the owner reply policy for old and new ag
   setPackAlpha(p, member)
   const long = await send(thread, 'Please give me the full, detailed onboarding note, in four sections.')
   assert.match(long, /explicit request for detail in chat overrides the default/)
+  assert.match(long, /in the owner voice/)
+  assert.match(long, /Owner voice, for every chat message the owner reads/)
   assert.match(await send(other), policy)
   assert.equal(ownerConversationReplyStyle(p, member, other), '')
   setPackAlpha(p, otherMember)

@@ -74,3 +74,57 @@ test('an owner question posts the agent’s current answer before the question c
   const without = catalog['team.ask_owner'].input.parse({ question: 'Which build?' })
   assert.equal(without.answer, undefined)
 })
+
+test('build session questions reach the visible builder chat and retain the original card and task', async t => {
+  const { pendingDecisions } = await import('../runtime/pack-inbox.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-build-question-'))
+  const packId = crypto.randomUUID()
+  let pack = new Pack(dir, packId, 'Build questions')
+  t.after(() => { pack.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const binding = { provider: 'ollama' as const, model: 'test' }
+  const builderThread = pack.agent('Bolt', 'Builder', 'B', binding)
+  const sessionThread = pack.agent('Bolt · build session 2', 'Worker', 'B', binding)
+  const builder = pack.one('select owner from threads where id=?', builderThread).owner
+  const session = pack.one('select owner from threads where id=?', sessionThread).owner
+  pack.run('insert into issue_build_members(builder,slot,member) values(?,?,?)', builder, 2, session)
+  const createTask = () => {
+    const root = crypto.randomUUID()
+    pack.run('insert into roots(id,objective) values(?,?)', root, 'Check rollout')
+    const id = pack.task(root, session, sessionThread, 'Check rollout', 'waiting_for_input')
+    return pack.one('select * from tasks where id=?', id)
+  }
+  const original = createTask()
+  const card = pack.askOwner(original, 'Which rollout?', ['Use canary', 'Wait'], undefined, 'Repository A', ['Canary', 'Wait'])
+  const scope = JSON.parse(pack.one('select scope from cards where id=?', card).scope)
+  assert.equal(scope.originThread, builderThread)
+  assert.equal(scope.askedBy, 'Bolt')
+  const event = pack.one("select id,author,task,body from events where task=? and thread=? and kind='card'", original.id, builderThread)
+  assert.equal(event.author, builder)
+  assert.equal(JSON.parse(event.body).id, card)
+  assert.deepEqual(pendingDecisions(pack), [{ id: event.id, thread: builderThread, kind: 'card' }])
+  const { deckItems } = await import('../runtime/deck.ts')
+  const deck = (await deckItems(pack, async () => ({}))).find(item => item.task === original.id)!
+  assert.equal(deck.thread, builderThread)
+  assert.equal(deck.event, event.id)
+  assert.deepEqual(deck.agent, { id: builder, name: 'Bolt' })
+
+  const legacy = createTask()
+  const legacyCard = pack.card(legacy, 'input', { question: 'Legacy question?', answers: ['Yes', 'No'], assignmentQuestion: true, askedBy: 'Bolt · build session 2', originThread: sessionThread })
+  const oldEvent = pack.one("select id from events where task=? and kind='card'", legacy.id).id
+  pack.db.close()
+  pack = new Pack(dir, packId)
+  const migrated = pack.one('select * from cards where id=?', legacyCard)
+  assert.equal(JSON.parse(migrated.scope).originThread, builderThread)
+  assert.equal(migrated.task, legacy.id)
+  assert.equal(migrated.version, 1)
+  const newEvent = pack.one("select id from events where task=? and thread=? and kind='card'", legacy.id, builderThread).id
+  assert.notEqual(newEvent, oldEvent)
+  assert.deepEqual(pendingDecisions(pack).map(item => item.thread), [builderThread, builderThread])
+  pack.db.close()
+  pack = new Pack(dir, packId)
+  assert.equal(pack.one("select count(*) n from events where task=? and thread=? and kind='card'", legacy.id, builderThread).n, 1)
+  pack.answerAssignmentQuestion({ ...migrated, thread: sessionThread }, 'Yes')
+  assert.equal(pack.one('select state from tasks where id=?', legacy.id).state, 'queued')
+  assert.deepEqual(pendingDecisions(pack), [{ id: event.id, thread: builderThread, kind: 'card' }])
+  assert.equal(JSON.parse(pack.one('select answer from cards where id=?', legacyCard).answer).answer, 'Yes')
+})

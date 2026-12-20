@@ -16,6 +16,60 @@ const types = {
   '.svg': 'image/svg+xml',
 }
 
+const previewTitle = 'Wolfpack Preview — sample data'
+let pendingPreview, activePreview
+
+function closePreview(preview) {
+  if (!preview) return
+  clearTimeout(preview.timer)
+  if (!preview.window.isDestroyed()) preview.window.destroy()
+}
+
+exports.showDesktopPreview = function showDesktopPreview({id}, signal) {
+  signal.throwIfAborted()
+  if (activePreview?.id===id && !activePreview.window.isDestroyed())
+    return {id,title:previewTitle,visible:activePreview.window.isVisible()}
+  if (!pendingPreview || pendingPreview.id!==id || pendingPreview.window.isDestroyed())
+    return {id,visible:false}
+  const preview=pendingPreview
+  pendingPreview=undefined
+  clearTimeout(preview.timer)
+  closePreview(activePreview)
+  activePreview=preview
+  // A lost reveal reply must not leave a window on the owner's desktop.
+  preview.timer=setTimeout(()=>closePreview(preview),15000)
+  preview.timer.unref()
+  try {
+    preview.window.show()
+    preview.window.focus()
+    return {id,title:previewTitle,visible:preview.window.isVisible()}
+  } catch (error) {
+    closePreview(preview)
+    throw error
+  }
+}
+
+exports.confirmDesktopPreview = function confirmDesktopPreview({id}, signal) {
+  signal.throwIfAborted()
+  const preview=activePreview
+  if (!preview || preview.id!==id || preview.window.isDestroyed() || !preview.window.isVisible())
+    return {id,visible:false}
+  clearTimeout(preview.timer)
+  preview.confirmed=true
+  return {id,visible:true}
+}
+
+exports.abandonUnconfirmedDesktopPreviews = function abandonUnconfirmedDesktopPreviews() {
+  closePreview(pendingPreview)
+  if (activePreview && !activePreview.confirmed) closePreview(activePreview)
+}
+
+exports.closeDesktopPreview = function closeDesktopPreview({id}) {
+  const preview=[pendingPreview,activePreview].find(candidate=>candidate?.id===id)
+  closePreview(preview)
+  return {id,closed:!!preview}
+}
+
 function fixtureBridge(fixture) {
   localStorage.setItem('pack', fixture.packs[0].id)
   const ownerInputs = {}
@@ -28,6 +82,7 @@ function fixtureBridge(fixture) {
         return
       }
       if (op === 'packs') return fixture.packs
+      if (op==='composerFileDraft' && args?.action==='read' && args.pack===fixture.packs[0].id && fixture.snapshot.threads.some(thread=>thread.id===args.thread)) return null
       if (op === 'snapshot' && args?.pack === fixture.packs[0].id)
         return fixture.snapshot
       if (op === 'readAttachment' && args?.pack === fixture.packs[0].id && fixture.uploads &&
@@ -35,6 +90,8 @@ function fixtureBridge(fixture) {
         const file = fixture.uploads.files.find(f => f.hash === args.hash)
         if (file) return file
       }
+      if (op==='taskFeedActivity' && args?.pack===fixture.packs[0].id && args.task===fixture.activity?.task)
+        return fixture.activity.items
       if (op === 'toolkitState') return fixture.kit
       if (
         op === 'discovery' ||
@@ -65,6 +122,16 @@ function inspectAttachments() {
       fileAvailable: !!file && !file.disabled,
     },
   }
+}
+
+function inspectTaskActivity(title,labels) {
+  const card=[...document.querySelectorAll('.conversation-task')].find(el=>el.getAttribute('aria-label')==='Task: '+title)
+  const list=card?.querySelector('[aria-label="Recent activity"]'), link=card?.querySelector('[aria-label="View task"]')
+  if (!list || !link || !list.checkVisibility({visibilityProperty:true})) return null
+  const rows=[...list.querySelectorAll('li')].map(el=>el.innerText.trim())
+  return {checks:{sevenRows:rows.length===7,exactOrder:JSON.stringify(rows)===JSON.stringify(labels),
+    privateAndOlderExcluded:!card.innerText.includes('Private fixture thought') && !card.innerText.includes('Older update outside'),
+    viewTaskAfterActivity:!!(list.compareDocumentPosition(link)&Node.DOCUMENT_POSITION_FOLLOWING)},measurements:{activityRows:rows.length}}
 }
 
 function inspectSidebar() {
@@ -199,7 +266,8 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
     height,
     useContentSize: true,
     show: false,
-    frame: false,
+    frame: build.showPreview === true,
+    ...(build.showPreview && {title:previewTitle}),
     paintWhenInitiallyHidden: true,
     webPreferences: {
       session: ses,
@@ -208,12 +276,25 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
       nodeIntegration: false,
       webviewTag: false,
       backgroundThrottling: false,
-      offscreen: true,
+      offscreen: build.showPreview !== true,
       disableDialogs: true,
       devTools: false,
     },
   })
   const wc = win.webContents
+  if (build.showPreview) win.on('page-title-updated',event=>event.preventDefault())
+  let retained=false, cleaned
+  const cleanSession=()=> cleaned ??= Promise.resolve().then(async()=>{
+    ses.protocol.unhandle('wolfpack-proof')
+    await ses.clearStorageData()
+  })
+  win.once('closed',()=>{
+    for (const preview of [pendingPreview,activePreview])
+      if (preview?.window===win) clearTimeout(preview.timer)
+    if (pendingPreview?.window===win) pendingPreview=undefined
+    if (activePreview?.window===win) activePreview=undefined
+    void cleanSession().catch(()=>{})
+  })
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   wc.on('will-navigate', (e) => e.preventDefault())
   wc.on('will-frame-navigate', (e) => e.preventDefault())
@@ -287,7 +368,32 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
     }
     let checks,
       measurements = {}
-    if (build.scene === 'sent-attachments') {
+    const locate = (role,name) => wc.executeJavaScriptInIsolatedWorld(1001,[{
+      code:'('+locateControl.toString()+')('+JSON.stringify(role)+','+JSON.stringify(name)+')',
+    }])
+    if (build.scene === 'task-activity') {
+      stage = 'inspect the recent task activity'
+      await click(start.x,start.y)
+      const {title,labels}=build.fixture.activity
+      const activity=()=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+inspectTaskActivity.toString()+')('+JSON.stringify(title)+','+JSON.stringify(labels)+')'}])
+      const state=await waitFor(s=>s.checks.sevenRows,activity) || await activity()
+      if (!state) return {problem:'The fixture did not display the task activity.'}
+      const arrow=await waitFor(Boolean,()=>locate('button','View task'))
+      let navigated=false,returned=false
+      if (arrow) {
+        await click(arrow.x,arrow.y)
+        navigated=!!(await waitFor(Boolean,()=>locate('heading',title)))
+        if (navigated) {
+          const chat=await waitFor(Boolean,()=>locate('button','Open chat'))
+          if (chat) {
+            await click(chat.x,chat.y)
+            returned=!!(await waitFor(s=>s.checks.exactOrder,activity))
+          }
+        }
+      }
+      checks={...state.checks,viewTaskNavigatesToOriginal:navigated,activityVisibleAfterReturn:returned}
+      measurements=state.measurements
+    } else if (build.scene === 'sent-attachments') {
       stage = 'inspect the sent attachments'
       await click(start.x,start.y)
       const inspect = () => wc.executeJavaScriptInIsolatedWorld(1001,[{code:'(' + inspectAttachments.toString() + ')()'}])
@@ -297,19 +403,6 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
       measurements = state.measurements
     } else if (build.flow) {
       stage = 'exercise the requested controls'
-      const locate = (role, name) =>
-        wc.executeJavaScriptInIsolatedWorld(1001, [
-          {
-            code:
-              '(' +
-              locateControl.toString() +
-              ')(' +
-              JSON.stringify(role) +
-              ',' +
-              JSON.stringify(name) +
-              ')',
-          },
-        ])
       let count = 0
       for (const button of build.flow.buttons) {
         const point = await waitFor(Boolean, () => locate('button', button))
@@ -341,7 +434,20 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
     const png = native.resize({ width, height, quality: 'best' }).toPNG()
     if (native.isEmpty() || png.length > 2_000_000)
       return { problem: 'Electron could not capture the disposable window.' }
+    let previewId
+    if (build.showPreview) {
+      deadline.throwIfAborted()
+      wc.debugger.detach()
+      closePreview(pendingPreview)
+      previewId=randomUUID()
+      const preview={id:previewId,window:win}
+      preview.timer=setTimeout(()=>closePreview(preview),30000)
+      preview.timer.unref()
+      pendingPreview=preview
+      retained=true
+    }
     return {
+      ...(previewId && {pendingPreview:previewId}),
       png: png.toString('base64'),
       viewport: start.viewport,
       measurements,
@@ -358,8 +464,9 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
     }
   } finally {
     deadline.removeEventListener('abort', close)
-    close()
-    ses.protocol.unhandle('wolfpack-proof')
-    await ses.clearStorageData()
+    if (!retained) {
+      close()
+      await cleanSession()
+    }
   }
 }

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { colorMode, palettes, paletteTokens, selectedTheme } from '../ui/appearance.ts'
+import { packColors } from '../runtime/pack-colors.ts'
+import { colorMode, packChatPalette, packChatStyle, palettes, paletteTokens, selectedTheme } from '../ui/appearance.ts'
 
 test('native iOS color palettes and wolf geometry match the desktop source', () => {
   const script = fileURLToPath(new URL('../scripts/sync-ios-appearance.ts', import.meta.url))
@@ -48,4 +49,29 @@ test('custom palette text tokens meet 4.5:1 on primary app backgrounds', () => {
       }
     }
   }
+})
+
+
+test('all saved Pack colors define distinct chat surfaces with readable text in each mode', () => {
+  for (const mode of ['light', 'dark'] as const) {
+    const surfaces = new Set<string>()
+    const inks = palettes.filter(([, , scheme]) => scheme === mode)
+      .map(([, , , colors]) => colors?.[3] ?? (mode === 'light' ? '#20201f' : '#eeeeee'))
+    for (const { id } of packColors) {
+      const { menu, transcript, composer, bubble, hover, quiet, accent } = packChatPalette(id, mode)
+      assert.equal(new Set([menu, transcript, composer]).size, 3, `${id} ${mode}: three surfaces`)
+      surfaces.add(transcript)
+      for (const fg of [...inks, quiet, accent]) {
+        for (const bg of [menu, transcript, composer, bubble, hover]) {
+          const a = luminance(fg)
+          const b = luminance(bg)
+          assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5,
+            `${id} ${mode}: ${fg} on ${bg}`)
+        }
+      }
+    }
+    assert.equal(surfaces.size, packColors.length)
+  }
+  assert.deepEqual(packChatStyle('unrecognized'), packChatStyle('neutral'))
+  assert.notDeepEqual(packChatStyle('rose'), packChatStyle('sky'))
 })

@@ -166,7 +166,7 @@ test('the viewer is served at /<token> only on the council hosts', async (t) => 
   assert.equal((await get(`/${token}`, '127.0.0.1')).status, 404)
   assert.equal((await get(`/w/${token}`, 'pages.wolfpck.dev')).status, 200)
   const preview = await (await fetch(`${base}/w/${token}`, {headers:{host:'untrusted.example'}})).text()
-  assert.match(preview, /<meta property="og:image" content="https:\/\/pages\.wolfpck\.dev\/share-assets\/wolfpack-council-v2\.jpg">/)
+  assert.match(preview, /<meta property="og:image" content="https:\/\/pages\.wolfpck\.dev\/share-assets\/wolfpack-council-v3\.jpg">/)
   assert.match(preview, /<meta name="twitter:card" content="summary_large_image">/)
   assert.doesNotMatch(preview, /untrusted\.example|Acme CLI|og:url|rel="canonical"/)
   assert.ok(!preview.includes(token))

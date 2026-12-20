@@ -2,6 +2,13 @@ import type { Pack } from '../store.ts'
 import {toolAudience, type Principal, type Row} from './contracts.ts'
 import {nestedSourceMounts, sourcePathResources} from './sources.ts'
 
+export function toolGrantDenial(p: Pack, tool: string, members: readonly string[]) {
+  return p.rows(`select 'pack_disabled' reason from kit_disabled where tool=?
+    union all select 'member_denied' reason from kit_denials
+    where resource=? and member in(select value from json_each(?)) limit 1`,
+    tool,tool,JSON.stringify(members))[0]?.reason as 'pack_disabled'|'member_denied'|undefined
+}
+
 // Keep authorization lineage separate from Markdown citations. Derived responses
 // remain in the transcript even when they become ineligible for a new prompt.
 export function recordAccess(p: Pack, c: Principal, resources: Set<string>) {

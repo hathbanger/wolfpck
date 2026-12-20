@@ -1,5 +1,11 @@
-.den-gate {
-  animation: den-gate-in 180ms ease-out 140ms both;
+.den-gate,
+.den-landing {
+  text-align: center;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  max-width: 420px;
 }
 .den-crest {
   width: 112px;
@@ -28,8 +34,13 @@
 .den-eye {
   fill: var(--surface);
 }
-.den-gate h2 {
-  margin-top: 22px;
+.den-gate h2,
+.den-landing h1 {
+  font-size: clamp(28px, 3vw, 38px);
+  font-weight: 615;
+  letter-spacing: -0.063em;
+  line-height: 1.14;
+  margin: 22px 0 8px;
 }
 .den-gate p {
   min-height: 1.6em;
@@ -37,11 +48,22 @@
 .den-gate > button {
   margin-top: 16px;
 }
-.den-gate[data-state='failed'] .den-orbit {
-  display: none;
+.den-gate[data-state='maintenance'] .den-ring {
+  fill: color-mix(in srgb, var(--blue) 8%, var(--canvas));
+  stroke: color-mix(in srgb, var(--blue) 30%, var(--line));
+}
+.den-gate[data-state='maintenance'] p {
+  max-inline-size: 38ch;
+  color: var(--ink);
 }
 @media (prefers-reduced-motion: no-preference) {
+  .den-gate[data-state='opening'] {
+    animation: den-gate-in 180ms ease-out 140ms both;
+  }
   .den-gate[data-state='opening'] .den-orbit {
+    animation: den-orbit 1.5s linear infinite;
+  }
+  .den-landing .den-orbit {
     animation: den-orbit 1.5s linear infinite;
   }
 }

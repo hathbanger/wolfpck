@@ -54,6 +54,20 @@ public struct CommandCenterHome: Decodable, Sendable {
         public let glasses: Bool?
         public let isGroup: Bool?
 
+        /// A noninteractive excerpt; keep link labels, never their destinations.
+        public var plainPreview: String? {
+            guard let preview else { return nil }
+            // Legacy servers can cut the excerpt inside a Markdown link destination.
+            let source = preview.replacingOccurrences(of: #"(?i)\[([^\[\]]+)\]\(\s*<?https?://[^\s)>]*\z"#,
+                                                      with: "$1", options: .regularExpression)
+            let parsed = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+            let text = parsed.map { String($0.characters) } ?? source
+            let compact = text.replacingOccurrences(of: #"(?i)<https?://[^\s<>]+>|https?://[^\s<>]+?(?=[.,;:!?)]*(?:\s|$|[<>]))"#,
+                                                     with: "Link", options: .regularExpression)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return compact.isEmpty ? nil : compact
+        }
+
         public var date: Date? { at.map { Date(timeIntervalSince1970: $0 / 1000) } }
         public var id: String { pack + "/" + thread }
         public var target: Target { Target(pack: pack, thread: thread) }

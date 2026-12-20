@@ -5,6 +5,15 @@ import { join, resolve } from 'node:path'
 import { _electron, expect } from '@playwright/test'
 import { Pack } from '../runtime/store.ts'
 import { commandCenterPack } from '../runtime/command-center-id.ts'
+import { writeCostFile } from '../runtime/cost-ledger.ts'
+import { writePrices } from '../runtime/model-prices.ts'
+import { recordModelUsage } from '../runtime/model-usage.ts'
+import { createWorkshop, developmentCheckout } from '../runtime/workshop/workspace.ts'
+import { installReviews } from '../runtime/workshop/reviews.ts'
+import { registeredModelEvaluator, recordModelEvaluation } from '../runtime/workshop/model-evaluations.ts'
+import { installModelAdvisor } from '../runtime/workshop/model-advisor.ts'
+import { publishNativeLiveMessage } from '../runtime/live-messages.ts'
+import { briefRenderings, workBriefSource } from '../runtime/work-brief.ts'
 import { setupCommandCenter } from '../runtime/command-center.ts'
 import { sentryRoutine, githubRoutine } from '../runtime/routine-kinds.ts'
 
@@ -18,7 +27,7 @@ function seed(name: string, agent: string, routine: string, at: number, summary:
   const task = pack.message(thread,'Run the scheduled check.')
   pack.event(thread,task,member,'text',{text:summary})
   pack.run("update tasks set state='completed' where id=?",task)
-  pack.run("insert into routines values(?,?,'09:00','UTC',127,0,0,1)",routine,member)
+  pack.run("insert into routines(id,member,clock,zone,weekdays,enabled,next_at,revision) values(?,?,'09:00','UTC',127,0,0,1)",routine,member)
   pack.run("insert into routine_runs(task,routine,occurrence,scheduled,revision,outcome,summary,finished) values(?,?,?,?,1,'attention',?,?)",task,routine,task,at,summary,at)
   const ordinary = pack.message(thread,'What did you do today?')
   pack.event(thread,ordinary,member,'text',{text:'This answer belongs in the conversation.'})
@@ -38,6 +47,24 @@ const releaseThread = target.pack.agent('Relay','Checks release artifacts','R',{
 const queued = target.pack.message(releaseThread,'Can you check that the installer digest matches the registry?')
 const packs = new Set([target.pack,work.pack])
 setupCommandCenter(join(profile,'packs'),packs)
+const workshop=createWorkshop(join(profile,'packs'),packs,developmentCheckout)
+workshop.run('update pack set paused=1')
+installReviews(workshop)
+const meter=installModelAdvisor(workshop)!
+const source={type:'receipt',reference:'PRIVATE_COST_PROOF_RECEIPT',checkedAt:now} as const
+writeCostFile(profile,{entries:[{id:'plan',vendor:'Fixture AI',label:'Monthly plan',kind:'recurring',scope:'shared',category:'subscription',amount:200,currency:'USD',cadence:'monthly',startsAt:now-86_400_000,source},{id:'purchased',vendor:'Fixture AI',label:'Prepaid credits',kind:'cash',scope:'shared',category:'prepaid',amount:50,currency:'USD',paidAt:now-1000,receiptId:'fixture-payment',source}]})
+writePrices(profile,{prices:{'codex-account':{'gpt-6.2-sol':{input:2,cached:.1,output:10}}}})
+recordModelUsage(target.pack,{member:target.pack.one('select owner from threads where id=?',target.thread).owner,surface:'task',provider:'codex-account',model:'gpt-6.2-sol',outcome:'ok',ms:200,tokens:{input:1_000_000,cached:0,output:100_000,reasoning:0,total:1_100_000}})
+const brief=briefRenderings({stream:'meter-model-advice',title:'Model recommendations',changes:[{key:'test-haiku',change:'Trial Haiku for intake',impact:'Require identical matched acceptance cases.'}]},'Meter')
+publishNativeLiveMessage(workshop,workBriefSource(workshop.id,meter.member,meter.thread,'meter-model-advice'),meter.thread,meter.member,'Brief',brief.body)
+const gauge=registeredModelEvaluator(workshop)!
+const evaluationTask=workshop.message(gauge.thread,'Compare the matching intake cases.')
+const evaluationSegment=randomUUID()
+workshop.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',evaluationSegment,gauge.thread,evaluationTask,'{}')
+recordModelEvaluation(workshop,evaluationTask,{key:'haiku-intake',subject:'Intake comparison',cases:3,baseline:{provider:'codex-account',model:'gpt-6.2-sol',attempted:3,accepted:3,referenceUsd:0.23,referencePricedCases:3},candidate:{provider:'claude-code',model:'claude-haiku-5-5',attempted:3,accepted:2,referenceUsd:0.00318,referencePricedCases:3},acceptance:'Preserve uncertain facts.',finding:'One case did not preserve uncertainty.'},undefined,evaluationSegment)
+workshop.event(gauge.thread,evaluationTask,gauge.member,'text',{text:'Matched intake evidence: one candidate failure.',segment:evaluationSegment})
+workshop.run("update tasks set state='completed' where id=?",evaluationTask)
+
 for (const pack of packs) pack.db.close()
 const modelHome = process.env.WOLFPACK_CODEX_ACCOUNT_HOME
 const useModel = !!modelHome || process.env.WOLFPACK_PROOF_MODEL==='1'
@@ -59,6 +86,29 @@ try {
   await expect(packsRail.getByRole('button', {name:'Command Center',exact:true})).toHaveAttribute('aria-current','page')
   await expect(center).toBeVisible()
   await expect(center.getByText('Loading Command Center…', { exact: true })).toBeHidden({ timeout: 25_000 })
+  const costs=center.getByRole('region',{name:'Cost & efficiency'})
+  await expect(costs.getByText('$200.00',{exact:false}).first()).toBeVisible()
+  await expect(costs.getByText('$250.00',{exact:true})).toBeVisible()
+  await expect(costs.getByText('$3.00',{exact:true}).first()).toBeVisible()
+  await expect(costs.getByText('Trial Haiku for intake',{exact:true})).toBeVisible()
+  await expect(costs.getByText('Intake comparison · Acceptance failed',{exact:true})).toBeVisible()
+  await expect(costs.getByText('Cash savings unverified',{exact:true})).toBeVisible()
+  await costs.getByRole('button',{name:'Open Gauge’s evidence'}).click()
+  await expect(page.locator('.transcript').getByText('Matched intake evidence: one candidate failure.')).toBeVisible()
+  await button('Command Center').click()
+  await costs.getByRole('button',{name:'Show cost details'}).click()
+  await expect(costs.getByText('Fixture AI',{exact:false})).toBeVisible()
+  await expect(costs.getByText(/PRIVATE_COST_PROOF_RECEIPT/)).toHaveCount(0)
+  await costs.getByRole('button',{name:'Hide cost details'}).click()
+  await costs.getByRole('button',{name:'Open Meter’s latest brief'}).click()
+  await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',workshop.id)
+  await expect(page.locator('.transcript').getByText('Trial Haiku for intake',{exact:true})).toBeVisible()
+  await button('Command Center').click()
+  await costs.getByRole('button',{name:'Chat with Meter'}).click()
+  await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',workshop.id)
+  await expect(page.getByPlaceholder('Message Meter…')).toBeVisible()
+  await button('Command Center').click()
+  console.log('Command Center cost summary, reference usage, actual private-ledger entries, Meter brief and destination verified')
   const active = center.getByRole('region',{name:'Active work'})
   const release = active.getByRole('button',{name:/Acme CLI · Relay Queued/})
   await expect(release.getByText('Can you check that the installer digest matches the registry?')).toBeVisible()

@@ -15,6 +15,12 @@ export const agentColors = [
   'slate',
 ] as const
 export type AgentColor = (typeof agentColors)[number]
+
+const defaultCoats: readonly AgentColor[] = ['coral', 'jade', 'blue', 'gold']
+export function defaultAgentColor(portrait: number | null | undefined, name?: string | null): AgentColor {
+  const index = Math.max(0, portrait ?? (name === 'Vox' ? 1 : 0))
+  return defaultCoats[index % defaultCoats.length]!
+}
 export const agentPatterns = [
   'solid',
   'band',

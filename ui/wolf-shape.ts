@@ -1,15 +1,13 @@
-// A single closed contour, drawn in a 64-unit square. Each curve describes
-// the right side from the crown to the chin. The left follows it in reverse.
 import type { AgentGlasses, AgentPattern } from '../runtime/agent-colors'
-type Point = [number, number]
-type Curve = [Point, Point, Point]
+import { wolfCrown, wolfRightSide, wolfInk, type Point } from '../runtime/wolf-mark.ts'
+export { wolfCrown, wolfRightSide, wolfOutline } from '../runtime/wolf-mark.ts'
 export type WolfPose = 'alpha' | 'scout' | 'sentinel' | 'howler'
 export type WolfGesture = 'listen' | 'scent' | 'watch' | 'lift' | 'blink'
 
 export const wolfColors = {
   violet: ['#9a6aef', '#6942a5', '#fffaff'],
   ice: ['#52c6d5', '#287d94', '#102f39'],
-  ink: ['#292829', '#111113', '#faf9f6'],
+  ink: wolfInk,
   coral: ['#ff5759', '#be3243', '#fffbed'],
   jade: ['#0bc987', '#00845c', '#fafff4'],
   blue: ['#3783ff', '#234fba', '#fbfcff'],
@@ -24,86 +22,6 @@ export const wolfColors = {
   slate: ['#8393a4', '#526374', '#142334'],
 } as const
 export type WolfColor = keyof typeof wolfColors
-
-export const wolfCrown: Point = [32, 12.8]
-export const wolfRightSide: Curve[] = [
-  [
-    [34.3, 12.8],
-    [36.4, 13.0],
-    [38.4, 13.4],
-  ],
-  [
-    [40.2, 10.8],
-    [43.0, 5.3],
-    [45.9, 2.9],
-  ],
-  [
-    [46.3, 2.5],
-    [46.7, 2.6],
-    [47.0, 3.1],
-  ],
-  [
-    [50.1, 8.2],
-    [51.2, 15.0],
-    [50.2, 21.2],
-  ],
-  [
-    [52.5, 24.2],
-    [55.2, 28.1],
-    [56.2, 32.7],
-  ],
-  [
-    [55.0, 32.1],
-    [54.0, 31.9],
-    [52.9, 31.6],
-  ],
-  [
-    [54.5, 35.2],
-    [55.1, 38.8],
-    [54.1, 42.3],
-  ],
-  [
-    [53.6, 41.5],
-    [53.2, 40.9],
-    [52.7, 40.4],
-  ],
-  [
-    [51.0, 43.3],
-    [46.9, 46.4],
-    [43.9, 50.8],
-  ],
-  [
-    [43.9, 49.8],
-    [44.1, 48.8],
-    [44.0, 48.1],
-  ],
-  [
-    [42.1, 50.7],
-    [40.8, 54.0],
-    [37.9, 56.2],
-  ],
-  [
-    [38.1, 55.2],
-    [38.0, 54.4],
-    [37.9, 53.7],
-  ],
-  [
-    [36.2, 56.2],
-    [35.0, 59.0],
-    [32.0, 60.7],
-  ],
-]
-
-export function wolfOutline() {
-  const at = ([x, y]: Point) => `${x} ${y}`
-  const mirror = ([x, y]: Point): Point => [64 - x, y]
-  const right = wolfRightSide.map(([a, b, end]) => `C${at(a)} ${at(b)} ${at(end)}`)
-  const left = wolfRightSide.map(([a, b], i) => {
-    const start = i > 0 ? wolfRightSide[i - 1][2] : wolfCrown
-    return `C${at(mirror(b))} ${at(mirror(a))} ${at(mirror(start))}`
-  }).reverse()
-  return `M${at(wolfCrown)}${right.join('')}${left.join('')}Z`
-}
 
 const proportions = {
   alpha: { cheek: 1, ear: 0, chin: 0 },

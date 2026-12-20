@@ -1,15 +1,9 @@
 import type { Row } from './cards'
 import type { WolfPose } from './wolf-shape'
-import type { AgentColor, AgentGlasses, AgentPattern } from '../runtime/agent-colors'
+import { defaultAgentColor, type AgentColor, type AgentGlasses, type AgentPattern } from '../runtime/agent-colors'
 const portraits: WolfPose[] = ['scout', 'sentinel', 'howler', 'alpha']
-const defaults: AgentColor[] = ['coral', 'jade', 'blue', 'gold']
 export function coatColor(agent: Row): AgentColor {
-  return (
-    agent.color ??
-    defaults[
-      (agent.portrait_index ?? (agent.name === 'Vox' ? 1 : 0)) % defaults.length
-    ]
-  )
+  return agent.color ?? defaultAgentColor(agent.portrait_index, agent.name)
 }
 export function faceTraits(agent: Row, mark = false) {
   const index = agent?.portrait_index ?? (agent?.name === 'Vox' ? 1 : 0)

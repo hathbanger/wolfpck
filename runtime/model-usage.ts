@@ -104,6 +104,12 @@ export function turnUsageTracker() {
 
 export const threadRolloverTokens = 48_000
 
+/** Cumulative input a single Codex turn may read before Wolfpack compacts its thread and continues. */
+export const turnInputBudget = 1_500_000
+/** Checkpoints per Wolfpack turn. Past the last one the turn stops instead of compacting again. */
+export const turnCheckpointLimit = 2
+export type TurnCheckpoint = { thread: string; checkpoint: number; input: number; budget: number; operations: number }
+
 export function recordThreadContext(p: Pack, native: string, tokens: number | undefined) {
   if (tokens) p.run('insert or replace into native_contexts values(?,?,?)', native, Math.round(tokens), Date.now())
 }
@@ -194,10 +200,11 @@ export function relayTurn(turn: { followup: boolean; workFollowup: boolean; hand
 }
 
 const lightFocus = new Set(['fact', 'constraint', 'closeout'])
+const workFocus = new Set(['implement', 'review'])
 
 export function handoffTier(spec: { tier?: Tier; focus?: string; mode?: string; issueTarget?: string; reviewTarget?: string }, mode?: string): TierRequest | undefined {
   if (spec.tier) return spec.tier
-  if ((spec.mode ?? mode) === 'assign' || spec.issueTarget || spec.reviewTarget) return
+  if ((spec.mode ?? mode) === 'assign' || spec.issueTarget || spec.reviewTarget || (spec.focus && workFocus.has(spec.focus))) return 'standard'
   return spec.focus && lightFocus.has(spec.focus) ? 'auto' : undefined
 }
 
@@ -227,14 +234,19 @@ export async function metered<R>(
 }
 
 const lightKey = (provider: string) => 'light-model:' + provider
-const localLight: Record<string, string> = { ollama: 'llama3.2:3b' }
+const defaultLight: Record<string, string> = { ollama: 'llama3.2:3b', 'codex-account': 'gpt-6-luna' }
+const routineModels: Record<string, string> = { 'gpt-6.2-sol': 'gpt-6.2-astra' }
 
 export function lightModelSetting(p: Pack, provider: string): string | undefined {
   return p.rows('select value from owner_inputs where key=?', lightKey(provider))[0]?.value
 }
 
+export function lightModel(p: Pack, provider: string): string | undefined {
+  return lightModelSetting(p, provider) ?? defaultLight[provider]
+}
+
 export function hasLightModel(p: Pack, provider: string) {
-  return !!(lightModelSetting(p, provider) ?? localLight[provider])
+  return !!lightModel(p, provider)
 }
 
 export function setLightModel(p: Pack, provider: string, model: string | null) {
@@ -243,10 +255,30 @@ export function setLightModel(p: Pack, provider: string, model: string | null) {
 }
 
 // A light task keeps the provider and runs on the owner's chosen light model at low effort.
-// Without a choice it stays on the same model, where low effort is most of the saving.
+// Without a choice it uses the provider's built-in light model, or stays on the same model.
 export function lightBinding<B extends { provider: string; model: string; effort?: string }>(p: Pack, binding: B): B {
-  const model = lightModelSetting(p, binding.provider) ?? localLight[binding.provider]
+  const model = lightModel(p, binding.provider)
   return model && model !== binding.model ? { ...binding, model, effort: undefined } : binding
+}
+
+export function routineTask(p: Pack, t: Record<string, any>) {
+  if (!t.parent || t.executionBinding || t.issueBuild || t.scopedReview || t.buildConsultation || requestedTier(p, t.id) === 'standard') return false
+  return !p.rows(`select 1 from durable_goals where root=?
+    union all select 1 from events where thread=? and kind='switch' and author='owner'
+    union all select 1 from switches where thread=?
+    union all select 1 from background_assignments where child=?
+    union all select 1 from app_build_assignments where task=?
+    union all select 1 from issue_build_tasks where task=?
+    union all select 1 from issue_batch_items where worker=?
+    union all select 1 from consultation_pr_targets where task=?
+    union all select 1 from consultation_pr_reviews where child=?
+    union all select 1 from issue_batch_reviews where task=? limit 1`,
+    t.root, t.thread, t.thread, t.id, t.id, t.id, t.id, t.id, t.id, t.id).length
+}
+
+export function routineBinding<B extends { model: string }>(binding: B): B {
+  const model = routineModels[binding.model]
+  return model ? { ...binding, model } : binding
 }
 
 const dollars = z.number().finite().min(0).max(10_000)
@@ -269,6 +301,7 @@ function priced(pricing: Pricing, condition: string) {
       json_extract(value,'$.input'), json_extract(value,'$.cached'), json_extract(value,'$.output') from json_each(?)),
     bl(provider, billing) as (select key, value from json_each(?)),
     c as (select u.*, coalesce(b.billing, case when u.provider like '%-account' then 'subscription' else 'token' end) billing,
+      (max(u.input-u.cached,0)*coalesce(e.pin,w.pin) + u.cached*coalesce(e.pcached,w.pcached) + u.output*coalesce(e.pout,w.pout))/1e6 referenceUsd,
       coalesce(u.cost, (max(u.input-u.cached,0)*coalesce(e.pin,w.pin) + u.cached*coalesce(e.pcached,w.pcached) + u.output*coalesce(e.pout,w.pout))/1e6) usd
       from model_usage u left join pr e on e.provider=u.provider and e.model=u.model
       left join pr w on w.provider=u.provider and w.model='*' and e.provider is null
@@ -276,12 +309,14 @@ function priced(pricing: Pricing, condition: string) {
 }
 
 const pricingArgs = (pricing: Pricing) => [JSON.stringify(pricing.prices), JSON.stringify(pricing.billing)] as const
-const money = `coalesce(sum(case when u.billing='token' then u.usd end),0) billed, coalesce(sum(case when u.billing='subscription' then u.usd end),0) equivalent,
-  coalesce(sum(case when u.usd is null then u.total end),0) unpriced`
+const money = `coalesce(sum(case when u.billing='token' then u.usd end),0) billed, coalesce(sum(case when u.billing='subscription' then u.referenceUsd end),0) equivalent,
+  coalesce(sum(case when (u.billing='subscription' and u.referenceUsd is null) or (u.billing='token' and u.usd is null) then u.total end),0) unpriced,
+  coalesce(sum(u.cost),0) reportedUsd, count(u.cost) reportedCostCalls,
+  coalesce(sum(case when u.billing='token' and u.cost is null then u.usd end),0) estimatedMeteredUsd`
 
 export function spendReport(p: Pack, windows: Record<string, number>, until = Date.now(), pricing: Pricing = noPricing) {
   return Object.fromEntries(Object.entries(windows).map(([name, since]) =>
-    [name, p.one(`${priced(pricing, 'where u.at>=? and u.at<=?')} select ${money} from c u`, ...pricingArgs(pricing), since, until) as { billed: number; equivalent: number; unpriced: number }]))
+    [name, p.one(`${priced(pricing, 'where u.at>=? and u.at<=?')} select ${money} from c u`, ...pricingArgs(pricing), since, until) as { billed: number; equivalent: number; unpriced: number; reportedUsd: number; reportedCostCalls: number; estimatedMeteredUsd: number }]))
 }
 
 export function usageReport(p: Pack, since: number, until = Date.now(), pricing: Pricing = noPricing) {
@@ -291,7 +326,7 @@ export function usageReport(p: Pack, since: number, until = Date.now(), pricing:
   const totals = p.one(`${head} select count(*) calls, coalesce(sum(input),0) input, coalesce(sum(cached),0) cached, coalesce(sum(output),0) output,
     coalesce(sum(reasoning),0) reasoning, coalesce(sum(total),0) total, coalesce(sum(measured=0),0) unmeasured,
     coalesce(sum(outcome not in ('ok','suspended')),0) failed, ${money} ${where}`, ...args)
-  type Group = { key: string; label: string; calls: number; input: number; cached: number; output: number; reasoning: number; total: number; failed: number; billed: number; equivalent: number; unpriced: number }
+  type Group = { key: string; label: string; calls: number; input: number; cached: number; output: number; reasoning: number; total: number; failed: number; billed: number; equivalent: number; unpriced: number; reportedUsd: number; reportedCostCalls: number; estimatedMeteredUsd: number }
   const group = (key: string, label = key, extra = ''): Group[] => p.rows(`${head} select ${key} key, ${label} label${extra}, count(*) calls, sum(input) input, sum(cached) cached,
     sum(output) output, sum(reasoning) reasoning, sum(total) total, sum(outcome not in ('ok','suspended')) failed, ${money} ${where} group by ${key} order by total desc, calls desc limit 50`, ...args) as Group[]
   const latency = p.rows(`select model, ms from model_usage where at>=? and at<=? and ms is not null and outcome='ok' order by model, ms`, since, until)
@@ -310,7 +345,7 @@ export function usageReport(p: Pack, since: number, until = Date.now(), pricing:
       count(*) calls, sum(u.total) total, sum(u.output) output, max(u.model) model, max(u.tier) tier, ${money}
       from c u left join tasks t on t.id=u.task where u.task is not null group by u.task order by billed desc, equivalent desc, total desc limit 25`, ...args),
     recent: p.rows(`${priced(pricing, 'order by u.at desc limit 60')} select u.at, u.surface, u.provider, u.model, u.effort, u.tier, u.total, u.output, u.ms, u.outcome, u.measured,
-      u.billing, u.usd, coalesce((select name from agents a where a.id=u.member),'') member from c u order by u.at desc`, ...pricingArgs(pricing)),
+      u.billing, case when u.billing='subscription' then u.referenceUsd else u.usd end usd, u.cost reportedUsd, coalesce((select name from agents a where a.id=u.member),'') member from c u order by u.at desc`, ...pricingArgs(pricing)),
     rateLimits: p.rows('select provider, body, at from model_rate_limits').map((r) => ({ provider: r.provider, at: r.at, ...JSON.parse(r.body) })),
     lightModels: p.rows("select substr(key,13) provider, value model from owner_inputs where key like 'light-model:%'"),
   }

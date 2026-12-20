@@ -38,7 +38,7 @@ const answerSchema = z
     memory: memory.nullable(),
   })
   .strict()
-type Broker = (
+export type Broker = (
   op: string,
   args: Record<string, unknown>,
   signal?: AbortSignal,
@@ -58,6 +58,97 @@ export function interviewState(p: Pack, member: string) {
     draft: { role: String(agent.role), memory: String(note.body) },
     binding: bindingSchema.parse(JSON.parse(agent.binding)),
   }
+}
+
+
+export type AgentBinding = ReturnType<typeof interviewState>['binding']
+
+export const ceremonyFor = (slot: string) =>
+  slot === 'therapy' ? 'agent-therapy' as const : slot.startsWith('therapy-rehearsal') ? 'agent-rehearsal' as const : 'agent-interview' as const
+
+export async function askAgent(
+  p: Pack,
+  member: string,
+  binding: AgentBinding,
+  system: string,
+  prompt: string,
+  broker: Broker,
+  slot = 'interview',
+) {
+  const instructions = system
+  const signal = AbortSignal.timeout(120000)
+  let text: string
+  if (binding.provider === 'codex-account') {
+    const answer = await ceremonyTurn({
+      packDir: p.dir,
+      owner: slot + '-' + member,
+      // Each interview turn starts fresh with the visible dialogue. Reuse this
+      // model's scratch directory without resuming a production chat.
+      thread: digest(slot === 'interview' ? binding.model : binding.model + '\n' + slot),
+      model: binding.model,
+      ceremony: ceremonyFor(slot),
+      system: instructions,
+      prompt,
+      signal,
+      deadline: awakeNow() + 120000,
+      reserve() {},
+      opened() {},
+    })
+    text = answer.text
+  } else if (binding.provider === 'claude-code') {
+    text = (await claudeCodeReply({model: binding.model, system: instructions, prompt, signal})).text
+  } else if (binding.provider === 'antigravity') {
+    throw Error('Open the agent’s personal chat for a tracked Antigravity task, or select a different work model to interview.')
+  } else {
+    const dir = mkdtempSync(join(tmpdir(), 'wolfpack-interview-'))
+    try {
+      if (binding.provider === 'codex-local') {
+        text = (
+          await nativeTurn({
+            dir,
+            executable: 'codex',
+            model: binding.model,
+            prompt,
+            system: instructions,
+            signal,
+            reserve() {},
+            opened() {},
+          })
+        ).text
+      } else {
+        const ref =
+          binding.provider === 'ollama'
+            ? ''
+            : p.rows(
+                'select ref from grants where member=? and scope=? and enabled=1 order by rowid desc limit 1',
+                member,
+                binding.provider,
+              )[0]?.ref
+        if (ref === undefined)
+          throw Error(
+            'Connect this agent’s chat provider in Agent details before interviewing.',
+          )
+        text = (
+          await runPi({
+            dir,
+            binding: { provider: binding.provider, model: binding.model },
+            instructions,
+            prompt,
+            signal,
+            request: (body) =>
+              broker(
+                'provider',
+                { pack: p.id, member, binding, ref, body },
+                signal,
+              ),
+          })
+        ).text
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  return text
 }
 
 const changed =
@@ -82,7 +173,7 @@ export function applyInterview(
   })
 }
 
-function interviewContext(p: Pack, member: string) {
+export function interviewContext(p: Pack, member: string) {
   const profile = p.one(
     `select a.name,a.role,s.description,s.ownership,s.dayToDay,s.specialties
     from active_agents a left join teammate_profiles s on s.member=a.id where a.id=?`,
@@ -164,79 +255,7 @@ export async function interviewTurn(
     },
     conversation: request.messages,
   })
-  const signal = AbortSignal.timeout(120000)
-  const binding = state.binding
-  let text: string
-  if (binding.provider === 'codex-account') {
-    const answer = await ceremonyTurn({
-      packDir: p.dir,
-      owner: 'interview-' + member,
-      // Each interview turn starts fresh with the visible dialogue. Reuse this
-      // model's scratch directory without resuming a production chat.
-      thread: digest(binding.model),
-      model: binding.model,
-      ceremony: 'agent-interview',
-      system: instructions,
-      prompt,
-      signal,
-      deadline: awakeNow() + 120000,
-      reserve() {},
-      opened() {},
-    })
-    text = answer.text
-  } else if (binding.provider === 'claude-code') {
-    text = (await claudeCodeReply({model: binding.model, system: instructions, prompt, signal})).text
-  } else if (binding.provider === 'antigravity') {
-    throw Error('Open the agent’s personal chat for a tracked Antigravity task, or select a different work model to interview.')
-  } else {
-    const dir = mkdtempSync(join(tmpdir(), 'wolfpack-interview-'))
-    try {
-      if (binding.provider === 'codex-local') {
-        text = (
-          await nativeTurn({
-            dir,
-            executable: 'codex',
-            model: binding.model,
-            prompt,
-            system: instructions,
-            signal,
-            reserve() {},
-            opened() {},
-          })
-        ).text
-      } else {
-        const ref =
-          binding.provider === 'ollama'
-            ? ''
-            : p.rows(
-                'select ref from grants where member=? and scope=? and enabled=1 order by rowid desc limit 1',
-                member,
-                binding.provider,
-              )[0]?.ref
-        if (ref === undefined)
-          throw Error(
-            'Connect this agent’s chat provider in Agent details before interviewing.',
-          )
-        text = (
-          await runPi({
-            dir,
-            binding: { provider: binding.provider, model: binding.model },
-            instructions,
-            prompt,
-            signal,
-            request: (body) =>
-              broker(
-                'provider',
-                { pack: p.id, member, binding, ref, body },
-                signal,
-              ),
-          })
-        ).text
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  }
+  const text = await askAgent(p, member, state.binding, instructions, prompt, broker)
   if (interviewState(p, member).revision !== state.revision)
     throw Error(changed)
   let parsed

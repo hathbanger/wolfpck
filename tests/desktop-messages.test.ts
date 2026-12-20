@@ -42,11 +42,28 @@ test('only new committed owner-visible agent messages and release news enter des
     const reply = p.event(group, null, rivet, 'text', { text: 'Verified.' })
     feed.watch(p)
     assert.deepEqual(feed.collect(p), [
-      { pack: p.id, thread: chat, event: news, title: 'Dexter · Workshop', sender: { name: 'Dexter', portrait_index: 0, color: null, pattern: 'solid', glasses: 'none', avatar: 'D' }, body: 'Fixed the build.' },
-      { pack: p.id, thread: chat, event: acknowledgment, title: 'Dexter · Workshop', push: false, sender: { name: 'Dexter', portrait_index: 0, color: null, pattern: 'solid', glasses: 'none', avatar: 'D' }, body: 'I’ll check.' },
-      { pack: p.id, thread: group, event: reply, title: 'Rivet · Workshop', sender: { name: 'Rivet', portrait_index: 1, color: null, pattern: 'solid', glasses: 'none', avatar: 'R' }, body: 'Verified.' },
+      { pack: p.id, thread: chat, event: news, title: 'Dexter · Workshop', sender: { member: dexter, name: 'Dexter', portrait_index: 0, color: null, pattern: 'solid', glasses: 'none', avatar: 'D' }, body: 'Fixed the build.' },
+      { pack: p.id, thread: chat, event: acknowledgment, title: 'Dexter · Workshop', push: false, sender: { member: dexter, name: 'Dexter', portrait_index: 0, color: null, pattern: 'solid', glasses: 'none', avatar: 'D' }, body: 'I’ll check.' },
+      { pack: p.id, thread: group, event: reply, title: 'Rivet · Workshop', sender: { member: rivet, name: 'Rivet', portrait_index: 1, color: null, pattern: 'solid', glasses: 'none', avatar: 'R' }, body: 'Verified.' },
     ])
     assert.deepEqual(feed.collect(p), [])
+
+    const task = p.message(chat, 'Check the release.', true)
+    p.run("update tasks set state='waiting_for_input' where id=?", task)
+    const row = p.one('select * from tasks where id=?', task)
+    const question = p.card(row, 'input', { assignmentQuestion: true, originThread: chat, question: 'Ship the release?' })
+    const generic = p.card(row, 'input', { question: 'Review a system decision.' })
+    const systemTask=p.message(chat,'Check a different release.',true)
+    p.run("update tasks set state='waiting_for_input' where id=?",systemTask)
+    const senderless = p.card(p.one('select * from tasks where id=?',systemTask), 'input', { question: 'Review a senderless decision.' })
+    p.run("update events set author='system' where kind='card' and json_extract(body,'$.id')=?",senderless)
+    const eventFor = (id: string) => p.one("select id from events where kind='card' and json_extract(body,'$.id')=?", id).id
+    const notices = feed.collect(p)
+    assert.deepEqual(notices.map(({ event, attention, sender }) => [event, attention, (sender as { member?: string } | undefined)?.member]), [
+      [eventFor(question), true, dexter],
+      [eventFor(senderless), true, undefined],
+      [eventFor(generic), true, dexter],
+    ])
     const restarted = desktopMessages()
     restarted.watch(p)
     assert.deepEqual(restarted.collect(p), [])

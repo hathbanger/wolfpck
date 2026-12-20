@@ -67,6 +67,7 @@ const members = new WeakMap<Pack, Set<Pack>>()
 export const workshopPack = (w: Pack, id: string) =>
   [...(members.get(w) ?? [])].find((p) => p.id === id)
 export const workshopOf = (p: Pack) => workshops.get(p)
+export const workshopPacks = (w: Pack) => [...(members.get(w) ?? [])]
 export function workshopIdentity(p: Pack) {
   if (
     !p.rows(

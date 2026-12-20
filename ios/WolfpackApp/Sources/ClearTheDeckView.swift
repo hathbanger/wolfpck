@@ -5,6 +5,7 @@ import WolfpackUI
 struct ClearTheDeckBanner: View {
     let deck: PackDeck
     let palette: WolfpackPalette
+    var openingPhase: ChatOpeningPhase? = nil
     let open: () -> Void
 
     var body: some View {
@@ -29,8 +30,7 @@ struct ClearTheDeckBanner: View {
                                 .foregroundStyle(palette.quiet)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(palette.quiet).accessibilityHidden(true)
+                        ChatOpeningIndicator(phase: openingPhase, palette: palette)
                     }
                     .padding(12)
                     .frame(minHeight: 64)
@@ -40,7 +40,7 @@ struct ClearTheDeckBanner: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear the deck")
-                .accessibilityValue(countLabel)
+                .chatOpeningAccessibility(openingPhase, detail: countLabel)
             }
             if let automatic {
                 Text(automatic)
@@ -73,6 +73,7 @@ struct ClearTheDeckView: View {
     let pack: String?
     let client: WolfpackClient
     let members: [WolfpackMember]
+    let projects: [MobileNavigation.Project]
     let palette: WolfpackPalette
     let openChat: (String, String) -> Void
     let signedOut: () async -> Void
@@ -84,6 +85,7 @@ struct ClearTheDeckView: View {
     @State private var dropped = 0
     @State private var answered = 0
     @State private var offset: CGFloat = 0
+    @State private var contentHeight: CGFloat?
     @State private var busy = false
     @State private var failure: String?
     @State private var answer = ""
@@ -94,11 +96,12 @@ struct ClearTheDeckView: View {
     @FocusState private var answering: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(pack: String? = nil, client: WolfpackClient, deck: PackDeck, members: [WolfpackMember], palette: WolfpackPalette,
+    init(pack: String? = nil, client: WolfpackClient, deck: PackDeck, members: [WolfpackMember], projects: [MobileNavigation.Project] = [], palette: WolfpackPalette,
          openChat: @escaping (String, String) -> Void, signedOut: @escaping () async -> Void, close: @escaping () -> Void) {
         self.pack = pack
         self.client = client
         self.members = members
+        self.projects = projects
         self.palette = palette
         self.openChat = openChat
         self.signedOut = signedOut
@@ -158,18 +161,25 @@ struct ClearTheDeckView: View {
     }
 
     private var stack: some View {
-        ZStack {
-            ForEach(Array(queue.prefix(2).enumerated().reversed()), id: \.element.id) { index, item in
+        ZStack(alignment: .top) {
+            ForEach(Array(queue.prefix(1)), id: \.id) { item in
                 card(item)
-                    .scaleEffect(index == 0 ? 1 : 0.96, anchor: .bottom)
-                    .offset(x: index == 0 ? offset : 0, y: index == 0 ? 0 : 10)
-                    .rotationEffect(.degrees(index == 0 && !reduceMotion ? Double(offset / 28) : 0))
-                    .opacity(index == 0 ? 1 : 0.55)
-                    .allowsHitTesting(index == 0)
-                    .accessibilityHidden(index != 0)
+                    .offset(x: offset)
+                    .rotationEffect(.degrees(!reduceMotion ? Double(offset / 28) : 0))
+                    .background(alignment: .top) {
+                        if queue.count > 1 {
+                            RoundedRectangle(cornerRadius: 20)
+                                .fill(palette.surface)
+                                .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(palette.line) }
+                                .padding(.horizontal, 8)
+                                .offset(y: 8)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
             }
         }
-        .frame(maxHeight: .infinity)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func canResume(_ item: PackDeck.Item) -> Bool {
@@ -252,7 +262,9 @@ struct ClearTheDeckView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
+            .frame(maxHeight: contentHeight ?? .infinity)
             .scrollDismissesKeyboard(.interactively)
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle.fill")
@@ -283,8 +295,12 @@ struct ClearTheDeckView: View {
             if let member = members.first(where: { $0.id == item.agent.id }) {
                 WolfpackFace(color: member.color, glasses: member.glasses)
                     .frame(width: 34, height: 34).accessibilityHidden(true)
+            } else if let project = projects.first(where: { $0.id == item.pack }),
+                      let contact = project.contacts?.first(where: { $0.id == item.agent.id }) {
+                WolfpackFace(color: contact.color ?? "coral", glasses: contact.glasses ?? false)
+                    .frame(width: 34, height: 34).accessibilityHidden(true)
             } else {
-                Image(systemName: "person.crop.circle").font(.system(size: 28)).foregroundStyle(palette.quiet)
+                WolfpackFace(palette: palette)
                     .frame(width: 34, height: 34).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
