@@ -6,13 +6,13 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { loadImage } from '@napi-rs/canvas'
-import { warlordPath, warlordPaths } from '../runtime/warlord-mark.ts'
+import { productMarkPath, productMarkPaths } from '../runtime/product-mark.ts'
 import { publicBrand } from '../runtime/public-brand.ts'
 
 const require = createRequire(import.meta.url)
 const { buildLanding } = require('../site/build-landing.mjs') as { buildLanding(output: string): void }
 
-test('the deployable homepage uses the Warlord product mark and is immediately usable', async () => {
+test('the deployable homepage uses the Predator product mark and is immediately usable', async () => {
   const output = mkdtempSync(join(tmpdir(), 'wolfpck-landing-'))
   try {
     buildLanding(output)
@@ -22,20 +22,30 @@ test('the deployable homepage uses the Warlord product mark and is immediately u
     const animated = readFileSync(join(output, 'wolf.svg'), 'utf8')
     assert.match(html, /<h1>Wolfpack<\/h1>/)
     assert.match(html, /Your agent team, built around your work\./)
-    assert.ok(mark.includes(warlordPath))
+    assert.ok(mark.includes(productMarkPath))
     assert.ok(mark.includes(publicBrand.mark))
     assert.match(mark, /fill-rule="evenodd"/)
     assert.match(html, /<svg[^>]+data-wolf>/)
     assert.match(html, /<script defer src="\/wolf-motion.js"/)
     // The animation uses the exact approved outline and transparent cutout paths.
-    for (const path of warlordPaths) {
+    for (const path of productMarkPaths) {
       assert.ok(animated.includes(path))
       assert.ok(html.includes(path))
     }
     assert.match(animated, /<mask id="wolf-cutouts"/);
     assert.match(animated, /@media \(prefers-reduced-motion: no-preference\)/)
     assert.match(animated, /@keyframes wolf-blink/)
-    assert.match(animated, /@keyframes wolf-attention/)
+    assert.match(animated, /@keyframes wolf-listen/)
+    const ears = [...animated.matchAll(/<animate data-ear-motion="([^"]+)"[^>]+values="([^"]+)"\/>/g)]
+    assert.equal(ears.length, 8)
+    for (const [, name, values] of ears) {
+      const frames = values.split(';')
+      assert.equal(frames[0], productMarkPaths[0], name)
+      assert.equal(frames.at(-1), productMarkPaths[0], name)
+      assert.ok(frames.some(frame => frame !== productMarkPaths[0]), name)
+      const commands = (path: string) => path.match(/[MLQZ]/g)
+      for (const frame of frames) assert.deepEqual(commands(frame), commands(productMarkPaths[0]), name)
+    }
     assert.doesNotMatch(mark, /animation|<style/)
     assert.doesNotMatch(animated, /<script/)
     assert.match(html, /class="member-access" href="https:\/\/pages\.wolfpck\.dev\/p\/[a-f0-9]{48}">Sign in<\/a>/)
@@ -47,7 +57,7 @@ test('the deployable homepage uses the Warlord product mark and is immediately u
     for (const asset of ['download/index.html', 'plugins/index.html']) {
       const interior = readFileSync(join(output, asset), 'utf8')
       assert.match(interior, /href="\/brand.css"/)
-      assert.match(interior, /src="\/favicon.svg\?v=warlord"/)
+      assert.match(interior, /src="\/favicon.svg\?v=predator"/)
       assert.match(interior, /https:\/\/wolfpck.app\/og.png/)
     }
     for (const template of [html, ...['download/index.html', 'plugins/index.html'].map(asset => readFileSync(join(output, asset), 'utf8'))]) {
@@ -148,7 +158,10 @@ test('public theme applies stored choices before rendering and preserves System 
 
 test('homepage expressions vary without repeats and pause for reduced motion or a hidden page', () => {
   const script = readFileSync(new URL('../site/public/wolf-motion.js', import.meta.url), 'utf8')
-  const wolf = { dataset: {} as { expression?: string }, classList: { add() {} } }
+  const earEvents: string[] = []
+  const wolf = { dataset: {} as { expression?: string; side?: string }, classList: { add() {} }, querySelector(selector: string) {
+    return /ear-twitch|attention|curious|alert/.test(selector) ? { beginElement() { earEvents.push('start') }, endElement() { earEvents.push('stop') } } : null
+  } }
   const listeners = new Map<string, () => void>()
   const motion = { matches: false, addEventListener: (name: string, fn: () => void) => listeners.set(name, fn) }
   const document = { hidden: false, querySelector: () => wolf, addEventListener: (name: string, fn: () => void) => listeners.set(name, fn) }
@@ -164,24 +177,30 @@ test('homepage expressions vary without repeats and pause for reduced motion or 
     setTimeout: (fn: () => void, delay: number) => { timer = { fn, delay }; return 1 },
     clearTimeout: () => { timer = undefined },
   })
-  const names: string[] = [], gaps = new Set<number>()
-  for (let i = 0; i < 80; i++) {
+  const names: string[] = [], gaps = new Set<number>(), sides = new Set<string>()
+  for (let i = 0; i < 240; i++) {
     assert.ok(timer)
     const next = timer
     timer = undefined
     next.fn()
     if (wolf.dataset.expression) {
       names.push(wolf.dataset.expression)
+      sides.add(wolf.dataset.side!)
       gaps.add(next.delay)
     }
   }
-  assert.deepEqual([...new Set(names)].sort(), ['alert', 'attention', 'blink', 'curious', 'double-blink', 'squint'])
+  assert.deepEqual([...new Set(names)].sort(), ['alert', 'attention', 'blink', 'curious', 'double-blink', 'ear-twitch', 'squint'])
   assert.ok(names.every((name, i) => i === 0 || name !== names[i-1]))
   assert.ok(gaps.size > 10)
+  assert.deepEqual([...sides].sort(), ['left', 'right'])
+  assert.ok(earEvents.includes('start'))
+  assert.ok(earEvents.includes('stop'))
+  assert.ok(earEvents.every((action, index) => action === (index % 2 === 0 ? 'start' : 'stop')))
   motion.matches = true
   listeners.get('change')!()
   assert.equal(timer, undefined)
   assert.equal(wolf.dataset.expression, undefined)
+  assert.equal(wolf.dataset.side, undefined)
   motion.matches = false
   listeners.get('change')!()
   assert.ok(timer)

@@ -6,7 +6,7 @@ public struct WolfpackBrandMark: View {
     public init(color: Color) { self.color = color }
 
     public var body: some View {
-        Image("WarlordMark", bundle: .module)
+        Image("ProductMark", bundle: .module)
             .renderingMode(.template)
             .resizable()
             .scaledToFit()

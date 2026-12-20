@@ -45,7 +45,7 @@ test('rejects a stale renderer after a source edit on the same dirty checkout', 
 
   writeFileSync(manifest, JSON.stringify(second))
   assert.deepEqual(requireMatchingRenderer(root), second)
-  writeFileSync(join(root, 'brand/wolfpack-warlord.svg'), '<svg/>')
+  writeFileSync(join(root, 'brand/wolfpack-product.svg'), '<svg/>')
   assert.throws(() => requireMatchingRenderer(root), /renderer was built from different source inputs/)
   writeFileSync(manifest, JSON.stringify(sourceBuildIdentity(root)))
   writeFileSync(join(root, 'runtime/new-input.ts'), 'export const value = 42\n')

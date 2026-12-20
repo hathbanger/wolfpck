@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import ts from 'typescript-compiler'
-import { warlordPath } from '../runtime/warlord-mark.ts'
+import { productMarkPath } from '../runtime/product-mark.ts'
 import * as denCrest from '../ui/DenCrest.ts'
 
 const require = createRequire(import.meta.url)
@@ -47,7 +47,7 @@ test('a failed open stops the waiting treatment', () => {
 
 test('the crest uses the approved product mark with transparent cutouts', () => {
   const html = renderToStaticMarkup(createElement(denCrest.DenCrest))
-  assert.ok(html.includes(warlordPath))
+  assert.ok(html.includes(productMarkPath))
   assert.match(html, /fill-rule="evenodd"/)
   assert.doesNotMatch(html, /den-eye/)
 })

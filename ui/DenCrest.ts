@@ -1,5 +1,5 @@
 import { createElement as element } from 'react'
-import { warlordPath, warlordTransform } from '../runtime/warlord-mark.ts'
+import { productMarkPath, productMarkTransform } from '../runtime/product-mark.ts'
 
 export function DenCrest({ orbit = true }: { orbit?: boolean } = {}) {
   return element(
@@ -11,7 +11,7 @@ export function DenCrest({ orbit = true }: { orbit?: boolean } = {}) {
     element(
       'g',
       { transform: 'translate(31.2 31.5) scale(0.9)' },
-      element('path', { className: 'den-wolf', d: warlordPath, fillRule: 'evenodd', transform: warlordTransform }),
+      element('path', { className: 'den-wolf', d: productMarkPath, fillRule: 'evenodd', transform: productMarkTransform }),
     ),
   )
 }

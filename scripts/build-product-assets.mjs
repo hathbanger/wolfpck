@@ -5,11 +5,11 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { warlordPath } from '../runtime/warlord-mark.ts'
+import { productMarkPath, productMarkBounds } from '../runtime/product-mark.ts'
 import { buildLanding } from '../site/build-landing.mjs'
 
 const root = join(import.meta.dirname, '..')
-const mark = new Path2D(warlordPath)
+const mark = new Path2D(productMarkPath)
 const backgrounds = '#f8f7f3'
 const ink = '#292829'
 // Foreground colors sampled from the original icon variants. The separate
@@ -33,8 +33,8 @@ const themes = {
 function drawMark(ctx, x, y, size, fill) {
   ctx.save()
   ctx.translate(x, y)
-  ctx.scale(size / 554, size / 554)
-  ctx.translate(-600, -96)
+  ctx.scale(size / productMarkBounds.size, size / productMarkBounds.size)
+  ctx.translate(-productMarkBounds.x, -productMarkBounds.y)
   ctx.fillStyle = fill
   ctx.fill(mark, 'evenodd')
   ctx.restore()
@@ -99,12 +99,12 @@ for (const scale of ['', '@2x']) {
     copyFileSync(join(root, `brand/wolfpackTemplate${scale}.png`), join(root, directory, `wolfpackTrayTemplate${scale}.png`))
   }
 }
-copyFileSync(join(root, 'brand/wolfpack-warlord-master.png'), join(root, 'ios/WolfpackUI/Sources/WolfpackUI/Resources/WarlordMark.png'))
+copyFileSync(join(root, 'brand/wolfpack-product-master.png'), join(root, 'ios/WolfpackUI/Sources/WolfpackUI/Resources/ProductMark.png'))
 for (const size of [192, 512]) png(`public/icons/wolfpack-${size}.png`, dockIcon(size))
 png('public/icons/wolfpack-maskable-512.png', maskableIcon(512))
 png('public/icons/apple-touch-icon.png', themedIcon(180, null, [ink, ink]))
 
-const work = mkdtempSync(join(tmpdir(), 'wolfpack-warlord-assets-'))
+const work = mkdtempSync(join(tmpdir(), 'wolfpack-product-assets-'))
 try {
   if (process.platform !== 'darwin') throw Error('Run the icon generator on macOS to encode the desktop .icns.')
   const iconset = join(work, 'Wolfpack.iconset')

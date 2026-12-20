@@ -4,16 +4,17 @@ import type { Handler, Route } from './http.ts'
 import { publicBrandFontPath } from '../runtime/public-brand.ts'
 
 const cards = {
-  pages: { image: 'wolfpack-pages-v4.jpg', alt: 'Wolfpack Pages with the ink wolf mark on a cool white background.' },
-  council: { image: 'wolfpack-council-v4.jpg', alt: 'Wolfpack Council Watch with the ink wolf mark on a cool white background.' },
-  interview: { image: 'wolfpack-interview-v4.jpg', alt: 'Wolfpack Seat Interview with the ink wolf mark on a cool white background.' },
+  pages: { image: 'wolfpack-pages-v5.jpg', alt: 'Wolfpack Pages with the ink wolf mark on a cool white background.' },
+  council: { image: 'wolfpack-council-v5.jpg', alt: 'Wolfpack Council Watch with the ink wolf mark on a cool white background.' },
+  interview: { image: 'wolfpack-interview-v5.jpg', alt: 'Wolfpack Seat Interview with the ink wolf mark on a cool white background.' },
 } as const
 type Surface = keyof typeof cards
 const assetPath = '/share-assets/'
 const allowedImages = new Set<string>([...Object.values(cards).map(card => card.image),
   'wolfpack-pages-v1.jpg','wolfpack-council-v1.jpg','wolfpack-interview-v1.jpg',
   'wolfpack-pages-v2.jpg','wolfpack-council-v2.jpg','wolfpack-interview-v2.jpg',
-  'wolfpack-pages-v3.jpg','wolfpack-council-v3.jpg','wolfpack-interview-v3.jpg'])
+  'wolfpack-pages-v3.jpg','wolfpack-council-v3.jpg','wolfpack-interview-v3.jpg',
+  'wolfpack-pages-v4.jpg','wolfpack-council-v4.jpg','wolfpack-interview-v4.jpg'])
 
 export const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';')
 
@@ -64,12 +65,12 @@ export function shareMetadata(o: {
 export function shareAssetRoutes(): Route[] {
   const serve: Handler = (req,res,[asset]) => {
     const contentType = asset === publicBrandFontPath.split('/').at(-1) ? 'font/woff2'
-      : ['wolfpack-mark-v3.png','wolfpack-mark-v4.png'].includes(asset) ? 'image/png'
+      : ['wolfpack-mark-v3.png','wolfpack-mark-v4.png','wolfpack-mark-v5.png'].includes(asset) ? 'image/png'
       : allowedImages.has(asset) ? 'image/jpeg' : undefined
     if (!contentType) return res.writeHead(404,{'cache-control':'no-store'}).end()
     const bytes = readFileSync(join(import.meta.dirname,'share-assets',asset))
     res.writeHead(200,{'content-type':contentType,'content-length':bytes.length,
-      'cache-control': asset.includes('-v4.') || contentType === 'font/woff2' ? 'public, max-age=31536000, immutable' : 'public, max-age=3600','x-content-type-options':'nosniff'})
+      'cache-control': asset.includes('-v5.') || contentType === 'font/woff2' ? 'public, max-age=31536000, immutable' : 'public, max-age=3600','x-content-type-options':'nosniff'})
     res.end(req.method === 'HEAD' ? undefined : bytes)
   }
   return ['GET','HEAD'].map(method => [method,/^\/share-assets\/([a-z0-9-]+\.(?:jpg|png|woff2))$/,serve])

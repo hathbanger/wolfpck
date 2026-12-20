@@ -55,7 +55,7 @@ import {
 import { wolfColors } from './wolf-shape'
 import type { Row } from './cards'
 import { wolfStill } from './wolf-shape'
-import { warlordPath, warlordTransform } from '../runtime/warlord-mark.ts'
+import { productMarkPath, productMarkTransform } from '../runtime/product-mark.ts'
 import { coatColor, faceTraits } from './face-traits'
 export { coatColor } from './face-traits'
 export function Face({
@@ -74,7 +74,7 @@ export function Face({
   if (brand) return (
     <span aria-hidden="true" className={['face', className, busy ? 'working' : ''].join(' ')}>
       <svg className="wolf-still" viewBox="0 0 64 64" fill="var(--ink)" focusable="false">
-        <path d={warlordPath} fillRule="evenodd" transform={warlordTransform}/>
+        <path d={productMarkPath} fillRule="evenodd" transform={productMarkTransform}/>
       </svg>
     </span>
   )

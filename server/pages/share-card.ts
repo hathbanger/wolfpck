@@ -21,15 +21,15 @@ export function pagePreview(page: Pick<PageBody,'title' | 'summary' | 'preview'>
   }
 }
 
-export const pageCardPath = (token: string) => '/p/'+token+'/card-v4.jpg'
+export const pageCardPath = (token: string) => '/p/'+token+'/card-v5.jpg'
 
 async function loadArtwork() {
   const {createCanvas,GlobalFonts,loadImage} = await import('@napi-rs/canvas')
   const fontPath = join(assets,'instrument-sans-v1.woff2')
   GlobalFonts.registerFromPath(fontPath,font)
   const [background,icon] = await Promise.all([
-    loadImage(join(assets,'wolfpack-pages-art-v4.jpg')),
-    loadImage(join(assets,'wolfpack-mark-v4.png')),
+    loadImage(join(assets,'wolfpack-pages-art-v5.jpg')),
+    loadImage(join(assets,'wolfpack-mark-v5.png')),
   ])
   return {createCanvas,background,icon}
 }

@@ -140,11 +140,11 @@ a.chip.mine{color:var(--accent);border-color:var(--ring);text-decoration:none}a.
 
 function frame(nonce: string, title: string, body: string, wide = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><link rel="icon" href="/share-assets/wolfpack-mark-v4.png" type="image/png">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><link rel="icon" href="/share-assets/wolfpack-mark-v5.png" type="image/png">
 <meta name="color-scheme" content="light dark">
 <title>${esc(title)} · Wolfpack</title>
 <meta property="og:title" content="A private Wolfpack page"><meta property="og:description" content="Sign in to view this page.">
-<meta property="og:image" content="/share-assets/wolfpack-pages-v4.jpg"><meta name="twitter:card" content="summary_large_image">
+<meta property="og:image" content="/share-assets/wolfpack-pages-v5.jpg"><meta name="twitter:card" content="summary_large_image">
 <style nonce="${nonce}">${style}</style></head>
 <body${wide ? ' class="scroll"' : ''}><main class="card${wide ? ' wide' : ''}" role="main">${body}</main></body></html>`
 }

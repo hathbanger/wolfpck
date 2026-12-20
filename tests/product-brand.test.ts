@@ -2,18 +2,18 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 import { createCanvas, loadImage, Path2D } from '@napi-rs/canvas'
-import { warlordPath } from '../runtime/warlord-mark.ts'
+import { productMarkPath, productMarkBounds } from '../runtime/product-mark.ts'
 import { wolfpackBrandMark } from '../runtime/public-brand.ts'
 
 const read = (file: string) => readFileSync(new URL('../' + file, import.meta.url))
-const canonical = read('brand/wolfpack-warlord.svg').toString()
+const canonical = read('brand/wolfpack-product.svg').toString()
 
 test('all product marks derive from the approved vector and retain transparent cutouts', async () => {
   const path = /\bd="([\s\S]*?)"/.exec(canonical)![1].trim().replace(/\s+/g, ' ')
-  assert.equal(warlordPath, path)
-  assert.ok(wolfpackBrandMark.includes(warlordPath))
+  assert.equal(productMarkPath, path)
+  assert.ok(wolfpackBrandMark.includes(productMarkPath))
   assert.match(wolfpackBrandMark, /fill-rule="evenodd"/)
-  const master = await loadImage(read('brand/wolfpack-warlord-master.png'))
+  const master = await loadImage(read('brand/wolfpack-product-master.png'))
   const product = await loadImage(Buffer.from(wolfpackBrandMark))
   const canvas = createCanvas(512, 512), ctx = canvas.getContext('2d')
   for (const image of [master, product]) {
@@ -21,12 +21,13 @@ test('all product marks derive from the approved vector and retain transparent c
     ctx.drawImage(image, 0, 0, 512, 512)
     // These are within an eye, the muzzle cutout and the solid central forehead.
     const alpha = (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data[3]
-    assert.equal(alpha(190, 245), 0)
-    assert.equal(alpha(256, 405), 0)
+    assert.equal(alpha(190, 274), 0)
+    assert.equal(alpha(322, 274), 0)
+    assert.equal(alpha(256, 425), 0)
     assert.equal(alpha(256, 180), 255)
     assert.equal(alpha(0, 0), 0)
   }
-  assert.deepEqual(read('ios/WolfpackUI/Sources/WolfpackUI/Resources/WarlordMark.png'),read('brand/wolfpack-warlord-master.png'))
+  assert.deepEqual(read('ios/WolfpackUI/Sources/WolfpackUI/Resources/ProductMark.png'),read('brand/wolfpack-product-master.png'))
 })
 
 test('both native menu bars use the exact approved 1x and Retina templates', async () => {
@@ -58,7 +59,7 @@ test('the installed iPhone icon family and PWA assets retain the expected sizes'
 })
 
 
-test('the replacement leaves every pixel outside the Warlord silhouette in the theme masters intact', async () => {
+test('the replacement leaves every pixel outside the Predator silhouette in the theme masters intact', async () => {
   const size = 1024
   const canvas = createCanvas(size, size)
   const ctx = canvas.getContext('2d')
@@ -79,9 +80,9 @@ test('the replacement leaves every pixel outside the Warlord silhouette in the t
     const extent = size * (isDefault ? .84 : .74)
     ctx.save()
     ctx.translate((size - extent) / 2, (size - extent) / 2)
-    ctx.scale(extent / 554, extent / 554)
-    ctx.translate(-600, -96)
-    ctx.fill(new Path2D(warlordPath), 'evenodd')
+    ctx.scale(extent / productMarkBounds.size, extent / productMarkBounds.size)
+    ctx.translate(-productMarkBounds.x, -productMarkBounds.y)
+    ctx.fill(new Path2D(productMarkPath), 'evenodd')
     ctx.restore()
     const mask = ctx.getImageData(0, 0, size, size).data
     let changed = 0

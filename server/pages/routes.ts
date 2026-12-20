@@ -88,7 +88,7 @@ function wants(req: Req, ext: string | undefined) {
   return 'html'
 }
 
-const genericCard = () => readFileSync(join(import.meta.dirname,'..','share-assets','wolfpack-pages-v4.jpg'))
+const genericCard = () => readFileSync(join(import.meta.dirname,'..','share-assets','wolfpack-pages-v5.jpg'))
 
 export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => string | undefined, insights?: Insights, auth?: ViewerAuth): Route[] {
   const card = async (req: Req, res: Res, [token]: string[]) => {
@@ -133,7 +133,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     res.end(pageHtml(page, links, nonce).replace('</body>', () => (granted.badge?.(nonce) ?? '') + (insights?.frame('pages') ?? '') + '</body>'))
   }
-  const cardRoute = /^\/p\/([a-f0-9]{48})\/card-v[234]\.jpg$/
+  const cardRoute = /^\/p\/([a-f0-9]{48})\/card-v[2345]\.jpg$/
   const pageFor = (token: string) => {
     const page = store.get(token)
     return page?.pack && page.access ? { token, pack: page.pack, access: page.access } : undefined

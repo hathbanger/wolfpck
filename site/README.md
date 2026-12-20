@@ -23,7 +23,7 @@ The apex and `www.wolfpck.app` routes sit on DNS records that existed before thi
 | `landing.html`, `build-landing.mjs` | Homepage template and static build. `dist/index.html` uses the actual desktop wolf contour, the shared site `brand.css` and Instrument Sans. Artwork is generated with the same outline. |
 | `public/index.html` | Previous teaser retained as a reference and source of the existing analytics beacon; not deployed. |
 | Generated `dist/og.png`, `dist/og.jpg` | 1200×630 public Wolfpack share cards using the ink mark and wordmark. |
-| Generated `dist/wolf.svg` | Standalone SVG with occasional blinks and subtle head movement. The homepage uses the same SVG paths and the small `public/wolf-motion.js` scheduler to vary six expressions at random. Reduced-motion mode is still. |
+| Generated `dist/wolf.svg` | Standalone SVG with diagonal blinks and subtle head movement. The homepage uses the same resting paths, real SVG ear morphs and `public/wolf-motion.js` to vary seven expressions with weighted idle timing. The scheduler pauses and restores the approved mark for hidden pages and reduced motion. |
 | Generated `dist/favicon.svg`, `dist/apple-touch-icon.png`, `public/manifest.webmanifest`, `public/robots.txt` | Icons, home-screen install, crawlers. |
 | `public/brand.css`, `public/theme.js` | Site palettes and Theme selector. System follows the device; Light and Dark are remembered on the current hostname. |
 | `public/download/index.html` | The download page: the install command, the disk image button (filled in from `/releases/latest.json`) and first-launch steps. |

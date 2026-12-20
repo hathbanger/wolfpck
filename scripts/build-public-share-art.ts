@@ -12,7 +12,7 @@ const width = 1200, height = 630
 const markCanvas = createCanvas(192,192)
 markCanvas.getContext('2d').drawImage(wolf,0,0,192,192)
 const markBytes = await markCanvas.encode('png')
-for (const version of [3, 4]) writeFileSync(join(assets,`wolfpack-mark-v${version}.png`),markBytes)
+for (const version of [3, 4, 5]) writeFileSync(join(assets,`wolfpack-mark-v${version}.png`),markBytes)
 
 function artwork() {
   const canvas = createCanvas(width,height), ctx = canvas.getContext('2d')
@@ -24,7 +24,7 @@ function artwork() {
 
 const {canvas:blank} = artwork()
 const artBytes = await blank.encode('jpeg',{quality:94})
-for (const version of [2, 3, 4]) writeFileSync(join(assets,`wolfpack-pages-art-v${version}.jpg`),artBytes)
+for (const version of [2, 3, 4, 5]) writeFileSync(join(assets,`wolfpack-pages-art-v${version}.jpg`),artBytes)
 
 for (const [file,title,description] of [
   ['wolfpack-pages','Pages','Reports, charts and findings from Wolfpack agents.'],
@@ -55,7 +55,7 @@ for (const [file,title,description] of [
   }
   ctx.fillText(line,78,y)
   const bytes = await canvas.encode('jpeg',{quality:92})
-  for (const version of [1, 2, 3, 4]) writeFileSync(join(assets,`${file}-v${version}.jpg`),bytes)
+  for (const version of [1, 2, 3, 4, 5]) writeFileSync(join(assets,`${file}-v${version}.jpg`),bytes)
 }
 
 const readmeMark = wolfpackBrandMark.replace('viewBox="0 0 64 64"', 'viewBox="-8 -8 80 80"').replace('<path', `<rect x="-8" y="-8" width="80" height="80" rx="8" fill="${publicBrand.canvas}"/><path`)

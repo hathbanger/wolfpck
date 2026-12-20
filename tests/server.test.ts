@@ -386,7 +386,7 @@ test('wolfpackd serves authenticated commands, pairing, interviews and a clean s
   assert.match(head, /<meta property="og:title" content="Wolfpack Council Seat Interview">/)
   assert.doesNotMatch(head, /May|og:url|rel="canonical"/)
   assert.ok(!head.includes(link[1]))
-  const imagePath = '/share-assets/wolfpack-interview-v4.jpg'
+  const imagePath = '/share-assets/wolfpack-interview-v5.jpg'
   assert.ok(head.includes(`<meta property="og:image" content="${site}${imagePath}">`))
   const image = await fetch(site+imagePath)
   assert.equal(image.headers.get('content-type'),'image/jpeg')

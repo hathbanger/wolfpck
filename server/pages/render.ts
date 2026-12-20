@@ -156,7 +156,7 @@ export function pageHtml(page: Page, links: Links, nonce: string) {
   const sources = page.sources?.length
     ? `<section><h2>Sources</h2><ul class="sources">${page.sources.map((s) => `<li>${s.url ? `<a href="${esc(s.url)}" rel="nofollow noopener noreferrer">${esc(s.label)}</a>` : esc(s.label)}</li>`).join('')}</ul></section>` : ''
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="/share-assets/wolfpack-mark-v4.png" type="image/png">
+<link rel="icon" href="/share-assets/wolfpack-mark-v5.png" type="image/png">
 <meta name="color-scheme" content="light dark"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <title>${esc(page.title)} · Wolfpack Pages</title>
 ${shareMetadata({surface:'pages',...copy,base:links.url,canonical:links.url,published,imagePath,

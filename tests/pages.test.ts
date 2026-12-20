@@ -90,7 +90,7 @@ test('every format escapes agent text and carries the same data', () => {
   assert.equal((html.match(/<style(?![^>]*nonce="NONCE")/g) ?? []).length, 0)
   assert.match(html, /<link rel="alternate" type="text\/markdown"/)
   assert.match(html, /<meta property="og:title" content="Failed builds[^"<]+&#60;script&#62;/)
-  assert.ok(html.includes(`<meta property="og:image" content="${links.url}/card-v4.jpg">`))
+  assert.ok(html.includes(`<meta property="og:image" content="${links.url}/card-v5.jpg">`))
   assert.match(html, /<meta name="twitter:card" content="summary_large_image">/)
   assert.ok(html.includes(`<link rel="canonical" href="${links.url}">`))
   assert.match(html, /<meta property="article:published_time" content="2026-12-12T00:12:00.000Z">/)
@@ -127,7 +127,7 @@ test('the public port serves HTML, Markdown and JSON by link and hides revoked p
   const font = await fetch(`${base}/share-assets/instrument-sans-v1.woff2`)
   assert.equal(font.headers.get('content-type'), 'font/woff2')
   assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0,4).toString(), 'wOF2')
-  assert.equal((await fetch(`${base}/share-assets/wolfpack-mark-v4.png`)).headers.get('content-type'), 'image/png')
+  assert.equal((await fetch(`${base}/share-assets/wolfpack-mark-v5.png`)).headers.get('content-type'), 'image/png')
   assert.equal((await fetch(`${base}/share-assets/unknown.woff2`)).status,404)
   const nonce = csp.match(/'nonce-([^']+)'/)![1]
   const body = await html.text()
@@ -158,9 +158,9 @@ test('agent-written preview copy appears in the unfurl and its revocable JPEG', 
   const head = await (await fetch(`${base}/p/${token}`)).text()
   assert.ok(head.includes(`<meta property="og:title" content="${preview.title}">`))
   assert.ok(head.includes(`<meta name="twitter:description" content="${preview.description}">`))
-  assert.ok(head.includes(`<meta property="og:image" content="https://pages.wolfpck.dev/p/${token}/card-v4.jpg">`))
+  assert.ok(head.includes(`<meta property="og:image" content="https://pages.wolfpck.dev/p/${token}/card-v5.jpg">`))
   assert.match(head, /<h1>Failed builds, last 24h:/)
-  const card = `${base}/p/${token}/card-v4.jpg`
+  const card = `${base}/p/${token}/card-v5.jpg`
   const image = await fetch(card)
   assert.equal(image.headers.get('content-type'),'image/jpeg')
   assert.equal(image.headers.get('cache-control'),'no-store')
@@ -182,13 +182,13 @@ test('the Page card renderer recovers in the same process when artwork becomes a
   const fixture = mkdtempSync(join(tmpdir(),'wolfpack-card-recovery-'))
   t.after(() => rmSync(fixture,{recursive:true,force:true}))
   for (const dir of ['server/pages','server/share-assets','runtime']) mkdirSync(join(fixture,dir),{recursive:true})
-  for (const file of ['server/pages/share-card.ts','server/share-metadata.ts','server/share-assets/wolfpack-pages-art-v4.jpg','server/share-assets/instrument-sans-v1.woff2','runtime/public-brand.ts','runtime/wolf-mark.ts','runtime/warlord-mark.ts']) {
+  for (const file of ['server/pages/share-card.ts','server/share-metadata.ts','server/share-assets/wolfpack-pages-art-v5.jpg','server/share-assets/instrument-sans-v1.woff2','runtime/public-brand.ts','runtime/wolf-mark.ts','runtime/product-mark.ts']) {
     copyFileSync(join(project,file),join(fixture,file))
   }
   symlinkSync(join(project,'node_modules'),join(fixture,'node_modules'),'dir')
   const renderer = await import(pathToFileURL(join(fixture,'server/pages/share-card.ts')).href)
   await assert.rejects(() => renderer.pageCard(renderer.defaultPagePreview))
-  copyFileSync(join(project,'server/share-assets/wolfpack-mark-v4.png'),join(fixture,'server/share-assets/wolfpack-mark-v4.png'))
+  copyFileSync(join(project,'server/share-assets/wolfpack-mark-v5.png'),join(fixture,'server/share-assets/wolfpack-mark-v5.png'))
   const image = await loadImage(await renderer.pageCard(renderer.defaultPagePreview))
   assert.deepEqual([image.width,image.height],[1200,630])
 })

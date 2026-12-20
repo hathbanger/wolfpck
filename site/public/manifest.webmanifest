@@ -7,7 +7,7 @@
   "background_color": "#f8fcff",
   "theme_color": "#f8fcff",
   "icons": [
-    { "src": "/favicon.svg?v=warlord", "sizes": "any", "type": "image/svg+xml" },
-    { "src": "/apple-touch-icon.png?v=warlord", "sizes": "180x180", "type": "image/png" }
+    { "src": "/favicon.svg?v=predator", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/apple-touch-icon.png?v=predator", "sizes": "180x180", "type": "image/png" }
   ]
 }
