@@ -47,7 +47,19 @@ test('page receipts disappear when their task context expires', t => {
   const { p, thread, member } = fixture(t)
   const task = p.message(thread, 'Publish the summary')
   p.run("insert into pages(token,member,task,title,body,published) values('tok',?,?,'Summary','body',1)", member, task)
+  const rows = p.rows.bind(p)
+  const pagePlans: string[] = []
+  p.rows = (query, ...args) => {
+    if (query.includes('from pages p') && query.includes('ranked as')) {
+      pagePlans.push(...rows('explain query plan ' + query, ...args).map(row => row.detail))
+    }
+    return rows(query, ...args)
+  }
   assert.deepEqual(actionReceipts(p)[thread]?.receipts.map(r => r.id), ['page/tok'])
+  p.rows = rows
+  const pageScan = pagePlans.findIndex(step => step.startsWith('SCAN p ') || step.startsWith('SEARCH p '))
+  const taskLookup = pagePlans.findIndex(step => /SEARCH t USING (?:COVERING )?INDEX sqlite_autoindex_tasks_1/.test(step))
+  assert.ok(pageScan >= 0 && taskLookup > pageScan, pagePlans.join('\n'))
   p.run("insert into kit_epoch values(?,'kit',2)", member)
   p.run("insert into kit_exposure values(?,?,'kit',1)", task, member)
   assert.equal(actionReceipts(p)[thread]?.receipts.length ?? 0, 0)

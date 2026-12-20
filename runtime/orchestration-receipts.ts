@@ -86,7 +86,8 @@ export function actionReceipts(p: Pack) {
     }
   }
 
-  const replies = p.rows(`with reply_threads as (${personal}
+  // Materialize the small active conversation set once before joining historical consultations.
+  const replies = p.rows(`with reply_threads as materialized (${personal}
     union all select h.id,h.owner from active_threads h join groups g on g.id=h.id
     where h.peer is null and not exists(select 1 from councils where id=h.id)
   ), ranked as (
@@ -105,10 +106,12 @@ export function actionReceipts(p: Pack) {
     label: 'Message from ' + r.name, target: { kind: 'event', id: r.id, thread: r.destination } })
 
   if (p.rows("select 1 from sqlite_master where name='pages'").length) {
-    const pages = p.rows(`with personal as (${personal}), ranked as (
+    // Published Pages are sparse compared with root tasks. Drive the lookup from Pages
+    // so context expiry is checked only for actual publication receipts.
+    const pages = p.rows(`with personal as materialized (${personal}), ranked as (
       select t.thread,p.token,p.title,p.published,p.revoked,
       row_number() over(partition by t.thread order by p.published desc) rank
-      from pages p join tasks t on t.id=p.task join personal h on h.id=t.thread and h.owner=p.member
+      from pages p cross join tasks t on t.id=p.task cross join personal h on h.id=t.thread and h.owner=p.member
       where t.parent is null and not context_expired(t.id)
     ) select * from ranked where rank<=24`)
     for (const p of pages) {
