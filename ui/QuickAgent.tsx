@@ -6,6 +6,7 @@ import { api, type Row } from './cards'
 import { attachmentProblem, DraftAttachments, encodeAttachments } from './FileUploads'
 import { attachmentType } from '../runtime/upload-types'
 import { pointRecipientThread } from './point-recipient'
+import type { PinnedWolfChat } from './pinned-wolves'
 import './quick-agent.css'
 
 // Keep the contextual Send to agent panel, but hide the standalone shortcut for now.
@@ -36,6 +37,8 @@ export function QuickAgent({
   agents,
   threads,
   events,
+  pinnedWolves,
+  openPinnedChat,
   chat,
   link,
   discardLink,
@@ -50,6 +53,8 @@ export function QuickAgent({
   agents: Row[]
   threads: Row[]
   events: Row[]
+  pinnedWolves?: readonly PinnedWolfChat[]
+  openPinnedChat?: (thread: string) => void
   chat: boolean
   link?: AgentMessageLink
   discardLink?: () => void
@@ -298,14 +303,17 @@ export function QuickAgent({
       setSending(false)
     }
   }
-  if (suspended || (chiefAttempt && !openChief) || (!point && (!agent || !thread) && !chiefPreview && !chiefAttempt)) return null
+  const canShowPanel = !(chiefAttempt && !openChief) && (!!point || !!(agent && thread) || !!chiefPreview || !!chiefAttempt)
+  const showPanel = canShowPanel && !capturing && (open || chiefRestoreOpen)
+  const showPins = !showPanel && !capturing && !!pinnedWolves?.length
+  if (suspended || (!canShowPanel && !showPins)) return null
   const selectedQuote = choseChief ? chiefAttempt ? chiefAttempt.quote : chiefPreview?.quote ?? link : link
   return (
     <aside
       className={'quick-agent' + (chat ? ' in-chat' : '')}
-      aria-label="Quick agent"
+      aria-label={showPins ? 'Pinned wolves' : 'Quick agent'}
     >
-      {!capturing && (open || chiefRestoreOpen) && (
+      {showPanel && (
         <section
           className={'quick-agent-panel' + (point ? ' point-chat-panel' : '')}
           id="quick-agent-panel"
@@ -468,7 +476,24 @@ export function QuickAgent({
           </form>
         </section>
       )}
-      {showFloatingQuickAgent && !capturing && agent && (
+      {showPins && (
+        <div className="quick-agent-roster quick-agent-pins">
+          {pinnedWolves?.map(({ agent: member, thread: destination }) => (
+            <button
+              key={member.id}
+              className="quick-agent-trigger quick-agent-recipient"
+              type="button"
+              title={destination ? member.name : `${member.name} · Chat unavailable`}
+              aria-label={destination ? `Open pinned chat with ${member.name}` : `${member.name} · Chat unavailable`}
+              disabled={!destination}
+              onClick={() => { if (destination) openPinnedChat?.(destination) }}
+            >
+              <Face agent={member} />
+            </button>
+          ))}
+        </div>
+      )}
+      {showFloatingQuickAgent && !showPins && !capturing && agent && (
         <div
           className="quick-agent-launcher"
           onPointerEnter={() => setPreviewDismissed(false)}

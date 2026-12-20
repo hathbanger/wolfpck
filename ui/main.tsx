@@ -22,6 +22,7 @@ import { startBackoffPoll } from './backoff'
 import { LiveMessage } from './LiveMessage'
 import { IssueBatchCard, IssueQueue, PackResidentPanel } from './PackOperations'
 import { QuickAgent, type AgentMessageLink, type PointSelection } from './QuickAgent'
+import { pinnedWolfChats, readWolfPins, saveWolfPins, toggleWolfPin } from './pinned-wolves'
 import { ChiefForward } from './ChiefForward'
 import { ActivityPhrase, ConversationTask, ConversationTaskHistory, DeliveryStatus, SentCheck } from './ConversationTask'
 import { TaskThinking } from './TaskThinking'
@@ -283,6 +284,17 @@ function App() {
     [draft, S] = useState(''),
     [fresh, F] = useState(false),
     [keyChecks, setKeyChecks] = useState<Record<string, string>>({})
+  const [pinsByPack, setPinsByPack] = useState(() => new Map<string, string[]>())
+  const savedPins = React.useMemo(() => pack && !browser ? readWolfPins(pack) : [], [pack, browser])
+  const canPinWolves = !browser && !!pack && pack !== commandCenterPack && data?.pack.id === pack
+  const wolfPins = pinsByPack.get(pack) ?? savedPins
+  const pinnedWolves = canPinWolves ? pinnedWolfChats(data, pack, wolfPins) : []
+  function togglePin(id: string) {
+    if (!canPinWolves || !data?.agents.some((agent: Row) => agent.id === id)) return
+    const next = toggleWolfPin(wolfPins, id)
+    saveWolfPins(pack, next)
+    setPinsByPack(current => new Map(current).set(pack, next))
+  }
   const builderOnScreen = useRef('')
   useLayoutEffect(() => {
     builderOnScreen.current = page === 'Add agent' && data ? pack : ''
@@ -2372,6 +2384,8 @@ function App() {
         modal={M}
         nav={nav}
         openWolfChat={openWolfChat}
+        wolfPins={wolfPins}
+        toggleWolfPin={canPinWolves ? togglePin : undefined}
       />
       {drawer && <WorkspaceDrawer mode={drawer} page={page} pack={pack}
         current={data?.pack ?? packs.find(p => p.id === pack)}
@@ -3931,6 +3945,7 @@ function App() {
         }} />}
       {data && !modal && !palette && !removing && !uploads && <>
         <QuickAgent key={pack} pack={pack} agents={agents} threads={personalThreads} events={data.events}
+          pinnedWolves={pinnedWolves} openPinnedChat={openWolfChat}
           chat={page==='Chats'} link={intakeLink?.pack===pack ? intakeLink : undefined} suspended={!!point}
           discardLink={()=>setIntakeLink(undefined)} jump={nav} sent={()=>void refresh()}
           openChief={centerAccess.chief && pack!==commandCenterPack ? openCenterChat : undefined}/>

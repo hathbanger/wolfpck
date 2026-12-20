@@ -24,6 +24,8 @@ import {
   PanelRightOpen,
   ScanLine,
   Search,
+  Pin,
+  PinOff,
 } from 'lucide-react'
 import { PackIcon } from './PackIcon'
 import { LeftMenuResize, type LeftMenuSize } from './LeftMenuResize'
@@ -177,6 +179,8 @@ export function Rail({
   modal,
   nav,
   openWolfChat,
+  wolfPins,
+  toggleWolfPin,
   onRemove,
   inspect,
   jumpToLatest,
@@ -204,6 +208,8 @@ export function Rail({
   modal: (s: string) => void
   nav: (s: string) => void
   openWolfChat: (thread: string) => void
+  wolfPins: readonly string[]
+  toggleWolfPin?: (id: string) => void
   jumpToLatest: () => void
   inspect: (a: Row) => void
   setColor: (a: Row, color: AgentColor) => void
@@ -658,6 +664,11 @@ export function Rail({
                   >
                     <PanelRightOpen /> Agent details
                   </button>
+                  {toggleWolfPin && (
+                    <button role="menuitem" onClick={() => choose(() => toggleWolfPin(subject.id))}>
+                      {wolfPins.includes(subject.id) ? <><PinOff /> Unpin from corner</> : <><Pin /> Pin to corner</>}
+                    </button>
+                  )}
                   <button
                     role="menuitem"
                     disabled={!layout.dens.some((den) => den.id !== denOf(subject.id))}
