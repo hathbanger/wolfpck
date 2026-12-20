@@ -33,15 +33,17 @@ This is a real, unedited run on a fresh install. One message, two approvals, a w
 ## Why Wolfpack
 
 - **Teams, not prompts.** A **Pack** is a persistent team with its own members, conversations, memory and SQLite database, pointed at a **homebase**: the folder or repo it works on. Agents keep their roles, history and decisions between sessions.
-- **A Workshop that tunes itself.** Every install ships with the Workshop crew. **Mason** onboards you and builds new Packs from a PRD. **Dexter** reviews finished work and turns what worked into skills. **Sage** learns your preferences. **Sweep** audits homebases for cleanup. **Aegis** tracks dependencies and the environment. **Gauge** evaluates models and the agent harness. The more you use it, the better it fits how you work.
+- **A Workshop that tunes itself.** Every install ships with the Workshop crew. **Mason** onboards you and builds new Packs from a PRD. **Dexter** reviews finished work and turns what worked into skills. **Sage** learns your preferences. **Sweep** audits homebases for cleanup. **Aegis** tracks dependencies and the environment. **Gauge** evaluates models and the agent harness. **Meter** recommends which model each agent should use, based on measured cost and performance. **Latch** is on call for permissions: when an agent is blocked, it finds out why and what would unblock it. When an agent gets something wrong, [agent therapy](docs/Agent_Therapy.md) turns the correction into a rehearsed, versioned fix. The more you use it, the better it fits how you work.
 - **Group chats with structure.** Pick a format: open floor, roundtable, work session, review, debate, brainstorm, standup, office hours, or **Build**, where a lead turns a PRD into owned tasks, the crew builds in cycles, and the lead checks every acceptance criterion. **Councils** seat agents and outside guests to deliberate and return a verdict.
 - **Real tools, safely.** Agents run commands in a macOS sandbox, edit files atomically, drive Chromium with Playwright, verify UIs with screenshots, and use git and GitHub with your permissions. Every tool call leaves a receipt you can inspect.
 - **Context that compounds.** Each Pack indexes its homebase, keeps shared and private memory, and has a Library with a Librarian that answers from your documents and keeps them current. Build crews record how to run and test the project as they go.
+- **Command Center.** One place for every Pack. **Chief** routes your requests to the Pack that owns them, and you see decisions, notifications, workload and what your models cost.
+- **Share the results.** Agents publish reports as **Wolfpages**. Keep a page private, or share it with teammates who sign in with Google or GitHub. Wolfpack also keeps sourced profiles of the people you work with, and a one-time invite link lets a teammate review and correct their own.
 - **Agent Apps.** Small apps agents run for you, like **Babysitting**, which watches a pull request through review and CI to merge, and **Issue Queue**.
 - **Reach it anywhere.** The Mac app, an iPhone app with passkeys, Slack, Telegram, a web console, the `wolfpack` CLI and an HTTP API all talk to the same server.
-- **Bring your own model.** Sign in with ChatGPT for Codex, or use OpenAI, Anthropic, OpenRouter, Claude Code or a local model through Ollama. Pick per agent.
+- **Bring your own model.** Sign in with ChatGPT for Codex, or use OpenAI, Anthropic, OpenRouter, Claude Code, Gemini through Antigravity, Vercel Token Pass or a local model through Ollama. Pick per agent. Wolfpack measures models against your own work. If you opt an agent in, its read-only work goes to whichever model passes those checks for cost or speed. When a subscription runs out of quota, work falls back to another model.
 - **Yours, locally.** Packs are SQLite files on your Mac. Secrets live in an encrypted vault. Nothing leaves your machine except calls to the providers you choose.
-- **Extend it.** Add tools, migrations and hooks with [extensions](docs/Extensions.md). Install them from a folder, a git URL or a shared `.tgz`, and turn them on per Pack.
+- **Extend it.** Add tools, migrations and hooks with [extensions](docs/Extensions.md). Browse the plugin catalog at [wolfpck.app/plugins](https://wolfpck.app/plugins/) and install by id, or from a folder, a git URL or a shared `.tgz`. Turn them on per Pack.
 
 ## Install
 
@@ -58,6 +60,7 @@ On first launch, sign in to Codex with your ChatGPT account. Mason takes it from
 ```sh
 wolfpack status        # is the server up, and where
 wolfpack ext list      # installed extensions
+wolfpack ext catalog   # plugins you can install
 wolfpack pair          # pair your iPhone
 wolfpack --help        # everything else
 ```
@@ -99,8 +102,9 @@ npm run dev
 | [Guide](docs/Guide.md) | Using Wolfpack day to day: Packs, goals, watches, the library |
 | [Agent therapy](docs/Agent_Therapy.md) | How agents' behavior is corrected: sessions, rehearsal, regression cases, versions and rollback |
 | [Architecture](docs/Architecture.md) | How the pieces fit and why |
-| [Server](docs/Server.md) | wolfpackd: API, auth, remote access, backups, operations |
+| [Server](docs/Server.md) | wolfpackd: API, auth, shared pages and sign-in, Slack, remote access, operations |
 | [First run](docs/FirstRun.md) | Onboarding with Mason and the Workshop |
+| [CLI](docs/CLI.md) | Drive a whole Pack from the shell: chats, agents, tasks, traces |
 | [Toolkit](docs/Toolkit.md) · [Coding toolkit](docs/CodingToolkit.md) | What agents can do, and how access is granted |
 | [Agent Apps](docs/Agent-Apps.md) | Babysitting, Issue Queue and friends |
 | [Extensions](docs/Extensions.md) | Write, install and share extensions |
