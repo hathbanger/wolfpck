@@ -2726,6 +2726,12 @@ export async function invoke(
         : delivered.state==='unconfirmed' ? 'Delivery is unconfirmed. Check the recipient conversation before trying again.'
         : delivered.state==='rejected' ? 'The connected provider rejected the message.'
         : delivered.reason ?? 'The connected conversation is unavailable.'
+    } else if (t === 'slack.alert_watch') {
+      if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
+      const receipt = await broker('slackAlertWatch',{pack:p.id,action:a.action},signal)
+      if (receipt.failure) throw new KitError('failed',receipt.failure)
+      result.data = receipt
+      result.summary = receipt.channel+' alert watch is '+(receipt.paused ? 'paused: no reactions or replies on new alerts' : 'running')
     } else if (t === 'slack.dm') {
       if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
       const root = join(p.dir,'..','..')

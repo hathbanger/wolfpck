@@ -219,6 +219,9 @@ export const catalog = {
     'Read the newest verified Sentry alert visible in the configured Slack alert channel, or react to it at the paired owner’s request. For snowflake use the Slack emoji name snowflake. Use the returned permalink and confirm the reaction only if the receipt says reacted.',
     {action:z.enum(['latest_alert','react_to_latest_alert']),
       channel:z.string().trim().regex(/^#?[a-zA-Z0-9_-]{1,80}$/),emoji:z.string().regex(/^[a-z0-9_+-]{1,60}$/).optional()}),timeoutMs:40000},
+  'slack.alert_watch': {...tool('Connectors','Slack','alert watch',
+    'Check, pause or resume the Pack’s automatic Sentry alert watch in its Slack alert channel (#alerts-staging). While it runs, every new Sentry alert there gets an eyes 👀 reaction and a threaded summary reply. When the owner asks to stop, mute, silence or turn off those reactions or comments, use action=pause; resume restarts them. The watch lives in the Slack connector, not in work.watch or chat routines. Report the returned paused state.',
+    {action:z.enum(['status','pause','resume'])}),timeoutMs:20000},
   'slack.dm': {...tool('Connectors','Slack','direct message',
     'Send a Slack direct message to a workspace member at the owner’s request. to is me for the owner (their paired Slack account; never ask the owner for their own ID), a People contact name, their work email, or a Slack member ID (U…). Write the whole message in text. Only send what the owner asked for; never message people on your own initiative.',
     {to:z.string().trim().min(1).max(254), text:z.string().trim().min(1).max(3000)}),timeoutMs:40000},
@@ -718,6 +721,7 @@ export const readOnlyActions: Partial<Record<ToolId, readonly string[]>> = {
   'telegram.guest_access': ['status'],
   'workshop.permissions': ['request','directory','cases','status','inspect','report'],
   'slack.channel': ['latest_alert'],
+  'slack.alert_watch': ['status'],
   'apps.author': ['describe','preview'],
   'apps.improve': ['inspect'],
 }
@@ -795,7 +799,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     if (c.connectorOperator) read.push('toolkit.check','project.context')
     if (!read.includes(t) && !extension?.spec.guestTool) return false
   }
-  if (t==='slack.dm') return c.actor==='agent' && c.privateAccess && (c.ownerPeople===true || !!c.slackOwnerDM) && !c.chiefStaff &&
+  if (t==='slack.dm' || t==='slack.alert_watch') return c.actor==='agent' && c.privateAccess && (c.ownerPeople===true || !!c.slackOwnerDM) && !c.chiefStaff &&
     !c.externalConversation && !c.telegramOwnerRepository && !c.telegramGuestLevel && !c.scheduled && !c.council && !c.reviewId &&
     !c.care && !c.goalRecipient && !c.workHandoff && !c.appDraft
   if (t==='people.lookup' || t==='people.suggest' || t==='people.remember' || t==='people.invite')
@@ -1035,6 +1039,7 @@ export const outputs: Record<ToolId, z.ZodType> = {
   'telegram.guest_access': telegramGuestOutput,
   'connections.send': connectedMessageResult,
   'slack.dm': z.object({to:z.string(),user:z.string(),channel:z.string(),ts:z.string()}),
+  'slack.alert_watch': z.object({channel:z.string(),id:z.string(),paused:z.boolean(),since:z.string().optional()}),
   'people.invite': z.object({person:z.string(),url:z.string(),expires:z.string()}),
   'slack.channel': z.object({channel:z.string(),ts:z.string(),permalink:z.url(),summary:z.string(),reacted:z.boolean(),emoji:z.string().optional()}),
   'people.lookup': z.object({matches:z.array(personMembership.omit({pack:true}).extend({name:personName,aliases:personAliases,accounts:z.array(z.string()).optional(),facts:z.array(z.record(z.string(),z.unknown())).optional()}))}),

@@ -1,6 +1,6 @@
 import { address, connectedReply, type OutboundConnection } from './connected-message.ts'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -298,7 +298,7 @@ class SlackRejected extends Error {
 export function slackBridge(dir: string, command: Command, allowed: () => boolean, chief = false) {
   const name = chief ? 'chief-slack' : 'slack'
   const path = join(dir,name+'.json')
-  const unavailable = {outbound:undefined, ownerChannel:undefined, directMessage:undefined, resolveReportChannel:undefined, changed() {}, close() {}}
+  const unavailable = {outbound:undefined, ownerChannel:undefined, alertWatch:undefined, directMessage:undefined, resolveReportChannel:undefined, changed() {}, close() {}}
   if (!existsSync(path)) return unavailable
   let config: SlackConfig, bot: string, app: string, pinnedUser: string | undefined
   const privateText = (file: string) => {
@@ -420,6 +420,21 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
       }
       throw error
     }
+  }
+  const pausedFile = join(dir,name+'-alerts-paused.json')
+  const alertsPaused = () => {
+    try { return z.object({at:z.number()}).parse(JSON.parse(readFileSync(pausedFile,'utf8'))).at }
+    catch { return existsSync(pausedFile) ? 0 : undefined }
+  }
+  function alertWatch(args:Record<string,unknown>) {
+    const {pack,action} = z.object({pack:z.uuid(),action:z.enum(['status','pause','resume'])}).parse(args)
+    const policy = config.channel?.sentry
+    if (pack!==config.pack || !policy) return {failure:'This Pack has no Slack alert watch configured.'}
+    if (action==='pause' && alertsPaused()===undefined) writeFileSync(pausedFile,JSON.stringify({at:Date.now()}),{mode:0o600})
+    if (action==='resume') rmSync(pausedFile,{force:true})
+    const since = alertsPaused()
+    if (action!=='status') log(`${name}.alert_watch_${since===undefined ? 'resumed' : 'paused'}`)
+    return {channel:'#alerts-'+policy.environment,id:policy.id,paused:since!==undefined,...(since ? {since:new Date(since).toISOString()} : {})}
   }
   async function ownerChannel(args:Record<string,unknown>, signal:AbortSignal) {
     const {scope,input} = z.object({
@@ -842,7 +857,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
           if (envelope.type === 'disconnect') { ws.close(); return }
           const kind = envelope?.payload?.event?.type
           const active = kind==='app_mention' || kind==='message' && verifiedChannel?.sentry &&
-            envelope.payload.event.channel===verifiedChannel.sentry.id ? activeChannel() : undefined
+            envelope.payload.event.channel===verifiedChannel.sentry.id && alertsPaused()===undefined ? activeChannel() : undefined
           const event = allowed() ? slackDM(envelope,config.team) ?? (active && (
             kind==='app_mention' ? slackChannelMention(envelope,config.team,active)
               : active.sentry && slackSentryAlert(envelope,config.team,active.app,active.sentry)
@@ -872,6 +887,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
     try {
       for (const turn of inbox.pendingReactions(channel)) {
         if (closed || !allowed() || !canReact || queue.next>Date.now() || channel && !slackReceivingChannels(activeChannel()).includes(channel)) return
+        if (turn.channel===verifiedChannel?.sentry?.id && alertsPaused()!==undefined) continue
         await react(turn,{key:turn.key,queue})
       }
     } catch {
@@ -899,6 +915,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
           const active = activeChannel()
           if (!active || !slackReceivingChannels(active).includes(turn.channel)) continue
           if (active.sentry?.id===turn.channel) {
+            if (alertsPaused()!==undefined) { inbox.accepted(turn.key,turn.key); continue }
             const id = 'sentry-alert/'+turn.key
             if (!await deliver(turn,id,turn.text)) { dirty=true; continue }
             if (!inbox.hasChannelDelivery(id)) {
@@ -1110,5 +1127,5 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
   },2_000)
   timer.unref()
   void connect()
-  return { outbound, ownerChannel, directMessage, resolveReportChannel, changed(pack: string) { if (pack === config.pack) dirty = true }, close() { closed = true; clearInterval(timer); abort.abort(); socket?.close(); inbox.close() } }
+  return { outbound, ownerChannel, alertWatch, directMessage, resolveReportChannel, changed(pack: string) { if (pack === config.pack) dirty = true }, close() { closed = true; clearInterval(timer); abort.abort(); socket?.close(); inbox.close() } }
 }

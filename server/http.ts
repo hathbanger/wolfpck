@@ -26,7 +26,7 @@ type LogEvent =
   | [event: `chief-${'slack' | 'telegram'}.${'configuration_failed' | 'connected' | 'connection_failed' | 'delivery_failed'}`]
   | [event: 'slack.configuration_failed' | 'slack.connection_failed' | 'slack.connected' | 'slack.delivery_failed' | 'slack.ingress_failed' | 'chief-slack.ingress_failed' | 'slack.sentry_reply_unconfirmed']
   | [event: `${'' | 'chief-'}${'slack' | 'telegram'}.reaction_failed`]
-  | [event: `${'' | 'chief-'}slack.${'image_unavailable' | 'files_scope_missing' | 'reactions_scope_missing'}`]
+  | [event: `${'' | 'chief-'}slack.${'image_unavailable' | 'files_scope_missing' | 'reactions_scope_missing' | 'alert_watch_paused' | 'alert_watch_resumed'}`]
   | [event: 'push.configuration_failed' | 'push.delivery_failed', fields?: { status: number }]
   | [event: 'runtime.child.exit', fields: { code: number | null }]
   | [event: 'runtime.start' | 'handoff.retire' | 'handoff.released', fields: { pid: number }]
