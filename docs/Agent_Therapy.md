@@ -60,6 +60,8 @@ Dexter writes a habit after each reviewed assignment, so an agent that keeps str
 | Promote to the Pack | An agent habit applied at least 8 times across at least 3 tasks, failing 10% or less, becomes a Pack habit for every agent | `garden-promoted` |
 | Promote to every Pack | A Pack habit applied at least 15 times by at least 3 agents becomes global, so every Pack, including a new one, starts with it | `garden-promoted` |
 
+Lessons that hold for every agent move into the shared instructions instead: `runtime/learned-rules.ts` holds them, and its `harnessHabits` list names the agent habits they replaced. The garden retires those habits (`garden-folded`) wherever they are still active.
+
 Every change goes through the normal skill release path, so earlier versions stay stored and the owner can reactivate a habit from Improvements. Thresholds are the `garden` constants in that file.
 
 ## Versions and rollback

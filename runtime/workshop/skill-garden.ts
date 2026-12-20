@@ -1,6 +1,7 @@
 import type { Pack } from '../store.ts'
 import type { Row } from '../toolkit/contracts.ts'
 import { log, releaseSkill, stageSkill, inspectVersion } from './skills.ts'
+import { harnessHabits } from '../learned-rules.ts'
 
 const day = 86400000
 export const garden = {
@@ -35,7 +36,7 @@ export function skillStats(w: Pack): Stat[] {
 
 const packOf = (s: Stat) => s.scope === 'global' ? '' : s.owner.split('/')[0]
 
-export type GardenAction = { action: 'retired' | 'slipped' | 'promoted'; scope: string; owner: string; name: string; to?: string; detail: string }
+export type GardenAction = { action: 'retired' | 'slipped' | 'promoted' | 'folded'; scope: string; owner: string; name: string; to?: string; detail: string }
 
 export function planGarden(w: Pack, autopilot: Set<string>, now = Date.now()): GardenAction[] {
   const stats = skillStats(w)
@@ -43,6 +44,10 @@ export function planGarden(w: Pack, autopilot: Set<string>, now = Date.now()): G
   const active = new Set(stats.map(s => `${s.scope}|${s.owner}|${s.name}`))
   for (const s of stats) {
     if (s.scope === 'global' || !autopilot.has(packOf(s))) continue
+    if (s.scope === 'agent' && harnessHabits.has(s.name)) {
+      out.push({ action: 'folded', scope: s.scope, owner: s.owner, name: s.name, detail: 'Its lesson is now part of every agent’s instructions.' })
+      continue
+    }
     if (s.uses === 0 && now - s.created >= garden.idleDays * day) {
       out.push({ action: 'retired', scope: s.scope, owner: s.owner, name: s.name, detail: `No agent used it in ${Math.floor((now - s.created) / day)} days.` })
       continue

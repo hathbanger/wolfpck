@@ -11,6 +11,8 @@ import { installReviews } from '../runtime/workshop/reviews.ts'
 import { applyGarden, planGarden, garden, agentHabits } from '../runtime/workshop/skill-garden.ts'
 import { applyProposal, detectFlags, openSession, therapyFlagNote, habitOverload, habitBatch } from '../runtime/agent-therapy.ts'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
+import { harnessHabits, learnedRules } from '../runtime/learned-rules.ts'
+import { instructions } from '../runtime/prompts.ts'
 
 const day = 86400000
 function setup(t: { after: (f: () => void) => void }) {
@@ -86,4 +88,19 @@ test('an overloaded agent is flagged for therapy, and applying the fix folds its
   assert.equal(agentHabits(w, p.id, member).length, habitOverload + 5 - habitBatch)
   assert.ok(agentHabits(w, p.id, member).every(h => !folded.includes(h.name)))
   assert.equal(w.rows("select 1 from improvement_log where kind='garden-folded'").length, habitBatch)
+})
+
+test('habits whose lesson moved into the shared instructions retire, and every agent gets the lesson', t => {
+  const { p, w, habit } = setup(t)
+  const name = [...harnessHabits][0]
+  const moved = habit(name, 1)
+  const kept = habit('a-one-feature-recipe', 1)
+  const plan = planGarden(w, new Set([p.id]))
+  assert.deepEqual(plan.map(a => [a.action, a.name]), [['folded', name]])
+  applyGarden(w, plan)
+  assert.equal(w.one('select status from skill_heads where scope=? and owner=? and name=?', moved.scope, moved.owner, moved.name).status, 'disabled')
+  assert.equal(w.one('select status from skill_heads where scope=? and owner=? and name=?', kept.scope, kept.owner, kept.name).status, 'active')
+  const prompt = instructions({ agent_name: 'Rivet', role_name: 'Builder', pack_name: 'Demo', membership_id: 'm', root_job_id: 'r' }, 'Build things.')
+  assert.ok(prompt.includes(learnedRules))
+  assert.ok(learnedRules.split(/\s+/).length < 600)
 })
