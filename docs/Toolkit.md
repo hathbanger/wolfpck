@@ -102,7 +102,7 @@ An assigned specialist can ask another teammate for a revision or hand a publish
 
 `team.leave_message` offers a separate action when the owner names a holder for an original message. The model chooses the action. The host composes a fresh line in a separate turn and stores it with the recipient for owner-only recall. The tool accepts a holder and a label, with no field for arbitrary transcript or notebook text.
 
-The Pack Alpha or its Lieutenant adjusts a teammate's behavior with `team.therapy_open`, `team.therapy_turn`, `team.therapy_case` and `team.therapy_submit`, and reviews flags with `team.therapy_list`. These tools are offered only to the Pack Alpha and its Lieutenant outside read-only tasks, and the owner applies the result. See [Agent therapy](Agent_Therapy.md).
+The Pack Alpha or its Chief of Staff adjusts a teammate's behavior with `team.therapy_open`, `team.therapy_turn`, `team.therapy_case` and `team.therapy_submit`, and reviews flags with `team.therapy_list`. These tools are offered only to the Pack Alpha and its Chief of Staff outside read-only tasks, and the owner applies the result. See [Agent therapy](Agent_Therapy.md).
 
 Pack and member permissions apply to the sender and recipient. The host checks the live task lease and charges each handoff to the original job. Completed steps survive restart. An interrupted planning or plan-review step that only read evidence can retry once. Wolfpack rejects duplicate foreground handoffs and deduplicates repeated deliveries. Undeliverable specialist branches close individually.
 

@@ -24,7 +24,7 @@ type Board = { flags: Flag[]; sessions: Session[]; versions: Version[]; autoAppl
 
 const triggerLabel: Record<string, string> = {
   owner_correction: 'You corrected this agent', repeated_denials: 'Repeated tool denials', slipped: 'An earlier fix slipped', owner_handoff: 'You handed its stuck work to Workshop',
-  owner: 'Opened by you', alpha: 'Opened by the Pack Alpha', chief_of_staff: 'Opened by the Lieutenant',
+  owner: 'Opened by you', alpha: 'Opened by the Pack Alpha', chief_of_staff: 'Opened by the Chief of Staff',
 }
 const stateLabel: Record<string, string> = {
   open: 'In session', proposed: 'Fix proposed', awaiting_owner: 'Waiting for you', applied: 'Applied',
@@ -157,7 +157,7 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
                           <summary>Conversation ({current.transcript.length / 2} turns)</summary>
                           {current.transcript.map((t, i) => (
                             <div className={'interview-turn ' + (t.speaker === 'agent' ? 'agent' : 'owner')} key={i}>
-                              <strong>{t.speaker === 'agent' ? agent.name : ownerSession ? 'You' : current.trigger === 'chief_of_staff' ? 'Lieutenant' : 'Pack Alpha'}</strong>
+                              <strong>{t.speaker === 'agent' ? agent.name : ownerSession ? 'You' : current.trigger === 'chief_of_staff' ? 'Chief of Staff' : 'Pack Alpha'}</strong>
                               <p>{t.text}</p>
                             </div>
                           ))}
