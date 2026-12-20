@@ -1,5 +1,15 @@
 # wolfpack-desktop
 
+## 0.2.6
+
+### Patch Changes
+
+- 4c9fe9c: Give Chief a scoped, auditable way to reconcile a proven duplicate owner question without changing the original task.
+- 76ada6a: Look for interrupted and blocked Dexter retry candidates by task state before joining historical reviews, preserving the existing grant, cancellation, receipt and retry eligibility checks.
+- b4fa6ac: Give assignments concise action titles that are generated in the existing conversation routing call or derived from the request. Preserve the full original brief, task identity, and routing match text, with readable titles for existing work too.
+- 2473498: Open a reply’s full recorded public activity by selecting any progress line in desktop chat. The compact view keeps a short live preview, and expanded history links to the exact task from either end. New public updates are retained beyond the preview limit.
+- f1d9c98: Place the current iPhone chat activity indicator immediately after the agent’s acknowledgement of that request, with the original task controls preserved.
+
 ## 0.2.5
 
 ### Patch Changes
