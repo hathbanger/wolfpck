@@ -35,6 +35,7 @@ test('personal chat keeps conversation order, groups work, and reveals an exact 
   assert.match(chat, /taskControls\(progress: progress, taskID: item\.taskID, palette: palette\)/)
   assert.match(chat, /row\(failure, palette: palette, isLatestReply: false\)/)
   assert.match(root, /PersonalChatProvenance\.groupsReplyRecovery/)
+  assert.match(chat, /else if returnsToWork \{\s+transcriptReturnButton\("Back to assignments",[\s\S]*?expandsWork = true/)
   assert.match(chat, /recoveryCount == 1 \? "1 needs attention"/)
   assert.match(root, /origin: event.body\["conversationTurn"\]/)
 })

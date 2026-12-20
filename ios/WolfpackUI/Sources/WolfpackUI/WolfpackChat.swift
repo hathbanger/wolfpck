@@ -451,6 +451,7 @@ public struct WolfpackChat: View {
     @State private var localSearchPreferences = WolfpackPackChatSearch.Preferences()
     @State private var searchReturnAnchor: String?
     @State private var searchLocation: WolfpackChatLocation?
+    @State private var returnsToWork = false
     @State private var jumpApplied: WolfpackChatLocation?
     @State private var viewportAtLatest = false
     @State private var highlightedEntry: String?
@@ -688,6 +689,7 @@ public struct WolfpackChat: View {
                        preferences: packSearch?.preferences ?? $localSearchPreferences, restoring: searchReturnAnchor,
                        palette: palette, close: { showsSearch = false }) { id in
                 followsLatest = false
+                returnsToWork = false
                 searchLocation = .init(entry: id)
             }
         })
@@ -702,9 +704,11 @@ public struct WolfpackChat: View {
             }
         })
         .onChange(of: location) { _, _ in
+            returnsToWork = false
             searchLocation = nil
         }
         .onChange(of: notificationReveal) { _, _ in
+            returnsToWork = false
             searchLocation = nil
             showsSearch = false
             openContent = nil
@@ -1379,6 +1383,7 @@ public struct WolfpackChat: View {
                                                 if let destination = item.destination, entries.contains(where: { $0.id == destination }) {
                                                     Button {
                                                         expandsWork = false
+                                                        returnsToWork = true
                                                         searchLocation = .init(entry: destination)
                                                     } label: {
                                                         workItemLabel(item, palette: palette, linked: true)
@@ -1662,6 +1667,13 @@ public struct WolfpackChat: View {
                     transcriptReturnButton(actions.returnToReplyTitle, icon: "arrow.uturn.backward", palette: palette) {
                         composerFocused = false
                         returnToReply()
+                    }
+                } else if returnsToWork {
+                    transcriptReturnButton("Back to assignments", icon: "tray", palette: palette) {
+                        returnsToWork = false
+                        searchLocation = nil
+                        expandsWork = true
+                        jump()
                     }
                 } else if let result = searchLocation?.entry ?? packSearch?.returnAnchor {
                     transcriptReturnButton("Back to results", icon: "magnifyingglass", palette: palette) {

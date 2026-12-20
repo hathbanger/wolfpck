@@ -21,6 +21,7 @@ import { hearingSchema } from './council-hearing.ts'
 import { assertGroupActive, directMention, groupFormat, groupRoomSchema, startRound, startsRound, upgradeGroupRoom } from './group-room.ts'
 import { seatSchema } from './council-seat.ts'
 import { packResidentSchema } from './pack-resident.ts'
+import { assignmentDisplayTitle } from './assignment-title.ts'
 import { claimConversationWork, conversationHasUnconfirmedEffects, conversationSchema, finishConversationWork, obsoleteConversationAttempt, reconcileConversationCancellation, switchWaitingConversationWork } from './conversation-work.ts'
 import { taskInboxSchema } from './task-inbox.ts'
 import { watchSignalSchema } from './watch-signals.ts'
@@ -261,7 +262,7 @@ export class Pack {
       CREATE TABLE grants(ref TEXT PRIMARY KEY,member TEXT REFERENCES agents,scope TEXT,enabled INTEGER DEFAULT 0);
       CREATE TABLE commands(id TEXT PRIMARY KEY,result TEXT);
       PRAGMA user_version=1;COMMIT;`)
-    else if (version > 97) throw Error('Unsupported Pack schema')
+    else if (version > 98) throw Error('Unsupported Pack schema')
     if (version < 2)
       this.db.exec(`BEGIN;ALTER TABLE threads ADD COLUMN previous_binding TEXT;
       CREATE TABLE registrations(path TEXT PRIMARY KEY,name TEXT);
@@ -818,6 +819,15 @@ export class Pack {
       this.db.exec('pragma user_version=96')
     })
     if (version < 97) this.tx(() => this.db.exec(packExtensionsSchema+'pragma user_version=97;'))
+    if (version < 98) this.tx(() => {
+      if (!this.rows('pragma table_info(tasks)').some(column => column.name === 'display_title'))
+        this.db.exec('alter table tasks add column display_title text')
+      const update = this.db.prepare('update tasks set display_title=? where id=?')
+      for (const task of this.rows('select id,input from tasks where display_title is null')) {
+        update.run(assignmentDisplayTitle(task.input), task.id)
+      }
+      this.db.exec('pragma user_version=98')
+    })
     if (!this.rows('pragma table_info(pack)').some(column => column.name === 'colorTheme'))
       this.db.exec('ALTER TABLE pack ADD COLUMN colorTheme TEXT')
     this.db.exec('create table if not exists pack_alpha(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
@@ -1292,7 +1302,7 @@ export class Pack {
         throw Error('Delegation cycle')
     }
     this.run(
-      'insert into tasks(id,root,owner,thread,parent,depth,state,input,criteria,started,epoch) values(?,?,?,?,?,?,?,?,?,NULL,0)',
+      'insert into tasks(id,root,owner,thread,parent,depth,state,input,criteria,started,epoch,display_title) values(?,?,?,?,?,?,?,?,?,NULL,0,?)',
       id,
       root,
       owner,
@@ -1304,6 +1314,7 @@ export class Pack {
       parent
         ? 'Return a bounded recommendation with reasoning'
         : 'Answer the owner’s instruction',
+      assignmentDisplayTitle(input),
     )
     return id
   }

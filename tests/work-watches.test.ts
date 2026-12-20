@@ -261,7 +261,7 @@ test('watch facts only quiet a current verified check against an announced basel
   pack.run('pragma user_version=88')
   pack.db.close()
   pack = new Pack(dir,id)
-  assert.equal(pack.one('pragma user_version').user_version,97)
+  assert.equal(pack.one('pragma user_version').user_version,98)
   assert.equal(pack.one('select announced_facts from work_watches').announced_facts,baseline)
   assert.equal(chatRoutineList(pack,thread,watch.id)[0].nextAt,null)
   assert.equal(dispatchChatRoutine(pack,watch.nextAt+360_000),undefined)

@@ -24,7 +24,7 @@ export type PackFlags = AgentFlags & {
 export type Client = { call: Call; events: (signal: AbortSignal) => Promise<Response> }
 
 type Task = {
-  id: string; title: string; state: string; agent?: string; origin?: string; revision: number; appliedRevision: number; updatedAt: number
+  id: string; title: string; displayTitle?: string; state: string; agent?: string; origin?: string; revision: number; appliedRevision: number; updatedAt: number
   openWork?: number; result?: string | null; resultText?: string | null; rootResult?: string | null; rootResultText?: string | null
   pendingInput?: string | null; deliveryState?: string | null; deliveryDetail?: string | null; updatePayload?: { detail?: string }
 }
@@ -108,12 +108,12 @@ export function chatOutcome(id: string, view: ChatView): { code: number; text?: 
   if (task) {
     if (task.state === 'waiting_for_user' || task.pendingInput)
       return { code: exitCodes.waiting, text: `Waiting for your answer on ${task.id}. Run wolfpackctl answer.` }
-    if (failed.includes(task.state)) return { code: exitCodes.failed, text: `The request ended ${task.state.replaceAll('_', ' ')}: ${task.title}` }
+    if (failed.includes(task.state)) return { code: exitCodes.failed, text: `The request ended ${task.state.replaceAll('_', ' ')}: ${task.displayTitle ?? task.title}` }
     if (task.state !== 'completed' || task.deliveryState === 'waiting' || (task.openWork ?? 0) > 0) return
     if (task.deliveryState === 'blocked' || task.deliveryState === 'unverified')
       return { code: exitCodes.undelivered, text: `The work finished but its delivery is ${task.deliveryState}${task.deliveryDetail ? ': ' + task.deliveryDetail : '.'}` }
     const text = task.rootResult ? task.rootResultText : task.resultText
-    if (!(task.rootResult ?? task.result)) return { code: exitCodes.failed, text: `The request completed without a result: ${task.title}` }
+    if (!(task.rootResult ?? task.result)) return { code: exitCodes.failed, text: `The request completed without a result: ${task.displayTitle ?? task.title}` }
     return { code: exitCodes.done, text: text ?? undefined }
   }
   const turn = view.turns.find(t => t.id === id)
@@ -126,7 +126,7 @@ async function chatRead(call: Call, pack: string, thread: string, after?: number
   return command(call, 'personalChat', { pack, thread, operation: { action: 'read', ...(after !== undefined && { after }) } })
 }
 
-const taskLine = (t: Task) => `${t.id}  ${t.state.replaceAll('_', ' ').padEnd(20)}  ${t.agent ?? ''}${t.agent ? '  ' : ''}${excerpt(t.title, 70)}` +
+const taskLine = (t: Task) => `${t.id}  ${t.state.replaceAll('_', ' ').padEnd(20)}  ${t.agent ?? ''}${t.agent ? '  ' : ''}${excerpt(t.displayTitle ?? t.title, 70)}` +
   (t.revision > t.appliedRevision ? '  (instruction pending)' : '') + (t.updatePayload?.detail ? '  ' + excerpt(t.updatePayload.detail, 60) : '')
 
 async function runChat(client: Client, flags: PackFlags) {

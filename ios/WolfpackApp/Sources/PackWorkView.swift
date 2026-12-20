@@ -84,7 +84,7 @@ struct PackWorkItem: Identifiable {
             if fromPersonalChats && card == nil && visibleApproval == nil && origin == nil { return nil }
             let entry = card?.id ?? visibleApproval?.id ?? failures.tasks[task.id]?.anchor ?? origin?.id
             let title = (card == nil ? nil : input?["scope"]?["question"]?.string)
-                ?? assignment?.question ?? origin?.text ?? (fromPersonalChats ? "" : task.input)
+                ?? assignment?.question ?? task.displayTitle ?? work?["displayTitle"]?.string ?? origin?.text ?? (fromPersonalChats ? "" : task.input)
             let stoppable = work != nil && !rootCancelled && !stopping && task.parent == nil &&
                 ["queued", "running", "waiting_for_teammate", "waiting_for_input", "waiting_for_approval", "review_pending"].contains(task.state)
             let stop: StopAction? = stoppable ? task.epoch.map { .task(root: task.root, thread: task.thread, epoch: $0) } : nil

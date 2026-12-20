@@ -2798,7 +2798,7 @@ private struct PackTimeline {
             let progress = task.state == "review_pending" ? WolfpackProgress(status: .inReview) : progress(task, detail: detail)
             let failure = failures.tasks[task.id]?.entry
             guard progress != nil || failure != nil else { return nil }
-            let source = detail?["title"]?.string ?? task.input
+            let source = task.displayTitle ?? detail?["displayTitle"]?.string ?? detail?["title"]?.string ?? task.input
             let title = String(source.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
             return .init(id: task.id, title: title.isEmpty ? "Assignment" : title, taskID: task.id, progress: progress,
                          failure: failure, destination: detail?["pendingInput"]?.string.flatMap { ids.contains($0) ? $0 : nil }
@@ -3168,7 +3168,7 @@ private struct PackTimeline {
         guard let state = detail?["state"]?.string, ["queued", "running"].contains(state),
               ["queued", "running", "waiting_for_teammate"].contains(task.state),
               detail?["pendingInput"]?.string == nil else { return nil }
-        let title = String((detail?["title"]?.string ?? task.input)
+        let title = String((task.displayTitle ?? detail?["displayTitle"]?.string ?? detail?["title"]?.string ?? task.input)
             .split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(180))
         return title.isEmpty ? nil : title
     }

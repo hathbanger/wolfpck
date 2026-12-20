@@ -252,16 +252,16 @@ export function applyDirectTaskControl(
     ? all.length
       ? all
           .slice(0, 8)
-          .map((row) => '• ' + row.title + ' · ' + readable(row.state))
+          .map((row) => '• ' + (row.displayTitle ?? row.title) + ' · ' + readable(row.state))
           .join('\n')
       : 'There are no tracked tasks in this chat.'
     : task
       ? root
-        ? 'Cancellation requested for “' + task.title + '”.'
-        : '“' + task.title + '” is ' + readable(task.state) + '.'
+        ? 'Cancellation requested for “' + (task.displayTitle ?? task.title) + '”.'
+        : '“' + (task.displayTitle ?? task.title) + '” is ' + readable(task.state) + '.'
       : matches.length
         ? 'Which task should I cancel? ' +
-          matches.map((row) => '“' + row.title + '”').join(', ') +
+          matches.map((row) => '“' + (row.displayTitle ?? row.title) + '”').join(', ') +
           '.'
         : 'I couldn’t find an active task matching that request.'
   p.event(thread, task?.id ?? null, turn.member, 'text', {
@@ -281,7 +281,7 @@ const response = z.discriminatedUnion('action', [
     action: z.literal('reply'),
     text: z.string().trim().min(1).max(12000),
   }),
-  z.object({ action: z.literal('work'), text: z.string().trim().max(400).optional() }),
+  z.object({ action: z.literal('work'), text: z.string().trim().max(400).optional(), title: z.unknown().optional() }),
   inspectAction,
   z.object({ action: z.literal('steer'), task: z.uuid() }),
   z.object({ action: z.literal('pause'), task: z.uuid() }),
@@ -326,7 +326,7 @@ export function retryConversationTurn(p: Pack, id: string, thread: string, attem
 const rules = `You are the same Wolfpack agent the owner selected, answering in a conversation independently of your existing worker.
 Reply in character. Return exactly one JSON object.
 {"action":"reply","text":"..."} for greetings, conversation, grounded status, simple questions, or one essential clarification.
-{"action":"work","text":"..."} for a clear request to take action, use tools, or do research or substantial work, including a request for a report, write-up, breakdown or page. A late instruction to put an identifiable active report on a page is steering, not a second assignment or a conversational acknowledgement. Never infer authorization for a public page from a request for a page. Natural language is sufficient to start tracked work. The worker receives the original message and will reply here. In text, tell the owner in one short sentence what you will do first, for example "On it. I'm reading that task first." Name teammates only when the owner needs to know. Never claim a result or that anything is already done. Leave text empty when there is nothing useful to add. Do not promise dispatch inside a reply.
+{"action":"work","text":"...","title":"Verify the iPhone build"} for a clear request to take action, use tools, or do research or substantial work, including a request for a report, write-up, breakdown or page. A late instruction to put an identifiable active report on a page is steering, not a second assignment or a conversational acknowledgement. Never infer authorization for a public page from a request for a page. Natural language is sufficient to start tracked work. The worker receives the original message and will reply here. In text, tell the owner in one short sentence what you will do first, for example "On it. I'm reading that task first." Name teammates only when the owner needs to know. Never claim a result or that anything is already done. Give title as a short plain action sentence, usually 4–8 words, specific to the requested outcome. It labels the assignment; omit operational boilerplate and timestamps. Leave text empty when there is nothing useful to add. Do not promise dispatch inside a reply.
 {"action":"steer","task":"UUID"} when the owner corrects, narrows, or adds a requirement to one identifiable open task. Short follow-ups such as "keep this to diagnosis" can update the current task when the context identifies it. Conditional instructions such as "wait for CI before merging" steer the task without pausing it.
 {"action":"pause","task":"UUID"} when the owner explicitly asks to wait, hold, or temporarily stop one identifiable open task. This durably pauses the task and its descendants.
 {"action":"resume","task":"UUID"} when the owner explicitly asks to release the pause on one identifiable paused task. Do not start new work for this.
@@ -420,6 +420,7 @@ function assembleContext(p: Pack, turn: Row, text: string): AssistantContext {
     ...tracked.map((t) => ({
       id: t.id,
       title: t.title,
+      displayTitle: t.displayTitle,
       state: t.state,
       revision: t.revision,
       appliedRevision: t.appliedRevision,
@@ -798,9 +799,9 @@ export class FastConversation {
       "select 1 from conversation_turns where id=? and state='running' and started=?",
       turn.id, started,
     ).length > 0
-    const startWork = (checks: Row[] = []) => {
+    const startWork = (checks: Row[] = [], title?: unknown) => {
       const work = p.message(turn.thread,text,false,undefined,false,undefined,options.replyTo,options.copiedQuote,{source:turn.id},options.groupRecipient)
-      trackConversationWork(p,turn.thread,work,text,turn.id)
+      trackConversationWork(p,turn.thread,work,text,turn.id,title)
       if (checks.length) p.run(
         "update events set body=json_set(body,'$.conversationInspections',json(?)) where id=?",
         JSON.stringify(checks), turn.id,
@@ -1052,7 +1053,7 @@ export class FastConversation {
           say(decision.text)
         }
         if (decision.action === 'work') {
-          startWork(checks)
+          startWork(checks, decision.title)
           const plan = 'text' in decision ? decision.text?.trim() : ''
           if (plan && !recoverWork) say(plan, null, { acknowledgment: true })
         }
@@ -1066,16 +1067,16 @@ export class FastConversation {
             steerConversationWork(p, turn.thread, task.id, text, turn.id)
           } else if (decision.action === 'pause' || decision.action === 'resume') {
             if (!['queued', 'running', 'waiting_for_user', 'waiting_for_event'].includes(task.state)) {
-              say('“' + task.title + '” is no longer open and cannot be ' +
+              say('“' + (task.displayTitle ?? task.title) + '” is no longer open and cannot be ' +
                 (decision.action === 'pause' ? 'paused.' : 'resumed.'), task.id)
             } else if (decision.action === 'resume' && !task.paused) {
-              say('“' + task.title + '” has no task pause to release.', task.id)
+              say('“' + (task.displayTitle ?? task.title) + '” has no task pause to release.', task.id)
             } else {
               const paused = decision.action === 'pause'
               pausedAttempts = p.setTaskPaused(task.id, paused)
               say(paused
-                ? 'Paused “' + task.title + '” and its descendants.'
-                : 'Released the pause on “' + task.title + '”. Independent holds still apply.', task.id)
+                ? 'Paused “' + (task.displayTitle ?? task.title) + '” and its descendants.'
+                : 'Released the pause on “' + (task.displayTitle ?? task.title) + '”. Independent holds still apply.', task.id)
             }
           } else {
             cancellation = requestConversationCancellation(
@@ -1086,12 +1087,12 @@ export class FastConversation {
             const state = conversationTask(p, turn.thread, turn.member, task.id)?.state
             say(
               state === 'completed'
-                ? '“' + task.title + '” has already finished.'
+                ? '“' + (task.displayTitle ?? task.title) + '” has already finished.'
                 : state === 'cancelling'
-                  ? 'Cancellation requested for “' + task.title + '”.'
+                  ? 'Cancellation requested for “' + (task.displayTitle ?? task.title) + '”.'
                   : state === 'interrupted'
-                    ? '“' + task.title + '” stopped and needs review.'
-                    : '“' + task.title + '” is ' + state + '.',
+                    ? '“' + (task.displayTitle ?? task.title) + '” stopped and needs review.'
+                    : '“' + (task.displayTitle ?? task.title) + '” is ' + state + '.',
               task.id,
             )
           }

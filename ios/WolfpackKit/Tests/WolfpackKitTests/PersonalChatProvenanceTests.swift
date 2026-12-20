@@ -35,6 +35,20 @@ final class PersonalChatProvenanceTests: XCTestCase {
         XCTAssertTrue(PersonalChatProvenance.isHumanRequest(latest))
     }
 
+    func testWorkTaskDecodesDisplayTitleAndLegacySnapshot() throws {
+        let brief = "Please deploy the exact verified release once the checks finish."
+        let fields: [String: Any] = ["id": "task", "root": "root", "owner": "cleo", "thread": "cleo", "depth": 0,
+                                     "state": "queued", "input": brief, "epoch": 1]
+        let legacy = try JSONDecoder().decode(WorkTask.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertNil(legacy.displayTitle)
+        XCTAssertEqual(legacy.input, brief)
+        let updated = fields.merging(["display_title": "Deploy the verified release"]) { _, incoming in incoming }
+        let labeled = try JSONDecoder().decode(WorkTask.self, from: JSONSerialization.data(withJSONObject: updated))
+        XCTAssertEqual(labeled.displayTitle, "Deploy the verified release")
+        XCTAssertEqual(labeled.id, legacy.id)
+        XCTAssertEqual(labeled.input, brief)
+    }
+
     func testActivityFollowsOnlyTheVisibleCorrelatedAcknowledgement() {
         let request = event("request", task: "task")
         let match = event("ack", author: "cleo", fields: ["acknowledgment": .bool(true), "conversationTurn": .string(request.id)])

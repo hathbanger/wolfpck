@@ -123,6 +123,27 @@ public struct WorkTask: Codable, Hashable, Identifiable, Sendable {
     public let input: String
     public let started: Double?
     public let epoch: Int?
+    public let displayTitle: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, root, owner, thread, parent, depth, state, input, started, epoch
+        case displayTitle = "display_title"
+    }
+
+    public init(id: String, root: String, owner: String, thread: String, parent: String?, depth: Int,
+                state: String, input: String, started: Double?, epoch: Int?, displayTitle: String? = nil) {
+        self.id = id
+        self.root = root
+        self.owner = owner
+        self.thread = thread
+        self.parent = parent
+        self.depth = depth
+        self.state = state
+        self.input = input
+        self.started = started
+        self.epoch = epoch
+        self.displayTitle = displayTitle
+    }
 }
 
 /// One Pack's view. The full payload has many more keys; `raw` keeps all of them for screens that need more.

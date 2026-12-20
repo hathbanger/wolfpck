@@ -1,3 +1,4 @@
+import { assignmentDisplayTitle } from './assignment-title.ts'
 import {
   publishNativeLiveMessage,
   type LiveMessageBody,
@@ -180,6 +181,7 @@ export function trackConversationWork(
   id: string,
   text: string,
   origin?: string,
+  generatedTitle?: unknown,
 ) {
   const task = p.one(
     `select t.*, case when t.owner=h.owner then h.binding else a.binding end binding
@@ -199,6 +201,9 @@ export function trackConversationWork(
   if (!message) return task.id
   const title =
     text.trim().replace(/\s+/g, ' ').slice(0, 110) || 'Review attachments'
+  const displayTitle = assignmentDisplayTitle(text || task.input, generatedTitle)
+  if (task.display_title !== displayTitle)
+    p.run('update tasks set display_title=? where id=?', displayTitle, task.id)
   p.run(
     'insert into conversation_work(task,thread,origin,title,request,binding,created) values(?,?,?,?,?,?,?)',
     task.id,
@@ -249,7 +254,7 @@ export function conversationHasUnconfirmedEffects(p: Pack, root: string) {
 
 const projection = `with delivery as materialized (select task,state,detail,updated from (select o.task,o.state,o.detail,o.updated,
     row_number() over (partition by o.task order by ${deliveryOrder}) n from conversation_delivery_status o) where n=1)
-  select w.task id,w.thread,w.origin,w.title,w.revision,w.applied appliedRevision,t.root,t.owner,a.name agent,
+  select w.task id,w.thread,w.origin,w.title,t.display_title displayTitle,w.revision,w.applied appliedRevision,t.root,t.owner,a.name agent,
   exists(select 1 from task_pauses where task=t.id) paused,
   case when t.state not in ('cancelled','interrupted','completed') and w.cancel_requested is not null then 'cancelling'
     when t.state in ('waiting_for_input','waiting_for_approval','review_pending') then 'waiting_for_user'
@@ -343,7 +348,7 @@ export function syncConversationLiveMessage(p: Pack, id: string) {
     task.owner,
     'Task',
     {
-      title: task.title,
+      title: task.displayTitle ?? task.title,
       status,
       ...(result
         ? {

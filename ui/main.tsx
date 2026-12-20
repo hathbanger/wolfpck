@@ -3409,7 +3409,11 @@ function App() {
                         return root.requests + (root.request_limit == null ? '' : '/' + root.request_limit * root.budget_windows) + ' model calls or native turns used'
                       })()}
                     </span>
-                    <h3 className="task-card-title">{t.input}</h3>
+                    <h3 className="task-card-title">{t.display_title ?? t.input}</h3>
+                    {t.display_title && t.display_title !== t.input && <details className="task-original-brief">
+                      <summary>Assignment brief</summary>
+                      <p>{t.input}</p>
+                    </details>}
                     {destination.page==='Tasks' && destination.section===t.id && data?.conversationWork?.some((task:Row)=>task.id===t.id) &&
                       <ConversationTaskHistory pack={pack} task={data.conversationWork.find((task:Row)=>task.id===t.id)}/>}
                     {destination.page==='Tasks' && destination.section===t.id && <TaskThinking task={t.id} running={t.state==='running'} act={(op, args) => api.command(op, { pack, ...args })}/>}
