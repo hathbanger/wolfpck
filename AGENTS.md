@@ -5,6 +5,7 @@ Wolfpack is a server (wolfpackd) for persistent agent teams, with desktop, iPhon
 ## Start a change
 
 - Check `git status --short --branch` and the diff for the files you plan to touch. Agents and the owner can share a checkout. Build on their edits and keep unrelated work out of your patch.
+- Keep the checkout root clean. Put disposable checkouts, snapshots, patches, bundles, logs and proof output under `.build/scratch/` or outside the checkout. `.gitignore` ignores every root entry it does not list, so scratch left at the root is never committed; add a `!/name` line there when you add a real top-level file or folder.
 - Start with the visible symptom and an observable result. For “the watcher is stuck,” capture the PR head, last successful poll, active repair and outstanding merge condition. A fresh “checked” timestamp only establishes that polling ran.
 - If `private/AGENTS.md` exists, it holds this installation's own rules: read it too.
 - Use the [contributor guide](CONTRIBUTING.md) to pick the source, regression test and desktop proof for your task. In a Pack, use `knowledge.guide` for the reading list, `knowledge.search` to find code and `source.read` for the cited lines. If a local Graphify graph exists, start a codebase question with `graphify query "<question>"` and verify the result against the working tree.
