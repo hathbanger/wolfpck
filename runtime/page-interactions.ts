@@ -285,7 +285,7 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
     ...(shared && canInvite && {wateringHole:history(p,page,'watering-hole',doc)}),
     confidential:body.confidential ?? (body.plan!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
     room:room && {...room,messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
-    ...(body.plan && {grants:profile.grants,work:planWork(p,page,reader,revision),deliveries})}
+    ...(body.plan && {grants:profile.grants,work:planWork(p,page,reader,revision,profile.grants.includes('start')),deliveries})}
   if (!body.poll) return result
   const vote=op.action==='vote'||op.action==='close' ? op : {action:'read' as const}
   return {...result,poll:ballot(p,page,voter(page),body.poll,identity.owner,vote)}

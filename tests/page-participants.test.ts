@@ -17,6 +17,13 @@ import { wateringHoleCommand } from '../runtime/watering-hole.ts'
 import { operatorRoom } from '../runtime/page-interactions.ts'
 import { roleFor } from '../server/roles.ts'
 import { runtimeCommands } from '../runtime/command-surface.ts'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
+import { setImmediate } from 'node:timers/promises'
+import { runInNewContext } from 'node:vm'
+import { router } from '../server/http.ts'
+import { pageRoutes, pageStore } from '../server/pages/routes.ts'
+import { viewerAuth } from '../server/viewer-auth/routes.ts'
 
 const body={title:'Daily UX',summary:'Test the first project journey with a fresh project.',sections:[{heading:'Scope',body:'Inspect the browser flow.'}]}
 const access={mode:'signed-in' as const,allow:['github:guest','guest@example.org']}
@@ -51,6 +58,176 @@ function fixture(t:TestContext) {
   t.after(()=>{auth.close();p.db.close();rmSync(root,{recursive:true,force:true})})
   return {p,root,member,plan,poll,guest,other,owner,call,link,grant,person}
 }
+// The signed-in Page's real script runs with a minimal DOM and the real HTTP
+// handlers. No listener, identity provider, model call, or live plan is needed.
+class PageElement {
+  hidden=true
+  disabled=false
+  textContent=''
+  children:PageElement[]=[]
+  onclick?:()=>void
+  querySelector() { return new PageElement() }
+  addEventListener() {}
+  append(...children:PageElement[]) { this.children.push(...children) }
+  replaceChildren(...children:PageElement[]) { this.children=children }
+}
+
+test('Wolfplan reconciles a lost start across reload and storage reopen without a second task',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'wolfplan-reload-'))
+  const packs=join(dir,'packs'), id=uuid(), base='https://wolfplan.example'
+  let pack=new Pack(packs,id,'Fixture'), store=pageStore(packs)
+  const auth=viewerAuthStore(join(dir,'server'),()=>Buffer.alloc(32,7))
+  t.after(()=>{
+    store.close()
+    pack.db.close()
+    auth.close()
+    rmSync(dir,{recursive:true,force:true})
+  })
+  auth.saveConfig({owner:['github:owner']})
+  const ticketFor=(login:string)=>auth.createSession({provider:'github',subject:login,login}).secret
+  const owner=ticketFor('owner'), guest=ticketFor('guest'), stranger=ticketFor('stranger')
+  const thread=pack.agent('Briar','Guide testing','B',binding)
+  const member=pack.one('select owner from threads where id=?',thread).owner
+  const planBody={...body,plan:{steps:['Read onboarding notes'],decisions:[]}}
+  const page=publishPage(pack,member,null,planBody,access).token
+  const sibling=publishPage(pack,member,null,planBody,access).token
+  const routes=()=>router(pageRoutes(store,()=>base,undefined,viewerAuth(auth,{publicUrl:()=>base}),async(action,args)=>{
+    assert.equal(action,'hostedPageInteract')
+    assert.equal(args.pack,id)
+    return pageInteract(pack,String(args.id),{ownerPage:false,viewer:args.viewer as Viewer,owner:args.owner===true,session:String(args.session)},
+      args.operation,async()=>assert.fail('Unexpected agent request'))
+  }))
+  let serve=routes()
+  const request=async(path:string,ticket:string,body?:string)=>{
+    const req=new IncomingMessage(new Socket())
+    req.url=path
+    req.method=body===undefined?'GET':'POST'
+    req.headers.host=new URL(base).host
+    req.headers.cookie=['__Host-wolfpack_viewer',ticket].join('=')
+    if(body!==undefined){
+      req.headers.origin=base
+      req.headers['content-type']='application/json'
+      req.push(Buffer.from(body))
+    }
+    req.push(null)
+    const res=new ServerResponse(req)
+    let text=''
+    res.end=((chunk?:string)=>{text=chunk??'';return res}) as typeof res.end
+    await serve(req,res)
+    return {status:res.statusCode,body:text}
+  }
+  const path=`/p/${page}`, actions:string[]=[]
+  let replay:string|undefined
+  async function open({dropStart=false,failFirstRead=false}={}){
+    const html=await request(path,owner)
+    assert.equal(html.status,200)
+    const elements=new Map(Array.from(html.body.matchAll(/\bid="(wp-[a-z-]+)"/g),([,key])=>[key,new PageElement()]))
+    const script=Array.from(html.body.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g),m=>m[1])
+      .find(s=>s.includes("getElementById('wp-'+id)"))
+    assert.ok(script)
+    let tick:(()=>void)|undefined
+    let show:((event:{persisted:boolean})=>void)|undefined
+    runInNewContext(script,{
+      document:{hidden:false,getElementById:(key:string)=>elements.get(key),querySelectorAll:()=>[],createElement:()=>new PageElement()},
+      window:{addEventListener:(event:string,fn:typeof show)=>{if(event==='pageshow')show=fn}},
+      setInterval:(fn:()=>void)=>{tick=fn;return 1},
+      clearInterval:()=>{tick=undefined},
+      location:{pathname:path,origin:base},
+      confirm:()=>true,
+      crypto:{randomUUID:uuid},
+      fetch:async(target:string,init:{body:string})=>{
+        const {action}=JSON.parse(init.body)
+        actions.push(action)
+        if(action==='read' && failFirstRead){
+          failFirstRead=false
+          return new Response(null,{status:409})
+        }
+        const result=await request(target,owner,init.body)
+        if(action==='start' && dropStart){
+          assert.equal(result.status,200)
+          replay=init.body
+          throw Error('Accepted response lost before reaching the browser')
+        }
+        return new Response(result.body,{status:result.status})
+      },
+    })
+    await setImmediate()
+    const element=(name:string)=>{
+      const el=elements.get('wp-'+name)
+      assert.ok(el,`Rendered control: ${name}`)
+      return el
+    }
+    return {start:element('start'),work:element('work'),status:element('start-status'),poll:()=>tick?.(),resume:()=>show?.({persisted:true})}
+  }
+
+  const initial=await open({dropStart:true})
+  assert.equal(initial.start.hidden,false)
+  initial.start.onclick?.()
+  await setImmediate()
+  assert.ok(replay)
+  assert.equal(initial.start.disabled,true)
+  assert.match(initial.status.textContent,/Checking for the existing assignment/)
+  initial.start.onclick?.()
+  assert.deepEqual(actions,['read','start'])
+  const receipt=pack.one("select * from page_work where page=? and kind='start'",page)
+  const task=dispatchPlan(pack)
+  assert.ok(task)
+  assert.match(pack.one('select input from tasks where id=?',task).input,/read-only steps/)
+  assert.equal(dispatchPlan(pack),undefined)
+  const taskState=pack.one('select state from tasks where id=?',task).state
+  store.close()
+  pack.db.close()
+  pack=new Pack(packs,id,'Fixture')
+  store=pageStore(packs)
+  serve=routes()
+
+  const beforeReload=actions.length
+  const restored=await open()
+  assert.deepEqual(actions.slice(beforeReload),['read'])
+  assert.match(restored.work.children[0].textContent,new RegExp(` · ${taskState} · .* Assignment ${task}$`))
+  assert.equal(restored.start.hidden,true)
+  const retry=await request(`${path}/interact`,owner,replay)
+  assert.equal(retry.status,200)
+  assert.equal(JSON.parse(retry.body).work[0].task,task)
+  assert.equal(dispatchPlan(pack),undefined)
+
+  // Newer code requests must not crowd the accepted start out of the history window.
+  for(let i=0;i<26;i++){
+    pack.run(`insert into page_work(id,page,revision,member,reader,session,request,kind,due,brief)
+      values(?,?,?,?,?,?,?,'code',?,?)`,uuid(),page,receipt.revision,member,receipt.reader,receipt.session,uuid(),receipt.due+i+1,'Separate code request')
+  }
+  pack.run("update tasks set state='completed' where id=?",task)
+  restored.resume()
+  await setImmediate()
+  assert.match(restored.work.children[0].textContent,new RegExp(` · completed · .* Assignment ${task}$`))
+  const beforeRetry=actions.length
+  const transient=await open({failFirstRead:true})
+  transient.poll()
+  await setImmediate()
+  assert.deepEqual(actions.slice(beforeRetry),['read','read'])
+  assert.equal(transient.start.hidden,true)
+  assert.match(transient.work.children[0].textContent,new RegExp(` · completed · .* Assignment ${task}$`))
+
+  const read=JSON.stringify({action:'read'})
+  const otherPage=await request(`/p/${sibling}/interact`,owner,read)
+  assert.equal(otherPage.status,200)
+  assert.deepEqual(JSON.parse(otherPage.body).work,[])
+  const otherViewer=await request(`${path}/interact`,guest,read)
+  assert.equal(otherViewer.status,200)
+  assert.deepEqual(JSON.parse(otherViewer.body).work,[])
+  assert.equal((await request(`${path}/interact`,stranger,read)).status,403)
+  setPageAccess(pack,page,{mode:'signed-in',allow:['github:someone-else']})
+  assert.equal((await request(`${path}/interact`,guest,read)).status,403)
+  auth.endSession(owner)
+  restored.resume()
+  await setImmediate()
+  assert.deepEqual(restored.work.children,[])
+  assert.equal((await request(`${path}/interact`,owner,read)).status,403)
+  assert.equal((await request(`${path}/interact`,owner,replay)).status,403)
+  assert.equal(pack.one("select count(*) n from page_work where kind='start'").n,1)
+  assert.equal(pack.one('select count(*) n from tasks').n,1)
+})
+
 test('Start plan binds the reviewed lead, schedules one actual task, and restricts every tool session',async t=>{
   const {p,member,guest,owner,plan,call,link,grant}=fixture(t)
   const {revision}=await call(guest,{action:'read'})

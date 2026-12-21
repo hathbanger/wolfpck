@@ -21,6 +21,7 @@ export function discussion(page: Page) {
       <h2>Run this plan</h2><p id="wp-owner"></p>
       <button type="button" class="wp-primary" id="wp-start" hidden>Start plan</button>
       <div id="wp-work" role="status"></div>
+      <p class="wp-note" id="wp-start-status" role="status"></p>
       <details hidden id="wp-code"><summary>Schedule code changes</summary>
         <form id="wp-schedule"><label>Local edits for review<textarea maxlength="2000" rows="3" required></textarea></label>
         <label>Start time on this device<input type="datetime-local" required></label>
@@ -82,7 +83,7 @@ export const participationStyles = `
 #wp-stream p{padding:12px 16px;white-space:pre-wrap;background:var(--bg);border-radius:14px;margin:6px 0 12px}
 #wp-stream p.reply{margin-left:5%;background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
 #wp-stream strong{display:block;color:var(--muted);font-size:13px;margin-bottom:4px}
-#wp-water-status:empty{display:none}
+#wp-water-status:empty,#wp-start-status:empty{display:none}
 #wp-transcript{max-height:50vh;overflow:auto;overscroll-behavior:contain}
 #wp-transcript p{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 14px;margin:6px 0 16px;background:var(--bg);border-radius:12px;max-width:92%}
 #wp-transcript .mine{margin-left:auto;background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
@@ -115,6 +116,7 @@ export const participationScript = `
   const button=(text,click)=>make('button',text,click)
   const has=(data,grant)=>data.grants?.includes(grant)
   const start=byId('start'), schedule=byId('schedule'), embed=byId('embed'), say=byId('say')
+  const planNotice=byId('start-status')
   const post=byId('post'), stream=byId('stream'), notice=byId('water-status')
   let sharedRequest
   post.onsubmit=e=>{
@@ -180,6 +182,8 @@ export const participationScript = `
     if(start){
       byId('launch').hidden=!data.work?.length && !has(data,'start') && !has(data,'code')
       start.hidden=!has(data,'start') || !data.lead || data.work?.some(w=>w.kind==='start' && w.state!=='blocked')
+      start.disabled=false
+      planNotice.textContent=''
       byId('owner').textContent=data.lead?'Led by '+data.lead+'. Starting runs the read-only steps. Schedule edits separately.':'The plan needs an active lead.'
       byId('code').hidden=!has(data,'code') || !data.lead
       byId('work').replaceChildren(...(data.work||[]).map(w=>make('p',(w.kind==='start'?'Plan':'Code changes')+' · '+w.lead+' · '+w.state+' · '+new Date(w.due).toLocaleString()+' · '+(w.task?'Assignment '+w.task:'Request '+w.id))))
@@ -232,10 +236,12 @@ export const participationScript = `
     seat.append(make('p','Expires at '+new Date(room.expires).toLocaleTimeString()),button('End access',()=>send({action:'end',room:room.id})))
   }
   if(start) start.onclick=()=>{
-    if(!state || busy) return
+    if(!state || busy || start.hidden || start.disabled) return
     const steps=Array.from(document.querySelectorAll('.wp-steps li'),(el,i)=>(i+1)+'. '+el.textContent)
-    if(confirm('Start this plan with '+state.lead+'? This creates one read-only assignment.\\n\\n'+steps.join('\\n')))
+    if(confirm('Start this plan with '+state.lead+'? This creates one read-only assignment.\\n\\n'+steps.join('\\n'))){
+      start.disabled=true
       send({action:'start',revision:state.revision,key:crypto.randomUUID()})
+    }
   }
   if(schedule) schedule.onsubmit=e=>{
     e.preventDefault()
@@ -304,6 +310,10 @@ export const participationScript = `
       const response=await fetch(location.pathname+'/interact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(operation)})
       if(response.status===403 || response.status===404){
         clearInterval(timer)
+        timer=undefined
+        state=undefined
+        byId('work')?.replaceChildren()
+        if(planNotice) planNotice.textContent=''
         transcript.replaceChildren()
         stream.replaceChildren()
         byId('tools').hidden=true
@@ -317,15 +327,17 @@ export const participationScript = `
       }
       if(!response.ok) throw Error()
       const data=await response.json()
+      const recovering=!!start && (!state || start.disabled)
       draw(data)
       if(discussing){ post.reset(); sharedRequest=null; stream.scrollTop=stream.scrollHeight; notice.textContent='' }
       if(operation.action==='code') schedule.reset()
       if(operation.action==='embed') embed.reset()
       if(operation.action==='say') say.reset()
       if(operation.action==='preview') location.reload()
-      if(!quiet) status.textContent=data.lead?'':'The lead is unavailable.'
+      if(!quiet || recovering) status.textContent=data.lead?'':'The lead is unavailable.'
       if(asking){ input.value=''; pending=null }
     }catch{
+      if(operation.action==='start') planNotice.textContent='Couldn’t confirm the start. Checking for the existing assignment…'
       if(discussing) notice.textContent='Couldn’t confirm delivery. Try again with the same message.'
       status.textContent=asking?'Couldn’t load the reply. Try sending again.':'Couldn’t update. Refresh to check the latest result.'
     }finally{
@@ -345,7 +357,12 @@ export const participationScript = `
   if(close) close.addEventListener('click',()=>{
     if(!busy && confirm('Close this poll? Votes will be final.')) send({action:'close',key:crypto.randomUUID()})
   })
-  timer=setInterval(()=>{if(!document.hidden && state && !busy && (choices.length || state.pending || state.embeds?.length || state.room || state.wateringHole || state.work?.length)) send({action:'read'},true)},5000)
+  timer=setInterval(()=>{
+    const checkPlan=start && (!state || start.disabled)
+    const checkActivity=state && (choices.length || state.pending || state.embeds?.length || state.room || state.wateringHole || state.work?.length)
+    if(!document.hidden && (checkPlan || checkActivity)) send({action:'read'},true)
+  },5000)
+  if(start) window.addEventListener('pageshow',event=>{if(event.persisted && timer) send({action:'read'},true)})
   send({action:'read'})
 })()
 `

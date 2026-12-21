@@ -66,11 +66,14 @@ export const pageWorkSchema=`
     primary key(page,reader,request)
   );
 `
-export function planWork(p:Pack,page:string,reader:string,revision:string) {
+export function planWork(p:Pack,page:string,reader:string,revision:string,canStart:boolean) {
+  // Pin the accepted launch ahead of code history. A terminal task is still the launch for this revision.
   return p.rows(`select w.id,w.kind,w.due,w.task,a.name lead,
-    case when blocked is not null then 'blocked' when w.task is null then 'scheduled' else t.state end state
-    from page_work w join agents a on a.id=w.member left join tasks t on t.id=w.task
-    where w.page=? and w.revision=? and (w.reader=? or w.kind='start') order by w.due desc limit 25`,page,revision,reader)
+    case when w.blocked is not null then 'blocked' when w.task is null then 'scheduled' else coalesce(t.state,'unavailable') end state
+    from page_work w join agents a on a.id=w.member left join tasks t on t.id=w.task and t.root=w.root and t.owner=w.member
+    where w.page=? and w.revision=? and ((w.kind='start' and ?) or (w.kind='code' and w.reader=?))
+    order by case when w.kind='start' and w.blocked is null then 0 else 1 end, w.due desc limit 25`,
+    page,revision,canStart ? 1 : 0,reader)
 }
 type Launch = {action:'start';revision:string;key:string} | {action:'code';revision:string;key:string;due:number;text:string}
 export function queuePlan(p:Pack,page:string,reader:string,actor:Participant,op:Launch) {
