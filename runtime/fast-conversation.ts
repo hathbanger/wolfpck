@@ -379,6 +379,7 @@ function assembleContext(p: Pack, turn: Row, text: string): AssistantContext {
       (e.author=? and json_extract(e.body,'$.privateRevision')=?))
     and (json_extract(e.body,'$.learnedVersion') is null or json_extract(e.body,'$.learnedVersion')=?)
     and json_extract(e.body,'$.workingRequest') is null and json_extract(e.body,'$.relayReceipt') is null
+    and json_extract(e.body,'$.wateringRecall') is null
     and not exists(select 1 from relay_decisions d where d.source=e.id)
     and json_type(e.body,'$.text')='text'
     ${selected ? "and e.id=?" : ""} order by e.rowid desc limit 12`,

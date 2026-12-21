@@ -24,6 +24,7 @@ import { messageAppSelection, saveMessageSelection } from '../apps/runtime.ts'
 import { continueOwnerGoal, namedOwnerGoal, registerOwnerGoal } from '../durable-goals.ts'
 import { acceptDen, addressDen, bindDenMessage, denApproval } from '../dens.ts'
 import { isReleaseGoalCommand, releaseGoalCommand } from '../release-goals.ts'
+import { wateringRecall } from '../watering-recall.ts'
 import { acceptSlackReportRequest } from '../slack-report-ingress.ts'
 import { markOperatorSend } from '../operator-lane.ts'
 import { formats as groupFormats, createGroupThread } from '../group-room.ts'
@@ -334,6 +335,13 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         if (!slack && a.connectedOwner === true && !selected && !a.draft && !a.recipient &&
             !a.groupRecipient && !replyTo && !a.incomingShare && !a.linkedMessage && !a.copiedQuote &&
             !isCouncil(p,thread) && !workshopIdentity(p)) {
+          const recalled = a.operator === undefined && !a.fresh && a.peopleOwner === true && wateringRecall(p, thread, text)
+          if (recalled) {
+            const id = p.event(thread, null, 'owner', 'text', { text, peopleOwner: 1, requestKey: key }, key)
+            p.event(thread, null, recalled.member, 'text', { text: recalled.text, conversationTurn: id, wateringRecall: true })
+            p.run('insert into commands values(?,?)', key, id)
+            return id
+          }
           const task = acceptSlackReportRequest(p,thread,key,text)
           if (task) return task
         }

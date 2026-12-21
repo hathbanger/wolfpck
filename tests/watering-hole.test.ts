@@ -47,3 +47,38 @@ test('Watering Hole CLI retries after a daemon restart and steers one Alpha assi
     await exited(restarted.child)
   }
 })
+
+test('an iPhone owner follow-up quotes the shared post exactly once without sending work or posting to the room',async t=>{
+  const {Pack}=await import('../runtime/store.ts')
+  const {viewerAuthStore}=await import('../server/viewer-auth/store.ts')
+  const {pageInteract}=await import('../runtime/page-interactions.ts')
+  const {root,command}=await wolfpackd(t)
+  const pack=await command('createPack',{name:'Design'})
+  await command('pause',{pack,paused:true})
+  const thread=await command('agent',{pack,request:randomUUID(),name:'Ash',role:'Design',avatar:'A',binding:{provider:'ollama',model:'fixture'}})
+  const db=new Pack(join(root,'packs'),pack,'Design')
+  const auth=viewerAuthStore(join(root,'server'),()=>Buffer.alloc(32,7))
+  t.after(()=>{db.db.close();auth.close()})
+  const member=db.one('select owner from threads where id=?',thread).owner
+  await command('packAlphaSet',{pack,member})
+  const room=(operation:object)=>command('wateringHole',{pack,operation})
+  const {page}=await room({action:'open'})
+  auth.saveConfig({owner:['github:owner']})
+  const {secret}=auth.createSession({provider:'github',subject:'1',login:'owner'})
+  const identity=auth.session(secret)!
+  await pageInteract(db,page,{ownerPage:false,owner:true,session:identity.id,viewer:identity.viewer},
+    {action:'discuss',key:randomUUID(),text:'The secret message is “cobalt mountain”. Do not create a task.'},async()=>'Understood.')
+  const before=await room({action:'read'})
+  const args={pack,thread,client:'ios',key:randomUUID(),text:'What’s the secret message?'}
+  const accepted=await command('message',args)
+  assert.equal(accepted,args.key)
+  assert.equal(await command('message',args),accepted)
+  const snapshot=await command('snapshot',{pack,history:'full'})
+  const replies=snapshot.events.filter((e:any)=>e.thread===thread && e.body.conversationTurn===accepted)
+  assert.equal(replies.length,1)
+  assert.equal(replies[0].author,member)
+  assert.match(replies[0].body.text,/shared Watering Hole[\s\S]+> The secret message is “cobalt mountain”/)
+  assert.equal(db.one('select count(*) n from conversation_turns where id=?',args.key).n,0)
+  assert.equal(db.one('select count(*) n from tasks where thread=?',thread).n,0)
+  assert.deepEqual(await room({action:'read'}),before)
+})

@@ -131,7 +131,7 @@ function ballot(p:Pack,page:string,reader:string,poll:NonNullable<PageBody['poll
 }
 
 type Answer=(request:PageQuestion)=>Promise<string>
-type Speaker='reader'|'agent'|`Agent · ${string}`|`Person · ${string}`|`Operator · ${string}`
+type Speaker='reader'|'agent'|'Pack owner'|`Agent · ${string}`|`Person · ${string}`|`Operator · ${string}`
 function history(p:Pack,page:string,reader:string,doc:Document) {
   return p.rows(`select d.question,d.answer,coalesce(v.author,a.name) author,d.request,coalesce(t.speaker,'reader') speaker
     from page_dialogue d join agents a on a.id=d.member left join page_turns t using(page,reader,request)
@@ -257,8 +257,15 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
       return check()
     }
     verify()
-    const label=identity.owner ? 'Pack owner' : roomName(profile.display,'Member')
-    await ask(p,page,'watering-hole',doc,{...op,key:digest(reader,op.key)},`Person · ${label}`,answer,verify)
+    const key=digest(reader,op.key)
+    const display=roomName(profile.display,'Member')
+    // Keep the owner role distinct from every participant-controlled label.
+    // A retry of an already accepted owner turn keeps its original metadata.
+    const legacy=identity.owner && p.rows(`select 1 from page_turns where page=? and reader='watering-hole'
+      and request=? and speaker='Person · Pack owner'`,page,key).length
+    const speaker:Speaker=identity.owner ? (legacy ? 'Person · Pack owner' : 'Pack owner') :
+      `Person · ${display.toLowerCase()==='pack owner' ? 'Member' : display}`
+    await ask(p,page,'watering-hole',doc,{...op,key},speaker,answer,verify)
   }
   const roomOp=op.action==='invite'||op.action==='admit'||op.action==='end'||op.action==='say' ? op : undefined
   if (roomOp && !canInvite && roomOp.action!=='end') throw Error('Invite unavailable')
