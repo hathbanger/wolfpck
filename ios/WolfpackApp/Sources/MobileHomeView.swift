@@ -604,6 +604,7 @@ struct MobileHomeView: View {
             tabButton(.chats, icon: "bubble.left.and.bubble.right")
             tabButton(.activity, icon: "waveform.path")
         }
+        .padding(.top, 8)
         .background(palette.surface, ignoresSafeAreaEdges: [])
         .overlay(alignment: .top) {
             Rectangle().fill(palette.line.opacity(0.65)).frame(height: 1)
