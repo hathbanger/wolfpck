@@ -1,0 +1,41 @@
+import type { Pack } from './store.ts'
+
+export type Migration = {
+  up(p: Pack): void
+  after?: readonly string[]
+}
+
+export const migrations: Record<string, Migration> = {}
+
+export function migrationOrder(list: Record<string, Migration>): string[] {
+  const ordered: string[] = [], state = new Map<string, 'visiting' | 'done'>()
+  const visit = (name: string, from?: string) => {
+    if (!Object.hasOwn(list, name)) throw Error(`Migration ${from} runs after ${name}, which does not exist`)
+    if (state.get(name) === 'done') return
+    if (state.get(name) === 'visiting') throw Error(`Migration ${name} depends on itself`)
+    state.set(name, 'visiting')
+    for (const dependency of [...(list[name].after ?? [])].sort()) visit(dependency, name)
+    state.set(name, 'done')
+    ordered.push(name)
+  }
+  for (const name of Object.keys(list).sort()) visit(name)
+  return ordered
+}
+
+export function applyMigrations(p: Pack, list: Record<string, Migration> = migrations): string[] {
+  const names = migrationOrder(list)
+  if (!names.length) return []
+  p.db.exec('create table if not exists schema_migrations(name text primary key, applied integer not null)')
+  const applied = new Set(p.rows('select name from schema_migrations').map((row) => row.name))
+  const ran: string[] = []
+  for (const name of names) {
+    if (applied.has(name)) continue
+    p.tx(() => {
+      if (p.rows('select 1 from schema_migrations where name=?', name).length) return
+      list[name].up(p)
+      p.run('insert into schema_migrations(name,applied) values(?,?)', name, Date.now())
+      ran.push(name)
+    })
+  }
+  return ran
+}

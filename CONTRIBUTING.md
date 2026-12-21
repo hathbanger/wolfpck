@@ -133,7 +133,7 @@ Keep the profile path to reopen the same test Pack. Without `WOLFPACK_PROFILE`, 
 
 ## CI for pull requests to main
 
-CI selects checks from the changed paths in GitHub’s proposed merge. Documentation changes skip the code worker. Renderer changes use Linux. Dedicated server changes use the server suite on macOS. Shared, native, workflow, dependency and unknown changes use the full macOS suite. Each code worker installs dependencies once and overlaps typechecking with the applicable checks. Dependabot and merge automation can use the stable `CI / test` result on the current PR head.
+CI selects checks from the changed paths in GitHub’s proposed merge. Documentation changes skip the code worker. A change confined to `ui/` and `index.html`, or to `ios/`, runs every test that names that area: `node scripts/ci-selection.mjs tests renderer` or `tests ios` prints the list. A test is selected when it, or a test helper it loads, mentions the area anywhere in its text, or when anything it imports lives there. There is no hand-kept list to update. Dedicated server changes use the server suite. Shared, native, workflow, dependency and unknown changes use the full suite. Every code worker typechecks first, so a type error fails in seconds before the suite takes the runner. Dependabot and merge automation can use the stable `CI / test` result on the current PR head.
 
 Run `node --test tests/ci-selection.test.ts tests/ci-server-selection.test.ts` to verify path selection, full fallback, docs skips and that a failed applicable job blocks the aggregate.
 
@@ -191,6 +191,19 @@ The desktop proofs drive Electron with Playwright. Check the proof's launch bloc
 For architecture history and product intent, use the [architecture decisions](docs/Architecture.md). For current commands, use [package.json](package.json). For a change to a specific workflow, pair its current implementation with a test or desktop proof from the same checkout.
 
 To exercise the project library on the current local build, run `npm run build`, then `node scripts/desktop-verification-proof.ts --project-library`. This opens a runbook card, checks its rendered Markdown, asks an agent about that file using the signed-in Codex account, and follows the citation back after a source edit. The fixture contains two documents with the same filename.
+
+## Change the Pack schema
+
+The numbered `user_version` ladder in `runtime/store.ts` is frozen at 98. Do not add version 99.
+
+Add an entry to the `migrations` table in `runtime/migrations.ts` instead:
+
+- Use a descriptive, permanent name such as `routine-run-labels`, and keep the table in alphabetical order.
+- `up(p)` runs once per Pack database, inside a transaction that also records the name in `schema_migrations`. If it throws, nothing is kept.
+- Migrations with no `after` list are independent. Name the migrations yours needs in `after` only when it changes something another one creates.
+- Never rename or edit an entry that has shipped. Add a new one.
+
+There is no number to claim, so two branches can each add a migration and merge without a conflict. Run `node --test tests/migrations.test.ts`.
 
 ## Command Center
 

@@ -4,6 +4,7 @@ import { recoverSwarmWaits, releaseOrphanSwarmWaits, swarmSchema } from './swarm
 import { reviewReadySchema } from './apps/watch-review-ready.ts'
 import { coordinationMigration } from './job-coordination.ts'
 import { jobToolAllowance, jobToolkitCalls, migrateJobBudgetRenewals } from './job-budget-renewals.ts'
+import { applyMigrations } from './migrations.ts'
 import { claimOwnerGoalWakes, durableGoalSchema, goalForTask, hasPendingOwnerGoalWake, recoverOwnerGoalWaits, signalOwnerGoal } from './durable-goals.ts'
 import { requestedReadOnlyScope } from './read-only.ts'
 import { nativeXHandoffIntent, requestsNativeX } from './x-dm-intent.ts'
@@ -867,6 +868,7 @@ export class Pack {
         created integer not null
       )`)
     this.db.exec('CREATE INDEX IF NOT EXISTS tasks_by_root ON tasks(root); CREATE INDEX IF NOT EXISTS outbox_by_state ON outbox(state)')
+    applyMigrations(this)
     this.run("update kit_coding set state='check connection' where state='starting'")
     this.run("update kit_activity set outcome='cancelled',finished=? where outcome='queued'",Date.now())
     this.run("update kit_receipts set result='unknown' where kind='browser.verify' and result='running'")

@@ -43,7 +43,7 @@ jobs:
   checks:
     needs: scope
     if: ${{ needs.scope.outputs.scope != 'docs' }}
-    runs-on: ${{ vars.CI_RUNNER || (needs.scope.outputs.scope == 'renderer' && 'ubuntu-latest' || 'macos-15') }}
+    runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -53,9 +53,9 @@ jobs:
         with:
           node-version: 24
           cache: ${{ vars.CI_RUNNER == '' && 'npm' || '' }}
-      - if: ${{ needs.scope.outputs.scope == 'full' }}
+      - if: ${{ needs.scope.outputs.scope != 'server' }}
         run: npm ci
-      - if: ${{ needs.scope.outputs.scope != 'full' }}
+      - if: ${{ needs.scope.outputs.scope == 'server' }}
         run: npm ci --ignore-scripts
       - name: Run applicable checks
         shell: bash
@@ -72,22 +72,21 @@ jobs:
             exit 1
           fi
           printf 'Node test workers: %s\n' "$workers"
-          npm run check &
-          types=$!
-          trap 'kill "$types" 2>/dev/null || true' EXIT
+          npm run check
 
-          if [[ "$CI_SCOPE" == renderer || "$CI_SCOPE" == full ]]; then
+          if [[ "$CI_SCOPE" != server ]]; then
             npm exec --offline -- vite build
             npm exec --offline -- vite build --config vite.council-watch.config.ts
             node scripts/build-app-frame.mjs
           fi
 
           case "$CI_SCOPE" in
-            renderer)
-              node --test --test-concurrency="$workers" tests/appearance.test.ts tests/builders-list.test.ts \
-                tests/other-pack-activity.test.ts tests/pack-home.test.ts tests/pack-inbox.test.ts \
-                tests/pasted-message.test.ts tests/reply-format.test.ts tests/sidebar-file-drop.test.ts \
-                tests/stop-reply-icon.test.ts tests/transcript-scroll.test.ts tests/visit-history.test.ts
+            renderer|ios)
+              node scripts/build-codex-guard.mjs
+              selected=$(node scripts/ci-selection.mjs tests "$CI_SCOPE")
+              printf 'Selected tests: %s\n' "$selected"
+              # shellcheck disable=SC2086
+              node --test --test-concurrency="$workers" $selected
               ;;
             server)
               npm run test:server -- --test-concurrency="$workers"
@@ -103,8 +102,6 @@ jobs:
               exit 1
               ;;
           esac
-          wait "$types"
-          trap - EXIT
   test:
     needs: [scope, checks]
     if: ${{ always() }}
