@@ -200,6 +200,6 @@ export function pageMarkdown(page: Page, links: Links) {
 }
 
 export function pageJson(page: Page, links: Links) {
-  const { token: _token, published, author, ...body } = page
+  const { token: _token, access: _access, published, author, ...body } = page
   return { format: 'wolfpack.page/1', ...body, author, publishedAt: new Date(published).toISOString(), links }
 }

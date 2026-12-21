@@ -53,7 +53,7 @@ export function setPageAccess(p: Pack, token: string, input: unknown) {
 export function grantPageAccess(p: Pack, token: string, rule: string) {
   const current = pageAccessFor(p, token)
   if (current.mode === 'link') return current
-  return setPageAccess(p, token, { mode: 'signed-in', allow: [...current.allow, rule] })
+  return setPageAccess(p, token, { ...current, allow: [...current.allow, rule] })
 }
 
 export function agentPageAccess(p: Pack, requested: unknown): PageAccess | null {

@@ -5,7 +5,15 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
+import { createServer } from 'node:http'
+import { type AddressInfo } from 'node:net'
+import { claimPersonInvite, createPersonInvite, reviewPerson } from '../runtime/people.ts'
+import { channelPageIntent } from '../runtime/slack-channel-page.ts'
+import { router } from '../server/http.ts'
+import { pageRoutes, pageStore } from '../server/pages/routes.ts'
+import { viewerAuth } from '../server/viewer-auth/routes.ts'
+import { viewerAuthStore } from '../server/viewer-auth/store.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { runtimeCommands } from '../runtime/command-surface.ts'
 import { createCouncil } from '../runtime/council.ts'
@@ -17,7 +25,8 @@ import { linkedOwnerContext, slackConversation } from '../runtime/slack-dm.ts'
 import { Pack } from '../runtime/store.ts'
 import { sessionAllows, type Principal } from '../runtime/toolkit/contracts.ts'
 import { invoke } from '../runtime/toolkit/host.ts'
-import { slackBridge, slackChannelMention } from '../server/slack.ts'
+import { setPackPageAccess } from '../runtime/pages.ts'
+import { slackBridge, slackChannelMention, slackInbox } from '../server/slack.ts'
 import { extractText } from 'unpdf'
 
 const channel = {id:'C123',app:'A123',bot:'U123',repository:'example/project',councils:[],access:'operator' as const}
@@ -954,4 +963,198 @@ test('paired owner mentioning HathBot in notes thread reads the parent PDF inste
   assert.match(sources.files?.[0].text ?? '',/16 autonomous actions/)
   assert.deepEqual(Buffer.from(sources.documents![0].bytes,'base64'),pdf)
   assert.doesNotMatch(JSON.stringify(sources.threadContext),/UNRELATED/)
+})
+
+const weekend = 'deliver us a weekend summary Wolfpage for Acme CLI / acme-mono for users w Acme CLI access here'
+const draft = '# Weekend brief\n\nThe release candidate passed the checks.\n\n## Verification limits\n\nPrivate builds remain unverified.'
+
+function reportFixture(t:TestContext) {
+  const dir=mkdtempSync(join(tmpdir(),'wp-slack-page-'))
+  const server=join(dir,'server')
+  const p=new Pack(join(dir,'packs'),randomUUID(),'Acme CLI')
+  const thread=p.agent('HathBot','Fixture','H',{provider:'ollama',model:'test'})
+  const scope={team:'T123',thread,channel:channel.id,root:'120.456',user:'U234',app:channel.app}
+  const cfg={team:scope.team,pack:p.id,thread,pairingHash:'0'.repeat(64),pairingExpires:1,channel}
+  mkdirSync(server)
+  for(const [file,body] of [['slack.json',JSON.stringify(cfg)],['slack-bot-token','xoxb-fixture'],['slack-app-token','xapp-fixture']])
+    writeFileSync(join(server,file),body,{mode:0o600})
+  const db=new DatabaseSync(join(server,'server.sqlite'))
+  db.exec("create table slack_owners(team text primary key,user text not null);insert into slack_owners values('T123','U234')")
+  const prior=process.env.WOLFPACK_PAGE_BASE
+  process.env.WOLFPACK_PAGE_BASE='https://pages.example'
+  const prompts:string[]=[]
+  const model={reply:()=>draft}
+  const engine=new Engine(new Set([p]),async (method,args)=>{
+    assert.equal(method,'provider')
+    prompts.push(args.body)
+    const chunk=(delta:object,finish_reason:string|null)=>'data: '+JSON.stringify({
+      id:'test',object:'chat.completion.chunk',created:1,model:'test',choices:[{index:0,delta,finish_reason}],
+    })+'\n\n'
+    return {type:'text/event-stream',content:chunk({role:'assistant',content:model.reply()},null)+chunk({},'stop')+'data: [DONE]\n\n'}
+  })
+  async function turn(text:string,who:Parameters<typeof slackChannelMessage>[1]=scope,key:string=randomUUID()) {
+    const origin=slackChannelMessage(p,who,key,text)!
+    const task=p.claim()!
+    await engine.run(p,task,new AbortController())
+    return {origin,reply:slackChannelReplies(p,who,[origin])[0]}
+  }
+  t.after(()=>{
+    if (prior===undefined) delete process.env.WOLFPACK_PAGE_BASE
+    else process.env.WOLFPACK_PAGE_BASE=prior
+    db.close()
+    p.db.close()
+    rmSync(dir,{recursive:true,force:true})
+  })
+  return {p,dir,server,db,scope,prompts,model,turn,cfg}
+}
+
+test('the paired Slack mention delivers one clickable Wolfpage to its thread and only verified Pack readers see the report',async t=>{
+  const {p,dir,server,db,scope,prompts,turn}=reportFixture(t)
+  setPackPageAccess(p,{mode:'signed-in',allow:['github:reader','github:outsider','github:unclaimed','@pack.test']})
+  for (const [name,pack] of [['Reader',p.id],['Domain',p.id],['Denied',p.id],['Outsider',randomUUID()],['Unclaimed',p.id]]) {
+    const {id}=reviewPerson(dir,{action:'save',fields:{name,aliases:[],memberships:[{pack,context:'',email:'',github:name,telegram:''}]}},[{id:pack,name:'Fixture'}])
+    if(name!=='Unclaimed') claimPersonInvite(dir,createPersonInvite(dir,id).token,{provider:'github',subject:name,login:name})
+  }
+  const socket=new EventTarget()
+  const posts:Record<string,unknown>[]=[]
+  let listening=false
+  t.mock.method(globalThis,'WebSocket',function(){
+    listening=true
+    return Object.assign(socket,{send(){},close(){socket.dispatchEvent(new Event('close'))}})
+  })
+  const localFetch=globalThis.fetch
+  t.mock.method(globalThis,'fetch',async (url:string, init?:RequestInit)=>{
+    if (String(url).startsWith('http://127.0.0.1:')) return localFetch(url,init)
+    if (url.endsWith('auth.test')) return Response.json({ok:true,team_id:scope.team,user_id:channel.bot})
+    if (url.endsWith('apps.connections.open')) return Response.json({ok:true,url:'wss://fixture.slack.com'})
+    if (url.endsWith('reactions.add')) return Response.json({ok:true})
+    if (url.includes('conversations.replies')) return Response.json({ok:true,messages:[]})
+    assert.ok(url.endsWith('chat.postMessage'))
+    posts.push(JSON.parse(String(init?.body)))
+    return Response.json({ok:true,channel:channel.id,ts:'135.456'})
+  })
+  let failure:unknown
+  const bridge=slackBridge(server,async(action,args)=>{
+    if(action==='slackChannelReports') return []
+    const location=slackChannelScope.parse(args)
+    if(action==='slackChannelReplies') return slackChannelReplies(p,location,args.origins as string[])
+    try {
+      assert.equal(action,'slackChannelMessage')
+      return (await turn(String(args.text),{...location,user:String(args.user),app:String(args.app)},String(args.key))).origin
+    } catch (error) { failure=error; throw error }
+  },()=>true)
+  try {
+    for(let i=0;!listening && i<50;i++) await delay(50)
+    assert.ok(listening)
+    const data=JSON.stringify(makeEvent({text:'<@U123> '+weekend}))
+    for(let i=0;i<2;i++) socket.dispatchEvent(new MessageEvent('message',{data}))
+    for(let i=0;!posts.length && !failure && i<100;i++) await delay(50)
+    assert.ifError(failure)
+    assert.equal(posts.length,1)
+    assert.equal(posts[0].channel,scope.channel)
+    assert.equal(posts[0].thread_ts,scope.root)
+    assert.equal(posts[0].unfurl_links,false)
+    assert.doesNotMatch(JSON.stringify(posts),/Weekend brief|Private builds/)
+    assert.equal(prompts.length,1,JSON.stringify([posts,p.rows("select body from events where kind='error'")]))
+    assert.match(prompts[0],/signed-in Wolfpage/)
+    assert.doesNotMatch(prompts[0],/pack_pages_publish|pack_connections_send/)
+    assert.equal(db.prepare('select count(*) n from slack_channel_delivery').get()?.n,1)
+  } finally { bridge.close() }
+  const pages=p.rows('select token from pages')
+  assert.equal(pages.length,1)
+  const path='/p/'+pages[0].token
+  const url='https://pages.example'+path
+  assert.ok(JSON.stringify(posts[0].blocks).includes('"url":"'+url+'"'))
+  assert.ok((await turn('why not a wolfpage report?')).reply.text.includes(url))
+  assert.equal(prompts.length,1)
+  assert.equal(p.one('select count(*) n from pages').n,1)
+  const auth=viewerAuthStore(server,()=>Buffer.alloc(32,7))
+  const store=pageStore(join(dir,'packs'))
+  const base=()=>'https://pages.example'
+  const http=createServer(router(pageRoutes(store,base,undefined,viewerAuth(auth,{publicUrl:base}))))
+  try {
+    await new Promise<void>(resolve=>http.listen(0,'127.0.0.1',resolve))
+    const page='http://127.0.0.1:'+(http.address() as AddressInfo).port+path
+    const preview=await (await localFetch(page)).text()
+    assert.match(preview,/CONFIDENTIAL/)
+    assert.doesNotMatch(preview,/Weekend brief|Private builds/)
+    assert.equal((await localFetch(page+'.json')).status,401)
+    for (const name of ['Outsider','Unclaimed','Denied','Domain','Reader']) {
+      const session=auth.createSession({provider:'github',subject:name,login:name,...(name==='Domain' && {email:'res@pack.test'})})
+      const headers={cookie:'__Host-wolfpack_viewer='+session.secret}
+      const response=await localFetch(page+'.md',{headers})
+      const admitted=['Reader','Domain'].includes(name)
+      assert.equal(response.status,admitted?200:403)
+      if(admitted) {
+        assert.match(await response.text(),/Private builds remain unverified/)
+        const body=await (await localFetch(page+'.json',{headers})).json()
+        assert.equal(body.title,'Weekend brief')
+        assert.equal('access' in body,false)
+      }
+    }
+  } finally { http.close(); store.close(); auth.close() }
+})
+
+test('Slack Wolfpages require a direct owner request and current grants, with no draft fallback',async t=>{
+  for (const text of ['> '+weekend,'"'+weekend+'"','Don’t create a Wolfpage','Explain a Wolfpage','Write a Wolfpage plan','Write about a Wolfpage','Create an issue about a Wolfpage if approved'])
+    assert.equal(channelPageIntent(text),undefined,text)
+  const {p,scope,model,prompts,turn}=reportFixture(t)
+  assert.match((await turn(weekend,{...scope,user:'U345'})).reply.text,/paired Slack owner/)
+  p.run("insert into kit_disabled values('pages.publish')")
+  assert.match((await turn(weekend)).reply.text,/disabled for this Pack/)
+  assert.equal(prompts.length,0)
+  p.run("delete from kit_disabled where tool='pages.publish'")
+  model.reply=()=>{
+    p.run("insert into kit_denials select owner,'pages.publish' from threads where id=?",scope.thread)
+    return draft
+  }
+  assert.match((await turn(weekend)).reply.text,/disabled Wolfpage publishing for this agent/)
+  p.run("delete from kit_denials where resource='pages.publish'")
+  model.reply=()=>'Here is an incomplete private draft.'
+  assert.match((await turn(weekend)).reply.text,/kept the draft out/)
+  assert.equal(p.rows('select * from pages').length,0)
+  model.reply=()=>draft.replace('## Verification','### Verification')
+  const created=await turn('Please create a Wolfpage report.')
+  assert.match(created.reply.text,/Owner only/)
+  assert.deepEqual(JSON.parse(p.one('select access from pages').access),{mode:'signed-in',allow:[]})
+  assert.doesNotMatch((await turn('Where is my Wolfpage?',{...scope,root:'420.999'})).reply.text,/https:/)
+  p.run('update pages set revoked=1')
+  assert.doesNotMatch((await turn('Where is my Wolfpage?')).reply.text,/https:/)
+  assert.equal(p.rows('select * from pages').length,1)
+  const outOfScope=await turn('Create a Wolfpage for users with Other Pack access here')
+  assert.match(outOfScope.reply.text,/Owner only/)
+})
+
+test('a Wolfpage follow-up can recover only a previously requested and delivered inline report',async t=>{
+  const {p,scope,server,cfg,prompts,turn}=reportFixture(t)
+  const inbox=slackInbox(join(server,'server.sqlite'),cfg)
+  try {
+    for(const [index,mode] of ['missing','other sender','other request','confirmed'].entries()) {
+      const source={...scope,root:'123.'+(450+index),user:mode==='other sender'?'U345':scope.user}
+      const text=mode==='other request'?'Give me an inline report.':weekend
+      inbox.receive({...source,ts:source.root,text})
+      const key=inbox.queued()[0].key
+      const origin=slackChannelMessage(p,source,key,text)!
+      inbox.accepted(key,origin)
+      const task=p.claim()!
+      const answer=p.tx(()=>{
+        const id=p.event(task.thread,task.id,task.owner,'text',{text:draft+'\n\n**Delivery:** Provided inline because publishing is unavailable.'})
+        p.finish(task,'completed')
+        return id
+      })
+      if(mode!=='missing') inbox.channelDelivery(answer,0,scope.channel,'130.456')
+      const result=await turn('why not a wolfpage report?',{...scope,root:source.root})
+      if(mode==='confirmed') {
+        const saved=p.one('select task,token,body from pages')
+        assert.equal(saved.task,task.id)
+        assert.ok(result.reply.text.includes('/p/'+saved.token))
+        assert.match(saved.body,/Private builds remain unverified/)
+        assert.doesNotMatch(saved.body,/Provided inline/)
+      } else {
+        assert.doesNotMatch(result.reply.text,/https:|Private builds/)
+        assert.equal(p.rows('select * from pages').length,0)
+      }
+    }
+    assert.equal(prompts.length,0)
+  } finally { inbox.close() }
 })

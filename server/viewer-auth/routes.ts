@@ -65,7 +65,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
   const isOwner = (v: Viewer) => matchesRule('owner', v, store.config().owner)
   const needsOrgs = (next?: string) => {
     const access = next && next !== '/' ? pageFor(next.slice(3))?.access : undefined
-    const rules = [...store.config().owner, ...(access?.mode === 'signed-in' ? access.allow : [])]
+    const rules = [...store.config().owner, ...(access?.mode === 'signed-in' ? [...access.allow,...(access.packReaders?.rules ?? [])] : [])]
     return rules.some((r) => r.startsWith('github-org:'))
   }
 

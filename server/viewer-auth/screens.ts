@@ -268,7 +268,8 @@ export function homeScreen(nonce: string, o: {
   dossier?: boolean
 }) {
   const v = o.viewer
-  const inbox=o.pages.filter(p=>p.access.mode==='signed-in' && p.access.allow.some(rule=>rule===v.account))
+  const inbox=o.pages.filter(p=>p.access.mode==='signed-in' && v.account &&
+    (p.access.allow.includes(v.account) || p.access.packReaders?.accounts.includes(v.account)))
   const groups = new Map<string, ListedPage[]>()
   for (const page of o.pages) groups.set(page.packName, [...(groups.get(page.packName) ?? []), page])
   const restricted = o.pages.filter((p) => p.access.mode === 'signed-in').length

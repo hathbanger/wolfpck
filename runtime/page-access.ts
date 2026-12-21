@@ -10,9 +10,16 @@ export const audienceRule = z.string().trim().toLowerCase().max(320).refine(
   'Use an email (ada@example.com), a domain (@example.com), github:<login>, github-org:<org> or owner',
 )
 
+const rules = z.array(audienceRule).max(200).transform((entries) => [...new Set(entries)])
+// A claimed account and an independent Pack rule must both match at sign-in.
+// Keep these separate from direct grants, including subsequent owner approvals.
+const packReaders = z.object({
+  accounts: z.array(z.string().regex(/^account:[a-f0-9]{64}$/)).min(1).max(200),
+  rules,
+})
 export const pageAccess = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('link') }),
-  z.object({ mode: z.literal('signed-in'), allow: z.array(audienceRule).max(200).transform((rules) => [...new Set(rules)]) }),
+  z.object({ mode: z.literal('signed-in'), allow: rules, packReaders: packReaders.optional() }),
 ])
 export type PageAccess = z.infer<typeof pageAccess>
 export const linkAccess: PageAccess = { mode: 'link' }
@@ -73,18 +80,21 @@ export function matchesRule(rule: string, viewer: Viewer, owner: readonly string
 export function allows(access: PageAccess, viewer: Viewer | undefined, owner: readonly string[] = []) {
   if (access.mode === 'link') return true
   if (!viewer) return false
-  return [...access.allow, 'owner'].some((rule) => matchesRule(rule, viewer, owner))
+  if (matchesRule('owner',viewer,owner) || access.allow.some(rule => matchesRule(rule,viewer,owner))) return true
+  return !!(viewer.account && access.packReaders?.accounts.includes(viewer.account) &&
+    access.packReaders.rules.some(rule => matchesRule(rule,viewer,owner)))
 }
 
 export function narrows(base: PageAccess, next: PageAccess) {
   if (base.mode === 'link') return true
   if (next.mode === 'link') return false
-  return next.allow.every((rule) => rule === 'owner' || base.allow.includes(rule) ||
+  return [...next.allow, ...(next.packReaders?.rules ?? [])].every((rule) => rule === 'owner' || base.allow.includes(rule) ||
     (email.test(rule) && base.allow.includes('@' + rule.split('@')[1])))
 }
 
 export function describeAccess(access: PageAccess) {
   if (access.mode === 'link') return 'Anyone with the link'
   const people = access.allow.filter((r) => r !== 'owner').map(r=>r.startsWith('account:') ? 'direct recipient' : r)
+  if (access.packReaders) people.push('verified Pack readers')
   return people.length ? `Signed in: ${people.join(', ')}` : 'Only you'
 }

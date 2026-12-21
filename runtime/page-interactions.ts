@@ -5,7 +5,7 @@ import { wateringHoleFor } from './watering-hole.ts'
 import { scrub } from './credential-redaction.ts'
 import { pageAccessFor,publishPage, type PageBody } from './pages.ts'
 import { readOwnerReportPage } from './owner-report-page.ts'
-import { planProfile,verifiedVoters } from './people.ts'
+import { planProfile,claimedIdentities } from './people.ts'
 import { roomSchema,roomActions,manageRoom,resolveSeat,agentOperations } from './page-rooms.ts'
 import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,requirePlanGrant,pageWorkSchema,type Participant } from './page-work.ts'
 import type { AgentIdentity } from './extensions/api.ts'
@@ -87,7 +87,7 @@ function reconcileVoters(p:Pack,page:string) {
   const ballots=new Set(p.rows('select reader from page_ballots where page=?',page).map(r=>r.reader))
   if (!ballots.size) return
   const byPerson=new Map<string,string[]>()
-  for (const {person,provider,subject} of verifiedVoters(profiles(p))) {
+  for (const {person,provider,subject} of claimedIdentities(profiles(p))) {
     const reader=digest(page,provider,subject)
     if (ballots.has(reader)) byPerson.set(person,[...(byPerson.get(person) ?? []),reader])
   }

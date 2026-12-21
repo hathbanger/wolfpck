@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { accountRule, digest, profiles } from './page-identity.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import type { Pack } from './store.ts'
@@ -9,10 +10,8 @@ import { planProfile, type PlanGrant } from './people.ts'
 import { wateringHoleFor } from './watering-hole.ts'
 import { scrub } from './credential-redaction.ts'
 
-export const digest = (...parts:unknown[])=>createHash('sha256').update(JSON.stringify(parts)).digest('hex')
-export const profiles = (p:Pack)=>dirname(dirname(p.dir))
+export { accountRule, digest, profiles }
 export type Participant = {ownerPage:false;viewer:Viewer;owner:boolean;session?:string}
-export const accountRule = (v:Viewer)=>'account:'+digest(v.provider,v.subject)
 export const pageRevision = (body:PageBody,member:string)=>digest({...body,confidential:undefined},member)
 export function hostedDocument(p:Pack,token:string,actor:Participant) {
   if (!actor.owner && !allows(pageAccessFor(p,token),actor.viewer)) throw Error('Page unavailable')

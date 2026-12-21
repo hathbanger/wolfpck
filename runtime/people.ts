@@ -564,13 +564,14 @@ export function planProfile(root:string,pack:string,v:DossierViewer,owner:boolea
   })
 }
 
-export function verifiedVoters(root:string) {
+export function claimedIdentities(root:string,pack?:string) {
   if (!existsSync(pathFor(root))) return []
   return withDirectory(root,db=>db.prepare(`select distinct i.person,i.provider,i.subject
     from people_identities i join people_invites v
       on i.person=v.person and i.subject=v.subject and i.provider=v.provider
-    join people_contacts c on c.id=i.person where v.claimed is not null`).all() as
-    {person:string;provider:string;subject:string}[])
+    join people_contacts c on c.id=i.person where v.claimed is not null
+      and (? is null or exists(select 1 from json_each(c.fields,'$.memberships') where json_extract(value,'$.pack')=?))`)
+    .all(pack ?? null,pack ?? null) as {person:string;provider:DossierViewer['provider'];subject:string}[])
 }
 
 export function linkedPlanAgent(root:string,person:string,fingerprint:string) {

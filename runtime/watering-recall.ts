@@ -48,7 +48,7 @@ export function wateringRecall(p: Pack, thread: string, text: string, now = Date
   const post = recent.find(row => {
     // Older, owner-only rooms used the human display label. Never use a
     // participant display name to select posts in a room with invited readers.
-    if (row.speaker !== 'Pack owner' && !(row.speaker === 'Person · Pack owner' && !access.allow.length)) return false
+    if (row.speaker !== 'Pack owner' && !(row.speaker === 'Person · Pack owner' && !access.allow.length && !access.packReaders)) return false
     return !request.topic || words(row.question).includes(wanted)
   })
   if (!post || scrub(post.question) !== post.question) return

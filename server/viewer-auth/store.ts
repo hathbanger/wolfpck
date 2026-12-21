@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { accountRule } from '../../runtime/page-work.ts'
+import { accountRule } from '../../runtime/page-identity.ts'
 import { audienceRule, type Viewer } from '../../runtime/page-access.ts'
 
 export const providers = ['google', 'github'] as const

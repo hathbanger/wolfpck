@@ -101,14 +101,14 @@ export function slackAlphaOwner(p: Pack, scope: Request) {
 }
 
 export function slackChannelTask(p: Pack, root: string) {
-  const event = p.rows(`select json_extract(e.body,'$.slackRequester') requester
+  const event = p.rows(`select t.id, json_extract(e.body,'$.text') text, json_extract(e.body,'$.slackRequester') requester
     from tasks t join events e on e.task=t.id and e.thread=t.thread
     where t.root=? and t.parent is null and e.author='system' and e.kind='text'
       and json_type(e.body,'$.slackRequester')='object' limit 1`,root)[0]
   if (!event) return
   const scope = JSON.parse(event.requester) as Request & {repository:string;bot:string}
   const policy = currentSlackChannel(p,scope)
-  return { scope, policy:policy?.app === scope.app && policy.bot === scope.bot &&
+  return { scope, task:String(event.id), text:String(event.text), policy:policy?.app === scope.app && policy.bot === scope.bot &&
     policy.repository === scope.repository ? policy : undefined }
 }
 
