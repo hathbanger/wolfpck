@@ -108,6 +108,16 @@ All `/v1/console` routes require the control credential.
 | `GET /v1/console/agent/chats`, `GET /v1/console/agent/chats/:id`, `POST /v1/console/agent` | Assistant chats; `{ chat?, message }` streams a reply as server-sent events, including `approval` and `approval_result` events. |
 | `GET /v1/console/agent/approvals`, `POST /v1/console/agent/approvals/:id` | Actions waiting for the owner; answer with `{ approved, note? }`. Unanswered requests are declined after 30 minutes or when the turn stops. |
 
+### Public metrics
+
+On the public Pages origin, `GET /v1/metrics` returns JSON without sign-in. Browsers can read it cross-origin. `HEAD` returns the same headers, and responses can be cached until the next UTC minute. The endpoint accepts no filters.
+
+- `activity.publicHttpResponses` counts public listener requests recorded by HTTP telemetry, including requests to this endpoint. Event streams have separate telemetry. `activity.modelCalls` counts recorded model calls across the installation. These are cumulative for the retained telemetry database.
+- `tap` measures inbound requests checked by this installation's TAP verifier. The `verifierEnabled` flag reports whether the TAP verifier is currently configured. The two surfaces are group-chat seats and hosted agent rooms. A verified request counts even if a later room lookup, approval or message operation fails. Repeated requests count on each verification.
+- `sinceRecording` and `bySurface` split requests into verified, rejected, verifier unavailable, and unsigned. `signedRequests` sums the first three. `verificationRate` is verified / (verified + rejected), or null when there are no definitive signed results. Unsigned means neither signature header was present.
+- `last24CompletedHours` ends at the current UTC hour boundary. `hourly` shows 24 UTC hours including the current hour and `daily` shows seven UTC dates including today. Each bucket includes totals and per-surface counts. `observedMinutes` counts distinct UTC minutes when the server sampled an enabled TAP verifier or recorded a check. Compare it to `minutesInPeriod` when interpreting a quiet or partial period. A sample establishes availability at one instant during the minute. Periods before collection and periods with no observations return null counts. Measured quiet periods return zero.
+- The server stores hourly counts by outcome and surface. The response contains no signatures, signing keys, identities, Pack or room IDs, or message bodies. Historical HTTP status codes are not used to reconstruct signatures.
+
 ### Devices and access
 
 Every control ships permissive, so an existing install behaves as before until the owner changes a setting (`server/devices.ts`, `server/roles.ts`, `server/audit.ts`, `server/limits.ts`).

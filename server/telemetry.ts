@@ -363,6 +363,13 @@ export async function telemetry(o: { service?: string; version?: string; endpoin
     sample,
     span,
     timed,
+    totalCount(name: string, labels: Labels = {}) {
+      let count = 0
+      for (const s of series.values()) {
+        if (s.name === name && Object.entries(labels).every(([key,value]) => s.labels[key] === value)) count += s.count
+      }
+      return count
+    },
     series: (name?: string) => [...series.values()].filter((s) => !name || s.name === name).map((s) => summary(s)),
     timeline,
     minuteTimeline,

@@ -1,6 +1,7 @@
 import { connectedMessageResolver, connectedMessageSender } from './connected-message.ts'
+import { publicMetrics } from './public-metrics.ts'
 import { roomRoutes } from './rooms.ts'
-import { loadExtensions, startExtensionServers } from '../runtime/extensions/registry.ts'
+import { loadExtensions, roomVerifier, startExtensionServers } from '../runtime/extensions/registry.ts'
 import { slackBridge } from './slack.ts'
 import { telegramBridge } from './telegram.ts'
 import { iosPush } from './apns.ts'
@@ -292,6 +293,13 @@ export async function startServer(o: ServerOptions) {
   backupTimer.unref()
 
   let publicUrl: string | undefined
+  const metrics = publicMetrics(join(dir, 'public-metrics.sqlite'), {
+    tapEnabled: () => roomVerifier(() => publicUrl ?? '')?.protocol === 'tap',
+    activity: () => ({
+      publicHttpResponses: t.totalCount('http.server.duration', {server:'public'}),
+      modelCalls: t.totalCount('wolfpack.model.calls'),
+    }),
+  })
   const interviews = interviewStore(join(root, 'interviews'))
   const turn = interviewer(interviews, undefined, (i, file) => {
     log('interview.seat')
@@ -356,7 +364,7 @@ export async function startServer(o: ServerOptions) {
     viewers.ownerRoutes(host.command),
   ), ...frames.routes, ...rendererRoutes()], { telemetry: t, name: 'api' })
   const pages = pageStore(join(root, 'packs'))
-  handleSite = router([...shareAssetRoutes(), ...interviewRoutes(interviews, turn, () => publicUrl, insight), ...pageRoutes(pages, () => publicUrl, insight, viewers, host.command), ...viewers.dossierRoutes(root), ...insight.routes, ...councilGuestRoutes(root), ...roomRoutes(host.command, () => publicUrl ?? ''), ...appleAppRoutes(dir), ...watch.routes], { telemetry: t, name: 'public' })
+  handleSite = router([...metrics.routes, ...shareAssetRoutes(), ...interviewRoutes(interviews, turn, () => publicUrl, insight), ...pageRoutes(pages, () => publicUrl, insight, viewers, host.command, undefined, metrics.record), ...viewers.dossierRoutes(root), ...insight.routes, ...councilGuestRoutes(root), ...roomRoutes(host.command, () => publicUrl ?? '', undefined, metrics.record), ...appleAppRoutes(dir), ...watch.routes], { telemetry: t, name: 'public' })
   if (o.handoff) {
     const handoff = o.handoff
     void Promise.race([settled.promise, delay(30_000)]).then(() => {
@@ -408,6 +416,7 @@ export async function startServer(o: ServerOptions) {
     stopProcessMetrics()
     logs.close()
     await t.close()
+    metrics.close()
     devices.close()
     auditLog.close()
   }

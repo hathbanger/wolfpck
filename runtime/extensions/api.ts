@@ -117,6 +117,7 @@ export type Worker = { tick(): Promise<void> | void; close(): void; readonly inF
 export type AgentIdentity = { agent: string; name: string; keyId: string; source: string }
 export type AgentCheck = { ok: true; identity: AgentIdentity } | { ok: false; code: string }
 export type AgentVerifier = {
+  protocol?: 'tap'
   verifyRegistered?(request:Request,nowSeconds?:number): Promise<AgentCheck>
   verify(request: Request, nowSeconds?: number): Promise<AgentCheck>
   failure?(code: string, headers: Headers, method: string): string

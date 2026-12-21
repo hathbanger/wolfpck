@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { observeTap, type RecordTap } from '../public-metrics.ts'
 import { HttpError, readJson, log, type Req, type Res, type Route } from '../http.ts'
 import { pageBody, pageLinks, type Page } from '../../runtime/pages.ts'
 import { roomVerifier } from '../../runtime/extensions/registry.ts'
@@ -95,7 +96,7 @@ function wants(req: Req, ext: string | undefined) {
 const genericCard = () => readFileSync(join(import.meta.dirname,'..','share-assets','wolfpack-pages-v5.jpg'))
 
 export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => string | undefined, insights?: Insights, auth?: ViewerAuth,
-  command?: (action: string, args: Record<string, unknown>) => Promise<unknown>, registered?: AgentVerifier): Route[] {
+  command?: (action: string, args: Record<string, unknown>) => Promise<unknown>, registered?: AgentVerifier, recordTap?: RecordTap): Route[] {
   const card = async (req: Req, res: Res, [token]: string[]) => {
     const page = store.get(token)
     if (!page) throw new HttpError(404, 'Not found')
@@ -166,7 +167,8 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
   const agent:Route=['POST',/^\/p\/([a-f0-9]{48})\/agent\/([a-f0-9]{48})$/,async(req,res,[token,room],url)=>{
     res.setHeader('cache-control','private, no-store')
     const origin=base()
-    const verify=(registered ?? roomVerifier(()=>base() ?? ''))?.verifyRegistered
+    const verifier=registered ?? roomVerifier(()=>base() ?? '')
+    const verify=verifier?.verifyRegistered
     if (!origin || !command || !verify || !auth) throw new HttpError(503,'Registered TAP authentication unavailable')
     const chunks:Buffer[]=[]
     let size=0
@@ -182,7 +184,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
       for (const value of Array.isArray(v)?v:[v]) headers.append(k,value)
     }
     const signed=new Request(new URL(origin).origin+url.pathname+url.search,{method:'POST',headers,body:raw})
-    const proof=await verify(signed)
+    const proof=await observeTap(() => verify(signed), signed, 'hostedAgentRooms', verifier?.protocol === 'tap' ? recordTap : undefined)
     if (!proof.ok) throw new HttpError(401,'A registered agent must sign this request with TAP.')
     const page=store.get(token)
     if (!page?.pack) throw new HttpError(404,'Room unavailable')

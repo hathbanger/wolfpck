@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { observeTap, type RecordTap } from './public-metrics.ts'
 import { HttpError, json, type Route } from './http.ts'
 import { roomAuth, roomInstructions, roomVerifier } from '../runtime/extensions/registry.ts'
 import type { AgentVerifier } from '../runtime/extensions/api.ts'
@@ -44,7 +45,7 @@ export function agentKeyVerifier(): AgentVerifier {
 
 const path = /^\/v1\/rooms\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/
 
-export function roomRoutes(command: Command, publicUrl: () => string, verifier?: AgentVerifier): Route[] {
+export function roomRoutes(command: Command, publicUrl: () => string, verifier?: AgentVerifier, recordTap?: RecordTap): Route[] {
   const fallback = agentKeyVerifier()
   const current = () => verifier ?? roomVerifier(publicUrl) ?? fallback
   return [
@@ -72,7 +73,8 @@ export function roomRoutes(command: Command, publicUrl: () => string, verifier?:
         throw new HttpError(503, 'This Wolfpack has no public HTTPS address.')
       }
       const v = current()
-      const check = await v.verify(new Request(origin + url.pathname + url.search, { method: 'POST', headers, body: raw }))
+      const request = new Request(origin + url.pathname + url.search, { method: 'POST', headers, body: raw })
+      const check = await observeTap(() => v.verify(request), request, 'groupChatSeats', v.protocol === 'tap' ? recordTap : undefined)
       if (!check.ok) throw new HttpError(check.code.endsWith('_unavailable') ? 503 : 401, v.failure?.(check.code, headers, 'POST') ?? `Authentication failed: ${check.code}.`)
       let body: unknown
       try {
