@@ -200,6 +200,8 @@ Every command a client can send has one entry in the `commands` table in `runtim
 | `read` | Set to `true` for a read-only command. It is not audited as a write. |
 | `drainRead` | Set to `true` if the command must still answer during a deployment drain. |
 
+After you add, rename or remove a command, run `npm run generate:client-commands`. It rewrites `ios/WolfpackKit/Sources/WolfpackKit/WolfpackCommand.generated.swift`, the list of commands a paired device may send, so the iPhone app can call `client.command(.packs)` and fail to compile on a name that no longer exists. `tests/client-commands.test.ts` fails if that file is stale, or if the iPhone app or the renderer calls a command by a name nothing defines.
+
 The handler goes in `runtime/commands/`, in the stage that matches what it needs. The stages run in this order: `global.ts` before a Pack is chosen, `pack.ts` with the Pack as `p`, `thread.ts` after the named thread is confirmed active, and `transaction.ts` inside one Pack transaction. A stage returns `unhandled` for a command that belongs to a later one. Shared runtime state reaches a handler as `rt`, the `RuntimeContext` in `runtime/commands/context.ts`; `rt.workshop`, `rt.commandCenter`, `rt.discovery` and `rt.foreground` read and assign the runtime's live values.
 
 `server/roles.ts`, the surface sets and the runtime's drain list all derive from this table. Do not add the name anywhere else. Run `node --test tests/command-registry.test.ts`.

@@ -31,6 +31,7 @@
     "proof:phone": "npm run build && node scripts/phone-proof.ts",
     "proof:desktop": "npm run build && node scripts/desktop-proof.ts",
     "check": "tsc --noEmit",
+    "generate:client-commands": "node scripts/generate-client-commands.ts",
     "garden": "node scripts/code-garden.ts",
     "package:mac": "npm run build && node scripts/package-mac.mjs",
     "changeset": "changeset",

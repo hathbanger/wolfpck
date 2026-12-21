@@ -221,6 +221,10 @@ public actor WolfpackClient {
         return reply["result"] ?? .null
     }
 
+    public func command(_ action: WolfpackCommand, _ args: [String: JSONValue] = [:], timeout: TimeInterval? = nil) async throws -> JSONValue {
+        try await command(action.rawValue, args, timeout: timeout)
+    }
+
     public func packs() async throws -> [Pack] {
         try decode([Pack].self, from: try await command("packs", ["client": .string("ios")], timeout: 12))
     }
