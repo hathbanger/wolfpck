@@ -11,6 +11,7 @@ import { firstRunChecklist, firstRunState } from '../runtime/first-run.ts'
 import { executableDirs } from '../runtime/toolkit/integrations.ts'
 import { shellCommands, runtimeCommands } from '../runtime/command-surface.ts'
 import { codexPolicy } from '../runtime/sandbox/seatbelt.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const requiredReady = (rows: Awaited<ReturnType<typeof firstRunChecklist>>) => rows.filter(row => row.required).every(row => row.ready)
 
@@ -46,8 +47,7 @@ test('first-run checks do not mistake an unavailable account check for sign-out'
 })
 
 test('CLI discovery includes nvm versions in numeric order, even without an interactive shell', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'wolfpack-first-run-cli-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const home = tempDir(t, 'wolfpack-first-run-cli-')
   const nvm = join(home, '.nvm/versions/node')
   for (const version of ['v22.9.0', 'v22.15.0', 'v24.1.0', 'notes']) {
     const bin = join(nvm, version, 'bin')

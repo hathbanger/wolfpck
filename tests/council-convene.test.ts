@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import test from 'node:test'
 import { createCouncil, startAssessment } from '../runtime/council.ts'
 import { deliverCouncilRequests, reportPage } from '../runtime/council-convene.ts'
@@ -10,12 +7,12 @@ import { pageBody } from '../runtime/pages.ts'
 import { Pack } from '../runtime/store.ts'
 import type { ToolId } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const binding = { provider: 'ollama' as const, model: 'fixture' }
 
 function fixture(t: { after: (fn: () => void) => void }) {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-convene-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-convene-')
   process.env.WOLFPACK_PUBLIC_URL = 'https://pages.example.test'
   const p = new Pack(dir, uuid(), 'Acme CLI')
   const home = p.agent('DomBot', 'Chair', 'D', binding)

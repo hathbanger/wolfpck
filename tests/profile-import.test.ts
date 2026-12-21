@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -11,6 +11,7 @@ import { importProfile } from '../server/profile-import.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { secretStore } from '../runtime/secrets.ts'
 import { importPaths } from '../server/profile-import-paths.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const id = '12345678-1234-4234-8234-123456789abc'
 const state = `packs/${id}/state.sqlite`
@@ -18,8 +19,7 @@ const marker = '.wolfpack-profile-import-v1'
 const format = 'wolfpack-electron-profile-v1\n'
 
 function fixture(t: TestContext) {
-  const scratch = mkdtempSync(join(tmpdir(), 'wolfpack-import-test-'))
-  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  const scratch = tempDir(t, 'wolfpack-import-test-')
   const source = join(scratch, 'source'), root = join(scratch, 'destination')
   mkdirSync(join(source, 'packs', id), { recursive: true })
   writeFileSync(join(source, marker), format)

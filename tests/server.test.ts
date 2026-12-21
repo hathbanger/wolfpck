@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { createServer, request, type ServerResponse } from 'node:http'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -26,6 +26,7 @@ import { exclusiveLock } from '../server/lock.ts'
 import { supervisorStdout } from '../server/launch-agent.ts'
 import { desktopRelay } from '../server/relay.ts'
 import { exited, launch, serverEnv, wolfpackd } from './fixtures/wolfpackd.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const repo = join(import.meta.dirname, '..')
 const env = serverEnv
@@ -419,8 +420,7 @@ test('wolfpackd serves authenticated commands, pairing, interviews and a clean s
 })
 
 test('pairing codes expire, are single use and lock out after repeated failures', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpackd-devices-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpackd-devices-')
   let now = 1_000_000
   const d = devices(join(dir, 'server.sqlite'), () => now)
   const late = d.pairingCode()
@@ -910,8 +910,7 @@ test('agent archive rechecks impact, stops replies, and restores the original hi
 })
 
 test('stale control credentials and idle devices are prunable, paired ones are not', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpackd-prune-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpackd-prune-')
   let clock = 1_000_000
   const d = devices(join(dir, 'server.sqlite'), () => clock)
   t.after(() => d.close())
@@ -996,8 +995,7 @@ test('wolfpackctl prune revokes superseded control credentials, and a new contro
 })
 
 test('paired devices get roles and short-lived access tokens with rotating refresh tokens', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpackd-sessions-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpackd-sessions-')
   let now = 1_000_000
   const events: string[] = []
   const d = devices(join(dir, 'server.sqlite'), () => now, { accessTtl: 60_000, refreshIdle: 600_000, refreshAbsolute: 3_600_000, onEvent: e => events.push(e.type) })
@@ -1047,8 +1045,7 @@ test('paired devices get roles and short-lived access tokens with rotating refre
 })
 
 test('the audit log chains entries and detects tampering', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpackd-audit-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpackd-audit-')
   const file = join(dir, 'server.sqlite')
   const log = audit(file)
   log.record('device.paired', 'a', { role: 'operator' })
@@ -1088,8 +1085,7 @@ test('roles gate commands and the limiter refills', () => {
 })
 
 test('the lock refuses a live owner and replaces a stale one', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpackd-lock-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpackd-lock-')
   const file = join(dir, 'lock')
   const release = exclusiveLock(file)
   assert.throws(() => exclusiveLock(file), /already running/)

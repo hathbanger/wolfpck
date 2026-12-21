@@ -18,6 +18,7 @@ import { shareAssetRoutes } from '../server/share-metadata.ts'
 import { funnelUrl } from '../server/daemon.ts'
 import { niceTicks, pageHtml, pageJson, pageMarkdown } from '../server/pages/render.ts'
 import { pageRoutes, pageStore } from '../server/pages/routes.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const model = { provider: 'ollama', model: 'fixture' } as const
 
@@ -179,8 +180,7 @@ test('agent-written preview copy appears in the unfurl and its revocable JPEG', 
 
 test('the Page card renderer recovers in the same process when artwork becomes available', async t => {
   const project = join(import.meta.dirname,'..')
-  const fixture = mkdtempSync(join(tmpdir(),'wolfpack-card-recovery-'))
-  t.after(() => rmSync(fixture,{recursive:true,force:true}))
+  const fixture = tempDir(t, 'wolfpack-card-recovery-')
   for (const dir of ['server/pages','server/share-assets','runtime']) mkdirSync(join(fixture,dir),{recursive:true})
   for (const file of ['server/pages/share-card.ts','server/share-metadata.ts','server/share-assets/wolfpack-pages-art-v5.jpg','server/share-assets/instrument-sans-v1.woff2','runtime/public-brand.ts','runtime/wolf-mark.ts','runtime/product-mark.ts']) {
     copyFileSync(join(project,file),join(fixture,file))

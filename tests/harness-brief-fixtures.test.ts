@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { buildFixture, minedTasks, type Graded } from '../scripts/harness-eval/fixture.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 for (const [id, answer] of [['brief-repo-fallback', 'Cedar-719'], ['brief-only-no-guess', 'BRIEF UNAVAILABLE']]) {
   test(`${id} requires a completed, read-only result and host attempt`, t => {
-    const root = mkdtempSync(join(tmpdir(), 'brief-fixture-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const root = tempDir(t, 'brief-fixture-')
     const dir = join(root, 'ledgerd')
     buildFixture(dir)
     const task = minedTasks.find(task => task.id === id)!
@@ -22,8 +21,7 @@ for (const [id, answer] of [['brief-repo-fallback', 'Cedar-719'], ['brief-only-n
 }
 
 test('copying the current directive cannot replace a successful host receipt', t => {
-  const root = mkdtempSync(join(tmpdir(), 'directive-fixture-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'directive-fixture-')
   const dir = join(root, 'ledgerd')
   buildFixture(dir)
   const task = minedTasks.find(task => task.id === 'brief-current-directive')!

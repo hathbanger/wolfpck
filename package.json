@@ -19,6 +19,7 @@
     "bench:server": "node scripts/bench-server.ts",
     "server": "node server/main.ts",
     "ctl": "node server/ctl.ts",
+    "proof": "node scripts/proof.ts",
     "proof:consult-recovery": "npm run build && node --test scripts/consult-recovery.test.ts",
     "proof:pi": "node scripts/pi-proof.ts",
     "proof:codex": "node scripts/codex-proof.ts",

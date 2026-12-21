@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pacer, packRevisions, snapshotCache } from '../runtime/pack-revisions.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('Pack revisions follow committed writes, the workshop and in-memory state', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-rev-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-rev-')
   const open = (id: string) => {
     const db = new DatabaseSync(join(dir, id + '.sqlite'))
     db.exec('pragma journal_mode=wal; create table if not exists t(x)')
@@ -59,8 +59,7 @@ test('Pack revisions follow committed writes, the workshop and in-memory state',
 })
 
 test('the snapshot cache rebuilds only when the revision moved', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-rev-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-rev-')
   const db = new DatabaseSync(join(dir, 'p.sqlite'))
   db.exec('create table t(x)')
   const p = { id: 'p', db }
@@ -99,8 +98,7 @@ test('the snapshot cache rebuilds only when the revision moved', (t) => {
 })
 
 test('a foreground read can reuse a warmed Pack and publish through its queued settle', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-rev-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-rev-')
   const db = new DatabaseSync(join(dir, 'p.sqlite'))
   db.exec('create table t(x)')
   const p = { id: 'p', db }
@@ -147,8 +145,7 @@ test('a foreground read can reuse a warmed Pack and publish through its queued s
 })
 
 test('a narrow snapshot projection reuses the current value and refreshes once per changed Pack revision', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-projection-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-projection-')
   const db = new DatabaseSync(join(dir, 'p.sqlite'))
   db.exec('pragma journal_mode=wal; create table notices(id, pending); create table unrelated(x)')
   const p = { id: 'p', db }
@@ -182,8 +179,7 @@ test('a narrow snapshot projection reuses the current value and refreshes once p
 })
 
 test('workshop commits move other Packs only when the part their snapshots show changes', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-rev-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-rev-')
   const open = (id: string) => {
     const db = new DatabaseSync(join(dir, id + '.sqlite'))
     db.exec('create table if not exists news(x); create table if not exists feed(x)')
@@ -202,8 +198,7 @@ test('workshop commits move other Packs only when the part their snapshots show 
 })
 
 test('writes to tables a snapshot never reads leave its revision alone', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-rev-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-rev-')
   const db = new DatabaseSync(join(dir, 'p.sqlite'))
   db.exec('create table shown(x); create table feed(x); create view visible as select x from shown')
   const p = { id: 'p', db }
@@ -234,8 +229,7 @@ test('writes to tables a snapshot never reads leave its revision alone', (t) => 
 
 test('conversation work lists tasks by root through an index', async (t) => {
   const { Pack } = await import('../runtime/store.ts')
-  const dir = mkdtempSync(join(tmpdir(), 'wp-idx-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-idx-')
   const p = new Pack(dir, crypto.randomUUID(), 'Index check')
   const plan = p.rows('explain query plan select id from tasks where root=?', 'x').map((r) => r.detail).join(' ')
   assert.match(plan, /tasks_by_root/)

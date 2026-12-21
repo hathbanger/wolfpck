@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Pack } from '../runtime/store.ts'
 import { importOwnerInputs, ownerInputState, saveOwnerInput } from '../runtime/owner-inputs.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const { openProfilePreferences } = createRequire(import.meta.url)('../desktop/profile-preferences.cjs')
 
 test('profile preferences import once and persist independently on each Mac', t => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-preferences-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpack-preferences-')
   const theme = join(root, 'appearance'), mute = join(root, 'desktop-notifications-off')
   writeFileSync(theme, 'dark')
   writeFileSync(mute, '')
@@ -36,8 +36,7 @@ test('profile preferences import once and persist independently on each Mac', t 
 })
 
 test('Desktop checkpoints commit a scoped destination and pending edits without retiring newer drafts', t => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-maintenance-storage-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpack-maintenance-storage-')
   const pack = randomUUID(), thread = randomUUID(), scope = 'paired-admin-fixture'
   const route = {pack, page:'Chats', thread, maintenance:true}
   const earlier = {pack, thread, edit:randomUUID(), value:'Earlier draft'}
@@ -65,8 +64,7 @@ test('Desktop checkpoints commit a scoped destination and pending edits without 
 })
 
 test('Desktop retains each visited Pack route without replacing it during maintenance', t => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-pack-navigation-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpack-pack-navigation-')
   const pack = randomUUID(), otherPack = randomUUID(), thread = randomUUID(), scope = 'paired-admin-fixture'
   const chat = { pack, page: 'Chats', thread, maintenance: false }
   const dashboard = { pack: otherPack, page: 'Dashboard', thread: '', maintenance: false }
@@ -87,8 +85,7 @@ test('Desktop retains each visited Pack route without replacing it during mainte
 })
 
 test('Desktop reopens an issue draft only at its exact saved destination', t => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-issue-recovery-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpack-issue-recovery-')
   const scope = 'paired-operator-fixture'
   const target = { pack: randomUUID(), home: join(root, 'repo'), remote: 'origin', repository: 'fixture/repo', number: 42 }
   const draft = { editor: 'edit', title: 'Release notes', body: '  preserve this draft\n', comment: '', instruction: '',

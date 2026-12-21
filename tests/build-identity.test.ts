@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { rendererIdentityFile, requireMatchingRenderer, sourceBuildIdentity, sourceInputPaths } from '../scripts/build-identity.ts'
 import { sameBuild } from '../ui/version.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-build-identity-'))
-  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const root = tempDir(t, 'wolfpack-build-identity-')
   for (const path of sourceInputPaths) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     cpSync(new URL('../' + path, import.meta.url), join(root, path), { recursive: true })

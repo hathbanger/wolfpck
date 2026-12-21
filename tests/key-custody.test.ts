@@ -1,20 +1,19 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { migrateLegacySecrets, type Protector } from '../runtime/key-custody.ts'
 import { writeExport } from '../runtime/exports.ts'
 import { secretStore } from '../runtime/secrets.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const xor = (b: Buffer) => Buffer.from(b.map((x) => x ^ 0x5a))
 const encrypt = (t: string) => xor(Buffer.from(t))
 const protector: Protector = { decrypt: (b) => xor(b).toString() }
 
 function folder(t: { after: (fn: () => void) => void }) {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-custody-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-custody-')
   return dir
 }
 

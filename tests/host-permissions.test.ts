@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { hostPermissionCommand, hostPermissions, type HostPermissions, registerHostPermissions, settingsUrl } from '../runtime/host-permissions.ts'
 import { installLaunchAgent, requestSupervisedRestart } from '../server/launch-agent.ts'
 import { installServerHelper, serverHelperApp } from '../server/server-helper.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const probe = (over: Record<string, unknown> = {}) => JSON.stringify({
   accessibility: 'denied',
@@ -18,8 +18,7 @@ const probe = (over: Record<string, unknown> = {}) => JSON.stringify({
 })
 
 function fixture(t: { after: (fn: () => void) => void }) {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-permissions-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-permissions-')
   return join(dir, 'permissions.json')
 }
 
@@ -127,8 +126,7 @@ test('permission commands report, re-ask in the background and open System Setti
 })
 
 test('install runs wolfpackd through Wolfpack Server and upgrades an unloaded plain node LaunchAgent', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'wolfpack-helper-agent-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const home = tempDir(t, 'wolfpack-helper-agent-')
   const root = join(home, 'Pack')
   let loaded = false
   const options = { home, platform: 'darwin', uid: 501, run(args: string[]) {
@@ -155,8 +153,7 @@ test('install runs wolfpackd through Wolfpack Server and upgrades an unloaded pl
 })
 
 test('Wolfpack Server is built outside the checkout and rebuilt only when its source or signing changes', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'wolfpack-helper-build-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const home = tempDir(t, 'wolfpack-helper-build-')
   const runs: string[][] = []
   const run = (file: string, args: string[]) => {
     runs.push([file, ...args])
@@ -174,8 +171,7 @@ test('Wolfpack Server is built outside the checkout and rebuilt only when its so
 })
 
 test('the Wolfpack Server launcher passes exit codes, signals and its own path to wolfpackd', { skip: process.platform !== 'darwin' || spawnSync('/usr/bin/xcrun', ['--find', 'swiftc']).status !== 0 }, (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-launcher-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-launcher-')
   const bin = join(dir, 'wolfpack-server')
   execFileSync('/usr/bin/xcrun', ['swiftc', '-O', join(import.meta.dirname, '../native/wolfpack-server.swift'), '-o', bin], { stdio: 'pipe' })
   const exited = spawnSync(bin, ['/bin/sh', '-c', 'printf %s "$WOLFPACK_SERVER_HELPER"; exit 7'], { encoding: 'utf8' })

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { sessionAllows, type Principal } from '../runtime/toolkit/contracts.ts'
 import { runTerminal, terminalPath } from '../runtime/toolkit/terminal.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const { nativeApp } = createRequire(import.meta.url)('../desktop/native-app.cjs')
 const { accessibilityGate } = createRequire(import.meta.url)('../desktop/accessibility.cjs')
@@ -37,8 +38,7 @@ test('desktop app is only exposed in a private interactive agent assignment', ()
 })
 
 test('the host terminal runs in wolfpackd with literal arguments as the signed-in user and reports output and exit status', async t => {
-  const cwd = mkdtempSync(join(tmpdir(), 'wolfpack-host-terminal-'))
-  t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const cwd = tempDir(t, 'wolfpack-host-terminal-')
   const marker = '$(not-a-command); two words'
   const result = await runTerminal({ command: process.execPath, cwd, args: ['-e',
     'process.stdin.pipe(process.stdout); console.error(JSON.stringify([process.getuid(), process.cwd(), process.argv[1]])); process.exitCode = 7',
@@ -75,8 +75,7 @@ test('the host terminal runs in wolfpackd with literal arguments as the signed-i
 
 test('Mac window broker distinguishes review, highlight, focus, and image failures before input',
   { skip: process.platform !== 'darwin' }, async t => {
-    const root = mkdtempSync(join(tmpdir(), 'wolfpack-window-review-'))
-    t.after(() => rmSync(root, { force: true, recursive: true }))
+    const root = tempDir(t, 'wolfpack-window-review-')
     const executable = join(root, 'helper')
     const { windowPilot } = createRequire(import.meta.url)('../desktop/window-pilot.cjs')
     const window = {}
@@ -173,8 +172,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   })
 
 test('native approval scopes an observation and rechecks every press', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-native-app-'))
-  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const root = tempDir(t, 'wolfpack-native-app-')
   const executable = join(root, 'helper')
   const ref = 'a'.repeat(64)
   const control = { role: 'AXButton', label: 'Toggle compact sidebar', ref }
@@ -266,8 +264,7 @@ test('remembered Grok Bot access skips repeats in one chat and still checks unfa
 })
 
 test('draft and send use the observed composer without approval and hold uncertain sends', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-grok-compose-'))
-  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const root = tempDir(t, 'wolfpack-grok-compose-')
   const executable = join(root, 'helper')
   const composer = 'a'.repeat(64), sendButton = 'b'.repeat(64)
   const text = 'First line with “quotes”.\n\nSecond line — plus an emoji 🐺'
@@ -300,8 +297,7 @@ test('draft and send use the observed composer without approval and hold uncerta
 })
 
 test('X Chat reads a single explicitly shared inbox and rejects write actions', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-native-inbox-'))
-  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const root = tempDir(t, 'wolfpack-native-inbox-')
   const executable = join(root, 'helper')
   const inbox = { account: 'widgets', conversations: [{ name: 'Example', latest: '2h' }], truncated: false }
   writeFileSync(executable, '#!' + process.execPath + '\n' +
@@ -328,8 +324,7 @@ test('X Chat reads a single explicitly shared inbox and rejects write actions', 
 })
 
 test('Grok Bot observation waits for macOS Accessibility and still requires window sharing', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-native-permission-'))
-  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const root = tempDir(t, 'wolfpack-native-permission-')
   const executable = join(root, 'helper')
   const prompt = join(root, 'prompted')
   const grant = join(root, 'granted')

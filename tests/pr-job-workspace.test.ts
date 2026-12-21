@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { openPrJobWorkspace, type PrJobBinding } from '../runtime/toolkit/pr-job-workspace.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const job: PrJobBinding = {
   pack: 'pack', repository: 'test/repo', task: 'first', branch: 'wolfpack/first',
@@ -11,8 +11,7 @@ const job: PrJobBinding = {
 }
 
 test('two PR jobs can write and check the same path without touching the owner checkout', async t => {
-  const home = mkdtempSync(join(tmpdir(), 'pr-job-test-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const home = tempDir(t, 'pr-job-test-')
   const pack = join(home, 'pack'), owner = join(home, 'owner')
   mkdirSync(pack)
   mkdirSync(owner)
@@ -46,8 +45,7 @@ test('two PR jobs can write and check the same path without touching the owner c
 })
 
 test('a missing or replaced checkout fails closed, including on retry', async t => {
-  const pack = mkdtempSync(join(tmpdir(), 'pr-job-test-'))
-  t.after(() => rmSync(pack, { recursive: true, force: true }))
+  const pack = tempDir(t, 'pr-job-test-')
   const workspace = await openPrJobWorkspace(pack, job)
   const original = workspace.work + '-original'
   renameSync(workspace.work, original)

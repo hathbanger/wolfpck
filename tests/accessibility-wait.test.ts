@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { writeFileSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
+import { tempDir } from './fixtures/pack.ts'
 
 const { accessibilityGate } = createRequire(import.meta.url)('../desktop/accessibility.cjs')
 
 test('the same authorized operation continues while the system prompt helper is pending', async t => {
-  const dir = mkdtempSync(join(tmpdir(),'wolfpack-access-wait-'))
-  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  const dir = tempDir(t, 'wolfpack-access-wait-')
   const helper = join(dir,'helper'), prompt = join(dir,'prompt'), granted = join(dir,'granted')
   writeFileSync(helper,`#!/bin/sh
 if [ "$1" = request-access ]; then

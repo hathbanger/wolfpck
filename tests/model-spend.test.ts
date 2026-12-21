@@ -9,6 +9,7 @@ import { normalizeUsage, recordModelUsage, spendReport, streamedCost, usageRepor
 import { mergeUsage } from '../server/console/usage.ts'
 import { defaultPrices, effectivePrices, pricesPath, pricing, readPrices, writePrices } from '../server/prices.ts'
 import { budgetState, spendWindows } from '../server/spend.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 function pack(name = 'Spend') {
   const root = mkdtempSync(join(tmpdir(), 'spend-'))
@@ -147,8 +148,7 @@ test('an OpenRouter cost lands in the nullable cost column and wins over the pri
 })
 
 test('prices.json is validated, merged over the defaults and persisted', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'prices-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'prices-')
   assert.deepEqual(readPrices(root).file, { prices: {}, billing: {} })
   for (const bad of [
     { prices: { openai: { 'gpt-6.2-sol': { input: -1, cached: 0, output: 1 } } } },

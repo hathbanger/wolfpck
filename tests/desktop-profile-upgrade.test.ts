@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { compileFunction } from 'node:vm'
+import { tempDir } from './fixtures/pack.ts'
 
 const entry = new URL('../desktop/main.cjs', import.meta.url)
 const loadMain = compileFunction(readFileSync(entry, 'utf8'), ['require', 'process', '__dirname'])
@@ -27,8 +27,7 @@ type Options = {
 }
 
 function launch(t: TestContext, options: Options = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-profile-upgrade-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpack-profile-upgrade-')
   const contents = join(root, 'Wolfpack.app', 'Contents')
   const resourcesPath = join(contents, 'Resources')
   const preferences = join(root, 'Library', 'Preferences')

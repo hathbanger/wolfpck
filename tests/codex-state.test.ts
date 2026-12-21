@@ -1,13 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { accountFlags, accountState } from '../runtime/codex-account.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('Codex threads that share a home share one state index instead of re-indexing history per thread', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-codex-state-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpack-codex-state-')
   const profile = join(root, 'profile')
   const conversation = join(profile + '.codex-work', 'conversation-home')
   assert.equal(accountState(profile, conversation), conversation)

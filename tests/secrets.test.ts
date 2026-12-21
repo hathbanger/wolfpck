@@ -1,14 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { secretStore } from '../runtime/secrets.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 function setup(t: test.TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-secrets-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpack-secrets-')
   const key = randomBytes(32)
   const meta = { pack: randomUUID(), ref: randomUUID(), scope: 'openai', member: randomUUID() }
   return { root, key, meta, store: secretStore(root, key) }

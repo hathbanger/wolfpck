@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { tempDir } from './fixtures/pack.ts'
 
 const source = new URL('../ios/WolfpackUI/Sources/WolfpackUI/', import.meta.url)
 const chatURL = new URL('WolfpackChat.swift', source)
@@ -28,8 +28,7 @@ test('compact chat reserves vertical clearance even when the picker outgrows the
 test('Swift compact header geometry fits titles between the controls or gives them a second row', {
   skip: process.platform !== 'darwin' || process.env.GITHUB_ACTIONS !== 'true',
 }, (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-chat-header-test-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-chat-header-test-')
   const executable = join(dir, 'chat-header-tests')
   const fixture = fileURLToPath(new URL('./fixtures/ios-chat-header/main.swift', import.meta.url))
   execFileSync('swiftc', ['-module-cache-path', join(dir, 'cache'), '-o', executable, fileURLToPath(layoutURL), fixture])

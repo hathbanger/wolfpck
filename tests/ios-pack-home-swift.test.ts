@@ -1,16 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { tempDir } from './fixtures/pack.ts'
 
 // The isolated PR runner deliberately disallows compiler execution. macOS CI supplies Xcode.
 test('Swift Pack Home groups recent visible evidence, keeps its sources, and isolates private and other-Pack events', {
   skip: process.platform !== 'darwin' || process.env.GITHUB_ACTIONS !== 'true',
 }, (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-home-test-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-home-test-')
   const ios = fileURLToPath(new URL('../ios/', import.meta.url))
   const src = join(ios, 'WolfpackKit/Sources/WolfpackKit')
   const fixture = fileURLToPath(new URL('./fixtures/ios-pack-home/main.swift', import.meta.url))

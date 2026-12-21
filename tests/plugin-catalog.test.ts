@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 import { pluginFolders } from '../runtime/extensions/catalog.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const run = promisify(execFile)
 const repo = join(import.meta.dirname, '..')
@@ -75,8 +76,7 @@ test('a published catalog installs plugins by id with their hash pinned, and ref
 })
 
 test('a private catalog file is read alongside the public one and lists folder sources', async (t) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'wolfpack-plugin-private-'))
-  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  const scratch = tempDir(t, 'wolfpack-plugin-private-')
   const root = join(scratch, 'root'), file = join(scratch, 'private.json')
   plugin(join(scratch, 'src'), 'secret-tool', '0.1.0', 'Hi')
   await run(process.execPath, ['scripts/plugins-catalog.ts', '--private', '--from', join(scratch, 'src'), '--out', file], { cwd: repo })

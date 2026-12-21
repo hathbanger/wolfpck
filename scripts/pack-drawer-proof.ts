@@ -2,19 +2,17 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
   mkdirSync,
-  mkdtempSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { _electron, expect } from '@playwright/test'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import { launchDesktop, tempRoot } from './proof/desktop.ts'
 import { Pack } from '../runtime/store.ts'
 import { saveWorkspace, resolveWorkspace } from '../runtime/pack-config.ts'
 import { gameIconFile } from '../runtime/game-icon-path.ts'
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'wolfpack-drawer-'))),
+const root = tempRoot('wolfpack-drawer-'),
   project = join(root, 'Tidelands'),
   profile = join(root, 'profile'),
   packs = join(profile, 'packs')
@@ -43,20 +41,7 @@ for (const [i, name] of ['Field Studio', 'Archive'].entries()) {
     )
   p.db.close()
 }
-const bundle = process.env.WOLFPACK_APP
-const launch = () =>
-  _electron.launch({
-    ...(bundle
-      ? { executablePath: join(bundle, 'Contents/MacOS/Electron'), args: [] }
-      : { args: [resolve('.')] }),
-    env: {
-      HOME: process.env.HOME!,
-      PATH: process.env.PATH!,
-      WOLFPACK_PROFILE: profile,
-      WOLFPACK_TEST_WINDOW: 'hidden',
-      ...(bundle ? {} : { WOLFPACK_NODE: process.execPath }),
-    },
-  })
+const launch = () => launchDesktop(profile)
 let app = await launch()
 try {
   let page = await app.firstWindow()

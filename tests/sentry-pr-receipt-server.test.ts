@@ -7,11 +7,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { exited, launch } from './fixtures/wolfpackd.ts'
 import { sentryReviewFixture } from './fixtures/sentry-pr-review.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('only local control can import a reviewed receipt into the configured Pack', {timeout:20_000}, async t => {
   const root = mkdtempSync(join(tmpdir(), 'wolfpack-sentry-receipt-'))
-  const homebase = mkdtempSync(join(tmpdir(), 'wolfpack-acme-homebase-'))
-  t.after(() => rmSync(homebase, {recursive:true, force:true}))
+  const homebase = tempDir(t, 'wolfpack-acme-homebase-')
   execFileSync('git', ['init', '-q', homebase])
   execFileSync('git', ['-C', homebase, 'remote', 'add', 'origin', 'https://github.com/Acme-Labs/Acme-mono.git'])
   const server = launch(root)

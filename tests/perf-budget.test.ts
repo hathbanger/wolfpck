@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { Pack } from '../runtime/store.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const root = join(import.meta.dirname, '..')
 
@@ -23,8 +23,7 @@ test('runtime queries test task expiry with expired_task, not a correlated expir
 })
 
 test('expiry checks stay cheap on a Pack with a large exposure history', (t) => {
-  const base = mkdtempSync(join(tmpdir(), 'wolfpack-perf-budget-'))
-  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const base = tempDir(t, 'wolfpack-perf-budget-')
   const p = new Pack(base, randomUUID(), 'Budget')
   p.db.exec('PRAGMA foreign_keys=OFF')
   p.tx(() => {

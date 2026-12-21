@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { idleCheck, installationHook, serverUpdates } from '../server/update.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 
 function fixture(t: test.TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-update-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-update-')
   const origin = join(dir, 'origin.git'), work = join(dir, 'work'), live = join(dir, 'live'), root = join(dir, 'root')
   git(dir, 'init', '-q', '--bare', '-b', 'main', origin)
   git(dir, 'clone', '-q', origin, work)
@@ -150,8 +149,7 @@ test('refuses when live has commits main lacks, is dirty, changes dependencies o
 })
 
 test('the idle check names Packs with running work', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-idle-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-idle-')
   mkdirSync(join(dir, 'p1'))
   const db = new DatabaseSync(join(dir, 'p1', 'state.sqlite'))
   db.exec("create table pack(name text); insert into pack values('Alpha'); create table tasks(state text); insert into tasks values('running'); create table conversation_turns(state text)")
@@ -161,8 +159,7 @@ test('the idle check names Packs with running work', (t) => {
 })
 
 test('the installation hook runs once per private tree at startup, skips without one and reports failure', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-install-hook-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-install-hook-')
   const repo = join(dir, 'repo'), root = join(dir, 'root')
   mkdirSync(join(repo, 'private'), { recursive: true })
   const lines: string[] = []

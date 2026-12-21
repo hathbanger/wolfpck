@@ -1,15 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { compactPacks } from '../server/compact.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('compact reclaims free Pack pages, turns on incremental vacuum and refuses while wolfpackd holds the lock', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-compact-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpack-compact-')
   mkdirSync(join(root, 'server'))
   const id = randomUUID(), dir = join(root, 'packs', id)
   mkdirSync(dir, { recursive: true })

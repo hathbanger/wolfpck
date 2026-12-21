@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { existsSync, symlinkSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, symlinkSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { callTool } from '../server/console/tools.ts'
@@ -13,6 +12,7 @@ import { telemetryStore } from '../server/telemetry-store.ts'
 import { darwinAvailable, parseVmStat, systemMemory } from '../server/system-memory.ts'
 import { Pack } from '../runtime/store.ts'
 import { exited, launch, serverEnv, wolfpackd } from './fixtures/wolfpackd.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('telemetry aggregates latency, keeps per-second timelines and nests spans', async (t) => {
   const tel = await telemetry({ version: 'test' })
@@ -46,8 +46,7 @@ test('telemetry aggregates latency, keeps per-second timelines and nests spans',
 })
 
 test('telemetry rolls series and gauges up into minutes that survive a reopen', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-telemetry-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-telemetry-')
   const file = join(dir, 'telemetry.sqlite')
   const first = await telemetry({ version: 'test', store: file })
   for (const ms of [1, 2, 3, 4, 100]) first.record('demo.duration', ms, { op: 'a' })
@@ -80,8 +79,7 @@ test('telemetry rolls series and gauges up into minutes that survive a reopen', 
 })
 
 test('the telemetry store prunes minutes and series past retention', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-telemetry-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-telemetry-')
   const store = telemetryStore(join(dir, 'telemetry.sqlite'), { keepSeconds: 3600 })
   t.after(() => store.close())
   const now = 10_000_000_000
@@ -97,8 +95,7 @@ test('the telemetry store prunes minutes and series past retention', (t) => {
 })
 
 test('console history and series survive a wolfpackd restart', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpackd-telemetry-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpackd-telemetry-')
   const get = async (port: number, path: string) => {
     const token = readFileSync(join(root, 'server/control.token'), 'utf8').trim()
     const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { authorization: 'Bearer ' + token } })
@@ -177,8 +174,7 @@ test('route labels collapse parameters', () => {
 })
 
 test('Pack stats count every table and the SQL console stays read-only', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-stats-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wp-stats-')
   const id = crypto.randomUUID()
   const pack = new Pack(dir, id, 'Stats')
   pack.agent('Tally', 'Review', 'T', { provider: 'ollama', model: 'fixture' })

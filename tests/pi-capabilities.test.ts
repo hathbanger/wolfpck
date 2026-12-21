@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { runPi } from '../runtime/pi.ts'
 import { managedOutputLimit, providerRequest, providerRequestTimeout } from '../runtime/providers.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('Pi uses local model capabilities and selects a bounded light or standard effort', async t => {
   const originalFetch = globalThis.fetch
@@ -19,8 +20,7 @@ test('Pi uses local model capabilities and selects a bounded light or standard e
     if (url.pathname === '/api/ps') return Response.json({ models: [{ name: model, context_length: 32768 }] })
     return originalFetch(input, init)
   }
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-pi-capabilities-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-pi-capabilities-')
   const requests: Record<string, unknown>[] = []
   for (const light of [false, true]) {
     const result = await runPi({
@@ -115,8 +115,7 @@ test('Pi retains a compacted checkpoint and accounts for both the answer and sum
     if (url.pathname === '/api/ps') return Response.json({ models: [] })
     return originalFetch(input, init)
   }
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-pi-compact-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-pi-compact-')
   const marker = 'COMPACTION-KEEP-4815'
   let file: string | undefined, calls = 0, compacted = false
   for (let turn = 0; turn < 8; turn++) {

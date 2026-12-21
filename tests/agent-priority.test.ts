@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { getPriority, tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { getPriority } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { agentNice, lowPriority } from '../runtime/agent-priority.ts'
 import { codexServer } from '../runtime/codex.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const ceiling = process.platform === 'darwin' ? 20 : 19
 
@@ -14,8 +15,7 @@ test('agent commands start under nice and keep their own pid and arguments', () 
 })
 
 test('the Codex app-server and the shells it starts run below wolfpackd', { timeout: 10_000 }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-agent-priority-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-agent-priority-')
   const report = join(dir, 'nice.json')
   const executable = join(dir, 'codex')
   writeFileSync(executable, `#!${process.execPath}

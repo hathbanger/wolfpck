@@ -223,6 +223,13 @@ Choose **Set up Chief** once, then use its chat to assign work to a Pack. Ask fo
 
 Run `node --test tests/command-center.test.ts tests/deck.test.ts` for cross-Pack routing and receipt coverage. After building, run `node scripts/command-center-desktop-proof.ts` to answer, drop and restore decisions across two disposable Packs, then open an active task, a Pack from its icon, and Chief’s chat. Set `WOLFPACK_PROOF_MODEL=1` with local Ollama and `llama3.2:3b`, or supply an authenticated `WOLFPACK_CODEX_ACCOUNT_HOME`, to verify a live active-work summary as part of the proof.
 
+## Shared test and proof helpers
+
+- `tests/fixtures/pack.ts`: `tempDir(t, prefix)` makes a temporary folder and removes it when the test ends. `tempPack(t, { name, agents })` opens a disposable Pack in one, creates the named agents, closes the database and removes the folder afterwards, and offers `reopen()` for restart cases. Use these instead of a per-file `mkdtempSync` and cleanup.
+- `tests/fixtures/wolfpackd.ts` starts a real daemon; `tests/fixtures/headless.ts` forks the runtime with a scripted broker.
+- `scripts/proof/desktop.ts`: `tempRoot(prefix)` and `launchDesktop(profile, env)` start the desktop app hidden in an isolated profile, from the checkout or from `WOLFPACK_APP`.
+- `npm run proof` lists every `scripts/*-proof.ts`. `npm run proof -- <name> [args]` runs one. A proof with a `proof:<name>` script keeps its own build steps; a new proof needs no `package.json` entry and builds first unless you pass `--no-build` (add `--peer` to build the peer first).
+
 ## Workshop and execution reviews
 
 Open **Workshop** in the sidebar and choose the Wolfpack source checkout. Create a separate Workshop or explicitly migrate an existing Pack. Migration uses its existing database, homebase settings, agent identities and conversations. The checkout’s `AGENTS.md` applies alongside any custom brief. Regular Packs and Workshop use the same runtime.

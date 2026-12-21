@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { requestSupervisedRestart, supervisorStdout } from '../server/launch-agent.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const cli = (root: string, ...args: string[]) => spawnSync(process.execPath,
   [join(import.meta.dirname, '../server/ctl.ts'), '--root', root, ...args], { encoding: 'utf8', timeout: 5000 })
 
 test('logs print only allowlisted metadata in text and JSON Lines, never the stored payload', t => {
-  const root = mkdtempSync(join(tmpdir(), 'wp-cli-log-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wp-cli-log-')
   assert.equal(cli(root, 'logs').status, 1)
   mkdirSync(join(root, 'server'))
   const at = '2026-12-11T00:00:00.000Z'

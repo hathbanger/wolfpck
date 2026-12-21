@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { isWatcher, parseProcesses, planSweep, rememberGroup, seconds, sweepProcesses, trackedGroups, trackProcessGroups } from '../runtime/process-hygiene.ts'
 import { runTerminal } from '../runtime/toolkit/terminal.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const pack = '11111111-1111-4111-8111-111111111111', done = '22222222-2222-4222-8222-222222222222', live = '33333333-3333-4333-8333-333333333333'
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -18,8 +17,7 @@ test('ps elapsed times parse to seconds', () => {
 })
 
 test('a group is stopped only when its task has ended, it is past the grace period and its processes started after it was recorded', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-groups-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-groups-')
   trackProcessGroups(join(dir, 'groups.json'))
   const now = 10 * 3600_000
   rememberGroup(500, { pack, root: done }, now - 2 * 3600_000)
@@ -42,8 +40,7 @@ test('a group is stopped only when its task has ended, it is past the grace peri
 })
 
 test('agent terminal commands record their process group and keep git fsmonitor off', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-groups-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-groups-')
   trackProcessGroups(join(dir, 'groups.json'))
   const reply = await runTerminal({ command: '/bin/sh', args: ['-c', 'git config core.fsmonitor'] }, new AbortController().signal, undefined, { pack, root: done })
   assert.equal(reply.outcome === 'ok' && reply.stdout.trim(), 'false')
@@ -51,8 +48,7 @@ test('agent terminal commands record their process group and keep git fsmonitor 
 })
 
 test('a background process outliving its finished task is stopped, and one from a running task is kept', { skip: process.platform === 'win32' }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-groups-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-groups-')
   trackProcessGroups(join(dir, 'groups.json'))
   const pid = async (root: string) => {
     const reply = await runTerminal({ command: '/bin/sh', args: ['-c', 'nohup /bin/sleep 300 >/dev/null 2>&1 & echo $!'] }, new AbortController().signal, undefined, { pack, root })

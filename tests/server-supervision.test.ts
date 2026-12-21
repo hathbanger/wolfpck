@@ -10,12 +10,12 @@ import { installLaunchAgent, isLaunchAgentRoot, requestSupervisedRestart } from 
 import { checkForWake } from '../server/wake.ts'
 import { fileURLToPath } from 'node:url'
 import { deviceLogin, serverCodexHome } from '../server/codex-device-login.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 const fakeCodex = fileURLToPath(new URL('./fixtures/server-device-codex.mjs', import.meta.url))
 
 function deviceFixture(t: TestContext) {
-  const directory = mkdtempSync(join(tmpdir(), 'wolfpack-device-login-'))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const directory = tempDir(t, 'wolfpack-device-login-')
   const root = join(directory, 'daemon')
   const home = join(root, 'server', 'codex-account')
   mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -66,8 +66,7 @@ test('cancelled or failed fake device login creates no account and drops provide
 })
 
 test('install configures and bootstraps a per-user KeepAlive job without replacing a different install', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'wolfpack-launch-agent-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const home = tempDir(t, 'wolfpack-launch-agent-')
   const root = join(home, 'Pack & <server>')
   let loaded = false
   const calls: string[][] = []
@@ -94,8 +93,7 @@ test('install configures and bootstraps a per-user KeepAlive job without replaci
 })
 
 test('an unloaded legacy LaunchAgent can opt into an existing Codex account directory', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'wolfpack-codex-launch-agent-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const home = tempDir(t, 'wolfpack-codex-launch-agent-')
   const root = join(home, 'Pack')
   const codexAccountHome = join(home, 'Account $& <Codex>')
   let loaded = false
@@ -119,8 +117,7 @@ test('an unloaded legacy LaunchAgent can opt into an existing Codex account dire
 })
 
 test('install surfaces bootstrap failures and can retry the same plist', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'wolfpack-launch-agent-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const home = tempDir(t, 'wolfpack-launch-agent-')
   let allowed = false
   const options = { home, platform: 'darwin' as const, uid: 501, run: (args: string[]) => ({
     ok: allowed && args[0] === 'bootstrap', error: 'GUI session unavailable',

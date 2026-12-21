@@ -15,6 +15,7 @@ import { interviewer } from '../server/interviews/interviewer.ts'
 import { activeMinutes, planner, setupFrom, SetupError, type Setup } from '../server/interviews/planner.ts'
 import { interviewStore } from '../server/interviews/store.ts'
 import { desktopRelay } from '../server/relay.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('interview setup accepts roles, background and a length, and rejects anything else', () => {
   assert.equal(setupFrom({ name: 'May' }), undefined)
@@ -172,8 +173,7 @@ test('the desktop creates and lists interviews through /v1/command on the same p
 })
 
 test('the interviewer follows the plan and sees a clock on every turn', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'wolfpack-interview-clock-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const root = tempDir(t, 'wolfpack-interview-clock-')
   const store = interviewStore(root)
   const sent: any[] = []
   const client = {

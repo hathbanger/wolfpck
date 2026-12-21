@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { writeFileSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { tempDir } from './fixtures/pack.ts'
 
 const { nativeXDirectMessage } = createRequire(import.meta.url)('../desktop/native-x-dm.cjs')
 
 test('native X sends to the exact recipient without a prompt, rejects cross-run refs, and verifies readback', async t => {
-  const dir = mkdtempSync(join(tmpdir(),'wolfpack-native-x-'))
-  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  const dir = tempDir(t, 'wolfpack-native-x-')
   const logfile = join(dir,'calls')
   const executable = join(dir,'helper')
   const tab = 'a'.repeat(64), conversation = 'b'.repeat(64)

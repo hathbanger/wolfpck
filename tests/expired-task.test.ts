@@ -1,15 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { Pack } from '../runtime/store.ts'
 import { taskExpired } from '../runtime/source-context.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('expired_task matches the expired_source_tasks view for direct, segment and exposure sources', (t) => {
-  const base = mkdtempSync(join(tmpdir(), 'wolfpack-expired-task-'))
-  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const base = tempDir(t, 'wolfpack-expired-task-')
   const p = new Pack(base, randomUUID(), 'Research')
   p.db.exec('PRAGMA foreign_keys=OFF')
   const task = (id: string) => p.run("insert into tasks(id,state,input) values(?,'done','x')", id)

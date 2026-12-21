@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { codexServer } from '../runtime/codex.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('unconfined Codex close reaps an app-server that ignores SIGTERM', { timeout: 5_000 }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-codex-shutdown-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-codex-shutdown-')
   const executable = join(dir, 'codex')
   writeFileSync(executable, `#!${process.execPath}
     process.on('SIGTERM', () => {});

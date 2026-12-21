@@ -1,14 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { Pack } from '../runtime/store.ts'
+import { tempDir } from './fixtures/pack.ts'
 
 test('a Pack database uses WAL with bounded journal, NORMAL sync, memory temp storage and mmap', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-pragmas-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-pragmas-')
   const pack = new Pack(join(dir, 'packs'), randomUUID(), 'North')
   assert.equal(pack.one('pragma journal_mode').journal_mode, 'wal')
   assert.equal(pack.one('pragma journal_size_limit').journal_size_limit, 16777216)
@@ -22,8 +20,7 @@ test('a Pack database uses WAL with bounded journal, NORMAL sync, memory temp st
 })
 
 test('maintenance returns free pages to the disk once a Pack uses incremental vacuum', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-reclaim-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wolfpack-reclaim-')
   const fill = (pack: Pack) => {
     pack.db.exec(`create table filler(x blob); with recursive n(i) as (select 1 union all select i+1 from n where i<3000)
       insert into filler select randomblob(4000) from n; delete from filler`)

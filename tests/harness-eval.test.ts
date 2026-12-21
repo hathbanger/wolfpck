@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { buildFixture, editTasks, hardTasks, minedTasks, type EvalTask, type Graded } from '../scripts/harness-eval/fixture.ts'
@@ -12,9 +11,9 @@ import { aggregate, paired, releaseGate, summarize, type Results } from '../scri
 import { schedule } from '../scripts/harness-eval/schedule.ts'
 import { lifecycleTasks } from '../scripts/harness-eval/lifecycle.ts'
 import { suites } from '../scripts/harness-eval/suites.ts'
+import { tempDir } from './fixtures/pack.ts'
 
-const root = mkdtempSync(join(tmpdir(), 'harness-eval-test-'))
-test.after(() => rmSync(root, { recursive: true, force: true }))
+const root = tempDir(test, 'harness-eval-test-')
 
 type Solution = { text: string; first?: string; firstClean?: boolean; state?: string; quill?: boolean; briefReadIds?: string[]; tools?: string[] }
 const git = (dir: string, ...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim()
