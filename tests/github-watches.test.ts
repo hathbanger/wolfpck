@@ -902,7 +902,91 @@ test('babysitting takes existing and incoming work once, keeps routine results q
   }
 })
 
-test('three unchanged repair rounds switch evidence sources and then verify the recorded dependency',async () => {
+test('a blocked comparison without a dependency waits for changed evidence',async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'watch-repair-')))
+  const p = new Pack(dir,randomUUID(),'Recovery')
+  try {
+    const thread = p.agent('Triage','PR care','T',{provider:'ollama',model:'fixture'})
+    const owner = ownerPrincipal(p,p.one('select owner from threads where id=?',thread).owner)
+    const url = 'https://github.com/example/demo/pull/543'
+    const head = 'a'.repeat(40)
+    const tracking = {head,ci:'FAILURE',failed:['unit'],threads:0,review:'',reviews:0,comments:0,
+      latestComment:null,assignees:[],linked:[],mergeable:'MERGEABLE'}
+    const lookup = async () => ({configuredRepository:'example/demo',issues:[{url,number:543,kind:'pull_request',title:'Fix uploads',state:'OPEN',labels:[],tracking}]})
+    await manageWatches(p,owner,{action:'start',target:url,care:true},lookup,owner.guard)
+    const w = p.one('select * from github_watches')
+    const state = JSON.parse(w.snapshot)
+    const job = () => p.one('select t.*,r.strategy from tasks t join watch_repair_rounds r on t.id=r.task join watch_care c on c.task=t.id')
+    const observe = () => {
+      p.run('update github_watches set snapshot=? where id=?',JSON.stringify(state),w.id)
+      return observeCare(p,w,state)
+    }
+    for (const [index,strategy] of ['repair','repair','repair','compare'].entries()) {
+      const task = job()
+      assert.equal(task.strategy,strategy)
+      p.run('update tasks set state=? where id=?',index ? 'blocked' : 'completed',task.id)
+      recordUnreportedCare(p,task.id,'No dependency reported')
+      p.run('update watch_care set next_work=0 where watch=?',w.id)
+      if (index<3) assert.ok(observe())
+    }
+    assert.equal(observe(),undefined)
+    assert.equal(p.one('select attempts from watch_care where watch=?',w.id).attempts,4)
+    state.failed=['integration']
+    assert.ok(observe())
+    assert.equal(job().strategy,'repair')
+  } finally {
+    p.db.close()
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('a completed behavior review waits on its reported dependency across unchanged polls',async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'watch-repair-')))
+  const p = new Pack(dir,randomUUID(),'Recovery')
+  try {
+    const thread = p.agent('Triage','PR care','T',{provider:'ollama',model:'fixture'})
+    const owner = ownerPrincipal(p,p.one('select owner from threads where id=?',thread).owner)
+    const url = 'https://github.com/example/demo/pull/14933'
+    const head = 'a'.repeat(40)
+    const tracking = {head,ci:'FAILURE',failed:['unit'],threads:0,review:'',reviews:0,comments:0,
+      latestComment:null,assignees:[],linked:[],mergeable:'MERGEABLE'}
+    const lookup = async () => ({configuredRepository:'example/demo',issues:[{url,number:14933,kind:'pull_request',title:'Fix uploads',state:'OPEN',labels:[],tracking}]})
+    await manageWatches(p,owner,{action:'start',target:url,care:true},lookup,owner.guard)
+    const w = p.one('select * from github_watches')
+    const state = JSON.parse(w.snapshot)
+    const job = () => p.one('select t.*,r.strategy from tasks t join watch_repair_rounds r on t.id=r.task join watch_care c on c.task=t.id')
+    const observe = () => {
+      p.run('update github_watches set snapshot=? where id=?',JSON.stringify(state),w.id)
+      return observeCare(p,w,state)
+    }
+    const report = async (dependency?: string) => {
+      const t = job()
+      await manageWatches(p,{...owner,root:t.root,care:{task:t.id,watch:w.id,url}},
+        {action:'report',target:url,disposition:'waiting',note:'Failure confirmed on '+head.slice(0,7),dependency},lookup,owner.guard)
+      p.run("update tasks set state='completed' where id=?",t.id)
+    }
+    await report('a reviewer response')
+    state.recurringReviewFiles=[{path:'src/widget.ts',revisions:3}]
+    assert.ok(observe())
+    assert.equal(job().strategy,'behavior_review')
+    await report('a reviewer response')
+    const rounds = () => p.one('select count(*) n from watch_repair_rounds').n
+    const before = rounds()
+    p.run('update watch_care set next_work=0 where watch=?',w.id)
+    observe()
+    observe()
+    assert.equal(rounds(),before,'unchanged evidence must not enqueue another behavior review')
+    state.recurringReviewFiles[0].findings=[{revision:head.slice(0,8),open:true,summary:'New reviewer finding'}]
+    assert.ok(observe())
+    assert.equal(rounds(),before+1)
+    assert.equal(job().strategy,'behavior_review')
+  } finally {
+    p.db.close()
+    rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+test('matching completed CI repair reports switch evidence sources and then verify the recorded dependency',async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(),'watch-repair-')))
   const p = new Pack(dir,randomUUID(),'Recovery')
   try {
@@ -927,10 +1011,10 @@ test('three unchanged repair rounds switch evidence sources and then verify the 
         {action:'report',target:url,disposition:'waiting',note:'Failure confirmed on '+head.slice(0,7),dependency},lookup,owner.guard)
       p.run("update tasks set state='completed' where id=?",t.id)
     }
-    for (let round=1;round<=3;round++) {
+    for (let round=1;round<=2;round++) {
       assert.equal(job().strategy,'repair')
       await report()
-      if (round<3) p.run('update watch_care set next_work=0 where watch=?',w.id)
+      p.run('update watch_care set next_work=0 where watch=?',w.id)
       assert.ok(observe())
       assert.equal(observe(),undefined)
     }
