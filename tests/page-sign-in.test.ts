@@ -586,7 +586,9 @@ test('preview visibility is independent of every document audience, including di
         const head=html.split('</head>')[0]
         if (sealed) {
           assert.match(head,/og:title" content="CONFIDENTIAL/)
-          assert.doesNotMatch(head,/Q4|launch readiness|Review |Only the short|Billing|private step|Special decision|application\/ld\+json/i)
+          // Random CSP nonces can contain the fixture title's short prefix "Q4".
+          const content = head.replace(/\bnonce="[A-Za-z0-9+/]+=*"/g, '')
+          assert.doesNotMatch(content,/Q4|launch readiness|Review |Only the short|Billing|private step|Special decision|application\/ld\+json/i)
         } else {
           assert.match(head,/og:title" content="Review \$&#38; this"/)
           assert.match(head,/twitter:description" content="Only the short preview appears\."/)
