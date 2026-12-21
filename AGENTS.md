@@ -25,6 +25,7 @@ Wolfpack is a server (wolfpackd) for persistent agent teams, with desktop, iPhon
 ## Finish the work
 
 - Prove behaviour, not spelling. Do not add a test that reads a source file and matches text in it; `tests/source-guards.test.ts` rejects new ones. Call the code or drive the control instead.
+- Run `npm run check` and `npm run format:check:changed` before you push. CI runs both first and stops there if either fails.
 - Exercise the original entry point. Use `node --test tests/homebase.test.ts` for a workspace change, for example. For a desktop change, build current sources and drive the affected control in an isolated profile. The contributor guide lists the corresponding commands.
 - When work crosses a process or service, check the receiving side. A delivered teammate message, a completed task and a published GitHub review each have different evidence. After an interruption, check the receipt and the destination before repeating a write.
 - Hand a teammate the actual artifact, the owner's criteria, the revision and what you already verified. For “review these,” select the earlier reply containing the list and its links. For a published PR review, include the PR URL and commit and return the review permalink.

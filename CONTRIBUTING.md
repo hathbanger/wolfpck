@@ -89,6 +89,14 @@ The agent can use visible X controls and request a post, reply or DM. For a DM, 
 
 Run `node --test tests/x-browser.test.ts` to exercise the browser actions in Chrome with a local fixture. The fixture checks public posting, replies, DMs, wrong recipients, account changes and repeated submission attempts. A live account check requires the owner-signed-in browser profile. The X tool stays attached to its Chrome tab when the owner switches to another Mac app. It requires a fresh observation when the X page or selected control changes.
 
+## Formatting
+
+TypeScript and JavaScript under `runtime/`, `server/`, `ui/`, `tests/`, `scripts/`, `desktop/` and `console/` use Prettier with `.prettierrc.json` (no semicolons, single quotes, 120 columns).
+
+- `npm run format` formats every file that is in scope. `npm run format:check` checks all of them. CI runs `npm run format:check:changed` right after typechecking: it checks only the files the pull request adds or changes, so one unformatted file on `main` cannot fail everyone else.
+- A new file is in scope from its first commit. When an agent in a Pack opens or updates a pull request, the PR tools format the in-scope files it edited (`format:check:changed` in `package.json` turns that on).
+- `.prettierignore` ends with the list of older files that are not formatted yet. Leave a listed file's layout alone when you edit it; do not reformat it inside a feature change.
+- `npm run format:cold` formats the listed files that nobody is working on (no open pull request, unchanged in the last 200 commits on `main`, not named in a test that reads files) and removes them from the list. Run it on its own branch and open a pull request that contains nothing else. `--dry-run` reports the count.
 ## Hub files have a line budget
 
 Five files sit in the path of almost every change: `ui/main.tsx`, `runtime/service.ts`, `runtime/toolkit/host.ts`, `runtime/engine.ts` and `runtime/store.ts`. Each roughly doubled in two weeks, and every parallel pull request that adds to one of them competes for the same lines.

@@ -48,6 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -73,6 +74,7 @@ jobs:
           fi
           printf 'Node test workers: %s\n' "$workers"
           npm run check
+          npm run format:check:changed
 
           if [[ "$CI_SCOPE" != server ]]; then
             npm exec --offline -- vite build

@@ -37,6 +37,8 @@
 !/ui/
 !/vite.config.ts
 !/vite.council-watch.config.ts
+!/.prettierignore
+!/.prettierrc.json
 
 node_modules/
 dist/
