@@ -89,6 +89,17 @@ The agent can use visible X controls and request a post, reply or DM. For a DM, 
 
 Run `node --test tests/x-browser.test.ts` to exercise the browser actions in Chrome with a local fixture. The fixture checks public posting, replies, DMs, wrong recipients, account changes and repeated submission attempts. A live account check requires the owner-signed-in browser profile. The X tool stays attached to its Chrome tab when the owner switches to another Mac app. It requires a fresh observation when the X page or selected control changes.
 
+## Hub files have a line budget
+
+Five files sit in the path of almost every change: `ui/main.tsx`, `runtime/service.ts`, `runtime/toolkit/host.ts`, `runtime/engine.ts` and `runtime/store.ts`. Each roughly doubled in two weeks, and every parallel pull request that adds to one of them competes for the same lines.
+
+`tests/hub-budget.test.ts` fails when one of them passes the line count in `tests/fixtures/hub-budget.json`. When it does:
+
+- Put the new behaviour in its own module and call it from the hub file. For the renderer that means a component or hook in its own file under `ui/`; `App` in `ui/main.tsx` mounts it and passes what it needs.
+- If the change cannot fit, move something self-contained out of the hub file in the same pull request.
+- Do not raise a budget to make room. Lower it after a change that shrinks the file.
+- Each budget sits about 150 lines above the file's size when it was set, so a pull request that was already open is not the one that trips it.
+
 ## Agent follow-through
 
 Ask an agent to watch a finish condition with `work.watch`. The watch checks once and updates a single status card in its originating desktop chat. Routines shows the same watch and its latest evidence. Link an existing GitHub watch in that chat to check again when GitHub changes, or use **Check now** when new evidence is available. Owner questions still appear in the conversation. Agents use `work.proof` to attach receiving-side evidence and `work.brief` to group changes for Wolfpack, Slack or a Codex session. Compare `tests/work-watches.test.ts`, `tests/work-proof.test.ts` and `tests/work-brief.test.ts` with `node scripts/work-watch-desktop-proof.ts` and `node scripts/work-watch-quiet-desktop-proof.ts` after a build.

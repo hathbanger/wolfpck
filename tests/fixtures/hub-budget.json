@@ -1,0 +1,7 @@
+{
+  "runtime/engine.ts": { "lines": 2750, "instead": "a module beside it in runtime/ that the engine calls" },
+  "runtime/service.ts": { "lines": 1100, "instead": "runtime/commands/ for a command handler, or a module in runtime/ for the logic it calls" },
+  "runtime/store.ts": { "lines": 3100, "instead": "runtime/migrations.ts for a schema change, or a module in runtime/ that takes the Pack" },
+  "runtime/toolkit/host.ts": { "lines": 3050, "instead": "runtime/toolkit/handlers/ for what a tool does" },
+  "ui/main.tsx": { "lines": 4150, "instead": "a component or hook in its own file under ui/ that App only mounts" }
+}
