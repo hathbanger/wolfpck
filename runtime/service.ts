@@ -922,7 +922,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
   if (action.startsWith('hostPermissions')) return hostPermissionCommand(action, a)
   if ((action==='packs' || action==='commandCenter') && a.navigationOnly===true) {
     const chief = action==='commandCenter' ? chiefChat(commandCenter) : undefined
-    return {...mobileNavigation(releaseProjectPacks()),...(chief && {chief:{pack:commandCenterPack,thread:chief.thread}})}
+    return {...mobileNavigation(releaseProjectPacks(), action === 'commandCenter' ? workshop ?? undefined : undefined),...(chief && {chief:{pack:commandCenterPack,thread:chief.thread}})}
   }
   if (action==='commandCenterCostEvidence') {
     if (!workshop) throw Error('Workshop is unavailable.')
@@ -1084,7 +1084,10 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     return broker('agentMailAdmin', {...a,pack:p.id})
   }
   if (action === 'version') return buildInfo()
-  if (action === 'packs') return packDirectory(releaseProjectPacks())
+  if (action === 'packs') {
+    const projects = releaseProjectPacks()
+    return packDirectory(a.ownerChatDirectory && workshop ? [...projects, workshop] : projects)
+  }
   if (action === 'modelCostPacks') return packDirectory([...packs])
   if (action === 'discovery') {
     const installed = (discovery ??= assistantPaths())

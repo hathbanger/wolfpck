@@ -35,9 +35,9 @@ export const exited = (child: ChildProcess) =>
   new Promise<number | null>((r) => (child.exitCode !== null ? r(child.exitCode) : child.once('exit', r)))
 
 // A disposable wolfpackd and a typed command call. Use it to test runtime behaviour without the desktop app.
-export async function wolfpackd(t: { after: (fn: () => unknown) => void }) {
+export async function wolfpackd(t: { after: (fn: () => unknown) => void }, env: NodeJS.ProcessEnv = serverEnv) {
   const root = mkdtempSync(join(tmpdir(), 'wolfpackd-'))
-  const server = launch(root)
+  const server = launch(root, env)
   t.after(async () => {
     server.child.kill('SIGTERM')
     await exited(server.child)

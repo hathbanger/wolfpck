@@ -198,6 +198,11 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       try {
         const input = args && typeof args === 'object' ? args : {}
         // Set by this authenticated boundary, not by the requesting client.
+        if (action === 'packs') {
+          // Shipped iPhones also request the plain directory during startup, without a client field.
+          const nativePhone = /^Wolfpack\/\S+ CFNetwork\//i.test(req.headers['user-agent'] ?? '')
+          input.ownerChatDirectory = device.role === 'admin' && (input.client === 'ios' || nativePhone)
+        }
         if (action === 'ownerPageRead') input.ownerPageDeviceRead = !control
         if (action === 'message' || action === 'chiefMessage' || action === 'answerInput') input.connectedOwner = control || device.role==='admin'
         if (action === 'attachFiles') input.peopleOwner = control || device.role==='admin'

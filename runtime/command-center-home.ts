@@ -1,6 +1,7 @@
 import { deckState } from './deck.ts'
 import { defaultAgentColor } from './agent-colors.ts'
 import { cachedGithubLinkStates } from './github-link-states.ts'
+import { workshopAlphaThread } from './workshop/alpha.ts'
 import { routineTitles } from './routine-kinds.ts'
 import { dashboardOutcomes } from './pack-outcomes.ts'
 import { scrub } from './toolkit/contracts.ts'
@@ -123,11 +124,16 @@ export function mobileGroupChats(p: Pack) {
 }
 
 /** Small, read-only navigation response. Opening a chat does not have to build the work dashboard. */
-export function mobileNavigation(projects: readonly Pack[]) {
-  const rows = projects.map(p=>{
+export function mobileNavigation(projects: readonly Pack[], workshop?: Pack) {
+  const destinations = workshop ? [...projects, workshop] : projects
+  const rows = destinations.map(p=>{
     const {name,icon,paused,colorTheme} = p.one('select name,icon,paused,colorTheme from pack')
     const destination = {pack:p.id,packName:String(name)}
     const directory=packAlphaContacts(p)
+    if (p === workshop) {
+      const thread = workshopAlphaThread(p)
+      directory.alpha = directory.contacts.find(contact => contact.thread === thread) ?? null
+    }
     return {
       card:{id:p.id,name,icon,colorTheme,paused:!!paused,...directory,second:packSecondContacts(p).second,groups:mobileGroupChats(p)},
       chats:recentChats(p,destination,directory.alpha?.thread ?? null,8),

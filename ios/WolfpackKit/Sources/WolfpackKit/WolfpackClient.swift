@@ -222,7 +222,7 @@ public actor WolfpackClient {
     }
 
     public func packs() async throws -> [Pack] {
-        try decode([Pack].self, from: try await command("packs", timeout: 12))
+        try decode([Pack].self, from: try await command("packs", ["client": .string("ios")], timeout: 12))
     }
 
     public struct ChiefIntakePreview: Decodable, Sendable {

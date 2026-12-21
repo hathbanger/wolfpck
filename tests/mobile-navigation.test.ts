@@ -9,7 +9,7 @@ import { mobileActivityOutcomes, mobileNavigation, setPackAlpha } from '../runti
 import { slackConversation } from '../runtime/slack-dm.ts'
 import { defaultPackColor, validPackColor } from '../runtime/pack-colors.ts'
 import { mayRun } from '../server/roles.ts'
-import { wolfpackd } from './fixtures/wolfpackd.ts'
+import { serverEnv, wolfpackd } from './fixtures/wolfpackd.ts'
 
 const binding = {provider: 'ollama' as const, model: 'fixture'}
 
@@ -141,6 +141,36 @@ test('native directory uses current scoped destinations and only operators can d
   assert.equal((await post('/v1/command',{action:'packCapacityHiringSet',args:{pack,member,enabled:true}},access)).status,403)
   assert.equal((await post('/v1/command',{action:'packThemeSet',args:{pack,colorTheme:'mint'}},access)).status,403)
   assert.equal((await post('/v1/command',{action:'commandCenter',args:{navigationOnly:true}},access)).status,403)
+})
+
+test('owner iPhone Chats opens the Workshop Alpha and crew in their personal threads', async t=>{
+  const projects = mkdtempSync(join(tmpdir(), 'wolfpack-workshop-chat-'))
+  t.after(() => rmSync(projects, {recursive:true, force:true}))
+  const {command, url, token} = await wolfpackd(t, {...serverEnv, WOLFPACK_OWNER_PROJECTS:projects})
+  const mason = await command('workshopAlpha')
+  const dexter = await command('workshopInfo')
+  const navigation = await command('commandCenter', {navigationOnly:true, home:true, recentChats:true})
+  const card = navigation.packs.find((row:{id:string}) => row.id === mason.pack)
+  assert.equal(card.alpha.thread, mason.thread)
+  for (const [name, thread] of [['Mason', mason.thread], ['Dexter', dexter.thread]]) {
+    const contact = card.contacts.find((row:{name:string}) => row.name === name)
+    assert.equal(contact.thread, thread)
+    const snapshot = await command('snapshot', {pack:card.id})
+    assert.ok(snapshot.threads.some((row:{id:string;owner:string}) => row.id === thread && row.owner === contact.member))
+  }
+  assert.ok(!(await command('packs', {navigationOnly:true})).packs.some((row:{id:string}) => row.id === mason.pack))
+  const containsWorkshop = (rows:{id:string}[]) => rows.some(row => row.id === mason.pack)
+  assert.equal(containsWorkshop(await command('packs')),false)
+  assert.equal(containsWorkshop(await command('packs', {client:'ios'})),true)
+  const nativeHeaders = {'content-type':'application/json','user-agent':'Wolfpack/1 CFNetwork/1 Darwin/1'}
+  const post = async (path:string, body:unknown, auth:string) =>
+    (await fetch(url+path,{method:'POST',headers:{...nativeHeaders,authorization:'Bearer '+auth},body:JSON.stringify(body)})).json()
+  for (const role of ['admin','viewer']) {
+    const {code} = await post('/v1/pairing-codes',{role},token)
+    const {access} = await post('/v1/pair',{code,name:'iPhone'},'')
+    const {result} = await post('/v1/command',{action:'packs',args:{ownerChatDirectory:true}},access)
+    assert.equal(containsWorkshop(result),role === 'admin')
+  }
 })
 
 test('Pack color defaults are stable and an explicit choice survives restart and stays scoped', t => {
