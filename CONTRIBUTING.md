@@ -189,6 +189,21 @@ Run `npm run check` for the TypeScript check and `npm test` for the repository t
 
 The desktop proofs drive Electron with Playwright. Check the proof's launch block for its profile, fixtures and provider before running it. Some use local Ollama or a signed-in account. A fixture proves Wolfpack's handling of the response. For a provider-specific incident, record which backend, model or remote revision you actually exercised. [Verification commands and provider prerequisites](docs/Guide.md#verify)
 
+## Add a command
+
+Every command a client can send has one entry in the `commands` table in `runtime/command-surface.ts`. Keep the table in alphabetical order.
+
+| Field | Meaning |
+| --- | --- |
+| `surface` | `runtime` for any trusted client, `shell` for the desktop shell's own native work (needs the control credential), `both`, or `internal` for a command only wolfpackd sends. |
+| `role` | The least device role that may send it: `viewer`, `member`, `operator` or `admin`. Required unless the surface is `internal`. |
+| `read` | Set to `true` for a read-only command. It is not audited as a write. |
+| `drainRead` | Set to `true` if the command must still answer during a deployment drain. |
+
+The handler goes in `runtime/commands/`, in the stage that matches what it needs. The stages run in this order: `global.ts` before a Pack is chosen, `pack.ts` with the Pack as `p`, `thread.ts` after the named thread is confirmed active, and `transaction.ts` inside one Pack transaction. A stage returns `unhandled` for a command that belongs to a later one. Shared runtime state reaches a handler as `rt`, the `RuntimeContext` in `runtime/commands/context.ts`; `rt.workshop`, `rt.commandCenter`, `rt.discovery` and `rt.foreground` read and assign the runtime's live values.
+
+`server/roles.ts`, the surface sets and the runtime's drain list all derive from this table. Do not add the name anywhere else. Run `node --test tests/command-registry.test.ts`.
+
 ## Debug where the state changes
 
 - **An agent lacks context.** Check the Pack's file preview, the member's selected briefs and the recorded workspace manifest for the turn. A linked file is read again when the next run starts. The Pack brief has a 16 KiB limit. Additional member files each have the same limit, with a 48 KiB combined limit. Keep detailed material here and read it through the indexed source.

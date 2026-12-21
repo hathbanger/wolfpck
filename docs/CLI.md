@@ -60,7 +60,7 @@ With `--json`, `chat --wait` prints `{ pack, thread, key, accepted, task, code, 
 
 ## Any action: `actions` and `run`
 
-`wolfpackctl actions` lists every action wolfpackd accepts, the minimum device role it requires and its route. `command` actions go to `POST /v1/command`. `desktop` actions are the shell commands on `POST /v1/desktop/command`. The source of truth is `runtime/command-surface.ts` and `server/roles.ts`. The handlers live in `runtime/service.ts`, and most of them validate their own arguments there.
+`wolfpackctl actions` lists every action wolfpackd accepts, the minimum device role it requires and its route. `command` actions go to `POST /v1/command`. `desktop` actions are the shell commands on `POST /v1/desktop/command`. The source of truth is the `commands` table in `runtime/command-surface.ts`: one entry per command with its surface, least role, read flag and drain flag. `server/roles.ts` derives its lists from that table. The handlers live in `runtime/commands/`, in the order the runtime checks them: `global.ts` (no Pack yet), `pack.ts` (one Pack), `thread.ts` (a named, active thread) and `transaction.ts` (one Pack transaction). Most of them validate their own arguments there. `runtime/service.ts` starts the runtime and passes its shared state to them as the `RuntimeContext` in `runtime/commands/context.ts`.
 
 ```sh
 wolfpackctl run <action> [--pack <name|id>] [--arg key=value]... [--json-args '<json>'|@file|-] [--timeout <s>]

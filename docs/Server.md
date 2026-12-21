@@ -138,9 +138,9 @@ Every control ships permissive, so an existing install behaves as before until t
 
 | Role | May |
 | --- | --- |
-| `viewer` | Read-only runtime commands (`readCommands` in `server/roles.ts`, for example `snapshot`, `packs`, `conversationState`) and the event stream. |
+| `viewer` | Read-only runtime commands (entries with `role: 'viewer'` in the `commands` table of `runtime/command-surface.ts`, for example `snapshot`, `packs`, `conversationState`) and the event stream. |
 | `member` | Every other runtime command except Pack setup, plus app frames, downloads, interviews, secrets requests and resume. |
-| `operator` | Pack, toolkit and automation setup (`operatorCommands`), and the folder browser. Devices paired before Phase 0 become `operator`, the same rights they had. New pairings default to `operator`. |
+| `operator` | Pack, toolkit and automation setup (entries with `role: 'operator'`), and the folder browser. Devices paired before Phase 0 become `operator`, the same rights they had. New pairings default to `operator`. |
 | `admin` | Pairing codes, device roles and revocation, access settings, the audit log and backups. |
 
 Electron-only routes (`/v1/desktop/command`, `/v1/broker/:id`, `/v1/console/*`) still require the control credential itself, whatever the role. A denied command is 403 `This device's role (<role>) cannot run <action>`.
@@ -600,7 +600,7 @@ In a group chat the desktop folds each run of consecutive code-tool results (`co
 | `runtime/council-watch.ts` | Watch link storage: create, list and revoke (`councilWatchCreate`, `councilWatchList`, `councilWatchRevoke`). |
 | `runtime/pages.ts`, `runtime/page-schema.ts` | The page format agents publish, storage, listing and revocation. |
 | `runtime/broker.ts` | Provider, connector and verification calls. Shared by the server and tests. |
-| `runtime/command-surface.ts` | The commands a client may send. |
+| `runtime/command-surface.ts` | The `commands` table: every command a client may send, with its surface, least role, read flag and drain flag. Add a command here; `server/roles.ts` and the runtime's drain list derive from it. |
 | `runtime/host.ts` | `forkHost` (the old fork entry) and `localHost` (in-process, used by the server). |
 | `desktop/wolfpackd.cjs` | The desktop's connection to the server. |
 | `runtime/key-custody.ts` | The one-time move of secrets older desktop versions sealed with safeStorage. |
