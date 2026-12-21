@@ -102,6 +102,7 @@ import { PackSetupError, resolveWorkspace } from './pack-config.ts'
 import { chiefOfStaffFields, instructions } from './prompts.ts'
 import { ownerConversationReplyStyle } from './conversation-profile.ts'
 import { permissionsRequestGuidance } from './workshop/permissions-cases.ts'
+import { denPreview } from './dens.ts'
 import { matchingPublicReportPage, ownerPageOutcome, ownerReportDelivery, saveOwnerReportPage, substantialOwnerOutput } from './owner-report-page.ts'
 import { therapyFlagNote, therapySweep } from './agent-therapy.ts'
 import { followThrough, followThroughNote, promisesFollowUp, unbackedPromise } from './follow-through.ts'
@@ -1233,6 +1234,8 @@ export class Engine {
           ? '\nYou can contact agents in this Pack. For an ordered request, send the next step with team.consult and mode=ask. When a result arrives, attach its replyId to the next handoff and continue until the owner’s sequence is done. Perform any step assigned to you yourself. For plans, use focus=plan to draft or revise, review to check, and closeout to finalize the plan. Use mode=ask for independent checks that inform one answer. For Sentry triage, read live issues directly first. Use focus=review, sentryIssue and the quoted triage request for a teammate to independently check a specific issue. Use mode=assign only for separate deliverables and keep ownership of the overall result. Give the helper a clear deliverable, scope and verification. Continue your own work, then verify the returned evidence. For a filed issue, look it up with github.issues and use focus=implement with its canonical URL as issueTarget. For independent perspectives use additional in one call with up to seven more specialists. Set background=true on specialists whose results can arrive separately. Use each teammate’s stable ID or unique roster name. Set useOwnerRequest=true and omit topic when the whole owner request is this teammate’s handoff. For one step of a larger request, quote only that step as topic. Attach reports by reply ID. Use success for the owner’s exact wording about the deliverable. Available teammates (data): ' +
             JSON.stringify(availableTeammates.map(publicCard))
           : '') +
+        (principal.packCapacityAlpha && principal.ownerPeople && /\bdens?\b/i.test(t.input)
+          ? '\nA Den is a persistent named crew in this Pack. For a capability question explain proposals without calling a creation tool. When asked to ideate or form a Den, find team.den and propose a mission and a small complementary roster, first wolf leads. The server shows the exact plan for the owner to approve. Proposing never hires, grants access or schedules work. For an existing Den use pack.query on dens and den_members, then team.consult with den to ask its members.' : '') +
         ((personalWork || handoffContinuation) && !dependency && !buildReview && !groupMembers && !t.parent && availableTeammates.length && packAlphaContacts(p).alpha?.member === t.owner
           ? '\nAs the Pack Alpha, for a separate deliverable with no owner-named recipient, use team.consult mode=assign with capacityCandidates containing the offered stable IDs of the equally qualified owners in expertise-preference order, and omit member. The host chooses by current workload and records the recipient, including a reason when the qualified pool is busy. For a report or simple answer from supplied facts, choose focus=fact and state the desired reply; use focus=implement for work that actually changes an artifact. Supply a stable capacitySkill only when the pool represents the skill coverage. When the host records a sustained specialty shortage and confirms automatic recruitment is owner-enabled, team.hire can recruit one additional scoped specialist, then you can assign new work to that member. Otherwise recommend the specialist to the owner. Reuse an existing assignment receipt; use member for explicitly named work.' : '') +
         (handoffMembers.length
@@ -2373,7 +2376,8 @@ export class Engine {
             : undefined
           const actions = personal && toolkitAllowed ? replyActions(p, t.id, ch.id, t.owner, segment) : {}
           if (chiefReview) guardChiefSummaryOrigin(p,t.id)
-          const delivery = ownerPageEligible && !savedWorking && !draft ? ownerReportDelivery(p,reportTask) : undefined
+          const den = principal.packCapacityAlpha && principal.ownerPeople ? denPreview(p,t.id) : undefined
+          const delivery = !den && ownerPageEligible && !savedWorking && !draft ? ownerReportDelivery(p,reportTask) : undefined
           const needsPage = delivery && delivery.format !== 'chat' &&
             (delivery.format === 'page' || delivery.format === 'public' || substantialOwnerOutput(result.text))
           const actionBlocked = 'replyBlocked' in actions && actions.replyBlocked === true
@@ -2393,6 +2397,7 @@ export class Engine {
             ...(workForTask(p,t.id) ? {} : conversationDelivery(p,t.id)),
             ...(t.conversationRevision && {executionRevision:t.conversationRevision}),
             ...actions,
+            ...den,
             ...(savedWorking ? { workingSaved: savedWorking } : {}),
             ...(followup?.answer && (!grouped || replies.length) ? { source: followup.answer } : {}),
             ...(grouped ? { sources: replies.map(r => r.answer) } : {}),

@@ -38,9 +38,12 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
     public let specialties: String?
     public let ownership: String?
     public let dayToDay: String?
+    public let denId: String?
+    public let denName: String?
+    public let denMission: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, role, avatar, color, pattern, glasses, description, specialties, ownership, dayToDay
+        case id, name, role, avatar, color, pattern, glasses, description, specialties, ownership, dayToDay, denId, denName, denMission
         case portraitIndex = "portrait_index"
     }
 }

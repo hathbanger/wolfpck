@@ -34,6 +34,7 @@ import { taskTraceSchema } from './task-trace.ts'
 import { watchMergeRequestSchema } from './apps/watch-merge.ts'
 import { issueBatchMigration, serialIssueBatchSchema, issueBuildLimit, prJobDraftSchema } from './issue-batches.ts'
 import { telegramOwnerMigration } from './telegram-owner.ts'
+import { denSchema } from './den-schema.ts'
 import { packExtensionsSchema } from './extensions/installed.ts'
 import { slackConversationMigration } from './slack-dm.ts'
 import { migrateIssueBuildWorkflow, wakeCompletedBuildReview } from './issue-autonomy.ts'
@@ -522,7 +523,6 @@ export class Pack {
       this.db.exec(`CREATE INDEX IF NOT EXISTS conversation_roots ON roots(coalesce(context_root,id));
         CREATE VIEW IF NOT EXISTS conversation_roots_view AS SELECT id,coalesce(context_root,id) context FROM roots;
         CREATE TABLE IF NOT EXISTS kit_homebase_index(id INTEGER PRIMARY KEY CHECK(id=1),path TEXT NOT NULL,source TEXT REFERENCES kit_sources ON DELETE SET NULL,automatic INTEGER NOT NULL DEFAULT 0,excluded INTEGER NOT NULL DEFAULT 0,issue TEXT);
-        CREATE TABLE IF NOT EXISTS kit_source_failures(invocation TEXT PRIMARY KEY, task TEXT NOT NULL, source TEXT NOT NULL, path TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL, tool TEXT NOT NULL, audience TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS kit_graph_snapshot(source TEXT PRIMARY KEY REFERENCES kit_sources ON DELETE CASCADE,signature TEXT NOT NULL,revision TEXT NOT NULL,model TEXT,files INTEGER NOT NULL,embedded INTEGER NOT NULL,projects TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS kit_graph_failures(source TEXT PRIMARY KEY REFERENCES kit_sources ON DELETE CASCADE,issue TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS kit_graph_edges(source TEXT REFERENCES kit_sources ON DELETE CASCADE,a TEXT NOT NULL,b TEXT NOT NULL,relation TEXT NOT NULL,origin TEXT NOT NULL,detail TEXT NOT NULL);
@@ -833,6 +833,9 @@ export class Pack {
     this.db.exec('create table if not exists pack_alpha(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
     this.db.exec('create table if not exists pack_second(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
     this.db.exec('create table if not exists pack_capacity_hiring(member text primary key references agents(id), singleton integer not null unique check(singleton=1))')
+    // Some long-lived Packs were already past v38 when source failure receipts were added.
+    this.db.exec('CREATE TABLE IF NOT EXISTS kit_source_failures(invocation TEXT PRIMARY KEY, task TEXT NOT NULL, source TEXT NOT NULL, path TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL, tool TEXT NOT NULL, audience TEXT NOT NULL);')
+    this.db.exec(denSchema)
     this.db.exec(publicIssueHandoffSchema)
     this.db.exec(packOutcomesSchema)
     this.db.exec("create index if not exists kit_evidence_expiry on kit_evidence(expires); create index if not exists tasks_by_state on tasks(state); create index if not exists kit_activity_queued on kit_activity(outcome) where outcome='queued'")

@@ -74,7 +74,7 @@ export function routineHandoffOrigin(p: Pack, task: string, resource: 'team.cons
 
 export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 100) {
   return p.rows(
-    `select r.id,r.thread,r.member,a.name,r.instruction,coalesce(c.every_minutes,r.every_minutes) everyMinutes,
+    `select r.id,r.thread,r.member,a.name,r.instruction,(select den from den_routines where routine=r.id) den,coalesce(c.every_minutes,r.every_minutes) everyMinutes,
     r.occurrences,r.next_at nextAt,
     s.clock localClock,s.zone timeZone,json_extract(s.destination,'$.name') slackChannel,
     (select d.state from slack_report_deliveries d where d.tick=last.id) slackDelivery,

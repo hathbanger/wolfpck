@@ -45,6 +45,19 @@ export function saveSidebarDen(pack: string, den: SidebarDenLayout, storage?: De
   }
 }
 
+// Shared placement is the default. Keep local moves and fold state personal.
+export function withPackDens(layout: SidebarDenLayout, wolves: {id:string;denId?:string;denName?:string}[]): SidebarDenLayout {
+  const dens = new Map(layout.dens.map(d=>[d.id,d]))
+  const placements = {...layout.placements}
+  for (const {id,denId,denName} of wolves) {
+    if (!denId || !denName) continue
+    const key = 'pack-'+denId
+    dens.set(key,{id:key,name:denName,collapsed:dens.get(key)?.collapsed ?? false})
+    if (!Object.hasOwn(placements,id)) placements[id] = key
+  }
+  return {...layout,dens:[...dens.values()],placements}
+}
+
 export function addSidebarDen(layout: SidebarDenLayout, name: string): SidebarDenLayout {
   const trimmed = name.trim()
   if (!trimmed) return layout

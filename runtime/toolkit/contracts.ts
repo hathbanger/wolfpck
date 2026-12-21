@@ -1,3 +1,4 @@
+import { denPlan } from '../den-schema.ts'
 import { modelEvaluationInput } from '../workshop/model-evaluation-schema.ts'
 import { expectationSchema } from '../therapy-schema.ts'
 import { swarmPostInput, swarmReadInput } from './swarm-contract.ts'
@@ -86,14 +87,14 @@ export const scheduledWorkWatchInput = z.strictObject({
   evidence:workWatchReportFields.evidence.describe('Top-level result IDs of successful current reads. Done requires one or more. An unshared-source preflight can only support blocked.'),
 })
 export const scheduledWorkWatchDescription = 'Report the current scheduled watch. Observation: at most 700 characters. Each stable fact: at most 200 characters. Evidence: at most 12 current receipt IDs.'
-const teammateMember = z.string().trim().min(1).max(160).describe('Eligible member ID or unique case-insensitive name.')
+const teammateMember = z.string().trim().min(1).max(160).describe('Eligible ID or unique name.')
 const specialist = z.strictObject({
   member: teammateMember,
-  background: z.boolean().optional().describe('Run independently and deliver the reply as it arrives when current work can proceed.'),
+  background: z.boolean().optional().describe('Work independently and report back.'),
   topic: z.string().trim().min(2).max(8000).optional().describe('Exact excerpt from the request or brief. Attach reports by reply ID.'),
-  useOwnerRequest: z.literal(true).optional().describe('In personal chat, use the whole owner request. Omit topic.'),
+  useOwnerRequest: z.literal(true).optional().describe('Whole personal chat request. Omit topic.'),
   focus: z.enum(['recommendation', 'constraint', 'fact', 'review', 'implement', 'revision', 'plan', 'closeout']),
-  replyId: z.uuid().optional().describe('Offered prior reply or handoff result ID. The specialist receives that exact reply.'),
+  replyId: z.uuid().optional().describe('Attach an offered reply or handoff result by ID.'),
   sentryIssue: z.string().max(500).optional().describe('With focus=review, an issue URL returned by sentry.issues on this task. Use mode=ask.'),
   issueTarget: z.string().max(500).optional().describe('Implementation issue URL from the owner or github.issues on this assignment. The specialist opens it and verifies filed criteria.'),
   reviewTarget: z.string().max(300).optional().describe('PR URL inspected or opened on this turn for the owner-requested published review by this specialist.'),
@@ -256,6 +257,7 @@ export const catalog = {
       request:z.string().trim().min(1).max(4000).optional(),criteria:z.string().trim().min(1).max(800).optional(),assignment:z.uuid().optional(),
       question:z.string().trim().min(1).max(3000).optional(),all:z.literal(true).optional(),includeForwarded:z.literal(true).optional()}),timeoutMs:300000},
   'team.ask_owner': tool('Team','Wolfpack','ask','Ask one short question only when safe progress requires an owner-only decision, exact fact, or approval. Check prior decisions, receipts and authorized sources first. Recover missing evidence when possible. For optional details, state your assumption and continue. Put your best verified answer and its limits in answer; it posts first. For confirmations name each exact action and target, include a decline, and label choices in order. Include exact PRs and base in merge context. Toolkit Sources: only if a failed read offers a source wait, set sourceBlocker to its invocation ID to wait for the existing homebase instead of posting another approval question. Otherwise offer Yes and No; Yes requires rechecking workspace access, and No stops that path. Offer 2–3 feasible answers as one-tap choices, best first. For facts include likely candidates; use free text only if none. Isolated issue builds ask the backlog lead when available.',{sourceBlocker:z.uuid().optional(),answer:z.string().trim().min(1).max(1500).optional(),context:z.string().trim().min(1).max(1800).optional(),nextStep:z.string().trim().min(1).max(240).optional(),question:z.string().trim().min(1).max(300),answers:z.array(z.string().trim().min(1).max(160)).min(2).max(4).optional(),answerLabels:z.array(z.string().trim().min(1).max(32)).min(2).max(4).optional()}),
+  'team.den': tool('Team','Pack','propose','Pack Alpha only. Propose a named Den within this Pack for owner review. Give a mission and 1–8 wolves in lead-first order. Use current names and IDs for existing wolves or names and roles for new ones. The owner creates the Den from the preview. No hiring, scheduling or sending happens on proposal.',denPlan.shape),
   'team.hire': tool('Team','Pack','hire','Pack Alpha: hire one specialist from a verified shortage if owner-enabled. Inherit the selected model and both agents’ access restrictions. Retries reuse the hire.', {
     skill:z.string().regex(/^[a-z][a-z0-9-]{1,39}$/u),name:z.string().trim().min(2).max(60).regex(/^[^\u0000-\u001f\u007f]+$/u),role:z.string().trim().min(10).max(1200),
   }),
@@ -267,6 +269,7 @@ export const catalog = {
     {
       ...specialist.shape,
       member: teammateMember.optional(),
+      den: z.string().trim().min(1).max(60).optional().describe('Ask every wolf by Den ID or name.'),
       capacityCandidates: z.array(z.uuid()).min(1).max(8).optional().describe('Alpha assign: equally qualified offered IDs in expertise order. Omit member.'),
       capacitySkill: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/u).optional().describe('Stable skill slug for a complete capacity pool.'),
       mode:z.enum(['ask','assign']).optional(),
@@ -714,7 +717,7 @@ export function explicitlyReadOnly(objective: string) {
 const readOnlyBlockedTools = new Set<ToolId>([
   'agentmail.send', 'connections.send', 'pages.publish', 'council.convene',
   'workspace.edit', 'workspace.push', 'builders.retry', 'apps.delegate', 'pack.handoff',
-  'team.leave_message', 'chat.live_message', 'people.suggest', 'people.remember', 'people.invite', 'slack.dm', 'work.artifact_publish', 'team.hire', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit',
+  'team.leave_message', 'chat.live_message', 'people.suggest', 'people.remember', 'people.invite', 'slack.dm', 'work.artifact_publish', 'team.den', 'team.hire', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit',
 ])
 
 // Mixed tools keep their inspection operations. Every dispatch uses this same policy.
@@ -771,6 +774,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (c.workshopModelReview && !modelReviewTools.has(t)) return false
   if (c.readOnlyScope === 'task' && readOnlyBlockedTools.has(t)) return false
   if (c.teammateChoiceReview && !teammateReviewTools.has(t)) return false
+  if (t==='team.den') return c.ownerPeople===true && !c.telegramOwnerRepository && !c.chiefStaff && sessionAllows(c,'team.hire')
   if (t==='team.hire') return c.actor==='agent' && c.packCapacityAlpha===true && c.privateAccess && !c.scheduled && !c.readOnlyTask && !readOnlyEffects(c) && !c.goalRecipient && !c.workHandoff && !c.externalConversation && !c.telegramGuestLevel && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft && !c.issueBuild && !c.batchRepair && !c.batchReview && !c.buildConversation && !c.publicIssueOnly
   if (t==='workshop.permissions') return c.actor==='agent' && !!c.permissionsRole && c.privateAccess && !c.telegramGuestLevel && !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft && !c.issueBuild && !c.batchRepair && !c.batchReview && !c.buildConversation
   if (c.permissionsRole==='resident') return ['toolkit.list','toolkit.check','team.ask_owner','work.proof','work.brief'].includes(t)
@@ -1056,6 +1060,7 @@ export const outputs: Record<ToolId, z.ZodType> = {
   'pack.handoff': z.record(z.string(),z.unknown()),
   'chief.staff': z.record(z.string(),z.unknown()),
   'team.ask_owner': z.union([z.object({card:str}),z.object({build:str,child:str.optional(),thread:str.optional()})]),
+  'team.den': z.object({code:str,plan:denPlan}),
   'team.hire': z.object({member:str,name:str,thread:str,skill:str,shortage:str,reused:z.boolean()}),
   'team.consult': z.object({ child: str, thread: str, mode:z.literal('assign').optional(), additional: z.array(z.object({child:str,thread:str})).optional() }),
   'toolkit.check':object,

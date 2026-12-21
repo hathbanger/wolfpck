@@ -95,10 +95,11 @@ import { acceptSentryPrReviewReceipt } from './sentry-pr-reviews.ts'
 import { chiefReleaseGoalCommand, syncChiefReleaseGoals } from './chief-release-goals.ts'
 import { chiefTaskAmendment, isChiefTaskAmendment } from './chief-task-amendments.ts'
 import { continueOwnerGoal, namedOwnerGoal, registerOwnerGoal } from './durable-goals.ts'
+import { acceptDen, addressDen, bindDenMessage, createDen, denApproval, packDens } from './dens.ts'
 import { dispatchReleaseGoal, isReleaseGoalCommand, releaseGoalCommand } from './release-goals.ts'
 import { chatRoutineList, closeStaleRoutineTicks, dispatchChatRoutine, stopChatRoutine } from './chat-routines.ts'
 import { checkWorkWatchNow } from './work-watches.ts'
-import { controlOwnerRoutine, createOwnerRoutine } from './owner-routines.ts'
+import { controlOwnerRoutine, createOwnerRoutine, createDenRoutines } from './owner-routines.ts'
 import { acceptSlackReportRequest, loadSlackReportRecovery, slackReportIngress } from './slack-report-ingress.ts'
 import { settleSlackReport, slackReportConnector, slackReportDestination, slackReportJobs, slackReportOutcome, slackReportQueue } from './slack-report-routines.ts'
 import { githubRoutine, sentryRoutine } from './routine-kinds.ts'
@@ -111,7 +112,7 @@ import {startManagement,connection} from './management.ts'
 import { terminalChat } from './terminal-chat.ts'
 import { markOperatorSend } from './operator-lane.ts'
 import { endHearing, hearingSnapshot, openHearing } from './council-hearing.ts'
-import { archivedGroups, endGroupGuest, formats as groupFormats, onBuildProgress, groupRoomSnapshot, groupWelcome, guestCall, guestPeerMessage, inviteGroupGuest, setGroupAppearance, setGroupArchived, setGroupFormat } from './group-room.ts'
+import { archivedGroups, endGroupGuest, formats as groupFormats, onBuildProgress, groupRoomSnapshot, createGroupThread, guestCall, guestPeerMessage, inviteGroupGuest, setGroupAppearance, setGroupArchived, setGroupFormat } from './group-room.ts'
 import { recoverRoutines, dispatchRoutine, routineState, routineChatState, saveRoutine, pauseRoutine } from './routines.ts'
 import { actOnGithubFinding, githubTriageReceipts } from './github-triage-actions.ts'
 import { workBrief, publicBrief } from './work-handoffs.ts'
@@ -773,7 +774,7 @@ function buildPackSnapshot(p: Pack, full = false) {
         'select member,path from member_instructions order by position',
       ),
       agents: p.rows(
-        "select a.id,a.name,a.avatar,a.role,a.binding,a.portrait_index,a.color,a.pattern,a.glasses,coalesce(x.specialties,'') specialties,coalesce(x.ownership,'') ownership,coalesce(x.description,'') description,coalesce(x.dayToDay,'') dayToDay,(select id from private_revisions r where r.member=a.id order by r.rowid desc limit 1) memory_version,(select id from working_revisions w where w.member=a.id order by rowid desc limit 1) working_version from roster_agents a left join teammate_profiles x on x.member=a.id order by a.portrait_index",
+        "select a.id,a.name,a.avatar,a.role,a.binding,a.portrait_index,a.color,a.pattern,a.glasses,d.id denId,d.name denName,d.mission denMission,coalesce(x.specialties,'') specialties,coalesce(x.ownership,'') ownership,coalesce(x.description,'') description,coalesce(x.dayToDay,'') dayToDay,(select id from private_revisions r where r.member=a.id order by r.rowid desc limit 1) memory_version,(select id from working_revisions w where w.member=a.id order by rowid desc limit 1) working_version from roster_agents a left join teammate_profiles x on x.member=a.id left join den_members dm on dm.member=a.id left join dens d on d.id=dm.den order by a.portrait_index",
       ).map(agent=>p===commandCenter && agent.id===chiefChat(p)?.member ? {...agent,chief:true} : agent),
       removed: p.rows(
         'select a.id,a.name,a.role,a.avatar,a.color,a.pattern,a.glasses,a.rowid-1 as portrait_index,m.removed_at from removed_members m join agents a on a.id=m.member order by m.removed_at desc',
@@ -1403,6 +1404,12 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     return task
   }
   if (action === 'routineSave') return saveRoutine(p,a.settings)
+  if (action === 'packDens' || action === 'denCreate' || action === 'denRoutineCreate') {
+    if (p===workshop || p.id===commandCenterPack) throw Error('Choose a project Pack.')
+    if (action==='packDens') return a.den===undefined ? packDens(p) : addressDen(p,str(a.den,60))
+    if (action==='denCreate') return p.tx(()=>createDen(p,uid(a.alpha),uid(a.request),a.plan))
+    return createDenRoutines(p,addressDen(p,str(a.den,60)),a.routine)
+  }
   if (action === 'routineCreate') return createOwnerRoutine(p,a.routine)
   if (action === 'workshopModelEvaluationRoutineCreate') return createOwnerRoutine(p,a.routine,Date.now(),true)
   if (action === 'routinePause') return pauseRoutine(p,z.boolean().parse(a.paused),Date.now(),a.routine)
@@ -2197,6 +2204,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     if (a.connectedOwner !== true) throw Error('Only the authenticated owner can authorize or recover an issue-scoped handoff.')
     return answerPublicIssue(p, uid(a.id), z.number().int().parse(a.version), str(a.answer, 2000))
   }
+  if (action === 'message' && a.den!==undefined && a.thread!==undefined) throw Error('Choose a Den or a chat, not both.')
   if (action === 'message' && typeof a.text === 'string' && typeof a.thread === 'string') {
     await attachCouncilIssues(p, a.thread, a.text)
     if (!a.replyTo && !a.copiedQuote && !a.recipient && !a.draft && a.text.trim() && opensRound(p, a.thread, a.text))
@@ -2270,23 +2278,7 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
             throw Error('This request already belongs to a different group.')
           return prior
         }
-        for (const id of members)
-          p.one('select id from active_agents where id=?', id)
-        const coordinator = p.one(
-            'select * from active_agents where id=?',
-            members[0],
-          ),
-          id = uuid()
-        p.run(
-          'insert into threads(id,owner,binding) values(?,?,?)',
-          id,
-          coordinator.id,
-          coordinator.binding,
-        )
-        p.run('insert into groups values(?,?)', id, roster)
-        if (title) p.run('insert into group_titles(thread,title,initial_title) values(?,?,?)', id, title, title)
-        if (format) p.run('insert into group_settings(thread,format,at) values(?,?,?)', id, format, Date.now())
-        groupWelcome(p, id)
+        const id = createGroupThread(p,members,title,format)
         if (key) p.run('insert into commands values(?,?)', key, id)
         return id
       }
@@ -2405,13 +2397,24 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
       case 'message':
       case 'slackDMMessage': {
         const slack = action === 'slackDMMessage'
-        const home = uid(a.thread)
+        if (a.den!==undefined && (slack || a.thread!==undefined || p===workshop || p.id===commandCenterPack))
+          throw Error('Choose a Den or a chat, not both.')
+        const den = a.den===undefined ? undefined : addressDen(p,str(a.den,60))
+        const home = den?.thread ?? uid(a.thread)
         if (p.id===commandCenterPack && chiefChat(p)?.thread===home)
           throw Error('Send the request from Chief’s chat in Command Center.')
         const thread = slack ? slackConversation(p, slackWorkspace.parse(a.team), home) : home
         if (!slack) p.one('select id from app_threads where id=?', thread)
         const key = uid(a.key)
         const text=str(a.text)
+        bindDenMessage(p,key,thread,text,den?.id)
+        const approval = denApproval.exec(text)
+        if (approval) {
+          if (slack || p===workshop || p.id===commandCenterPack || a.connectedOwner!==true || a.den!==undefined ||
+              a.draft || a.recipient || a.groupRecipient || a.appSelection || a.replyTo || a.copiedQuote || a.incomingShare || a.linkedMessage)
+            throw Error('Approve this proposal directly in the Alpha’s personal owner chat.')
+          return acceptDen(p,thread,key,text,approval[1])
+        }
         if (isReleaseGoalCommand(text)) {
           if (slack || a.connectedOwner !== true || a.draft || a.recipient || a.groupRecipient || a.appSelection)
             throw Error('Only the authenticated owner can manage a release goal from a personal chat.')

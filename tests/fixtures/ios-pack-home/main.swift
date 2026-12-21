@@ -3,7 +3,8 @@ import Foundation
 let now = Date(timeIntervalSince1970: 2_000_000_000)
 let agents = [Agent(id: "builder", name: "Builder", role: nil, avatar: nil, color: nil,
                     pattern: nil, glasses: nil, portraitIndex: nil, description: nil,
-                    specialties: nil, ownership: nil, dayToDay: nil)]
+                    specialties: nil, ownership: nil, dayToDay: nil,
+                    denId: "studio", denName: "Studio", denMission: "Test journeys")]
 let threads = [ChatThread(id: "chat", owner: "builder", peer: nil, root: nil),
                ChatThread(id: "private", owner: "builder", peer: "teammate", root: nil)]
 

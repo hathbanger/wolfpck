@@ -126,7 +126,7 @@ struct PackTeamView: View {
         let matching = members.filter { member in
             guard !term.isEmpty else { return true }
             guard let profile = profiles[member.id] else { return false }
-            return [profile.name, profile.description, profile.ownership, profile.specialties, profile.role]
+            return [profile.name, profile.description, profile.ownership, profile.specialties, profile.role, profile.denName, profile.denMission]
                 .compactMap { $0 }.contains { $0.localizedStandardContains(term) }
         }
         return VStack(spacing: 0) {
@@ -172,16 +172,28 @@ struct PackTeamView: View {
                         Text(matching.count == 1 ? "1 agent" : "\(matching.count) agents")
                             .font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
                             .foregroundStyle(palette.quiet)
-                        LazyVStack(spacing: 0) {
-                            ForEach(matching) { member in
-                                if member.id != matching.first?.id {
-                                    Rectangle().fill(palette.line).frame(height: 1).padding(.leading, 64)
+                        let sections = Dictionary(grouping: matching) { profiles[$0.id]?.denId ?? "" }
+                        ForEach(sections.keys.sorted(), id: \.self) { key in
+                            let wolves = sections[key] ?? []
+                            if let first = wolves.first, let profile = profiles[first.id], let name = profile.denName {
+                                Text(name)
+                                    .font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
+                                    .padding(.top, 6)
+                                if let mission = profile.denMission {
+                                    Text(mission).font(.subheadline).foregroundStyle(palette.quiet)
                                 }
-                                memberRow(member, profile: profiles[member.id], work: work[member.id] ?? [])
                             }
+                            LazyVStack(spacing: 0) {
+                                ForEach(wolves) { member in
+                                    if member.id != wolves.first?.id {
+                                        Rectangle().fill(palette.line).frame(height: 1).padding(.leading, 64)
+                                    }
+                                    memberRow(member, profile: profiles[member.id], work: work[member.id] ?? [])
+                                }
+                            }
+                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+                            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.line).allowsHitTesting(false) }
                         }
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
-                        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.line).allowsHitTesting(false) }
                     }
                     if !archived.isEmpty {
                         Button {

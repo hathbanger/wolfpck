@@ -24,7 +24,7 @@ export const runtimeCommands: ReadonlySet<string> = new Set(
   toolkitConfigureIntegration workHandoff agentWorkExamples toolkitProfiles toolkitReuse toolkitGraph
   toolkitState toolkitTest toolkitActivity taskTrace taskFeedActivity toolkitEvidence toolkitCancel toolkitInclude
   toolkitReindex toolkitRemove toolkitAccess toolkitSettings packs version discovery modelOptions register
-  group renameGroup agentInstructionOptions previewAgentInstruction memberInstructions createPack editPack packAlphaSet packSecondSet packThemeSet packCapacityHiringSet
+  packDens denCreate denRoutineCreate group renameGroup agentInstructionOptions previewAgentInstruction memberInstructions createPack editPack packAlphaSet packSecondSet packThemeSet packCapacityHiringSet
   packProjectOverview reviewReadySettings reviewReadySave reviewReadyAdopt issueRemote repositoryIssues repositoryIssueAction repositoryIssueDetail createDesignReview
   repositoryIssueOptions previewPackWorkspace importDesigns snapshot sync history messageSearch taskHistory notes readMemory saveMemory
   shareMemory knowledgeList projectDocs projectLibrary runbookPlan libraryRuns startRunbook

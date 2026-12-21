@@ -5,7 +5,7 @@ const words = (s: string) => new Set(s.split(/\s+/).filter(Boolean))
 
 // Read-only runtime commands. A viewer may send only these.
 export const readCommands = words(`
-  hostPermissions snapshot sync history messageSearch taskHistory packs commandCenter chiefForwardOptions peopleDirectory externalConversations externalForwardOptions version discovery modelOptions conversationState ownerInputState workshopState workshopCrewFeed workshopInfo agentArchiveImpact
+  packDens hostPermissions snapshot sync history messageSearch taskHistory packs commandCenter chiefForwardOptions peopleDirectory externalConversations externalForwardOptions version discovery modelOptions conversationState ownerInputState workshopState workshopCrewFeed workshopInfo agentArchiveImpact
   chiefIntakeOptions chiefIntakeSource chiefIntakeStatus
   workshopInspect workshopAuditState workshopDependencyState workshopDependencyItems routineState packPullRequestWatches packDashboard packNotificationCounts githubLinkStates deck
   toolkitState toolkitActivity taskTrace taskFeedActivity toolkitEvidence toolkitProfiles toolkitGraph toolkitIntegrations toolkitCodingSettings
@@ -29,6 +29,7 @@ export const operatorCommands = words(`
 `)
 
 export function roleFor(action: string, pack?: unknown): Role {
+  if (action==='denCreate' || action==='denRoutineCreate') return 'admin'
   if (action.startsWith('therapy')) return 'admin'
   if (action === 'subscriptionRecoverySet' || action === 'modelPlacementSet' || action === 'workshopModelEvaluationRoutineCreate') return 'admin'
   if (action === 'ownerPageRead' || action === 'answerNotificationNotify' || action === 'packCapacityHiringSet') return 'admin'

@@ -776,3 +776,23 @@ Owner Pack commands take the task ID as `id`:
 - `taskPause {id, paused}` holds or releases admission for a task and its descendants. Siblings outside the branch are unaffected, and an independently paused descendant stays paused when its ancestor is released. Live attempts are stopped and accounted for; release admits a new attempt on the same task and budget, not a new job.
 - `taskWaitForEvent {id, token}` moves a queued task into a durable wait. Supply a stable UUID for the wait. The wait does not occupy a model execution slot.
 - `taskContinueFromEvent {id, token, text}` records the owner event and makes only the bound task eligible in one transaction. Retry with the same task, token and text to recover the original event ID. A mismatched token or conflicting payload is rejected. An event received during a pause is retained but cannot admit the task until its branch is released. A cancelled wait cannot be woken.
+
+## Pack Dens
+
+Ask a project Pack’s Alpha in personal chat to propose a Den. For example, “Propose a Den of three wolves to try our onboarding flow every day.” Review the named lead, mission and each existing or new member, then choose **Create Den** within seven days. The authenticated owner approves exactly that plan. Scheduling is a separate action. Sidebar layout changes stay local to each device.
+
+One Den has a stable ID and a unique name within its Pack. The first member leads. A single wolf keeps their personal thread. A crew of two to eight gets a work group. A wolf can belong to one shared Den. Every member keeps their individual chat and tool restrictions. Archiving the group or removing a member prevents new commands to that Den until restored.
+
+Use the same Pack and request key when retrying a message. The following commands show the roster and send one message to its chat. Replace the sample names and save the generated key before sending.
+
+```sh
+wolfpackctl run packDens --pack Studio --arg den="Daily UX"
+request=$(uuidgen)
+wolfpackctl run message --pack Studio --arg den="Daily UX" --arg key="$request" --arg text="Review today's onboarding friction together."
+```
+
+- Omit `den` on `packDens` to list all Dens. Otherwise use the exact name (case insensitive) or ID. The owner can also call `denCreate` with the current `alpha` member ID, a stable `request` UUID and a `plan` containing `name`, `mission` and ordered `wolves`. Supply `name` and `member` for existing agents or `name` and `role` for new ones.
+- Agents can ask each eligible colleague for a separate answer with `team.consult` using `den`, `mode="ask"`, `focus` and `topic` or `useOwnerRequest`. The sender is excluded.
+- To set a routine for every current member, call `denRoutineCreate` as admin with `den` and `routine` containing `instruction`, `everyMinutes`, `firstAt` (Unix milliseconds) and optional `occurrences`. All personal schedules are created together. Use `routineState` to find them by Den ID and the usual personal schedule controls to pause or stop them. Existing schedules are independent of group chat availability.
+
+Run `node --test tests/dens.test.ts` for server coverage. After the desktop build, run `node scripts/den-desktop-proof.ts` to check the proposal, approval and sidebar in a disposable profile.

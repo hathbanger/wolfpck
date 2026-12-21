@@ -65,7 +65,7 @@ export function directTools(ids: readonly string[]) {
   if (ids.length <= directLimit) return new Set(ids)
   return new Set(ids.filter(id => coreTools.has(id) || contextTools.has(id) || scopedSpecs.has(id as any) || extensionDirect(id) || id.startsWith('council.')).concat(toolFind, toolCall))
 }
-const discoveryOnly = new Set(['pack_team_hire', 'pack_people_lookup', 'pack_people_suggest', 'pack_people_remember', 'pack_people_invite', 'pack_work_artifact_publish', 'pack_work_artifact_read'])
+const discoveryOnly = new Set(['pack_team_den', 'pack_team_hire', 'pack_people_lookup', 'pack_people_suggest', 'pack_people_remember', 'pack_people_invite', 'pack_work_artifact_publish', 'pack_work_artifact_read'])
 export const catalogTools = specs.filter(tool => ![...scopedSpecs.values()].includes(tool) && !discoveryOnly.has(tool.name))
 export const dynamicTools = [...catalogTools.filter(tool => directTools(Object.keys(catalog)).has(registered(tool.name))), ...metaSpecs]
 type SessionTool = {

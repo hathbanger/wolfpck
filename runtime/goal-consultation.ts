@@ -16,6 +16,7 @@ import { reconcileSources } from './source-context.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { chiefAssignmentOrigin, chiefRequestsOwnerReport, chiefRequestsHostedReport } from './command-center.ts'
 import { pageLinks } from './pages.ts'
+import { addressDen } from './dens.ts'
 import { packAlphaContacts } from './command-center-home.ts'
 import { packWorkload, type MemberWorkload } from './pack-workload.ts'
 import {
@@ -488,6 +489,19 @@ export function prepareConsultation(
   if (builderQuestion !== undefined) {
     if (!build) throw new KitError('denied', 'This build has no active backlog lead.')
     args = {member:build.reviewer,focus:'constraint'}
+  }
+  if (args.den) {
+    if (args.member || args.capacityCandidates || args.additional || args.deliveryText || args.mode==='assign' ||
+        args.background || args.approval || args.issueTarget || args.reviewTarget || args.sentryIssue ||
+        build || dependency || appDraft || builderQuestion!==undefined || c.scheduled || !c.privateAccess)
+      throw new KitError('denied','Ask one Den a shared question in a personal chat, without other recipients or external actions.','context')
+    let den
+    try { den = addressDen(p,args.den) }
+    catch (e) { throw new KitError('failed',(e as Error).message) }
+    // Expand before building any child task. The normal checks still apply to every recipient.
+    const [lead,...others] = den.wolves.filter(w=>w.id!==c.member)
+    if (!lead) throw new KitError('denied','This Den has no other wolves to ask.','context')
+    args = {...args,member:lead.id,additional:others.map(w=>({...args,member:w.id}))}
   }
   if (args.capacityCandidates && (build || dependency || appDraft || builderQuestion !== undefined))
     throw new KitError('denied','Use the named recipient for this scoped assignment.','context')

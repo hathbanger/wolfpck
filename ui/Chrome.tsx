@@ -34,6 +34,7 @@ import { VersionTag } from './VersionTag'
 import { ActionMenu, type MenuAnchor } from './ActionMenu'
 import {
   addSidebarDen,
+  withPackDens,
   moveWolfToDen,
   readSidebarDen,
   saveSidebarDen,
@@ -224,7 +225,7 @@ export function Rail({
   const ordered = agents.slice().sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER))
   const [denByPack, setDenByPack] = useState(() => new Map<string, SidebarDenLayout>())
   const savedDen = useMemo(() => readSidebarDen(pack), [pack])
-  const layout = denByPack.get(pack) ?? savedDen
+  const layout = withPackDens(denByPack.get(pack) ?? savedDen, ordered.map(({id,denId,denName})=>({id,denId,denName})))
   const groups = sidebarWolfGroups(ordered, layout, (wolf) => wolf.id)
   const [wide, setWide] = useState(false)
   const [denName, setDenName] = useState<string | null>(null)
@@ -515,7 +516,7 @@ export function Rail({
                   <button
                     type="button"
                     className="rail-den"
-                    title={den.name}
+                    title={ordered.find(w=>'pack-'+w.denId===den.id)?.denMission || den.name}
                     aria-expanded={!den.collapsed}
                     aria-controls={listId}
                     onClick={() => updateDen(toggleSidebarDen(layout, den.id))}
@@ -772,6 +773,7 @@ export function Rail({
             setDenName(null)
           }}>
             <h2>Add Den</h2>
+            <p>This organizes your sidebar on this device. To create a shared Den, ask the Pack Alpha in chat.</p>
             <label>
               Den name
               <input autoFocus required value={denName} onChange={(e) => setDenName(e.target.value)} />

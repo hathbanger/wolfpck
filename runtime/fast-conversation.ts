@@ -151,6 +151,7 @@ export function acceptConversationMessage(
     usesAntigravity(p,thread) ||
     /^\/goal\s/i.test(text) ||
     requestsDesktopApp(text) ||
+    (options.peopleOwner && /\bdens?\b/i.test(text) && isPersonalAgentChat(p,thread)) ||
     permissionWorkIntent(p,thread,text) ||
     (!options.replyTo && !options.copiedQuote && requestsTrackedWork(text)) ||
     options.fresh ||

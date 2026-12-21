@@ -61,6 +61,7 @@ import { checkProjectDirectoryScope, inspectRepository, projectDirectory, reposi
 import { pushBranch } from './workspace-push.ts'
 import { commandSetupError, gitDirectories, listCommands, runCommand, type CommandWorkspace } from './computer.ts'
 import { describeInputError } from './input-errors.ts'
+import { proposeDen } from '../dens.ts'
 import { capacityHire, capacityHiringEnabled } from '../pack-capacity-hire.ts'
 import { packAlphaContacts, packSecondContacts } from '../command-center-home.ts'
 import { notificationAlphaChat, notificationAlpha } from '../notification-policy.ts'
@@ -1633,6 +1634,12 @@ export async function invoke(
       p.one("select id from app_builds where id=? and builder=? and thread=? and status in ('draft','failed')",a.draft,c.member,c.session)
       const child=consultTeammate(p,c,{member:a.member,topic:a.topic,focus:'recommendation'},key,{appDraft:a.draft})
       result.data=child;result.summary='Draft delegated to the selected Pack builder.';result.provenance=['task/'+child.child]
+      return result
+    }
+    if (t === 'team.den') {
+      const draft = proposeDen(p,c,a)
+      result.data = draft
+      result.summary = 'Den proposed. The exact roster and a Create Den action will appear with your reply. No wolves or schedules created.'
       return result
     }
     if (t === 'team.hire') {
@@ -3408,7 +3415,7 @@ export function summary(p: Pack, member?: string, prospective = false) {
     } else if (t.category === 'Project' && id!=='builders.list' && id!=='builders.retry') {
       const check=connectionRecord(p.rows('select tool,health,detail from kit_integrations where tool=?',id)[0])
       state = !storedWorkspace(p).homebase ? (id === 'github.issue_update' ? 'use a GitHub URL' : 'setup required') : id==='project.context' || check?.health==='ok' ? 'ready' : check?.health==='failed' ? 'failed' : check?.health==='setup_required' ? 'setup required' : 'check connection'
-    } else if (t.category === 'Team' && id !== 'routine.chat' && id !== 'chat.suggest_actions') {
+    } else if (t.category === 'Team' && id !== 'team.den' && id !== 'routine.chat' && id !== 'chat.suggest_actions') {
       if (members.length < (prospective ? 1 : 2)) state = 'needs teammate'
       else if (
         (member || prospective) &&

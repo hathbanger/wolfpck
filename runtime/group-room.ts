@@ -151,6 +151,29 @@ export function groupFormat(p: Pack, thread: string): GroupFormat {
 
 const coordinatorName = (p: Pack, thread: string) => names(p, members(p, thread).slice(0, 1))[0]?.name
 
+// Both normal groups and Den work groups use the same chat setup and welcome.
+export function createGroupThread(p: Pack, members: string[], title: string, format?: GroupFormat) {
+  const roster = JSON.stringify(members)
+  for (const id of members)
+    p.one('select id from active_agents where id=?', id)
+  const coordinator = p.one(
+      'select * from active_agents where id=?',
+      members[0],
+    ),
+    id = uuid()
+  p.run(
+    'insert into threads(id,owner,binding) values(?,?,?)',
+    id,
+    coordinator.id,
+    coordinator.binding,
+  )
+  p.run('insert into groups values(?,?)', id, roster)
+  if (title) p.run('insert into group_titles(thread,title,initial_title) values(?,?,?)', id, title, title)
+  if (format) p.run('insert into group_settings(thread,format,at) values(?,?,?)', id, format, Date.now())
+  groupWelcome(p, id)
+  return id
+}
+
 export function groupWelcome(p: Pack, thread: string) {
   const f = groupFormat(p, thread)
   return p.event(thread, null, 'system', 'outcome', { text: `${formatGuide(f, coordinatorName(p, thread))} Change the format in Group settings.`, groupFormat: f })
