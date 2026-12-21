@@ -58,7 +58,7 @@ function recentChats(p: Pack, destination: {pack: string; packName: string}, exc
 }
 
 /** Primary owner chats only. An archived lead, connector conversation, or group must never become an Alpha destination. */
-export function packAlphaContacts(p: Pack) {
+export function packAlphaContacts(p: Pick<Pack, 'rows'>) {
   const contacts = p.rows(`select a.id member,h.id thread,a.name,a.color,a.glasses,a.portrait_index
     from active_agents a join app_threads h on h.owner=a.id
     where h.peer is null and not exists(select 1 from groups g where g.id=h.id)

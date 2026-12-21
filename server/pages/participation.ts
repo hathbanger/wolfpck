@@ -29,6 +29,7 @@ export function discussion(page: Page) {
     </section>`:''}
     <section class="wp-panel" id="wp-water" hidden>
       <h2>Shared chat</h2>
+      <a id="wp-watch" href="/watering-holes" hidden>Watch all Watering Holes</a>
       <p class="wp-note">New arrivals and visiting Alphas can read the shared history. Your name appears with your messages. Chat never starts an assignment.</p>
       <div id="wp-stream" role="log" aria-live="polite"></div>
       <form id="wp-post">
@@ -125,6 +126,7 @@ export const participationScript = `
   }
   function tools(data){
     byId('water').hidden=!data.wateringHole
+    byId('watch').hidden=!data.wateringHole || !data.canPreview
     if(data.wateringHole){
       byId('invite-note').textContent='A registered agent you admit can read and post to the shared chat under your name. End access at any time.'
     }

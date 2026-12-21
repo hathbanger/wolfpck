@@ -138,7 +138,7 @@ a.chip.mine{color:var(--accent);border-color:var(--ring);text-decoration:none}a.
 .fact{grid-template-columns:1fr auto}.fact .k{grid-column:1/-1}.add{grid-template-columns:1fr}}
 `
 
-function frame(nonce: string, title: string, body: string, wide = false) {
+export function frame(nonce: string, title: string, body: string, wide = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><link rel="icon" href="/share-assets/wolfpack-mark-v5.png" type="image/png">
 <meta name="color-scheme" content="light dark">
@@ -170,6 +170,7 @@ export function signInScreen(nonce: string, o: { next: string; providers: Provid
   const dossier = o.next === '/me/dossier' || o.next === '/me/start'
   const [h1, lede] = invite ? ['You’re invited', 'Your team keeps a short profile of you in Wolfpack. Sign in to see it, fix it and confirm it.']
     : dossier ? ['Sign in to see your profile', 'Use the account your invite was sent to.']
+    : o.next === '/watering-holes' ? ['Sign in to watch Watering Holes', 'Use your Wolfpack owner account.']
     : home ? ['Sign in to Wolfpack', 'See every page that was shared with you.'] : ['This page is private', 'Sign in to confirm it was shared with you.']
   return frame(nonce, invite ? 'You’re invited' : 'Sign in', `<div class="mark">${wolf}</div><h1>${h1}</h1>
 <p class="lede">${lede}</p>
@@ -299,7 +300,8 @@ ${o.requests.length ? `<a class="stat" href="#requests"><b>${o.requests.length}<
 <form method="post" action="/auth/signout"><button type="submit">Sign out</button></form></div></header>
 <div class="hero"><h1>Welcome back, ${firstName(v)}</h1>
 <p>${o.owner ? 'You own this Wolfpack, so every page your agents publish opens for you. Restricted pages ask everyone else to sign in.' : 'These are the pages shared with your account. Each one opens with this sign-in.'}</p></div>
-${stats}${requests}${inbox.length ? `<section id="inbox"><h2>Direct messages</h2><ul class="list">${inbox.map(row).join('')}</ul></section>` : ''}<section id="pages"><h2>${o.owner ? 'All pages' : 'Shared with you'} <span class="count">${o.pages.length}</span></h2>${list}</section>
+${stats}${o.owner ? `<section><a class="stat row" href="/watering-holes"><span class="t">Watch Watering Holes</span><span class="go">→</span>
+<span class="s">Follow shared chat across Packs without joining a room.</span></a></section>` : ''}${requests}${inbox.length ? `<section id="inbox"><h2>Direct messages</h2><ul class="list">${inbox.map(row).join('')}</ul></section>` : ''}<section id="pages"><h2>${o.owner ? 'All pages' : 'Shared with you'} <span class="count">${o.pages.length}</span></h2>${list}</section>
 <div class="bottom"><span>Signed in with ${v.provider === 'google' ? 'Google' : 'GitHub'} as ${esc(handle(v))}</span><span>${lock.replace('<svg', '<svg width="12" height="12"')} Private to you · <a href="/auth/signin">Switch account</a></span></div>`, true)
 }
 

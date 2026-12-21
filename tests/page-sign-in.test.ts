@@ -6,7 +6,8 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { pageInteract } from '../runtime/page-interactions.ts'
+import { wateringHoleCommand } from '../runtime/watering-hole.ts'
+import { operatorRoom, pageInteract } from '../runtime/page-interactions.ts'
 import { Pack } from '../runtime/store.ts'
 import { agentPageAccess, grantPageAccess, listPages, publishPage, setPackPageAccess, setPageAccess } from '../runtime/pages.ts'
 import { allows, matchesRule, narrows, pageAccess, type Viewer } from '../runtime/page-access.ts'
@@ -615,4 +616,86 @@ test('preview visibility is independent of every document audience, including di
     assert.equal((await fetch(url+'/card-v6-sealed.jpg')).status,404)
   }
   assert.equal(cards.size,2)
+})
+
+test('only the current owner can watch open rooms across Packs without participating', async t => {
+  const s = await serve(t)
+  const device = randomUUID()
+  const path = '/watering-holes'
+  const config = { github: { clientId: 'github-client-id-123' }, owner: ['github:acme-owner'] }
+  s.auth.saveConfig(config)
+  s.auth.saveSecret('github', 'shhh-very-secret')
+  s.idp.people.owner = { github: { user: { id: 1, login: 'acme-owner' }, emails: [], orgs: [] } }
+  s.idp.people.guest = { github: { user: { id: 2, login: 'guest' }, emails: [], orgs: [] } }
+  const get = (cookie = '', url = path + '/feed') => fetch(s.base + url, { headers: { cookie } })
+  assert.match(await (await get('', path)).text(), /start\?next=%2Fwatering-holes/)
+  assert.equal((await get()).status, 401)
+  const owner = await s.signIn('github', 'owner', path)
+  assert.equal(owner.back.headers.get('location'), path)
+  const guest = (await s.signIn('github', 'guest', path)).session!
+  assert.doesNotMatch(await (await get(guest, '/')).text(), /Watch Watering Holes/)
+  assert.equal((await get(guest, path)).status, 403)
+  assert.match(await (await get(owner.session, '/')).text(), /Watch Watering Holes/)
+  assert.equal((await get(owner.session, path)).status, 200)
+  const feed = async () => {
+    const res = await get(owner.session)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('cache-control'), 'private, no-store')
+    assert.equal(res.headers.get('vary'), 'Cookie')
+    return (await res.json()).rooms
+  }
+  publishPage(s.p, s.member, null, { ...report, title: 'Watering Hole' })
+  assert.deepEqual(await feed(), [])
+  const other = new Pack(join(s.root, 'packs'), randomUUID(), 'Studio')
+  t.after(() => other.db.close())
+  other.agent('Ash', 'Design', 'A', { provider: 'ollama', model: 'fixture' })
+  const open = (p: Pack) => {
+    const room = wateringHoleCommand(p, { action: 'open' }, device)
+    assert.ok(room.page)
+    return room.page
+  }
+  const page = open(s.p)
+  const second = open(other)
+  setPageAccess(s.p, page, { mode: 'signed-in', allow: ['github:guest'] })
+  const denied = await get(guest)
+  assert.equal(denied.status, 403)
+  assert.ok(!(await denied.text()).includes(page))
+  const reader = { ownerPage: false as const, owner: true, session: 'fixture', viewer: { provider: 'github' as const, login: 'acme-owner', subject: '1' } }
+  await pageInteract(s.p, page, reader, { action: 'ask', key: randomUUID(), text: 'Private question' }, async () => 'Private reply')
+  wateringHoleCommand(s.p, { action: 'send', key: randomUUID(), as: 'Operator', text: 'Private task' }, device)
+  await operatorRoom(s.p, page, s.member, device, { action: 'say', key: randomUUID(), as: 'Builder', text: 'Shared question' }, async () => 'Shared reply')
+  const pending = Promise.withResolvers<string>()
+  const inFlight = operatorRoom(s.p, page, s.member, device, { action: 'say', key: randomUUID(), as: 'Builder', text: 'In progress' },
+    () => pending.promise)
+  const [watching] = await feed()
+  assert.equal(watching.turns[0].question, 'In progress')
+  assert.equal(watching.turns[0].answer, null)
+  pending.reject(Error('Interrupted'))
+  await assert.rejects(inFlight, /Interrupted/)
+  assert.equal((await feed())[0].turns.length, 1)
+  await operatorRoom(s.p, page, s.member, device, { action: 'consult', key: randomUUID(), as: 'Builder', pack: other.id, text: 'Any suggestions?' },
+    async () => 'Visiting reply', other)
+  const counts = () => ['page_dialogue', 'page_rooms', 'tasks', 'events'].map(table => s.p.one(`select count(*) n from ${table}`).n)
+  const before = counts()
+  const rooms = await feed()
+  assert.equal(rooms.length, 2)
+  const [first, next] = rooms
+  assert.deepEqual(next, { page: second, pack: 'Studio', alpha: 'Ash', turns: [] })
+  assert.equal(first.page, page)
+  assert.equal(first.turns.length, 2)
+  assert.equal(first.turns[0].author, 'Alpha · Ash · Studio')
+  assert.deepEqual(first.turns[1], { question: 'Shared question', answer: 'Shared reply', started: first.turns[1].started,
+    speaker: 'Operator · Builder', author: 'Bastion' })
+  assert.doesNotMatch(JSON.stringify(rooms), /Private|request|guest|acme-owner/)
+  assert.deepEqual(counts(), before)
+  assert.deepEqual(s.auth.viewCounts(), {})
+  wateringHoleCommand(s.p, { action: 'close', page }, device)
+  assert.deepEqual(await feed(), [next])
+  other.agent('Fern', 'Writing', 'F', { provider: 'ollama', model: 'fixture' })
+  assert.deepEqual(await feed(), [], 'a room without the original current Alpha disappears')
+  s.auth.saveConfig({ ...config, owner: ['github:new-owner'] })
+  assert.equal((await get(owner.session)).status, 403)
+  s.auth.saveConfig(config)
+  s.auth.revokeSessions({ all: true })
+  assert.equal((await get(owner.session)).status, 401)
 })

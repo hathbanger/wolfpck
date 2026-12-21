@@ -7,13 +7,40 @@ import { HttpError, readJson, log, type Req, type Res, type Route } from '../htt
 import { pageBody, pageLinks, type Page } from '../../runtime/pages.ts'
 import { roomVerifier } from '../../runtime/extensions/registry.ts'
 import type { AgentVerifier } from '../../runtime/extensions/api.ts'
-import { agentOperations } from '../../runtime/page-rooms.ts'
 import { pageOperation } from '../../runtime/page-interactions.ts'
+import { agentOperations } from '../../runtime/page-rooms.ts'
+import { packAlphaContacts } from '../../runtime/command-center-home.ts'
+import { pageRevision } from '../../runtime/page-work.ts'
 import { effectiveAccess } from '../../runtime/page-access.ts'
 import type { ListedPage, ViewerAuth } from '../viewer-auth/routes.ts'
 import { pageHtml, pageJson, pageMarkdown } from './render.ts'
 import { pageCard, pagePreview, pageTags } from './share-card.ts'
 import type { Insights } from '../insights.ts'
+
+// This connection is read-only. Take one snapshot of the host, access and
+// shared turns without opening a participant session or a Page view.
+function openRoom(db: DatabaseSync) {
+  db.exec('begin')
+  try {
+    const room = db.prepare(`select h.page,h.member,h.thread,g.body,g.access,p.name,p.page_access
+      from watering_holes h join pages g on g.token=h.page and g.member=h.member cross join pack p
+      where g.revoked is null order by h.opened desc limit 1`).get()
+    if (!room || effectiveAccess(room.access, room.page_access).mode !== 'signed-in') return
+    const alpha = packAlphaContacts({ rows: (sql, ...args) => db.prepare(sql).all(...args) }).alpha
+    if (!alpha || alpha.member !== room.member || alpha.thread !== room.thread) return
+    const page = String(room.page)
+    const revision = pageRevision(JSON.parse(String(room.body)), alpha.member)
+    const turns = db.prepare(`select d.started, t.speaker, d.question, coalesce(v.author,a.name) author, d.answer
+      from page_dialogue d join page_turns t using(page,reader,request) join agents a on a.id=d.member
+      left join watering_visits v on v.page=d.page and v.request=d.request
+      where d.page=? and d.member=? and d.reader='watering-hole' and t.revision=?
+      and (d.answer is not null or d.started>?)
+      order by d.rowid desc limit 50`).all(page, alpha.member, revision, Date.now() - 60_000)
+    return { page, pack: String(room.name), alpha: alpha.name, turns }
+  } finally {
+    db.exec('rollback')
+  }
+}
 
 export function pageStore(packsDir: string) {
   const dbs = new Map<string, DatabaseSync>()
@@ -48,6 +75,21 @@ export function pageStore(packsDir: string) {
         return { ...body.data, token, author: String(row.author), published: Number(row.published), pack: id,
           access: effectiveAccess(row.access, row.pack_access) }
       }
+    },
+    wateringHoles() {
+      if (!existsSync(packsDir)) return []
+      const rooms = []
+      for (const id of readdirSync(packsDir)) {
+        if (!existsSync(join(packsDir, id, 'state.sqlite'))) continue
+        try {
+          const room = openRoom(open(id))
+          if (room) rooms.push(room)
+        } catch {
+          // A Pack that has not upgraded or is unavailable must fail closed.
+          continue
+        }
+      }
+      return rooms.sort((a, b) => a.pack.localeCompare(b.pack))
     },
     list(): ListedPage[] {
       if (!existsSync(packsDir)) return []
@@ -201,5 +243,5 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
     return page?.pack && page.access ? { token, pack: page.pack, access: page.access } : undefined
   }
   return [agent,interact,['GET',cardRoute,card],['HEAD',cardRoute,card],['GET', /^\/p\/([a-f0-9]{48})(?:\.(md|json))?$/, serve],
-    ...(auth ? [...auth.publicRoutes, auth.requestRoute(auth.attach(pageFor, () => store.list())), ...auth.helloRoutes(auth.attach(pageFor, () => store.list()))] : [])]
+    ...(auth ? [...auth.watchRoutes(store.wateringHoles), ...auth.publicRoutes, auth.requestRoute(auth.attach(pageFor, () => store.list())), ...auth.helloRoutes(auth.attach(pageFor, () => store.list()))] : [])]
 }

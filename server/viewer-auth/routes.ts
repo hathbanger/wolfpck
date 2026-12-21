@@ -4,6 +4,7 @@ import { HttpError, json, readJson, sse, type Req, type Res, type Route } from '
 import { dossierInterviewer, interviewLimits, type InterviewClient } from './dossier-interview.ts'
 import { allows, audienceRule, matchesRule, type PageAccess, type Viewer } from '../../runtime/page-access.ts'
 import { authorizeUrl, completeSignIn, defaultEndpoints, jwksCache, SignInError, type Endpoints } from './providers.ts'
+import { watchScreen } from './watch.ts'
 import { decisionScreen, deniedScreen, dossierScreen, errorScreen, interviewScreen, type Nudge, homeScreen, requestedScreen, signedOutScreen, signInScreen, viewerBadge } from './screens.ts'
 import { planProfile, adoptViewer, claimPersonInvite, dossierInterview, DossierError, profileNudge, saveDossierInterview, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
 import { authConfig, providers, type Provider, type ViewerAuthStore } from './store.ts'
@@ -12,7 +13,7 @@ type Command = (action: string, args: Record<string, unknown>) => Promise<any>
 export type GatedPage = { token: string; pack: string; access: PageAccess }
 export type ListedPage = GatedPage & { title: string; summary?: string; author: string; published: number; packName: string }
 
-const pagePath = /^\/(?:p\/[a-f0-9]{48}|invite\/[A-Za-z0-9_-]{43}|me\/(?:dossier|start))$/
+const pagePath = /^\/(?:p\/[a-f0-9]{48}|invite\/[A-Za-z0-9_-]{43}|me\/(?:dossier|start)|watering-holes)$/
 const safeNext = (next: string | null) => (next && pagePath.test(next) ? next : '/')
 
 function readCookies(req: Req) {
@@ -172,6 +173,30 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
       html(res, 400, (n) => errorScreen(n, message, flow.next), [clear])
     }
   }
+
+  const watchRoutes = (rooms: () => unknown[]): Route[] => [
+    ['GET', /^\/watering-holes$/, (req, res) => {
+      const v = viewer(req)
+      res.setHeader('vary', 'Cookie')
+      if (!v) return html(res, 200, n => signInScreen(n, { next: '/watering-holes', providers: enabled() }))
+      if (!isOwner(v)) return html(res, 403, n => errorScreen(n, 'Only the Wolfpack owner can watch rooms.', '/watering-holes'))
+      html(res, 200, watchScreen, [], true)
+    }],
+    ['GET', /^\/watering-holes\/feed$/, (req, res) => {
+      const v = viewer(req)
+      res.setHeader('vary', 'Cookie')
+      res.setHeader('cache-control', 'private, no-store')
+      res.setHeader('x-content-type-options', 'nosniff')
+      res.setHeader('x-robots-tag', 'noindex, nofollow')
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+      if (!v || !isOwner(v)) {
+        res.statusCode = v ? 403 : 401
+        res.end(JSON.stringify({ error: 'Owner sign-in required' }))
+        return
+      }
+      res.end(JSON.stringify({ rooms: rooms() }))
+    }],
+  ]
 
   const publicRoutes: Route[] = [
     ['GET', /^\/(?:me)?$/, home],
@@ -435,7 +460,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     const v=session?.viewer
     if (v && allows(access,v,store.config().owner)) return { viewer:v, owner:isOwner(v), session:session.id }
   }
-  return { viewer, gate, participant, attach, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
+  return { viewer, gate, participant, attach, watchRoutes, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
 }
 
 export type ViewerAuth = ReturnType<typeof viewerAuth>
