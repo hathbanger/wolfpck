@@ -4,6 +4,8 @@ import { randomUUID as uuid } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { slackBridge, slackInbox } from '../server/slack.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { Pack } from '../runtime/store.ts'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
@@ -211,6 +213,104 @@ test('a paired owner can route a screenshot from an Alpha Slack channel; other c
   assert.ok(slackChannelReplies(pack,ownerScope,[fromOwner]).some(row=>row.text.includes('Latch') && row.text.includes('pack.query')))
   db.prepare('delete from slack_owners').run()
   assert.equal((await call(w,caseTask.principal,{action:'repair',member:'Rook',resource:'pack.query',enabled:false})).outcome,'denied')
+})
+
+test('a permission blocker stays private when the Alpha reopens the case in owner chat',async t=>{
+  const {pack,alpha,w,claim,call}=fixture(t)
+  const owner=claim(pack,pack.message(alpha,'Please check the blocked permission.'))
+  const opened=await call(pack,owner.principal,{action:'request',mode:'inspect'})
+  const item=opened.data as Row
+  const resident=claim(w,item.task)
+  const note='Internal fixture trace and provider details.'
+  const report=await call(w,resident.principal,{action:'report',request:note})
+  assert.equal((report.data as Row).blocker,note)
+  const status=await call(pack,owner.principal,{action:'status',case:item.case})
+  const publicStatus=(status.data as Row).cases[0].blocker
+  assert.match(publicStatus,/Inspection only/)
+  assert.doesNotMatch(JSON.stringify(status.data),/Internal fixture/)
+  const again=await call(pack,owner.principal,{action:'request'})
+  assert.equal((again.data as Row).blocker,publicStatus)
+  const updates=pack.rows("select json_extract(body,'$.text') text from events where thread=? and json_extract(body,'$.permissionCase')=?",alpha,item.case)
+  assert.deepEqual(updates.map(r=>r.text),['Latch · '+publicStatus])
+})
+
+test('Latch reports one receipt-based status per blocker to the original Slack thread',async t=>{
+  const {pack,alpha,w,claim,call,server}=fixture(t)
+  const channel={id:'C123',app:'A123',bot:'U123',repository:'example/widgets',access:'operator' as const,councils:[]}
+  const config={team:'T123',pack:pack.id,thread:alpha,channel,pairingHash:'0'.repeat(64),pairingExpires:1}
+  writeFileSync(join(server,'slack.json'),JSON.stringify(config),{mode:0o600})
+  writeFileSync(join(server,'slack-bot-token'),'xoxb-fixture',{mode:0o600})
+  writeFileSync(join(server,'slack-app-token'),'xapp-fixture',{mode:0o600})
+  const file=join(server,'server.sqlite'),inbox=slackInbox(file,config)
+  const db=new DatabaseSync(file)
+  db.prepare('insert into slack_owners values(?,?)').run(config.team,'UOWNER')
+  const expected=new Map<string,string>()
+  const scopes=new Map<string,Parameters<typeof slackChannelMessage>[1]>()
+  try {
+    for (const [mode,ts,status] of [
+      ['inspect','120.456','Latch · Inspection only. If a fix is needed, ask the Workshop Alpha to assign it. No retry message was sent.'],
+      ['repair','130.456','Latch · The permission case is blocked. Ask Latch to review the next step. No retry message was sent.'],
+    ]) {
+      const scope={team:config.team,thread:alpha,channel:channel.id,root:ts,app:channel.app,user:'UOWNER'}
+      const incoming={...scope,ts,text:'Fix the blocked tool permission.'}
+      assert.equal(inbox.receive(incoming),'queued')
+      const origin=slackChannelMessage(pack,scope,uuid(),incoming.text)!
+      inbox.accepted(inbox.queued()[0].key,origin)
+      const owner=claim(pack,pack.one('select task from events where id=?',origin).task)
+      const opened=await call(pack,owner.principal,{action:'request',mode})
+      assert.equal(opened.outcome,'ok',opened.summary)
+      pack.finish(owner.task,'completed')
+      const resident=claim(w,(opened.data as Row).task)
+      for (const diagnostic of ['private-trace-A','private-trace-B']) {
+        const report=await call(w,resident.principal,{action:'report',request:diagnostic})
+        assert.equal(report.outcome,'ok',report.summary)
+        assert.equal((report.data as Row).blocker,diagnostic)
+      }
+      w.finish(resident.task,'completed')
+      expected.set(ts,status)
+      scopes.set(origin,scope)
+      assert.equal(inbox.receive(incoming),'ignored')
+    }
+    assert.equal(w.rows('select 1 from workshop_permission_notifications').length,0)
+    assert.equal(w.rows('select 1 from workshop_permission_escalations').length,0)
+    assert.equal(w.rows('select 1 from workshop_permission_repairs').length,0)
+  } finally {inbox.close();db.close()}
+
+  const posts:Record<string,any>[]=[]
+  t.mock.method(globalThis,'WebSocket',function () {return Object.assign(new EventTarget(),{close(){}})})
+  t.mock.method(globalThis,'fetch',async(url:string,init?:RequestInit)=>{
+    if (url.endsWith('auth.test')) return Response.json({ok:true,team_id:config.team,user_id:channel.bot})
+    if (url.endsWith('apps.connections.open')) return Response.json({ok:true,url:'wss://fixture.slack.com'})
+    if (url.endsWith('reactions.add')) return Response.json({ok:true})
+    assert.ok(url.endsWith('chat.postMessage'))
+    posts.push(JSON.parse(String(init?.body)))
+    return Response.json({ok:true,channel:channel.id,ts:'150.'+String(posts.length).padStart(6,'0')})
+  })
+  let completedPasses=0
+  const startBridge=()=>slackBridge(server,async(action,args)=>{
+    if (action==='slackChannelReports') { completedPasses++;return [] }
+    assert.equal(action,'slackChannelReplies')
+    return (args.origins as string[]).flatMap(origin=>slackChannelReplies(pack,scopes.get(origin)!,[origin]))
+  },()=>true)
+  let bridge=startBridge()
+  try {
+    for(let i=0;i<120 && !completedPasses;i++) await delay(50)
+    assert.ok(completedPasses)
+    bridge.close()
+    completedPasses=0
+    bridge=startBridge()
+    for(let i=0;i<120 && !completedPasses;i++) await delay(50)
+    assert.ok(completedPasses)
+    assert.equal(posts.length,2)
+    for (const post of posts) {
+      assert.equal(post.channel,channel.id)
+      assert.equal(post.text,expected.get(post.thread_ts))
+      assert.doesNotMatch(JSON.stringify(post),/private-trace/)
+      expected.delete(post.thread_ts)
+    }
+    assert.equal(expected.size,0)
+    for(const [origin,scope] of scopes) assert.equal(slackChannelReplies(pack,scope,[origin]).length,1)
+  } finally {bridge.close()}
 })
 
 test('Latch can retry an unavailable Slack provider and sends once to the exact authorized connected DM',async t=>{
