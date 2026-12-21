@@ -1,0 +1,94 @@
+import { retryReviewRun } from '../../apps/watch-review-retry.ts'
+import { desktopPublication } from '../desktop-proof.ts'
+import { rememberReviewTarget } from '../../pr-review-handoff.ts'
+import {homeSource} from '../coding/local.ts'
+import { manageWatches } from '../../github-watches.ts'
+import { updateIssue } from '../issue-update.ts'
+import { connectSlackGithub } from '../../slack-github-app.ts'
+import { repository } from '../github-repository.ts'
+import { pullRequest } from '../pull-request.ts'
+import { projectLookup } from '../project.ts'
+import { buildOutput } from '../../issue-builder-view.ts'
+import { noteIssueCheckpoint,recordBuildReviewCheck } from '../../issue-autonomy.ts'
+import {
+  deny
+} from '../contracts.ts'
+import { access, running, type InvokeState } from '../host.ts'
+
+export async function githubWatchTool(inv: InvokeState, t: "github.watch" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+      const guard = () => {
+        access(inv.p,inv.c,t,inv.a)
+        if (inv.a.action!=='stop') access(inv.p,inv.c,'github.issues')
+        inv.signal.throwIfAborted()
+      }
+      if (inv.a.action==='rerun_failed') {
+        const data=await retryReviewRun(inv.p,inv.c,inv.a,inv.signal,guard)
+        inv.projectResources.add('github.issues')
+        inv.result.data=data
+        inv.result.provenance=[data.retry.url]
+        inv.result.summary=data.confirmation
+      } else {
+        const data = await manageWatches(inv.p,inv.c,inv.a,(number,expectedRepository) =>
+          projectLookup(inv.p,inv.c,'github.issues',{number,expectedRepository},inv.signal,undefined,inv.projectResources),guard,Date.now(),inv.projectResources)
+        if (inv.a.action!=='stop') inv.projectResources.add('github.issues')
+        inv.result.data=data
+        inv.result.provenance=data.watches.map(w=>w.url)
+        const watch = data.watches[0]
+        if (inv.a.action === 'merge_when_ready' && 'confirmation' in data) inv.result.summary = data.confirmation!
+        else if (inv.a.action === 'list') inv.result.summary = data.watches.length + ' active watches'
+        else if (!watch) inv.result.summary = 'No watch matched'
+        else if (inv.a.action === 'report') inv.result.summary = 'Babysitting outcome recorded.'
+        else if (watch.status === 'watching') {
+          const next = new Date(watch.next!).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+          inv.result.summary = 'Watch active. Next check at ' + next + ' while Wolfpack is running.'
+        } else if (watch.status === 'finished') inv.result.summary = 'Watch complete · ' + watch.summary
+        else inv.result.summary = 'Watch ' + watch.status
+      }
+    }
+
+export async function githubIssueUpdateTool(inv: InvokeState, t: "github.issue_update" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+      const app = inv.c.slackOperator?.github?.app
+      const connect = app && !['inspect','diff'].includes(inv.a.action ?? 'inspect')
+        ? (repo:string, signal:AbortSignal) => connectSlackGithub(inv.p,repo,app,signal) : undefined
+      const data = await updateIssue(inv.p,inv.c,inv.a,inv.signal,inv.projectResources,()=>access(inv.p,inv.c,t,inv.a),connect)
+      inv.result.data = data
+      if (!inv.c.batchReview && !inv.c.slackOperator && (inv.a.action ?? 'inspect') === 'inspect' && data.status === 'open')
+        rememberReviewTarget(inv.p,inv.c,data.url,('revision' in data ? data.revision : null),false,/^#/.test(inv.a.target ?? ''))
+      inv.result.provenance = data.comment ? [data.comment,data.url] : [data.url]
+      inv.result.summary = data.comment ? 'Comment posted · '+data.comment : 'GitHub · '+data.status+' · '+data.url
+    }
+
+export async function githubPullRequestTool(inv: InvokeState, t: "github.pull_request" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+      if ((inv.c.connectorOperator || inv.c.connectorPublisher) && (inv.a.action ?? 'inspect')!=='inspect') {
+        if ((await repository(inv.p,inv.c,inv.a,inv.signal,inv.projectResources)).toLowerCase()!==inv.c.telegramOwnerRepository) deny()
+        access(inv.p,inv.c,t)
+      }
+      const check = () => {
+        access(inv.p,inv.c,t,inv.a)
+        if (inv.a.desktopProof) {
+          access(inv.p,inv.c,'desktop.verify')
+          access(inv.p,inv.c,'source.read')
+        }
+      }
+      check()
+      const source = inv.a.desktopProof ? homeSource(inv.p,inv.c) : undefined
+      if (source) {
+        running.get(inv.key)!.source=source.id
+        inv.projectResources.add(source.id)
+        inv.projectResources.add('source.read')
+        inv.projectResources.add('desktop.verify')
+      }
+      const proof = source ? desktopPublication(inv.p,inv.c,inv.a.desktopProof,source.id) : undefined
+      const data=await pullRequest(inv.p,inv.c,inv.a,inv.signal,check,undefined,inv.projectResources,proof,
+        (inv.a.action ?? 'inspect')==='inspect' ? undefined : buildOutput(inv.p,inv.c.run),checkpoint=>noteIssueCheckpoint(inv.p,inv.c,checkpoint))
+      if (inv.c.batchReview) recordBuildReviewCheck(inv.p,inv.c,inv.a,data)
+      inv.result.data=data
+      if (['open','inspect','update'].includes(inv.a.action ?? 'inspect') && data.url)
+        rememberReviewTarget(inv.p,inv.c,data.url,data.revision,inv.a.action==='open',true)
+      inv.result.provenance=[data.url || 'https://github.com/'+data.repository+'/tree/'+data.revision]
+      inv.result.summary=data.url?'Pull request · '+data.url:'Inspected '+data.repository+' at '+data.base
+      if ('babysitting' in data && data.babysitting) {
+        inv.result.summary += data.babysitting.care ? ' · Review-only Babysitting active' : ' · Babysitting blocked: '+data.babysitting.blocker
+        if (!data.babysitting.care) inv.result.outcome = 'failed'
+      }
+    }

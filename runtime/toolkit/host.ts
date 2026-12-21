@@ -1,6 +1,5 @@
 import { recordedQuestionAnswers } from '../deck-question-reconciliation.ts'
 import { swarmBoard } from '../swarm-board.ts'
-import { retryReviewRun } from '../apps/watch-review-retry.ts'
 import { jobCoordination } from '../job-coordination.ts'
 import { captureGoalReceipt, goalReceiptTool } from '../owner-goal-assessment.ts'
 import { requestedReadOnlyScope, strictestReadOnlyScope } from '../read-only.ts'
@@ -12,9 +11,9 @@ import { currentTelegramGuestLevel, currentTelegramOwner, manageTelegramGuest } 
 import { slackChannelTask, slackPairedOwner } from '../slack-channel.ts'
 import { currentSlackOwnerDM } from '../slack-dm.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
-import { extensionEnabledFor, extensionPrincipal, extensionSummary, extensionTool, ownerExtensionFacts } from '../extensions/registry.ts'
+import { extensionEnabledFor, extensionPrincipal, extensionTool, ownerExtensionFacts } from '../extensions/registry.ts'
 import type { ConnectorScope, ToolContext } from '../extensions/api.ts'
-import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefLibrarians, chiefDeck, chiefDeckQuestion, chiefPrincipal, checkChiefStaff, chiefStaff, chiefStaffOwnerAmendment, chiefNativeX, chiefNativeXDestination, chiefAssignmentOrigin } from '../command-center.ts'
+import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefPrincipal, checkChiefStaff, chiefStaff, chiefNativeX, chiefNativeXDestination, chiefAssignmentOrigin } from '../command-center.ts'
 import { conveneCouncil } from '../council-convene.ts'
 import { agentLiveMessage } from '../live-messages.ts'
 import { isPackResident } from '../pack-resident.ts'
@@ -24,7 +23,6 @@ import { sourceAccessProof, workWatch } from '../work-watches.ts'
 import { recordWorkProof, workProofSource } from '../work-proof.ts'
 import { recordConversationDelivery } from '../conversation-work.ts'
 import { workBrief } from '../work-brief.ts'
-import { claimsSetupChange } from '../reply-actions.ts'
 import { improveMiniapp } from '../workshop/miniapps.ts'
 import { reviewForTask, inspectReview, propose } from '../workshop/reviews.ts'
 import { nominateSkill } from '../workshop/skill-nominations.ts'
@@ -32,75 +30,66 @@ import { recordAgentOperation, recordInvocationScope, operationalActivity } from
 import { usageEvidence } from '../workshop/activity.ts'
 import { draftScoutSkill } from '../workshop/skill-scout.ts'
 import { searchBirdSkills } from './integrations.ts'
-import { sentryMcp, sentryMedia } from './sentry-mcp.ts'
+import { sentryMedia } from './sentry-mcp.ts'
 import { recordSentryOutcomes, type SentryResolution } from '../pack-outcomes.ts'
-import { workshopOf, workshopIdentity, workshopPack } from '../workshop/workspace.ts'
+import { workshopOf, workshopIdentity } from '../workshop/workspace.ts'
 import { permissionsRole, permissionCaseTool, permissionNotificationAuthorized } from '../workshop/permissions-cases.ts'
 import { nativeModelReview } from '../workshop/model-finding.ts'
 import { registeredModelEvaluator, recordModelEvaluation } from '../workshop/model-evaluations.ts'
 import { modelAdvisor, workshopModelMetrics } from '../workshop/model-advisor.ts'
 import { reportRunbookStep } from '../library-runs.ts'
 import { readSkill, recordOutcome, skillCatalog } from '../workshop/skills.ts'
-import { verifyDesktop, desktopPublication } from './desktop-proof.ts'
+import { desktopPublication } from './desktop-proof.ts'
 import { toolCallActivity } from './schema.ts'
 import { jobToolAllowance, jobToolkitCalls } from '../job-budget-renewals.ts'
 import { checkIssueCreateInput, createIssue } from './create-issue.ts'
-import { rememberReviewTarget } from '../pr-review-handoff.ts'
 import { githubItemLink } from './evidence-url.ts'
-import {digest as hashCodingInput,homeSource} from './coding/local.ts'
+import {homeSource} from './coding/local.ts'
 import {codingSettings,isCoding,config as codingConfig,options as codingOptions,type CodingId} from './coding/settings.ts'
-import {executeCoding,health as codingHealth} from './coding/dispatch.ts'
+import {health as codingHealth} from './coding/dispatch.ts'
 import {retireSerena} from './coding/serena.ts'
 import {decideEdit} from './coding/edits.ts'
-import { packGuide } from '../knowledge-guide.ts'
 import { manageChatRoutines, stopChatRoutine } from '../chat-routines.ts'
-import { manageWatches, recordCareRead } from '../github-watches.ts'
-import { assignedReviewInput, checkIssueUpdateScope, updateIssue } from './issue-update.ts'
-import { connectSlackGithub } from '../slack-github-app.ts'
-import { checkProjectDirectoryScope, inspectRepository, projectDirectory, repository, type RepositoryProvider } from './github-repository.ts'
+import { recordCareRead } from '../github-watches.ts'
+import { assignedReviewInput, checkIssueUpdateScope } from './issue-update.ts'
+import { checkProjectDirectoryScope, inspectRepository, projectDirectory, type RepositoryProvider } from './github-repository.ts'
 import { pushBranch } from './workspace-push.ts'
-import { commandSetupError, gitDirectories, listCommands, runCommand, type CommandWorkspace } from './computer.ts'
+import { commandSetupError, listCommands } from './computer.ts'
 import { describeInputError } from './input-errors.ts'
 import { proposeDen } from '../dens.ts'
 import { capacityHire, capacityHiringEnabled } from '../pack-capacity-hire.ts'
-import { packAlphaContacts, packSecondContacts } from '../command-center-home.ts'
-import { notificationAlphaChat, notificationAlpha } from '../notification-policy.ts'
+import { packSecondContacts } from '../command-center-home.ts'
+import { notificationAlpha } from '../notification-policy.ts'
 import { defaultAsk, openSession, retireCase, saveCase, submitProposal, therapyBoard, therapyTurn, TherapyError, type Ask } from '../agent-therapy.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
-import { runTerminal, type TerminalInput } from './terminal.ts'
 import { npmTrust } from './npm-trust.ts'
-import { checkPullRequestScope, pullRequest } from './pull-request.ts'
+import { checkPullRequestScope } from './pull-request.ts'
 import { signedInGoogle, isExternal, runIntegration, configureIntegration, connectionRecord, integrationSettings } from './integrations.ts'
 import { checkProjectScope, projectLookup } from './project.ts'
-import { assignmentBrief } from '../first-assignment.ts'
-import { contextPage } from '../managed-context.ts'
 import { MissingIssueLookup } from '../work-handoffs.ts'
 import { authenticatedIssueHandoff, publicIssueHandoffAllowed } from '../public-issue-handoff.ts'
 import { chiefConsultation, consultTeammate, prepareConsultation, leaveOriginalMessage } from '../goal-consultation.ts'
 import { recordAssignmentLaunch, stageAssignmentApproval } from '../assignment-approval.ts'
-import { createPersonInvite, lookupDossiers, lookupPeople, lookupPeopleBindings, recordPersonSuggestion, rememberPerson, reviewedOwnerProfile } from '../people.ts'
-import { asksForAssignmentApproval, namedTeammates, ownerCommandText, requestsPersonSuggestion } from '../consultation.ts'
+import { lookupPeople, lookupPeopleBindings, reviewedOwnerProfile } from '../people.ts'
+import { asksForAssignmentApproval, namedTeammates, ownerCommandText } from '../consultation.ts'
 import { rememberSources } from '../source-context.ts'
 import { safeProviderErrors } from '../provider-errors.ts'
-import {chromeObservation as chromeObservationSchema,nativeWindowImage,nativeWindowObservation,scheduledWorkWatchDescription,scheduledWorkWatchInput,toolAudience,toolSpec,toolOutput,isCoreTool,packTools} from './contracts.ts'
+import {nativeWindowObservation,scheduledWorkWatchDescription,scheduledWorkWatchInput,toolAudience,toolSpec,toolOutput,isCoreTool,packTools} from './contracts.ts'
 import { requestsWindowPilot } from '../browser-intent.ts'
 import { recordAccess, toolGrantDenial } from './access.ts'
-import { basename, isAbsolute, join, normalize, relative } from 'node:path'
+import { basename, isAbsolute, join, normalize } from 'node:path'
 import { storedWorkspace } from '../pack-config.ts'
-import { stat, realpath, readFile as fsReadFile } from 'node:fs/promises'
-import { applyPatchToUnifiedDiff, isApplyPatch, PatchFormatError } from './apply-patch.ts'
+import { stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { JobBudgetError, type Pack } from '../store.ts'
+import { type Pack } from '../store.ts'
 import { askMember, councilDiscussing, councilTurn, fileAssessment, fileReport, isCouncil, postTake, readArtifact, setTemperature, takePosition } from '../council.ts'
 import { hearingOpen, ruleAnswer } from '../council-hearing.ts'
-import { activeIssueBuild, buildOutput, holdBuilderQuestion, listBuilders } from '../issue-builder-view.ts'
-import { retryIssueBuild } from '../issue-batches.ts'
-import { noteIssueCheckpoint,recordBuildReviewCheck,reportBuildReview } from '../issue-autonomy.ts'
+import { activeIssueBuild, holdBuilderQuestion } from '../issue-builder-view.ts'
+import { reportBuildReview } from '../issue-autonomy.ts'
 import {
   catalog,
-  outputs,
   toolId,
   sessionAllows,
   hasWorkspaceSession,
@@ -119,16 +108,10 @@ import {
   allowedSources,
   vaultCitation,
   getSource,
-  checkTree,
   checkIndexedFile,
   checkSourceRead,
-  checkSourcePath,
-  deniedSourcePaths,
-  sourceUnavailable,
   mountedRoot,
-  readFile,
   resolveIndexedPath,
-  search,
   queue,
   tick,
   cancelJob,
@@ -139,26 +122,29 @@ import {
 import { checkCodeSource, checkDocsSource, inspectCode, lookupDocs } from './workspace.ts'
 import { holdForSource, legacySourceCards, recordSourceFailure, recoverLegacySourceCards, recoverSourceWaits } from './source-recovery.ts'
 import { knowledgeGraph } from './graph.ts'
-import { agentPageAccess, listPages, packPageAccess, pageLinks, publicBase, publishPage } from '../pages.ts'
-import { describeAccess, effectiveAccess } from '../page-access.ts'
-import { requestedWolfpage } from '../wolfpage.ts'
-import { ownerReportDelivery } from '../owner-report-page.ts'
-import { packQuery, packQueryRepair, packSchema, QueryError } from '../pack-query.ts'
+import { listPages, pageLinks } from '../pages.ts'
 import { readCouncilRecords } from '../council-records.ts'
-import { readCheckoutRevision } from '../team-evidence.ts'
 import { handoffTier, setTaskTier } from '../model-usage.ts'
-import { memory } from './memory.ts'
 import {
-  verify,
   previewOrigin,
   closeBrowsers,
   browserInstalled,
 } from './browser.ts'
 import { railwayId } from '../railway-broker.ts'
-import { sendMailInput } from '../agentmail.ts'
+import { councilReadSourceTool, projectContextTool, knowledgeLibrarianTool, knowledgeGuideTool, knowledgeVaultSearchTool, knowledgeSearchTool, sourceReadTool, memoryTool } from './handlers/knowledge.ts'
+import { workshopOnboardTool, buildersRetryTool, buildersListTool, appsTool } from './handlers/workshop.ts'
+import { codingTool } from './handlers/coding.ts'
+import { sentryMcpTool, extensionCallTool } from './handlers/providers.ts'
+import { pagesPublishTool, chatSuggestActionsTool } from './handlers/chat.ts'
+import { packSchemaTool, toolkitListTool } from './handlers/pack.ts'
+import { githubWatchTool, githubIssueUpdateTool, githubPullRequestTool } from './handlers/github.ts'
+import { computerTerminalTool, computerWindowTool, computerChromeTool, desktopAppTool, desktopVerifyTool, computerOutputTool, computerRunTool } from './handlers/computer.ts'
+import { assignmentBriefTool } from './handlers/work.ts'
+import { slackChannelTool, ownerNotifyTool, slackDmTool, peopleLookupTool, chiefStaffTool, agentmailReadTool } from './handlers/people.ts'
+import { fallbackTool } from './handlers/fallback.ts'
 
 type DiagnosticsBroker = (op: string, args: Row,signal?:AbortSignal) => Promise<any>
-let broker: DiagnosticsBroker | undefined
+export let broker: DiagnosticsBroker | undefined
 let therapyAskOverride: ((p: Pack, member: string) => Ask) | undefined
 export function setTherapyAsk(override: ((p: Pack, member: string) => Ask) | undefined) { therapyAskOverride = override }
 const therapyAsk = (p: Pack, member: string) => therapyAskOverride?.(p, member) ??
@@ -194,7 +180,7 @@ export async function storedConnector(p: Pack, provider: 'sentry' | 'railway', i
     throw setup()
   }
 }
-const running = new Map<
+export const running = new Map<
   string,
   {
     p: Pack
@@ -670,7 +656,7 @@ export function connectorScope(p: Pack, root: string): ConnectorScope | undefine
   return {kind:'telegram',source:scope.source,member:scope.member,repository:scope.repository,
     user:scope.source.split(':')[2],level:scope.level,verifiedOwner:()=>currentTelegramOwner(p,scope)}
 }
-function extensionToolContext(p: Pack, c: Principal, t: ToolId, signal: AbortSignal): ToolContext {
+export function extensionToolContext(p: Pack, c: Principal, t: ToolId, signal: AbortSignal): ToolContext {
   const e = extensionTool(t)
   if (!e) deny()
   return {...e.extension.base,p,c,tool:t,signal,facts:c.ext?.[e.extension.manifest.id] ?? {},
@@ -781,7 +767,7 @@ function verifyPermissionInvocation(p:Pack,resource:string,member:string|undefin
   }
 }
 
-function ownerRequest(p: Pack, c: Principal, denied = 'Send the request from the Wolfpack desktop chat.') {
+export function ownerRequest(p: Pack, c: Principal, denied = 'Send the request from the Wolfpack desktop chat.') {
   const ownerEvents = p.rows(`select coalesce(json_extract(e.body,'$.requestKey'),upload.id,e.id) key,
       json_extract(e.body,'$.request') request from segments s
     join events e on e.task=s.task and e.thread=s.thread
@@ -1061,7 +1047,7 @@ function checkHostAction(c: Principal, t: ToolId, a: Row) {
     throw new KitError('failed','Attach desktop evidence when opening a new PR in the homebase repository.')
 }
 
-function checkCommandSource(p: Pack,c: Principal,t: ToolId,a: Row) {
+export function checkCommandSource(p: Pack,c: Principal,t: ToolId,a: Row) {
   const patch = t === 'workspace.edit'
   if (patch) access(p,c,'computer.run')
   const pinned = !!(a.files || a.source)
@@ -1112,7 +1098,7 @@ function ownerRequestedVisiblePreview(text: string, addressee: string) {
   return runningApp.test(command) || openLocalApp.test(command) || openLocalPreview.test(command)
 }
 
-function checkVisibleDesktopPreview(p: Pack,c: Principal,input: Row) {
+export function checkVisibleDesktopPreview(p: Pack,c: Principal,input: Row) {
   if (!input.showPreview) return
   if (input.scene==='project-library')
     throw new KitError('failed','The project library journey captures evidence only. Choose a renderer fixture for an interactive preview.')
@@ -1133,7 +1119,7 @@ function checkVisibleDesktopPreview(p: Pack,c: Principal,input: Row) {
   throw new KitError('denied','Opening a visible preview requires the owner’s recorded request to see or open the local build. Use offscreen proof for verification.','context')
 }
 
-async function desktopProofDirectory(p: Pack,c: Principal,input: Row,resources: Set<string>) {
+export async function desktopProofDirectory(p: Pack,c: Principal,input: Row,resources: Set<string>) {
   checkVisibleDesktopPreview(p,c,input)
   access(p,c,'source.read')
   const source=homeSource(p,c)
@@ -1322,19 +1308,19 @@ async function checkAction(
   }
 }
 
-function scrubWindowView(view: z.infer<typeof nativeWindowObservation>) {
+export function scrubWindowView(view: z.infer<typeof nativeWindowObservation>) {
   return {...view,application:scrub(view.application),window:scrub(view.window),
     buttons:view.buttons.map(scrub),text:view.text.map(scrub),
     ...(view.focus?.status==='focused' && {focus:{...view.focus,label:scrub(view.focus.label),role:scrub(view.focus.role)}}),
     ...(view.controls && {controls:view.controls.map(control=>({...control,label:scrub(control.label)}))})}
 }
 
-function usableChromeImage(image: unknown): image is string {
+export function usableChromeImage(image: unknown): image is string {
   return typeof image === 'string' && image.length <= 1_500_000 && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(image)
 }
 
 // An observation can ground a proof. It cannot settle an uncertain action by itself.
-function requireDesktopProof(p:Pack,c:Principal,table:'kit_chrome_receipts'|'kit_window_receipts') {
+export function requireDesktopProof(p:Pack,c:Principal,table:'kit_chrome_receipts'|'kit_window_receipts') {
   const pending=p.rows(`select act.id,act.outcome from kit_activity act
     join ${table} receipt on receipt.invocation=act.id and receipt.kind='action'
     join segments prior on prior.id=act.run
@@ -1344,6 +1330,32 @@ function requireDesktopProof(p:Pack,c:Principal,table:'kit_chrome_receipts'|'kit
       !p.rows(`select 1 from live_messages where source=? and json_extract(body,'$.status')='succeeded'`,
         workProofSource(c,attempt.id)).length)
   if (pending) throw new KitError('conflict',`Input not sent. Inspect the original ${table==='kit_chrome_receipts'?'tab and page':'window'} and use work.proof to verify the result of ${pending.id}. If the result remains unclear, stop. If it already happened, continue without repeating it.`)
+}
+
+export type InvokeState = {
+  readonly p: Pack
+  readonly c: Principal
+  readonly key: `${string}-${string}-${string}-${string}-${string}`
+  readonly projectResources: Set<string>
+  readonly a: Row
+  signal: AbortSignal
+  readonly result: z.infer<typeof envelope>
+  readonly settings: Row
+  integrationRevision: string | undefined
+  sentryOutcomes: SentryResolution[]
+  sentryWrite: boolean
+  readonly saveCommandLog: (log: CommandLog | undefined) => { outputEvidence?: undefined; } | { outputEvidence: `${string}-${string}-${string}-${string}-${string}`; }
+  windowInput: boolean
+  desktopReadback: {id:string;ref:string;target:string;table:'kit_chrome_receipts'|'kit_window_receipts'} | undefined
+  windowObservation: {ref:string;target:string} | undefined
+  visualImage: string | undefined
+  chromeAction: boolean
+  chromeObservation: {ref:string; target:string|null} | undefined
+  nativeDelivery: {task:string;operation:string;recovered?:true} | undefined
+  readonly librarianPreparation: { task: Row } | undefined
+  readonly token: string | undefined
+  browserReceipt: string | undefined
+  inspectedDestination: string | undefined
 }
 
 export async function invoke(
@@ -1701,57 +1713,48 @@ export async function invoke(
       return result
     }
     const projectResources = new Set<string>()
-    if (t === 'council.read_source') {
-      access(p,c,'source.read')
-      const source = homeSource(p,c)
-      running.get(key)!.source = source.id
-      projectResources.add('source.read')
-      projectResources.add(source.id)
-      const root = await mountedRoot(p,source)
-      const checkScope = () => {
-        access(p,c,t)
-        access(p,c,'source.read')
-        if (homeSource(p,c).id !== source.id) deny()
-        const allowed = new Set(allowedSources(p,c).map(mount => mount.id))
-        const location = root+'/'+a.path
-        if (p.rows("select id,location from kit_sources where kind='disk'").some(mount =>
-          !allowed.has(mount.id) && (location === mount.location || location.startsWith(mount.location+'/')))) deny()
-      }
-      checkScope()
-      const data = await readCheckoutRevision(root,a.path,a.revision,a.base,a.from ?? 1,a.lines ?? 80,signal)
-      await mountedRoot(p,source)
-      checkScope()
-      result.data = data
-      result.summary = (data.base ? 'Diff for ' : 'Read ')+data.path+' at '+data.revision.slice(0,12)
-      const ref = 'git/'+data.revision+'/'+data.path
-      result.provenance = data.base
-        ? [ref,'git/'+data.base+'/'+data.path]
-        : [data.to ? ref+'#L'+data.from+'-'+data.to : ref]
-    } else if(t==='apps.improve') {
+    const inv: InvokeState = {
+      p,
+      c,
+      key,
+      projectResources,
+      a,
+      get signal() { return signal },
+      set signal(value) { signal = value },
+      result,
+      settings,
+      get integrationRevision() { return integrationRevision },
+      set integrationRevision(value) { integrationRevision = value },
+      get sentryOutcomes() { return sentryOutcomes },
+      set sentryOutcomes(value) { sentryOutcomes = value },
+      get sentryWrite() { return sentryWrite },
+      set sentryWrite(value) { sentryWrite = value },
+      saveCommandLog,
+      get windowInput() { return windowInput },
+      set windowInput(value) { windowInput = value },
+      get desktopReadback() { return desktopReadback },
+      set desktopReadback(value) { desktopReadback = value },
+      get windowObservation() { return windowObservation },
+      set windowObservation(value) { windowObservation = value },
+      get visualImage() { return visualImage },
+      set visualImage(value) { visualImage = value },
+      get chromeAction() { return chromeAction },
+      set chromeAction(value) { chromeAction = value },
+      get chromeObservation() { return chromeObservation },
+      set chromeObservation(value) { chromeObservation = value },
+      get nativeDelivery() { return nativeDelivery },
+      set nativeDelivery(value) { nativeDelivery = value },
+      librarianPreparation,
+      token,
+      get browserReceipt() { return browserReceipt },
+      set browserReceipt(value) { browserReceipt = value },
+      get inspectedDestination() { return inspectedDestination },
+      set inspectedDestination(value) { inspectedDestination = value },
+    }
+    if (t === 'council.read_source') { await councilReadSourceTool(inv, t) } else if(t==='apps.improve') {
       result.data=await improveMiniapp(p,c,a,signal)
       result.summary=a.action==='inspect'?'Read the reviewed miniapp.':'Published the verified miniapp update.'
-    } else if (t === 'workshop.onboard') {
-      const { inspectExisting, onboardBuild, onboardHomebase } = await import('../workshop/onboarding.ts')
-      const { recordWorkshopBuild } = await import('../workshop/alpha.ts')
-      if (a.action === 'homebase') {
-        if (!a.prd) throw new KitError('failed','Include the approved PRD.')
-        const made = onboardHomebase(a.product,a.prd)
-        result.data = made
-        result.summary = (made.created ? 'Created ' : 'Already created ') + made.homebase + ' with PRD.md.'
-      } else if (a.action === 'existing') {
-        if (!a.homebase) throw new KitError('failed','Include the project folder’s absolute path.')
-        try { result.data = inspectExisting(a.homebase) }
-        catch (e) { throw new KitError('failed',(e as Error).message) }
-        result.summary = 'Read the existing project at ' + a.homebase + '.'
-      } else {
-        if (!a.homebase || !a.crew) throw new KitError('failed','Include the homebase and the approved crew.')
-        const binding = JSON.parse(p.one('select t.binding from workshop_alpha a join threads t on t.id=a.thread').binding)
-        const built = await onboardBuild({product:a.product,homebase:a.homebase,crew:a.crew,binding,brief:a.prd})
-        recordWorkshopBuild(p, built.pack, built.group)
-        result.data = built
-        result.summary = 'Created the '+a.product+' Pack with '+a.crew.length+' agents and started their Build group chat.'
-      }
-    } else if (t === 'workshop.permissions') {
+    } else if (t === 'workshop.onboard') { await workshopOnboardTool(inv, t) } else if (t === 'workshop.permissions') {
       result.data=await permissionCaseTool(p,c,a,(target,input)=>toolkitCommand(target,'toolkitAccess',input),broker,signal,verifyPermissionInvocation)
       result.summary='Read or updated the tracked Workshop permission case. Check the returned repair and delivery evidence.'
     } else if (t === 'workshop.model_evaluation') {
@@ -1765,35 +1768,7 @@ export async function invoke(
       if (a.after!==undefined && !a.pack) throw new KitError('failed','Choose a Pack to resume its sequence.')
       result.data=operationalActivity(p,a.pack,a.after)
       result.summary='Read subscribed Pack activity.'
-    } else if (t === 'builders.retry') {
-      const issue = githubItemLink(a.issue)
-      if (issue?.kind !== 'Issue') throw new KitError('failed','Use a full GitHub issue URL.')
-      const accepted = retryIssueBuild(p,a.batch,issue.url,{
-        lead:c.member, thread:c.session, previousBuild:a.build, guidance:scrub(a.guidance), resumeDraft:a.resumeDraft,
-      })
-      if (!accepted) throw new KitError('stale','This is no longer the held build. Read the current Builders row.')
-      result.data={issue:issue.url,batch:a.batch,previousBuild:a.build,...(a.resumeDraft && {resumedBuild:a.build})}
-      result.summary=a.resumeDraft ? 'Queued the original build with its saved PR draft and recovery guidance.'
-        : 'Queued a fresh GitHub preflight for the held build and saved the recovery guidance.'
-    } else if (t === 'builders.list') {
-      let source = p
-      if (a.pack && a.pack !== p.id && a.pack.toLowerCase() !== p.one('select name from pack').name.toLowerCase()) {
-        access(p,c,'workshop.activity')
-        const matches = p.rows('select pack from dexter_sources').map(({pack})=>workshopPack(p,pack))
-          .filter(connected=>connected && (connected.id===a.pack || connected.one('select name from pack').name.toLowerCase()===a.pack.toLowerCase()))
-        if (matches.length!==1)
-          throw new KitError('denied','Choose one connected Pack subscribed to Workshop. Use its Pack ID if names are duplicated.')
-        source = matches[0]!
-        if (source.rows("select 1 from kit_disabled where tool='builders.list'").length)
-          throw new KitError('denied','Builders access is disabled in the source Pack.')
-      }
-      const issue = a.issue && githubItemLink(a.issue)
-      if (a.issue && issue?.kind !== 'Issue') throw new KitError('failed','Use a full GitHub issue URL.')
-      const view = listBuilders(source,{state:a.state,offset:a.offset,limit:a.limit,issue:issue?.url})
-      result.data=view
-      result.next=view.next
-      result.summary='Read '+view.rows.length+' of '+view.total+' Builders rows in '+view.pack.name+'.'
-    } else if (t === 'sessions.inspect') {
+    } else if (t === 'builders.retry') { await buildersRetryTool(inv, t) } else if (t === 'builders.list') { await buildersListTool(inv, t) } else if (t === 'sessions.inspect') {
       result.data = inspectReview(p,c,a.review,a.page,a.skill,a.path,a.previousProposal)
       result.summary = 'Read the submitted execution.'
     } else if (t === 'skills.nominate') {
@@ -1831,84 +1806,7 @@ export async function invoke(
     } else if (t === 'skills.recordOutcome') {
       result.data = recordOutcome(p,c,a.invocation,a.outcome,scrub(a.detail))
       result.summary = 'Recorded the reported skill outcome.'
-    } else if(t.startsWith('apps.')){
-      const {agentApps}=await import('../apps/runtime.ts')
-      try{result.data=await agentApps(p,c,t,a,signal)}catch(e){if(e instanceof KitError)throw e;throw new KitError('failed',scrub(String((e as Error).message)).slice(0,1500))}
-      result.summary='Pack apps · '+(a.action||a.tool||'Catalog')
-      if (t === 'apps.invoke' && a.app === 'babysitting' && a.tool === 'babysit') {
-        const {value} = result.data as Row
-        const item = githubItemLink(value.url)
-        if (item) {
-          const status = value.managed && value.status === 'watching' ? 'babysitting' : value.status
-          result.summary = value.watcher+' · '+status+' · '+item.kind+' #'+item.number
-          result.provenance = [value.url]
-        }
-      }
-    } else if(isCoding(t) && t!=='browser.verify'){
-      const guard=()=>{access(p,c,t);access(p,c,'source.read');signal.throwIfAborted()}
-      guard()
-      if((a.rewrite!==undefined||a.action==='preview') && (!c.privateAccess||c.goalRecipient))deny()
-      const data=await executeCoding(p,c,t,a,key,signal,guard,broker)
-      const info:Row=data.data
-      const task=c.actor==='agent'?p.one('select task from segments where id=?',c.run).task:null
-      result.data={...info,tool:t,pack:p.id,member:c.member,task,run:c.run,worktree:storedWorkspace(p).homebase,durationMs:Date.now()-p.one('select at from kit_activity where id=?',key).at}
-      result.summary=data.summary
-      result.provenance=[data.source+'#'+(info.revision??'documentation'),...(info.sources??[])]
-      projectResources.add('source.read');projectResources.add(data.source)
-      const root=p.one('select location from kit_sources where id=?',data.source).location
-      for(const mount of allowedSources(p,c))if(mount.kind==='disk' && mount.location.startsWith(root+'/'))projectResources.add(mount.id)
-      if(info.preview)result.outcome='waiting_for_authorization'
-      else if(info.partial||info.coverage?.skipped||(info.coverage && info.coverage.indexState!=='ready')||info.truncated||info.versionState==='unavailable')result.outcome='partial'
-      const artifact=randomUUID()
-      p.run('insert into kit_evidence values(?,?,?,?,?,?,?)',artifact,key,c.member,c.session,'application/json',Buffer.from(JSON.stringify(result.data)),Date.now()+settings.retention*86400000)
-      result.artifacts=[artifact]
-      rememberHealth(p,t,result.outcome==='partial'?'degraded':'ready',data.summary,info.version,data.location,true)
-    } else if (t === 'sentry.mcp') {
-      const config = p.rows('select target,revision from kit_integrations where tool=?',t)[0]
-      if (!config) throw new KitError('setup_required','Connect Sentry MCP in Edit Pack.')
-      if (a.action === 'evidence') {
-        const evidence = p.rows(`select e.kind,e.bytes from kit_evidence e join kit_activity k on k.id=e.invocation
-          where e.id=? and e.member=? and e.session=? and e.expires>? and k.tool='sentry.mcp'
-            and not (context_expired(e.id) or context_expired(k.id) or context_expired(k.run))`,
-        a.id ?? '',c.member,c.session,Date.now())[0]
-        if (!evidence || evidence.kind !== 'text/plain') deny()
-        const text = Buffer.from(evidence.bytes).toString('utf8')
-        const offset = a.offset ?? 0
-        result.data = {text:text.slice(offset,offset+16000)}
-        result.next = offset+16000<text.length ? offset+16000 : null
-        result.summary = 'Sentry MCP evidence'
-      } else {
-        integrationRevision = config.revision
-        const data = await sentryMcp(config.target,a,c,signal,{
-          resolution(resolutions) { sentryOutcomes = resolutions },
-          authorizeWrite(name,args) {
-            access(p,c,t)
-            const ordered = JSON.stringify([config.target,name,args],(_,value) => value && typeof value === 'object' && !Array.isArray(value)
-              ? Object.fromEntries(Object.entries(value).sort(([first],[second]) => first.localeCompare(second))) : value)
-            const fingerprint = hashCodingInput(ordered)
-            const scope = [c.member,c.session,c.root]
-            p.tx(() => {
-              const previous = p.rows(`select token,result from kit_receipts where member=? and session=? and root=?
-                and kind='sentry.mcp' and fingerprint=? and result in ('ok','running','unknown')`,...scope,fingerprint)[0]
-              if (previous) throw new KitError(previous.result === 'ok' ? 'conflict' : 'unknown',
-                'This assignment already attempted that Sentry write. Read the destination before retrying.')
-              p.run("insert into kit_receipts values(?,?,?,?,?,'sentry.mcp','running')",...scope,key,fingerprint)
-            })
-            sentryWrite = true
-          },
-          save(artifact) {
-            access(p,c,t)
-            const id = randomUUID()
-            p.run('insert into kit_evidence values(?,?,?,?,?,?,?)',id,key,c.member,c.session,artifact.kind,artifact.bytes,
-              Date.now()+settings.retention*86400000)
-            result.artifacts.push(id)
-            return id
-          },
-        })
-        result.data = data
-        result.summary = data.summary
-      }
-    } else if (isExternal(t)) {
+    } else if(t.startsWith('apps.')){ await appsTool(inv, t) } else if(isCoding(t) && t!=='browser.verify'){ await codingTool(inv, t) } else if (t === 'sentry.mcp') { await sentryMcpTool(inv, t) } else if (isExternal(t)) {
       const config=p.rows('select target,revision from kit_integrations where tool=?',t)[0]
       if(!config) throw new KitError('setup_required','Connect this integration in Edit Pack.')
       integrationRevision=config.revision
@@ -1921,73 +1819,11 @@ export async function invoke(
         where s.id=? and s.thread=? and t.thread=? and t.owner=? and t.root=?`,c.run,c.session,c.session,c.member,c.root)[0]?.id
       result.data = agentLiveMessage(p, c.session, c.member, a, c.audience,task)
       result.summary = 'Live message operation completed.'
-    } else if (t === 'pages.publish') {
-      try {
-        const page = p.tx(() => {
-          c.guard()
-          const task = p.rows("select t.id,t.root,t.thread,t.owner from tasks t join segments s on s.task=t.id where s.id=?", c.run)[0]
-          const report = task && !c.externalConversation
-            ? ownerReportDelivery(p,{ id:task.id,root:task.root,thread:task.thread,owner:task.owner }) : undefined
-          if (task && requestedWolfpage(p,{id:task.id,root:task.root,thread:task.thread,owner:task.owner}))
-            throw new KitError('denied','Return the requested Wolfpage as final Markdown. The host saves it privately.')
-          const { audience, ...body } = a
-          const requested = agentPageAccess(p, audience)
-          const access = report && report.format !== 'public' && effectiveAccess(requested, packPageAccess(p)).mode === 'link'
-            ? { mode: 'signed-in' as const, allow: [] } : requested
-          return publishPage(p, c.member, task?.id ?? null, body, access)
-        })
-        result.data = page
-        const leadershipDelivery = p.rows(`select 1 from segments s join chat_routine_ticks x on x.task=s.task
-          join routine_leadership_reports r on r.routine=x.routine and r.enabled=1
-          where s.id=? and x.slot>=r.first_slot`,c.run).length
-        result.summary = 'Page published: ' + page.url + ' · ' + describeAccess(page.access) + (leadershipDelivery
-          ? ' · Wolfpack will deliver this report to the Pack Alpha and Chief automatically. No additional handoff is needed.' : '')
-        result.provenance = [page.url]
-      } catch (e) {
-        if (e instanceof KitError) throw e
-        throw new KitError('failed', e instanceof Error ? e.message : 'The page could not be published.')
-      }
-    } else if (t === 'pack.schema' || t === 'pack.query') {
-      try {
-        const out = t === 'pack.schema' ? packSchema(p, a.table) : await packQuery(p, a.sql, a.limit ?? 100)
-        result.data = out
-        result.summary = 'rows' in out ? out.rows.length + (out.truncated ? '+' : '') + ' rows in ' + out.ms + ' ms' : out.tables.length + ' tables'
-      } catch (e) {
-        if (!(e instanceof QueryError)) throw e
-        if (t !== 'pack.query' || !e.schemaIssue) throw new KitError('failed', e.message)
-        signal.throwIfAborted()
-        access(p,c,t)
-        try {
-          access(p,c,'pack.schema')
-        } catch (error) {
-          if (error instanceof KitError && error.outcome === 'denied') throw new KitError('failed', e.message)
-          throw error
-        }
-        const repair = packQueryRepair(p,a.sql,e.schemaIssue)
-        result.outcome = 'failed'
-        result.data = {repair}
-        result.summary = e.message + ('columns' in repair
-          ? ' Use the verified columns in repair to revise and retry the query.'
-          : ' Inspect the intended table with pack.schema, then revise and retry the query.')
-      }
-    } else if (t === 'pages.list') {
+    } else if (t === 'pages.publish') { await pagesPublishTool(inv, t) } else if (t === 'pack.schema' || t === 'pack.query') { await packSchemaTool(inv, t) } else if (t === 'pages.list') {
       const pages = listPages(p, a.mine ? c.member : undefined, a.limit ?? 20)
       result.data = { pages }
       result.summary = pages.length + ' published pages'
-    } else if (t === 'chat.suggest_actions') {
-      const options = [...new Set<string>(a.options)]
-      if (a.blocked && options.some(claimsSetupChange))
-        throw new KitError('failed','Offer a request you can perform or verify. A reply button sends text and cannot confirm that the owner changed the setup.')
-      if (a.labels && a.labels.length !== a.options.length)
-        throw new KitError('failed', 'Supply one label for each option.')
-      const labels = a.labels
-        ? Object.fromEntries(a.options.map((option: string, index: number) => [option, a.labels[index]]))
-        : null
-      p.run("update segments set manifest=json_set(manifest,'$.replyOptions',json(?),'$.replyBlocked',json(?),'$.replyLabels',json(?)) where id=? and thread=?",
-        JSON.stringify(options),JSON.stringify(a.blocked === true),JSON.stringify(labels),c.run,c.session)
-      result.data = {options}
-      result.summary = 'Next actions ready for this reply'
-    } else if (t === 'routine.chat') {
+    } else if (t === 'chat.suggest_actions') { await chatSuggestActionsTool(inv, t) } else if (t === 'routine.chat') {
       const data=manageChatRoutines(p,c,a)
       result.data=data
       const r=data.routines[0]
@@ -2012,505 +1848,17 @@ export async function invoke(
       const data = workBrief(p,c,a)
       result.data = data
       result.summary = data.changed ? 'Updated the change brief.' : 'No material changes since the last brief.'
-    } else if (t === 'github.watch') {
-      const guard = () => {
-        access(p,c,t,a)
-        if (a.action!=='stop') access(p,c,'github.issues')
-        signal.throwIfAborted()
-      }
-      if (a.action==='rerun_failed') {
-        const data=await retryReviewRun(p,c,a,signal,guard)
-        projectResources.add('github.issues')
-        result.data=data
-        result.provenance=[data.retry.url]
-        result.summary=data.confirmation
-      } else {
-        const data = await manageWatches(p,c,a,(number,expectedRepository) =>
-          projectLookup(p,c,'github.issues',{number,expectedRepository},signal,undefined,projectResources),guard,Date.now(),projectResources)
-        if (a.action!=='stop') projectResources.add('github.issues')
-        result.data=data
-        result.provenance=data.watches.map(w=>w.url)
-        const watch = data.watches[0]
-        if (a.action === 'merge_when_ready' && 'confirmation' in data) result.summary = data.confirmation!
-        else if (a.action === 'list') result.summary = data.watches.length + ' active watches'
-        else if (!watch) result.summary = 'No watch matched'
-        else if (a.action === 'report') result.summary = 'Babysitting outcome recorded.'
-        else if (watch.status === 'watching') {
-          const next = new Date(watch.next!).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-          result.summary = 'Watch active. Next check at ' + next + ' while Wolfpack is running.'
-        } else if (watch.status === 'finished') result.summary = 'Watch complete · ' + watch.summary
-        else result.summary = 'Watch ' + watch.status
-      }
-    } else if (t === 'computer.terminal') {
-      ownerRequest(p,c,'Ask for the command in your personal chat with this agent.')
-      const reply = await runTerminal({...(a as TerminalInput), cwd:(a as TerminalInput).cwd ?? storedWorkspace(p).homebase ?? undefined}, signal, undefined, {pack:p.id, root:c.root})
-      signal.throwIfAborted()
-      access(p,c,t)
-      if (reply.outcome !== 'ok') throw new KitError(reply.outcome, scrub(reply.message).slice(0,600))
-      const noMatches = basename(a.command) === 'rg' && reply.exitCode === 1
-      result.data = {stdout:reply.stdout,stderr:reply.stderr,exitCode:reply.exitCode,truncated:reply.truncated,
-        ...(noMatches && {noMatches:true}),...saveCommandLog(reply.log)}
-      if (reply.exitCode !== 0 && !noMatches) result.outcome = 'failed'
-      result.summary = noMatches ? 'rg found no matches' : 'Command exited with code ' + reply.exitCode
-    } else if (t === 'computer.window') {
-      if (!broker) throw new KitError('setup_required','Open this personal chat in Wolfpack on your Mac to share an app window.')
-      const observing = a.action === 'observe'
-      const waiting = a.action === 'wait_for'
-      const clicking = a.action === 'click'
-      const inputAction = ['press','type','key','scroll','click'].includes(a.action)
-      const targeting = ['point','press','type'].includes(a.action)
-      const targets = Number(a.label!==undefined)+Number(a.control!==undefined)
-      if (waiting && (a.app || a.observation || !a.label))
-        throw new KitError('failed','For wait_for, supply the exact label and optionally waitMs. Omit app and observation.')
-      if (a.waitMs !== undefined && !waiting && !(inputAction && a.expect))
-        throw new KitError('failed','Set waitMs on wait_for or on an input with expect.')
-      if (!observing && a.app) throw new KitError('failed','Set app only on observe. Omit it on subsequent calls in the same window.')
-      if (!(observing || waiting) && !a.observation)
-        throw new KitError('failed','Use data.observation from the latest window read, or data.after.observation from readback.')
-      if (targeting && targets!==1) throw new KitError('failed','Supply one exact label or one control number from the current window read.')
-      if ((observing || waiting) && a.observation ||
-          (a.action==='scroll' ? targets>1 : targets !== Number(targeting || waiting)) ||
-          waiting && !a.label || a.label && scrub(a.label)!==a.label ||
-          a.expect && (!inputAction || scrub(a.expect)!==a.expect) ||
-          clicking !== (a.imageRef!==undefined) || clicking !== (a.x!==undefined) || clicking !== (a.y!==undefined) ||
-          (a.action==='type') !== (a.text!==undefined) || a.text && (scrub(a.text)!==a.text || a.text.includes('\0')) ||
-          (a.action==='key') !== (a.key!==undefined) || (a.action==='scroll') !== (a.delta!==undefined) || a.delta===0)
-        throw new KitError('failed','Observe first. Use a number or exact label for point, press or type. Capture first for click, then supply imageRef, x and y.')
-      const request = ownerRequest(p,c)
-      let observedTarget: string | undefined
-      if (!observing && !waiting) {
-        const observed = p.rows(`select receipt.target from kit_window_receipts receipt
-          join kit_activity call on call.id=receipt.invocation
-          where receipt.kind='observation' and receipt.ref=? and call.outcome='ok'
-            and call.member=? and call.session=? and call.root=? and call.run=?`,a.observation,c.member,c.session,c.root,c.run)[0]
-        if (!observed || p.rows("select 1 from kit_window_receipts where kind='action' and ref=?",a.observation).length)
-          throw new KitError('stale','Observe the shared Mac window again and use its data.observation UUID.')
-        observedTarget = observed.target
-        if (inputAction) {
-          signal.throwIfAborted()
-          requireDesktopProof(p,c,'kit_window_receipts')
-          p.run("insert into kit_window_receipts values(?,'action',?,?)",key,a.observation,observed.target)
-          windowInput = true
-        }
-      }
-      const reply = await broker('desktopApp', {...a,...request,app:'window-pilot',nativeApp:a.app},signal).catch(() => {
-        throw new KitError(windowInput ? 'unknown' : 'setup_required', windowInput ?
-          'The app did not confirm dispatch. Observe the window before repeating the input.' : 'Mac window access is unavailable.')
-      })
-      signal.throwIfAborted()
-      try { access(p,c,t) }
-      catch (error) {
-        if (windowInput) throw new KitError('unknown','Mac window access changed during the action. Observe the destination before trying again.')
-        throw error
-      }
-      if (a.action==='scroll' && targets===0 && windowInput && reply?.outcome==='scroll_target_required' && typeof reply.message==='string') {
-        // Native targeting declined before review or dispatch. Only this confirmed
-        // pre-dispatch result releases the reservation for a corrected scroll.
-        p.run("delete from kit_window_receipts where invocation=? and kind='action' and ref=?",key,a.observation)
-        throw new KitError('denied',scrub(reply.message).slice(0,600))
-      }
-      const missed = waiting && reply?.outcome==='not_found'
-      if (!missed && reply?.outcome !== 'ok' && reply?.outcome !== 'dispatched') {
-        if (['setup_required','denied','failed','stale','cancelled','review_expired','limited','unknown'].includes(reply?.outcome) && typeof reply.message==='string')
-          throw new KitError(reply.outcome,scrub(reply.message).slice(0,600))
-        throw new KitError('failed','The Mac app did not return a window result.')
-      }
-      if (observing || waiting) {
-        const view = nativeWindowObservation.safeParse(reply)
-        const verified = view.success && typeof reply.target === 'string' && /^[\da-f-]{36}$/i.test(reply.target)
-        const fresh = verified && !p.rows("select 1 from kit_window_receipts where kind='observation' and ref=?",view.data.observation).length
-        if (missed) {
-          result.outcome = 'failed'
-          result.summary = 'The expected control or text did not appear in the approved window.'
-          const knownTarget = fresh && p.rows(`select 1 from kit_window_receipts receipt
-            join kit_activity call on call.id=receipt.invocation
-            where receipt.kind='observation' and receipt.target=? and call.outcome='ok'
-              and call.member=? and call.session=? and call.root=? and call.run=?`,
-            reply.target,c.member,c.session,c.root,c.run).length
-          if (fresh && knownTarget) {
-            const id = randomUUID()
-            desktopReadback = {id,ref:view.data.observation,target:reply.target,table:'kit_window_receipts'}
-            result.data = {readback:'expected_missing',after:{id,...scrubWindowView(view.data)}}
-            result.summary += ' Inspect the returned window before taking another action.'
-          } else result.summary += ' Observe the same window and check its current labels before continuing.'
-        } else {
-          if (!verified) throw new KitError('failed','The Mac app did not return a verified window observation.')
-          if (!fresh) throw new KitError('stale','Observe again to get a new window observation.')
-          windowObservation = {ref:view.data.observation,target:reply.target}
-          result.data = scrubWindowView(view.data)
-          result.summary = 'Read the shared Mac window'
-        }
-      } else if (windowInput && reply.outcome==='dispatched') {
-        const after = nativeWindowObservation.safeParse(reply.after)
-        const missing = reply.readback==='expected_missing' && a.expect
-        // Dispatch is known, but a missed expectation leaves its effect unconfirmed.
-        if (missing) result.outcome = 'unknown'
-        if (reply.readback!=='focus_changed' && observedTarget && reply.after?.target===observedTarget && after.success &&
-            (!a.expect || missing || after.data.text.includes(a.expect) ||
-              after.data.controls?.filter(control=>control.label===a.expect).length===1) &&
-            !p.rows("select 1 from kit_window_receipts where kind='observation' and ref=?",after.data.observation).length) {
-          const id = randomUUID()
-          desktopReadback = {id,ref:after.data.observation,target:observedTarget,table:'kit_window_receipts'}
-          result.data = {dispatched:true,after:{id,...scrubWindowView(after.data)},...(missing && {readback:'expected_missing'})}
-          result.summary = missing
-            ? 'Dispatched the reviewed input. The expected text did not appear. Inspect the returned window before continuing.'
-            : 'Dispatched the reviewed input and read the shared window afterwards.'
-        } else {
-          const focusChanged = reply.readback==='focus_changed'
-          const readback = missing ? 'expected_missing' : focusChanged ? 'focus_changed' : 'unavailable'
-          result.data = {dispatched:true,readback}
-          result.summary = focusChanged
-            ? 'Dispatched the reviewed input. Bring the same approved Mac window to the front and check the result before sending more input.'
-            : missing
-              ? 'Dispatched the reviewed input. The expected text did not appear. Inspect the window before continuing.'
-              : 'Dispatched the reviewed input. Observe the window again to verify the result.'
-        }
-      } else if (a.action==='point' && reply.frame || a.action==='show_controls' && reply.outcome==='ok') {
-        result.data = {pointed:true}
-        result.summary = 'Highlighted the control in the shared Mac window'
-      } else if (a.action==='capture' && reply.outcome==='ok' && usableChromeImage(reply.image)) {
-        const metadata = nativeWindowImage.safeParse(reply.frame)
-        if (!metadata.success || !observedTarget) throw new KitError('failed','The Mac app did not return a usable image reference.')
-        if (p.rows("select 1 from kit_window_receipts where kind='observation' and ref=?",metadata.data.ref).length)
-          throw new KitError('stale','Capture a fresh image before using it as evidence.')
-        windowObservation = {ref:metadata.data.ref,target:observedTarget}
-        visualImage = reply.image
-        result.data = {image:metadata.data}
-        result.summary = 'Captured the approved Mac window'
-      } else throw new KitError(windowInput ? 'unknown' : 'failed','The Mac app did not confirm the requested action.')
-    } else if (t === 'computer.chrome') {
-      if (!broker) throw new KitError('setup_required','Open this personal chat in Wolfpack on your Mac to use Chrome.')
-      const observing = a.action === 'observe'
-      const point = ['click','move','scroll'].includes(a.action)
-      if (observing === Boolean(a.ref) || point !== (a.x !== undefined) || point !== (a.y !== undefined) ||
-          (a.action === 'scroll') !== (a.delta !== undefined) || a.delta === 0 ||
-          (a.action === 'type') !== (a.text !== undefined) || (a.action === 'key') !== (a.key !== undefined) ||
-          (a.text && (scrub(a.text) !== a.text || a.text.includes('\0'))))
-        throw new KitError('denied','Supply only the reference and input that match the Chrome action.')
-      const request = ownerRequest(p,c)
-      let target: string | undefined
-      if (!observing) {
-        const observed = p.rows(`select receipt.target from kit_chrome_receipts receipt
-          join kit_activity call on call.id=receipt.invocation
-          where receipt.kind='observation' and receipt.ref=? and call.outcome='ok'
-            and call.member=? and call.session=? and call.root=? and call.run=?`,a.ref,c.member,c.session,c.root,c.run)[0]
-        if (!observed || p.rows("select 1 from kit_chrome_receipts where kind='action' and ref=?",a.ref).length)
-          throw new KitError('stale','Observe Chrome again before sending another mouse or keyboard action.')
-        target = observed.target
-        signal.throwIfAborted()
-        requireDesktopProof(p,c,'kit_chrome_receipts')
-        p.run("insert into kit_chrome_receipts values(?,'action',?,?)",key,a.ref,target ?? null)
-        chromeAction = true
-      }
-      let reply
-      try {
-        reply = await broker('desktopApp', {...a, ...request, app:'chrome', ...(target && {target})}, signal)
-      } catch {
-        throw new KitError(observing ? 'setup_required' : 'unknown', observing
-          ? 'Open the personal chat in Wolfpack on your Mac and observe again.'
-          : 'Chrome did not confirm the action. Observe it before trying again.')
-      }
-      signal.throwIfAborted()
-      try { access(p,c,t) }
-      catch (error) {
-        if (chromeAction) throw new KitError('unknown','Chrome access changed during the action. Inspect the destination before trying again.')
-        throw error
-      }
-      const keyboard = a.action === 'type' || a.action === 'key'
-      const partialKeyboard = keyboard && reply?.outcome === 'unknown' && reply.keyboardDelivery === 'possibly_partial'
-      if (reply?.outcome !== 'ok' && !partialKeyboard) {
-        if (['setup_required','denied','failed','stale','cancelled','limited','unknown'].includes(reply?.outcome) && typeof reply.message==='string')
-          throw new KitError(reply.outcome,scrub(reply.message).slice(0,600))
-        throw new KitError(observing ? 'failed' : 'unknown','Chrome did not return a result.')
-      }
-      if (observing) {
-        const snapshot = chromeObservationSchema.safeParse(reply.observation)
-        if (!snapshot.success || !usableChromeImage(reply.image))
-          throw new KitError('failed','Chrome did not return a usable screenshot.')
-        if (p.rows("select 1 from kit_chrome_receipts where kind='observation' and ref=?",snapshot.data.ref).length)
-          throw new KitError('stale','Chrome returned an already recorded observation. Observe the page again.')
-        const observedTarget = typeof reply.target === 'string' && /^[a-f0-9]{64}$/.test(reply.target) ? reply.target : null
-        chromeObservation = {ref:snapshot.data.ref,target:observedTarget}
-        visualImage = reply.image
-        result.data = {observation:{...snapshot.data,proofEligible:!!observedTarget}}
-        result.summary = 'Observed the selected Chrome page'
-      } else {
-        if (!partialKeyboard && reply.performed !== true) throw new KitError('unknown','Chrome did not confirm the action. Observe before trying again.')
-        if (partialKeyboard) result.outcome = 'unknown'
-        const dispatch = partialKeyboard ? {keyboardDelivery:'possibly_partial'} :
-          {performed:true,...(keyboard && {keyboardDelivery:'unverified'})}
-        result.data = dispatch
-        result.summary = partialKeyboard ? 'Chrome keyboard input may be partial. Check the destination before trying again.' :
-          keyboard ? 'Posted keyboard events to Chrome. Delivery is unverified; check the destination before repeating.' :
-          'Used native input in Chrome'
-        if (target && reply.target === target && usableChromeImage(reply.image)) {
-          if (!partialKeyboard) visualImage = reply.image
-          const after = chromeObservationSchema.safeParse(reply.after)
-          if (after.success && after.data.width <= 1500 && after.data.height <= 1500 &&
-              !p.rows('select 1 from kit_chrome_receipts where ref=?',after.data.ref).length) {
-            const id = randomUUID()
-            desktopReadback = {id,ref:after.data.ref,target,table:'kit_chrome_receipts'}
-            visualImage = reply.image
-            result.data = {...dispatch,after:{...after.data,id,proofEligible:true}}
-            result.summary = keyboard ? (partialKeyboard
-              ? 'Observed the same Chrome page after possibly partial keyboard input. Check the screenshot and destination before retrying.'
-              : 'Posted keyboard events and observed the same Chrome page. Check what it received before repeating.')
-              : 'Used native input in Chrome and observed the same page afterwards'
-          }
-        }
-      }
-    } else if (t === 'desktop.app') {
-      if (!broker) throw new KitError('setup_required','Open this chat in Wolfpack on your Mac to use the desktop tool.')
-      const inbox = a.app === 'x-chat'
-      const xBrowser = a.app === 'x-browser'
-      const loginView = a.action === 'observe_login'
-      const credentialScope = a.action === 'sign_in' ? 'account.x.password' : a.action === 'unlock_chat' ? 'account.x.chat-pin' : undefined
-      if (c.explicitNativeX && (a.app!=='x-browser' || a.browser!=='native' || c.nativeXLead || c.chiefStaff))
-        throw new KitError('denied','This Native X request cannot switch transports or send from the lead chat. Use the named sender in the owning Pack.')
-      if (a.browser === 'native' && (!xBrowser || !['observe','open_dm','send'].includes(a.action) || c.xBrowserHandoff && !c.nativeXHandoff))
-        throw new KitError('denied','Native X supports DMs from a personal Mac request or an authorized Native X handoff.')
-      const nativeHandoff = c.nativeXHandoff
-      const currentContact = nativeHandoff && lookupPeopleBindings(join(p.dir,'..','..'),p.id,nativeHandoff.query)
-      if (nativeHandoff && (!currentContact || currentContact.length!==1 || currentContact[0].name!==nativeHandoff.contact ||
-          nativeHandoff.chief && (currentContact[0].id!==nativeHandoff.chief.contactId || currentContact[0].version!==nativeHandoff.chief.contactVersion) ||
-          '@'+currentContact[0].x?.toLowerCase()!==nativeHandoff.target || a.account?.toLowerCase()!==nativeHandoff.account ||
-          a.action!=='observe' && a.target?.toLowerCase()!==nativeHandoff.target ||
-          a.action==='send' && nativeHandoff.literal!==undefined && a.text!==nativeHandoff.literal))
-        throw new KitError('denied','Use the approved acting account, exact X contact and any exact text specified by the owner.')
-      if (a.loginEmail && (a.action!=='sign_in' || !xBrowser || a.browser!=='dedicated'))
-        throw new KitError('failed','Use loginEmail only for sign_in in the dedicated X browser.')
-      if (c.xBrowserHandoff && !xBrowser)
-        throw new KitError('denied','This handoff can use X in Chrome. Other desktop apps require a personal owner request.')
-      if ((inbox && (a.action !== 'observe' || !a.account)) || (xBrowser && !a.account) ||
-          (!xBrowser && a.browser) || (!inbox && !xBrowser && (a.account || a.target || ['navigate','open_dm','scroll'].includes(a.action))))
-        throw new KitError('denied','Choose a supported desktop action and supply the expected X account for browser requests.')
-      const changingWindow = a.action !== 'observe' && !loginView
-      if (loginView && (!xBrowser || a.browser!=='dedicated' || c.xBrowserHandoff))
-        throw new KitError('denied','Use the dedicated X browser in a personal chat to share the sign-in view.')
-      if ((changingWindow && readOnlyEffects(c)) || (['press','fill','send'].includes(a.action) && !a.ref))
-        throw new KitError('denied','This action requires permission to interact and a current reference for an observed control.')
-      if (!changingWindow && (a.ref || a.text || a.target))
-        throw new KitError('failed','Observe takes no control reference, message text, or target.')
-      if ((a.action === 'fill' || a.action === 'send') && (!a.text?.trim() || scrub(a.text) !== a.text))
-        throw new KitError('denied','Supply message text without protected credential material.')
-      let sealedCredential: {ref:string;member:string} | undefined
-      if (credentialScope) {
-        if (!xBrowser || a.browser !== 'dedicated' || c.actor!=='agent' || c.xBrowserHandoff || a.ref || a.text || a.target)
-          throw new KitError('denied','Use a dedicated X browser from the agent’s personal chat for saved credential use.')
-        const matches = p.rows('select ref from grants where member=? and scope=? limit 2',c.member,credentialScope)
-        if (matches.length!==1) throw new KitError('setup_required',matches.length
-          ? 'This member has more than one saved credential of this kind. Keep one matching the requested X account before continuing.'
-          : 'Save this member’s X credential using a Secure Vault request before continuing.')
-        sealedCredential = {ref:matches[0].ref,member:c.member}
-      }
-      const request = nativeHandoff
-        ? {origin:nativeHandoff.requestKey, delegation:c.xBrowserHandoff, nativeHandoff:{
-            leadThread:nativeHandoff.leadThread, task:nativeHandoff.task, member:nativeHandoff.member,...(nativeHandoff.chief && {chief:nativeHandoff.chief}),
-            account:nativeHandoff.account, target:nativeHandoff.target, contact:nativeHandoff.contact, instruction:nativeHandoff.instruction,
-          }, root:c.root, pack:p.id, thread:c.session, run:c.run}
-        : c.xBrowserHandoff
-        ? { origin: c.xBrowserHandoff.origin, delegation: c.xBrowserHandoff, root: c.root, pack: p.id, thread: c.session, run: c.run }
-        : ownerRequest(p,c)
-      let nativeDeliveryTask: string | undefined
-      if (xBrowser && a.browser==='native' && (a.action==='send' || a.action==='observe')) {
-        const ownerTask = p.rows(`select t.id from segments s join tasks t on t.id=s.task and t.thread=s.thread
-          where s.id=? and t.root=? and t.owner=?`,c.run,c.root,c.member)[0]?.id
-        const samePackLead = nativeHandoff && !nativeHandoff.chief && p.rows(`select lead.id from tasks child join tasks lead on lead.id=child.parent
-          where child.id=? and lead.root=child.root and lead.thread=?`,ownerTask ?? '',nativeHandoff.leadThread)[0]?.id
-        nativeDeliveryTask = samePackLead || ownerTask
-        if (nativeDeliveryTask && a.action==='send') {
-          const delivery = {task:nativeDeliveryTask,operation:'x-dm/'+createHash('sha256')
-            .update(JSON.stringify([a.account.toLowerCase(),a.target?.toLowerCase(),a.text])).digest('hex')}
-          p.tx(() => {
-            if (p.rows(`select 1 from conversation_deliveries where task=? and operation like 'x-dm/%'
-              and state in ('waiting','unverified') limit 1`,delivery.task).length)
-              throw new KitError('conflict','A previous X DM still needs confirmation. Observe the original conversation before sending again.')
-            if (p.rows("select 1 from conversation_deliveries where task=? and operation=? and state='verified'",
-              delivery.task,delivery.operation).length)
-              throw new KitError('conflict','Wolfpack already verified this X DM in the destination. Do not send it again.')
-            recordConversationDelivery(p,delivery.task,delivery.operation,'waiting','Waiting for X conversation readback.')
-          })
-          nativeDelivery = delivery
-        }
-      }
-      let reply
-      try {
-        reply = await broker('desktopApp', {...a, ...request, ...(sealedCredential && {sealedCredential}),
-          ...(nativeDelivery && {deliveryKey:nativeDelivery.operation})}, signal)
-      } catch {
-        if (changingWindow)
-          throw new KitError('unknown','The desktop did not confirm the action. Observe it before trying again.')
-        throw new KitError('setup_required','Open this chat in an up-to-date Wolfpack desktop window and retry.')
-      }
-      signal.throwIfAborted()
-      access(p,c,t)
-      if (reply?.outcome !== 'ok') {
-        const outcome = reply?.outcome
-        if (['setup_required','denied','failed','stale','cancelled','limited','unknown','conflict'].includes(outcome) && typeof reply.message === 'string')
-          throw new KitError(outcome, scrub(reply.message).slice(0,600))
-        throw new KitError('failed','The desktop did not return a result.')
-      }
-      if (nativeDeliveryTask && a.action==='observe' && reply.submitted===true &&
-          typeof reply.recoveredDelivery === 'string' && /^x-dm\/[a-f0-9]{64}$/.test(reply.recoveredDelivery)
-          && p.rows("select 1 from conversation_deliveries where task=? and operation=? and state in ('waiting','unverified')",
-            nativeDeliveryTask,reply.recoveredDelivery).length)
-        nativeDelivery = {task:nativeDeliveryTask,operation:reply.recoveredDelivery,recovered:true}
-      if (loginView) {
-        if (!usableChromeImage(reply.image)) throw new KitError('failed','The Mac did not return a usable sign-in image.')
-        visualImage = reply.image
-        result.data = {app:a.app}
-        result.summary = 'Read the initial X sign-in view with form fields covered'
-      } else if (inbox) {
-        if (reply.inbox?.account !== a.account.toLowerCase() || !Array.isArray(reply.inbox?.conversations))
-          throw new KitError('failed','X Chat did not return a verified inbox.')
-        for (const row of reply.inbox.conversations) {
-          row.name = scrub(row.name)
-          if (row.latest) row.latest = scrub(row.latest)
-        }
-        result.data = {app:a.app, inbox:reply.inbox}
-        result.summary = 'Read the visible conversation list in X Chat'
-      } else {
-        if (reply.snapshot) {
-          reply.snapshot.window = scrub(reply.snapshot.window)
-          for (const element of reply.snapshot.elements) element.label = scrub(element.label)
-        }
-        const submitted = a.action==='observe' ? nativeDelivery?.recovered : reply.submitted
-        result.data = {app:a.app, snapshot:reply.snapshot, pressed:reply.pressed, drafted:reply.drafted, submitted}
-        const appName = xBrowser ? 'X in Chrome' : 'Grok Bot'
-        result.summary = nativeDelivery?.recovered ? 'Verified the earlier X DM in the conversation'
-          : submitted ? 'Verified submission in ' + appName
-          : reply.drafted ? 'Used the editor in ' + appName
-          : reply.pressed ? 'Pressed a control in ' + appName : 'Read the visible page in ' + appName
-      }
-    } else if (t === 'desktop.verify') {
-      if (!broker || process.platform !== 'darwin') throw new KitError('setup_required','Open Wolfpack on a Mac to verify the desktop.')
-      const {source,root,directory}=await desktopProofDirectory(p,c,a,projectResources)
-      const guard = () => {
-        signal.throwIfAborted()
-        access(p,c,t)
-        access(p,c,'source.read')
-        checkVisibleDesktopPreview(p,c,a)
-        if (homeSource(p,c).id !== source.id || checkProjectDirectoryScope(p,c,{directory},projectResources)!==root) deny()
-      }
-      running.get(key)!.source = source.id
-      projectResources.add('source.read')
-      projectResources.add(source.id)
-      const proof = await verifyDesktop(p,c,root,source.id,key,a.baseline,a.flow,a.scene,broker,signal,guard,directory,a.showPreview===true)
-      result.data = proof.report
-      result.artifacts = proof.artifacts
-      result.provenance = ['Wolfpack renderer build '+proof.report.build]
-      result.summary = proof.report.preview ? 'Opened the interactive Wolfpack preview on the owner’s Mac.' : a.baseline ? 'Compared two native desktop captures.' : 'Captured the native desktop baseline.'
-      const checks=Object.values(proof.report.checks)
-      if (!checks.length || checks.some(check=>check!==true)) {
-        result.outcome='failed'
-        result.summary='The native desktop check failed. Open the screenshot and check results.'
-      }
-    } else if (t === 'computer.tools') {
+    } else if (t === 'github.watch') { await githubWatchTool(inv, t) } else if (t === 'computer.terminal') { await computerTerminalTool(inv, t) } else if (t === 'computer.window') { await computerWindowTool(inv, t) } else if (t === 'computer.chrome') { await computerChromeTool(inv, t) } else if (t === 'desktop.app') { await desktopAppTool(inv, t) } else if (t === 'desktop.verify') { await desktopVerifyTool(inv, t) } else if (t === 'computer.tools') {
       const data = await listCommands(a.query ?? '',a.offset ?? 0,signal)
       result.data = data
       result.next = data.next
       result.summary = data.total+' installed commands matched'
-    } else if (t === 'computer.output') {
-      const row = p.rows(`select e.bytes,k.tool from kit_evidence e join kit_activity k on k.id=e.invocation
-        join segments old on old.id=k.run and old.thread=k.session
-        join segments current on current.id=? and current.thread=k.session and current.task=old.task
-        where e.id=? and e.kind=? and e.member=? and e.session=? and k.root=? and e.expires>?
-          and k.tool in ('computer.run','computer.terminal') and k.outcome in ('ok','failed')
-          and not (context_expired(k.id) or context_expired(k.run))`,
-        c.run,a.id,commandLogKind,c.member,c.session,c.root,Date.now())[0]
-      if (!row) throw new KitError('denied','Use a current outputEvidence ID from a command in this task.','context')
-      access(p,c,toolId(row.tool))
-      const log = JSON.parse(Buffer.from(row.bytes).toString('utf8')) as CommandLog
-      const stream = a.stream === 'stdout' ? log.stdout : log.stderr
-      const end = (a.offset ?? 0) + 6000
-      result.data = {text:stream.slice(a.offset ?? 0,end),capped:log.capped}
-      result.next = end < stream.length ? end : null
-      result.summary = 'Read saved command '+a.stream
-    } else if (t === 'computer.run' || t === 'workspace.edit') {
-      const patch = t === 'workspace.edit'
-      if (patch) projectResources.add('computer.run')
-      const {useWorkspace,source} = checkCommandSource(p,c,t,a)
-      const files: {path:string;body:string}[] = []
-      let workspace: CommandWorkspace | undefined
-      if (source) {
-        running.get(key)!.source = source.id
-        projectResources.add('source.read')
-        projectResources.add(source.id)
-        if (useWorkspace) {
-          const root = await mountedRoot(p,source)
-          if (!(await stat(root)).isDirectory()) throw new KitError('setup_required','Choose a project directory as the Pack homebase.')
-          const grants = new Set(allowedSources(p,c).map(s => s.id))
-          const excluded: string[] = []
-          for (const s of p.rows("select id,location from kit_sources where kind='disk'")) {
-            if (!s.location.startsWith(root + '/')) continue
-            if (grants.has(s.id)) projectResources.add(s.id)
-            else excluded.push(s.location)
-          }
-          const writable = canEditWorkspace(p,c)
-          if (patch && !writable) deny()
-          workspace = {root,excluded,readOnly:!writable,...(writable && {gitDirs:await gitDirectories(root)})}
-        } else {
-          for (const file of a.files) {
-            const indexed = await readFile(p,c,source,file.path,file.hash,projectResources)
-            files.push({path:indexed.path,body:indexed.body})
-          }
-        }
-      }
-      const diff = patch && isApplyPatch(a.patch) ? await applyPatchToUnifiedDiff(a.patch, async path => {
-        try {
-          const file = await realpath(join(workspace!.root, path))
-          if (!file.startsWith(await realpath(workspace!.root) + '/')) throw new PatchFormatError(path + ' is outside the homebase.')
-          access(p,c,'source.read')
-          checkSourcePath(p,c,source!,relative(workspace!.root,file))
-          const content = await fsReadFile(file, 'utf8')
-          access(p,c,'source.read')
-          checkSourcePath(p,c,source!,relative(workspace!.root,file))
-          return content
-        } catch (error) {
-          if (error instanceof PatchFormatError || error instanceof KitError) throw error
-          return null
-        }
-      }).catch(error => { throw error instanceof PatchFormatError ? new KitError('failed', error.message) : error }) : a.patch
-      const data = patch
-        ? await runCommand('git',['apply','--recount','--whitespace=nowarn','-'],diff,signal,[],workspace)
-        : await runCommand(a.command,a.args ?? [],a.stdin ?? '',signal,files,workspace,buildOutput(p,c.run))
-      if (source) {
-        access(p,c,'source.read')
-        getSource(p,c,source.id,true)
-        if (workspace) {
-          if (homeSource(p,c).id !== source.id) deny()
-          if (deniedSourcePaths(p,c,source).some(path=>!workspace!.excluded.includes(join(workspace!.root,path))))
-            sourceUnavailable()
-        } else {
-          for (const file of a.files) checkIndexedFile(p,c,source,file.path,file.hash,projectResources)
-        }
-      }
-      const {log,...preview} = data
-      const noMatches = !patch && a.command === 'rg' && data.exitCode === 1
-      result.data = {...preview, location: workspace ? 'workspace' : 'inputs', writable: !workspace?.readOnly,
-        ...(noMatches && {noMatches:true}),...(!patch ? saveCommandLog(log) : {})}
-      if (data.exitCode !== 0 && !noMatches) result.outcome = 'failed'
-      result.summary = (patch ? (data.exitCode === 0 ? 'Applied the patch' : 'Patch failed')
-        : noMatches ? 'rg found no matches' : a.command+' exited with code '+data.exitCode)
-        +(workspace?' in '+basename(workspace.root):'')+(data.truncated?' · output truncated':'')
-      result.provenance = workspace && source ? [source.id] : a.files?.map((f:Row)=>a.source+'/'+f.path+'#'+f.hash) ??
-        [process.platform === 'linux' ? 'Linux system PATH' : 'Desktop PATH']
-    } else if (t === 'github.create_issue') {
+    } else if (t === 'computer.output') { await computerOutputTool(inv, t) } else if (t === 'computer.run' || t === 'workspace.edit') { await computerRunTool(inv, t) } else if (t === 'github.create_issue') {
       const data = await createIssue(p,c,a,signal,projectResources,()=>access(p,c,t,a))
       result.data = data
       result.provenance = [data.url]
       result.summary = data.number ? 'GitHub issue #' + data.number + ' · ' + data.status : 'GitHub tracker available'
-    } else if (t === 'github.issue_update') {
-      const app = c.slackOperator?.github?.app
-      const connect = app && !['inspect','diff'].includes(a.action ?? 'inspect')
-        ? (repo:string, signal:AbortSignal) => connectSlackGithub(p,repo,app,signal) : undefined
-      const data = await updateIssue(p,c,a,signal,projectResources,()=>access(p,c,t,a),connect)
-      result.data = data
-      if (!c.batchReview && !c.slackOperator && (a.action ?? 'inspect') === 'inspect' && data.status === 'open')
-        rememberReviewTarget(p,c,data.url,('revision' in data ? data.revision : null),false,/^#/.test(a.target ?? ''))
-      result.provenance = data.comment ? [data.comment,data.url] : [data.url]
-      result.summary = data.comment ? 'Comment posted · '+data.comment : 'GitHub · '+data.status+' · '+data.url
-    } else if (t === 'github.repository') {
+    } else if (t === 'github.issue_update') { await githubIssueUpdateTool(inv, t) } else if (t === 'github.repository') {
       const data = await inspectRepository(p,c,a,signal,projectResources,repositoryProvider)
       result.data = data
       result.next = data.next
@@ -2530,143 +1878,18 @@ export async function invoke(
       result.data = data
       result.provenance = [data.pullRequest ?? data.url]
       result.summary = (data.unchanged ? data.remoteBranch+' already points at '+data.sha.slice(0,12)+'.' : (data.created ? 'Created ' : data.forced ? 'Force-updated ' : 'Updated ')+data.repo+':'+data.remoteBranch+' at '+data.sha.slice(0,12)+'.')+(data.pullRequest ? ' PR: '+data.pullRequest : '')
-    } else if(t==='github.pull_request') {
-      if ((c.connectorOperator || c.connectorPublisher) && (a.action ?? 'inspect')!=='inspect') {
-        if ((await repository(p,c,a,signal,projectResources)).toLowerCase()!==c.telegramOwnerRepository) deny()
-        access(p,c,t)
-      }
-      const check = () => {
-        access(p,c,t,a)
-        if (a.desktopProof) {
-          access(p,c,'desktop.verify')
-          access(p,c,'source.read')
-        }
-      }
-      check()
-      const source = a.desktopProof ? homeSource(p,c) : undefined
-      if (source) {
-        running.get(key)!.source=source.id
-        projectResources.add(source.id)
-        projectResources.add('source.read')
-        projectResources.add('desktop.verify')
-      }
-      const proof = source ? desktopPublication(p,c,a.desktopProof,source.id) : undefined
-      const data=await pullRequest(p,c,a,signal,check,undefined,projectResources,proof,
-        (a.action ?? 'inspect')==='inspect' ? undefined : buildOutput(p,c.run),checkpoint=>noteIssueCheckpoint(p,c,checkpoint))
-      if (c.batchReview) recordBuildReviewCheck(p,c,a,data)
-      result.data=data
-      if (['open','inspect','update'].includes(a.action ?? 'inspect') && data.url)
-        rememberReviewTarget(p,c,data.url,data.revision,a.action==='open',true)
-      result.provenance=[data.url || 'https://github.com/'+data.repository+'/tree/'+data.revision]
-      result.summary=data.url?'Pull request · '+data.url:'Inspected '+data.repository+' at '+data.base
-      if ('babysitting' in data && data.babysitting) {
-        result.summary += data.babysitting.care ? ' · Review-only Babysitting active' : ' · Babysitting blocked: '+data.babysitting.blocker
-        if (!data.babysitting.care) result.outcome = 'failed'
-      }
-    } else if (t === 'telegram.guest_access') {
+    } else if(t==='github.pull_request') { await githubPullRequestTool(inv, t) } else if (t === 'telegram.guest_access') {
       const guest = manageTelegramGuest(p,c,a as Parameters<typeof manageTelegramGuest>[2])
       result.data = guest
       result.summary = a.action==='enable' ? 'Enabled Telegram guest access for '+guest.agent+'.' :
         guest.handleKnown===false ? 'This Telegram handle has no unique match in '+guest.agent+'’s admitted messages.' :
         guest.allowed ? 'Verified Telegram access to '+guest.agent+' at the '+guest.level+' level.' : 'This account has no guest access to '+guest.agent+'.'
-    } else if (!isCoreTool(t)) {
-      const run = extensionTool(t)
-      if (!run) deny()
-      const out = await run.spec.run(a,extensionToolContext(p,c,t,signal))
-      access(p,c,t)
-      result.data = out.data
-      result.summary = extensionSummary(out.summary)
-      if (out.provenance) result.provenance = out.provenance
-      if (out.outcome === 'failed') result.outcome = 'failed'
-    } else if (t === 'project.context' || t === 'github.issues') {
-      const readEnv = broker ? (root:string) => broker!('projectEnvironment',{homebase:root}) : undefined
-      const data = await projectLookup(p,c,t as 'project.context' | 'github.issues',a,signal,readEnv,projectResources)
-      result.data = data
-      if ('issues' in data && data.issues) {
-        if (c.care) {
-          access(p,c,'github.issues')
-          recordCareRead(p,c,data)
-        }
-        result.provenance = [data.searchUrl || data.tracker!, ...data.issues.map((i:{url:string})=>i.url)]
-      } else result.provenance = ['Pack homebase']
-    } else if (t === 'assignment.brief') {
-      if (a.section) {
-        const current = c.actor === 'agent' && c.contextSection && p.rows(`select 1 from segments s
-          join tasks t on t.id=s.task and t.thread=s.thread
-          where s.id=? and s.thread=? and t.root=? and t.owner=?
-          and not exists(select 1 from segments newer where newer.task=s.task and newer.rowid>s.rowid)`,
-          c.run,c.session,c.root,c.member).length
-        const text = current ? c.contextSection?.(a.section) : undefined
-        if (!text) throw new KitError('denied','That context section is unavailable in this run.')
-        const page = contextPage(text, a.offset ?? 0, a.size)
-        result.data = page
-        result.next = page.next
-      } else {
-        const task = c.actor==='agent' ? p.rows(`select t.id from segments s join tasks t on t.id=s.task and t.thread=s.thread
-          where s.id=? and t.thread=? and t.root=? and t.owner=? and t.state='running'
-          and not exists(select 1 from segments newer where newer.task=t.id and newer.rowid>s.rowid)`,c.run,c.session,c.root,c.member)[0] : undefined
-        if(c.actor==='agent' && !task) throw new KitError('stale','Use the current assignment run to read its brief.')
-        let text = c.care ? p.one('select input from tasks where id=? and thread=? and owner=?',c.care.task,c.session,c.member).input :
-          c.actor==='owner' ? p.rows("select a.brief from first_assignments a where a.member=?",c.member)[0]?.brief : assignmentBrief(p,c.member,task!.id,c.session)
-        let origin: {task:string;thread:string;events:{id:string;author:string}[]} | undefined
-        if (!text && task && c.privateAccess) {
-          // A normal owner request also has a brief. Recover only the visible
-          // directive in the currently running conversation, never earlier chat
-          // history, a hidden request, or an unselected source attachment.
-          const events = p.rows(`select id,author,json_extract(body,'$.text') text from events
-            where task=? and thread=? and kind='text' and json_type(body,'$.text')='text'
-            and not exists(select 1 from hidden_messages h where h.event=events.id)
-            and (author='owner' or (author='system' and (json_type(body,'$.chiefAssignment') is not null
-              or json_type(body,'$.alphaAssignment') is not null or json_extract(body,'$.workBrief')=1)))
-            order by rowid`,task.id,c.session)
-          text = events.map(event=>event.text).join('\n\n')
-          if (text) {
-            origin={task:task.id,thread:c.session,events:events.map(event=>({id:event.id,author:event.author}))}
-            result.summary='Read the current visible directive. There is no Pack builder assignment brief in this session.'
-          }
-        }
-        if(!text) throw new KitError('setup_required','There is no visible assignment brief in this session. Use a named section offered in the current prompt, or request the missing directive.')
-        const page = contextPage(text,a.offset??0,a.size??4000)
-        result.next=page.next
-        const build=c.issueBuild && activeIssueBuild(p,c.issueBuild.task)
-        result.data={...page,...(origin && {origin}),...(build && {
-          build:{task:build.task,url:build.url,repository:build.repository,base:build.base,assignee:build.assignee,epoch:build.epoch},
-        })}
-      }
-    } else if (t === 'toolkit.check') {
+    } else if (!isCoreTool(t)) { await extensionCallTool(inv, t) } else if (t === 'project.context' || t === 'github.issues') { await projectContextTool(inv, t) } else if (t === 'assignment.brief') { await assignmentBriefTool(inv, t) } else if (t === 'toolkit.check') {
       const {verifiedSourceBlock,...checked} = await checkAction(p,c,a,signal)
       result.data=checked
       if (verifiedSourceBlock) result.provenance=[verifiedSourceBlock]
       result.summary=(result.data as Row).reason.slice(0,600)
-    } else if (t === 'toolkit.list') {
-      const tools = discover(p,c).filter(x=>x.enabled && x.allowed)
-      const { writable } = workspaceToolAccess(p,c,new Set(tools.map(x=>x.id)))
-      result.data = {
-        tools: tools
-          .filter(x=>x.id!=='workspace.edit' || writable)
-          .map((x) =>
-            a.operation === x.id
-              ? { id: x.id, description: x.description, input: x.input }
-              : { id: x.id, category: x.category },
-          ),
-        sources: allowedSources(p, c).map((s) => ({
-          id: s.id,
-          name: s.label,
-          kind: s.kind,
-          state: s.state,
-          revision: s.revision,
-        })),
-      }
-    } else if (t === 'slack.channel') {
-      if (!broker || !c.slackOwnerDM) throw new KitError('setup_required','The paired Slack connector is unavailable.')
-      if (a.action==='react_to_latest_alert' && (!a.emoji || readOnlyEffects(c)))
-        throw new KitError('denied','A reaction needs the requested Slack emoji and a writable task.')
-      const receipt = await broker('slackOwnerChannel',{pack:p.id,scope:c.slackOwnerDM,input:a},signal)
-      if (receipt.failure) throw new KitError('failed',receipt.failure)
-      result.data = receipt
-      result.provenance = [receipt.permalink]
-      result.summary = receipt.reacted ? 'Slack confirmed the reaction on '+receipt.permalink : 'Latest verified Slack alert · '+receipt.permalink
-    } else if (t === 'connections.send') {
+    } else if (t === 'toolkit.list') { await toolkitListTool(inv, t) } else if (t === 'slack.channel') { await slackChannelTool(inv, t) } else if (t === 'connections.send') {
       if (c.explicitNativeX) {
         if (!c.chiefStaff || a.action!=='send' || a.text!==undefined)
           throw new KitError('denied','Use the assigned Native X route. No alternate provider was contacted.')
@@ -2759,316 +1982,27 @@ export async function invoke(
         : delivered.state==='unconfirmed' ? 'Delivery is unconfirmed. Check the recipient conversation before trying again.'
         : delivered.state==='rejected' ? 'The connected provider rejected the message.'
         : delivered.reason ?? 'The connected conversation is unavailable.'
-    } else if (t === 'owner.notify') {
-      const chat = notificationAlphaChat(p)
-      if (!chat || chat.member !== c.member) throw new KitError('denied','Only this Pack’s Alpha can notify the owner.')
-      const text = String(a.text).trim()
-      const task = p.rows('select s.task from segments s join tasks t on t.id=s.task where s.id=? and t.thread=?',c.run,chat.thread)[0]?.task ?? null
-      const prior = p.rows(`select id from events where thread=? and author=? and kind='text' and json_extract(body,'$.ownerNotify')=?
-        and json_extract(body,'$.text')=? and at>? limit 1`,chat.thread,chat.member,a.kind,text,Date.now()-3_600_000)[0]?.id
-      const event = prior ?? p.event(chat.thread,task,chat.member,'text',{text,ownerNotify:a.kind})
-      result.data = {event,kind:a.kind,duplicate:!!prior}
-      result.summary = prior ? 'The owner was already notified with this message.' : 'Notified the owner ('+a.kind+').'
-    } else if (t === 'slack.alert_watch') {
+    } else if (t === 'owner.notify') { await ownerNotifyTool(inv, t) } else if (t === 'slack.alert_watch') {
       if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
       const receipt = await broker('slackAlertWatch',{pack:p.id,action:a.action},signal)
       if (receipt.failure) throw new KitError('failed',receipt.failure)
       result.data = receipt
       result.summary = receipt.channel+' alert watch is '+(receipt.paused ? 'paused: no reactions or replies on new alerts' : 'running')
-    } else if (t === 'slack.dm') {
-      if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
-      const root = join(p.dir,'..','..')
-      let to = String(a.to).trim()
-      let person: string | undefined
-      const self = /^(?:@?me|myself|the owner)$/i.test(to)
-      if (!self && !/^U[A-Z0-9]{6,15}$/.test(to) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
-        const matches = lookupDossiers(root,p.id,to.replace(/^@/,''))
-        if (matches.length!==1) throw new KitError('failed',matches.length ? 'Several people match. Ask the owner which one they mean.'
-          : `No contact matches ${to} in People. Ask the owner for their work email or Slack ID.`)
-        const match = matches[0]
-        person = match.name
-        to = match.accounts.find(x=>x.startsWith('slack:'))?.slice(6) || match.email || match.accounts.find(x=>x.startsWith('email:'))?.slice(6) || ''
-        if (!to) throw new KitError('failed',`People has no email or Slack ID for ${match.name}. If this is the owner, send to me. Otherwise ask the owner for one.`)
-      }
-      const receipt = await broker('slackDirectMessage',{pack:p.id,...(c.slackOwnerDM ? {scope:c.slackOwnerDM} : {}),
-        input:self ? {self:true,text:a.text} : {to,text:a.text}},signal)
-      if (receipt.failure) throw new KitError('failed',receipt.failure)
-      if (self) {
-        result.data = {to:'owner',user:receipt.user,channel:receipt.channel,ts:receipt.ts}
-        result.summary = 'Slack delivered the direct message to you, using your paired Slack account.'
-      } else {
-      if (person) try {
-        rememberPerson(root,p.id,{person,accounts:[`slack:${receipt.user}`]},{source:'owner',label:'Slack, when messaging them'})
-      } catch { /* The Slack account link is optional. */ }
-      result.data = {to:person ?? to,user:receipt.user,channel:receipt.channel,ts:receipt.ts}
-      result.summary = `Slack delivered the direct message to ${person ?? to}.`
-      }
-    } else if (t === 'people.lookup' || t === 'people.suggest' || t === 'people.remember' || t === 'people.invite') {
-      const owner = p.rows(`select e.id, json_extract(e.body,'$.text') text, m.name
-        from segments s join events e on e.task=s.task and e.thread=s.thread
-        join app_threads chat on chat.id=s.thread and chat.peer is null
-        join active_agents m on m.id=chat.owner
-        where s.id=? and s.thread=? and chat.owner=? and e.author='owner' and e.kind='text'
-          and (json_extract(e.body,'$.peopleOwner')=1 or json_extract(e.body,'$.slackOwnerDM')=1) and not exists(select 1 from groups where id=chat.id)
-        order by e.rowid limit 1`, c.run,c.session,c.member)[0]
-      if (!owner) throw new KitError('denied','Use People from a direct owner conversation.')
-      const root = join(p.dir,'..','..')
-      if (t === 'people.invite') {
-        const contact = rememberPerson(root,p.id,{person:a.person,email:a.email,github:a.github},
-          {source:'owner',ref:String(owner.id),label:`You, in ${owner.name}’s chat`,learnedBy:String(owner.name)})
-        const invite = createPersonInvite(root,contact.person.id)
-        result.data = {person:invite.name,url:`${publicBase()}/invite/${invite.token}`,expires:new Date(invite.expires).toISOString()}
-        result.summary = `One-time invite link for ${invite.name}, valid for 7 days. Send it only to them.`
-      } else if (t === 'people.remember') {
-        const saved = rememberPerson(root,p.id,a,{source:'owner',ref:String(owner.id),label:`You, in ${owner.name}’s chat`,learnedBy:String(owner.name)})
-        result.data = saved
-        const changed = [...saved.added,...saved.updated]
-        if (changed.length || saved.pending.length || saved.accounts.length) p.event(c.session,p.rows('select task from segments where id=?',c.run)[0]?.task ?? null,c.member,'dossier',
-          {person:saved.person,facts:[...changed.map(({kind,value})=>({kind,value})),...saved.accounts.map(value=>({kind:'account',value}))],pending:saved.pending.map(({kind,value})=>({kind,value}))})
-        result.summary = `${saved.person.created ? 'Created' : 'Updated'} ${saved.person.name}’s dossier: ${changed.length} saved`+
-          (saved.accounts.length ? `, linked ${saved.accounts.join(', ')}` : '')+
-          (saved.pending.length ? `, ${saved.pending.length} waiting because they conflict with what the owner said` : '')+
-          (saved.unchanged.length ? `, ${saved.unchanged.length} already known` : '')+'.'
-      } else if (t === 'people.lookup') {
-        const matches = lookupDossiers(root,p.id,a.query)
-        result.data = {matches}
-        result.summary = matches.length > 1 ? 'Several people match. Ask the owner which person they mean.'
-          : matches.length ? 'Found one approved contact for this Pack.' : 'No approved contact matches in this Pack.'
-      } else {
-        if (typeof owner.text !== 'string' || !requestsPersonSuggestion(owner.text,owner.name))
-          throw new KitError('denied','Queue People suggestions only from a direct owner contact statement or “Remember this contact…” request.')
-        const {name, aliases, context, email, github, telegram, x} = a
-        const suggestion = recordPersonSuggestion(root,owner.id,
-          {name,aliases,accounts:[],memberships:[{pack:p.id,context,email,github,telegram,x}]})
-        result.data = {suggestion}
-        result.summary = 'Contact suggestion queued for owner review in Command Center → People.'
-      }
-    } else if (t === 'pack.handoff') {
+    } else if (t === 'slack.dm') { await slackDmTool(inv, t) } else if (t === 'people.lookup' || t === 'people.suggest' || t === 'people.remember' || t === 'people.invite') { await peopleLookupTool(inv, t) } else if (t === 'pack.handoff') {
       result.data = alphaHandoff(p,c,a)
       result.summary = a.action==='dispatch' ? 'Assignment recorded in the destination Pack.' : a.action==='result' ? 'Read the verified handoff result.' : a.action==='results' ? 'Read this Slack thread’s handoff receipts.' : 'Read configured Pack leads.'
-    } else if (t === 'chief.staff') {
-      if (a.action==='find_task' || a.action==='amend_task') {
-        result.data = chiefStaffOwnerAmendment(p,c,a)
-        result.summary = a.action==='find_task' ? 'Resolved the original tasks named in the current owner instruction.' :
-          'The original task recorded the amendment. This receipt does not confirm execution.'
-      } else if (['reconcile_question','restore_question','question_receipt'].includes(a.action)) {
-        access(p,c,t,a)
-        result.data = chiefDeckQuestion(p,c,a)
-        result.summary = a.action==='question_receipt' ? 'Read receiving Pack question receipt.' : 'Reconciled the exact question without changing the original task.'
-      } else if (a.action==='deck') {
-        result.data = await chiefDeck(p,c,a)
-        access(p,c,t,a)
-        result.summary = 'Read the current Clear the deck queue.'
-      } else if (a.action==='librarian') {
-        const {consultSharedLibrary} = await import('../librarian-consultation.ts')
-        const report = await chiefLibrarians(p,c,a,{signal,guard:()=>access(p,c,t)},consultSharedLibrary).catch(error=>{
-          if (error instanceof JobBudgetError) throw new KitError('limited',error.message)
-          throw error
-        })
-        const answered = report.librarians.filter(librarian=>librarian.state==='answered').length
-        result.data = report
-        result.summary = 'Librarians answered for '+answered+' of '+report.librarians.length+' requested Packs.'
-      } else {
-        result.data = chiefStaff(p,c,a)
-        result.summary = a.action==='dispatch' ? 'Assignment recorded in the destination Pack.' : 'Read Command Center records.'
-      }
-    } else if (t === 'agentmail.read' || t === 'agentmail.send') {
-      if (!broker) throw new KitError('setup_required','AgentMail is not available on this server.')
-      if (c.actor==='agent' && !p.rows('select 1 from app_threads where id=? and owner=? and peer is null',c.session,c.member).length)
-        deny()
-      const sending = t === 'agentmail.send'
-      if (sending && !sendMailInput.safeParse(a).success)
-        throw new KitError('failed','Provide recipients and a subject, or supply a reply message ID.')
-      const remote = await broker('agentMailUse',{pack:p.id,member:c.member,root:c.root,action:sending?'send':'read',input:a},signal)
-      if (remote.failure) throw new KitError(remote.failure,remote.message)
-      access(p,c,t)
-      if (sending) {
-        result.data={inbox:remote.inbox,messageId:remote.data.message_id,threadId:remote.data.thread_id}
-        result.summary='AgentMail accepted the email from '+remote.inbox+'.'
-      } else {
-        const cleanMessage = (item: Row) => ({
-          messageId:item.message_id,threadId:item.thread_id,from:scrub(item.from),to:item.to.map(scrub),
-          subject:scrub(item.subject ?? ''),receivedAt:item.timestamp,labels:item.labels.map(scrub),
-          ...(a.messageId ? {text:scrub((item.extracted_text ?? item.text ?? item.preview ?? '').slice(0,12000))}
-            : {preview:scrub((item.preview ?? '').slice(0,400))}),
-        })
-        result.data = a.messageId
-          ? {inbox:remote.inbox,message:cleanMessage(remote.data)}
-          : {inbox:remote.inbox,messages:remote.data.messages.map(cleanMessage),nextPageToken:remote.data.next_page_token ?? null}
-        result.summary = a.messageId ? 'Read an AgentMail message.' : 'Listed AgentMail messages.'
-      }
-    } else if (t === 'diagnostics.issues') {
+    } else if (t === 'chief.staff') { await chiefStaffTool(inv, t) } else if (t === 'agentmail.read' || t === 'agentmail.send') { await agentmailReadTool(inv, t) } else if (t === 'diagnostics.issues') {
       result.data = await storedConnector(p, 'sentry', { deployment: a.deployment, since: a.since }, signal)
     } else if (t.startsWith('index.') || t.startsWith('graph.')) {
       const guard=()=>{access(p,c,t); access(p,c,'source.read'); signal.throwIfAborted()}
       const { repoIndex } = await import('./repo-index.ts')
       result.data=await repoIndex(p,c,t,a,signal,guard,projectResources)
       result.summary=t+' completed'
-    } else if (t === 'knowledge.librarian') {
-      const task = librarianPreparation?.task ?? p.rows(`select t.* from tasks t join segments s on s.task=t.id
-        where s.id=? and t.thread=? and t.owner=?`, c.run, c.session, c.member)[0]
-      if (!task) throw new KitError('stale','Ask the Librarian from an active agent task.')
-      const { consultPackLibrarian } = await import('../librarian-consultation.ts')
-      const library = await consultPackLibrarian(p,task,c,a.question,signal,undefined,key,source=>{
-        projectResources.add(source)
-        projectResources.add('knowledge.search')
-        projectResources.add('source.read')
-      }).catch(error=>{
-        if (error instanceof JobBudgetError) throw new KitError('limited',error.message)
-        throw error
-      })
-      result.data = library
-      result.summary = library.state==='answered' ? 'The Pack Librarian answered with the available project evidence.' : library.reason
-    } else if (t === 'knowledge.guide') {
-      const guide = packGuide(p)
-      const entries = a.entry ? guide.entries.filter(e => e.key === a.entry) : guide.entries
-      if (a.entry && !entries.length) throw new KitError('stale','This guide entry changed. List the guide again.')
-      for (const entry of entries) {
-        if (entry.refs.length) {
-          access(p,c,'source.read')
-          access(p,c,'knowledge.search')
-          projectResources.add('source.read')
-          projectResources.add('knowledge.search')
-        }
-        for (const ref of entry.refs) {
-          const source = getSource(p,c,ref.source,true)
-          checkIndexedFile(p,c,source,ref.path,ref.hash,projectResources)
-          projectResources.add(ref.source)
-          result.provenance.push(ref.source+'/'+ref.path+'#'+ref.hash)
-        }
-        if (entry.key==='layout' || entry.group==='Code map')
-          for (const id of guide.resources) {getSource(p,c,id,true);projectResources.add(id)}
-        if (entry.group === 'Team memory') {
-          access(p,c,'memory.search')
-          projectResources.add('memory.search')
-          projectResources.add(entry.key)
-          for (const s of p.rows("select id from kit_sources where kind='memory'")) projectResources.add(s.id)
-          result.provenance.push(entry.key+'@'+entry.version)
-        }
-      }
-      result.data = {state:guide.state, entries:entries.map(e=>({...e,text:a.entry ? e.text : e.text.slice(0,160)}))}
-      result.summary = entries.length+' Pack guide entries'
-    } else if (t === 'knowledge.search' && originalVaultFormat) {
-      const permitted = () => {
-        if (!allowedSources(p, c).some((s) => s.id === 'vault')) deny()
-      }
-      permitted()
-      const hits = await p.semantic.search(a.query)
-      permitted()
-      result.data = hits
-      result.provenance = hits.map((h) => 'vault/' + h.id + '@' + h.version)
-    } else if (t === 'knowledge.search') {
-      const data = await search(p, c, a, signal,projectResources)
-      result.data = data
-      result.next = data.next
-      result.summary = (data.hits.length + ' matches · ' + data.mode +
-        (data.freshness ? ' · ' + data.freshness[0].note : '')).slice(0, 600)
-      result.provenance = data.hits.map(
-        (h) => h.source + '/' + h.path + '#' + h.hash,
-      )
-    } else if (t === 'source.read') {
-      const s = checkSourceRead(p,c,a)
-      if (a.revision) await checkTree(p,s)
-      const f = await readFile(p,c,s,a.path,a.hash,projectResources),
-        line = a.line ?? 1
-      if (a.revision) checkSourceRead(p,c,a)
-      result.data = {
-        source: s.id,
-        path: f.path,
-        hash: f.hash,
-        line,
-        text: f.body
-          .split('\n')
-          .slice(line - 1, line + 29)
-          .join('\n')
-          .slice(0, 4200),
-      }
-      result.provenance = [s.id + '/' + f.path + '#' + f.hash]
-    } else if (t === 'code.inspect')
+    } else if (t === 'knowledge.librarian') { await knowledgeLibrarianTool(inv, t) } else if (t === 'knowledge.guide') { await knowledgeGuideTool(inv, t) } else if (t === 'knowledge.search' && originalVaultFormat) { await knowledgeVaultSearchTool(inv, t) } else if (t === 'knowledge.search') { await knowledgeSearchTool(inv, t) } else if (t === 'source.read') { await sourceReadTool(inv, t) } else if (t === 'code.inspect')
       result.data = await inspectCode(p, c, a, signal,projectResources)
     else if (t === 'docs.lookup') result.data = await lookupDocs(p, c, a,projectResources)
-    else if (t.startsWith('memory.')) {
-      if (a.action === 'promote') access(p, c, 'memory.write')
-      result.data = memory(p, c, t, a, key, token)
-      if (t !== 'memory.search') {
-        const index = p.rows(
-          "select s.id from kit_sources s join kit_memory m on m.id=? where s.kind='memory' and m.visibility='shared'",
-          (result.data as Row).id,
-        )[0]
-        if (index) queue(p, index.id)
-      }
-    } else if (t === 'diagnostics.query') result.data = diagnostics(p, c, a)
-    else {
-      const evidence: { id: string; kind: string; bytes: Buffer }[] = []
-      let browserSource: Row | undefined
-      try {access(p,c,'source.read');browserSource=homeSource(p,c)}
-      catch(e){if(a.spec || !(e instanceof KitError))throw e}
-      const receiptScope=[c.member,c.session,c.root]
-      const destination=(path:string)=>hashCodingInput(JSON.stringify([settings.origin,storedWorkspace(p).homebase,path]))
-      const saveDestinations=(paths:string[])=>{
-        if(!browserReceipt)return
-        for(const path of paths)p.run('insert or ignore into kit_browser_targets values(?,?,?,?,?)',...receiptScope,browserReceipt,destination(path))
-      }
-      if(a.steps?.length||a.spec){
-        const fingerprint=hashCodingInput(JSON.stringify([settings.origin,settings.interactions,storedWorkspace(p).homebase,a]))
-        const prior=p.rows("select token from kit_receipts where member=? and session=? and root=? and (token=? or (kind='browser.verify' and fingerprint=? and result in ('unknown','running')))",...receiptScope,token??key,fingerprint)[0]
-        if(prior)throw new KitError('conflict','This preview action already has a receipt. Inspect the destination with a read-only verification before starting another attempt.')
-        const receipt=token??key
-        browserReceipt=receipt
-        p.tx(()=>{
-          p.run("insert into kit_receipts values(?,?,?,?,?,'browser.verify','running')",...receiptScope,receipt,fingerprint)
-          if(a.path)saveDestinations([a.path])
-        })
-      }
-      const browser = await verify(p, c, a, signal, (kind, bytes) => {
-        if (bytes.length > 2000000)
-          throw new KitError('limited', 'Browser evidence exceeded 2 MB.')
-        const id = randomUUID()
-        evidence.push({ id, kind, bytes })
-        return id
-      },browserSource,saveDestinations)
-      access(p, c, t)
-      signal.throwIfAborted()
-      if(browserSource){
-        access(p,c,'source.read')
-        if(homeSource(p,c).id!==browserSource.id)deny()
-        projectResources.add('source.read')
-        projectResources.add(browserSource.id)
-      }
-      if(!browserReceipt && a.path && browser.data.status!=null && browser.data.status>=200 && browser.data.status<300)
-        inspectedDestination=destination(a.path)
-      p.tx(() => {
-        for (const e of evidence)
-          p.run(
-            'insert into kit_evidence values(?,?,?,?,?,?,?)',
-            e.id,
-            key,
-            c.member,
-            c.session,
-            e.kind,
-            e.bytes,
-            Date.now() + settings.retention * 86400000,
-          )
-      })
-      if('verification' in browser.data){
-        access(p,c,'source.read')
-        getSource(p,c,browser.data.verification.source,true)
-        projectResources.add(browser.data.verification.source)
-      }
-      rememberHealth(p,'browser.verify','ready','Verified the approved local preview.',browser.data.version,browser.data.executable,true)
-      result.data = browser.data
-      result.artifacts = browser.artifacts
-      result.summary =
-        'Preview HTTP ' +
-        (browser.data.status ?? 'unknown') +
-        ' · ' +
-        browser.data.trace.filter((e) => /error|failed/i.test(e.event)).length +
-        ' errors or failed requests'
-      if('verification' in browser.data){
-        result.summary=browser.data.outline+' · '+browser.data.verification.test
-        if(!browser.data.verification.passed)result.outcome='failed'
-      }
-    }
+    else if (t.startsWith('memory.')) { await memoryTool(inv, t) } else if (t === 'diagnostics.query') result.data = diagnostics(p, c, a)
+    else { await fallbackTool(inv, t) }
     access(p, c, t)
     signal.throwIfAborted()
     const resources = new Set([String(t),...projectResources])
@@ -3577,7 +2511,7 @@ export function summary(p: Pack, member?: string, prospective = false) {
     },
   }
 }
-function rememberHealth(p:Pack,id:CodingId,state:string,detail:string,version?:string,location?:string,used=false){
+export function rememberHealth(p:Pack,id:CodingId,state:string,detail:string,version?:string,location?:string,used=false){
   p.run('insert into kit_coding(tool,options,state,detail,detected,location,checked,used) values(?,?,?,?,?,?,?,?) on conflict(tool) do update set state=excluded.state,detail=excluded.detail,detected=coalesce(excluded.detected,kit_coding.detected),location=coalesce(excluded.location,kit_coding.location),checked=excluded.checked,used=coalesce(excluded.used,kit_coding.used)',id,JSON.stringify(codingConfig(p,id)),state,detail,version??null,location??null,Date.now(),used?Date.now():null)
 }
 export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<any> {

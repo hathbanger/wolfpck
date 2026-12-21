@@ -147,6 +147,16 @@ CI selects checks from the changed paths in GitHub’s proposed merge. Documenta
 
 Run `node --test tests/ci-selection.test.ts tests/ci-server-selection.test.ts` to verify path selection, full fallback, docs skips and that a failed applicable job blocks the aggregate.
 
+## Add or change a tool
+
+A tool has three parts:
+
+- Its contract (id, input and output schema, description) in `runtime/toolkit/contracts.ts`.
+- Its place in the dispatch chain inside `invoke` in `runtime/toolkit/host.ts`. The chain is ordered: exact tool ids first, then families such as `apps.`, coding tools and extension tools. `invoke` also owns access checks, queueing, timeouts, receipts and the result envelope.
+- Its handler in `runtime/toolkit/handlers/`, grouped by area (`computer.ts`, `github.ts`, `knowledge.ts`, `people.ts`, ...). A handler receives `inv`, the `InvokeState` exported from `host.ts`: the Pack `inv.p`, the caller `inv.c`, the parsed input `inv.a`, the result under construction `inv.result`, and the call's live flags such as `inv.signal` and `inv.visualImage`. Assigning a live flag changes the value `invoke` reads afterwards.
+
+A branch of a few lines stays inline in the chain. Run `node --test tests/toolkit.test.ts tests/contracts.test.ts`.
+
 ## Pick a change and its proof
 
 ### Pack swarm goals

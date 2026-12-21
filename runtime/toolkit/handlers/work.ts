@@ -1,0 +1,54 @@
+import { assignmentBrief } from '../../first-assignment.ts'
+import { contextPage } from '../../managed-context.ts'
+import { activeIssueBuild } from '../../issue-builder-view.ts'
+import {
+  KitError,
+  type ToolId,
+} from '../contracts.ts'
+import { type InvokeState } from '../host.ts'
+
+export async function assignmentBriefTool(inv: InvokeState, t: ToolId): Promise<void> {
+      if (inv.a.section) {
+        const current = inv.c.actor === 'agent' && inv.c.contextSection && inv.p.rows(`select 1 from segments s
+          join tasks t on t.id=s.task and t.thread=s.thread
+          where s.id=? and s.thread=? and t.root=? and t.owner=?
+          and not exists(select 1 from segments newer where newer.task=s.task and newer.rowid>s.rowid)`,
+          inv.c.run,inv.c.session,inv.c.root,inv.c.member).length
+        const text = current ? inv.c.contextSection?.(inv.a.section) : undefined
+        if (!text) throw new KitError('denied','That context section is unavailable in this run.')
+        const page = contextPage(text, inv.a.offset ?? 0, inv.a.size)
+        inv.result.data = page
+        inv.result.next = page.next
+      } else {
+        const task = inv.c.actor==='agent' ? inv.p.rows(`select t.id from segments s join tasks t on t.id=s.task and t.thread=s.thread
+          where s.id=? and t.thread=? and t.root=? and t.owner=? and t.state='running'
+          and not exists(select 1 from segments newer where newer.task=t.id and newer.rowid>s.rowid)`,inv.c.run,inv.c.session,inv.c.root,inv.c.member)[0] : undefined
+        if(inv.c.actor==='agent' && !task) throw new KitError('stale','Use the current assignment run to read its brief.')
+        let text = inv.c.care ? inv.p.one('select input from tasks where id=? and thread=? and owner=?',inv.c.care.task,inv.c.session,inv.c.member).input :
+          inv.c.actor==='owner' ? inv.p.rows("select a.brief from first_assignments a where a.member=?",inv.c.member)[0]?.brief : assignmentBrief(inv.p,inv.c.member,task!.id,inv.c.session)
+        let origin: {task:string;thread:string;events:{id:string;author:string}[]} | undefined
+        if (!text && task && inv.c.privateAccess) {
+          // A normal owner request also has a brief. Recover only the visible
+          // directive in the currently running conversation, never earlier chat
+          // history, a hidden request, or an unselected source attachment.
+          const events = inv.p.rows(`select id,author,json_extract(body,'$.text') text from events
+            where task=? and thread=? and kind='text' and json_type(body,'$.text')='text'
+            and not exists(select 1 from hidden_messages h where h.event=events.id)
+            and (author='owner' or (author='system' and (json_type(body,'$.chiefAssignment') is not null
+              or json_type(body,'$.alphaAssignment') is not null or json_extract(body,'$.workBrief')=1)))
+            order by rowid`,task.id,inv.c.session)
+          text = events.map(event=>event.text).join('\n\n')
+          if (text) {
+            origin={task:task.id,thread:inv.c.session,events:events.map(event=>({id:event.id,author:event.author}))}
+            inv.result.summary='Read the current visible directive. There is no Pack builder assignment brief in this session.'
+          }
+        }
+        if(!text) throw new KitError('setup_required','There is no visible assignment brief in this session. Use a named section offered in the current prompt, or request the missing directive.')
+        const page = contextPage(text,inv.a.offset??0,inv.a.size??4000)
+        inv.result.next=page.next
+        const build=inv.c.issueBuild && activeIssueBuild(inv.p,inv.c.issueBuild.task)
+        inv.result.data={...page,...(origin && {origin}),...(build && {
+          build:{task:build.task,url:build.url,repository:build.repository,base:build.base,assignee:build.assignee,epoch:build.epoch},
+        })}
+      }
+    }
