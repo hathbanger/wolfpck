@@ -79,7 +79,7 @@ wolfpackctl run <action> [--pack <name|id>] [--arg key=value]... [--json-args '<
 wolfpackctl run publishOwnerPage --pack Wolfpack --arg member=<agent id> --arg page=@report.json
 ```
 
-`report.json` holds the page content (`runtime/page-schema.ts`: `title`, `summary`, optional `stats`, `sections` with optional `chart` and `table`, `sources`, `dataAsOf`). `member` is the agent shown as the author; get ids from `agent list`. The page is always owner-only and signed-in, whatever the Pack default is, and the result carries its link and access. Change who can open it afterwards with `wolfpackctl auth page`. Use this when a session has a finished report for the owner: an agent asked to relay private material cannot confirm who could open its page and may decline.
+`report.json` holds the page content (`runtime/page-schema.ts`: `title`, `summary`, optional `stats`, `sections` with optional `chart` and `table`, `sources`, `dataAsOf`). `member` is the agent shown as the author; get ids from `agent list`. The page is always owner-only and signed-in, whatever the Pack default is, and the result carries its link and access. Its title and summary are also kept out of link previews unless the content sets `confidential` to `false`. Change who can open it afterwards with `wolfpackctl auth page`. Use this when a session has a finished report for the owner: an agent asked to relay private material cannot confirm who could open its page and may decline.
 
 ### Create a Pack, add an agent, send a task, wait and check the trace
 

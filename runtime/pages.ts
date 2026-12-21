@@ -87,7 +87,8 @@ export function publishPage(p: Pack, member: string, task: string | null, input:
 
 export function publishOwnerPage(p: Pack, member: string, input: unknown) {
   if (!p.rows('select 1 from agents where id=?', member).length) throw Error('Name an agent in this Pack as the page author.')
-  return publishPage(p, member, null, input, { mode: 'signed-in', allow: [] })
+  const body = pageBody.parse(input)
+  return publishPage(p, member, null, { ...body, confidential: body.confidential ?? true }, { mode: 'signed-in', allow: [] })
 }
 
 export function listPages(p: Pack, member?: string, limit = 20) {
