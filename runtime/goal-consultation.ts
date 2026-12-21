@@ -267,13 +267,13 @@ function scopedBuildQuestion(build: Row, args: Row) {
     ', topic=' + build.issue + ', and focus=constraint for a scope question.'
   const extra = ['reviewTarget', 'replyId', 'contextReplyId', 'useOwnerRequest'].filter(field => args[field])
   if (extra.length)
-    throw new KitError('denied', 'The backlog already supplies the context. Omit ' + extra.join(', ') + '. ' + retry)
+    throw new KitError('denied', 'The backlog already supplies the context. Omit ' + extra.join(', ') + '. ' + retry, undefined, 'request-context')
   if (args.mode === 'assign' || args.additional?.length)
     throw new KitError('denied', 'A build can ask its lead one question and wait for the reply. ' + retry, undefined, 'request-context')
   if (!['revision', 'fact', 'constraint', 'review'].includes(args.focus))
-    throw new KitError('denied', 'A build question uses focus revision, fact, constraint, or review. ' + retry)
+    throw new KitError('denied', 'A build question uses focus revision, fact, constraint, or review. ' + retry, undefined, 'request-context')
   if (args.issueTarget !== undefined && githubItemLink(args.issueTarget)?.url !== build.issue)
-    throw new KitError('denied', 'issueTarget must match the assigned issue. ' + retry)
+    throw new KitError('denied', 'issueTarget must match the assigned issue. ' + retry, undefined, 'request-context')
   const topic = args.topic ?? build.issue
   return {
     member: args.member,
@@ -604,12 +604,12 @@ export function prepareConsultation(
     if (groupMembers && !groupMembers.includes(member.id))
       throw new KitError('denied', 'Choose a teammate from this group conversation.')
     if (build && member.id!==build.reviewer)
-      throw new KitError('denied','Use member='+build.reviewerName+' for this build’s dependency question.')
+      throw new KitError('denied','Use member='+build.reviewerName+' for this build’s dependency question.',undefined,'request-context')
     const published = (dependency || build) && spec.focus==='review' ? p.rows(
       'select url,head from consultation_pr_targets where task=? and url=? and opened=1 and home_repo=1',
       task.id,topic ?? '')[0] : undefined
     if (dependency && spec.focus==='review' && !published)
-      throw new KitError('denied','Use the URL returned by the PR you published for this assignment.')
+      throw new KitError('denied','Use the URL returned by the PR you published for this assignment.',undefined,'request-context')
     if (build && !published && topic!==build.issue)
       throw new KitError('denied','Use topic='+build.issue+' for the issue, or use focus=review with the URL of the verified PR opened by this build.')
     const shared = dependency ? workBrief(p,task.id,member.id) : undefined

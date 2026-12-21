@@ -29,6 +29,9 @@ const activityLabel: Record<string, string> = {
   'engineering-assigned': 'Engineering assignment delivered',
   'engineering-verifying': 'Source verification requested',
   'engineering-verified': 'Source test passed',
+  'engineering-expired': 'Source verification expired',
+  'review-expired': 'Stalled review expired',
+  'janitor-sweep': 'Stale queue entries closed',
   'babysitting-recovered': 'Watch recovered',
   'no-change': 'Review completed',
   'app-published': 'Miniapp updated',
@@ -56,6 +59,7 @@ function findingRow(r: Row) {
                       ? r.incidentResolved ? 'Watch incident closed'
                         : r.engineeringState === 'assigned' ? r.engineer + ' · ' + r.engineeringTaskState
                         : r.engineeringState === 'verified' ? 'Previously blocked suite passed'
+                        : r.engineeringState === 'expired' ? 'Expired: the watch ended before its replay'
                         : r.engineeringState === 'paused' ? 'Engineering paused with this monitor'
                         : r.engineeringState === 'blocked' ? 'Source verification still blocked'
                         : 'Awaiting verification in the source Pack'
@@ -69,6 +73,8 @@ function findingRow(r: Row) {
                         ? 'Reviewed'
                         : r.status === 'published'
                           ? 'Fix published'
+                          : r.status === 'expired'
+                            ? 'Expired after its retries stalled'
                           : r.status}</span></summary>
     <div><time>{new Date(r.created).toLocaleString()}</time><p>{incident.repairAttempts} repair {incident.repairAttempts === 1 ? 'attempt' : 'attempts'} · {incident.consecutivePollFailures} consecutive poll {incident.consecutivePollFailures === 1 ? 'failure' : 'failures'}</p>{r.diagnosis && <p>{r.diagnosis}</p>}{r.replayBlocker && <p><strong>Source verification blocked:</strong> {r.replayBlocker}</p>}</div>
   </details>

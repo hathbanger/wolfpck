@@ -2,6 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { createWorkshop, developmentCheckout } from '../runtime/workshop/workspace.ts'
+import { setAutonomy } from '../runtime/workshop/autonomy.ts'
+import { installReviews } from '../runtime/workshop/reviews.ts'
+import { installSkillTables } from '../runtime/workshop/skills.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PassThrough } from 'node:stream'
@@ -1026,7 +1030,10 @@ test('Builders scopes questions and live stdout to the selected build', async t=
 test('a build asks its backlog lead once with its assigned issue and read-only scope', async t=>{
   const root = mkdtempSync(join(tmpdir(), 'backlog-question-'))
   const p = new Pack(root, randomUUID(), 'Wolfpack')
-  t.after(() => { p.db.close(); rmSync(root, { recursive: true, force: true }) })
+  const w = createWorkshop(root, new Set([p]), developmentCheckout)
+  installSkillTables(w)
+  installReviews(w)
+  t.after(() => { p.db.close(); w.db.close(); rmSync(root, { recursive: true, force: true }) })
   const model = { provider: 'ollama', model: 'fixture' } as const
   const tally = p.agent('Tally', 'Backlog lead', 'T', model)
   p.agent('Bolt', 'Builder', 'B', model)
@@ -1040,6 +1047,7 @@ test('a build asks its backlog lead once with its assigned issue and read-only s
   const run = randomUUID()
   p.run('insert into segments(id,thread,task,binding,manifest) values(?,?,?,?,?)', run, worker.thread, worker.id, '{}', '{}')
   const principal = agentPrincipal(p, worker, run, [{ id: lead, name: 'Tally' }, { id: outside, name: 'Scout' }])
+  setAutonomy(w, p, true)
   const question = { member: 'Tally', focus: 'constraint', issueTarget: assigned.url }
   const badFields = await invoke(p, principal, 'team.consult', { ...question, focus: 'approval' })
   assert.match(badFields.summary, /input \(focus accepts .*constraint.*retry with the backlog lead/)
@@ -1052,6 +1060,11 @@ test('a build asks its backlog lead once with its assigned issue and read-only s
   const background = await invoke(p, principal, 'team.consult', { ...question, mode: 'assign' })
   assert.equal(background.outcome, 'denied')
   assert.match(background.summary, /ask its lead one question and wait/)
+  const extra = await invoke(p, principal, 'team.consult', { ...question, replyId: randomUUID() })
+  assert.match(extra.summary, /backlog already supplies the context/)
+  assert.deepEqual(p.rows(`select a.outcome,r.reason from kit_activity a left join dexter_handoff_reasons r on r.invocation=a.id
+    where a.tool='team.consult' and a.outcome='denied' order by a.at`).map(r => r.reason ?? 'unclassified'),
+    ['request-context', 'request-context', 'request-context', 'request-context'])
   assert.equal(p.rows('select 1 from consultations where continuation=?', worker.id).length, 0)
 
   const result = await invoke(p, principal, 'team.consult', { ...question, success: 'Include acceptance evidence.' })

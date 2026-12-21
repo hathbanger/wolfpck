@@ -19,6 +19,7 @@ import { appsCommand } from '../runtime/apps/runtime.ts'
 import { createCouncil, openSession, startAssessment } from '../runtime/council.ts'
 import { workshopEngineer } from '../runtime/workshop/watch-engineering.ts'
 import { setAutonomy, dispatchAutonomy } from '../runtime/workshop/autonomy.ts'
+import { sweepStaleWorkshopQueues } from '../runtime/workshop/janitor.ts'
 import { inboxUpdates, pendingNotifications, reviewUpdates } from '../runtime/pack-inbox.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -1958,4 +1959,48 @@ test('Mason reads an existing project without changing it and kicks off from the
   } finally {
     rmSync(repo, { recursive: true, force: true })
   }
+})
+
+test('the Workshop janitor expires stalled reviews and replays whose watch ended, and reports each sweep once', t => {
+  const { pack, packs, thread, member, w, system } = fixture(t)
+  const now = Date.now() + 8 * 24 * 3600000
+  const review = (retries: number) => {
+    const task = w.message(system.thread, 'Review a completed chat.')
+    w.run("update tasks set state='blocked' where id=?", task)
+    const id = randomUUID()
+    w.run("insert into improvement_reviews values(?,?,?,?,?,'{}',?,'submitted',?)", id, pack.id, randomUUID(), member, randomUUID(), task, Date.now())
+    w.run('insert into dexter_jobs(task,retries,retry_after) values(?,?,0)', task, retries)
+    return id
+  }
+  const stalled = review(2), retryable = review(0)
+  const ticket = (source: string, status: string | null, state = 'verifying', task = 'completed') => {
+    const watch = randomUUID(), incident = randomUUID(), repair = w.message(system.thread, 'Repair')
+    w.run('update tasks set state=? where id=?', task, repair)
+    if (status) pack.run("insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/example',?,'private-url','[]','{}',?,0,0)", watch, member, thread, Math.floor(Math.random()*1e6), status)
+    w.run("insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected) values(?,?,?,?,'1','{}',0)", incident, source, randomUUID(), watch)
+    w.run("insert into dexter_engineering(incident,task,opened,signature,state,attempts,checked) values(?,?,0,'s',?,1,0)", incident, repair, state)
+    if (state === 'verifying') w.run("insert into dexter_replay_blockers values(?,'Recover the original source watch task and revision before replay.')", incident)
+    return incident
+  }
+  const finished = ticket(pack.id, 'finished'), missing = ticket(pack.id, null), live = ticket(pack.id, 'watching'), offline = ticket(randomUUID(), null)
+  const handedBack = ticket(pack.id, 'finished', 'assigned'), asking = ticket(pack.id, 'finished', 'assigned', 'waiting_for_input'), working = ticket(pack.id, 'watching', 'assigned', 'running')
+
+  assert.deepEqual(sweepStaleWorkshopQueues(w, packs, now), { reviews: 1, replays: 3 })
+  const state = (id: string) => w.one('select state from dexter_engineering where incident=?', id).state
+  assert.deepEqual([finished, missing, live, offline, handedBack, asking, working].map(state), ['expired', 'expired', 'verifying', 'verifying', 'expired', 'assigned', 'assigned'])
+  assert.match(w.one("select detail from improvement_log where kind='engineering-expired' and detail like '%engineer finished%'").detail, /The engineer finished\. The source watch ended/)
+  assert.equal(w.one('select count(*) n from dexter_replay_blockers').n, 2)
+  assert.equal(w.one('select status from improvement_reviews where id=?', stalled).status, 'expired')
+  assert.equal(w.one('select t.state from improvement_reviews r join tasks t on t.id=r.task where r.id=?', stalled).state, 'cancelled')
+  assert.equal(w.one('select status from improvement_reviews where id=?', retryable).status, 'submitted')
+  assert.equal(w.one("select count(*) n from improvement_log where kind='engineering-expired'").n, 3)
+  assert.deepEqual(JSON.parse(w.one("select detail from improvement_log where kind='janitor-sweep'").detail), { reviews: 1, replays: 3, olderThanDays: 7 })
+  assert.equal(w.one('select count(*) n from dexter_watch_recoveries').n, 1)
+  assert.match(improvementsState(w).activity.find((r: Row) => r.kind === 'janitor-sweep')?.detail, /1 reviews and 3 source verifications/)
+
+  pack.run("update github_watches set status='finished'")
+  assert.deepEqual(sweepStaleWorkshopQueues(w, packs, now + 60000), { reviews: 0, replays: 0 })
+  assert.deepEqual(sweepStaleWorkshopQueues(w, packs, now + 3600001), { reviews: 0, replays: 1 })
+  assert.deepEqual([live, working].map(state), ['expired', 'assigned'])
+  assert.equal(w.one('select count(*) n from dexter_watch_recoveries').n, 2)
 })

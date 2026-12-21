@@ -136,8 +136,12 @@ export function improvementsState(w: Pack) {
   const activity = w
     .rows('select * from improvement_log order by id desc limit 250')
     .map((r): Row => {
-      if (r.kind === 'no-change' || r.kind === 'engineering-requested')
+      if (['no-change','engineering-requested','engineering-expired','review-expired'].includes(r.kind))
         return { ...r, detail: JSON.parse(r.detail).reason }
+      if (r.kind === 'janitor-sweep') {
+        const d = JSON.parse(r.detail)
+        return { ...r, detail: `${d.reviews} reviews and ${d.replays} source verifications older than ${d.olderThanDays} days` }
+      }
       if (r.kind === 'active' || r.kind === 'disabled')
         return { ...r, detail: r.subject + ' · ' + r.detail }
       return r

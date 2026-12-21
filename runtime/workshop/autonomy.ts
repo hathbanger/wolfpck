@@ -9,6 +9,7 @@ import { workshopIdentity, workshopOf } from './workspace.ts'
 import { dispatchSkillCanaries } from './skill-canary.ts'
 import { tendGarden } from './skill-garden.ts'
 import { relayWorkshopEvaluationResults } from './evaluation-results.ts'
+import { sweepStaleWorkshopQueues } from './janitor.ts'
 
 export function setAutonomy(w: Pack, source: Pack, enabled: boolean) {
   if (workshopOf(source) !== w) throw Error('Choose a Pack in this Workshop.')
@@ -82,6 +83,7 @@ export function dispatchAutonomy(w: Pack, packs: Set<Pack>, now = Date.now()) {
   if (w.one('select paused from pack').paused) return
   scanBabysitting(w, packs, now)
   reconcileBabysittingReleases(w)
+  sweepStaleWorkshopQueues(w, packs, now)
   const sources = w.rows('select pack from dexter_sources order by rowid')
   let changed = false
   for (const { pack } of sources) {
