@@ -184,6 +184,7 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case profile
     case projectDocs
     case projectLibrary
+    case publishOwnerPage
     case readAttachment
     case readMemory
     case recoverRelay

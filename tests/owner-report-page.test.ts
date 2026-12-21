@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { commandSpec } from '../runtime/command-surface.ts'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,7 +13,7 @@ import { Engine } from '../runtime/engine.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { captureOwnerReportReply, ownerReportDelivery, ownerReportDirective, ownerReportReceiptOnly, readOwnerReportPage } from '../runtime/owner-report-page.ts'
 import { packQuery } from '../runtime/pack-query.ts'
-import { listPages, publishPage } from '../runtime/pages.ts'
+import { listPages, publishOwnerPage, publishPage } from '../runtime/pages.ts'
 import { reportNotifications } from '../runtime/report-notifications.ts'
 import { desktopMessages } from '../runtime/desktop-messages.ts'
 import { chiefChat, chiefConnectorMessage, chiefConnectorReplies, chiefMessage, setupCommandCenter } from '../runtime/command-center.ts'
@@ -489,4 +490,20 @@ test('a Page from a desktop personal-chat request opens on the owner’s phone, 
   assert.equal(readOwnerReportPage(p, desktop.id, { thread: uuid() }), undefined)
   const unmarked = await pageFor({})
   if (unmarked.id) assert.equal(readOwnerReportPage(p, unmarked.id, { thread: unmarked.thread }), undefined)
+})
+
+test('an operator publishes an owner-only page directly, whatever the Pack default', t => {
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-operator-page-'))
+  const p=new Pack(dir,uuid(),'Operator page')
+  t.after(()=>{p.db.close();rmSync(dir,{recursive:true,force:true})})
+  const thread=p.agent('Worker','Assistant','W',binding)
+  const member=p.one('select owner from threads where id=?',thread).owner
+  const body={title:'Operator report',summary:'A report an operator session hands to the owner.',sections:[{heading:'Details',body:'Exact fixture results.'}]}
+  const page=publishOwnerPage(p,member,body)
+  assert.deepEqual(page.access,{mode:'signed-in',allow:[]})
+  assert.deepEqual(listPages(p)[0].access,{mode:'signed-in',allow:[]})
+  assert.equal(listPages(p)[0].author,'Worker')
+  assert.throws(()=>publishOwnerPage(p,uuid(),body),/Name an agent in this Pack/)
+  assert.throws(()=>publishOwnerPage(p,member,{title:'No sections'}))
+  assert.equal(commandSpec('publishOwnerPage')?.role,'operator')
 })

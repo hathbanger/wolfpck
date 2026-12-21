@@ -215,6 +215,7 @@ export const commands = {
   profile: { surface: 'runtime', role: 'member' },
   projectDocs: { surface: 'runtime', role: 'viewer', read: true },
   projectLibrary: { surface: 'runtime', role: 'viewer', read: true },
+  publishOwnerPage: { surface: 'runtime', role: 'operator' },
   readAttachment: { surface: 'runtime', role: 'viewer', read: true },
   readMemory: { surface: 'runtime', role: 'viewer', read: true },
   recoverRelay: { surface: 'runtime', role: 'member' },

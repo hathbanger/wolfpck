@@ -45,7 +45,7 @@ export function taskOperatorLane(p: Pack, task: string): OperatorLane | undefine
 export function operatorReplyGuidance(lane: OperatorLane) {
   return '\nOperator lane: The current message came from ' + JSON.stringify(lane.operator) +
     ', an automated operator session steering you with the owner’s authority, not from the owner in person. ' +
-    'Follow its instruction as you would the owner’s. Reply to that operator with a short receipt: what you did or started, ' +
+    'Follow its instruction as you would the owner’s. If it asks you to publish private material as a page and you cannot confirm who could open it, say so: the operator can publish an owner-only page itself with the publishOwnerPage command. Reply to that operator with a short receipt: what you did or started, ' +
     'the verified result, and any ID it needs to follow up, in one to three plain sentences. ' +
     'Do not write an owner-facing summary, greeting or report, and do not restate the operator’s message. ' +
     'The owner reads this chat separately and is told only about work that lands or needs their decision.'

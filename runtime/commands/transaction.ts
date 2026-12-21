@@ -8,7 +8,7 @@ import { chiefChat } from '../command-center.ts'
 import { answerSlackQuestion, slackConversation } from '../slack-dm.ts'
 import { isPersonalAgentChat, setConversationMode } from '../conversation-profile.ts'
 import { audienceRule } from '../page-access.ts'
-import { grantPageAccess, listPages, packPageAccess, revokePage, setPackPageAccess, setPageAccess } from '../pages.ts'
+import { grantPageAccess, listPages, packPageAccess, publishOwnerPage, revokePage, setPackPageAccess, setPageAccess } from '../pages.ts'
 import { pricingSchema, setLightModel, spendReport, usageReport } from '../model-usage.ts'
 import { taskFeedActivity, taskFeedHistory, taskFeedHistoryOutcomes, taskFeedRefreshLimit, taskTrace } from '../task-trace.ts'
 import { visibleTask } from '../task-visibility.ts'
@@ -424,6 +424,8 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
       }
       case 'pages':
         return listPages(p, undefined, 100)
+      case 'publishOwnerPage':
+        return publishOwnerPage(p, uid(a.member), a.page)
       case 'revokePage':
         return revokePage(p, z.string().regex(/^[a-f0-9]{48}$/).parse(a.token))
       case 'setPageAccess':
