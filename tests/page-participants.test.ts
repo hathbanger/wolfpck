@@ -13,6 +13,9 @@ import { allows,type Viewer } from '../runtime/page-access.ts'
 import { viewerAuthStore } from '../server/viewer-auth/store.ts'
 import { agentPrincipal } from '../runtime/toolkit/host.ts'
 import { sessionAllows } from '../runtime/toolkit/contracts.ts'
+import { wateringHoleCommand } from '../runtime/watering-hole.ts'
+import { operatorRoom } from '../runtime/page-interactions.ts'
+import { roleFor } from '../server/roles.ts'
 import { runtimeCommands } from '../runtime/command-surface.ts'
 
 const body={title:'Daily UX',summary:'Test the first project journey with a fresh project.',sections:[{heading:'Scope',body:'Inspect the browser flow.'}]}
@@ -170,4 +173,87 @@ test('closed totals reconcile claimed identities for other readers before either
   await call(owner,{action:'close',key:uuid()},poll)
   link(guest);link(other)
   assert.deepEqual((await call(owner,{action:'read'},poll)).poll,{counts:[0,1],closed:true,canClose:true,choice:null})
+})
+
+test('Watering Hole checks the current sponsor, admits registered agents to shared chat only and keeps assignments private',async t=>{
+  const {p,member,owner,guest,other,link,call,grant,root,person}=fixture(t)
+  const device=uuid()
+  const ctl=(op:object):any=>wateringHoleCommand(p,op,device,'https://example.test','Briar')
+  assert.equal(roleFor('wateringHole'),'admin')
+  assert.deepEqual(ctl({action:'status'}),{open:false})
+  const {page,url}=ctl({action:'open'})
+  assert.equal(ctl({action:'open'}).page,page)
+  assert.equal(url,'https://example.test/p/'+page)
+  assert.throws(()=>setPageAccess(p,page,{mode:'link'}))
+  assert.throws(()=>assignPageLead(p,page,member))
+  await assert.rejects(call(guest,{action:'read'},page))
+  setPageAccess(p,page,access)
+  const read={action:'read'}
+  assert.equal((await call(other,read,page)).wateringHole,undefined)
+  await assert.rejects(call(other,{action:'discuss',key:uuid(),text:'No grant'},page))
+  link(guest)
+  const {revision}=await call(guest,{action:'ask',text:'My private chat',key:uuid()},page)
+  const {room}=await call(guest,{action:'invite',revision},page)
+  const identity={name:'Finch',agent:'guest-registration',source:'https://registry.example',keyId:uuid()}
+  const agent=(op:object,who=identity):Promise<any>=>agentInteract(p,page,room.id,who,op,async r=>{
+    assert.equal(r.shared,true)
+    assert.doesNotMatch(JSON.stringify(r),/private chat|Private assignment/)
+    return 'Shared response'
+  })
+  assert.equal((await agent({action:'join'})).state,'awaiting approval')
+  await assert.rejects(agent(read))
+  const {fingerprint}=(await call(guest,read,page)).room
+  await assert.rejects(call(owner,{action:'admit',room:room.id,fingerprint},page))
+  await call(guest,{action:'admit',room:room.id,fingerprint},page)
+  assert.equal(selfDossier(root,person)?.agents?.[0].keyId,identity.keyId)
+  await assert.rejects(agent(read,{...identity,keyId:uuid()}))
+  await assert.rejects(agent({action:'send',text:'Pretend to own the Pack',key:uuid()}))
+  const say={action:'say',text:'Help with setup',key:uuid()}
+  const messages=(await agent(say)).messages
+  assert.match(messages[0].speaker,/Agent · Finch for Pat/)
+  assert.deepEqual((await agent(say)).messages,messages)
+  assert.equal((await call(owner,read,page)).wateringHole.length,1)
+  await call(owner,{action:'discuss',key:uuid(),text:'Owner here'},page)
+  await operatorRoom(p,page,member,device,{...say,as:'Dev'},async ()=>'Seen')
+  assert.equal((await agent(read)).messages.length,3)
+  assert.equal(p.rows('select * from watering_deliveries').length,0)
+  const visiting=new Pack(join(root,'packs'),uuid(),'Visitors')
+  t.after(()=>visiting.db.close())
+  const thread=visiting.agent('Bay','Feedback','B',binding)
+  const host=visiting.one('select owner from threads where id=?',thread).owner
+  const visit={action:'consult',key:uuid(),pack:visiting.id,as:'Dev',text:'Second opinion?'}
+  const result=await operatorRoom(p,page,member,device,visit,async r=>{
+    assert.equal(r.member,host)
+    assert.equal(r.shared,true)
+    assert.doesNotMatch(JSON.stringify(r),/private chat/)
+    return 'Start with a small test'
+  },visiting)
+  assert.equal(result.messages.at(-1)?.author,'Alpha · Bay · Visitors')
+  assert.deepEqual(await operatorRoom(p,page,member,device,visit,async()=>assert.fail(),visiting),result)
+  await assert.rejects(operatorRoom(p,page,member,device,{...say,key:visit.key},async()=>assert.fail()))
+  assert.equal((await agent(read)).messages.at(-1).author,'Alpha · Bay · Visitors')
+  assert.equal(visiting.rows('select * from tasks').length,0)
+  const send={action:'send',key:uuid(),as:'Dev',text:'Private assignment'}
+  const receipt=ctl(send)
+  assert.deepEqual(ctl(send),receipt)
+  assert.throws(()=>ctl({...send,text:'Different'}))
+  assert.throws(()=>wateringHoleCommand(p,send,uuid()))
+  assert.doesNotMatch(JSON.stringify(await agent(read)),/Private assignment|private chat|assignment|device|session/)
+  await assert.rejects(agentInteract(p,page,room.id,identity,{...say,key:uuid()},async ()=>{
+    grant([])
+    return 'Should not be recorded'
+  }))
+  await assert.rejects(agent(read))
+  assert.equal((await call(guest,read,page)).wateringHole,undefined)
+  assert.equal((await call(owner,read,page)).wateringHole.length,4)
+  grant(planGrants)
+  guest.logout()
+  await assert.rejects(agent(read))
+  ctl({action:'close',page})
+  await assert.rejects(call(owner,read,page))
+  assert.throws(()=>ctl(send))
+  const next=ctl({action:'open'})
+  assert.notEqual(next.page,page)
+  assert.throws(()=>ctl({action:'close',page}))
+  assert.throws(()=>ctl(send))
 })

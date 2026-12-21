@@ -30,7 +30,7 @@ import { routineLeadershipReports, syncRoutineLeadershipReports } from './routin
 import { audienceRule } from './page-access.ts'
 import { grantPageAccess, listPages, packPageAccess, revokePage, publicBase, setPackPageAccess, setPageAccess } from './pages.ts'
 import { dispatchPlan } from './page-work.ts'
-import { agentInteract, assignPageLead, embedPoll, pageInteract } from './page-interactions.ts'
+import { agentInteract, assignPageLead, embedPoll, operatorRoom, pageInteract } from './page-interactions.ts'
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { pricingSchema, setLightModel, setTaskTier, spendReport, usageReport } from './model-usage.ts'
 import { recordPublicTaskUpdate, recordThought, taskFeedActivity, taskFeedHistory, taskFeedHistoryOutcomes, taskFeedRefreshLimit, taskTrace } from './task-trace.ts'
@@ -112,6 +112,7 @@ import { ownerNotificationAllowed } from './notification-policy.ts'
 import { recoverWatches, resumeWatchReads, dispatchWatch, stopWatch, packWatchList, packPullRequestWatches, setPullRequestWatchPaused, setPullRequestWatchMerge, chatMergeStatuses } from './github-watches.ts'
 import {startManagement,connection} from './management.ts'
 import { terminalChat } from './terminal-chat.ts'
+import { wateringHoleCommand } from './watering-hole.ts'
 import { markOperatorSend } from './operator-lane.ts'
 import { endHearing, hearingSnapshot, openHearing } from './council-hearing.ts'
 import { archivedGroups, endGroupGuest, formats as groupFormats, onBuildProgress, groupRoomSnapshot, createGroupThread, guestCall, guestPeerMessage, inviteGroupGuest, setGroupAppearance, setGroupArchived, setGroupFormat } from './group-room.ts'
@@ -1187,6 +1188,17 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     if (!answer) throw Error('This direct owner answer is unavailable.')
     host.notice(answerNotice(answer))
     return {event:answer.event,thread:answer.thread}
+  }
+  if (action === 'wateringHole') {
+    if (p===workshop || p.id===commandCenterPack) throw Error('Choose a regular Pack')
+    if (a.operation?.action==='say' || a.operation?.action==='consult' || a.operation?.action==='read' && a.operation.task===undefined) {
+      const room=wateringHoleCommand(p,{action:'status'},a.wateringDevice,a.wateringBase,a.expected)
+      if (!room?.page || !('member' in room) || !room.member) throw Error('This Pack’s Watering Hole is closed')
+      const guest=a.operation.action==='consult' ? findPack(uid(a.operation.pack)) : undefined
+      if (guest && (guest===workshop || guest.id===commandCenterPack)) throw Error('Choose a project Pack')
+      return operatorRoom(p,room.page,room.member,a.wateringDevice,a.operation,request=>answerPage(guest ?? p,broker,request),guest)
+    }
+    return wateringHoleCommand(p,a.operation,a.wateringDevice,a.wateringBase,a.expected)
   }
   if (action === 'pageLeadSet') return assignPageLead(p,z.string().regex(/^[\da-f]{48}$/u).parse(a.id),uid(a.member))
   // Deliberately absent from runtimeCommands. Only the server's signed-in viewer route calls this.

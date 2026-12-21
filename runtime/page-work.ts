@@ -6,6 +6,7 @@ import type { Pack } from './store.ts'
 import { allows, matchesRule, type Viewer } from './page-access.ts'
 import { pageAccessFor, pageBody, type PageBody } from './pages.ts'
 import { planProfile, type PlanGrant } from './people.ts'
+import { wateringHoleFor } from './watering-hole.ts'
 import { scrub } from './credential-redaction.ts'
 
 export const digest = (...parts:unknown[])=>createHash('sha256').update(JSON.stringify(parts)).digest('hex')
@@ -43,7 +44,7 @@ export function requirePlanGrant(p:Pack,actor:Participant,page:string,revision:s
   if (accountRule(current.viewer)!==accountRule(actor.viewer) || actor.owner!==current.owner) throw Error('Account changed')
   const profile=planProfile(profiles(p),p.id,current.viewer,current.owner)
   const doc=hostedDocument(p,page,current)
-  if (!profile.grants.includes(grant) || doc.revision!==revision || !(doc.body.plan || grant==='agents' && doc.body.poll))
+  if (!profile.grants.includes(grant) || doc.revision!==revision || !(doc.body.plan || grant==='agents' && (doc.body.poll || wateringHoleFor(p,page,doc.member))))
     throw Error('Plan access changed')
   p.one('select id from roster_agents where id=?',doc.member)
   return {...doc,profile}

@@ -43,6 +43,8 @@ export function pageAccessFor(p: Pack, token: string) {
 
 export function setPageAccess(p: Pack, token: string, input: unknown) {
   const access = input === null ? null : pageAccess.parse(input)
+  if (access?.mode!=='signed-in' && p.rows('select 1 from watering_holes where page=?',token).length)
+    throw Error('The Watering Hole requires signed-in participants')
   if (!p.run('update pages set access=? where token=? and revoked is null', access ? JSON.stringify(access) : null, token).changes)
     throw Error('No such page')
   return pageAccessFor(p, token)

@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto'
 import {z} from 'zod'
 import type {AgentIdentity} from './extensions/api.ts'
 import type {Pack} from './store.ts'
-import {ensurePlanOwner,linkPlanAgent} from './people.ts'
+import {ensurePlanOwner,linkPlanAgent,linkedPlanAgent} from './people.ts'
 import {activeParticipant,digest,profiles,requirePlanGrant,type Participant} from './page-work.ts'
 
 export const roomSchema=`
@@ -82,5 +82,6 @@ export function resolveSeat(p:Pack,page:string,id:string,agent:AgentIdentity,joi
   if (room.fingerprint!==fingerprint) throw Error('This room belongs to a different agent')
   if (join && !room.approved) return
   if (!room.approved) throw Error('Waiting for admission')
-  return {actor,fingerprint,body}
+  if (!linkedPlanAgent(profiles(p),room.person,fingerprint)) throw Error('Agent no longer linked')
+  return {actor,fingerprint,body,display:profile.display}
 }

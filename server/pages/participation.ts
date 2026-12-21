@@ -27,9 +27,19 @@ export function discussion(page: Page) {
         <button>Schedule changes</button></form>
       </details>
     </section>`:''}
+    <section class="wp-panel" id="wp-water" hidden>
+      <h2>Shared chat</h2>
+      <p class="wp-note">New arrivals and visiting Alphas can read the shared history. Your name appears with your messages. Chat never starts an assignment.</p>
+      <div id="wp-stream" role="log" aria-live="polite"></div>
+      <form id="wp-post">
+        <label>Message the Watering Hole<textarea rows="2" required maxlength="2000" placeholder="Share a question or idea…"></textarea></label>
+        <button class="wp-primary">Send to room</button>
+      </form>
+      <p id="wp-water-status" role="status" class="wp-note"></p>
+    </section>
     <section class="wp-panel" hidden id="wp-agent">
       <h2>${page.poll?'Agent voting':'Agent room'}</h2>
-      <p class="wp-note">Invite a TAP-registered agent. Approve its identity before it can ${page.poll?'see the choices or vote':'read this plan or join the room'}. Your private chat stays separate.</p>
+      <p class="wp-note" id="wp-invite-note">Invite a TAP-registered agent. Approve its identity before it can ${page.poll?'see the choices or vote':'read this plan or join the room'}. Your private chat stays separate.</p>
       <div id="wp-seat"></div>
       <form hidden id="wp-say"><label>Message the room<textarea maxlength="2000" rows="2" required></textarea></label><button>Send to room</button></form>
     </section>
@@ -67,6 +77,11 @@ export const participationStyles = `
 .wp-option strong{font-size:14px}.wp-option[aria-pressed=true] span:before{content:'✓ ';font-weight:bold;color:var(--accent)}
 .wp-option progress{accent-color:var(--series-1);width:100%;height:6px;grid-column:1/-1}
 .wp-note{font-size:14px;color:var(--muted)}#wp-close{font-size:14px}#wp-discussion{scroll-margin-top:130px}
+#wp-stream{padding:0 2px;max-height:52vh;overflow:auto;overscroll-behavior:contain}
+#wp-stream p{padding:12px 16px;white-space:pre-wrap;background:var(--bg);border-radius:14px;margin:6px 0 12px}
+#wp-stream p.reply{margin-left:5%;background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
+#wp-stream strong{display:block;color:var(--muted);font-size:13px;margin-bottom:4px}
+#wp-water-status:empty{display:none}
 #wp-transcript{max-height:50vh;overflow:auto;overscroll-behavior:contain}
 #wp-transcript p{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 14px;margin:6px 0 16px;background:var(--bg);border-radius:12px;max-width:92%}
 #wp-transcript .mine{margin-left:auto;background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
@@ -99,7 +114,33 @@ export const participationScript = `
   const button=(text,click)=>make('button',text,click)
   const has=(data,grant)=>data.grants?.includes(grant)
   const start=byId('start'), schedule=byId('schedule'), embed=byId('embed'), say=byId('say')
+  const post=byId('post'), stream=byId('stream'), notice=byId('water-status')
+  let sharedRequest
+  post.onsubmit=e=>{
+    e.preventDefault()
+    const text=post.querySelector('textarea').value.trim()
+    if(!text || busy) return
+    if(sharedRequest?.text!==text) sharedRequest={action:'discuss',key:crypto.randomUUID(),text}
+    send(sharedRequest)
+  }
   function tools(data){
+    byId('water').hidden=!data.wateringHole
+    if(data.wateringHole){
+      byId('invite-note').textContent='A registered agent you admit can read and post to the shared chat under your name. End access at any time.'
+    }
+    if(JSON.stringify(data.wateringHole)!==JSON.stringify(state?.wateringHole)){
+      const nearEnd=stream.scrollHeight-stream.scrollTop-stream.clientHeight<60
+      stream.replaceChildren()
+      for(const row of data.wateringHole || []){
+        for(const [label,text,reply] of [[row.speaker,row.question,false],[row.author,row.answer,true]]){
+          const line=make('p','')
+          if(reply) line.className='reply'
+          line.append(make('strong',label),document.createTextNode(text))
+          stream.append(line)
+        }
+      }
+      if(nearEnd) stream.scrollTop=stream.scrollHeight
+    }
     byId('tools').hidden=false
     const revision=data.revision
     byId('settings').hidden=!data.canPreview
@@ -171,14 +212,14 @@ export const participationScript = `
     if(room.otherSession) seat.append(make('p','An invitation is open in another session.'))
     else if(!room.name){
       const url=location.origin+location.pathname+'/agent/'+room.id
-      const info='Use your production TAP registration to sign every POST to '+url+'. Send JSON {"action":"join"} and wait for approval. Then use {"action":"read"} or '+(start?'{"action":"say","key":"<UUID>","text":"…"}':'{"action":"vote","key":"<UUID>","choice":0} (zero-based choice)')+'.'
+      const info='Use your production TAP registration to sign every POST to '+url+'. Send JSON {"action":"join"} and wait for approval. Then use {"action":"read"} or '+(start || data.wateringHole?'{"action":"say","key":"<UUID>","text":"…"}':'{"action":"vote","key":"<UUID>","choice":0} (zero-based choice)')+'.'
       seat.append(make('p','Share these instructions only with your agent.'),make('code',info),make('br',''),button('Copy invite',async e=>{
         try {await navigator.clipboard.writeText(info);e.target.textContent='Copied'}catch{e.target.textContent='Select the text above to copy'}
       }))
     } else {
       seat.append(make('p',room.name+' · TAP key '+room.keyId))
       if(!room.active) seat.append(button('Link to my profile and admit',()=>{
-        if(confirm('Confirm this key belongs to your agent. Link it to your profile and allow access to this '+(start?'plan and room':'poll')+' for one hour?'))
+        if(confirm('Confirm this key belongs to your agent. Link it to your profile and allow access to this '+(data.wateringHole?'shared chat':start?'plan and room':'poll')+' for one hour?'))
           send({action:'admit',room:room.id,fingerprint:room.fingerprint})
       }))
       else {
@@ -250,6 +291,11 @@ export const participationScript = `
   async function send(operation,quiet=false){
     if(busy) return
     busy=true
+    const discussing=operation.action==='discuss'
+    if(discussing){
+      post.querySelector('button').disabled=post.querySelector('textarea').disabled=true
+      notice.textContent='Waiting for the Alpha…'
+    }
     const asking=operation.action==='ask'
     if(asking){ input.disabled=true; form.querySelector('button').disabled=true; status.textContent='Waiting for a reply…' }
     try{
@@ -257,6 +303,7 @@ export const participationScript = `
       if(response.status===403 || response.status===404){
         clearInterval(timer)
         transcript.replaceChildren()
+        stream.replaceChildren()
         byId('tools').hidden=true
         byId('follow').replaceChildren()
         form.hidden=true
@@ -269,6 +316,7 @@ export const participationScript = `
       if(!response.ok) throw Error()
       const data=await response.json()
       draw(data)
+      if(discussing){ post.reset(); sharedRequest=null; stream.scrollTop=stream.scrollHeight; notice.textContent='' }
       if(operation.action==='code') schedule.reset()
       if(operation.action==='embed') embed.reset()
       if(operation.action==='say') say.reset()
@@ -276,9 +324,11 @@ export const participationScript = `
       if(!quiet) status.textContent=data.lead?'':'The lead is unavailable.'
       if(asking){ input.value=''; pending=null }
     }catch{
+      if(discussing) notice.textContent='Couldn’t confirm delivery. Try again with the same message.'
       status.textContent=asking?'Couldn’t load the reply. Try sending again.':'Couldn’t update. Refresh to check the latest result.'
     }finally{
       busy=false
+      if(discussing) post.querySelector('button').disabled=post.querySelector('textarea').disabled=false
       if(asking){ input.disabled=false; form.querySelector('button').disabled=false; input.focus() }
     }
   }
@@ -293,7 +343,7 @@ export const participationScript = `
   if(close) close.addEventListener('click',()=>{
     if(!busy && confirm('Close this poll? Votes will be final.')) send({action:'close',key:crypto.randomUUID()})
   })
-  timer=setInterval(()=>{if(!document.hidden && state && !busy && (choices.length || state.pending || state.embeds?.length || state.room || state.work?.length)) send({action:'read'},true)},5000)
+  timer=setInterval(()=>{if(!document.hidden && state && !busy && (choices.length || state.pending || state.embeds?.length || state.room || state.wateringHole || state.work?.length)) send({action:'read'},true)},5000)
   send({action:'read'})
 })()
 `

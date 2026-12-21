@@ -366,6 +366,20 @@ export async function runPackCommand(client: Client, name: string, argv: string[
     }
     throw Error('Usage: wolfpackctl pack list | pack create --name <n> [--homebase <dir>] [--request <uuid>]')
   }
+  if (name === 'watering-hole') {
+    const [action,ref,...extra]=argv
+    if (extra.length || !['open','status','close','read','say','consult','send'].includes(action) ||
+        (['open','status','say'].includes(action) && ref) || (['close','consult'].includes(action) && !ref))
+      throw Error('Use watering-hole open, status, close <page>, read [task], say --text <message>, consult <pack> --text <message>, or send [task] --text <message>')
+    const packs=await command(call,'packs',{})
+    const pack=resolvePack(packs,flags.pack)
+    const operation=action==='send' || action==='say' || action==='consult'
+      ? {action,...(action==='consult' ? {pack:resolvePack(packs,ref).id} : ref && {task:ref}),as:operatorFlag(flags),text:readValue(flags.text,'text'),key:flags.request ?? randomUUID()}
+      : action==='close' ? {action,page:ref} : action==='read' && ref ? {action,task:ref} : {action}
+    const result=await command(call,'wateringHole',{pack:pack.id,expected:flags.agent,operation},60000)
+    console.log(JSON.stringify(result,null,flags.json ? 0 : 2))
+    return 0
+  }
   if (name === 'chat') {
     if (argv.length) throw Error('Usage: wolfpackctl chat --pack <id|name> (--agent <name> | --thread <id>) --text <text|@file> [--as <label>] [--wait] [--timeout <s>] [--request <uuid>]')
     return runChat(client, flags)
@@ -384,4 +398,4 @@ export async function runPackCommand(client: Client, name: string, argv: string[
   throw Error(`Unknown command: ${name}`)
 }
 
-export const packCommandNames = ['actions', 'run', 'snapshot', 'pack', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'] as const
+export const packCommandNames = ['actions', 'run', 'snapshot', 'pack', 'watering-hole', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'] as const

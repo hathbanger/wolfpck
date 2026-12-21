@@ -66,6 +66,9 @@ const help = `wolfpackctl: operate a running wolfpackd
   agent archive --pack <id|name> --agent <name>
                       Archive an agent, stopping its work.
   pack list | pack create --name <n> [--homebase <dir>] [--request <uuid>]
+  watering-hole open|status|close <page>|read [task]|say|consult <pack>|send [task] --pack <id|name>
+                      Use say for shared chat, consult for a visiting Alpha and send for a private assignment.
+                      Use --text <text|@file> [--agent <expected Alpha>] [--as <label>] [--request <uuid>].
   chat --pack <id|name> (--agent <name> | --thread <id>) --text <text|@file> [--as <label>] [--wait] [--timeout <s>] [--request <uuid>]
                       Send to an agent's personal chat as an operator (default label Operator). The agent
                       follows it with the owner's authority, answers with a short receipt, and the owner's
@@ -114,7 +117,7 @@ const help = `wolfpackctl: operate a running wolfpackd
   ext test <folder>   Run the extension's tests with the wolfpack/extension import available.
   Extensions run inside wolfpackd with the same authority as Wolfpack itself. Install only code you trust.
 
-  --json is supported by status, logs (JSON Lines), restart, drain, deploy, pair, devices, revoke, prune, review-proof, packs, agent, pack, chat, answer, tasks, group, workshop, actions and auth.
+  --json is supported by status, logs (JSON Lines), restart, drain, deploy, pair, devices, revoke, prune, review-proof, packs, agent, pack, watering-hole, chat, answer, tasks, group, workshop, actions and auth.
   run, snapshot and trace always print JSON; --json makes it compact.
   --root defaults to the root the loaded LaunchAgent serves, otherwise ~/.wolfpack/server-root,
   the same default as wolfpackd. install and import always use ~/.wolfpack/server-root unless --root is given.`
@@ -182,7 +185,7 @@ if (values.help || !command) {
   process.exit(command || values.help ? 0 : 1)
 }
 
-const jsonCommands = new Set(['ext', 'auth', 'status', 'perf', 'logs', 'restart', 'drain', 'pair', 'devices', 'revoke', 'prune', 'role', 'remote', 'lockdown', 'audit', 'review-proof', 'deploy', 'packs', 'agent', 'actions', 'run', 'snapshot', 'pack', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'])
+const jsonCommands = new Set(['ext', 'auth', 'status', 'perf', 'logs', 'restart', 'drain', 'pair', 'devices', 'revoke', 'prune', 'role', 'remote', 'lockdown', 'audit', 'review-proof', 'deploy', 'packs', 'agent', 'actions', 'run', 'snapshot', 'pack', 'watering-hole', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'])
 if (values.json && !jsonCommands.has(command)) {
   console.error(`--json is not supported for ${command}`)
   process.exit(1)
@@ -199,7 +202,7 @@ if ((values.yes || values.sha256 !== undefined || values.force || values.all || 
   console.error('--yes, --sha256, --force, --all, --purge, --out and --dir are supported by ext.')
   process.exit(1)
 }
-const packCommands = new Set(['packs', 'agent', 'actions', 'run', 'snapshot', 'pack', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'])
+const packCommands = new Set(['packs', 'agent', 'actions', 'run', 'snapshot', 'pack', 'watering-hole', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'])
 if (values.pack !== undefined && command !== 'ext' && !packCommands.has(command)) {
   console.error('--pack is supported by ext and the Pack commands.')
   process.exit(1)

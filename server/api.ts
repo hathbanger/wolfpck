@@ -198,6 +198,11 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       try {
         const input = args && typeof args === 'object' ? args : {}
         // Set by this authenticated boundary, not by the requesting client.
+        if (action === 'wateringHole') {
+          input.wateringDevice = device.id
+          input.wateringBase = d.publicUrl()
+          res.setHeader('cache-control','no-store')
+        }
         if (action === 'packs') {
           // Shipped iPhones also request the plain directory during startup, without a client field.
           const nativePhone = /^Wolfpack\/\S+ CFNetwork\//i.test(req.headers['user-agent'] ?? '')

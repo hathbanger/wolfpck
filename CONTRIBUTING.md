@@ -99,6 +99,16 @@ In a personal chat, `computer.terminal` runs your request in wolfpackd as the Ma
 
 Long command results show the beginning and end of both output streams. When the result includes an `outputEvidence` ID, use `computer.output` in the same task to read the capped, scrubbed log. A direct `rg` search with zero matches reports that result and keeps exit code 1.
 
+## Test behaviour, not source text
+
+A test that reads a source file and matches a regular expression against it fails when the code is renamed, reflowed or reformatted, even though nothing the owner can see has changed. It also passes when the text is present but the behaviour is broken.
+
+- For runtime, server and renderer logic, call the function or drive the command and assert on the result.
+- For a SwiftUI view, move the decision into a function or model type that takes plain values, and test that in the Swift package. Check gestures, layout and presentation in the app.
+- For a wiring rule that really is about the text of the tree, such as `tests/boundaries.test.ts`, read the files as data rather than matching one line's exact spelling.
+
+`tests/source-guards.test.ts` holds the existing source-text assertions at their current count per test file (`tests/fixtures/source-guard-baseline.json`). A new one fails the test. When you replace some with a behaviour test, lower that file's count in the baseline so they cannot return.
+
 ## Point a Pack at this checkout
 
 1. In **Create Pack** or **Pack menu → Edit Pack**, set **Homebase directory** to the Wolfpack checkout containing `package.json`. Under **Pack instructions**, choose **Link Markdown file**, enter `AGENTS.md`, check the preview and save. The path resolves relative to the homebase. This gives every member the same operating brief on its next run.

@@ -29,7 +29,7 @@ export const operatorCommands = words(`
 `)
 
 export function roleFor(action: string, pack?: unknown): Role {
-  if (action==='denCreate' || action==='denRoutineCreate') return 'admin'
+  if (action==='wateringHole' || action==='denCreate' || action==='denRoutineCreate') return 'admin'
   if (action.startsWith('therapy')) return 'admin'
   if (action === 'subscriptionRecoverySet' || action === 'modelPlacementSet' || action === 'workshopModelEvaluationRoutineCreate') return 'admin'
   if (action === 'ownerPageRead' || action === 'ownerPageAsk' || action === 'pageLeadSet' || action === 'pageEmbedPoll' || action === 'answerNotificationNotify' || action === 'packCapacityHiringSet') return 'admin'

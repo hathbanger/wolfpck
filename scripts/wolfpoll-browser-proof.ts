@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os'
 import type { AddressInfo } from 'node:net'
 import {Pack} from '../runtime/store.ts'
 import {publishPage} from '../runtime/pages.ts'
+import {wateringHoleCommand} from '../runtime/watering-hole.ts'
 import {dispatchPlan} from '../runtime/page-work.ts'
 import {pageInteract} from '../runtime/page-interactions.ts'
 import {viewerAuthStore} from '../server/viewer-auth/store.ts'
@@ -36,7 +37,7 @@ const server=createServer(router(pageRoutes(store,()=>base,undefined,viewerAuth(
     assert.equal(action,'hostedPageInteract')
     return pageInteract(p,String(a.id),{ownerPage:false,viewer:a.viewer as any,owner:a.owner===true,session:a.session as string},a.operation,async req=>{
       assert.equal(req.member,member)
-      assert.match(req.page,/Daily UX/)
+      assert.match(req.page,req.shared ? /Watering Hole/ : /Daily UX/)
       return 'Use a fresh project.'
     })
   })))
@@ -102,6 +103,24 @@ try{
   await expect(owner.locator('#wp-total')).toContainText('Closed')
   await expect(guest.locator('#wp-total')).toContainText('Closed',{timeout:14000})
   await expect(guest.locator('.wp-option').first()).toBeDisabled()
+  const device=randomUUID()
+  const ctl=(operation:object)=>wateringHoleCommand(p,operation,device,base)
+  const shared=ctl({action:'open'})
+  assert.ok(shared.page)
+  await owner.setViewportSize({width:390,height:844})
+  await owner.goto(base+'/p/'+shared.page)
+  await owner.locator('#wp-post textarea').fill('Review invite setup')
+  await owner.locator('#wp-post button').click()
+  await expect(owner.locator('#wp-stream')).toContainText('Use a fresh project')
+  await expect(owner.locator('#wp-transcript')).toHaveText('')
+  assert.ok(await owner.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))
+  await owner.getByRole('button',{name:'Invite my agent'}).click()
+  await expect(owner.locator('#wp-seat code')).toContainText('"action":"say"')
+  await owner.getByRole('button',{name:'End access'}).click()
+  await expect(owner.getByRole('button',{name:'Invite my agent'})).toBeVisible()
+  ctl({action:'close',page:shared.page})
+  assert.equal((await fetch(base+'/p/'+shared.page)).status,404)
+  console.log('Verified shared Watering Hole chat, private separation, invite controls and revocation.')
   console.log('Verified mobile voting, vote change, agent reply, reload, private history, plan dispatch, inbox delivery, embedded poll, desktop close and live refresh.')
 }finally{
   await browser.close()

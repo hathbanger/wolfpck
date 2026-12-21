@@ -546,7 +546,7 @@ function linkedAgents(db:DatabaseSync, person:string) {
 
 // A suggested match or editable profile fact never grants a plan capability.
 export function planProfile(root:string,pack:string,v:DossierViewer,owner:boolean) {
-  const defaults: {person?:string;grants:readonly PlanGrant[]}={grants:owner ? planGrants : []}
+  const defaults: {person?:string;display?:string;grants:readonly PlanGrant[]}={grants:owner ? planGrants : []}
   if (!existsSync(pathFor(root))) return defaults
   return withDirectory(root,db=>{
     const row=owner
@@ -560,7 +560,7 @@ export function planProfile(root:string,pack:string,v:DossierViewer,owner:boolea
     const fields=contactFields(db,person)
     if (!fields) return defaults
     const membership=fields.memberships.find(m=>m.pack===pack)
-    return {person,grants:owner ? planGrants : membership?.plans ?? []}
+    return {person,display:fields.name.split(/\s/)[0],grants:owner ? planGrants : membership?.plans ?? []}
   })
 }
 
@@ -571,6 +571,10 @@ export function verifiedVoters(root:string) {
       on i.person=v.person and i.subject=v.subject and i.provider=v.provider
     join people_contacts c on c.id=i.person where v.claimed is not null`).all() as
     {person:string;provider:string;subject:string}[])
+}
+
+export function linkedPlanAgent(root:string,person:string,fingerprint:string) {
+  return withDirectory(root,db=>!!db.prepare('select 1 from people_agents where person=? and fingerprint=?').get(person,fingerprint))
 }
 
 export function linkPlanAgent(root:string,person:string,fingerprint:string,agent:{source:string;name:string;keyId:string}) {
