@@ -26,6 +26,7 @@ import { claimConversationWork, conversationHasUnconfirmedEffects, conversationS
 import { taskInboxSchema } from './task-inbox.ts'
 import { watchSignalSchema } from './watch-signals.ts'
 import { ensurePageAccessColumns, pageSchema } from './pages.ts'
+import { pageInteractionSchema } from './page-interactions.ts'
 import { ownerReportPageSchema } from './owner-report-page.ts'
 import { routinePageReportsSchema } from './routine-page-report-schema.ts'
 import { councilWatchSchema } from './council-watch.ts'
@@ -697,6 +698,7 @@ export class Pack {
     this.db.exec(pageSchema)
     ensurePageAccessColumns(this)
     this.db.exec(ownerReportPageSchema)
+    this.db.exec(pageInteractionSchema)
     this.db.exec(messageReactionSchema)
     this.db.exec(modelUsageSchema)
     this.db.exec(taskTraceSchema)

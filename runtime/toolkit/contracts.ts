@@ -300,7 +300,7 @@ export const catalog = {
     directory, threadId:z.string().regex(/^[A-Za-z0-9_=-]{1,150}$/).optional(), page:z.number().int().min(1).max(300).optional(), offset:z.number().int().min(0).max(4000000).optional(), action:z.enum(['inspect','diff','comment','review','line_comment','resolve_thread','close','edit_pr_description','retire_draft']).optional(),replacement:z.string().max(300).optional(),revision:z.string().regex(/^[a-f0-9]{40}$/).optional(),path:z.string().min(1).max(500).regex(/^[^\x00-\x1f]+$/).optional(),line:z.number().int().positive().optional(),side:z.enum(['LEFT','RIGHT']).optional(),target:z.string().max(300).optional(),updated:z.iso.datetime().optional(),beforeText:z.string().min(1).max(6000).optional(),body:z.string().trim().min(1).max(6000).optional(),reason:z.enum(['completed','not_planned']).optional()
   }),
   'chat.live_message': tool('Team','Wolfpack','compose','Compose a durable card in this chat. Pass operation with action create, update, update_block, get, save_layout or get_layout. Use a UUID requestId for writes, expectedRevision for updates, and stable keys for blocks. Keep quick replies as text.',agentLiveMessageInput.shape),
-  'pages.publish': tool('Pages','Wolfpack','publish','Publish HTML, Markdown and JSON from evidence. Include a headline, summary, brief share copy, up to four stats and Markdown sections with optional charts or tables. If the owner names who may open it, set audience. Share cleared material only. Cite sources and give dataAsOf.',{...pageInput,
+  'pages.publish': tool('Pages','Wolfpack','publish','Publish a Page from cleared evidence. Add plan for Wolfplan or poll for Wolfpoll. Both default to owner only. Set audience only for readers named by the owner. Cite sources.',{...pageInput,
     audience: z.array(audienceRule).min(1).max(50).optional().describe('Owner-named readers: ada@x.com, @x.com, github:<login>, github-org:<org>. They sign in to read.')}),
   'pack.schema': tool('Data','Wolfpack','read','Read the actual columns for a Pack table before writing SQL. Supply the table name, or omit it to list Pack tables. Timestamps are epoch milliseconds.',{table:z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/i).optional()}),
   'pack.query': tool('Data','Wolfpack','read','Before querying an uninspected table, call pack.schema for that table (via tools.call if needed). Run one read-only SELECT or WITH. Group unfamiliar categories by stored values before filtering. Retry with verified repair columns. Times are epoch milliseconds. Date a task with min(events.at) and filter the last day with at > (strftime(\'%s\',\'now\')-86400)*1000. Up to 200 rows and 10 seconds. Credential columns read as null.',{sql:z.string().trim().min(8).max(8000),limit:z.number().int().min(1).max(200).optional()}),
@@ -625,6 +625,7 @@ export type DraftPublisher = {
   confirm(pr: Row, expected: { repository: string; branch: string; commit: string }): Promise<void>
 }
 export type Principal = {
+  planWork?: 'start'|'code'
   swarmRole?: 'coordinator' | 'worker'
   awakeDeadline?: number
   toolQuery?: string
@@ -769,6 +770,8 @@ const teammateReviewTools = new Set<ToolId>([
 const modelReviewTools = new Set<ToolId>(['toolkit.list', 'toolkit.check'])
 
 export function sessionAllows(c: Principal, t: ToolId): boolean {
+  if (c.planWork && !['toolkit.list','toolkit.check','knowledge.guide','knowledge.search','source.read','code.inspect'].includes(t)
+    && !(c.planWork==='code' && t==='workspace.edit')) return false
   if (c.authenticatedIssue && !['toolkit.list','toolkit.check','github.issue_update','github.repository','github.pull_request'].includes(t)) return false
   if (c.publicIssueOnly && ['pack.query','pack.schema','work.artifact_read','work.artifact_publish','team.ask_owner','team.consult'].includes(t)) return false
   if (c.workshopModelReview && !modelReviewTools.has(t)) return false

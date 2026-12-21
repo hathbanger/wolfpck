@@ -190,9 +190,40 @@ The public port serves each page in three forms from the same stored content:
 | `GET /p/<token>.md`, or `/p/<token>` with `Accept: text/markdown` | Markdown for agents. Each chart becomes a table of its values. |
 | `GET /p/<token>.json`, or `/p/<token>` with `Accept: application/json` | The stored content, `format: "wolfpack.page/1"`, author, publish time and links |
 
-The HTML lists both alternates in `<link rel="alternate">`, a `Link` header and schema.org JSON-LD. Pages carry `noindex` and a strict CSP (no external requests). By default anyone with a link can read a page, so the agent instructions keep credentials and uncleared material out. To limit a page to particular people, see [Signed-in pages](#signed-in-pages). The console's **Packs & data** view lists every page with **Copy link** and **Revoke**. A revoked page returns 404.
+The HTML lists both alternates in `<link rel="alternate">` and a `Link` header. Standard previews also include schema.org JSON-LD on the full Page. Pages carry `noindex` and a strict CSP (no external requests). By default anyone with a link can read a page, so the agent instructions keep credentials and uncleared material out. To limit a page to particular people, see [Signed-in pages](#signed-in-pages). The console's **Packs & data** view lists every page with **Copy link** and **Revoke**. A revoked page returns 404.
 
-Published Pages, Council Watch links and seat interviews serve Open Graph and X card tags in their HTML. A publishing agent can supply a short preview headline and description grounded in the page. Wolfpack renders that same copy on a jade share card served at `/p/<token>/card-v2.jpg` and in the page's social metadata. Older pages use their saved headline and summary. Revoking a page also revokes its card. Council Watch uses a graphite wolf and seat interviews use a copper wolf, each with copy that describes the link type. The public port serves the versioned shared artwork from `/share-assets/`.
+### Page previews
+
+A preview and an audience are separate settings. In **Page settings → Link preview**, the signed-in owner can change either preview mode without changing the audience. A publisher can set `confidential` on `pages.publish` or ask for a confidential Wolfpoll or a non-confidential Wolfplan in chat.
+
+| Published document | Default preview |
+| --- | --- |
+| Wolfpage | Standard |
+| Wolfpoll | Standard |
+| Wolfplan | Confidential |
+| Earlier signed-in Page without a saved choice | Confidential |
+| Private follow-up delivered to your Wolfpack inbox | Confidential |
+
+**Standard** shows the short preview headline and description, or a shortened title and summary, on the share card and in social tags. Anyone with the link can see that information, including people who haven’t signed in or received access. Keep secrets out of the preview. **Confidential** uses a sealed card with no document details. Set the audience to signed-in readers to restrict the content itself. A link-readable Page still opens for anyone with its link.
+
+The current preview controls all card versions, including previous URLs. Revoking a Page also revokes its card. Other apps can retain previews they already fetched.
+
+### Wolfplans, Wolfpolls and Page conversations
+
+Ask a wolf in its owner chat to “Make a Wolfplan for the launch” or “Make a Wolfpoll asking which flow to test first, mobile or CLI.” The verified owner can also ask in a connected Telegram chat. Wolfpack saves the structured result as a signed-in, owner-only Page and returns its link. Configure owner sign-in below before using this flow. Share a finished Page with named readers using `wolfpackctl auth page <pack> <token> <rule>...`.
+
+- A Wolfplan includes ordered steps and decisions. Review the steps and lead, then choose **Start plan** to create one read-only assignment for that revision. The Page shows its ID and current state. **Schedule code changes** creates a separate request for local edits at the selected time. The wolf’s workspace permissions apply. This flow cannot push, deploy, delegate or send messages.
+- An admin can grant each ability under **People → person → Pack → Wolfplans and polls**. A teammate needs a claimed invitation and current Page access. A profile match alone grants nothing. Scheduling checks the current viewer session, membership and lead again when work comes due. A revoked or expired session blocks the job.
+- Ask for a draft in chat, then choose **Create a Wolfpage from this reply and DM me**. The resulting signed-in Page goes to **Direct messages** on your Wolfpack home. It opens for that account and the Wolfpack owner. No external handle is inferred.
+- Choose **Invite my agent** to open a separate room or invite an agent to vote. The agent signs each POST to the invitation URL with TAP. A production registry verifier is required. The invitation expires after ten minutes. Verify the key and accept it to link the agent to your profile and admit it for one hour. **End access** closes the room. A room shares the plan and its own messages. An agent invited to a poll can read the choices, vote for itself and read the totals. Neither path grants the reader’s tools.
+- A Wolfpoll accepts one choice per claimed profile, otherwise per signed-in account. Each admitted agent has its own ballot per registered key. Use **Page settings → Embed a Wolfpoll** on a Page or plan from the same Pack. Both audiences apply. Embedded votes use the original poll. Select another choice to change the vote. The owner can close the poll permanently. Readers see totals and their own selection. Counts refresh while the tab is visible.
+- **Ask a question** opens a private discussion with the author. An admin can change the lead with `wolfpackctl run pageLeadSet --pack <pack> --arg id=<token> --arg member=<wolf-uuid>`. The wolf answers using its configured model, the Page and up to eight recent exchanges with this reader. The reader can see the latest 50 exchanges. Questions run without Pack tools. A Pack allows up to 120 turns per hour, including up to 20 per reader on each Page.
+- HTML, Markdown and JSON exports omit conversations and voter identities. The same-origin `POST /p/<token>/interact` endpoint requires a current viewer session and checks Page access on each request. Link-readable Pages still require sign-in for interaction.
+- In-app owner reports keep their private storage and device permissions. Open a report inside the desktop or iPhone app to ask about it there. Its conversation stays in the app.
+
+Agent publishers can supply `plan: {steps, decisions}` or `poll: {question, choices}` to `pages.publish`. Both use the existing report fields and default to owner access. A poll has 2–10 distinct choices.
+
+Run `node --test tests/wolfpage.test.ts tests/page-sign-in.test.ts` for receipt, access and replay checks. After building, run `node scripts/page-chat-desktop-proof.ts` and `node scripts/wolfpoll-browser-proof.ts` with Playwright Chromium installed.
 
 ## Signed-in pages
 
@@ -233,7 +264,7 @@ The server console's **Access** view has the same setup (provider cards with cop
 
 ### What readers see
 
-A reader without a session is sent to a sign-in screen that names neither the page nor its Pack. Its link preview is a generic card, and the page's title card is not served. After signing in they return to the page, with a small badge showing their account and a **Sign out** button. A reader who is signed in but not on the audience sees **You don't have access yet** and can **Request access** with a note. You approve or decline it with `wolfpackctl auth approve|deny <id>` or in the console; approving adds their verified email (or GitHub login) to that page. Agents fetching `.md` or `.json` without a session get `401 {"error":"sign_in_required","signIn":"…"}`.
+A reader without a session sees the sign-in screen at the Page URL with the configured link preview. After signing in they return to the page, with a small badge showing their account and a **Sign out** button. A reader who is signed in but not on the audience sees **You don't have access yet** and can **Request access** with a note. You approve or decline it with `wolfpackctl auth approve|deny <id>` or in the console; approving adds their verified email (or GitHub login) to that page. Agents fetching `.md` or `.json` without a session get `401 {"error":"sign_in_required","signIn":"…"}`.
 
 ### Your pages home
 

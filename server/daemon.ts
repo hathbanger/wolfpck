@@ -356,7 +356,7 @@ export async function startServer(o: ServerOptions) {
     viewers.ownerRoutes(host.command),
   ), ...frames.routes, ...rendererRoutes()], { telemetry: t, name: 'api' })
   const pages = pageStore(join(root, 'packs'))
-  handleSite = router([...shareAssetRoutes(), ...interviewRoutes(interviews, turn, () => publicUrl, insight), ...pageRoutes(pages, () => publicUrl, insight, viewers), ...viewers.dossierRoutes(root), ...insight.routes, ...councilGuestRoutes(root), ...roomRoutes(host.command, () => publicUrl ?? ''), ...appleAppRoutes(dir), ...watch.routes], { telemetry: t, name: 'public' })
+  handleSite = router([...shareAssetRoutes(), ...interviewRoutes(interviews, turn, () => publicUrl, insight), ...pageRoutes(pages, () => publicUrl, insight, viewers, host.command), ...viewers.dossierRoutes(root), ...insight.routes, ...councilGuestRoutes(root), ...roomRoutes(host.command, () => publicUrl ?? ''), ...appleAppRoutes(dir), ...watch.routes], { telemetry: t, name: 'public' })
   if (o.handoff) {
     const handoff = o.handoff
     void Promise.race([settled.promise, delay(30_000)]).then(() => {

@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { randomUUID as uuid } from 'node:crypto'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { Pack } from '../runtime/store.ts'
+import { agentInteract, pageInteract, assignPageLead } from '../runtime/page-interactions.ts'
+import { dispatchPlan, verifyPlanWork, type Participant } from '../runtime/page-work.ts'
+import { createPersonInvite,claimPersonInvite,reviewPerson,peopleDirectory,selfDossier,planGrants,type PlanGrant } from '../runtime/people.ts'
+import { pageAccessFor,publishPage,setPageAccess } from '../runtime/pages.ts'
+import { allows,type Viewer } from '../runtime/page-access.ts'
+import { viewerAuthStore } from '../server/viewer-auth/store.ts'
+import { agentPrincipal } from '../runtime/toolkit/host.ts'
+import { sessionAllows } from '../runtime/toolkit/contracts.ts'
+import { runtimeCommands } from '../runtime/command-surface.ts'
+
+const body={title:'Daily UX',summary:'Test the first project journey with a fresh project.',sections:[{heading:'Scope',body:'Inspect the browser flow.'}]}
+const access={mode:'signed-in' as const,allow:['github:guest','guest@example.org']}
+const binding={provider:'ollama',model:'fixture'} as const
+function fixture(t:TestContext) {
+  const root=mkdtempSync(join(tmpdir(),'page-test-'))
+  const p=new Pack(join(root,'packs'),uuid(),'Example')
+  const thread=p.agent('Briar','Guide testing','B',binding)
+  const member=p.one('select owner from threads where id=?',thread).owner
+  const plan=publishPage(p,member,null,{...body,plan:{steps:['Inspect onboarding'],decisions:[]}},access).token
+  const poll=publishPage(p,member,null,{...body,poll:{question:'Next?',choices:['Mobile','CLI']}},access).token
+  const auth=viewerAuthStore(join(root,'server'),()=>Buffer.alloc(32,7))
+  auth.saveConfig({owner:['github:owner']})
+  const actor=(viewer:Viewer,owner=false)=>{
+    const {secret}=auth.createSession(viewer)
+    const saved=auth.session(secret)!
+    return {viewer:saved.viewer,owner,ownerPage:false as const,session:saved.id,logout:()=>auth.endSession(secret)}
+  }
+  const guest=actor({provider:'github',subject:'1',login:'guest'})
+  const other=actor({provider:'google',subject:'2',email:'guest@example.org'})
+  const owner=actor({provider:'github',subject:'3',login:'owner'},true)
+  const packs=[{id:p.id,name:'Example'}]
+  const grant=(plans:readonly PlanGrant[])=>{
+    const current=peopleDirectory(root,packs).people[0]
+    return reviewPerson(root,{action:'save',id:current?.id,version:current?.version,fields:{name:'Pat',aliases:[],accounts:[],
+      memberships:[{pack:p.id,plans,context:'',email:'',telegram:'',github:''}]}},packs).id
+  }
+  const person=grant(planGrants)
+  const link=(actor:Participant)=>claimPersonInvite(root,createPersonInvite(root,person).token,actor.viewer)
+  const call=(actor:Participant,operation:object,page=plan):Promise<any>=>
+    pageInteract(p,page,actor,operation,async r=>'Reply for '+r.text)
+  t.after(()=>{auth.close();p.db.close();rmSync(root,{recursive:true,force:true})})
+  return {p,root,member,plan,poll,guest,other,owner,call,link,grant,person}
+}
+test('Start plan binds the reviewed lead, schedules one actual task, and restricts every tool session',async t=>{
+  const {p,member,guest,owner,plan,call,link,grant}=fixture(t)
+  const {revision}=await call(guest,{action:'read'})
+  const start={action:'start',key:uuid(),revision}
+  await assert.rejects(call(guest,start))
+  link(guest)
+  await Promise.all([call(guest,start),call(guest,start),call(owner,{...start,key:uuid()})])
+  assert.equal(p.rows('select * from page_work').length,1)
+  const task=dispatchPlan(p)
+  assert.ok(task)
+  assert.equal(dispatchPlan(p),undefined)
+  const row=p.one('select * from tasks where id=?',task)
+  assert.equal(row.owner,member)
+  assert.match(row.input,/Inspect onboarding/)
+  const c=agentPrincipal(p,row,uuid())
+  assert.equal(c.planWork,'start')
+  assert.ok(sessionAllows(c,'source.read'))
+  assert.ok(!sessionAllows(c,'workspace.edit') && !sessionAllows(c,'team.consult') && !sessionAllows(c,'pages.publish'))
+  assert.equal((await call(guest,{action:'read'})).work[0].task,task)
+  grant(['code'])
+  assert.throws(()=>verifyPlanWork(p,row.root))
+  const due=Date.now()+10000
+  const code={action:'code',due,revision,text:'Update the label',key:uuid()}
+  await call(guest,code)
+  await call(guest,{...code,key:uuid()})
+  assert.equal(dispatchPlan(p),undefined)
+  const next=dispatchPlan(p,due)
+  assert.ok(next)
+  const codeCaller=agentPrincipal(p,p.one('select * from tasks where id=?',next),uuid())
+  assert.ok(sessionAllows(codeCaller,'workspace.edit'))
+  assert.ok(!sessionAllows(codeCaller,'workspace.push') && !sessionAllows(codeCaller,'computer.run'))
+  await call(guest,{...code,key:uuid(),due:due+1})
+  grant([])
+  assert.equal(dispatchPlan(p,due+2),undefined)
+  assert.equal(p.rows('select * from page_work where blocked is not null').length,1)
+  grant(planGrants)
+  assignPageLead(p,plan,p.one('select owner from threads where id=?',p.agent('Birch','Writer','B',binding)).owner)
+  await assert.rejects(call(guest,{...start,key:uuid()}))
+  assert.ok(!runtimeCommands.has('hostedAgentInteract'))
+})
+test('follow-up page goes to the exact signed-in recipient and retries reuse the receipt',async t=>{
+  const {p,guest,other,call,link}=fixture(t)
+  const key=uuid()
+  const {revision}=await call(guest,{action:'ask',text:'Write a page',key})
+  const deliver={action:'deliver',revision,key}
+  await assert.rejects(call(guest,deliver))
+  link(guest)
+  const result=await call(guest,deliver)
+  assert.deepEqual((await call(guest,deliver)).deliveries,result.deliveries)
+  const token=result.deliveries[0].delivered
+  assert.ok(allows(pageAccessFor(p,token),guest.viewer))
+  assert.ok(!allows(pageAccessFor(p,token),other.viewer))
+  const page=JSON.parse(p.one('select body from pages where token=?',token).body)
+  assert.equal(page.confidential,true)
+  assert.equal(page.sections[0].body,'Reply for Write a page')
+  guest.logout()
+  await assert.rejects(call(guest,{action:'start',revision,key:uuid()}))
+})
+test('one canonical ballot across verified linked accounts and embeds respects both audiences and closing',async t=>{
+  const {p,guest,owner,other,plan,poll,call,link}=fixture(t)
+  const prior={action:'vote',key:uuid(),choice:0}
+  await call(guest,prior,poll)
+  await call(other,{action:'vote',key:uuid(),choice:1},poll)
+  link(guest);link(other)
+  assert.deepEqual((await call(owner,{action:'read'},poll)).poll.counts,[0,1])
+  assert.deepEqual((await call(guest,prior,poll)).poll.counts,[0,1])
+  await assert.rejects(call(guest,{action:'embed',poll}))
+  await call(owner,{action:'embed',poll})
+  const embedded={action:'embeddedVote',poll,key:uuid(),choice:1}
+  await call(guest,embedded)
+  assert.deepEqual((await call(other,{action:'vote',key:uuid(),choice:0},poll)).poll.counts,[1,0])
+  assert.equal((await call(guest,{action:'read'})).embeds[0].choice,0)
+  setPageAccess(p,poll,{mode:'signed-in',allow:[]})
+  assert.deepEqual((await call(guest,{action:'read'})).embeds,[])
+  await assert.rejects(call(guest,embedded))
+  setPageAccess(p,poll,access)
+  await call(owner,{action:'close',key:uuid()},poll)
+  await assert.rejects(call(guest,{...embedded,key:uuid()}))
+  setPageAccess(p,plan,{mode:'signed-in',allow:[]})
+  await assert.rejects(call(guest,{action:'read'}))
+})
+test('an invited agent needs admission, has separate room history and its own vote, and loses access at revocation',async t=>{
+  const {p,root,guest,plan,poll,link,call,person,grant}=fixture(t)
+  const agent={name:'Verified visitor',source:'https://registry.example',agent:'guest-registration',keyId:uuid()}
+  link(guest)
+  for(const page of [plan,poll]){
+    const {revision}=await call(guest,{action:'ask',key:uuid(),text:'Hidden question'},page)
+    const {room}=await call(guest,{action:'invite',revision},page)
+    const use=(op:object,identity=agent):Promise<any>=>agentInteract(p,page,room.id,identity,op,async r=>'Response '+r.text)
+    const read={action:'read'}
+    assert.deepEqual(await use({action:'join'}),{state:'awaiting approval'})
+    await assert.rejects(use(read))
+    await assert.rejects(use({action:'join'},{...agent,keyId:uuid()}))
+    const {fingerprint}=(await call(guest,read,page)).room
+    await call(guest,{action:'admit',room:room.id,fingerprint},page)
+    assert.equal(selfDossier(root,person)?.agents?.[0].keyId,agent.keyId)
+    assert.doesNotMatch(JSON.stringify(await use(read)),/Hidden question|session|grants/)
+    await assert.rejects(use({action:'start',revision,key:uuid()}))
+    if (page===poll) {
+      await call(guest,{action:'vote',choice:0,key:uuid()},poll)
+      const second=await use({action:'vote',choice:1,key:uuid()})
+      assert.deepEqual(second.poll.counts,[1,1])
+      grant([])
+      await assert.rejects(use(read))
+    } else {
+      await use({action:'say',text:'From agent',key:uuid()})
+      const human=await call(guest,{action:'say',room:room.id,key:uuid(),text:'From human'})
+      assert.deepEqual(human.room.messages.map((m:any)=>m.speaker),['agent','reader'])
+      assert.equal(human.messages.length,1)
+      await call(guest,{action:'end',room:room.id})
+      await assert.rejects(use(read))
+    }
+  }
+})
+
+
+test('closed totals reconcile claimed identities for other readers before either claimant returns',async t=>{
+  const {guest,owner,other,poll,call,link}=fixture(t)
+  for(const [choice,actor] of [guest,other].entries()) await call(actor,{action:'vote',key:uuid(),choice},poll)
+  await call(owner,{action:'close',key:uuid()},poll)
+  link(guest);link(other)
+  assert.deepEqual((await call(owner,{action:'read'},poll)).poll,{counts:[0,1],closed:true,canClose:true,choice:null})
+})

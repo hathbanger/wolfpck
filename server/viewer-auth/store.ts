@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import { accountRule } from '../../runtime/page-work.ts'
 import { audienceRule, type Viewer } from '../../runtime/page-access.ts'
 
 export const providers = ['google', 'github'] as const
@@ -69,7 +70,10 @@ export function viewerAuthStore(dir: string, masterKey: () => Buffer, now = () =
     const body = Buffer.concat([cipher.update(JSON.stringify(secrets), 'utf8'), cipher.final()])
     writePrivate(sealedFile, Buffer.concat([Buffer.from([sealVersion]), nonce, cipher.getAuthTag(), body]))
   }
-  const rowViewer = (row: Record<string, unknown>) => JSON.parse(String(row.viewer)) as Viewer
+  const rowViewer = (row: Record<string, unknown>) => {
+    const v=JSON.parse(String(row.viewer)) as Viewer
+    return {...v,account:accountRule(v)}
+  }
 
   return {
     config: readConfig,

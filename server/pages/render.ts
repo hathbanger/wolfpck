@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Page } from '../../runtime/pages.ts'
-import { escapeHtml as esc, shareImage, shareMetadata } from '../share-metadata.ts'
-import { pageCardPath, pagePreview } from './share-card.ts'
+import { escapeHtml as esc, shareImage } from '../share-metadata.ts'
+import { discussion, feature, participationScript, participationStyles } from './participation.ts'
+import { pageCardPath, pageTags, sealed } from './share-card.ts'
 import { publicBrand, publicBrandFontFace, wolfpackBrandMark } from '../../runtime/public-brand.ts'
 
 type Links = { url: string; markdown: string; json: string }
@@ -140,9 +141,10 @@ const box=svg.getBoundingClientRect(),scale=box.width/svg.viewBox.baseVal.width;
 svg.addEventListener('mouseleave',()=>{plot.classList.remove('on');tip.hidden=true})});
 `
 
-export function pageHtml(page: Page, links: Links, nonce: string) {
+export function pageHtml(page: Page, links: Links, nonce: string, interactive = false) {
+  const name = page.plan ? 'Wolfplan' : page.poll ? 'Wolfpoll' : 'Pages'
   const published = new Date(page.published).toISOString()
-  const copy = pagePreview(page), imagePath = pageCardPath(page.token)
+  const imagePath = pageCardPath(page.token,sealed(page))
   const ld = JSON.stringify({ '@context': 'https://schema.org', '@type': 'Report', headline: page.title, abstract: page.summary,
     url: links.url, mainEntityOfPage: links.url, image: shareImage('pages',links.url,imagePath),
     datePublished: published, publisher: { '@type': 'Organization', name: 'Wolfpack' }, creditText: page.author,
@@ -158,20 +160,18 @@ export function pageHtml(page: Page, links: Links, nonce: string) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="/share-assets/wolfpack-mark-v5.png" type="image/png">
 <meta name="color-scheme" content="light dark"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
-<title>${esc(page.title)} · Wolfpack Pages</title>
-${shareMetadata({surface:'pages',...copy,base:links.url,canonical:links.url,published,imagePath,
-    imageAlt:copy.title+' — '+copy.description+' Ink Wolfpack wolf.'})}
+${pageTags(page,links.url)}
 <link rel="alternate" type="text/markdown" href="${esc(links.markdown)}" title="Markdown for agents">
 <link rel="alternate" type="application/json" href="${esc(links.json)}" title="JSON for agents">
-<script type="application/ld+json" nonce="${nonce}">${ld}</script><style nonce="${nonce}">${style}</style></head>
-<body><header class="topbar"><div class="brand">${wolfpackBrandMark}Wolfpack <span>· Pages</span></div><nav class="actions">
-<button type="button" data-copy="${esc(links.url)}">Copy link</button><button type="button" data-print>Download PDF</button>
+${sealed(page)?'':`<script type="application/ld+json" nonce="${nonce}">${ld}</script>`}<style nonce="${nonce}">${style}${participationStyles}</style></head>
+<body><header class="topbar"><div class="brand">${wolfpackBrandMark}Wolfpack <span>· ${name}</span></div><nav class="actions">
+${interactive ? '<a class="wp-jump" href="#wp-discussion">Ask a question</a>' : ''}<button type="button" data-copy="${esc(links.url)}">Copy link</button><button type="button" data-print>Download PDF</button>
 <a href="${esc(links.markdown)}">Markdown</a><a href="${esc(links.json)}">JSON</a></nav></header>
 <main><p class="kicker">${esc(page.author)} · published ${esc(date(page.published))}${page.dataAsOf ? ` · data as of ${esc(date(page.dataAsOf))}` : ''}</p>
-<h1>${esc(page.title)}</h1><p class="summary">${esc(page.summary)}</p>${stats}${sections}${sources}
+<h1>${esc(page.title)}</h1><p class="summary">${esc(page.summary)}</p>${feature(page)}${stats}${sections}${sources}${interactive ? discussion(page) : ''}
 <footer><div>Published by ${esc(page.author)}, a Wolfpack agent. ${page.access?.mode === 'signed-in' ? 'Only people it was shared with can open this link.' : 'Anyone with this link can read it.'}</div>
 <div class="agents"><strong>For agents:</strong> the same page as <a href="${esc(links.markdown)}">Markdown</a> or <a href="${esc(links.json)}">JSON</a>. Request this URL with <code>Accept: text/markdown</code> or <code>Accept: application/json</code> to get either directly.</div></footer>
-</main><script nonce="${nonce}">${script}</script></body></html>`
+</main><script nonce="${nonce}">${script}${interactive ? participationScript : ''}</script></body></html>`
 }
 
 const cellMd = (v: unknown) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ')
@@ -182,6 +182,11 @@ const tableMd = (t: Table | { columns: string[]; rows: unknown[][] }) =>
 export function pageMarkdown(page: Page, links: Links) {
   const out = [`# ${page.title}`, '', `> ${page.summary.replace(/\n/g, '\n> ')}`, '',
     `Published by ${page.author} on ${date(page.published)}${page.dataAsOf ? `. Data as of ${date(page.dataAsOf)}` : ''}.`, '']
+  if (page.plan) {
+    out.push('## Wolfplan', '', ...page.plan.steps.map((s,i)=>`${i+1}. ${s}`), '')
+    if (page.plan.decisions.length) out.push('## Decisions', '', ...page.plan.decisions.map(s=>'- '+s), '')
+  }
+  if (page.poll) out.push('## Wolfpoll', '', page.poll.question, '', ...page.poll.choices.map(s=>'- '+s), '', 'Vote on the signed-in page.', '')
   if (page.stats?.length) out.push(...page.stats.map((s) => `- **${s.label}:** ${s.value}${s.note ? ` (${s.note})` : ''}`), '')
   for (const s of page.sections) {
     out.push(`## ${s.heading}`, '', s.body, '')

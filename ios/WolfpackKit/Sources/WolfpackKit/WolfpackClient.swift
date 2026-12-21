@@ -638,6 +638,16 @@ public actor WolfpackClient {
         try decode(ProjectLibrary.self, from: try await command("projectLibrary", ["pack": .string(pack)]))
     }
 
+    public func askOwnerPage(pack: String, thread: String, id: String, text: String, key: String) async throws -> WolfpackOwnerPage {
+        guard WolfpackOwnerPage.isValidID(id) else { throw WolfpackError.invalidResponse }
+        let page = try decode(WolfpackOwnerPage.self, from: try await command("ownerPageAsk", [
+            "pack": .string(pack), "thread": .string(thread), "id": .string(id),
+            "text": .string(text), "key": .string(key),
+        ], timeout: 55))
+        guard page.id == id, !page.source.isEmpty else { throw WolfpackError.invalidResponse }
+        return page
+    }
+
     public func ownerPage(pack: String, thread: String, id: String) async throws -> WolfpackOwnerPage {
         guard WolfpackOwnerPage.isValidID(id) else { throw WolfpackError.invalidResponse }
         let page = try decode(WolfpackOwnerPage.self, from: try await command("ownerPageRead", [

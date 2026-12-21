@@ -1,0 +1,113 @@
+import { chromium,expect } from '@playwright/test'
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {mkdtempSync, rmSync} from 'node:fs'
+import {randomUUID} from 'node:crypto'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import type { AddressInfo } from 'node:net'
+import {Pack} from '../runtime/store.ts'
+import {publishPage} from '../runtime/pages.ts'
+import {dispatchPlan} from '../runtime/page-work.ts'
+import {pageInteract} from '../runtime/page-interactions.ts'
+import {viewerAuthStore} from '../server/viewer-auth/store.ts'
+import {viewerAuth} from '../server/viewer-auth/routes.ts'
+import {pageRoutes,pageStore} from '../server/pages/routes.ts'
+import {router} from '../server/http.ts'
+
+const root=mkdtempSync(join(tmpdir(),'wolfpoll-proof-'))
+const p=new Pack(join(root,'packs'),randomUUID(),'Test Pack')
+const thread=p.agent('Briar','Guide testing','B',{provider:'ollama',model:'fixture'})
+const member=p.one('select owner from threads where id=?',thread).owner
+const token=publishPage(p,member,null,{title:'What should we test first?',summary:'Choose a starting point for the Daily UX crew.',
+  poll:{question:'What should we test first?',choices:['Mobile onboarding','CLI contribution','Private rooms']},
+  sections:[{heading:'Daily UX',body:'The crew will try each flow with a fresh project.'}]},
+  {mode:'signed-in',allow:['github:guest']}).token
+const plan=publishPage(p,member,null,{title:'Daily UX',summary:'Test the first project journey with a fresh project.',
+  plan:{steps:['Verify the first steps','Summarize the result'],decisions:['Confirm the platform']},
+  sections:[{heading:'Scope',body:'Inspect the browser flow.'}]},
+  {mode:'signed-in',allow:['github:guest']}).token
+let base=''
+const auth=viewerAuthStore(join(root,'server'),()=>Buffer.alloc(32,7))
+auth.saveConfig({owner:['github:owner']})
+const store=pageStore(join(root,'packs'))
+const server=createServer(router(pageRoutes(store,()=>base,undefined,viewerAuth(auth,{publicUrl:()=>base}),
+  async (action,a)=>{
+    assert.equal(action,'hostedPageInteract')
+    return pageInteract(p,String(a.id),{ownerPage:false,viewer:a.viewer as any,owner:a.owner===true,session:a.session as string},a.operation,async req=>{
+      assert.equal(req.member,member)
+      assert.match(req.page,/Daily UX/)
+      return 'Use a fresh project.'
+    })
+  })))
+await new Promise<void>(ok=>server.listen(0,'127.0.0.1',ok))
+base='http://127.0.0.1:'+(server.address() as AddressInfo).port
+const browser=await chromium.launch({executablePath:process.env.WOLFPACK_CHROMIUM})
+try{
+  const open=async(login:string,width:number)=>{
+    const context=await browser.newContext({viewport:{width,height:844}})
+    const session=auth.createSession({provider:'github',subject:login,login})
+    await context.addCookies([{name:'wolfpack_viewer',value:session.secret,url:base}])
+    const page=await context.newPage()
+    page.on('pageerror',err=>console.error(err.message))
+    await page.goto(base+'/p/'+token)
+    await expect(page.locator('#wp-total')).toContainText('vote')
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))
+    return page
+  }
+  const guest=await open('guest',390)
+  await guest.locator('.wp-option').nth(0).click()
+  await expect(guest.locator('#wp-total')).toContainText('1 vote')
+  await guest.locator('.wp-option').nth(2).click()
+  await expect(guest.locator('.wp-option').nth(2)).toContainText('100%')
+  await expect(guest.locator('#wp-close')).toBeHidden()
+  await guest.locator('#wp-composer textarea').fill('How should I test this?')
+  await guest.getByRole('button',{name:'Send',exact:true}).click()
+  await expect(guest.locator('#wp-transcript')).toContainText('Use a fresh project.')
+  await guest.reload()
+  await expect(guest.locator('#wp-transcript')).toContainText('Use a fresh project.')
+  const owner=await open('owner',1200)
+  await expect(owner.locator('#wp-transcript')).toHaveText('')
+  owner.on('dialog',dialog=>dialog.accept())
+  await owner.goto(base+'/p/'+plan)
+  await owner.locator('#wp-start').click()
+  await expect(owner.locator('#wp-work')).toContainText('scheduled')
+  assert.ok(dispatchPlan(p))
+  assert.equal(dispatchPlan(p),undefined)
+  await owner.reload()
+  await expect(owner.locator('#wp-work')).toContainText('Assignment')
+  await owner.locator('#wp-settings summary').click()
+  await expect(owner.locator('#wp-preview-note')).toContainText('Confidential')
+  await owner.locator('#wp-embed input').fill(base+'/p/'+token)
+  await owner.locator('#wp-embed button').click()
+  await expect(owner.locator('#wp-embeds')).toContainText('1 vote')
+  await owner.locator('#wp-composer textarea').fill('Write me a Wolfpage and DM me.')
+  await owner.locator('#wp-composer button').click()
+  await owner.locator('#wp-follow button').click()
+  await expect(owner.locator('#wp-follow a').first()).toHaveText('Open your Wolfpage')
+  await owner.locator('#wp-follow a').last().click()
+  await expect(owner.locator('#inbox')).toContainText('Follow-up')
+  const mobile=await guest.context().newPage()
+  await mobile.goto(base+'/p/'+plan)
+  await expect(mobile.locator('#wp-embeds')).toContainText('1 vote')
+  await expect(mobile.locator('#wp-launch #wp-start')).toBeHidden()
+  await expect(mobile.locator('#wp-transcript')).toHaveText('')
+  assert.ok(await mobile.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))
+  await mobile.locator('#wp-embeds .wp-option').first().click()
+  await expect(mobile.locator('#wp-embeds .wp-option').first()).toHaveAttribute('aria-pressed','true')
+  await guest.reload()
+  await expect(guest.locator('.wp-option').first()).toHaveAttribute('aria-pressed','true')
+  await owner.goto(base+'/p/'+token)
+  await owner.locator('#wp-close').click()
+  await expect(owner.locator('#wp-total')).toContainText('Closed')
+  await expect(guest.locator('#wp-total')).toContainText('Closed',{timeout:14000})
+  await expect(guest.locator('.wp-option').first()).toBeDisabled()
+  console.log('Verified mobile voting, vote change, agent reply, reload, private history, plan dispatch, inbox delivery, embedded poll, desktop close and live refresh.')
+}finally{
+  await browser.close()
+  server.close()
+  store.close()
+  auth.close()
+  p.db.close()
+  rmSync(root,{recursive:true,force:true})
+}

@@ -17,6 +17,45 @@ function ExtensionLink({ url, onError, children }: { url: string; onError: () =>
   }}>{children}</a>
 }
 
+type OwnerPage = { id: string; result: string; lead?: string; messages?: {question:string;answer:string;author:string}[] }
+
+function PageDiscussion({pack, initial}: {pack: string; initial: OwnerPage}) {
+  const [page,setPage] = useState(initial)
+  const [question,setQuestion] = useState('')
+  const [pending,setPending] = useState(false)
+  const [failed,setFailed] = useState(false)
+  const retry = useRef<{key:string;text:string} | null>(null)
+  if (!page.lead) return null
+  return <section className="page-dialogue" aria-label="Private page chat">
+    <strong>Ask {page.lead}</strong>
+    <small>Private to this page</small>
+    <div role="log">{page.messages?.map((row,i)=><div key={i}>
+      <p><b>You</b> {row.question}</p><p><b>{row.author}</b> {row.answer}</p>
+    </div>)}</div>
+    <form onSubmit={async event=>{
+      event.preventDefault()
+      const text=question.trim()
+      if (!text || pending) return
+      if (retry.current?.text!==text) retry.current={text,key:crypto.randomUUID()}
+      setPending(true)
+      setFailed(false)
+      try {
+        const updated=await api.command('ownerPageAsk',{pack,id:page.id,...retry.current})
+        if (updated?.id!==page.id || !Array.isArray(updated.messages)) throw Error()
+        setPage(updated)
+        setQuestion('')
+        retry.current=null
+      } catch { setFailed(true) }
+      finally { setPending(false) }
+    }}>
+      <textarea aria-label="Question about this page" placeholder="Ask about this page…" rows={2} maxLength={2000}
+        value={question} onChange={event=>setQuestion(event.target.value)} disabled={pending}/>
+      <button type="submit" disabled={!question.trim() || pending}>{pending ? 'Asking…' : 'Send'}</button>
+    </form>
+    {failed && <small role="alert">Couldn’t load the reply. Try sending again.</small>}
+  </section>
+}
+
 export function ChatReply({
   text,
   before,
@@ -43,7 +82,7 @@ export function ChatReply({
   const readOnly = useCouncilReadOnly()
   const [expanded, setExpanded] = useState(initiallyExpanded),
     [memory, setMemory] = useState<Row>(),
-    [ownerPage, setOwnerPage] = useState<{ id: string; result: string }>(),
+    [ownerPage, setOwnerPage] = useState<OwnerPage>(),
     id = useId()
   const preview = useMemo(
     () => (agentReply && !full ? replyPreview(text) : undefined),
@@ -163,6 +202,7 @@ export function ChatReply({
         <Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img', 'input']} unwrapDisallowed>
           {ownerPage.result}
         </Markdown>
+        <PageDiscussion key={ownerPage.id} initial={ownerPage} pack={pack} />
       </section>}
       {memory && (
         <section className="reply-memory-detail" aria-label="Saved memory">

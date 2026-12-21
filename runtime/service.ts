@@ -29,6 +29,8 @@ import { remotePathAllowed } from './path-policy.ts'
 import { routineLeadershipReports, syncRoutineLeadershipReports } from './routine-page-reports.ts'
 import { audienceRule } from './page-access.ts'
 import { grantPageAccess, listPages, packPageAccess, revokePage, publicBase, setPackPageAccess, setPageAccess } from './pages.ts'
+import { dispatchPlan } from './page-work.ts'
+import { agentInteract, assignPageLead, embedPoll, pageInteract } from './page-interactions.ts'
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { pricingSchema, setLightModel, setTaskTier, spendReport, usageReport } from './model-usage.ts'
 import { recordPublicTaskUpdate, recordThought, taskFeedActivity, taskFeedHistory, taskFeedHistoryOutcomes, taskFeedRefreshLimit, taskTrace } from './task-trace.ts'
@@ -49,7 +51,7 @@ import { validPackColor } from './pack-colors.ts'
 import { chiefIntake, chiefIntakeOptions, chiefIntakeRecovery, chiefIntakeSource } from './chief-intake.ts'
 import { externalForwardOptions, externalForwardSend } from './external-forward.ts'
 import { copiedChatQuote } from './issue-chat-context.ts'
-import {acceptConversationMessage, answerTelegramDM, applyDirectTaskControl, conversationModelSettings, FastConversation, fastConversationEnabled, retryConversationTurn, setConversationModel, usesAntigravity, warmConversationModels} from './fast-conversation.ts'
+import {acceptConversationMessage, answerPage, answerTelegramDM, applyDirectTaskControl, conversationModelSettings, FastConversation, fastConversationEnabled, retryConversationTurn, setConversationModel, usesAntigravity, warmConversationModels} from './fast-conversation.ts'
 import {conversationTaskEvents, conversationTasks, conversationTasksById, requestConversationCancellation, steerConversationWork, trackConversationWork} from './conversation-work.ts'
 import { repositoryIssueAction } from './repository-issue-actions.ts'
 import { cachedIssueRemote, repositoryIssues, repositoryIssueDetail, repositoryIssueOptions } from './repository-issues.ts'
@@ -1186,11 +1188,27 @@ async function handleCommand(action: string, a: Record<string, any>, attachmentS
     host.notice(answerNotice(answer))
     return {event:answer.event,thread:answer.thread}
   }
-  if (action === 'ownerPageRead') {
+  if (action === 'pageLeadSet') return assignPageLead(p,z.string().regex(/^[\da-f]{48}$/u).parse(a.id),uid(a.member))
+  // Deliberately absent from runtimeCommands. Only the server's signed-in viewer route calls this.
+  if (action === 'hostedAgentInteract') {
+    return agentInteract(p,a.id,a.room,a.identity,a.operation,request=>answerPage(p,broker,request))
+  }
+  if (action === 'pageEmbedPoll') {
+    embedPoll(p,a.id,a.poll,a.remove===true)
+    return {embedded:a.remove!==true}
+  }
+  if (action === 'hostedPageInteract') {
+    return pageInteract(p,z.string().regex(/^[\da-f]{48}$/u).parse(a.id),
+      {ownerPage:false,viewer:a.viewer,owner:a.owner===true,session:a.session},a.operation,request=>answerPage(p,broker,request))
+  }
+  if (action === 'ownerPageRead' || action === 'ownerPageAsk') {
     const scope = a.ownerPageDeviceRead === true ? { thread: uid(a.thread) } : undefined
     const page = readOwnerReportPage(p, z.string().regex(/^[\da-f]{48}$/u).parse(a.id), scope)
     if (!page) throw Error('This owner Page is unavailable.')
-    return page
+    const dialogue = await pageInteract(p,a.id,{ownerPage:true,scope},
+      action === 'ownerPageAsk' ? {action:'ask',text:a.text,key:a.key} : {action:'read'},
+      request=>answerPage(p,broker,request))
+    return {...page,...dialogue}
   }
   if (action === 'telegramOwnerMessage' || action === 'telegramOwnerReplies' || action === 'telegramOwnerAnswer') {
     if (p.id === commandCenterPack || workshopIdentity(p)) throw Error('Choose a project Pack.')
@@ -2874,6 +2892,7 @@ const indexTimer = setInterval(() => {
     }
     dispatchRoutine(p)
     dispatchRoutine(p,Date.now(),undefined,githubRoutine)
+    dispatchPlan(p)
     dispatchChatRoutine(p)
     try { closeStaleRoutineTicks(p) }
     catch (error) { console.error('Routine cleanup:', error instanceof Error ? error.message : 'unexpected error') }

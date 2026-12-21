@@ -172,7 +172,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       const { action, args } = await readJson(req, 64_000_000)
       if (typeof action !== 'string' || !commands.has(action)) throw new HttpError(403, 'Unavailable operation')
       const control = device.id === d.controlDeviceId
-      if (action === 'ownerPageRead') res.setHeader('cache-control', 'no-store')
+      if (action === 'ownerPageRead' || action === 'ownerPageAsk') res.setHeader('cache-control', 'no-store')
       if (!control && action === 'message' && ownerIntent(undefined, args?.text)?.adminOnly && device.role !== 'admin')
         deny(403, 'Only the owner can start this request.')
       if (!control && action === 'toolkitTest' && (args?.tool === 'agentmail.read' || args?.tool === 'agentmail.send'))
@@ -203,7 +203,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
           const nativePhone = /^Wolfpack\/\S+ CFNetwork\//i.test(req.headers['user-agent'] ?? '')
           input.ownerChatDirectory = device.role === 'admin' && (input.client === 'ios' || nativePhone)
         }
-        if (action === 'ownerPageRead') input.ownerPageDeviceRead = !control
+        if (action === 'ownerPageRead' || action === 'ownerPageAsk') input.ownerPageDeviceRead = !control
         if (action === 'message' || action === 'chiefMessage' || action === 'answerInput') input.connectedOwner = control || device.role==='admin'
         if (action === 'attachFiles') input.peopleOwner = control || device.role==='admin'
         if (action === 'message') {

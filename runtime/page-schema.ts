@@ -16,24 +16,37 @@ const table = z.strictObject({
   rows: z.array(z.array(cell).min(1).max(8)).min(1).max(200),
 }).refine((t) => t.rows.every((r) => r.length === t.columns.length), 'Give each table row one cell per column.')
 
+export const plan = z.strictObject({
+  steps: z.array(line(400)).min(1).max(24),
+  decisions: z.array(line(400)).max(12),
+})
+export const poll = z.strictObject({
+  question: line(240),
+  choices: z.array(line(120)).min(2).max(10).refine(values =>
+    new Set(values.map(value => value.normalize('NFKC').toLowerCase())).size === values.length, 'Give distinct choices.'),
+})
+
 export const pageInput = {
-  title: line(140).describe('What the page shows, as a plain headline. Not a conclusion.'),
-  summary: z.string().trim().min(20).max(800).describe('Two to four sentences: the answer first, then the one caveat that matters.'),
+  confidential:z.boolean().optional().describe('Hide title and summary in public link previews. Defaults on for plans only.'),
+  plan: plan.optional(),
+  poll: poll.optional(),
+  title: line(140).describe('Plain headline.'),
+  summary: z.string().trim().min(20).max(800).describe('Answer first, then any caveat.'),
   preview: z.strictObject({
     title: line(64),
     description: line(120),
-  }).optional().describe('Share copy from the report. Keep facts exact.'),
+  }).optional(),
   stats: z.array(z.strictObject({ label: line(40), value: line(24), note: line(80).optional() })).max(4).optional()
-    .describe('Up to four headline numbers.'),
+    ,
   sections: z.array(z.strictObject({
     heading: line(100),
-    body: z.string().trim().min(1).max(6000).describe('Markdown. Links, lists, emphasis and tables are allowed; raw HTML is shown as text.'),
+    body: z.string().trim().min(1).max(6000).describe('Markdown, no HTML.'),
     chart: chart.optional(),
     table: table.optional(),
   })).min(1).max(12),
   sources: z.array(z.strictObject({ label: line(120), url: z.url().max(500).optional() })).max(12).optional(),
-  dataAsOf: z.iso.datetime({ offset: true }).optional().describe('When the data was read, as an ISO 8601 time.'),
+  dataAsOf: z.iso.datetime({ offset: true }).optional(),
 }
 
-export const pageBody = z.strictObject(pageInput)
+export const pageBody = z.strictObject(pageInput).refine(page => !(page.plan && page.poll), 'Choose one Page type.')
 export type PageBody = z.infer<typeof pageBody>

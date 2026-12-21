@@ -25,6 +25,7 @@ import { finishMemoryReview, guidanceContext, learnedGuidanceVersion, memoryRevi
 import { saveScoutExample, scoutExampleForTask, scopedScoutReceipt } from './workshop/skill-scout.ts'
 import { issueCheckpointContext } from './issue-autonomy.ts'
 import { conversationDelivery, obsoleteConversationAttempt, reconcileConversationCancellation, retainLateResult, switchWaitingConversationWork, trackConversationMerges, workForTask } from './conversation-work.ts'
+import { verifyPlanWork } from './page-work.ts'
 import { KitError, scrub, sessionAllows, toolId, type Principal } from './toolkit/contracts.ts'
 import { refreshIssueBatch, startIssueBatch, cancelIssueWorkers, configureIssueBuildWorkflow, issueBuildLimit, issueBuildSupervisorContext, issueQueueReplyContext, issueQueueReplyGuidance, syncIssueBatchLiveMessage } from './issue-batches.ts'
 import { workshopOf } from './workshop/workspace.ts'
@@ -103,6 +104,7 @@ import { chiefOfStaffFields, instructions } from './prompts.ts'
 import { ownerConversationReplyStyle } from './conversation-profile.ts'
 import { permissionsRequestGuidance } from './workshop/permissions-cases.ts'
 import { denPreview } from './dens.ts'
+import { requestedWolfpage, saveWolfpage, wolfpagePrompt } from './wolfpage.ts'
 import { matchingPublicReportPage, ownerPageOutcome, ownerReportDelivery, saveOwnerReportPage, substantialOwnerOutput } from './owner-report-page.ts'
 import { therapyFlagNote, therapySweep } from './agent-therapy.ts'
 import { followThrough, followThroughNote, promisesFollowUp, unbackedPromise } from './follow-through.ts'
@@ -518,6 +520,8 @@ export class Engine {
         })
         return
       }
+      const planAssignment=!!p.rows('select 1 from page_work where root=?',t.root).length
+      if (planAssignment) verifyPlanWork(p,t.root)
       const slackChannel = slackChannelTask(p,t.root)
       if (slackChannel) {
         await runSlackChannelTask(p,t,binding,slackChannel,agent,this.broker,controller.signal,deadline)
@@ -575,7 +579,7 @@ export class Engine {
       }
       const buildChat=issueBuilderChatContext(p,t.id)
       const selectedReview=workshopOf(p)===p && reviewForTask(p,t.id)
-      const mergeReply = !selectedReview && !buildChat && await requestOwnerWatchMerge(p,t,controller.signal)
+      const mergeReply = !planAssignment && !selectedReview && !buildChat && await requestOwnerWatchMerge(p,t,controller.signal)
       if (mergeReply) {
         p.tx(() => {
           p.guard(t)
@@ -585,7 +589,7 @@ export class Engine {
         })
         return
       }
-      if (!selectedReview && !buildChat && (configureIssueBuildWorkflow(p,t) || await startIssueBatch(p,t,controller.signal))) return
+      if (!planAssignment && !selectedReview && !buildChat && (configureIssueBuildWorkflow(p,t) || await startIssueBatch(p,t,controller.signal))) return
       if (p.rows('select 1 from routine_runs where task=?',t.id).length) {
         await runTriage(p,t,controller.signal)
         return
@@ -602,7 +606,7 @@ export class Engine {
         throw new PackSetupError('This assignment belongs to a different homebase. Restore its homebase in Edit Pack, then resume the task.')
       const buildConsultation = t.buildConsultation === true
       const currentSwarmRole = swarmRole(p,t.root,t.id)
-      const taskScopedContext = !!currentSwarmRole || !!workshopModelReview || publicIssueOnly || !!modelEvaluationBinding
+      const taskScopedContext = planAssignment || !!currentSwarmRole || !!workshopModelReview || publicIssueOnly || !!modelEvaluationBinding
       const isolatedAccount = taskScopedContext || t.issueBuild === true || t.scopedReview === true || buildConsultation
       assertAccountIdle(p.dir, t.owner, isolatedAccount ? t.id : undefined)
       reconcileSources(p)
@@ -853,7 +857,7 @@ export class Engine {
         "select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.groupCheckIn')=1",
         t.id,
       ).length > 0
-      const contactContext = !selectedReview && toolkitAllowed && (personalWork || handoffContinuation || !!groupMembers || !!delegation && !ch.peer && !group && !t.parent)
+      const contactContext = !planAssignment && !selectedReview && toolkitAllowed && (personalWork || handoffContinuation || !!groupMembers || !!delegation && !ch.peer && !group && !t.parent)
       const canContact = contactContext && canShareBrief
       const chiefHandoff = chiefConsultation(p,t.id)
       const chiefAssignment = !!p.rows(`select 1 from events e join tasks lead on lead.id=e.task
@@ -1633,7 +1637,10 @@ export class Engine {
       const ownerPageEligible = personal && !t.parent && !principal.externalConversation && !sender && !assignment && !scheduled
       const reportTask = {id:t.id,root:t.root,thread:t.thread,owner:t.owner}
       const reportDirective = ownerPageEligible ? ownerReportDelivery(p,reportTask) : undefined
-      if (reportDirective) {
+      const wolfpage = !t.parent && !scheduled && !assignment && (ownerPageEligible || telegramContext)
+        ? requestedWolfpage(p,reportTask) : undefined
+      if (wolfpage) sys += wolfpagePrompt(wolfpage)
+      else if (reportDirective) {
         sys += '\nGive the complete requested result, with sources and any limits, in your final answer. For reports start it with a short `Outcome: ...` line and a blank line. The host stores reports and substantial results as authenticated owner Pages and sends the link unless the owner explicitly requests detail in chat. Do not publish private content. Do not add a greeting, process narration, or a duplicate acknowledgement.'
         if (reportDirective.format === 'chat') sys += '\nReturn the requested content directly in this chat in the requested format, including any code blocks. Do not replace it with a Page link.'
         if (reportDirective.format === 'public') sys += '\nThe owner requested a public Page for this specific report. Use pages.publish only for information cleared to share publicly. Save its full Markdown in sections, then return the exact same section bodies separated by blank lines as your final answer. A partial Page cannot satisfy the request.'
@@ -2381,12 +2388,16 @@ export class Engine {
           const needsPage = delivery && delivery.format !== 'chat' &&
             (delivery.format === 'page' || delivery.format === 'public' || substantialOwnerOutput(result.text))
           const actionBlocked = 'replyBlocked' in actions && actions.replyBlocked === true
-          const page = needsPage && !actionBlocked ? saveOwnerReportPage(p,reportTask,segment,delivery.source,result.text) : undefined
+          const typed = wolfpage && !den && !savedWorking && !draft && !actionBlocked && requestedWolfpage(p,reportTask) === wolfpage
+            ? saveWolfpage(p,reportTask,wolfpage,result.text) : undefined
+          const page = !typed && needsPage && !actionBlocked ? saveOwnerReportPage(p,reportTask,segment,delivery.source,result.text) : undefined
           const publicPage = page && delivery?.format === 'public' ? matchingPublicReportPage(p,reportTask,result.text) : undefined
           const publicBlocked = !!page && delivery?.format === 'public' && !publicPage
-          const pageBlocked = !!needsPage && !actionBlocked && !page
+          const pageBlocked = (!!needsPage || !!wolfpage) && !actionBlocked && !page && !typed
           const causal = p.event(ch.id, t.id, t.owner, 'text', {
-            text: savedWorking ? 'Updated my working note.' : publicPage ?
+            text: typed ? `[Open your Wolf${wolfpage}](${typed.url}) · Sign in to open.` :
+              wolfpage && telegramContext && !actionBlocked ? `I couldn’t save that Wolf${wolfpage}. Please check the question and choices or the plan steps and try again.` :
+              savedWorking ? 'Updated my working note.' : publicPage ?
               `${ownerPageOutcome(result.text)}[Open the full report on Wolfpack Pages](${publicPage}).` : page ?
               `${publicBlocked ? 'Full public publication could not be verified. ' : ownerPageOutcome(result.text)}[Open the full result on your Wolfpack Page](#owner-page/${page}).` : pageBlocked ?
               'The full result could not be saved to an authenticated Wolfpack Page. No report was delivered.' : result.text,

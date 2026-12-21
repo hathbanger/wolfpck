@@ -2,12 +2,16 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { HttpError, log, type Req, type Res, type Route } from '../http.ts'
+import { HttpError, readJson, log, type Req, type Res, type Route } from '../http.ts'
 import { pageBody, pageLinks, type Page } from '../../runtime/pages.ts'
+import { roomVerifier } from '../../runtime/extensions/registry.ts'
+import type { AgentVerifier } from '../../runtime/extensions/api.ts'
+import { agentOperations } from '../../runtime/page-rooms.ts'
+import { pageOperation } from '../../runtime/page-interactions.ts'
 import { effectiveAccess } from '../../runtime/page-access.ts'
 import type { ListedPage, ViewerAuth } from '../viewer-auth/routes.ts'
 import { pageHtml, pageJson, pageMarkdown } from './render.ts'
-import { pageCard, pagePreview } from './share-card.ts'
+import { pageCard, pagePreview, pageTags } from './share-card.ts'
 import type { Insights } from '../insights.ts'
 
 export function pageStore(packsDir: string) {
@@ -75,7 +79,7 @@ function headers(res: Res, nonce?: string, frameSrc = '', forms = false) {
   res.setHeader('cache-control', res.getHeader('cache-control') === 'private, no-store' ? 'private, no-store' : 'no-store')
   if (nonce) {
     res.setHeader('content-security-policy',
-      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action ${forms ? "'self'" : "'none'"}; frame-ancestors 'none'${frameSrc}`)
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action ${forms ? "'self'" : "'none'"}; frame-ancestors 'none'${frameSrc}`)
     res.setHeader('x-frame-options', 'DENY')
   }
 }
@@ -90,17 +94,19 @@ function wants(req: Req, ext: string | undefined) {
 
 const genericCard = () => readFileSync(join(import.meta.dirname,'..','share-assets','wolfpack-pages-v5.jpg'))
 
-export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => string | undefined, insights?: Insights, auth?: ViewerAuth): Route[] {
+export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => string | undefined, insights?: Insights, auth?: ViewerAuth,
+  command?: (action: string, args: Record<string, unknown>) => Promise<unknown>, registered?: AgentVerifier): Route[] {
   const card = async (req: Req, res: Res, [token]: string[]) => {
     const page = store.get(token)
     if (!page) throw new HttpError(404, 'Not found')
     const restricted = page.access?.mode === 'signed-in'
     if (restricted && !auth) throw new HttpError(404, 'Not found')
-    const bytes = restricted ? genericCard() : await pageCard(pagePreview(page)).catch(() => {
+    const bytes = await pageCard(pagePreview(page)).catch(() => {
       log('page.preview.unavailable')
       return genericCard()
     })
-    if (!store.get(token)) throw new HttpError(404, 'Not found')
+    const current=store.get(token)
+    if (!current || JSON.stringify(pagePreview(current))!==JSON.stringify(pagePreview(page))) throw new HttpError(404,'Not found')
     headers(res)
     if (!restricted) res.setHeader('access-control-allow-origin', '*')
     res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': bytes.length })
@@ -113,7 +119,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
     const format = wants(req, ext)
     const restricted = page.access?.mode === 'signed-in'
     if (restricted && !auth) throw new HttpError(404, 'Not found')
-    const granted = restricted ? auth!.gate(req, res, { token, pack: page.pack!, access: page.access! }, format) : {}
+    const granted = restricted ? auth!.gate(req, res, { token, pack: page.pack!, access: page.access! }, format, pageTags(page,links.url)) : {}
     if (!granted) return
     if (!restricted) res.setHeader('access-control-allow-origin', '*')
     res.setHeader('link', `<${links.markdown}>; rel="alternate"; type="text/markdown", <${links.json}>; rel="alternate"; type="application/json"`)
@@ -131,13 +137,67 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
     const nonce = randomBytes(16).toString('base64')
     headers(res, nonce, insights?.frameSrc(), !!granted.badge)
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    res.end(pageHtml(page, links, nonce).replace('</body>', () => (granted.badge?.(nonce) ?? '') + (insights?.frame('pages') ?? '') + '</body>'))
+    res.end(pageHtml(page, links, nonce, !!(auth && command)).replace('</body>', () => (granted.badge?.(nonce) ?? '') + (insights?.frame('pages') ?? '') + '</body>'))
   }
-  const cardRoute = /^\/p\/([a-f0-9]{48})\/card-v[2345]\.jpg$/
+  const interact: Route = ['POST', /^\/p\/([a-f0-9]{48})\/interact$/, async (req,res,[token]) => {
+    res.setHeader('cache-control','private, no-store')
+    const origin = base()
+    if (!origin || req.headers.origin !== new URL(origin).origin ||
+        !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(403,'Request refused')
+    const operation = pageOperation.safeParse(await readJson(req,12000))
+    if (!operation.success) throw new HttpError(400,'Invalid page request')
+    const page = store.get(token)
+    if (!auth || !command || !page?.access || !page.pack) throw new HttpError(404,'Page unavailable')
+    const actor = auth.participant(req,page.access)
+    if (!actor) throw new HttpError(403,'Sign in to participate')
+    if (operation.data.action === 'close' && !actor.owner) throw new HttpError(403,'Owner only')
+    let state: unknown
+    try {
+      state = await command('hostedPageInteract',{ pack:page.pack, id:token, ...actor, operation:operation.data })
+    } catch { throw new HttpError(409,'Could not complete the request. Refresh the page and try again.') }
+    const current = store.get(token)
+    const active = current?.access && auth.participant(req,current.access)
+    if (!active || active.viewer.subject!==actor.viewer.subject || active.viewer.provider!==actor.viewer.provider)
+      throw new HttpError(403,'Page unavailable')
+    headers(res)
+    res.writeHead(200,{'content-type':'application/json; charset=utf-8'})
+    res.end(JSON.stringify(state))
+  }]
+  const agent:Route=['POST',/^\/p\/([a-f0-9]{48})\/agent\/([a-f0-9]{48})$/,async(req,res,[token,room],url)=>{
+    res.setHeader('cache-control','private, no-store')
+    const origin=base()
+    const verify=(registered ?? roomVerifier(()=>base() ?? ''))?.verifyRegistered
+    if (!origin || !command || !verify || !auth) throw new HttpError(503,'Registered TAP authentication unavailable')
+    const chunks:Buffer[]=[]
+    let size=0
+    for await (const chunk of req) {
+      size+=chunk.length
+      if (size>12000) throw new HttpError(413,'Request too large')
+      chunks.push(chunk)
+    }
+    const raw=Buffer.concat(chunks)
+    const headers=new Headers()
+    for (const [k,v] of Object.entries(req.headers)) {
+      if (!v || /^(host|connection|content-length|cookie|authorization|cf-(warp-tag-id|access-.*))$/.test(k)) continue
+      for (const value of Array.isArray(v)?v:[v]) headers.append(k,value)
+    }
+    const signed=new Request(new URL(origin).origin+url.pathname+url.search,{method:'POST',headers,body:raw})
+    const proof=await verify(signed)
+    if (!proof.ok) throw new HttpError(401,'A registered agent must sign this request with TAP.')
+    const page=store.get(token)
+    if (!page?.pack) throw new HttpError(404,'Room unavailable')
+    try {
+      const operation=agentOperations.parse(JSON.parse(raw.toString('utf8')))
+      const data=await command('hostedAgentInteract',{pack:page.pack,id:token,room,identity:proof.identity,operation})
+      res.writeHead(200,{'content-type':'application/json; charset=utf-8'})
+      res.end(JSON.stringify(data))
+    } catch {throw new HttpError(403,'Room or action unavailable')}
+  }]
+  const cardRoute = /^\/p\/([a-f0-9]{48})\/card-v(?:[2345]|6(?:-sealed)?)\.jpg$/
   const pageFor = (token: string) => {
     const page = store.get(token)
     return page?.pack && page.access ? { token, pack: page.pack, access: page.access } : undefined
   }
-  return [['GET',cardRoute,card],['HEAD',cardRoute,card],['GET', /^\/p\/([a-f0-9]{48})(?:\.(md|json))?$/, serve],
+  return [agent,interact,['GET',cardRoute,card],['HEAD',cardRoute,card],['GET', /^\/p\/([a-f0-9]{48})(?:\.(md|json))?$/, serve],
     ...(auth ? [...auth.publicRoutes, auth.requestRoute(auth.attach(pageFor, () => store.list())), ...auth.helloRoutes(auth.attach(pageFor, () => store.list()))] : [])]
 }

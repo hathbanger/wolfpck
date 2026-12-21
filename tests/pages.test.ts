@@ -90,7 +90,7 @@ test('every format escapes agent text and carries the same data', () => {
   assert.equal((html.match(/<style(?![^>]*nonce="NONCE")/g) ?? []).length, 0)
   assert.match(html, /<link rel="alternate" type="text\/markdown"/)
   assert.match(html, /<meta property="og:title" content="Failed builds[^"<]+&#60;script&#62;/)
-  assert.ok(html.includes(`<meta property="og:image" content="${links.url}/card-v5.jpg">`))
+  assert.ok(html.includes(`<meta property="og:image" content="${links.url}/card-v6.jpg">`))
   assert.match(html, /<meta name="twitter:card" content="summary_large_image">/)
   assert.ok(html.includes(`<link rel="canonical" href="${links.url}">`))
   assert.match(html, /<meta property="article:published_time" content="2026-12-12T00:12:00.000Z">/)
@@ -158,9 +158,9 @@ test('agent-written preview copy appears in the unfurl and its revocable JPEG', 
   const head = await (await fetch(`${base}/p/${token}`)).text()
   assert.ok(head.includes(`<meta property="og:title" content="${preview.title}">`))
   assert.ok(head.includes(`<meta name="twitter:description" content="${preview.description}">`))
-  assert.ok(head.includes(`<meta property="og:image" content="https://pages.wolfpck.dev/p/${token}/card-v5.jpg">`))
+  assert.ok(head.includes(`<meta property="og:image" content="https://pages.wolfpck.dev/p/${token}/card-v6.jpg">`))
   assert.match(head, /<h1>Failed builds, last 24h:/)
-  const card = `${base}/p/${token}/card-v5.jpg`
+  const card = `${base}/p/${token}/card-v6.jpg`
   const image = await fetch(card)
   assert.equal(image.headers.get('content-type'),'image/jpeg')
   assert.equal(image.headers.get('cache-control'),'no-store')

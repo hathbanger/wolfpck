@@ -15,11 +15,13 @@ const blocked = /^(load_extension|readfile|writefile|edit|fts3_tokenizer)$/i
 const db = new DatabaseSync(workerData.file, { readOnly: true })
 let preparing = false
 try {
-  db.exec('pragma query_only = 1')
+  db.exec('pragma query_only = 1; begin')
+  const restricted = !!db.prepare("select 1 from pages where revoked is not null or coalesce(access,(select page_access from pack limit 1)) is not null limit 1").get()
   db.setAuthorizer((action, a1, a2) => {
     if (action === c.SQLITE_SELECT || action === c.SQLITE_RECURSIVE) return c.SQLITE_OK
     if (action === c.SQLITE_READ) {
-      if ((a1 ?? '').toLowerCase().startsWith('swarm_') || ['job_coordination_artifacts', 'dexter_scope_key', 'durable_goal_receipts', 'owner_report_pages', 'model_evaluation_records', 'toolkit_failure_inputs'].includes((a1 ?? '').toLowerCase())) return c.SQLITE_DENY
+      if ((a1 ?? '').toLowerCase()==='pages' && (/^(body|access)$/i.test(a2) || restricted && /^title$/i.test(a2))) return c.SQLITE_IGNORE
+      if ((a1 ?? '').toLowerCase().startsWith('swarm_') || ['job_coordination_artifacts', 'dexter_scope_key', 'durable_goal_receipts', 'owner_report_pages', 'page_leads', 'page_work', 'page_embeds', 'page_inbox', 'page_rooms', 'page_turns', 'page_dialogue', 'page_ballots', 'page_actions', 'model_evaluation_records', 'toolkit_failure_inputs'].includes((a1 ?? '').toLowerCase())) return c.SQLITE_DENY
       return hidden.test(a2 ?? '') ? c.SQLITE_IGNORE : c.SQLITE_OK
     }
     if (action === c.SQLITE_FUNCTION) return blocked.test(a2 ?? '') ? c.SQLITE_DENY : c.SQLITE_OK
@@ -88,7 +90,7 @@ function simpleQueryTable(sql: string) {
 }
 
 const tableNames = (p: Pack) =>
-  (p.rows("select name from sqlite_master where type='table' and name not like 'sqlite_%' and name not glob 'swarm_*' and name not in ('job_coordination_artifacts','dexter_scope_key','durable_goal_receipts','owner_report_pages','model_evaluation_records','toolkit_failure_inputs') order by name") as { name: string }[]).map(t => t.name)
+  (p.rows("select name from sqlite_master where type='table' and name not like 'sqlite_%' and name not glob 'swarm_*' and name not in ('job_coordination_artifacts','dexter_scope_key','durable_goal_receipts','owner_report_pages','page_leads','page_work','page_embeds','page_inbox','page_rooms','page_turns','page_dialogue','page_ballots','page_actions','model_evaluation_records','toolkit_failure_inputs') order by name") as { name: string }[]).map(t => t.name)
 const safeSchemaName = (name: string) => /^[a-z_][a-z0-9_]{0,79}$/i.test(name) && !hiddenColumn.test(name)
 
 export function packQueryRepair(p: Pack, sql: string, issue: SchemaIssue) {

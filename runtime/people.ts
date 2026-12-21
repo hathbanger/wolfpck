@@ -7,8 +7,11 @@ import { z } from 'zod'
 
 export const personName = z.string().trim().min(1).max(100)
 export const personAliases = z.array(personName).max(20)
+export const planGrants = ['start','code','publish','agents'] as const
+export type PlanGrant = typeof planGrants[number]
 export const personMembership = z.strictObject({
   pack: z.uuid(),
+  plans: z.array(z.enum(planGrants)).max(4).optional(),
   context: z.string().trim().max(800),
   email: z.union([z.literal(''), z.email().max(254)]),
   telegram: z.string().trim().regex(/^(?:[a-zA-Z0-9_]{3,32})?$/),
@@ -63,6 +66,13 @@ function withDirectory<T>(root: string, operation: (db: DatabaseSync) => T): T {
       create table if not exists people_interviews(
         person text primary key, messages text not null, transcript text not null, saved integer not null default 0,
         finished integer, input integer not null default 0, output integer not null default 0, updated integer not null
+      );
+      create table if not exists plan_owner_profiles(
+        provider text not null, subject text not null, person text not null, primary key(provider,subject)
+      );
+      create table if not exists people_agents(
+        fingerprint text primary key, person text not null, name text not null, source text not null,
+        key_id text not null, linked integer not null
       );
       create table if not exists people_identities(
         provider text not null, subject text not null, person text not null, at integer not null, verified integer,
@@ -136,7 +146,7 @@ export function peopleDirectory(root: string, packs: PackChoice[]) {
     syncObservations(db,observations,packs.map(pack=>pack.id))
     const contacts = parseRows(db.prepare("select * from people_contacts order by lower(json_extract(fields,'$.name')),id").all() as StoredPerson[])
     const facts = (db.prepare("select * from people_facts where state in ('active','pending') order by at desc").all() as Record<string, unknown>[]).map(factRow)
-    const people = contacts.map(person => ({...person, facts: facts.filter(fact => fact.person === person.id)}))
+    const people = contacts.map(person => ({...person, ...linkedAgents(db,person.id), facts: facts.filter(fact => fact.person === person.id)}))
     const suggestions = (db.prepare("select id,source,fields,observed_at from people_suggestions where state='pending' order by observed_at desc,id").all() as
       {id: string; source: Suggestion['source']; fields: string; observed_at: number}[])
       .map(row => ({id: row.id, source: row.source, fields: personFields.parse(JSON.parse(row.fields)), observedAt: row.observed_at}))
@@ -167,6 +177,7 @@ export function reviewPerson(root: string, input: unknown, packs: PackChoice[]) 
       if (!db.prepare('delete from people_contacts where id=? and version=?').run(review.id, review.version).changes)
         throw Error('This person changed. Reload People and review the current record.')
       db.prepare('delete from people_owner where contact=?').run(review.id)
+      db.prepare('delete from people_agents where person=?').run(review.id)
       return {id: review.id}
     }
     if (review.suggestion) {
@@ -231,7 +242,7 @@ export function approvedPeopleInPack(root: string, pack: string) {
     return parseRows(db.prepare(`select id,version,fields from people_contacts
       where exists(select 1 from json_each(fields,'$.memberships') where json_extract(value,'$.pack')=?)
       order by lower(json_extract(fields,'$.name')),id`).all(pack) as StoredPerson[]).flatMap(person => {
-      const {pack: _pack, ...contact} = person.memberships.find(item => item.pack === pack)!
+      const {pack: _pack, plans:_plans, ...contact} = person.memberships.find(item => item.pack === pack)!
       return [{id:person.id,version:person.version,name:person.name, aliases:person.aliases, accounts:person.accounts ?? [], ...contact}]
     })
   } finally { db.close() }
@@ -448,7 +459,7 @@ export function selfDossier(root: string, person: string) {
     if (!fields) return undefined
     const facts = (db.prepare("select * from people_facts where person=? and state in ('active','pending') order by at desc").all(person) as Record<string, unknown>[]).map(factRow)
     const verified = (db.prepare('select max(verified) v from people_identities where person=?').get(person) as { v: number | null }).v
-    return { id: person, name: fields.name, aliases: fields.aliases, facts, ...(verified ? { verified } : {}) }
+    return { id: person, name: fields.name, aliases: fields.aliases, facts, ...linkedAgents(db,person), ...(verified ? { verified } : {}) }
   })
 }
 
@@ -526,4 +537,64 @@ export function adoptViewer(root: string, pack: string, viewer: DossierViewer, n
   withDirectory(root, db => db.prepare(`insert into people_identities(provider,subject,person,at) values(?,?,?,?)
     on conflict(provider,subject) do nothing`).run(viewer.provider, viewer.subject, person, now))
   return person
+}
+
+function linkedAgents(db:DatabaseSync, person:string) {
+  const agents=db.prepare('select name,source,key_id keyId,linked from people_agents where person=? order by linked desc').all(person) as {name:string;source:string;keyId:string;linked:number}[]
+  return agents.length ? {agents} : {}
+}
+
+// A suggested match or editable profile fact never grants a plan capability.
+export function planProfile(root:string,pack:string,v:DossierViewer,owner:boolean) {
+  const defaults: {person?:string;grants:readonly PlanGrant[]}={grants:owner ? planGrants : []}
+  if (!existsSync(pathFor(root))) return defaults
+  return withDirectory(root,db=>{
+    const row=owner
+      ? db.prepare(`select person from plan_owner_profiles where provider=? and subject=?
+          and person in (select id from people_contacts)`).get(v.provider,v.subject)
+      : db.prepare(`select i.person from people_identities i join people_invites v
+         on i.person=v.person and i.subject=v.subject and i.provider=v.provider
+         where i.provider=? and i.subject=? and v.claimed is not null`).get(v.provider,v.subject)
+    if (!row?.person) return defaults
+    const person=String(row.person)
+    const fields=contactFields(db,person)
+    if (!fields) return defaults
+    const membership=fields.memberships.find(m=>m.pack===pack)
+    return {person,grants:owner ? planGrants : membership?.plans ?? []}
+  })
+}
+
+export function verifiedVoters(root:string) {
+  if (!existsSync(pathFor(root))) return []
+  return withDirectory(root,db=>db.prepare(`select distinct i.person,i.provider,i.subject
+    from people_identities i join people_invites v
+      on i.person=v.person and i.subject=v.subject and i.provider=v.provider
+    join people_contacts c on c.id=i.person where v.claimed is not null`).all() as
+    {person:string;provider:string;subject:string}[])
+}
+
+export function linkPlanAgent(root:string,person:string,fingerprint:string,agent:{source:string;name:string;keyId:string}) {
+  withDirectory(root,db=>transaction(db,()=>{
+    if (!contactFields(db,person)) throw Error('Profile unavailable')
+    if (!db.prepare(`insert into people_agents values(?,?,?,?,?,?)
+      on conflict(fingerprint) do update set name=excluded.name where person=excluded.person`)
+      .run(fingerprint,person,agent.name,agent.source,agent.keyId,Date.now()).changes)
+      throw Error('Agent already linked')
+  }))
+}
+
+// Called only for an authenticated owner actively inviting their own agent.
+// Never infer a profile from a display name or attach to a suggested match.
+export function ensurePlanOwner(root:string,v:DossierViewer) {
+  return withDirectory(root,db=>transaction(db,()=>{
+    const known=db.prepare(`select person from people_invites where provider=? and subject=? and claimed is not null
+      and person in (select id from people_contacts) order by claimed desc limit 1`).get(v.provider,v.subject)
+    const person=known ? String(known.person) : randomUUID()
+    if (!known) {
+      const fields=personFields.parse({name:(v.name || v.login || 'Page owner').slice(0,100),aliases:[],accounts:[],memberships:[]})
+      db.prepare('insert into people_contacts values(?,1,?)').run(person,JSON.stringify(fields))
+    }
+    db.prepare('insert or replace into plan_owner_profiles values(?,?,?)').run(v.provider,v.subject,person)
+    return person
+  }))
 }

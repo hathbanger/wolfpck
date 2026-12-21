@@ -4,6 +4,14 @@ public struct WolfpackOwnerPage: Decodable, Sendable {
     public let id: String
     public let source: String
     public let result: String
+    public let lead: String?
+    public let messages: [Exchange]?
+
+    public struct Exchange: Decodable, Sendable {
+        public let question: String
+        public let answer: String
+        public let author: String
+    }
 
     public static func id(for link: URL) -> String? {
         guard link.baseURL == nil, link.relativeString.hasPrefix("#owner-page/") else { return nil }

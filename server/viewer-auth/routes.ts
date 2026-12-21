@@ -5,7 +5,7 @@ import { dossierInterviewer, interviewLimits, type InterviewClient } from './dos
 import { allows, audienceRule, matchesRule, type PageAccess, type Viewer } from '../../runtime/page-access.ts'
 import { authorizeUrl, completeSignIn, defaultEndpoints, jwksCache, SignInError, type Endpoints } from './providers.ts'
 import { decisionScreen, deniedScreen, dossierScreen, errorScreen, interviewScreen, type Nudge, homeScreen, requestedScreen, signedOutScreen, signInScreen, viewerBadge } from './screens.ts'
-import { adoptViewer, claimPersonInvite, dossierInterview, DossierError, profileNudge, saveDossierInterview, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
+import { planProfile, adoptViewer, claimPersonInvite, dossierInterview, DossierError, profileNudge, saveDossierInterview, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
 import { authConfig, providers, type Provider, type ViewerAuthStore } from './store.ts'
 
 type Command = (action: string, args: Record<string, unknown>) => Promise<any>
@@ -129,7 +129,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
       counts: owner ? store.viewCounts() : {},
       requests: owner ? store.requests().map((r) => ({ ...r, title: titles.get(r.page) })) : [],
       sessions: owner ? store.sessions().length : 0,
-      dossier: !!dossierRoot && !!personForViewer(dossierRoot, v),
+      dossier: !!dossierRoot && !!(personForViewer(dossierRoot, v) || owner && planProfile(dossierRoot,'',v,true).person),
     }))
   }
 
@@ -239,20 +239,22 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     }]
   }
 
-  function gate(req: Req, res: Res, page: GatedPage, format: string): { viewer?: Viewer; badge?: (nonce: string) => string } | false {
+  function gate(req: Req, res: Res, page: GatedPage, format: string, tags?:string): { viewer?: Viewer; badge?: (nonce: string) => string } | false {
     if (page.access.mode === 'link') return {}
+    const metadata=(doc:string)=>tags ? doc.replace(/<title>[\s\S]*?(?=<style nonce=)/,()=>tags+'\n') : doc
     const next = `/p/${page.token}`
     const v = viewer(req)
     if (!v) {
       if (format !== 'html') {
         res.setHeader('www-authenticate', `Bearer realm="wolfpack-pages"`)
         json(res, 401, { error: 'sign_in_required', signIn: `${base()}/auth/signin?next=${encodeURIComponent(next)}` })
-      } else redirect(res, `/auth/signin?next=${encodeURIComponent(next)}`)
+      } else if (tags) html(res,200,n=>metadata(signInScreen(n,{next,providers:enabled()})))
+      else redirect(res, `/auth/signin?next=${encodeURIComponent(next)}`)
       return false
     }
     if (!allows(page.access, v, store.config().owner)) {
       if (format !== 'html') json(res, 403, { error: 'not_shared_with_you' })
-      else html(res, 403, (n) => deniedScreen(n, { viewer: v, next, request: store.pendingRequest(page.token, v) ?? undefined, canRequest: true }))
+      else html(res, 403, (n) => metadata(deniedScreen(n, { viewer: v, next, request: store.pendingRequest(page.token, v) ?? undefined, canRequest: true })))
       return false
     }
     store.recordView(page.token, v)
@@ -334,11 +336,12 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
 
   function dossierRoutes(root: string): Route[] {
     dossierRoot = root
+    const viewerPerson=(v:Viewer)=> (isOwner(v) ? planProfile(root,'',v,true).person : undefined) ?? personForViewer(root,v)
     const interviewer = dossierInterviewer(root, o.interviewClient)
     const talking = new Set<string>()
     const clock = () => (o.now ?? Date.now)()
     const show = (res: Res, status: number, v: Viewer, extra: { welcome?: boolean; verified?: boolean; error?: string } = {}) => {
-      const person = personForViewer(root, v)
+      const person = viewerPerson(v)
       html(res, status, (n) => dossierScreen(n, { viewer: v, dossier: person ? selfDossier(root, person) : undefined, now: clock(), ...extra }))
     }
     return [
@@ -356,7 +359,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
       ['GET', /^\/me\/start$/, (req, res) => {
         const v = viewer(req)
         if (!v) return redirect(res, '/auth/signin?next=%2Fme%2Fstart')
-        const person = personForViewer(root, v)
+        const person = viewerPerson(v)
         const d = person ? selfDossier(root, person) : undefined
         if (!person || !d) return show(res, 200, v)
         const i = dossierInterview(root, person)
@@ -366,7 +369,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
         if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
         const v = viewer(req)
         if (!v) return redirect(res, '/auth/signin?next=%2Fme%2Fstart')
-        const person = personForViewer(root, v)
+        const person = viewerPerson(v)
         if (!person) return show(res, 404, v)
         const i = dossierInterview(root, person)
         if (i.finished) saveDossierInterview(root, { ...i, finished: undefined })
@@ -375,7 +378,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
       ['GET', /^\/me\/chat$/, (req, res) => {
         const v = viewer(req)
         if (!v) return redirect(res, '/auth/signin?next=%2Fme%2Fstart')
-        const person = personForViewer(root, v)
+        const person = viewerPerson(v)
         const d = person ? selfDossier(root, person) : undefined
         if (!person || !d) return show(res, 200, v)
         const i = dossierInterview(root, person)
@@ -385,7 +388,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
         if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
         const v = viewer(req)
         if (!v) throw new HttpError(401, 'Sign in again.')
-        const person = personForViewer(root, v)
+        const person = viewerPerson(v)
         const d = person ? selfDossier(root, person) : undefined
         if (!person || !d) throw new HttpError(404, 'No profile is linked to this account.')
         const input = await readJson(req, 8_000)
@@ -412,7 +415,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
         if (!sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused')
         const v = viewer(req)
         if (!v) return redirect(res, '/auth/signin?next=%2Fme%2Fdossier')
-        const person = personForViewer(root, v)
+        const person = viewerPerson(v)
         if (!person) return show(res, 404, v)
         const form = Object.fromEntries([...(await readForm(req))].filter(([, value]) => value !== ''))
         try {
@@ -427,7 +430,12 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     ]
   }
 
-  return { viewer, gate, attach, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
+  function participant(req: Req, access: PageAccess) {
+    const session=store.session(readCookies(req)[sessionCookie()])
+    const v=session?.viewer
+    if (v && allows(access,v,store.config().owner)) return { viewer:v, owner:isOwner(v), session:session.id }
+  }
+  return { viewer, gate, participant, attach, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
 }
 
 export type ViewerAuth = ReturnType<typeof viewerAuth>

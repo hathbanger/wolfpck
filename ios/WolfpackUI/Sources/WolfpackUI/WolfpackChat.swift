@@ -238,6 +238,8 @@ public struct WolfpackChat: View {
             }
         }
         public typealias PrepareChief = @MainActor (WolfpackChatEntry.Quote) async throws -> ChiefHandoff?
+        public typealias AskPage = @MainActor (String, String, String) async throws -> WolfpackOwnerPage
+        let askOwnerPage: AskPage?
         let readOwnerPage: (@MainActor (String) async throws -> WolfpackOwnerPage)?
         let prepareChiefHandoff: PrepareChief?
         let openQuote: ((WolfpackChatEntry.Quote, String) -> Void)?
@@ -283,6 +285,7 @@ public struct WolfpackChat: View {
             askTeammate: ((String, WolfpackMember, String?) async throws -> Void)? = nil,
             handoffRecipients: [WolfpackMember] = [],
             handoff: ((WolfpackChatEntry.Quote, String, WolfpackMember) async throws -> Bool)? = nil,
+            askOwnerPage: AskPage? = nil,
             readOwnerPage: (@MainActor (String) async throws -> WolfpackOwnerPage)? = nil,
             prepareChiefHandoff: PrepareChief? = nil,
             openQuote: ((WolfpackChatEntry.Quote, String) -> Void)? = nil,
@@ -338,6 +341,7 @@ public struct WolfpackChat: View {
             self.askTeammate = askTeammate
             self.handoffRecipients = handoffRecipients
             self.handoff = handoff
+            self.askOwnerPage = askOwnerPage
             self.readOwnerPage = readOwnerPage
             self.prepareChiefHandoff = prepareChiefHandoff
             self.openQuote = openQuote
@@ -859,7 +863,7 @@ public struct WolfpackChat: View {
                                        close: { openContent = nil })
                         .id(file.id)
                 case .ownerPage(let id):
-                    ChatOwnerPageReader(id: id, palette: palette, read: actions.readOwnerPage,
+                    ChatOwnerPageReader(id: id, palette: palette, read: actions.readOwnerPage, ask: actions.askOwnerPage,
                                         close: { openContent = nil })
                         .id(id)
                 case .message(let message):

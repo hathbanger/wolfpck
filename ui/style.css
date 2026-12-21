@@ -1111,6 +1111,18 @@ button.identity,
   font-size: 12px;
   color: var(--quiet);
 }
+.page-dialogue {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 18px;
+}
+.page-dialogue small { display: block; margin-top: 4px }
+.page-dialogue form { display: flex; align-items: flex-end; gap: 8px; margin-top: 10px }
+.page-dialogue textarea { flex: 1; min-width: 0; padding: 10px; border-radius: 10px; border: 1px solid var(--line); font: inherit; color: inherit; background: transparent; resize: vertical }
+.page-dialogue button { padding: 9px 14px; background: #245c9e; color: white; border-radius: 10px }
+.page-dialogue button:disabled { opacity: .55 }
+.page-dialogue b { display: block; color: var(--quiet); font-size: 12px }
+.page-dialogue [role=log] { overflow-wrap: anywhere }
 .reply-memory-detail p {
   margin-top: 7px;
   white-space: pre-wrap;

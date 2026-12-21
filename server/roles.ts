@@ -32,7 +32,7 @@ export function roleFor(action: string, pack?: unknown): Role {
   if (action==='denCreate' || action==='denRoutineCreate') return 'admin'
   if (action.startsWith('therapy')) return 'admin'
   if (action === 'subscriptionRecoverySet' || action === 'modelPlacementSet' || action === 'workshopModelEvaluationRoutineCreate') return 'admin'
-  if (action === 'ownerPageRead' || action === 'answerNotificationNotify' || action === 'packCapacityHiringSet') return 'admin'
+  if (action === 'ownerPageRead' || action === 'ownerPageAsk' || action === 'pageLeadSet' || action === 'pageEmbedPoll' || action === 'answerNotificationNotify' || action === 'packCapacityHiringSet') return 'admin'
   if (action === 'routineLeadershipReports' || action === 'workshopImpactReports' || action === 'workshopMemoryFeedback') return 'admin'
   if (action.startsWith('workshopDependency')) return 'admin'
   if (action.startsWith('extension') && !readCommands.has(action)) return 'admin'

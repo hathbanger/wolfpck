@@ -6,7 +6,7 @@ const login = /^github:[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/
 const org = /^github-org:[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/
 
 export const audienceRule = z.string().trim().toLowerCase().max(320).refine(
-  (rule) => rule === 'owner' || email.test(rule) || domain.test(rule) || login.test(rule) || org.test(rule),
+  (rule) => /^account:[a-f0-9]{64}$/.test(rule) || rule === 'owner' || email.test(rule) || domain.test(rule) || login.test(rule) || org.test(rule),
   'Use an email (ada@example.com), a domain (@example.com), github:<login>, github-org:<org> or owner',
 )
 
@@ -20,6 +20,7 @@ export const linkAccess: PageAccess = { mode: 'link' }
 export type Viewer = {
   provider: 'google' | 'github'
   subject: string
+  account?: string
   email?: string
   emails?: string[]
   hostedDomain?: string
@@ -56,6 +57,7 @@ export function viewerEmails(viewer: Viewer) {
 }
 
 export function matchesRule(rule: string, viewer: Viewer, owner: readonly string[] = []): boolean {
+  if (rule.startsWith('account:')) return rule === viewer.account
   if (rule === 'owner') return owner.some((r) => r !== 'owner' && matchesRule(r, viewer))
   const emails = viewerEmails(viewer)
   if (rule.startsWith('github-org:')) return viewer.provider === 'github' && (viewer.orgs ?? []).some((o) => o.toLowerCase() === rule.slice(11))
@@ -83,6 +85,6 @@ export function narrows(base: PageAccess, next: PageAccess) {
 
 export function describeAccess(access: PageAccess) {
   if (access.mode === 'link') return 'Anyone with the link'
-  const people = access.allow.filter((r) => r !== 'owner')
+  const people = access.allow.filter((r) => r !== 'owner').map(r=>r.startsWith('account:') ? 'direct recipient' : r)
   return people.length ? `Signed in: ${people.join(', ')}` : 'Only you'
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { publicBase } from '../pages.ts'
 import type { Pack } from '../store.ts'
 import {
   inspectExtension, installExtension, listExtensions, removeExtension, saveSettings, setServerEnabled, updateExtension,
@@ -43,7 +44,12 @@ export async function extensionServiceCommand(action: string, a: Record<string, 
   const reload = () => loadExtensions(ctx.root, true)
   switch (action) {
     case 'extensionList': return describe(ctx.root, ctx.packs())
-    case 'extensionLinkAllowed': return extensionLinkAllowed(a.url)
+    case 'extensionLinkAllowed': {
+      const base = publicBase()
+      if (base.startsWith('https://') && typeof a.url==='string' && a.url.startsWith(base+'/p/') &&
+          /^\/p\/[a-f0-9]{48}(?:\.md|\.json)?$/.test(a.url.slice(base.length))) return true
+      return extensionLinkAllowed(a.url)
+    }
     case 'extensionInspect': return inspectExtension(ctx.root, source.parse(a.source))
     case 'extensionInstall': {
       const expected = sha.parse(a.sha256)

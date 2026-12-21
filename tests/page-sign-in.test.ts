@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { pageInteract } from '../runtime/page-interactions.ts'
 import { Pack } from '../runtime/store.ts'
 import { agentPageAccess, grantPageAccess, listPages, publishPage, setPackPageAccess, setPageAccess } from '../runtime/pages.ts'
 import { allows, matchesRule, narrows, pageAccess, type Viewer } from '../runtime/page-access.ts'
@@ -76,11 +77,16 @@ async function serve(t: TestContext, interviewClient?: () => InterviewClient) {
   const viewers = viewerAuth(auth, { publicUrl: () => base, fetch: idp.fetcher, endpoints: idp.endpoints, interviewClient })
   const store = pageStore(join(root, 'packs'))
   const command = async (action: string, args: Record<string, unknown>) => {
+    if (action === 'hostedPageInteract') {
+      assert.equal(args.pack,p.id)
+      return pageInteract(p,String(args.id),{ownerPage:false,viewer:args.viewer as Viewer,owner:args.owner===true},args.operation,
+        async r=>{assert.equal(r.member,member);assert.match(r.page,/Q4 launch/);return 'A private reply'})
+    }
     if (action === 'grantPageAccess') return grantPageAccess(p, String(args.token), String(args.rule))
     if (action === 'setPageAccess') return setPageAccess(p, String(args.token), args.access)
     throw Error('unexpected ' + action)
   }
-  const server = createServer(router([...pageRoutes(store, () => base, undefined, viewers), ...viewers.dossierRoutes(root), ...viewers.ownerRoutes(command)]))
+  const server = createServer(router([...pageRoutes(store, () => base, undefined, viewers, command), ...viewers.dossierRoutes(root), ...viewers.ownerRoutes(command)]))
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   t.after(() => { server.close(); store.close(); auth.close(); p.db.close(); rmSync(root, { recursive: true, force: true }) })
@@ -124,8 +130,11 @@ test('a signed-in page sends strangers to sign in, admits Google Workspace cowor
   const page = `/p/${token}`
 
   const anonymous = await fetch(s.base + page, { redirect: 'manual' })
-  assert.equal(anonymous.status, 303)
-  assert.equal(anonymous.headers.get('location'), `/auth/signin?next=${encodeURIComponent(page)}`)
+  assert.equal(anonymous.status,200)
+  const gate=await anonymous.text()
+  assert.match(gate,/property="og:title" content="Q4 launch readiness/)
+  assert.match(gate,/Continue with Google/)
+  assert.doesNotMatch(gate,/application\/ld\+json/)
   const md = await fetch(s.base + page + '.md')
   assert.equal(md.status, 401)
   assert.equal((await md.json()).error, 'sign_in_required')
@@ -171,7 +180,7 @@ test('a signed-in page sends strangers to sign in, admits Google Workspace cowor
   assert.equal(signout.status, 403)
   const out = await fetch(`${s.base}/auth/signout?next=${encodeURIComponent(page)}`, { method: 'POST', headers: { cookie: ada.session!, origin: s.base } })
   assert.equal(out.status, 200)
-  assert.equal((await fetch(s.base + page, { redirect: 'manual', headers: { cookie: ada.session! } })).status, 303)
+  assert.match(await (await fetch(s.base + page, { redirect:'manual', headers:{cookie:ada.session!} })).text(),/Continue with Google/)
 })
 
 test('a GitHub viewer outside the audience can request access and the owner approves it into the page', async (t) => {
@@ -515,4 +524,93 @@ test('a teammate viewing a private page is nudged to their profile, linked to a 
   assert.match(await (await fetch(s.base + '/me/start', { headers: { cookie: matt.session! } })).text(), /Hi Matt\./)
   assert.equal(lookupDossiers(s.root, s.p.id, 'Matthew Austin').length, 0)
   assert.equal(lookupDossiers(s.root, s.p.id, 'Matt Austin')[0].email, 'matt@acme.com')
+})
+
+test('Wolfpoll uses signed-in page access, same-origin actions and isolated dialogue',async t=>{
+  const s=await serve(t)
+  s.auth.saveConfig({google:{clientId:'google-client-id-123'},owner:['owner@team.test']})
+  s.auth.saveSecret('google','shhh-very-secret')
+  const {token}=publishPage(s.p,s.member,null,{...report,poll:{question:'Next priority?',choices:['Billing','iOS']}},
+    {mode:'signed-in',allow:['@team.test']})
+  const page='/p/'+token
+  async function login(name:string,domain='team.test') {
+    s.idp.people[name]={google:{sub:name,email:name+'@'+domain,email_verified:true,hd:domain}}
+    return (await s.signIn('google',name,page)).session!
+  }
+  const owner=await login('owner'), guest=await login('ada'), outsider=await login('other','elsewhere.test')
+  const post=(cookie:string,op:object,origin=s.base)=>fetch(s.base+page+'/interact',{method:'POST',
+    headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify(op)})
+  const vote={action:'vote',key:randomUUID(),choice:1}
+  assert.equal((await post('',vote)).status,403)
+  assert.equal((await post(guest,vote,'https://other.test')).status,403)
+  assert.equal((await post(outsider,vote)).status,403)
+  assert.equal((await post(guest,{...vote,owner:true})).status,400)
+  const response=await post(guest,vote)
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.equal(response.headers.get('access-control-allow-origin'),null)
+  assert.deepEqual((await response.json()).poll,{counts:[0,1],closed:false,canClose:false,choice:1})
+  const question={action:'ask',text:'When is the launch?',key:randomUUID()}
+  const state=await (await post(guest,question)).json()
+  assert.equal(state.messages[0].answer,'A private reply')
+  assert.deepEqual((await (await post(owner,{action:'read'})).json()).messages,[])
+  const close={action:'close',key:randomUUID()}
+  assert.equal((await post(guest,close)).status,403)
+  assert.equal((await post(owner,close)).status,200)
+  assert.equal((await post(guest,{...vote,key:randomUUID()})).status,409)
+  for(const ext of ['','.md','.json']) {
+    const body=await (await fetch(s.base+page+ext,{headers:{cookie:owner}})).text()
+    assert.doesNotMatch(body,/When is the launch|A private reply|ada@team/)
+  }
+  setPageAccess(s.p,token,{mode:'signed-in',allow:[]})
+  assert.equal((await post(guest,{action:'read'})).status,403)
+})
+
+test('preview visibility is independent of every document audience, including direct cards and legacy links',async t=>{
+  const s=await serve(t)
+  s.auth.saveConfig({owner:['github:owner']})
+  const owner='wolfpack_viewer='+s.auth.createSession({provider:'github',subject:'1',login:'owner'}).secret
+  const guest='wolfpack_viewer='+s.auth.createSession({provider:'github',subject:'2',login:'guest'}).secret
+  const types=[{}, {poll:{question:'Special decision?',choices:['Alpha','Beta']}}, {plan:{steps:['Private step'],decisions:[]}}]
+  const access={mode:'signed-in' as const,allow:[]}
+  const cards=new Set<string>()
+  for(const kind of types) {
+    const {token}=publishPage(s.p,s.member,null,{...report,...kind,preview:{title:'Review $& this',description:'Only the short preview appears.'}},access)
+    const url=s.base+'/p/'+token
+    const initial='plan' in kind
+    for (const sealed of [initial,!initial]) {
+      for(const cookie of ['',guest,owner]){
+        const response=await fetch(url,{headers:{cookie},redirect:'manual'})
+        assert.equal(response.status,cookie===guest?403:200)
+        const html=await response.text()
+        const head=html.split('</head>')[0]
+        if (sealed) {
+          assert.match(head,/og:title" content="CONFIDENTIAL/)
+          assert.doesNotMatch(head,/Q4|launch readiness|Review |Only the short|Billing|private step|Special decision|application\/ld\+json/i)
+        } else {
+          assert.match(head,/og:title" content="Review \$&#38; this"/)
+          assert.match(head,/twitter:description" content="Only the short preview appears\."/)
+        }
+        if (cookie!==owner) {
+          assert.doesNotMatch(html,/Billing migration|Private step|Special decision|application\/ld\+json|wp-composer/)
+          for (const ext of ['.json','.md'])
+            assert.equal((await fetch(url+ext,{headers:{cookie}})).status,cookie?403:401)
+        } else assert.match(html,/Billing migration/)
+      }
+      const bytes=async (suffix:string)=>Buffer.from(await (await fetch(url+suffix)).arrayBuffer())
+      const card=await bytes('/card-v6.jpg')
+      assert.deepEqual(card,await bytes('/card-v5.jpg'))
+      assert.deepEqual(card,await bytes('/card-v6-sealed.jpg'))
+      cards.add(createHash('sha256').update(card).digest('hex'))
+      const flip=(cookie:string)=>fetch(url+'/interact',{method:'POST',headers:{cookie,origin:s.base,'content-type':'application/json'},
+        body:JSON.stringify({action:'preview',confidential:!sealed})})
+      assert.equal((await flip(guest)).status,403)
+      assert.equal((await flip(owner)).status,200)
+    }
+    s.p.run("update pages set body=json_remove(body,'$.confidential') where token=?",token)
+    assert.match(await (await fetch(url)).text(),/og:title" content="CONFIDENTIAL/)
+    s.p.run('update pages set revoked=? where token=?',Date.now(),token)
+    assert.equal((await fetch(url+'/card-v6-sealed.jpg')).status,404)
+  }
+  assert.equal(cards.size,2)
 })

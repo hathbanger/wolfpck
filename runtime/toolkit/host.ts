@@ -141,6 +141,7 @@ import { holdForSource, legacySourceCards, recordSourceFailure, recoverLegacySou
 import { knowledgeGraph } from './graph.ts'
 import { agentPageAccess, listPages, packPageAccess, pageLinks, publicBase, publishPage } from '../pages.ts'
 import { describeAccess, effectiveAccess } from '../page-access.ts'
+import { requestedWolfpage } from '../wolfpage.ts'
 import { ownerReportDelivery } from '../owner-report-page.ts'
 import { packQuery, packQueryRepair, packSchema, QueryError } from '../pack-query.ts'
 import { readCouncilRecords } from '../council-records.ts'
@@ -399,6 +400,8 @@ export function connectedDeliveryAuthorized(p:Pack, input:unknown) {
   } catch { return false }
 }
 
+import { verifyPlanWork } from '../page-work.ts'
+
 export function agentPrincipal(
   p: Pack,
   task: Row,
@@ -500,6 +503,7 @@ export function agentPrincipal(
   const chiefReadOnly = p.rows(`select json_extract(e.body,'$.chiefReadOnlyScope') scope from events e
     join tasks t on t.id=e.task where t.root=? and e.author='system' and e.kind='text'
       and json_extract(e.body,'$.chiefAssignment')=? and json_extract(e.body,'$.chiefReadOnly')=1 limit 1`,c.root,c.root)[0]
+  const planWork=p.rows('select kind from page_work where root=?',c.root)[0]?.kind
   const workshopModelReview = !!c.parent && !!nativeModelReview(p, c.id)
   const scope = strictestReadOnlyScope(
     workshopModelReview ? 'task' : undefined,
@@ -511,7 +515,7 @@ export function agentPrincipal(
     !!p.rows("select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.groupCheckIn')=1",c.id).length ||
     !!p.rows('select 1 from consultation_steps where child=? and read_only=1',c.id).length
   return {
-    xBrowserHandoff, explicitNativeX, nativeXLead, nativeXHandoff,
+    planWork, xBrowserHandoff, explicitNativeX, nativeXLead, nativeXHandoff,
     windowPilot: !chiefFromConnector && requestsWindowPilot(String(task.input ?? '')),
     chiefStaff:chief,
     connectedSend: !c.parent && !c.peer && !c.grouped && !!(chief && explicitNativeX || connectedDeliveryRequests(p,c.id,c.thread,chief,!!telegram && currentTelegramOwner(p,telegram),!!schedule).length),
@@ -604,6 +608,7 @@ export function agentPrincipal(
     resident: isPackResident(p,c.thread,c.owner),
     guard: () => {
       p.guard(task)
+      if (planWork) verifyPlanWork(p,c.root)
       if (chiefRelay && !chiefConsultation(p,chiefRelay.id))
         throw new KitError('denied','The owner request behind this Chief assignment is no longer available.','context')
       if (telegram?.level && currentTelegramGuestLevel(p,telegram.source,telegram.member)!==telegram.level)
@@ -1923,6 +1928,8 @@ export async function invoke(
           const task = p.rows("select t.id,t.root,t.thread,t.owner from tasks t join segments s on s.task=t.id where s.id=?", c.run)[0]
           const report = task && !c.externalConversation
             ? ownerReportDelivery(p,{ id:task.id,root:task.root,thread:task.thread,owner:task.owner }) : undefined
+          if (task && requestedWolfpage(p,{id:task.id,root:task.root,thread:task.thread,owner:task.owner}))
+            throw new KitError('denied','Return the requested Wolfpage as final Markdown. The host saves it privately.')
           const { audience, ...body } = a
           const requested = agentPageAccess(p, audience)
           const access = report && report.format !== 'public' && effectiveAccess(requested, packPageAccess(p)).mode === 'link'

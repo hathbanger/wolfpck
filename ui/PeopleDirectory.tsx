@@ -9,7 +9,7 @@ import './dossier-update.css'
 import { InviteTeammate } from './InviteTeammate'
 
 type Fact = {id: string; kind: string; value: string; detail?: string; source: string; sourceLabel?: string; learnedBy?: string; at: number; state: 'active'|'pending'}
-type Person = PersonFields & {id: string; version: number; facts?: Fact[]}
+type Person = PersonFields & {id: string; version: number; facts?: Fact[]; agents?: {name:string;keyId:string}[]}
 type Suggestion = {id: string; source: string; observedAt: number; fields: PersonFields}
 type Directory = {people: Person[]; suggestions: Suggestion[]; packs: {id: string; name: string}[]}
 type Editor = { person?: Person; suggestion?: Suggestion; name: string; aliases: string; accounts: string; memberships: PersonFields['memberships'] }
@@ -102,7 +102,7 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
       editor.suggestion ? 'Suggestion approved.' : 'Contact saved.')
   }
 
-  function changeMembership(pack: string, field: Exclude<keyof Membership,'pack'>, value: string) {
+  function changeMembership(pack: string, field: Exclude<keyof Membership,'pack'>, value: string | Membership['plans']) {
     setEditor(current=>current && ({...current,memberships:current.memberships.map(item=>item.pack===pack ? {...item,[field]:value} : item)}))
   }
 
@@ -160,6 +160,8 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
                 <small>Works once · expires {new Date(invite.expires).toLocaleDateString()}</small></div>
             : <button type="button" onClick={()=>void createInvite(editor.person!.id)}><Link2 size={13}/> Create invite link</button>}
         </fieldset>}
+        {!!editor.person?.agents?.length && <fieldset><legend>Verified agents</legend>
+          {editor.person.agents.map(agent=><p key={agent.keyId}>{agent.name} · TAP {agent.keyId}</p>)}</fieldset>}
         {!!editor.person?.facts?.length && <fieldset disabled={busy}>
           <legend>What Wolfpack knows</legend>
           <ul className="people-facts">{editor.person.facts.map(fact=><li key={fact.id} className={fact.state}>
@@ -181,6 +183,11 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
               <label className="people-check"><input type="checkbox" checked={!!membership} onChange={event=>setEditor({...editor,
                 memberships:event.target.checked ? [...editor.memberships,emptyMembership(pack.id)] : editor.memberships.filter(item=>item.pack!==pack.id)})}/>{pack.name}</label>
               {membership && <div className="people-membership-fields">
+                <strong>Wolfplans and polls</strong>
+                <small>Available after this person claims their profile and signs in to a shared Page.</small>
+                {([['start','Start plans'],['code','Schedule code edits'],['publish','Create Pages and DM themselves'],['agents','Invite registered agents']] as const).map(([grant,label])=>
+                  <label key={grant}><input type="checkbox" checked={membership.plans?.includes(grant) ?? false}
+                    onChange={event=>changeMembership(pack.id,'plans',event.target.checked ? [...(membership.plans ?? []),grant] : membership.plans?.filter(v=>v!==grant))}/>{label}</label>)}
                 <label>Pack context<textarea rows={2} maxLength={800} value={membership.context} onChange={event=>changeMembership(pack.id,'context',event.target.value)}/></label>
                 <label>Email<input type="email" maxLength={254} value={membership.email} onChange={event=>changeMembership(pack.id,'email',event.target.value)}/></label>
                 <label>Telegram username<input maxLength={32} value={membership.telegram} onChange={event=>changeMembership(pack.id,'telegram',event.target.value.replace(/^@/,''))}/></label>

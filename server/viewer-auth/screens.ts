@@ -267,6 +267,7 @@ export function homeScreen(nonce: string, o: {
   dossier?: boolean
 }) {
   const v = o.viewer
+  const inbox=o.pages.filter(p=>p.access.mode==='signed-in' && p.access.allow.some(rule=>rule===v.account))
   const groups = new Map<string, ListedPage[]>()
   for (const page of o.pages) groups.set(page.packName, [...(groups.get(page.packName) ?? []), page])
   const restricted = o.pages.filter((p) => p.access.mode === 'signed-in').length
@@ -298,7 +299,7 @@ ${o.requests.length ? `<a class="stat" href="#requests"><b>${o.requests.length}<
 <form method="post" action="/auth/signout"><button type="submit">Sign out</button></form></div></header>
 <div class="hero"><h1>Welcome back, ${firstName(v)}</h1>
 <p>${o.owner ? 'You own this Wolfpack, so every page your agents publish opens for you. Restricted pages ask everyone else to sign in.' : 'These are the pages shared with your account. Each one opens with this sign-in.'}</p></div>
-${stats}${requests}<section id="pages"><h2>${o.owner ? 'All pages' : 'Shared with you'} <span class="count">${o.pages.length}</span></h2>${list}</section>
+${stats}${requests}${inbox.length ? `<section id="inbox"><h2>Direct messages</h2><ul class="list">${inbox.map(row).join('')}</ul></section>` : ''}<section id="pages"><h2>${o.owner ? 'All pages' : 'Shared with you'} <span class="count">${o.pages.length}</span></h2>${list}</section>
 <div class="bottom"><span>Signed in with ${v.provider === 'google' ? 'Google' : 'GitHub'} as ${esc(handle(v))}</span><span>${lock.replace('<svg', '<svg width="12" height="12"')} Private to you · <a href="/auth/signin">Switch account</a></span></div>`, true)
 }
 
@@ -315,7 +316,7 @@ type DossierFact = { id: string; kind: string; value: string; detail?: string; s
 
 export function dossierScreen(nonce: string, o: {
   viewer: Viewer; now: number; welcome?: boolean; verified?: boolean; error?: string
-  dossier?: { name: string; facts: DossierFact[]; verified?: number }
+  dossier?: { name: string; facts: DossierFact[]; agents?: {name:string;keyId:string}[]; verified?: number }
 }) {
   const v = o.viewer
   const top = `<header class="top"><a class="brand" href="/">${wolf}<span>Wolfpack</span></a>
@@ -341,6 +342,7 @@ export function dossierScreen(nonce: string, o: {
 <div class="hero"><h1>${o.welcome ? `Welcome, ${first}` : `${esc(d.name)}`}</h1>
 <p>${o.welcome ? 'Your team uses Wolfpack, a crew of AI teammates. They keep this short profile so they can work with you well. Fix anything that’s wrong, add what’s missing, then confirm it.' : 'This is what your team’s Wolfpack knows about you. You can change or remove anything.'}</p></div>
 ${status}
+${d.agents?.length ? `<section><h2>Verified agents</h2><ul class="list">${d.agents.map(a=>`<li>${esc(a.name)} · TAP ${esc(a.keyId)}</li>`).join('')}</ul></section>` : ''}
 <section id="facts"><h2>What Wolfpack knows <span class="count">${d.facts.length}</span></h2>
 ${rows ? `<ul class="list facts">${rows}</ul>` : '<div class="empty"><b>Nothing yet</b>Add a few details below: your role, team, time zone, how you like to work.</div>'}</section>
 <section><h2>Add a detail</h2><form class="add" method="post" action="/me/dossier"><input type="hidden" name="action" value="add">

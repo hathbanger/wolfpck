@@ -74,6 +74,8 @@ export const pageLinks = (token: string, base = publicBase()) => ({
 
 export function publishPage(p: Pack, member: string, task: string | null, input: unknown, access: PageAccess | null = null) {
   const body = clean(pageBody.parse(input))
+  body.confidential ??= !!body.plan
+  if ((body.plan || body.poll) && !access) access = { mode: 'signed-in', allow: [] }
   const token = randomBytes(24).toString('hex')
   p.run('insert into pages(token,member,task,title,body,published,revoked,access) values(?,?,?,?,?,?,null,?)',
     token, member, task, body.title, JSON.stringify(body), Date.now(), access ? JSON.stringify(access) : null)
