@@ -622,8 +622,8 @@ export async function requestDelegatedMerge(p: Pack, c: Principal, wanted: strin
   if (!first) return
   return requestOwnerWatchMerge(p,first.approval.lead,signal,lookupProject,() => {
     const current = covered()
-    return current && {ownerEvent:current.approval.event as string,command:['merge '+current.url,current.url] as unknown as RegExpExecArray,
-      batch:false,explicit:false,names:[],head:undefined,selected:undefined,attached:undefined}
+    return current && {ownerEvent:current.approval.event as string,command:['merge '+current.url,current.url,current.approval.scope.base] as unknown as RegExpExecArray,
+      batch:false,explicit:false,names:[],head:current.approval.scope.head,selected:undefined,attached:undefined}
   },() => p.guard(running))
 }
 

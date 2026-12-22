@@ -1563,7 +1563,7 @@ export function summary(p: Pack, member?: string, prospective = false) {
     }
     return {
       id,
-      ...Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'input')),
+      ...Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'input' && k !== 'output')),
       state,
       ...(c && { requiresAgentTask: !sessionAllows(c,toolId(id)) }),
       enabled: !disabled.includes(id) && (!isExternal(id) || !!p.rows('select 1 from kit_integrations where tool=?',id).length),

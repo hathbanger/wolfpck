@@ -275,6 +275,7 @@ test('Pack membership governs shared, private, versioned, attributable and resta
     )
     const c = f.add('Charlie')
     assert.equal(summary(p, c).tools.length, summary(p, a).tools.length)
+    assert.ok(summary(p, a).tools.every((tool) => !('input' in tool) && !('output' in tool)))
     assert.equal(
       ((await call(c, 'memory.search', { id, history: true })).data as Row[])
         .length,

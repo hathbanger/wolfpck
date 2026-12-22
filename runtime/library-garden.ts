@@ -436,7 +436,7 @@ export function tendLibrary(p: Pack, input: unknown) {
       p.run('insert into roots(id,objective) values(?,?)', root, brief)
       p.run('update threads set root=? where id=?', root, dest.id)
       task = p.task(root, a.member, dest.id, brief)
-      const event = p.event(dest.id, task, 'owner', 'text', { text: brief })
+      const event = p.event(dest.id, task, 'owner', 'text', { text: brief, composed: true })
       p.run(
         'insert into library_garden_runs(task,event,home,review,request,selection) values(?,?,?,?,?,?)',
         task,

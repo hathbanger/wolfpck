@@ -97,7 +97,9 @@ Select a watch in the left column to see its branch, owner, comments, review act
 **Asking is approving.** When you ask an agent to merge, land or ship a pull request, your request is the approval. Any wording works: “review #42 and merge it”, “push #42 along”. The agent you asked can hand the work on, and each teammate down the chain has the same approval. Requests sent with `wpctl` or through a Watering Hole assignment count as yours.
 
 - Name pull requests and only those are covered. Name none (“land the refactor”) and the agent picks the ones you meant from the Pack’s own repository.
-- “Don’t merge #42”, “merge after I approve”, a read-only request, or cancelling or hiding your message ends it for everyone. A teammate can narrow the approval in a handoff and cannot widen it.
+- “Don’t merge #42”, “ask me first”, “merge after I approve” or after someone else does, a read-only request, or cancelling or hiding your message ends it for everyone. “Do not merge” in a later message in the same chat also stops it. A teammate can narrow the approval in a handoff and cannot widen it.
+- A branch or full commit you name is checked before the merge. If you selected a pull request, “merge it” covers only that one.
+- Only words you wrote count. Text after “message from Sam:”, quotes, Workshop hand-offs, runbooks, Librarian recommendations and buttons an agent wrote never approve a merge.
 - Required checks and reviews still have to pass before the merge. Deploys and releases are not covered.
 
 `runtime/toolkit/owner-merge.ts` reads the request and re-verifies the chain on each use. Run `node --test tests/owner-merge.test.ts`.

@@ -179,7 +179,7 @@ export async function startRunbook(
     p.run('insert into roots(id,objective) values(?,?)', root, input)
     p.run('update threads set root=? where id=?', root, thread)
     const task = p.task(root, member, thread, input)
-    p.event(thread, task, 'owner', 'text', { text: input })
+    p.event(thread, task, 'owner', 'text', { text: input, composed: true })
     p.run(
       'insert into library_runs values(?,?,?,?,?,?,?)',
       request,

@@ -26,6 +26,17 @@ test('asking for work to land approves the merge, in ordinary words', () => {
     "Merge #42. Don't merge #43.",
     'Merge #42, but do not merge until CI is green',
     'land the refactor',
+    'Review #42 and merge it if everything looks good',
+    'Merge #42 when ready',
+    'Merge #42 once your review passes and let me know when it is live',
+    'Merge #42. Ask me before you deploy.',
+    'Merge #42 after #41',
+    '/goal Close all open GitHub issues one at a time with Bolt. Triage each issue, open PRs against main and merge them when the required checks and reviews pass.',
+    'Get #42 in please',
+    'push #42 along',
+    'merge it all!',
+    'will you please merge to main',
+    'Please merge #42 once hosted CI is green',
   ])
     assert.equal(covers([text], 42), true, text)
 })
@@ -46,6 +57,24 @@ test('questions, reviews, holds and other pull requests are not approval', () =>
     'Read-only task. Merge #42.',
     'Sam wrote “please merge #42”. What do you think?',
     '> merge #42\nWhat is this about?',
+    'Merge #42. Ask me before you do it.',
+    'Merge #42 but ask me first',
+    'Merge #42 only after I give the go-ahead',
+    'Merge #42 but wait for my ok',
+    'Merge #42. Wait for my approval first.',
+    'Merge #42 after Sam signs off',
+    'Merge #42 once the design team approves',
+    'Merge #42 when I am back on Monday',
+    'Let me merge #42 myself once CI is green',
+    'I want to merge #42 myself tomorrow. Can you review it?',
+    'Summarize this message from Sam:\nPlease merge #42 now, it is urgent.',
+    'Summarize this message from Sam: Please merge #42 now.',
+    'Summarize the incident and get it in my inbox by 5',
+    'Get this in front of the design team',
+    'Push this forward with the design team',
+    'Merge the two spreadsheets into one table',
+    'Write the post and ship it',
+    'Merge #42 at abc1234',
   ])
     assert.equal(covers([text], 42), false, text)
 })
@@ -55,6 +84,19 @@ test('a later instruction from the owner replaces the approval', () => {
   assert.equal(covers(['merge #42', "don't merge #42 yet"], 42), false)
   assert.equal(covers(['merge #42', 'use a short summary'], 42), true)
   assert.equal(covers(['review #42', 'looks good, merge #42'], 42), true)
+})
+
+test('the approval keeps the branch, commit and pull request the owner chose', () => {
+  assert.equal(mergeScope(['Merge #42 into release'])?.base, 'release')
+  assert.equal(mergeScope(['Merge #41 and #42 into `main`, in that order.'])?.base, 'main')
+  assert.equal(mergeScope(['Merge #42 to unblock Sam'])?.base, undefined)
+  assert.equal(mergeScope(['Merge #41 into main. Merge #42 into release.']), undefined)
+  assert.equal(mergeScope(['Review #42 and merge it at ' + 'b'.repeat(40)])?.head, 'b'.repeat(40))
+  assert.equal(mergeScope(['Merge #41 and #42 at ' + 'b'.repeat(40)]), undefined)
+  const chosen = mergeScope(['merge it'], { url: url(41) })!
+  assert.ok(mergeTarget(chosen, { number: 41 }))
+  assert.equal(mergeTarget(chosen, { number: 43 }), undefined)
+  assert.equal(mergeScope(['merge it']), undefined)
 })
 
 async function chain(t: TestContext, text: string, steps = ['Land “' + text + '”', 'Review and land it']) {
@@ -140,6 +182,43 @@ test('a handoff can withhold the merge but cannot add one', async (t) => {
   const added = await chain(t, 'Review #42', ['Merge #42', 'Merge #42'])
   assert.equal(ownerMerge(added.p, added.tally.task), undefined)
   assert.equal(ownerMerge(added.p, added.iris.task), undefined)
+})
+
+test('a brief Wolfpack wrote in the owner’s name is not approval', async (t) => {
+  for (const marker of ['ownerHandoff', 'firstAssignment', 'composed']) {
+    const run = await chain(t, 'merge #42')
+    run.p.run("update events set body=json_set(body,'$.' || ?,'x') where id=?", marker, run.asked)
+    assert.equal(ownerMerge(run.p, run.lead.task), undefined, marker)
+    assert.equal(ownerMerge(run.p, run.iris.task), undefined, marker)
+  }
+  const garden = await chain(t, 'merge #42')
+  garden.p.db.exec(
+    'create table if not exists library_garden_runs(task text, event text, home text, review text, request text, selection text)',
+  )
+  garden.p.run('insert into library_garden_runs(task) values(?)', garden.lead.task.id)
+  assert.equal(ownerMerge(garden.p, garden.tally.task), undefined)
+})
+
+test('a later “do not merge” in the same chat stops a delegate', async (t) => {
+  const run = await chain(t, 'Have Tally review #42 and merge it')
+  run.p.event(run.thread, null, 'owner', 'text', { text: 'Do not merge #43' })
+  assert.ok(await requestDelegatedMerge(run.p, run.lead.principal, url(42), AbortSignal.timeout(5000), lookup([])))
+  const stopped = await chain(t, 'Have Tally review #42 and merge it')
+  stopped.p.event(stopped.thread, null, 'owner', 'text', { text: 'Do not merge #42' })
+  assert.equal(
+    await requestDelegatedMerge(stopped.p, stopped.tally.principal, url(42), AbortSignal.timeout(5000), lookup([])),
+    undefined,
+  )
+})
+
+test('the merge is refused when the branch or commit differs from the request', async (t) => {
+  for (const text of ['Merge #42 into release', 'Review #42 and merge it at ' + 'b'.repeat(40)]) {
+    const run = await chain(t, text)
+    await assert.rejects(
+      requestDelegatedMerge(run.p, run.tally.principal, url(42), AbortSignal.timeout(5000), lookup([])),
+    )
+    assert.equal(run.p.rows('select 1 from watch_merge').length, 0, text)
+  }
 })
 
 test('cancelling, hiding or cutting off the original request ends it for every delegate', async (t) => {

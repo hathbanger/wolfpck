@@ -227,7 +227,7 @@ export function queueReview(w: Pack, identity: Row, input: string, automatic = f
       task,
       Date.now() + 60_000,
     )
-  else w.event(identity.thread, task, 'owner', 'text', { text: input })
+  else w.event(identity.thread, task, 'owner', 'text', { text: input, composed: true })
   return task
 }
 export function submitReview(
