@@ -8,6 +8,8 @@ struct CommandCenterHomeView: View {
     let client: WolfpackClient
     let palette: WolfpackPalette
     let admin: Bool
+    let outbox: AssignmentOutbox
+    let visitKey: String
     let projects: [MobileNavigation.Project]
     let selectChat: (ChatOpeningRow, String, CommandCenterHome.Target?) -> Void
     let openingPhase: (ChatOpeningRow) -> ChatOpeningPhase?
@@ -22,7 +24,10 @@ struct CommandCenterHomeView: View {
     @State private var costError: String?
     @State private var costDetails = false
     @State private var error: String?
-    @State private var checkedAt: Date?
+    @State private var reports: [MobileReport]?
+    @State private var reportsChecked: Date?
+    @State private var since: [String: Double] = [:]
+    @State private var activityDetails = false
     @State private var showingDeck = false
     @State private var deckDestination: CommandCenterHome.Target?
     @Environment(\.scenePhase) private var scene
@@ -32,46 +37,40 @@ struct CommandCenterHomeView: View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 status
                 if let data {
-                    deckBanner(data.deck)
-                    if admin { costSection }
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionTitle("Working now")
-                        if data.work.isEmpty { empty("No work running or queued.") }
-                        else {
-                            VStack(spacing: 0) {
-                                ForEach(data.work, id: \.scopedID) { row in
-                                    workRow(row)
-                                    if row.scopedID != data.work.last?.scopedID { divider }
-                                }
+                    if let feed = data.mobileWork {
+                        WorkDecisionDeck(cards: feed.decisions, moving: data.packs.reduce(0) { $0 + $1.running + $1.queued },
+                                         client: client, palette: palette, outbox: outbox) { card in
+                            selectChat(.activityWork(card.pack + "/" + card.id), card.title, card.target)
+                        }
+                    } else {
+                        deckBanner(data.deck)
+                    }
+                    if !data.work.isEmpty {
+                        sectionTitle("In progress")
+                        VStack(spacing: 0) {
+                            ForEach(data.work, id: \.scopedID) { row in
+                                workRow(row)
+                                if row.scopedID != data.work.last?.scopedID { divider }
                             }
                         }
                     }
-                    if let verified = data.verifiedOutcomes, !verified.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            sectionTitle("Verified outcomes")
-                            VStack(spacing: 0) {
-                                ForEach(verified) { row in
-                                    verifiedOutcomeRow(row)
-                                    if row.id != verified.last?.id { divider }
-                                }
+                    if let reports { RecentReportsView(reports: reports, client: client, palette: palette) }
+                    finishedSection(data)
+                    DisclosureGroup("More activity", isExpanded: $activityDetails) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if admin { costSection }
+                            if data.mobileWork != nil {
+                                Button("Clear the deck", action: activateDeck).frame(minHeight: 44)
                             }
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionTitle("Recent routines")
-                        if data.outcomes.isEmpty {
-                            empty("No recent routine outcomes.")
-                        } else {
-                            VStack(spacing: 0) {
-                                ForEach(data.outcomes) { row in
-                                    outcomeRow(row, packName: data.packs.first { $0.id == row.pack }?.name)
-                                    if row.id != data.outcomes.last?.id { divider }
-                                }
+                            if !data.outcomes.isEmpty {
+                                sectionTitle("Recent routines")
+                                ForEach(data.outcomes) { row in outcomeRow(row, packName: row.packName) }
                             }
-                        }
+                        }.padding(.top, 8)
                     }
+                    .tint(palette.quiet)
                 } else if error == nil {
-                    WolfpackLoadingLine("Loading activity", palette: palette)
+                    WolfpackLoadingLine("Loading work", palette: palette)
                         .padding(.vertical, 30)
                         .frame(maxWidth: .infinity)
                 }
@@ -84,19 +83,20 @@ struct CommandCenterHomeView: View {
         .background(palette.canvas)
         .foregroundStyle(palette.ink)
         .refreshable {
-            await reload()
-            if admin { await reloadCosts() }
+            await reload(refreshReports: true)
+            if admin && activityDetails { await reloadCosts() }
         }
-        .task(id: scene == .active && visible && admin) {
-            guard scene == .active, visible, admin else { return }
+        .task(id: scene == .active && visible && admin && activityDetails) {
+            guard scene == .active, visible, admin, activityDetails else { return }
             while !Task.isCancelled {
                 await reloadCosts()
                 do { try await Task.sleep(for: .seconds(300)) } catch { break }
             }
         }
-        .accessibilityIdentifier("mobile-activity-feed")
+        .accessibilityIdentifier("mobile-work-feed")
         .task(id: scene == .active && visible) {
             guard scene == .active, visible else { return }
+            since = UserDefaults.standard.dictionary(forKey: visitKey) as? [String: Double] ?? [:]
             while !Task.isCancelled {
                 if !showingDeck { await reload() }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
@@ -132,10 +132,6 @@ struct CommandCenterHomeView: View {
                     Button("Retry") { Task { await reload() } }
                         .foregroundStyle(palette.accent)
                 }
-            } else if let checkedAt {
-                Label("Updated " + checkedAt.formatted(.dateTime.hour().minute()), systemImage: "clock")
-                    .font(WolfpackType.font(13, relativeTo: .caption))
-                    .foregroundStyle(palette.quiet)
             }
         }
     }
@@ -175,6 +171,52 @@ struct CommandCenterHomeView: View {
         Text(title)
             .font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private enum FinishedRow: Identifiable {
+        case task(MobileWork.Finished), verified(CommandCenterHome.VerifiedOutcome)
+        var pack: String {
+            switch self { case .task(let row): row.pack; case .verified(let row): row.pack }
+        }
+        var at: Double {
+            switch self { case .task(let row): row.at; case .verified(let row): row.at }
+        }
+        var id: String {
+            switch self { case .task(let row): "task/" + row.pack + "/" + row.id; case .verified(let row): row.id }
+        }
+    }
+
+    private func recentFinishes(_ data: CommandCenterHome) -> [FinishedRow] {
+        let tasks: [FinishedRow] = (data.mobileWork?.finished ?? []).map { .task($0) }
+        let verified: [FinishedRow] = (data.verifiedOutcomes ?? []).map { .verified($0) }
+        let rows = (tasks + verified).filter { row in row.at > (since[row.pack] ?? 0) }
+        return rows.sorted { lhs, rhs in
+            if lhs.at == rhs.at { return lhs.id < rhs.id }
+            return lhs.at > rhs.at
+        }
+    }
+
+    @ViewBuilder private func finishedSection(_ data: CommandCenterHome) -> some View {
+        let rows = recentFinishes(data)
+        if !rows.isEmpty {
+            sectionTitle(since.isEmpty ? "Recently finished" : "Finished since you were here")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(rows) { item in
+                    switch item {
+                    case .verified(let row): verifiedOutcomeRow(row)
+                    case .task(let row):
+                        feedRow(title: row.title, detail: row.agent + " · " + row.packName, state: "Finished",
+                                icon: "checkmark.circle", date: Date(timeIntervalSince1970: row.at / 1000),
+                                target: row.target, row: .activityOutcome(item.id))
+                        if let artifact = row.artifact {
+                            Link(destination: artifact.url) { Label(artifact.label, systemImage: "arrow.up.right") }
+                                .font(.subheadline.weight(.semibold)).padding(.leading, 54).frame(minHeight: 44)
+                        }
+                    }
+                    if item.id != rows.last?.id { divider }
+                }
+            }
+        }
     }
 
     private func workRow(_ row: CommandCenterHome.Activity) -> some View {
@@ -377,19 +419,25 @@ struct CommandCenterHomeView: View {
         }
     }
 
-    private func reload() async {
+    private func reload(refreshReports: Bool = false) async {
         do {
-            let loaded = try await client.commandCenterHome(admin: admin, activityFeed: true)
+            let readReports = admin && (refreshReports || reportsChecked.map { Date().timeIntervalSince($0) >= 60 } ?? true)
+            let loaded = try await client.commandCenterHome(admin: admin, activityFeed: true, workFeed: true, recentReports: readReports)
             // Keep the selected row at its current position during the open.
             guard !Task.isCancelled, !isOpeningChat() else { return }
+            if readReports { reports = loaded.recentReports; reportsChecked = Date() }
             data = loaded
-            checkedAt = Date()
+            let previous = UserDefaults.standard.dictionary(forKey: visitKey) as? [String: Double] ?? [:]
+            var seen = previous
+            for row in loaded.mobileWork?.finished ?? [] { seen[row.pack] = max(seen[row.pack] ?? 0, row.at) }
+            for row in loaded.verifiedOutcomes ?? [] { seen[row.pack] = max(seen[row.pack] ?? 0, row.at) }
+            if seen != previous { UserDefaults.standard.set(seen, forKey: visitKey) }
             if admin { peoplePending = loaded.peoplePending }
             error = nil
         } catch WolfpackError.signedOut {
             if !Task.isCancelled { await signedOut() }
         } catch {
-            if !Task.isCancelled, !isOpeningChat() { self.error = "Couldn’t refresh activity." }
+            if !Task.isCancelled, !isOpeningChat() { self.error = "Couldn’t refresh work." }
         }
     }
 }

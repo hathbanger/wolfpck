@@ -106,6 +106,8 @@ public struct CommandCenterHome: Decodable, Sendable {
         }
     }
 
+    public let recentReports: [MobileReport]?
+    public let mobileWork: MobileWork?
     public let verifiedOutcomes: [VerifiedOutcome]?
     public let peoplePending: Int?
     public let chief: Target?

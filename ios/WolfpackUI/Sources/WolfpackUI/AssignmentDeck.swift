@@ -119,7 +119,7 @@ struct AssignmentPulse: View {
 
 /// Keep motion local to the front card. Neither a drag nor its spring rebuilds
 /// the transcript, the entire deck or another copy of the active controls.
-private struct AssignmentSwipe: ViewModifier {
+struct AssignmentSwipe: ViewModifier {
     let count: Int
     let palette: WolfpackPalette
     let left: DeckAction?

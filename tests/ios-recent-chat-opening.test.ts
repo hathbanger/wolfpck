@@ -91,9 +91,9 @@ test('a navigation gesture invalidates a delayed menu selection and accepted end
   assert.match(navigation, /\.onChange\(of: allowsDrag\) \{ _, allowed in[\s\S]*?if let endpoint = motion\.tick\(at: CACurrentMediaTime\(\), reduceMotion: true\) \{\s*commit\(endpoint\)\s*\} else \{\s*synchronize\(\)/)
 })
 
-test('Activity reuses Chats row selection and does not change feed layout to show an open', () => {
+test('Work reuses Chats row selection and does not change feed layout to show an open', () => {
   assert.match(home, /CommandCenterHomeView\([\s\S]*?selectChat: selectChat, openingPhase: openingPhase\(for:\)/)
-  assert.match(home, /case \.activityWork, \.activityOutcome, \.activityDeck: \.activity/)
+  assert.match(home, /case \.activityWork, \.activityOutcome, \.activityDeck: \.work/)
   assert.match(home, /\.onChange\(of: tab\) \{ cancelOpening\(\) \}/)
   assert.doesNotMatch(activity, /Opening conversation|beginOpening|Task<Void, Never>|\.disabled\(opening/)
   assert.match(activity, /row: \.activityWork\(row\.scopedID\)/)
@@ -102,7 +102,7 @@ test('Activity reuses Chats row selection and does not change feed layout to sho
   assert.match(activity, /ChatOpeningIndicator\(phase: phase, palette: palette\)[\s\S]*?\.chatOpeningAccessibility\(phase\)/)
   assert.match(activity, /selectChat\(\.activityDeck, "deck conversation", target\)/)
   assert.match(activity, /selectChat\(\.activityDeck, "deck conversation", nil\)/)
-  assert.match(activity, /guard !Task\.isCancelled, !isOpeningChat\(\) else \{ return \}\s*data = loaded/)
+  assert.match(activity, /guard !Task\.isCancelled, !isOpeningChat\(\) else \{ return \}[\s\S]*?data = loaded/)
   assert.match(activity, /Link\(destination: row\.url\)/)
 })
 

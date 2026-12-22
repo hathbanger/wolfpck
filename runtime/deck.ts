@@ -17,6 +17,7 @@ export type DeckKind = 'finished' | 'retry' | 'decide' | 'question'
 export type DeckUnconfirmed = { tool: string; count: number }
 export type DeckRef = { url: string; label: string; state: string; checked?: number }
 export type DeckItem = {
+  epoch?: number
   root: string
   task: string
   thread: string
@@ -91,7 +92,7 @@ function refsIn(input: string) {
 
 function candidates(p: Pack) {
   const rows = p.rows(
-    `select t.id,t.root,t.thread,t.owner,t.state,t.input,t.depth,a.name from tasks t
+    `select t.id,t.root,t.thread,t.owner,t.state,t.epoch,t.input,t.depth,a.name from tasks t
       join roots r on r.id=t.root join active_agents a on a.id=t.owner join active_threads h on h.id=t.thread
       where r.cancelled=0 and t.state in (${stuck.map(() => '?').join(',')})
         and not exists(select 1 from tasks x where x.root=t.root and x.state in (${busy.map(() => '?').join(',')}))
@@ -165,6 +166,7 @@ export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStat
         : 'Total attempt count is unknown.'
     return {
       root: r.root,
+      epoch: r.epoch,
       task: r.id,
       thread: questionEvent?.thread ?? r.thread,
       ...(questionEvent && { event: questionEvent.id }),

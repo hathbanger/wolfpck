@@ -5,11 +5,12 @@ import WolfpackUI
 
 /// The iPhone's conversation index. Work is one distinct destination, and
 /// opening any conversation always leaves the index rather than stacking it.
-enum MobileHomeTab: String { case chats = "Chats", activity = "Activity" }
+enum MobileHomeTab: String { case chats = "Chats", work = "Work" }
 
 struct MobileHomeView: View {
     let client: WolfpackClient
     let palette: WolfpackPalette
+    let workOutbox: AssignmentOutbox
     let admin: Bool
     let canManage: Bool
     let visible: Bool
@@ -69,10 +70,11 @@ struct MobileHomeView: View {
             if tab == .chats {
                 chats
             } else {
-                CommandCenterHomeView(client: client, palette: palette, admin: admin, projects: directory.packs,
+                CommandCenterHomeView(client: client, palette: palette, admin: admin, outbox: workOutbox,
+                                      visitKey: "work.visit." + startupScope.file.lastPathComponent + "." + startupScope.role, projects: directory.packs,
                                       selectChat: selectChat, openingPhase: openingPhase(for:),
                                       isOpeningChat: { opening != nil }, prepareDeck: {
-                                          guard canNavigate(), visible, tab == .activity else { return false }
+                                          guard canNavigate(), visible, tab == .work else { return false }
                                           cancelOpening()
                                           return true
                                       }, signedOut: signedOut, visible: visible, peoplePending: $peoplePending)
@@ -602,7 +604,7 @@ struct MobileHomeView: View {
     private var tabBar: some View {
         HStack(spacing: 0) {
             tabButton(.chats, icon: "bubble.left.and.bubble.right")
-            tabButton(.activity, icon: "waveform.path")
+            tabButton(.work, icon: "tray.full")
         }
         .padding(.top, 8)
         .background(palette.surface, ignoresSafeAreaEdges: [])
@@ -765,7 +767,7 @@ enum ChatOpeningRow: Equatable {
 
     var tab: MobileHomeTab {
         switch self {
-        case .activityWork, .activityOutcome, .activityDeck: .activity
+        case .activityWork, .activityOutcome, .activityDeck: .work
         default: .chats
         }
     }

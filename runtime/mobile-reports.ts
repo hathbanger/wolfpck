@@ -1,0 +1,81 @@
+import { readOwnerReportPage } from './owner-report-page.ts'
+import { effectiveAccess } from './page-access.ts'
+import { packPageAccess, pageLinks } from './pages.ts'
+import type { Pack } from './store.ts'
+
+type Report = {
+  id: string
+  kind: 'page' | 'owner' | 'council'
+  title: string
+  pack: string
+  packName: string
+  author: string
+  at: number
+  thread?: string
+  url?: string
+  restricted?: boolean
+}
+
+// Called only from the admin command. Report contents are fetched when the owner opens one.
+export function mobileReports(packs: Iterable<Pack>): Report[] {
+  const reports: Report[] = []
+  for (const p of packs) {
+    const pack = { pack: p.id, packName: String(p.one('select name from pack').name) }
+    const base = packPageAccess(p)
+    const published =
+      p.rows(`select g.token,g.title,g.access,g.published,a.name from pages g join active_agents a on a.id=g.member
+      where g.revoked is null and not expired_task(g.task)
+        and json_extract(g.body,'$.plan') is null and json_extract(g.body,'$.poll') is null
+        and not exists(select 1 from watering_holes h where h.page=g.token)
+      order by g.published desc,g.rowid desc limit 25`)
+    for (const row of published)
+      reports.push({
+        ...pack,
+        id: row.token,
+        kind: 'page',
+        title: row.title,
+        author: row.name,
+        at: row.published,
+        url: pageLinks(row.token).url,
+        restricted: effectiveAccess(row.access, base).mode === 'signed-in',
+      })
+    const privatePages =
+      p.rows(`select r.id,r.created,t.thread,a.name,e.body from owner_report_pages r join tasks t on t.id=r.task
+      join active_agents a on a.id=t.owner join events e on e.id=r.source
+      where not exists(select 1 from pages g join events receipt on receipt.task=t.id and receipt.author=t.owner
+        where g.task=t.id and g.revoked is null and json_extract(receipt.body,'$.ownerPage')=r.id
+          and instr(coalesce(json_extract(receipt.body,'$.text'),''),g.token)>0)
+      order by r.created desc,r.rowid desc limit 25`)
+    for (const row of privatePages) {
+      const allowed = readOwnerReportPage(p, row.id, { thread: row.thread })
+      if (!allowed) continue
+      const heading = String(allowed.result).match(/^#{1,3}\s+(.+)$/m)?.[1]
+      reports.push({
+        ...pack,
+        id: row.id,
+        kind: 'owner',
+        title: (heading || JSON.parse(row.body).text || 'Owner report').slice(0, 160),
+        author: row.name,
+        at: row.created,
+        thread: row.thread,
+      })
+    }
+    const councils = p.rows(`select r.id,r.at,s.objective,c.name,c.id thread,coalesce(m.name,c.name) author
+      from council_reports r join council_sessions s on s.id=r.session join councils c on c.id=s.council
+      join councils series on series.id=coalesce(json_extract(c.config,'$.series'),c.id)
+      left join council_members m on m.council=c.id and m.id=r.author
+      where json_extract(series.config,'$.archivedAt') is null and r.version=(select max(x.version) from council_reports x where x.session=s.id)
+      order by r.at desc,r.rowid desc limit 25`)
+    for (const row of councils)
+      reports.push({
+        ...pack,
+        id: row.id,
+        kind: 'council',
+        at: row.at,
+        title: row.objective || row.name,
+        author: row.author,
+        thread: row.thread,
+      })
+  }
+  return reports.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id)).slice(0, 25)
+}

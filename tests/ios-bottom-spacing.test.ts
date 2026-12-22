@@ -8,10 +8,10 @@ const nav = readFileSync(new URL('../ios/WolfpackApp/Sources/PushMenuWorkspace.s
 const root = readFileSync(new URL('../ios/WolfpackApp/Sources/WolfpackRootView.swift', import.meta.url), 'utf8')
 
 // These are source-wiring checks. Keyboard animation and actual hit testing need an iPhone.
-test('Chats and Activity use a compact accessible full-width bar with a continuous bottom surface', () => {
+test('Chats and Work use a compact accessible full-width bar with a continuous bottom surface', () => {
   const bar = home.slice(home.indexOf('private var tabBar:'), home.indexOf('private func reload('))
   assert.match(home, /if canManage \{ tabBar \}/)
-  assert.match(bar, /HStack\(spacing: 0\) \{\s*tabButton\(\.chats,[^\n]+\n\s+tabButton\(\.activity,/)
+  assert.match(bar, /HStack\(spacing: 0\) \{\s*tabButton\(\.chats,[^\n]+\n\s+tabButton\(\.work,/)
   assert.match(home, /@ScaledMetric\(relativeTo: \.caption2\) private var tabIconSize/)
   assert.match(bar, /\.background\(palette.surface, ignoresSafeAreaEdges: \[\]\)/)
   assert.match(bar, /\.frame\(maxWidth: \.infinity, minHeight: 46\)[\s\S]*?\.contentShape\(Rectangle\(\)\)/)

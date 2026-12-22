@@ -26,6 +26,22 @@ public struct WorkshopAttempt: Hashable, Sendable {
         self.state = task.state
     }
 
+    init?(decision: MobileWork.Decision) {
+        guard let epoch = decision.epoch, epoch >= 0, decision.approval == nil else { return nil }
+        switch decision.state {
+        case "waiting_for_input":
+            guard let card = decision.question else { return nil }
+            question = .object(["id": .string(card.id), "version": .number(Double(card.version))])
+        case "blocked", "interrupted":
+            guard decision.question == nil else { return nil }
+            question = .null
+        default: return nil
+        }
+        self.epoch = epoch
+        state = decision.state
+        task = decision.task
+    }
+
     func payload(request: UUID) -> JSONValue {
         .object(["request": .string(request.uuidString.lowercased()), "epoch": .number(Double(epoch)),
                  "state": .string(state), "question": question])

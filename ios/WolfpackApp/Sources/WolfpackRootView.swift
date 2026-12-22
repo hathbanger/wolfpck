@@ -600,7 +600,7 @@ struct WolfpackRootView: View {
     }
 
     private var globalMenu: some View {
-        MobileHomeView(client: model.client, palette: palette, admin: session.device.role == "admin",
+        MobileHomeView(client: model.client, palette: palette, workOutbox: assignmentOutbox, admin: session.device.role == "admin",
                        canManage: canCreatePack, visible: showsHome, canNavigate: { showsHome && !pushMenuInMotion }, cachedPacks: packs,
                        startupCache: model.startupCache, startupScope: startupScope,
                        restoreCachedPacks: { cached in

@@ -1,3 +1,4 @@
+import { mobileReports } from '../runtime/mobile-reports.ts'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -147,4 +148,24 @@ test('private Page sender uses the authorized native receipt rather than thread 
   p.run('delete from hidden_messages where event=?',source)
   p.run('delete from owner_report_pages where id=?',id)
   assert.equal(resolve(),undefined)
+})
+
+test('recent reports keep existing links and omit revoked or inaccessible reports', t=>{
+  const {p,thread,member,task,root}=fixture(t)
+  const shared=publishPage(p,member,task,report,{mode:'signed-in',allow:[]})
+  const source=p.event(thread,task,'owner','text',{text:'Make a private report.',ownerReportAuthorized:1})
+  const segment=uuid()
+  p.run('insert into segments(id,thread,task) values(?,?,?)',segment,thread,task)
+  const id=saveOwnerReportPage(p,{id:task,thread,owner:member,root},segment,source,'# Release notes\nThe checks passed.')!
+  const rows=mobileReports([p])
+  assert.equal(rows.find(row=>row.id===shared.token)?.url,shared.url)
+  assert.equal(rows.find(row=>row.id===shared.token)?.restricted,true)
+  const only=rows.find(row=>row.id===id)
+  assert.equal(only?.thread,thread)
+  assert.equal(only?.title,'Release notes')
+  assert.equal(only?.url,undefined)
+  assert.ok(!JSON.stringify(rows).includes('The checks passed.'))
+  revokePage(p,shared.token)
+  p.run('insert into hidden_messages(event) values(?)',source)
+  assert.deepEqual(mobileReports([p]),[])
 })

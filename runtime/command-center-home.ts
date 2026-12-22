@@ -175,21 +175,27 @@ export async function commandCenterDeck(projects: readonly Pack[]) {
   return combineDecks(await Promise.all(projects.map(projectDeck)))
 }
 
-export async function commandCenterHome(projects: readonly Pack[], includeRoutines = true, includeRecentChats = false) {
+export async function commandCenterHome(projects: readonly Pack[], includeRoutines = true, includeRecentChats = false, workFeed = false) {
   const overview = await Promise.all(projects.map(async p => {
     const {name,icon,paused,colorTheme} = p.one('select name,icon,paused,colorTheme from pack')
     const destination = {pack:p.id,packName:name as string}
     const deck = await projectDeck(p)
-    const work = p.rows(`select t.id,t.thread,t.state,coalesce(t.started,0) at,a.name agent,
+    const work = p.rows(`select t.id,t.thread,t.state,coalesce(${workFeed ? 'activity.at,' : ''}t.started,0) at,a.name agent,
+      ${workFeed ? "activity.id event,case when activity.kind='text' then json_extract(activity.body,'$.text') end latestUpdate," : ''}
       coalesce(nullif(w.title,''),nullif(r.objective,''),t.input,'') title
       from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread join active_agents a on a.id=t.owner
       left join conversation_work w on w.task=t.id
+      ${workFeed ? `left join events activity on activity.rowid=(select ev.rowid from events ev
+        where ev.task=t.id and ev.thread=t.thread and (ev.author='owner' or ev.author=t.owner and ev.at>=coalesce(t.started,0)) and ev.kind in ('text','upload')
+          and coalesce(json_extract(ev.body,'$.lane'),'')<>'operator'
+          and not context_expired(json_extract(ev.body,'$.segment')) and not expired_task(t.id)
+          and not exists(select 1 from hidden_messages m where m.event=ev.id) order by ev.at desc,ev.rowid desc limit 1)` : ''}
       where t.state in ('running','claimed','queued')
       and not exists(select 1 from github_watch_checks x where x.task=t.id)
       and not exists(select 1 from group_archive g where g.thread=t.thread)
       and not exists(select 1 from councils c join councils s on s.id=coalesce(json_extract(c.config,'$.series'),c.id)
         where c.id=t.thread and json_extract(s.config,'$.archivedAt') is not null)
-      order by (t.state='running') desc, t.started desc,t.rowid desc`)
+      order by (t.state='running') desc, at desc,t.rowid desc`)
     const upcoming = paused || !includeRoutines ? [] : p.rows(`select * from (
       select r.id,r.next_at at,r.thread,a.name agent,r.instruction title,0 builtIn
       from chat_routines r join active_threads h on h.id=r.thread join active_agents a on a.id=r.member
@@ -208,8 +214,9 @@ export async function commandCenterHome(projects: readonly Pack[], includeRoutin
       items:deck.items,
       cleared:deck.cleared,
       superseded:deck.superseded,
-      work:work.slice(0,8).map(({id,thread,state,at,agent,title})=>({
+      work:work.slice(0,8).map(({id,thread,state,at,agent,title,event,latestUpdate})=>({
         ...destination,id,thread,state,at:Number(at),agent,title:label(title) || 'Open work',
+        ...(workFeed && {event:event as string|undefined,summary:latestUpdate ? label(latestUpdate) : undefined}),
       })),
       upcoming:upcoming.map(({id,thread,at,agent,builtIn,title})=>({
         ...destination,id,thread,at:Number(at),agent,

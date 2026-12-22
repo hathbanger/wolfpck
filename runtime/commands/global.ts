@@ -1,3 +1,5 @@
+import { mobileReports } from '../mobile-reports.ts'
+import { mobileWork } from '../mobile-work.ts'
 import { slackDMFilesInput } from '../slack-attachments.ts'
 import { externalConversations } from '../external-conversations.ts'
 import { peopleDirectory, peoplePending, createPersonInvite, rememberPerson, reviewFact, reviewPerson } from '../people.ts'
@@ -122,8 +124,9 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
   if (action==='commandCenterHome' || action==='commandCenter' && a.home===true) {
     const projects = [...rt.packs].filter(p=>p!==rt.workshop && p.id!==commandCenterPack)
     const summaries = a.workSummaries===true
-    const home = await commandCenterHome(projects,!summaries,a.recentChats===true)
-    const active = summaries ? rt.commandCenterWork.read(projects,home.work,!rt.draining()) : undefined
+    const workFeed = a.activityFeed===true && a.workFeed===true
+    const home = await commandCenterHome(projects,!summaries,a.recentChats===true,workFeed)
+    const active = summaries && !workFeed ? rt.commandCenterWork.read(projects,home.work,!rt.draining()) : undefined
     if (active?.refresh) {
       rt.foreground++
       void active.refresh.finally(()=>{ rt.foreground-- })
@@ -139,6 +142,8 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
           return {...outcome,name:outcome.name==='Scheduled routine' ? source?.name ?? outcome.name : outcome.name}
         }),
         verifiedOutcomes:mobileActivityOutcomes(projects),
+        ...(action==='commandCenter' && a.recentReports===true && {recentReports:mobileReports(rt.packs)}),
+        ...(a.workFeed===true && {mobileWork:mobileWork(projects,home.deck.items)}),
       }),
       work:active?.work ?? home.work,
       ...(action==='commandCenter' && {externalConversations:true,peoplePending: peoplePending(dirname(rt.base),projects.map(p=>p.id)) }),

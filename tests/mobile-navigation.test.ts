@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Pack } from '../runtime/store.ts'
-import { mobileActivityOutcomes, mobileNavigation, setPackAlpha } from '../runtime/command-center-home.ts'
+import { globalCommands } from '../runtime/commands/global.ts'
+import { CommandCenterWork } from '../runtime/command-center-work.ts'
+import { mobileWork } from '../runtime/mobile-work.ts'
+import { commandCenterHome, mobileActivityOutcomes, mobileNavigation, setPackAlpha } from '../runtime/command-center-home.ts'
 import { slackConversation } from '../runtime/slack-dm.ts'
 import { defaultPackColor, validPackColor } from '../runtime/pack-colors.ts'
 import { mayRun } from '../server/roles.ts'
@@ -211,4 +214,49 @@ test('directory and recent chat coats use the same portrait fallback as the open
     assert.equal(result.packs[0].contacts.find(row=>row.thread===id)?.color,color)
     assert.equal(result.recentChats.find(row=>row.thread===id)?.color,color)
   }
+})
+
+test('Work keeps actionable versions and exact result destinations across Packs', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-work-'))
+  const packs=['North','South'].map(name=>new Pack(dir,randomUUID(),name))
+  t.after(()=>{for(const p of packs)p.db.close();rmSync(dir,{recursive:true,force:true})})
+  const [north,south]=packs
+  const lead=north.agent('Anvil','Lead','A',binding)
+  const blocked=north.message(lead,'Review the new build')
+  north.run("update tasks set state='blocked',epoch=9 where id=?",blocked)
+  const waiting=north.message(lead,'Delegate the follow-up')
+  const operation=randomUUID()
+  north.run("insert into operations values(?,?,'team.assignment',?,'pending')",operation,waiting,JSON.stringify({question:'Let Scout handle this?'}))
+  north.run("update tasks set state='waiting_for_approval' where id=?",waiting)
+  const decision=north.event(lead,waiting,'system','approval',{id:operation})
+  const thread=south.agent('Harbor','Developer','H',binding)
+  const owner=south.one('select owner from threads where id=?',thread).owner
+  const task=south.message(thread,'Publish the plan')
+  const event=south.event(thread,task,owner,'text',{text:'[Open the plan](https://example.com/plan)'})
+  south.run("update tasks set state='completed' where id=?",task)
+  const running=north.message(lead,'Review release')
+  north.run("update tasks set state='running',started=1 where id=?",running)
+  const update=north.event(lead,running,north.one('select owner from threads where id=?',lead).owner,'text',{text:'Checking the latest build.'})
+  north.event(lead,running,north.one('select owner from threads where id=?',lead).owner,'text',{text:'Operator-only details.',lane:'operator'})
+  const summaries = new CommandCenterWork(async()=>({summaries:[{source:1,summary:'Operator-only details.'}]}))
+  const legacy = (await commandCenterHome(packs,false)).work
+  await summaries.read(packs,legacy,true).refresh
+  assert.equal(summaries.read(packs,legacy,false).work[0].summary,'Operator-only details.')
+  const context = {packs:new Set(packs),commandCenterWork:summaries,draining:()=>false} as Parameters<typeof globalCommands>[0]
+  const feed = await globalCommands(context,'commandCenterHome',{home:true,workSummaries:true,activityFeed:true,workFeed:true})
+  const {deck,work}:Awaited<ReturnType<typeof commandCenterHome>> = feed
+  const active=work.find(row=>row.id===running)!
+  assert.equal(active.event,update)
+  assert.equal(active.summary,'Checking the latest build.')
+  assert.equal(active.at,north.one('select at from events where id=?',update).at)
+  const rows=mobileWork(packs,deck.items)
+  assert.equal(rows.decisions.find(x=>x.task===blocked)?.epoch,9)
+  assert.equal(rows.decisions.find(x=>x.approval===operation)?.event,decision)
+  assert.deepEqual(rows.finished.map(x=>[x.pack,x.thread,x.event,x.result]),[[south.id,thread,event,'[Open the plan](https://example.com/plan)']])
+  south.run('insert into hidden_messages(event) values(?)',event)
+  north.run("update operations set state='denied' where id=?",operation)
+  const fallback=mobileWork(packs,deck.items).finished[0]
+  assert.equal(fallback.event,south.one("select id from events where task=? and author='owner' and kind='text' order by rowid limit 1",task).id)
+  assert.equal(fallback.result,'')
+  assert.ok(!mobileWork(packs,deck.items).decisions.some(x=>x.approval===operation))
 })
