@@ -34,7 +34,7 @@ struct CommandCenterHomeView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
                 status
                 if let data {
                     if let feed = data.mobileWork {
@@ -46,12 +46,8 @@ struct CommandCenterHomeView: View {
                         deckBanner(data.deck)
                     }
                     if !data.work.isEmpty {
-                        sectionTitle("In progress")
-                        VStack(spacing: 0) {
-                            ForEach(data.work, id: \.scopedID) { row in
-                                workRow(row)
-                                if row.scopedID != data.work.last?.scopedID { divider }
-                            }
+                        WorkShelf(title: "In progress", rows: data.work, id: \.scopedID, palette: palette) { row, current in
+                            workRow(row, row: .activityWork(row.scopedID), active: visible && scene == .active && current)
                         }
                     }
                     if let reports { RecentReportsView(reports: reports, client: client, palette: palette) }
@@ -63,8 +59,9 @@ struct CommandCenterHomeView: View {
                                 Button("Clear the deck", action: activateDeck).frame(minHeight: 44)
                             }
                             if !data.outcomes.isEmpty {
-                                sectionTitle("Recent routines")
-                                ForEach(data.outcomes) { row in outcomeRow(row, packName: row.packName) }
+                                WorkShelf(title: "Recent routines", rows: data.outcomes, id: \.id, palette: palette) { row, _ in
+                                    outcomeRow(row, packName: row.packName)
+                                }
                             }
                         }.padding(.top, 8)
                     }
@@ -199,9 +196,9 @@ struct CommandCenterHomeView: View {
     @ViewBuilder private func finishedSection(_ data: CommandCenterHome) -> some View {
         let rows = recentFinishes(data)
         if !rows.isEmpty {
-            sectionTitle(since.isEmpty ? "Recently finished" : "Finished since you were here")
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(rows) { item in
+            WorkShelf(title: since.isEmpty ? "Recently finished" : "Finished since you were here",
+                      rows: rows, id: \.id, palette: palette) { item, _ in
+                VStack(alignment: .leading, spacing: 0) {
                     switch item {
                     case .verified(let row): verifiedOutcomeRow(row)
                     case .task(let row):
@@ -213,17 +210,16 @@ struct CommandCenterHomeView: View {
                                 .font(.subheadline.weight(.semibold)).padding(.leading, 54).frame(minHeight: 44)
                         }
                     }
-                    if item.id != rows.last?.id { divider }
                 }
             }
         }
     }
 
-    private func workRow(_ row: CommandCenterHome.Activity) -> some View {
-        feedRow(title: row.summary ?? row.title, detail: row.packName + " · " + row.agent,
-                state: row.state == "queued" ? "Queued" : "Working", icon: row.state == "queued" ? "clock" : "waveform.path",
-                date: row.at > 0 ? row.date : nil, target: row.target, row: .activityWork(row.scopedID))
-            .accessibilityIdentifier("active-work-item-" + row.id)
+    private func workRow(_ item: CommandCenterHome.Activity, row: ChatOpeningRow, active: Bool) -> some View {
+        RunningWorkCard(item: item, pack: data?.packs.first { $0.id == item.pack }, server: client.config.api,
+                        palette: palette, active: active, phase: openingPhase(row)) {
+            selectChat(row, item.title, item.target)
+        }
     }
 
     private func outcomeRow(_ row: CommandCenterHome.Outcome, packName: String?) -> some View {
@@ -304,10 +300,6 @@ struct CommandCenterHomeView: View {
         }
         .buttonStyle(.plain)
         .chatOpeningAccessibility(phase)
-    }
-
-    private var divider: some View {
-        Rectangle().fill(palette.line).frame(height: 1).padding(.leading, 54).accessibilityHidden(true)
     }
 
     private func empty(_ text: String) -> some View {

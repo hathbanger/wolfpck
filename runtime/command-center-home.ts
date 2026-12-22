@@ -180,7 +180,7 @@ export async function commandCenterHome(projects: readonly Pack[], includeRoutin
     const {name,icon,paused,colorTheme} = p.one('select name,icon,paused,colorTheme from pack')
     const destination = {pack:p.id,packName:name as string}
     const deck = await projectDeck(p)
-    const work = p.rows(`select t.id,t.thread,t.state,coalesce(${workFeed ? 'activity.at,' : ''}t.started,0) at,a.name agent,
+    const work = p.rows(`select t.id,t.thread,t.state,coalesce(${workFeed ? 'activity.at,' : ''}t.started,0) at,a.name agent,t.owner avatarKey,
       ${workFeed ? "activity.id event,case when activity.kind='text' then json_extract(activity.body,'$.text') end latestUpdate," : ''}
       coalesce(nullif(w.title,''),nullif(r.objective,''),t.input,'') title
       from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread join active_agents a on a.id=t.owner
@@ -214,9 +214,9 @@ export async function commandCenterHome(projects: readonly Pack[], includeRoutin
       items:deck.items,
       cleared:deck.cleared,
       superseded:deck.superseded,
-      work:work.slice(0,8).map(({id,thread,state,at,agent,title,event,latestUpdate})=>({
+      work:work.slice(0,8).map(({id,thread,state,at,agent,avatarKey,title,event,latestUpdate})=>({
         ...destination,id,thread,state,at:Number(at),agent,title:label(title) || 'Open work',
-        ...(workFeed && {event:event as string|undefined,summary:latestUpdate ? label(latestUpdate) : undefined}),
+        ...(workFeed && {avatarKey:String(avatarKey),event:event as string|undefined,summary:latestUpdate ? label(latestUpdate) : undefined}),
       })),
       upcoming:upcoming.map(({id,thread,at,agent,builtIn,title})=>({
         ...destination,id,thread,at:Number(at),agent,

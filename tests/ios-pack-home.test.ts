@@ -52,6 +52,6 @@ test('the global index has branded Chief access and a named initial loading stat
   assert.match(home, /WolfpackFace\(color: "coral"\)[\s\S]*?Text\(navigation != nil && directory\.chief == nil \? "Set up Chief" : "Chief"\)/)
   assert.match(home, /WolfpackLoadingLine\("Loading Packs", palette: palette\)/)
   assert.match(activity, /else if error == nil \{\s*WolfpackLoadingLine\("Loading work", palette: palette\)/)
-  assert.match(activity, /deckBanner\(data\.deck\)[\s\S]*?sectionTitle\("In progress"\)[\s\S]*?finishedSection\(data\)[\s\S]*?sectionTitle\("Recent routines"\)/)
+  assert.match(activity, /deckBanner\(data\.deck\)[\s\S]*?WorkShelf\(title: "In progress"[\s\S]*?finishedSection\(data\)[\s\S]*?WorkShelf\(title: "Recent routines"/)
   assert.match(activity, /\.refreshable \{\s*await reload\(refreshReports: true\)/)
 })

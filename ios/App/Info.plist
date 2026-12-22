@@ -35,13 +35,20 @@
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchCanvas</string>
+		<key>UIImageName</key>
+		<string>LaunchMark</string>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>WolfpackPasskeyDomain</key>
 	<string>$(WOLFPACK_PASSKEY_DOMAIN)</string>
+	<key>WolfpackPortraitHost</key>
+	<string>$(WOLFPACK_PORTRAIT_HOST)</string>
 	<key>WolfpackPushEnvironment</key>
 	<string>$(WOLFPACK_PUSH_ENVIRONMENT)</string>
 	<key>WolfpackServerHost</key>

@@ -142,7 +142,7 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
           return {...outcome,name:outcome.name==='Scheduled routine' ? source?.name ?? outcome.name : outcome.name}
         }),
         verifiedOutcomes:mobileActivityOutcomes(projects),
-        ...(action==='commandCenter' && a.recentReports===true && {recentReports:mobileReports(rt.packs)}),
+        ...(action==='commandCenter' && a.recentReports===true && {recentReports:mobileReports(rt.packs,a.workLibrary===true)}),
         ...(a.workFeed===true && {mobileWork:mobileWork(projects,home.deck.items)}),
       }),
       work:active?.work ?? home.work,

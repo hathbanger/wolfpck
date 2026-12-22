@@ -6,59 +6,54 @@ struct RecentReportsView: View {
     let reports: [MobileReport]
     let client: WolfpackClient
     let palette: WolfpackPalette
-    @State private var showing = false
+    @State private var reader: MobileReport?
 
     var body: some View {
-        Button { showing = true } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "doc.on.doc").foregroundStyle(palette.accent)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Recent reports").font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
-                    Text(reports.first?.title ?? "No recent reports").font(.subheadline)
-                        .foregroundStyle(palette.quiet).lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(palette.quiet)
-            }
-            .padding(14).contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 18) {
+            shelf("Pages", category: "page")
+            shelf("Reports", category: "report")
+            shelf("Plans", category: "plan")
         }
-        .buttonStyle(.plain)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityIdentifier("work-reports")
-        .sheet(isPresented: $showing) {
+        .sheet(item: $reader) { report in
             NavigationStack {
-                List(reports, id: \.scopedID) { report in
-                    HStack(spacing: 8) {
-                        if let url = report.url {
-                            Link(destination: url) { label(report) }
-                            ShareLink(item: url) {
-                                Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Share link to " + report.title)
-                        } else {
-                            NavigationLink(value: report.scopedID) { label(report) }
-                        }
+                WorkReportReader(report: report, client: client, palette: palette)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { reader = nil } } }
+            }.tint(palette.accent)
+        }
+    }
+
+    @ViewBuilder private func shelf(_ title: String, category: String) -> some View {
+        let items = reports.filter { $0.librarySection == category }
+        if items.isEmpty {
+            HStack {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text("None yet").font(.caption).foregroundStyle(palette.quiet)
+            }
+        } else {
+            WorkShelf(title: title, rows: items, id: \.scopedID, palette: palette) { report, _ in
+                if let url = report.url {
+                    HStack(alignment: .top, spacing: 4) {
+                        Link(destination: url) { label(report) }
+                        Menu {
+                            ShareLink(item: url) { Label("Share link", systemImage: "square.and.arrow.up") }
+                            Button("Copy link", systemImage: "link") { UIPasteboard.general.url = url }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Options for " + report.title)
                     }
-                    .listRowBackground(palette.surface)
-                }
-                .scrollContentBackground(.hidden).background(palette.canvas)
-                .overlay { if reports.isEmpty { Text("No recent reports").foregroundStyle(palette.quiet) } }
-                .navigationTitle("Recent reports")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showing = false } } }
-                .navigationDestination(for: String.self) { id in
-                    if let report = reports.first(where: { $0.scopedID == id }) {
-                        WorkReportReader(report: report, client: client, palette: palette)
-                    }
+                    .contextMenu { ShareLink(item: url) { Label("Share link", systemImage: "square.and.arrow.up") } }
+                } else {
+                    Button { reader = report } label: { label(report) }
+                        .buttonStyle(.plain)
                 }
             }
-            .tint(palette.accent)
         }
     }
 
     private func label(_ report: MobileReport) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(report.title).font(.headline).foregroundStyle(palette.ink)
+            Text(report.title).lineLimit(3).font(.headline).foregroundStyle(palette.ink)
             Text(report.author + " · " + report.packName).font(.subheadline).foregroundStyle(palette.quiet)
             HStack {
                 Text(Date(timeIntervalSince1970: report.at / 1000), style: .date)

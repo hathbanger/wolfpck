@@ -982,7 +982,7 @@ public actor WolfpackClient {
 
     public func commandCenterHome(admin: Bool = false, activityFeed: Bool = false, workFeed: Bool = false, recentReports: Bool = false) async throws -> CommandCenterHome {
         try decode(CommandCenterHome.self, from: try await command(admin ? "commandCenter" : "commandCenterHome", [
-            "home": .bool(true), "workSummaries": .bool(true), "recentChats": .bool(!activityFeed), "activityFeed": .bool(activityFeed), "workFeed": .bool(workFeed), "recentReports": .bool(recentReports),
+            "home": .bool(true), "workSummaries": .bool(true), "recentChats": .bool(!activityFeed), "activityFeed": .bool(activityFeed), "workFeed": .bool(workFeed), "recentReports": .bool(recentReports), "workLibrary": .bool(recentReports),
         ]))
     }
 

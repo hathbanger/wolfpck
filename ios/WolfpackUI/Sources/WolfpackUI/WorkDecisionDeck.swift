@@ -19,6 +19,7 @@ public struct WorkDecisionDeck: View {
     private let palette: WolfpackPalette
     private let outbox: AssignmentOutbox
     private let open: (MobileWork.Decision) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: String?
 
     public init(cards: [MobileWork.Decision], moving: Int, client: WolfpackClient, palette: WolfpackPalette,
@@ -39,7 +40,18 @@ public struct WorkDecisionDeck: View {
                     Text("Needs you").font(WolfpackType.font(19, relativeTo: .headline, weight: .semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Text("\(position.index + 1) of \(position.count)").foregroundStyle(palette.quiet).font(.subheadline)
+                    if position.count > 1 {
+                        step("Previous", id: position.previous, icon: "chevron.left")
+                        step("Next", id: position.next, icon: "chevron.right")
+                    }
                 }
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+                    let dx = value.translation.width
+                    guard abs(dx) > abs(value.translation.height),
+                          let next = dx < 0 ? position.next : position.previous else { return }
+                    choose(next)
+                })
                 let card = visible[position.index]
                 decision(card, position: position).id(card.version)
             } else {
@@ -57,10 +69,12 @@ public struct WorkDecisionDeck: View {
                 Text(card.agent + " · " + card.packName)
                     .font(.subheadline.weight(.semibold)).foregroundStyle(palette.accent).lineLimit(1)
                 Spacer()
-                if position.count > 1 {
-                    step("Previous", id: position.previous, icon: "chevron.left")
-                    step("Next", id: position.next, icon: "chevron.right")
-                }
+                Menu {
+                    if card.handoff != nil { Button("Hand off to Workshop") { submit(.workshop, card: card) } }
+                    if let left = card.left { Button(left.title) { submit(left, card: card) } }
+                    Button("Open chat") { open(card) }
+                } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                .accessibilityLabel("Assignment actions")
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text(card.title).font(WolfpackType.font(20, relativeTo: .title3, weight: .semibold)).lineLimit(2)
@@ -71,21 +85,17 @@ public struct WorkDecisionDeck: View {
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             .onTapGesture(count: 2) { open(card) }
             HStack {
-                if let failure {
-                    Button(failure.action.retryTitle) { submit(failure.action, card: card) }
-                } else if card.handoff != nil {
-                    Button("Workshop") { submit(.workshop, card: card) }
-                }
-                if failure == nil, let left = card.left {
-                    Button(left.title) { submit(left, card: card) }
+                if card.at > 0 {
+                    Label(Date(timeIntervalSince1970: card.at / 1000).formatted(date: .abbreviated, time: .omitted),
+                          systemImage: "calendar").font(.caption).foregroundStyle(palette.quiet)
                 }
                 Spacer(minLength: 0)
-                Button("Open chat") { open(card) }
+                if let failure { Button(failure.action.retryTitle) { submit(failure.action, card: card) } }
             }
             .font(.subheadline.weight(.semibold)).buttonStyle(.borderless).tint(palette.accent)
             .frame(minHeight: 44)
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading).frame(height: 254)
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 180)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(palette.line).allowsHitTesting(false) }
         .contentShape(Rectangle())
@@ -96,8 +106,12 @@ public struct WorkDecisionDeck: View {
     }
 
     private func step(_ label: String, id: String?, icon: String) -> some View {
-        Button { selected = id } label: { Image(systemName: icon).frame(width: 44, height: 44) }
+        Button { if let id { choose(id) } } label: { Image(systemName: icon).frame(width: 44, height: 44) }
             .buttonStyle(.plain).disabled(id == nil).accessibilityLabel(label + " assignment")
+    }
+
+    private func choose(_ id: String) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { selected = id }
     }
 
     private func submit(_ action: DeckAction, card: MobileWork.Decision) {

@@ -30,6 +30,7 @@ public struct CommandCenterHome: Decodable, Sendable {
         public let packName: String
         public let thread: String
         public let agent: String
+        public let avatarKey: String?
         public let title: String
         public let summary: String?
         public let event: String?

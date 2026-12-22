@@ -246,6 +246,7 @@ test('Work keeps actionable versions and exact result destinations across Packs'
   const feed = await globalCommands(context,'commandCenterHome',{home:true,workSummaries:true,activityFeed:true,workFeed:true})
   const {deck,work}:Awaited<ReturnType<typeof commandCenterHome>> = feed
   const active=work.find(row=>row.id===running)!
+  assert.equal(active.avatarKey,north.one('select owner from tasks where id=?',running).owner)
   assert.equal(active.event,update)
   assert.equal(active.summary,'Checking the latest build.')
   assert.equal(active.at,north.one('select at from events where id=?',update).at)

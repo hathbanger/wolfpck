@@ -27,7 +27,7 @@ test('all product marks derive from the approved vector and retain transparent c
     assert.equal(alpha(256, 180), 255)
     assert.equal(alpha(0, 0), 0)
   }
-  assert.deepEqual(read('ios/WolfpackUI/Sources/WolfpackUI/Resources/ProductMark.png'),read('brand/wolfpack-product-master.png'))
+  assert.deepEqual(read('ios/WolfpackUI/Sources/WolfpackUI/Resources/Brand.xcassets/ProductMark.imageset/ProductMark.png'),read('brand/wolfpack-product-master.png'))
 })
 
 test('both native menu bars use the exact approved 1x and Retina templates', async () => {

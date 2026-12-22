@@ -228,7 +228,11 @@ struct MobileHomeView: View {
                         }
                         if directory.packs.isEmpty {
                             if navigation == nil && error == nil {
-                                WolfpackLoadingLine("Loading Packs", palette: palette)
+                                VStack(spacing: 12) {
+                                    WolfpackBrandMark(color: palette.ink).frame(width: 62, height: 62)
+                                    WolfpackLoadingLine("Loading Packs", palette: palette)
+                                }
+                                .frame(maxWidth: .infinity)
                             } else {
                                 Text("No Packs yet").foregroundStyle(palette.quiet)
                             }

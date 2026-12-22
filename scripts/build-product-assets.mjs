@@ -99,7 +99,7 @@ for (const scale of ['', '@2x']) {
     copyFileSync(join(root, `brand/wolfpackTemplate${scale}.png`), join(root, directory, `wolfpackTrayTemplate${scale}.png`))
   }
 }
-copyFileSync(join(root, 'brand/wolfpack-product-master.png'), join(root, 'ios/WolfpackUI/Sources/WolfpackUI/Resources/ProductMark.png'))
+copyFileSync(join(root, 'brand/wolfpack-product-master.png'), join(root, 'ios/WolfpackUI/Sources/WolfpackUI/Resources/Brand.xcassets/ProductMark.imageset/ProductMark.png'))
 for (const size of [192, 512]) png(`public/icons/wolfpack-${size}.png`, dockIcon(size))
 png('public/icons/wolfpack-maskable-512.png', maskableIcon(512))
 png('public/icons/apple-touch-icon.png', themedIcon(180, null, [ink, ink]))

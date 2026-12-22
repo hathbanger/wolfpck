@@ -6,6 +6,7 @@ import type { Pack } from './store.ts'
 type Report = {
   id: string
   kind: 'page' | 'owner' | 'council'
+  category?: 'page' | 'plan' | 'report'
   title: string
   pack: string
   packName: string
@@ -17,22 +18,37 @@ type Report = {
 }
 
 // Called only from the admin command. Report contents are fetched when the owner opens one.
-export function mobileReports(packs: Iterable<Pack>): Report[] {
+export function mobileReports(packs: Iterable<Pack>, library = false): Report[] {
   const reports: Report[] = []
   for (const p of packs) {
     const pack = { pack: p.id, packName: String(p.one('select name from pack').name) }
     const base = packPageAccess(p)
-    const published =
-      p.rows(`select g.token,g.title,g.access,g.published,a.name from pages g join active_agents a on a.id=g.member
+    const category = library
+      ? `case
+      when json_extract(g.body,'$.plan') is not null then 'plan'
+      when exists(select 1 from routine_leadership_deliveries d where d.task=g.task and d.token=g.token)
+        or exists(select 1 from owner_report_pages r join events e on e.task=r.task and e.author=g.member
+          where r.task=g.task and json_extract(e.body,'$.ownerPage')=r.id
+            and instr(coalesce(json_extract(e.body,'$.text'),''),g.token)>0) then 'report'
+      else 'page' end`
+      : "'page'"
+    const candidates = `select g.token,g.title,g.access,g.published,g.rowid ordinal,a.name,${category} category
+      from pages g join active_agents a on a.id=g.member
       where g.revoked is null and not expired_task(g.task)
-        and json_extract(g.body,'$.plan') is null and json_extract(g.body,'$.poll') is null
-        and not exists(select 1 from watering_holes h where h.page=g.token)
-      order by g.published desc,g.rowid desc limit 25`)
+        ${library ? '' : "and json_extract(g.body,'$.plan') is null"} and json_extract(g.body,'$.poll') is null
+        and not exists(select 1 from watering_holes h where h.page=g.token)`
+    const published = p.rows(
+      library
+        ? `select * from (select *,row_number() over(partition by category order by published desc,ordinal desc) pos
+        from (${candidates})) where pos<=25`
+        : `${candidates} order by published desc,ordinal desc limit 25`,
+    )
     for (const row of published)
       reports.push({
         ...pack,
         id: row.token,
         kind: 'page',
+        ...(library && { category: row.category }),
         title: row.title,
         author: row.name,
         at: row.published,
@@ -77,5 +93,13 @@ export function mobileReports(packs: Iterable<Pack>): Report[] {
         thread: row.thread,
       })
   }
-  return reports.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id)).slice(0, 25)
+  const latest = reports.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
+  if (!library) return latest.slice(0, 25)
+  const counts = new Map<string, number>()
+  return latest.filter((row) => {
+    const category = row.category ?? 'report'
+    const count = counts.get(category) ?? 0
+    counts.set(category, count + 1)
+    return count < 25
+  })
 }
