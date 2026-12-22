@@ -388,6 +388,9 @@ public struct WolfpackChat: View {
     private let entries: [WolfpackChatEntry]
     private let personalWork: [WolfpackChatWorkItem]?
     @State private var expandsWork = false
+    @State private var selectedAssignment: String?
+    @State private var handedOffAssignments: Set<String> = []
+    @State private var showsWorkUpdates = false
     private let theme: String
     private let packColor: String?
     private let backTitle: String
@@ -587,6 +590,7 @@ public struct WolfpackChat: View {
             }
             VStack(spacing: 0) {
                 header(palette)
+                    .fixedSize(horizontal: false, vertical: expandsWork)
                 if let personalWork {
                     workSummary(personalWork, palette: palette)
                 }
@@ -907,12 +911,12 @@ public struct WolfpackChat: View {
             menuContents(menu, palette: palette)
         })
         .background {
-            if chatMenu != nil || showsPhotoPicker || showsFilePicker || showsHiddenMessages || showsDraftEditor || designReview != nil {
+            if chatMenu != nil || showsPhotoPicker || showsFilePicker || showsHiddenMessages || showsDraftEditor || designReview != nil || showsWorkUpdates {
                 NavigationPanExclusion().allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .transformEnvironment(\.chatGesturesCovered) {
-            $0 = $0 || chatMenu != nil || showsPhotoPicker || showsFilePicker
+            $0 = $0 || chatMenu != nil || showsPhotoPicker || showsFilePicker || showsWorkUpdates
         }
         .onChange(of: showsMembers) { _, open in
             if open {
@@ -1370,13 +1374,20 @@ public struct WolfpackChat: View {
         let title = work.isEmpty ? "Work history" : "\(work.count) " + (work.count == 1 ? "assignment" : "assignments")
         let summary = ([title] + (counts.isEmpty ? [] : [counts.joined(separator: ", ")])).joined(separator: " · ")
         let target = (searchLocation ?? location)?.entry
+        let linkedID = target.flatMap { entry in work.first { $0.id == entry || $0.failure?.id == entry }?.id }
+        let ids = work.map(\.id)
         return Group {
             if !work.isEmpty || !updates.isEmpty {
                 VStack(spacing: 0) {
-                    Button {
-                        withAnimation(.easeOut(duration: 0.25)) { expandsWork.toggle() }
-                    } label: {
-                        VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        Button {
+                            composerFocused = false
+                            if work.isEmpty {
+                                showsWorkUpdates = true
+                            } else {
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { expandsWork.toggle() }
+                            }
+                        } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "tray")
                                     .overlay(alignment: .topTrailing) {
@@ -1384,73 +1395,117 @@ public struct WolfpackChat: View {
                                             Circle().fill(palette.accent).frame(width: 6, height: 6).offset(x: 3, y: -2)
                                         }
                                     }
-                                Text(summary).fixedSize(horizontal: false, vertical: true)
+                                Text(typeSize.isAccessibilitySize ? title : summary)
+                                    .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
+                                    .minimumScaleFactor(0.8)
+                                    .accessibilityLabel(summary)
                                 Spacer(minLength: 4)
-                                Image(systemName: "chevron.down")
-                                    .rotationEffect(.degrees(expandsWork ? 180 : 0))
+                                Image(systemName: work.isEmpty ? "chevron.right" : "chevron.down")
+                                    .rotationEffect(.degrees(expandsWork && !work.isEmpty ? 180 : 0))
                             }
                             .frame(minHeight: 44)
-                            if !work.isEmpty {
-                                AssignmentPulse(items: work, palette: palette)
-                                    .padding(.bottom, 8)
-                            }
+                            .contentShape(Rectangle())
                         }
-                        .contentShape(Rectangle())
+                        .accessibilityIdentifier("personal-work-summary")
+                        .accessibilityHint(expandsWork && !work.isEmpty ? "Hide work" : "Show work")
+                        if expandsWork && !updates.isEmpty && !work.isEmpty {
+                            Button {
+                                showsWorkUpdates = true
+                            } label: {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Work updates")
+                        }
                     }
                     .buttonStyle(.plain)
                     .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(palette.quiet)
-                    .accessibilityIdentifier("personal-work-summary")
-                    .accessibilityHint(expandsWork ? "Hide work" : "Show work")
-                    if expandsWork {
-                        ScrollViewReader { reader in
-                            ScrollView {
-                                LazyVStack(alignment: .leading, spacing: 12) {
-                                    ForEach(work) { item in
-                                        let destination = item.destination.flatMap { id in entries.contains(where: { $0.id == id }) ? id : nil }
-                                        AssignmentCard(item: item, question: question(for: item), palette: palette,
-                                                       answer: actions.answerQuestion, recover: actions.recover,
-                                                       handOff: actions.handOffAssignment,
-                                                       open: destination.map { destination in {
-                                                           expandsWork = false
-                                                           returnsToWork = true
-                                                           searchLocation = .init(entry: destination)
-                                                       } } ?? item.taskID.flatMap { id in actions.viewTask.map { view in { view(id) } } },
-                                                       instructionControl: item.progress.map { progress in
-                                                           AnyView(addInstructionControl(progress: progress, taskID: item.taskID, palette: palette))
-                                                       })
-                                        .id(item.id)
-                                    }
-                                    if !updates.isEmpty {
-                                        Text("Work updates")
-                                            .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
-                                            .foregroundStyle(palette.quiet)
-                                    }
-                                    ForEach(updates) { entry in
-                                        row(entry, palette: palette, isLatestReply: false)
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                                .padding(.bottom, 8)
-                            }
-                            .frame(maxHeight: 540)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                            .task(id: target) {
-                                if let target, let item = work.first(where: { $0.id == target || $0.failure?.id == target }) {
-                                    reader.scrollTo(item.id, anchor: .top)
-                                }
+                    if !work.isEmpty {
+                        AssignmentPulse(items: work, palette: palette)
+                            .padding(.bottom, 8)
+                    }
+                    if expandsWork, let position = AssignmentDeckPosition(ids, selected: selectedAssignment) {
+                        AssignmentStack(ids: ids, position: position, palette: palette, select: selectAssignment) { page, locked in
+                            assignmentCard(work[page.index], position: page, palette: palette, browsingLocked: locked)
+                        }
+                        .id(position.id)
+                        .background {
+                            // Keep the screen edge for Chats, and the card interior for browsing.
+                            if position.count > 1 {
+                                NavigationPanExclusion(openingOnly: true)
+                                    .padding(.leading, max(0, ChatSwipe.edgeWidth - transcriptHorizontalInset))
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
                             }
                         }
+                        .transition(reduceMotion ? .identity : .asymmetric(
+                            insertion: .scale(scale: 0.95, anchor: .bottom).combined(with: .opacity),
+                            removal: .opacity))
                     }
                 }
                 .padding(.horizontal, transcriptHorizontalInset)
                 .background(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
-                .onChange(of: target, initial: true) { _, target in
-                    if let target, work.contains(where: { $0.id == target || $0.failure?.id == target }) {
-                        expandsWork = true
+                .sheet(isPresented: $showsWorkUpdates) { workUpdates(updates, palette: palette) }
+            }
+        }
+        .onChange(of: ids, initial: true) { previous, current in
+            selectedAssignment = AssignmentDeckPosition(current, selected: selectedAssignment, replacing: previous)?.id
+            handedOffAssignments.formIntersection(current)
+            if current.isEmpty { expandsWork = false }
+        }
+        .onChange(of: linkedID == nil ? nil : (searchLocation ?? location), initial: true) { _, _ in
+            guard let id = linkedID, !returnsToWork else { return }
+            selectedAssignment = id
+            expandsWork = true
+        }
+        .onChange(of: composerFocused) { _, focused in
+            if focused { expandsWork = false }
+        }
+        .onChange(of: instructionTarget?.id) { _, id in
+            if id != nil { expandsWork = false }
+        }
+    }
+
+    private func selectAssignment(_ id: String) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { selectedAssignment = id }
+    }
+
+    private func assignmentCard(_ item: WolfpackChatWorkItem, position: AssignmentDeckPosition,
+                                palette: WolfpackPalette, browsingLocked: Binding<Bool>) -> some View {
+        let destination = item.destination.flatMap { id in entries.contains(where: { $0.id == id }) ? id : nil }
+        return AssignmentCard(item: item, question: question(for: item), palette: palette,
+                              position: position, select: selectAssignment, browsingLocked: browsingLocked,
+                              handedOffAssignments: $handedOffAssignments,
+                              answer: actions.answerQuestion, recover: actions.recover,
+                              handOff: actions.handOffAssignment,
+                              open: destination.map { destination in {
+                                  expandsWork = false
+                                  returnsToWork = true
+                                  searchLocation = .init(entry: destination)
+                              } } ?? item.taskID.flatMap { id in actions.viewTask.map { view in { view(id) } } },
+                              instructionControl: item.progress.map { progress in
+                                  AnyView(addInstructionControl(progress: progress, taskID: item.taskID, palette: palette))
+                              })
+    }
+
+    private func workUpdates(_ updates: [WolfpackChatEntry], palette: WolfpackPalette) -> some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(updates) { entry in
+                        row(entry, palette: palette, isLatestReply: false)
                     }
                 }
+                .padding()
             }
+            .background(palette.canvas)
+            .navigationTitle("Work updates")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsWorkUpdates = false } } }
         }
     }
 

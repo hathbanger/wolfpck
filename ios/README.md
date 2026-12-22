@@ -135,6 +135,8 @@ For a message that hasn’t started sending, open **Edit** to revise it or choos
 
 When stuck work needs you, **Pack Home → Team** shows **Clear the deck · N need you** above the agent list. Each card leads with the question or reason work stopped. Choose a suggested answer or write your own. **Task details** shows the original request, the last reply, and any unconfirmed actions. Swipe right or tap **Resume** to retry. If an outside action still needs checking, the card links to the chat. Swipe left or tap **Drop** to cancel the task with a note, and use **Undo** to restore it. **Recently cleared** keeps seven days of restore history. Wolfpack can clear old watch checks after a later check verifies completion or records the same failure, while keeping pending decisions and uncertain actions available to review.
 
+In a one-on-one chat, tap the assignments summary above the messages to see one card at a time. Swipe left for the next assignment, swipe right for the previous one, or use the arrows. Browsing leaves every task unchanged. Tap **Details** for the full text and answer choices, or the history icon for **Work updates**.
+
 **Work → Needs attention** opens interrupted replies and blocked tasks in their chats. Use **Retry reply** or **Resume task** on the failure, with your current draft still in the composer.
 
 Tap **+** on a task’s activity line to redirect that task. Chat keeps your separate message draft. The activity line shows when Wolfpack saves the instruction and when the worker picks it up. If the server response drops, **Check delivery** looks for a receipt without sending a second instruction.

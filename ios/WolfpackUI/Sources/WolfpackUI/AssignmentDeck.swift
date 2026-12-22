@@ -1,4 +1,5 @@
 import SwiftUI
+import WolfpackKit
 
 enum AssignmentTone: Equatable {
     case working, waiting, input, attention, review
@@ -68,10 +69,75 @@ struct AssignmentPulse: View {
     }
 }
 
+struct AssignmentStack<Card: View>: View {
+    let ids: [String]
+    let position: AssignmentDeckPosition
+    let palette: WolfpackPalette
+    let select: (String) -> Void
+    let card: (AssignmentDeckPosition, Binding<Bool>) -> Card
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offset: CGFloat = 0
+    @State private var browsingLocked = false
+
+    var body: some View {
+        card(position, $browsingLocked)
+            .rotationEffect(.degrees(Double(offset / 32)), anchor: .bottom)
+            .offset(x: offset)
+            .background {
+                if position.count > 2 { backingCard(depth: 2) }
+                if position.count > 1 { backingCard(depth: 1) }
+                // Only the front card takes touches or participates in VoiceOver.
+                if offset != 0, let id = offset > 0 ? position.previous : position.next,
+                   let behind = AssignmentDeckPosition(ids, selected: id) {
+                    card(behind, .constant(false))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .scaleEffect(0.96, anchor: .bottom)
+                }
+            }
+            .contentShape(Rectangle())
+            .modifier(pan(movingRight: true))
+            .modifier(pan(movingRight: false))
+            .padding(.bottom, position.count > 1 ? 24 : 12)
+    }
+
+    private func backingCard(depth: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 18)
+            .fill(palette.surface)
+            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(palette.line) }
+            .padding(.horizontal, depth * 10)
+            .offset(y: depth * 6)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private func pan(movingRight: Bool) -> LegacyChatPan {
+        LegacyChatPan(enabled: position.count > 1 && !browsingLocked,
+                      start: .interior, movesRight: movingRight) { distance in
+            guard !reduceMotion else { return }
+            if distance == 0 {
+                withAnimation(.snappy(duration: 0.2)) { offset = 0 }
+            } else {
+                let canMove = movingRight ? position.previous != nil : position.next != nil
+                offset = (movingRight ? distance : -distance) * (canMove ? 1 : 0.15)
+            }
+        } ended: { distance, velocity in
+            if let id = position.destination(movingRight: movingRight, distance: distance, velocity: velocity) {
+                select(id)
+            }
+        }
+    }
+}
+
 struct AssignmentCard: View {
     let item: WolfpackChatWorkItem
     let question: WolfpackChatQuestion?
     let palette: WolfpackPalette
+    let position: AssignmentDeckPosition
+    let select: (String) -> Void
+    @Binding var browsingLocked: Bool
+    @Binding var handedOffAssignments: Set<String>
     let answer: ((WolfpackChatQuestion, String) async throws -> Void)?
     let recover: ((WolfpackChatFailure.Recovery) async throws -> Void)?
     let handOff: ((String, String?) async throws -> Void)?
@@ -79,46 +145,52 @@ struct AssignmentCard: View {
     let instructionControl: AnyView?
 
     @State private var pending: String?
+    @State private var showsDetails = false
     @State private var composing = false
     @State private var note = ""
-    @State private var handedOff = false
     @State private var error: String?
     @FocusState private var noteFocused: Bool
 
     private var tone: AssignmentTone { AssignmentTone(item) }
+    private var handedOff: Bool { handedOffAssignments.contains(item.id) }
     private var failure: WolfpackChatFailure? {
         if case .failure(let failure) = item.failure?.content { return failure }
         return nil
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-            Text(item.title)
-                .font(WolfpackType.font(19, relativeTo: .title3, weight: .semibold))
-                .foregroundStyle(palette.ink)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-            details
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 0) {
+                status
+                Spacer(minLength: 4)
+                if position.count > 1 {
+                    navigationButton(right: false)
+                    Text("\(position.index + 1) / \(position.count)")
+                        .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.quiet)
+                        .accessibilityLabel("Assignment \(position.index + 1) of \(position.count)")
+                    navigationButton(right: true)
+                }
+            }
+            .frame(height: 44)
+            .padding(.trailing, -10)
+            preview
             if handedOff {
                 Label("Workshop has it. You’ll hear back here.", systemImage: "checkmark.seal.fill")
                     .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
                     .foregroundStyle(palette.accent)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .frame(minHeight: 44)
             } else {
-                choices
-                footer
-                if composing { handOffComposer.transition(.opacity.combined(with: .move(edge: .top))) }
+                choices(compact: true)
             }
-            if let error {
-                Text(error)
-                    .font(WolfpackType.font(13, relativeTo: .footnote))
-                    .foregroundStyle(AssignmentTone.attention.color(palette))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            footer
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity)
+        .frame(height: 254)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .background {
             RoundedRectangle(cornerRadius: 18)
                 .fill(palette.surface)
@@ -130,32 +202,109 @@ struct AssignmentCard: View {
                 }
         }
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(palette.line).allowsHitTesting(false) }
-        .animation(.easeOut(duration: 0.22), value: composing)
-        .animation(.easeOut(duration: 0.22), value: handedOff)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("assignment-card-" + item.id)
+        .onChange(of: showsDetails || pending != nil) { _, value in browsingLocked = value }
+        .sheet(isPresented: $showsDetails, onDismiss: { composing = false }) { detailSheet }
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Circle().fill(tone.color(palette)).frame(width: 7, height: 7)
-                Text(tone.label(item).uppercased())
-                    .font(WolfpackType.font(11, relativeTo: .caption2, weight: .semibold))
-                    .tracking(0.8)
-            }
-            .foregroundStyle(tone.color(palette))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(tone.color(palette).opacity(0.13), in: Capsule())
-            Spacer(minLength: 8)
-            if tone != .working, let started = item.progress?.startedAt {
-                Text(started, style: .relative)
-                    .font(WolfpackType.font(12, relativeTo: .caption))
-                    .foregroundStyle(palette.quiet)
-                    .monospacedDigit()
+    private func navigationButton(right: Bool) -> some View {
+        let id = right ? position.next : position.previous
+        return Button {
+            if let id { select(id) }
+        } label: {
+            Image(systemName: right ? "chevron.right" : "chevron.left")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(id == nil ? palette.quiet.opacity(0.35) : palette.accent)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(right ? "Next assignment" : "Previous assignment")
+        .disabled(id == nil || pending != nil)
+    }
+
+    private var status: some View {
+        HStack(spacing: 6) {
+            Circle().fill(tone.color(palette)).frame(width: 7, height: 7)
+            Text(tone.label(item).uppercased())
+                .font(WolfpackType.font(11, relativeTo: .caption2, weight: .semibold))
+                .tracking(0.8)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(tone.color(palette))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(tone.color(palette).opacity(0.13), in: Capsule())
+    }
+
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(item.title)
+                .font(WolfpackType.font(19, relativeTo: .title3, weight: .semibold))
+                .foregroundStyle(palette.ink)
+                .lineLimit(2)
+                .layoutPriority(1)
+            if let error {
+                Text(error).foregroundStyle(AssignmentTone.attention.color(palette))
+            } else if let question {
+                Text(question.text).foregroundStyle(palette.ink).layoutPriority(0.5)
+                if let context = question.context, !context.isEmpty {
+                    markdown(context)
+                        .font(WolfpackType.font(14, relativeTo: .subheadline))
+                        .lineLimit(2)
+                }
+            } else if let failure {
+                Text([failure.title, failure.detail].compactMap { $0 }.joined(separator: " · "))
+            } else if let progress = item.progress {
+                ActivityLine(progress: progress, palette: palette)
             }
         }
+        .font(WolfpackType.font(15, relativeTo: .subheadline))
+        .foregroundStyle(palette.quiet)
+        .lineLimit(3)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .onTapGesture { showsDetails = true }
+    }
+
+    private var detailSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if composing {
+                        Text(item.title).font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
+                        handOffComposer
+                    } else {
+                        HStack {
+                            status
+                            Spacer()
+                            if let started = item.progress?.startedAt {
+                                Text(started, style: .relative).foregroundStyle(palette.quiet)
+                            }
+                        }
+                        Text(item.title).font(WolfpackType.font(19, relativeTo: .title3, weight: .semibold))
+                        details
+                        if !handedOff { choices(compact: false) }
+                    }
+                    if let error { Text(error).foregroundStyle(AssignmentTone.attention.color(palette)) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            .background(palette.canvas)
+            .foregroundStyle(palette.ink)
+            .navigationTitle(composing ? "Hand off to Workshop" : "Assignment details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(composing ? "Not now" : "Done") { showsDetails = false }.disabled(pending != nil)
+                }
+            }
+        }
+        .interactiveDismissDisabled(pending != nil)
+        .onAppear { noteFocused = composing }
     }
 
     @ViewBuilder private var details: some View {
@@ -169,7 +318,6 @@ struct AssignmentCard: View {
                     markdown(context)
                         .font(WolfpackType.font(14, relativeTo: .subheadline))
                         .foregroundStyle(palette.quiet)
-                        .lineLimit(5)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -183,7 +331,6 @@ struct AssignmentCard: View {
                     markdown(detail)
                         .font(WolfpackType.font(14, relativeTo: .subheadline))
                         .foregroundStyle(palette.quiet)
-                        .lineLimit(5)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -193,14 +340,29 @@ struct AssignmentCard: View {
         }
     }
 
-    @ViewBuilder private var choices: some View {
+    @ViewBuilder private func choices(compact: Bool) -> some View {
         if let question, let answer, !question.answers.isEmpty, question.recordedAnswer == nil {
-            VStack(spacing: 8) {
-                ForEach(Array(zip(question.answers, question.answerLabels).prefix(3).enumerated()), id: \.offset) { index, pair in
-                    choice(pair.1, primary: index == 0, key: "answer-\(index)") {
-                        try await answer(question, pair.0)
-                    }
+            let buttons = ForEach(question.answers.indices, id: \.self) { index in
+                choice(question.answerLabels[index], primary: index == 0, key: "answer-\(index)", compact: compact) {
+                    try await answer(question, question.answers[index])
                 }
+            }
+            if compact {
+                ViewThatFits(in: .horizontal) {
+                    if question.answers.count <= 3 && !question.answerLabels.contains(where: { $0.contains(where: \.isNewline) }) {
+                        HStack(spacing: 6) { buttons }
+                    }
+                    Button { showsDetails = true } label: {
+                        Text("Review answers")
+                            .font(WolfpackType.font(15, relativeTo: .body, weight: .semibold))
+                            .foregroundStyle(palette.canvas)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 13))
+                    }
+                    .buttonStyle(AssignmentPressStyle())
+                }
+            } else {
+                VStack(spacing: 8) { buttons }
             }
         } else if let recovery = failure?.recovery, let recover {
             choice(recovery.title, primary: true, key: "recover") { try await recover(recovery) }
@@ -209,36 +371,44 @@ struct AssignmentCard: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
+            Button("Details") { showsDetails = true }
+                .frame(minHeight: 44)
+                .accessibilityLabel("Assignment details")
             if let open {
                 Button(action: open) {
-                    Label("Open", systemImage: "arrow.up.right")
+                    Image(systemName: "arrow.up.right")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .medium))
-                .foregroundStyle(palette.quiet)
-                .frame(minHeight: 44)
+                .accessibilityLabel("Open")
                 .accessibilityIdentifier("assignment-open-" + item.id)
             }
             if let instructionControl { instructionControl }
             Spacer(minLength: 0)
-            if handOff != nil, item.taskID != nil, tone == .input || tone == .attention {
+            if !handedOff, handOff != nil, item.taskID != nil, tone == .input || tone == .attention {
                 Button {
-                    composing.toggle()
-                    noteFocused = composing
+                    composing = true
+                    showsDetails = true
                 } label: {
-                    Label(composing ? "Not now" : "Hand off to Workshop", systemImage: composing ? "xmark" : "arrow.triangle.turn.up.right.diamond")
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 40)
-                        .background(palette.canvas, in: Capsule())
-                        .overlay { Capsule().strokeBorder(palette.line) }
+                    ViewThatFits(in: .horizontal) {
+                        Label("Hand off to Workshop", systemImage: "arrow.triangle.turn.up.right.diamond")
+                        Label("Workshop", systemImage: "arrow.triangle.turn.up.right.diamond")
+                        Image(systemName: "arrow.triangle.turn.up.right.diamond")
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 40)
+                    .background(palette.canvas, in: Capsule())
+                    .overlay { Capsule().strokeBorder(palette.line) }
                 }
-                .buttonStyle(.plain)
-                .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
                 .foregroundStyle(palette.ink)
-                .disabled(pending != nil)
+                .accessibilityLabel("Hand off to Workshop")
                 .accessibilityIdentifier("assignment-handoff-" + item.id)
             }
         }
+        .buttonStyle(.plain)
+        .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
+        .foregroundStyle(palette.quiet)
+        .disabled(pending != nil)
     }
 
     private var handOffComposer: some View {
@@ -258,13 +428,13 @@ struct AssignmentCard: View {
                 guard let task = item.taskID, let handOff else { return }
                 let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
                 try await handOff(task, text.isEmpty ? nil : text)
-                handedOff = true
-                composing = false
+                handedOffAssignments.insert(item.id)
             }
         }
     }
 
-    private func choice(_ title: String, primary: Bool, key: String, run: @escaping () async throws -> Void) -> some View {
+    private func choice(_ title: String, primary: Bool, key: String, compact: Bool = false,
+                        run: @escaping () async throws -> Void) -> some View {
         let busy = pending == key
         return Button {
             guard pending == nil else { return }
@@ -272,23 +442,26 @@ struct AssignmentCard: View {
             error = nil
             Task {
                 defer { pending = nil }
-                do { try await run() } catch { self.error = error.localizedDescription }
+                do {
+                    try await run()
+                    showsDetails = false
+                } catch { self.error = error.localizedDescription }
             }
         } label: {
             HStack(spacing: 10) {
                 Text(title)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
+                    .fixedSize(horizontal: compact, vertical: true)
+                if !compact { Spacer(minLength: 8) }
                 if busy {
                     ProgressView().controlSize(.small).tint(primary ? palette.canvas : palette.accent)
-                } else {
+                } else if !compact {
                     Image(systemName: "arrow.right").font(.system(size: 13, weight: .semibold))
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: compact ? .center : .leading)
             .background(primary ? palette.accent : palette.canvas, in: RoundedRectangle(cornerRadius: 13))
             .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(primary ? .clear : palette.line) }
             .contentShape(RoundedRectangle(cornerRadius: 13))
