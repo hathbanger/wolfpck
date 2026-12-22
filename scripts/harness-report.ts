@@ -1,0 +1,217 @@
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { parseArgs } from 'node:util'
+import { pathToFileURL } from 'node:url'
+
+type Counts = Record<string, number>
+const day = 86_400_000
+// Older releases recorded one sentence for every unexpected failure.
+const unexplained = /^Provider unavailable\. Inspect|hit an internal Wolfpack error/
+const malformed = /^(?:Correct ([\w.]+) input \((.*)\)|Check the input fields)/s
+
+const add = (counts: Counts, key: string, n = 1) => {
+  counts[key] = (counts[key] ?? 0) + n
+}
+const share = (part: number, whole: number) => (whole ? Math.round((1000 * part) / whole) / 10 : 0)
+
+/** Counts how tool calls and model turns ended. Reads outcomes, tool names and field names, never messages or inputs. */
+export function harnessReport(root: string, options: { days?: number; now?: number } = {}) {
+  const now = options.now ?? Date.now()
+  const since = now - (options.days ?? 14) * day
+  const skipped: string[] = []
+  const outcomes: Counts = {},
+    failedTools: Counts = {},
+    unexplainedTools: Counts = {},
+    fields: Counts = {},
+    edits: Counts = {}
+  const calls: Counts = {},
+    turns: Record<string, { turns: number; input: number; cached: number; output: number }> = {}
+  let packs = 0,
+    rejected = 0,
+    fingerprinted = 0,
+    repeated = 0,
+    budgetStops = 0,
+    accessDenied = 0,
+    githubLimited = 0
+  for (const id of readdirSync(join(root, 'packs'))) {
+    const file = join(root, 'packs', id, 'state.sqlite')
+    if (!existsSync(file)) {
+      skipped.push('no Pack database')
+      continue
+    }
+    let db: DatabaseSync | undefined
+    try {
+      db = new DatabaseSync(file, { readOnly: true, timeout: 5000 })
+      const tables = new Set(
+        db
+          .prepare("select name from sqlite_master where type='table'")
+          .all()
+          .map((row) => row.name),
+      )
+      if (!tables.has('kit_activity') || !tables.has('toolkit_failures')) {
+        skipped.push('no tool history')
+        continue
+      }
+      const scoped = tables.has('dexter_scopes')
+      const seen = new Set<string>()
+      const rows = db
+        .prepare(
+          `select a.run,a.tool,a.outcome,f.detail,${scoped ? 's.scope' : 'null'} scope from kit_activity a
+        left join toolkit_failures f on f.invocation=a.id ${scoped ? 'left join dexter_scopes s on s.invocation=a.id' : ''}
+        where a.at>=? and a.at<? order by a.at`,
+        )
+        .iterate(since, now) as Iterable<Record<string, string | null>>
+      for (const { run, tool, outcome, detail, scope } of rows) {
+        add(outcomes, outcome!)
+        add(calls, tool!)
+        if (tool === 'workspace.edit') add(edits, outcome!)
+        if (outcome === 'ok' || outcome === 'cancelled') continue
+        add(failedTools, tool!)
+        const text = detail ?? ''
+        if (unexplained.test(text)) add(unexplainedTools, tool!)
+        if (/^GitHub denied this read/.test(text)) accessDenied++
+        if (/reached its request limit/.test(text)) githubLimited++
+        const input = malformed.exec(text)
+        if (input) {
+          rejected++
+          for (const part of (input[2] ?? '').split('. ').filter(Boolean)) {
+            const field = /^([\w.[\]]+) (.*)$/.exec(part)
+            if (field) add(fields, `${input[1]} ${field[1].replace(/\d+/g, '#')}: ${field[2].split(/[(;]/)[0].trim()}`)
+          }
+        }
+        if (scope) {
+          fingerprinted++
+          const key = run + '\0' + tool + '\0' + scope
+          if (seen.has(key)) repeated++
+          seen.add(key)
+        }
+      }
+      budgetStops += Number(
+        db
+          .prepare(
+            `select count(*) n from events where at>=? and at<? and kind='error'
+        and body like '%model-call or runtime budget%'`,
+          )
+          .get(since, now)!.n,
+      )
+      if (tables.has('model_usage'))
+        for (const row of db
+          .prepare(
+            `select provider,count(*) turns,sum(input) input,sum(cached) cached,sum(output) output
+          from model_usage where at>=? and at<? group by provider`,
+          )
+          .all(since, now)) {
+          const total = (turns[String(row.provider)] ??= { turns: 0, input: 0, cached: 0, output: 0 })
+          for (const key of ['turns', 'input', 'cached', 'output'] as const) total[key] += Number(row[key] ?? 0)
+        }
+      packs++
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'ERR_SQLITE_ERROR') throw error
+      skipped.push((error as Error).message)
+    } finally {
+      db?.close()
+    }
+  }
+  const total = Object.values(calls).reduce((sum, n) => sum + n, 0)
+  const failed = Object.values(failedTools).reduce((sum, n) => sum + n, 0)
+  const vague = Object.values(unexplainedTools).reduce((sum, n) => sum + n, 0)
+  const editTotal = Object.values(edits).reduce((sum, n) => sum + n, 0)
+  return {
+    from: new Date(since).toISOString(),
+    to: new Date(now).toISOString(),
+    packs,
+    skipped,
+    calls: total,
+    failed,
+    failedPercent: share(failed, total),
+    outcomes,
+    unexplained: { total: vague, tools: unexplainedTools },
+    rejectedInputs: { total: rejected, percent: share(rejected, total), fields },
+    edits: { total: editTotal, ok: edits.ok ?? 0, notOkPercent: share(editTotal - (edits.ok ?? 0), editTotal) },
+    repeatedFailures: { fingerprinted, repeated, percent: share(repeated, fingerprinted) },
+    github: { limited: githubLimited, accessDenied },
+    budgetStops,
+    tools: Object.fromEntries(
+      Object.entries(failedTools).map(([tool, n]) => [tool, { failed: n, calls: calls[tool] }]),
+    ),
+    models: turns,
+  }
+}
+
+export function reportMarkdown(report: ReturnType<typeof harnessReport>) {
+  const top = (counts: Counts, n = 10) =>
+    Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, n)
+      .map(([key, value]) => `| ${key} | ${value.toLocaleString('en-US')} |`)
+      .join('\n') || '| None | 0 |'
+  const n = (value: number) => value.toLocaleString('en-US')
+  return `# Harness report
+
+${report.from.slice(0, 10)} to ${report.to.slice(0, 10)}, ${report.packs} Packs${report.skipped.length ? `, ${report.skipped.length} skipped (${[...new Set(report.skipped)].join('; ')})` : ''}.
+
+| Measure | Value |
+| --- | --- |
+| Tool calls | ${n(report.calls)} |
+| Not completed, excluding cancelled | ${n(report.failed)} (${report.failedPercent}%) |
+| Rejected inputs | ${n(report.rejectedInputs.total)} (${report.rejectedInputs.percent}%) |
+| Unexplained failures | ${n(report.unexplained.total)} |
+| Homebase edits not applied | ${n(report.edits.total - report.edits.ok)} of ${n(report.edits.total)} (${report.edits.notOkPercent}%) |
+| Same call failing again in one run | ${n(report.repeatedFailures.repeated)} of ${n(report.repeatedFailures.fingerprinted)} (${report.repeatedFailures.percent}%) |
+| GitHub request limit reached | ${n(report.github.limited)} |
+| GitHub access denied | ${n(report.github.accessDenied)} |
+| Jobs stopped by their budget | ${n(report.budgetStops)} |
+
+## Rejected input fields
+
+| Field and rule | Count |
+| --- | --- |
+${top(report.rejectedInputs.fields)}
+
+## Unexplained failures by tool
+
+| Tool | Count |
+| --- | --- |
+${top(report.unexplained.tools)}
+
+## Tools with the most failures
+
+| Tool | Failed | Calls |
+| --- | --- | --- |
+${Object.entries(report.tools)
+  .sort((a, b) => b[1].failed - a[1].failed)
+  .slice(0, 12)
+  .map(([tool, row]) => `| ${tool} | ${n(row.failed)} | ${n(row.calls)} |`)
+  .join('\n')}
+
+## Model turns
+
+| Provider | Turns | Input tokens | Cached | Output tokens |
+| --- | --- | --- | --- | --- |
+${Object.entries(report.models)
+  .sort((a, b) => b[1].input - a[1].input)
+  .map(
+    ([provider, row]) =>
+      `| ${provider} | ${n(row.turns)} | ${n(row.input)} | ${share(row.cached, row.input)}% | ${n(row.output)} |`,
+  )
+  .join('\n')}
+`
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const { values } = parseArgs({
+    options: {
+      root: { type: 'string' },
+      days: { type: 'string', default: '14' },
+      json: { type: 'boolean', default: false },
+    },
+  })
+  const days = Number(values.days)
+  if (!values.root || !(days > 0)) {
+    console.error('Usage: node scripts/harness-report.ts --root <profile folder> [--days 14] [--json]')
+    process.exit(2)
+  }
+  const report = harnessReport(values.root, { days })
+  console.log(values.json ? JSON.stringify(report, null, 2) : reportMarkdown(report))
+}

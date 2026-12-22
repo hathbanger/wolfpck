@@ -1,0 +1,82 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Pack } from '../runtime/store.ts'
+import { harnessReport, reportMarkdown } from '../scripts/harness-report.ts'
+
+test('the harness report counts outcomes by cause and leaves private text out', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'wp-harness-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const id = randomUUID()
+  const p = new Pack(join(root, 'packs'), id, 'Fixture')
+  mkdirSync(join(root, 'packs', randomUUID()))
+  const now = Date.now()
+  const call = (
+    tool: string,
+    outcome: string,
+    detail?: string,
+    options: { run?: string; scope?: string; at?: number } = {},
+  ) => {
+    const invocation = randomUUID()
+    p.run(
+      "insert into kit_activity(id,actor,profile,session,run,root,tool,provider,config,at,outcome) values(?,'agent','default','s',?,'r',?,'core',1,?,?)",
+      invocation,
+      options.run ?? 'run-1',
+      tool,
+      options.at ?? now - 1000,
+      outcome,
+    )
+    if (detail) p.run("insert into toolkit_failures(invocation,kind,detail) values(?,'runtime',?)", invocation, detail)
+    if (options.scope) p.run('insert into dexter_scopes values(?,?)', invocation, options.scope)
+  }
+  p.run('create table if not exists dexter_scopes(invocation text primary key, scope text not null)')
+  call('source.read', 'ok')
+  call('source.read', 'cancelled')
+  call('source.read', 'ok', undefined, { at: now - 20 * 86_400_000 })
+  call('workspace.edit', 'ok')
+  call('workspace.edit', 'failed', 'The patch does not match private-file.ts')
+  call(
+    'github.watch',
+    'failed',
+    'Correct github.watch input (dependency exceeds the limit of 420 characters (sent 500). task expects UUID)',
+  )
+  call(
+    'github.pull_request',
+    'failed',
+    'Provider unavailable. Inspect the source, runtime, or provider settings and retry.',
+  )
+  call(
+    'github.pull_request',
+    'failed',
+    'github.pull_request hit an internal Wolfpack error (TypeError). Continue another way.',
+  )
+  call(
+    'github.pull_request',
+    'limited',
+    'GitHub is temporarily refusing requests because the connected account reached its request limit. Wait a few minutes.',
+  )
+  call('github.repository', 'denied', 'GitHub denied this read for example/private-repo.')
+  for (const run of ['run-1', 'run-1', 'run-2'])
+    call('computer.run', 'failed', 'private command output', { run, scope: 'same' })
+  p.db.close()
+
+  const report = harnessReport(root, { now })
+  assert.equal(report.packs, 1)
+  assert.deepEqual(report.skipped, ['no Pack database'])
+  assert.equal(report.calls, 12)
+  assert.equal(report.failed, 9)
+  assert.deepEqual(report.rejectedInputs.fields, {
+    'github.watch dependency: exceeds the limit of 420 characters': 1,
+    'github.watch task: expects UUID': 1,
+  })
+  assert.equal(report.rejectedInputs.total, 1)
+  assert.deepEqual(report.unexplained, { total: 2, tools: { 'github.pull_request': 2 } })
+  assert.deepEqual(report.edits, { total: 2, ok: 1, notOkPercent: 50 })
+  assert.deepEqual(report.repeatedFailures, { fingerprinted: 3, repeated: 1, percent: 33.3 })
+  assert.deepEqual(report.github, { limited: 1, accessDenied: 1 })
+  assert.equal(harnessReport(root, { now, days: 30 }).calls, 13)
+  assert.doesNotMatch(JSON.stringify(report) + reportMarkdown(report), /private/)
+})
