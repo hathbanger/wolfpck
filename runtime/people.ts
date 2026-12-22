@@ -12,6 +12,8 @@ export type PlanGrant = typeof planGrants[number]
 export const personMembership = z.strictObject({
   pack: z.uuid(),
   plans: z.array(z.enum(planGrants)).max(4).optional(),
+  // Noted by an agent or a shared-page visit, not added by the owner: opens no Pack pages.
+  guest: z.boolean().optional(),
   context: z.string().trim().max(800),
   email: z.union([z.literal(''), z.email().max(254)]),
   telegram: z.string().trim().regex(/^(?:[a-zA-Z0-9_]{3,32})?$/),
@@ -186,7 +188,10 @@ export function reviewPerson(root: string, input: unknown, packs: PackChoice[]) 
         throw Error('This suggestion has already been reviewed. Reload People.')
     }
     if (review.action === 'dismiss') return {id: review.suggestion}
-    const fields = JSON.stringify(review.fields)
+    // A client that predates `guest` sends it back missing: keep what is stored.
+    const stored = review.id ? contactFields(db, review.id)?.memberships ?? [] : []
+    const fields = JSON.stringify({ ...review.fields, memberships: review.fields.memberships.map(({ guest, ...m }) =>
+      guest ?? stored.find(old => old.pack === m.pack)?.guest ? { ...m, guest: true } : m) })
     if (review.id) {
       if (!db.prepare('update people_contacts set fields=?,version=version+1 where id=? and version=?')
         .run(fields, review.id, review.version ?? 0).changes)
@@ -242,7 +247,7 @@ export function approvedPeopleInPack(root: string, pack: string) {
     return parseRows(db.prepare(`select id,version,fields from people_contacts
       where exists(select 1 from json_each(fields,'$.memberships') where json_extract(value,'$.pack')=?)
       order by lower(json_extract(fields,'$.name')),id`).all(pack) as StoredPerson[]).flatMap(person => {
-      const {pack: _pack, plans:_plans, ...contact} = person.memberships.find(item => item.pack === pack)!
+      const {pack: _pack, plans:_plans, guest:_guest, ...contact} = person.memberships.find(item => item.pack === pack)!
       return [{id:person.id,version:person.version,name:person.name, aliases:person.aliases, accounts:person.accounts ?? [], ...contact}]
     })
   } finally { db.close() }
@@ -309,9 +314,10 @@ export function rememberPerson(root: string, pack: string, raw: unknown, source:
     let person = chosen[0]
     const created = !person
     const before = new Set(person?.accounts ?? [])
-    const fill = (m: Membership) => ({ ...m, email: m.email || input.email, github: m.github || input.github, telegram: m.telegram || input.telegram })
+    // A shared-page visitor can match by display name alone, so they never add an account to a member.
+    const fill = (m: Membership) => source.source === 'self' && !m.guest ? m : ({ ...m, email: m.email || input.email, github: m.github || input.github, telegram: m.telegram || input.telegram })
     if (!person) {
-      const memberships = [{ pack, context: '', email: input.email, github: input.github, telegram: input.telegram }]
+      const memberships = [{ pack, context: '', email: input.email, github: input.github, telegram: input.telegram, guest: true }]
       const fields = personFields.parse({ name: input.person, aliases: input.aliases, accounts: mergeAccounts([], input.accounts, memberships), memberships })
       person = { id: randomUUID(), version: 1, ...fields }
       db.prepare('insert into people_contacts(id,version,fields) values(?,?,?)').run(person.id, 1, JSON.stringify(fields))
@@ -319,7 +325,7 @@ export function rememberPerson(root: string, pack: string, raw: unknown, source:
       const aliases = [...new Set([...person.aliases, ...input.aliases.filter(a => !sameValue(a, person!.name))])].slice(0, 20)
       const memberships = person.memberships.some(m => m.pack === pack)
         ? person.memberships.map(m => m.pack === pack ? fill(m) : m)
-        : [...person.memberships, fill({ pack, context: '', email: '', github: '', telegram: '' })]
+        : [...person.memberships, fill({ pack, context: '', email: '', github: '', telegram: '', guest: true })]
       const fields = personFields.parse({ name: person.name, aliases, accounts: mergeAccounts(person.accounts ?? [], input.accounts, memberships), memberships })
       if (JSON.stringify(fields) !== JSON.stringify({ name: person.name, aliases: person.aliases, accounts: person.accounts ?? [], memberships: person.memberships })) {
         db.prepare('update people_contacts set version=version+1, fields=? where id=?').run(JSON.stringify(fields), person.id)
@@ -438,7 +444,8 @@ export function claimPersonInvite(root: string, token: string, viewer: DossierVi
     db.prepare('update people_invites set claimed=?, provider=?, subject=? where id=?').run(now, viewer.provider, viewer.subject, String(invite.id))
     db.prepare(`insert into people_identities(provider,subject,person,at) values(?,?,?,?)
       on conflict(provider,subject) do update set person=excluded.person, at=excluded.at, verified=null`).run(viewer.provider, viewer.subject, String(invite.person), now)
-    const memberships = fields.memberships.map(m => ({ ...m, email: m.email || (viewer.email ?? ''), github: m.github || (viewer.login ?? '') }))
+    const memberships = fields.memberships.map(({ guest, ...m }) => ({ ...m, ...(guest && m.pack !== invite.pack ? { guest } : {}),
+      email: m.email || (viewer.email ?? ''), github: m.github || (viewer.login ?? '') }))
     const seen = [viewer.login && `github:${viewer.login}`, viewer.email && `email:${viewer.email}`].filter((a): a is string => !!a && personAccount.safeParse(a).success)
     const filled = personFields.safeParse({ ...fields, accounts: mergeAccounts(fields.accounts ?? [], seen, memberships), memberships })
     if (filled.success && JSON.stringify(filled.data) !== JSON.stringify(fields))
@@ -572,6 +579,21 @@ export function claimedIdentities(root:string,pack?:string) {
     join people_contacts c on c.id=i.person where v.claimed is not null
       and (? is null or exists(select 1 from json_each(c.fields,'$.memberships') where json_extract(value,'$.pack')=?))`)
     .all(pack ?? null,pack ?? null) as {person:string;provider:DossierViewer['provider'];subject:string}[])
+}
+
+/** The Packs whose member this signed-in account is: by a claimed invitation, or an email or GitHub login the owner saved for them. */
+export function memberPacks(root: string, viewer: DossierViewer & { emails?: string[] }): ReadonlySet<string> {
+  if (!existsSync(pathFor(root))) return new Set()
+  const emails = [viewer.email, ...(viewer.emails ?? [])].filter(Boolean).map(e => e!.toLowerCase())
+  const login = viewer.provider === 'github' ? viewer.login?.toLowerCase() : undefined
+  const claimed = new Set(claimedIdentities(root).filter(i => i.provider === viewer.provider && i.subject === viewer.subject).map(i => i.person))
+  const people = withDirectory(root, db => parseRows(db.prepare('select id,version,fields from people_contacts').all() as StoredPerson[]))
+  return new Set(people.flatMap(person => {
+    const added = person.memberships.filter(m => !m.guest)
+    const known = claimed.has(person.id) || added.some(m =>
+      !!m.email && emails.includes(m.email.toLowerCase()) || !!login && m.github.toLowerCase() === login)
+    return known ? added.map(m => m.pack) : []
+  }))
 }
 
 export function linkedPlanAgent(root:string,person:string,fingerprint:string) {

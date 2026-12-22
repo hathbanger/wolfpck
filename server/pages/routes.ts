@@ -11,7 +11,7 @@ import { pageOperation } from '../../runtime/page-interactions.ts'
 import { agentOperations } from '../../runtime/page-rooms.ts'
 import { packAlphaContacts } from '../../runtime/command-center-home.ts'
 import { pageRevision } from '../../runtime/page-work.ts'
-import { effectiveAccess } from '../../runtime/page-access.ts'
+import { effectiveAccess, openToMembers } from '../../runtime/page-access.ts'
 import type { ListedPage, ViewerAuth } from '../viewer-auth/routes.ts'
 import { pageHtml, pageJson, pageMarkdown } from './render.ts'
 import { pageCard, pagePreview, pageTags } from './share-card.ts'
@@ -73,7 +73,7 @@ export function pageStore(packsDir: string) {
         const body = pageBody.safeParse(JSON.parse(String(row.body)))
         if (!body.success) return
         return { ...body.data, token, author: String(row.author), published: Number(row.published), pack: id,
-          access: effectiveAccess(row.access, row.pack_access) }
+          access: effectiveAccess(row.access, row.pack_access), members: openToMembers(effectiveAccess(row.access, row.pack_access), body.data.confidential) }
       }
     },
     wateringHoles() {
@@ -98,10 +98,11 @@ export function pageStore(packsDir: string) {
         if (!existsSync(join(packsDir, id, 'state.sqlite'))) continue
         try {
           const pack = open(id).prepare('select name, page_access from pack limit 1').get() as { name?: string; page_access?: string } | undefined
-          const rows = open(id).prepare(`select g.token,g.published,g.access,a.name author,json_extract(g.body,'$.title') title,json_extract(g.body,'$.summary') summary
+          const rows = open(id).prepare(`select g.token,g.published,g.access,a.name author,json_extract(g.body,'$.title') title,json_extract(g.body,'$.summary') summary,json_extract(g.body,'$.confidential') confidential
             from pages g join agents a on a.id=g.member where g.revoked is null order by g.published desc limit 300`).all() as Record<string, unknown>[]
           for (const r of rows) out.push({ token: String(r.token), title: String(r.title ?? 'Untitled page'), summary: r.summary ? String(r.summary) : undefined,
-            author: String(r.author), published: Number(r.published), pack: id, packName: pack?.name ?? 'Pack', access: effectiveAccess(r.access, pack?.page_access) })
+            author: String(r.author), published: Number(r.published), pack: id, packName: pack?.name ?? 'Pack', access: effectiveAccess(r.access, pack?.page_access),
+            members: openToMembers(effectiveAccess(r.access, pack?.page_access), r.confidential) })
         } catch {
           continue
         }
@@ -162,7 +163,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
     const format = wants(req, ext)
     const restricted = page.access?.mode === 'signed-in'
     if (restricted && !auth) throw new HttpError(404, 'Not found')
-    const granted = restricted ? auth!.gate(req, res, { token, pack: page.pack!, access: page.access! }, format, pageTags(page,links.url)) : {}
+    const granted = restricted ? auth!.gate(req, res, { token, pack: page.pack!, access: page.access!, members: !!page.members }, format, pageTags(page,links.url)) : {}
     if (!granted) return
     if (!restricted) res.setHeader('access-control-allow-origin', '*')
     res.setHeader('link', `<${links.markdown}>; rel="alternate"; type="text/markdown", <${links.json}>; rel="alternate"; type="application/json"`)
@@ -191,7 +192,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
     if (!operation.success) throw new HttpError(400,'Invalid page request')
     const page = store.get(token)
     if (!auth || !command || !page?.access || !page.pack) throw new HttpError(404,'Page unavailable')
-    const actor = auth.participant(req,page.access)
+    const actor = auth.participant(req,{ pack:page.pack, access:page.access, members:!!page.members })
     if (!actor) throw new HttpError(403,'Sign in to participate')
     if (operation.data.action === 'close' && !actor.owner) throw new HttpError(403,'Owner only')
     let state: unknown
@@ -199,7 +200,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
       state = await command('hostedPageInteract',{ pack:page.pack, id:token, ...actor, operation:operation.data })
     } catch { throw new HttpError(409,'Could not complete the request. Refresh the page and try again.') }
     const current = store.get(token)
-    const active = current?.access && auth.participant(req,current.access)
+    const active = current?.access && auth.participant(req,{ pack:page.pack, access:current.access, members:!!current.members })
     if (!active || active.viewer.subject!==actor.viewer.subject || active.viewer.provider!==actor.viewer.provider)
       throw new HttpError(403,'Page unavailable')
     headers(res)
@@ -240,7 +241,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
   const cardRoute = /^\/p\/([a-f0-9]{48})\/card-v(?:[2345]|6(?:-sealed)?)\.jpg$/
   const pageFor = (token: string) => {
     const page = store.get(token)
-    return page?.pack && page.access ? { token, pack: page.pack, access: page.access } : undefined
+    return page?.pack && page.access ? { token, pack: page.pack, access: page.access, members: !!page.members } : undefined
   }
   return [agent,interact,['GET',cardRoute,card],['HEAD',cardRoute,card],['GET', /^\/p\/([a-f0-9]{48})(?:\.(md|json))?$/, serve],
     ...(auth ? [...auth.watchRoutes(store.wateringHoles), ...auth.publicRoutes, auth.requestRoute(auth.attach(pageFor, () => store.list())), ...auth.helloRoutes(auth.attach(pageFor, () => store.list()))] : [])]

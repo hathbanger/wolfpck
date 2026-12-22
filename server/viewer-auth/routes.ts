@@ -6,11 +6,11 @@ import { allows, audienceRule, matchesRule, type PageAccess, type Viewer } from 
 import { authorizeUrl, completeSignIn, defaultEndpoints, jwksCache, SignInError, type Endpoints } from './providers.ts'
 import { watchScreen } from './watch.ts'
 import { decisionScreen, deniedScreen, dossierScreen, errorScreen, interviewScreen, type Nudge, homeScreen, requestedScreen, signedOutScreen, signInScreen, viewerBadge } from './screens.ts'
-import { planProfile, adoptViewer, claimPersonInvite, dossierInterview, DossierError, profileNudge, saveDossierInterview, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
+import { memberPacks, planProfile, adoptViewer, claimPersonInvite, dossierInterview, DossierError, profileNudge, saveDossierInterview, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
 import { authConfig, providers, type Provider, type ViewerAuthStore } from './store.ts'
 
 type Command = (action: string, args: Record<string, unknown>) => Promise<any>
-export type GatedPage = { token: string; pack: string; access: PageAccess }
+export type GatedPage = { token: string; pack: string; access: PageAccess; members: boolean }
 export type ListedPage = GatedPage & { title: string; summary?: string; author: string; published: number; packName: string }
 
 const pagePath = /^\/(?:p\/[a-f0-9]{48}|invite\/[A-Za-z0-9_-]{43}|me\/(?:dossier|start)|watering-holes)$/
@@ -63,6 +63,12 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     return (pageFor = resolve)
   }
   const isOwner = (v: Viewer) => matchesRule('owner', v, store.config().owner)
+  const packsOf = (v: Viewer) => {
+    try { return dossierRoot ? memberPacks(dossierRoot, v) : new Set<string>() }
+    catch { return new Set<string>() }
+  }
+  const canOpen = (page: Pick<GatedPage, 'pack' | 'access' | 'members'>, v: Viewer, packs?: ReadonlySet<string>) =>
+    allows(page.access, v, store.config().owner) || !!page.members && (packs ?? packsOf(v)).has(page.pack)
   const needsOrgs = (next?: string) => {
     const access = next && next !== '/' ? pageFor(next.slice(3))?.access : undefined
     const rules = [...store.config().owner, ...(access?.mode === 'signed-in' ? [...access.allow,...(access.packReaders?.rules ?? [])] : [])]
@@ -122,8 +128,8 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     const v = viewer(req)
     if (!v) return html(res, 200, (n) => signInScreen(n, { next: '/', providers: enabled() }))
     const owner = isOwner(v)
-    const rules = store.config().owner
-    const pages = listPages().filter((p) => owner || (p.access.mode === 'signed-in' && allows(p.access, v, rules)))
+    const packs = packsOf(v)
+    const pages = listPages().filter((p) => owner || (p.access.mode === 'signed-in' && canOpen(p, v, packs)))
     const titles = new Map(pages.map((p) => [p.token, p.title]))
     html(res, 200, (n) => homeScreen(n, {
       viewer: v, owner, pages, now: Date.now(),
@@ -239,7 +245,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
         const v = viewer(req)
         if (!v) return redirect(res, `/auth/signin?next=${encodeURIComponent('/me/start')}`)
         const page = /^[a-f0-9]{48}$/.test(token) ? resolve(token) : undefined
-        if (!dossierRoot || !page || page.access.mode === 'link' || !allows(page.access, v, store.config().owner)) return redirect(res, '/me/start')
+        if (!dossierRoot || !page || page.access.mode === 'link' || !canOpen(page, v)) return redirect(res, '/me/start')
         adoptViewer(dossierRoot, page.pack, v)
         redirect(res, '/me/start')
       }],
@@ -277,7 +283,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
       else redirect(res, `/auth/signin?next=${encodeURIComponent(next)}`)
       return false
     }
-    if (!allows(page.access, v, store.config().owner)) {
+    if (!canOpen(page, v)) {
       if (format !== 'html') json(res, 403, { error: 'not_shared_with_you' })
       else html(res, 403, (n) => metadata(deniedScreen(n, { viewer: v, next, request: store.pendingRequest(page.token, v) ?? undefined, canRequest: true })))
       return false
@@ -455,10 +461,10 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     ]
   }
 
-  function participant(req: Req, access: PageAccess) {
+  function participant(req: Req, page: Pick<GatedPage, 'pack' | 'access' | 'members'>) {
     const session=store.session(readCookies(req)[sessionCookie()])
     const v=session?.viewer
-    if (v && allows(access,v,store.config().owner)) return { viewer:v, owner:isOwner(v), session:session.id }
+    if (v && canOpen(page,v)) return { viewer:v, owner:isOwner(v), session:session.id }
   }
   return { viewer, gate, participant, attach, watchRoutes, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
 }

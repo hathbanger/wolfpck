@@ -340,7 +340,7 @@ for (const fixture of [{authorized:true,exact:true},{authorized:true,exact:false
 }
 
 
-test('owner reports publish publicly only with authenticated explicit authorization, and otherwise as owner-only signed-in Pages', async t => {
+test('owner reports publish publicly only with authenticated explicit authorization, and otherwise as signed-in Pages for Pack members', async t => {
   const cases = [
     {request:'Compare both rollout plans.',authorized:true,publicAllowed:false},
     {request:'Give me a report on yesterday’s rollout.',authorized:true,publicAllowed:false},
@@ -370,7 +370,7 @@ test('owner reports publish publicly only with authenticated explicit authorizat
       assert.equal(reply.outcome,'ok',fixture.request+' '+reply.summary)
       const [page]=listPages(p)
       assert.deepEqual(page.access,fixture.publicAllowed ? {mode:'link'} : {mode:'signed-in',allow:[]},fixture.request)
-      if (!fixture.publicAllowed) assert.match(reply.summary,/Only you/)
+      if (!fixture.publicAllowed) assert.match(reply.summary,/Signed in: Pack members$/)
       if (!fixture.publicAllowed) {
         const shared=await invoke(p,principal,'pages.publish',{title:'Shared report',summary:'A report shared with the owner-named reviewer.',sections:[{heading:'Details',body:'Exact fixture results.'}],audience:['ada@example.com']})
         assert.equal(shared.outcome,'ok')

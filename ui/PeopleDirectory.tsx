@@ -14,7 +14,7 @@ type Suggestion = {id: string; source: string; observedAt: number; fields: Perso
 type Directory = {people: Person[]; suggestions: Suggestion[]; packs: {id: string; name: string}[]}
 type Editor = { person?: Person; suggestion?: Suggestion; name: string; aliases: string; accounts: string; memberships: PersonFields['memberships'] }
 type Membership = PersonFields['memberships'][number]
-const emptyMembership = (pack: string): Membership => ({pack,context:'',email:'',telegram:'',github:''})
+const emptyMembership = (pack: string): Membership => ({pack,context:'',email:'',telegram:'',github:'',guest:false})
 
 function openEditor(person?: Person, suggestion?: Suggestion): Editor {
   const memberships = person?.memberships ?? []
@@ -102,7 +102,7 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
       editor.suggestion ? 'Suggestion approved.' : 'Contact saved.')
   }
 
-  function changeMembership(pack: string, field: Exclude<keyof Membership,'pack'>, value: string | Membership['plans']) {
+  function changeMembership(pack: string, field: Exclude<keyof Membership,'pack'>, value: string | boolean | Membership['plans']) {
     setEditor(current=>current && ({...current,memberships:current.memberships.map(item=>item.pack===pack ? {...item,[field]:value} : item)}))
   }
 
@@ -183,6 +183,8 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
               <label className="people-check"><input type="checkbox" checked={!!membership} onChange={event=>setEditor({...editor,
                 memberships:event.target.checked ? [...editor.memberships,emptyMembership(pack.id)] : editor.memberships.filter(item=>item.pack!==pack.id)})}/>{pack.name}</label>
               {membership && <div className="people-membership-fields">
+                <label className="people-check"><input type="checkbox" checked={!membership.guest}
+                  onChange={event=>changeMembership(pack.id,'guest',!event.target.checked)}/>Open this Pack’s pages, except confidential ones</label>
                 <strong>Wolfplans and polls</strong>
                 <small>Available after this person claims their profile and signs in to a shared Page.</small>
                 {([['start','Start plans'],['code','Schedule code edits'],['publish','Create Pages and DM themselves'],['agents','Invite registered agents']] as const).map(([grant,label])=>

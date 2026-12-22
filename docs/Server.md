@@ -204,7 +204,7 @@ The HTML lists both alternates in `<link rel="alternate">` and a `Link` header. 
 
 ### Page previews
 
-A preview and an audience are separate settings. In **Page settings → Link preview**, the signed-in owner can change either preview mode without changing the audience. A publisher can set `confidential` on `pages.publish` or ask for a confidential Wolfpoll or a non-confidential Wolfplan in chat.
+In **Page settings → Link preview**, the signed-in owner can change the preview mode. **Confidential** also keeps Pack members out of a signed-in page unless you named them; other audience rules stay the same. A publisher can set `confidential` on `pages.publish` or ask for a confidential Wolfpoll or a non-confidential Wolfplan in chat.
 
 | Published document | Default preview |
 | --- | --- |
@@ -272,8 +272,11 @@ Access is decided per page, falling back to the Pack's default, then to anyone w
 | Setting | Who can open |
 | --- | --- |
 | `link` (default) | Anyone holding the link, as before |
-| Signed in, no people | Only you: an identity listed under owner identities |
-| Signed in, with rules | You, plus anyone matching a rule |
+| Signed in, no people | You (an identity listed under owner identities) and the Pack's members |
+| Signed in, with rules | You, the Pack's members, plus anyone matching a rule |
+| Signed in and confidential, or `only-me` | You, plus anyone matching a rule. Members are kept out unless named |
+
+A **member** is someone you added to the Pack in **People**, signed in with the account from their claimed invitation or with an email or GitHub username you saved for them in any of their Packs. Someone an agent noted, or who added themselves from a shared page, isn't a member until you select **Open this Pack’s pages** for them or they claim an invitation to that Pack. Clear the same box to keep a contact out. Workshop and Command Center have no members. An earlier signed-in page with no saved confidential choice counts as confidential.
 
 Rules:
 

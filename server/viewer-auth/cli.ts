@@ -21,7 +21,8 @@ export const authUsage = `Usage:
   wolfpackctl auth approve|deny <request id>     Decide a request. Approving adds the person to that page.
 
 Rules: ada@company.com, @company.com (a whole Google Workspace or verified email domain),
-github:<login>, github-org:<org> (members of a GitHub organization), only-me.`
+github:<login>, github-org:<org> (members of a GitHub organization), only-me.
+Pack members also open signed-in pages unless the page is confidential. Add only-me to keep them out.`
 
 const ago = (t: number) => {
   const s = Math.max(0, Math.round((Date.now() - t) / 1000))
@@ -52,12 +53,13 @@ function access(args: string[]) {
   if (!args.length) throw Error('Give link, inherit, or one or more rules.')
   if (args.length === 1 && args[0] === 'link') return { mode: 'link' }
   if (args.length === 1 && args[0] === 'inherit') return null
-  return { mode: 'signed-in', allow: args.filter((a) => a !== 'only-me') }
+  return { mode: 'signed-in', allow: args.filter((a) => a !== 'only-me'), ...(args.includes('only-me') ? { members: false } : {}) }
 }
 
-const describe = (a: { mode: string; allow?: string[] } | null | undefined) =>
+const describe = (a: { mode: string; allow?: string[]; members?: false } | null | undefined) =>
   !a ? 'inherits (anyone with the link)' : a.mode === 'link' ? 'anyone with the link'
-    : a.allow?.filter((r) => r !== 'owner').length ? `signed in: ${a.allow!.filter((r) => r !== 'owner').join(', ')} (and you)` : 'only you (signed in)'
+    : a.allow?.filter((r) => r !== 'owner').length ? `signed in: ${a.allow!.filter((r) => r !== 'owner').join(', ')} (and you)${a.members === false ? '' : ', plus Pack members unless confidential'}`
+    : a.members === false ? 'only you (signed in)' : 'you, plus Pack members unless confidential (signed in)'
 
 export async function runAuthCommand(call: Call, argv: string[], flags: Flags) {
   const out = (data: unknown, text: string) => console.log(flags.json ? JSON.stringify(data) : text)

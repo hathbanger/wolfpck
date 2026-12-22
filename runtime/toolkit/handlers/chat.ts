@@ -32,7 +32,7 @@ export async function pagesPublishTool(inv: InvokeState): Promise<void> {
         const leadershipDelivery = inv.p.rows(`select 1 from segments s join chat_routine_ticks x on x.task=s.task
           join routine_leadership_reports r on r.routine=x.routine and r.enabled=1
           where s.id=? and x.slot>=r.first_slot`,inv.c.run).length
-        inv.result.summary = 'Page published: ' + page.url + ' · ' + describeAccess(page.access) + (leadershipDelivery
+        inv.result.summary = 'Page published: ' + page.url + ' · ' + describeAccess(page.access, page.members) + (leadershipDelivery
           ? ' · Wolfpack will deliver this report to the Pack Alpha and Chief automatically. No additional handoff is needed.' : '')
         inv.result.provenance = [page.url]
       } catch (e) {

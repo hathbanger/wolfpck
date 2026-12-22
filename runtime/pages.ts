@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { pageBody, type PageBody } from './page-schema.ts'
 import type { Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
-import { effectiveAccess, narrows, pageAccess, parseAccess, type PageAccess } from './page-access.ts'
+import { effectiveAccess, narrows, openToMembers, pageAccess, parseAccess, type PageAccess } from './page-access.ts'
 
 export const pageSchema = `
   CREATE TABLE IF NOT EXISTS pages (
@@ -12,7 +12,7 @@ export const pageSchema = `
 `
 
 export { pageBody, pageInput, type PageBody } from './page-schema.ts'
-export type Page = PageBody & { token: string; author: string; published: number; access?: PageAccess; pack?: string; packName?: string }
+export type Page = PageBody & { token: string; author: string; published: number; access?: PageAccess; members?: boolean; pack?: string; packName?: string }
 
 const clean = (body: PageBody) => {
   const text = JSON.stringify(body)
@@ -82,7 +82,7 @@ export function publishPage(p: Pack, member: string, task: string | null, input:
   p.run('insert into pages(token,member,task,title,body,published,revoked,access) values(?,?,?,?,?,?,null,?)',
     token, member, task, body.title, JSON.stringify(body), Date.now(), access ? JSON.stringify(access) : null)
   const effective = access ?? effectiveAccess(packPageAccess(p))
-  return { token, ...pageLinks(token), access: effective }
+  return { token, ...pageLinks(token), access: effective, members: openToMembers(effective, body.confidential) }
 }
 
 export function publishOwnerPage(p: Pack, member: string, input: unknown) {
@@ -93,10 +93,10 @@ export function publishOwnerPage(p: Pack, member: string, input: unknown) {
 
 export function listPages(p: Pack, member?: string, limit = 20) {
   return p.rows(
-    `select g.token,g.title,g.published,g.access,a.name author from pages g join agents a on a.id=g.member
+    `select g.token,g.title,g.published,g.access,json_extract(g.body,'$.confidential') confidential,a.name author from pages g join agents a on a.id=g.member
      where g.revoked is null and (? is null or g.member=?) order by g.published desc limit ?`,
     member ?? null, member ?? null, limit,
-  ).map((r) => ({ token: r.token as string, title: r.title as string, author: r.author as string,
+  ).map((r) => ({ members: openToMembers(effectiveAccess(r.access, packPageAccess(p)), r.confidential), token: r.token as string, title: r.title as string, author: r.author as string,
     published: new Date(r.published as number).toISOString(), ...pageLinks(r.token as string),
     access: effectiveAccess(r.access, packPageAccess(p)), accessInherited: !parseAccess(r.access) }))
 }

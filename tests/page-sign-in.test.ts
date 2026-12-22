@@ -16,7 +16,7 @@ import { pageRoutes, pageStore } from '../server/pages/routes.ts'
 import { viewerAuth } from '../server/viewer-auth/routes.ts'
 import { viewerAuthStore } from '../server/viewer-auth/store.ts'
 import { verifyIdToken, type Endpoints } from '../server/viewer-auth/providers.ts'
-import { createPersonInvite, dossierInterview, lookupDossiers, rememberPerson } from '../runtime/people.ts'
+import { adoptViewer, claimPersonInvite, createPersonInvite, dossierInterview, lookupDossiers, memberPacks, peopleDirectory, rememberPerson, reviewPerson } from '../runtime/people.ts'
 import type { InterviewClient } from '../server/viewer-auth/dossier-interview.ts'
 
 const report = {
@@ -525,6 +525,88 @@ test('a teammate viewing a private page is nudged to their profile, linked to a 
   assert.match(await (await fetch(s.base + '/me/start', { headers: { cookie: matt.session! } })).text(), /Hi Matt\./)
   assert.equal(lookupDossiers(s.root, s.p.id, 'Matthew Austin').length, 0)
   assert.equal(lookupDossiers(s.root, s.p.id, 'Matt Austin')[0].email, 'matt@acme.com')
+})
+
+test('Pack members open signed-in pages by default; confidential, only-me and other Packs stay closed', async (t) => {
+  const s = await serve(t)
+  s.auth.saveConfig({ google: { clientId: 'google-client-id-123' }, owner: ['owner@team.test'] })
+  s.auth.saveSecret('google', 'shhh-very-secret')
+  const packs = [{ id: s.p.id, name: 'This Pack' }, { id: randomUUID(), name: 'Another Pack' }]
+  const add = (name: string, email: string, pack: string) => reviewPerson(s.root, { action: 'save',
+    fields: { name, aliases: [], accounts: [], memberships: [{ pack, context: '', email, telegram: '', github: '' }] } }, packs)
+  add('Mia Member', 'mia@acme.com', packs[0].id)
+  add('Otto Other', 'otto@acme.com', packs[1].id)
+  const access = { mode: 'signed-in' as const, allow: [] }
+  const open = publishPage(s.p, s.member, null, report, access)
+  const poll = publishPage(s.p, s.member, null, { ...report, poll: { question: 'Next?', choices: ['A', 'B'] } })
+  const named = publishPage(s.p, s.member, null, { ...report, title: 'Shared with Gus' }, { mode: 'signed-in', allow: ['gus@else.test'] })
+  const sealed = publishPage(s.p, s.member, null, { ...report, title: 'Sealed numbers', confidential: true }, access)
+  const mine = publishPage(s.p, s.member, null, { ...report, title: 'Just mine' }, access)
+  setPageAccess(s.p, mine.token, { mode: 'signed-in', allow: [], members: false })
+  assert.deepEqual([open.members, poll.members, named.members, sealed.members], [true, true, true, false])
+  assert.equal(listPages(s.p).find(p => p.token === mine.token)!.members, false)
+
+  const login = async (name: string, email: string) => {
+    s.idp.people[name] = { google: { sub: 'g-' + name, email, email_verified: true, name } }
+    return { cookie: (await s.signIn('google', name, '/')).session! }
+  }
+  const status = async (headers: Record<string, string>, token: string) => (await fetch(`${s.base}/p/${token}.json`, { headers })).status
+  const all = [open, poll, named, sealed, mine].map(p => p.token)
+  const seen = async (headers: Record<string, string>) => Promise.all(all.map(token => status(headers, token)))
+  const mia = await login('mia', 'mia@acme.com')
+  assert.deepEqual(await seen(mia), [200, 200, 200, 403, 403])
+  assert.deepEqual(await seen(await login('otto', 'otto@acme.com')), [403, 403, 403, 403, 403])
+  assert.deepEqual(await seen(await login('owner', 'owner@team.test')), [200, 200, 200, 200, 200])
+  const home = await (await fetch(s.base + '/', { headers: mia })).text()
+  assert.match(home, /Shared with Gus/)
+  assert.doesNotMatch(home, /Sealed numbers|Just mine/)
+  const vote = await fetch(`${s.base}/p/${poll.token}/interact`, { method: 'POST',
+    headers: { ...mia, origin: s.base, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'vote', key: randomUUID(), choice: 1 }) })
+  assert.equal(vote.status, 200)
+
+  const gus = await login('gus', 'gus@else.test')
+  await fetch(`${s.base}/me/hello?page=${named.token}`, { redirect: 'manual', headers: gus })
+  assert.equal(lookupDossiers(s.root, s.p.id, 'gus').length, 1)
+  assert.deepEqual(await seen(gus), [403, 403, 200, 403, 403])
+
+  const mialog = peopleDirectory(s.root, packs).people.find(p => p.name === 'Mia Member')!
+  reviewPerson(s.root, { action: 'save', id: mialog.id, version: mialog.version, fields: { name: mialog.name, aliases: [], accounts: [], memberships: [] } }, packs)
+  assert.deepEqual(await seen(mia), [403, 403, 403, 403, 403])
+})
+
+test('a noted contact becomes a member only when the owner says so or they claim an invitation', async (t) => {
+  const s = await serve(t)
+  const packs = [{ id: s.p.id, name: 'This Pack' }]
+  const viewer = (name: string) => ({ provider: 'google' as const, subject: 'g-' + name, email: `${name}@acme.com` })
+  const noted = (name: string) => rememberPerson(s.root, s.p.id, { person: name, email: `${name}@acme.com` }, { source: 'owner' }).person.id
+  const isMember = (name: string) => memberPacks(s.root, viewer(name)).has(s.p.id)
+  const current = (id: string) => peopleDirectory(s.root, packs).people.find(p => p.id === id)!
+  const save = (id: string, guest?: boolean) => {
+    const { version, name, aliases, accounts, memberships } = current(id)
+    reviewPerson(s.root, { action: 'save', id, version, fields: { name, aliases, accounts,
+      memberships: memberships.map(({ guest: _guest, ...m }) => ({ ...m, ...(guest === undefined ? {} : { guest }) })) } }, packs)
+  }
+  const nora = noted('nora')
+  assert.equal(isMember('nora'), false)
+  save(nora)
+  assert.equal(isMember('nora'), false, 'a client that does not know the setting cannot grant it')
+  save(nora, false)
+  assert.equal(isMember('nora'), true)
+  noted('nora')
+  assert.equal(isMember('nora'), true, 'a later note never takes it away')
+  save(nora, true)
+  assert.equal(isMember('nora'), false)
+
+  reviewPerson(s.root, { action: 'save', fields: { name: 'Cleo Real', aliases: [], accounts: [],
+    memberships: [{ pack: s.p.id, context: '', email: '', telegram: '', github: '' }] } }, packs)
+  const impostor = { ...viewer('impostor'), name: 'Cleo Real' }
+  adoptViewer(s.root, s.p.id, impostor)
+  assert.equal(memberPacks(s.root, impostor).size, 0, 'sharing a member’s display name opens nothing')
+
+  const ivan = noted('ivan')
+  claimPersonInvite(s.root, createPersonInvite(s.root, ivan).token, viewer('ivan'))
+  assert.equal(isMember('ivan'), true)
+  assert.equal(memberPacks(s.root, { ...viewer('ivan'), subject: 'someone-else', email: 'else@acme.com' }).size, 0)
 })
 
 test('Wolfpoll uses signed-in page access, same-origin actions and isolated dialogue',async t=>{

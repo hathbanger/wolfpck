@@ -258,7 +258,7 @@ const firstName = (v: Viewer) => esc((v.name ?? v.login ?? v.email?.split('@')[0
 function accessChip(page: ListedPage) {
   return page.access.mode === 'link'
     ? `<span class="chip" title="Anyone who has the link can open it">${globe}Anyone with the link</span>`
-    : `<span class="chip private" title="${esc(describeAccess(page.access))}">${lock}${esc(describeAccess(page.access))}</span>`
+    : `<span class="chip private" title="${esc(describeAccess(page.access, page.members))}">${lock}${esc(describeAccess(page.access, page.members))}</span>`
 }
 
 export function homeScreen(nonce: string, o: {

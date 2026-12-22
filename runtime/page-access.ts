@@ -19,7 +19,7 @@ const packReaders = z.object({
 })
 export const pageAccess = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('link') }),
-  z.object({ mode: z.literal('signed-in'), allow: rules, packReaders: packReaders.optional() }),
+  z.object({ mode: z.literal('signed-in'), allow: rules, packReaders: packReaders.optional(), members: z.literal(false).optional() }),
 ])
 export type PageAccess = z.infer<typeof pageAccess>
 export const linkAccess: PageAccess = { mode: 'link' }
@@ -85,6 +85,11 @@ export function allows(access: PageAccess, viewer: Viewer | undefined, owner: re
     access.packReaders.rules.some(rule => matchesRule(rule,viewer,owner)))
 }
 
+/** Pack members open its signed-in pages unless the page is confidential or says only named people. */
+export function openToMembers(access: PageAccess, confidential: unknown) {
+  return access.mode === 'signed-in' && access.members !== false && (confidential === false || confidential === 0)
+}
+
 export function narrows(base: PageAccess, next: PageAccess) {
   if (base.mode === 'link') return true
   if (next.mode === 'link') return false
@@ -92,9 +97,10 @@ export function narrows(base: PageAccess, next: PageAccess) {
     (email.test(rule) && base.allow.includes('@' + rule.split('@')[1])))
 }
 
-export function describeAccess(access: PageAccess) {
+export function describeAccess(access: PageAccess, members = false) {
   if (access.mode === 'link') return 'Anyone with the link'
   const people = access.allow.filter((r) => r !== 'owner').map(r=>r.startsWith('account:') ? 'direct recipient' : r)
   if (access.packReaders) people.push('verified Pack readers')
+  if (members) people.unshift('Pack members')
   return people.length ? `Signed in: ${people.join(', ')}` : 'Only you'
 }

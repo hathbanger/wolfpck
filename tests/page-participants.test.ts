@@ -300,7 +300,7 @@ test('one canonical ballot across verified linked accounts and embeds respects b
   await call(guest,embedded)
   assert.deepEqual((await call(other,{action:'vote',key:uuid(),choice:0},poll)).poll.counts,[1,0])
   assert.equal((await call(guest,{action:'read'})).embeds[0].choice,0)
-  setPageAccess(p,poll,{mode:'signed-in',allow:[]})
+  setPageAccess(p,poll,{mode:'signed-in',allow:[],members:false})
   assert.deepEqual((await call(guest,{action:'read'})).embeds,[])
   await assert.rejects(call(guest,embedded))
   setPageAccess(p,poll,access)

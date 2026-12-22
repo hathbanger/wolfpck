@@ -27,7 +27,7 @@ export const poll = z.strictObject({
 })
 
 export const pageInput = {
-  confidential:z.boolean().optional().describe('Hide title and summary in public link previews. Defaults on for plans only.'),
+  confidential:z.boolean().optional().describe('Only named people open it; hide title and summary in link previews. Defaults on for plans only.'),
   plan: plan.optional(),
   poll: poll.optional(),
   title: line(140).describe('Plain headline.'),

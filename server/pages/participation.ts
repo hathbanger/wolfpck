@@ -153,7 +153,7 @@ export const participationScript = `
       'Standard. Anyone with the link can see the preview headline, description and card. Reading permissions are separate.'
     byId('preview').textContent=data.confidential?'Use standard preview':'Make preview confidential'
     byId('preview').onclick=()=>{
-      if(confirm((data.confidential?'Show the headline and summary to anyone with the link?':'Hide the headline and summary?')+' Other apps may keep a cached copy.'))
+      if(confirm((data.confidential?'Show the headline and summary to anyone with the link, and let Pack members open this Page?':'Hide the headline and summary, and stop Pack members opening this Page unless you named them?')+' Other apps may keep a cached copy.'))
         send({action:'preview',confidential:!data.confidential})
     }
     embed.hidden=!data.canEmbed
