@@ -86,14 +86,19 @@ struct MobileHomeView: View {
         .task(id: chatOpening?.id) {
             if let id = chatOpening?.id { await watchOpening(id) }
         }
-        .task(id: scene == .active && tab == .chats && visible) {
-            guard scene == .active, tab == .chats, visible else { return }
+        .task(id: scene == .active && visible ? tab : nil) {
+            guard scene == .active, visible else { return }
             if navigation == nil, let saved = await startupCache.loadNavigation(startupScope),
                !Task.isCancelled, navigation == nil {
                 navigation = saved
                 restoreCachedPacks(saved.packs.map {
                     .init(id: $0.id, name: $0.name, icon: $0.icon, paused: $0.paused == true ? 1 : 0, colorTheme: $0.colorTheme)
                 })
+            }
+            if tab == .work {
+                // A quick tab switch can cancel the first Chats directory request.
+                if navigation == nil, !Task.isCancelled { await reload() }
+                return
             }
             while !Task.isCancelled {
                 await reload()
