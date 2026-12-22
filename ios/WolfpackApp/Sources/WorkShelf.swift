@@ -4,6 +4,7 @@ import WolfpackUI
 /// A short next-card peek makes the horizontal axis visible without a row of controls.
 struct WorkShelf<Row, ID: Hashable, Card: View>: View {
     let title: String
+    let systemImage: String
     let rows: [Row]
     let id: KeyPath<Row, ID>
     let palette: WolfpackPalette
@@ -14,9 +15,8 @@ struct WorkShelf<Row, ID: Hashable, Card: View>: View {
         let current = rows.firstIndex { $0[keyPath: id] == selection } ?? 0
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(title).font(WolfpackType.font(18, relativeTo: .headline, weight: .semibold))
+                WorkSectionHeading(title, systemImage: systemImage, palette: palette)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
                 if rows.count > 1 {
                     Text("\(current + 1) / \(rows.count)").monospacedDigit()
                         .font(.caption).foregroundStyle(palette.quiet)

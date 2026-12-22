@@ -44,7 +44,6 @@ targets:
       properties:
         CFBundleDisplayName: Wolfpack
         WolfpackPushEnvironment: $(WOLFPACK_PUSH_ENVIRONMENT)
-        WolfpackPortraitHost: $(WOLFPACK_PORTRAIT_HOST)
         WolfpackServerHost: $(WOLFPACK_SERVER_HOST)
         WolfpackPasskeyDomain: $(WOLFPACK_PASSKEY_DOMAIN)
         WolfpackShareKeychainGroup: $(AppIdentifierPrefix)dev.wolfpck.app.share

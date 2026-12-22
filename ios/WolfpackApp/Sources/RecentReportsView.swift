@@ -10,9 +10,9 @@ struct RecentReportsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            shelf("Pages", category: "page")
-            shelf("Reports", category: "report")
-            shelf("Plans", category: "plan")
+            shelf("Pages", systemImage: "doc.on.doc", category: "page")
+            shelf("Reports", systemImage: "chart.bar.doc.horizontal", category: "report")
+            shelf("Plans", systemImage: "checklist", category: "plan")
         }
         .sheet(item: $reader) { report in
             NavigationStack {
@@ -22,16 +22,16 @@ struct RecentReportsView: View {
         }
     }
 
-    @ViewBuilder private func shelf(_ title: String, category: String) -> some View {
+    @ViewBuilder private func shelf(_ title: String, systemImage: String, category: String) -> some View {
         let items = reports.filter { $0.librarySection == category }
         if items.isEmpty {
             HStack {
-                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                WorkSectionHeading(title, systemImage: systemImage, palette: palette)
                 Spacer()
                 Text("None yet").font(.caption).foregroundStyle(palette.quiet)
             }
         } else {
-            WorkShelf(title: title, rows: items, id: \.scopedID, palette: palette) { report, _ in
+            WorkShelf(title: title, systemImage: systemImage, rows: items, id: \.scopedID, palette: palette) { report, _ in
                 if let url = report.url {
                     HStack(alignment: .top, spacing: 4) {
                         Link(destination: url) { label(report) }

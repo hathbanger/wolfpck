@@ -5,6 +5,7 @@ import WolfpackUI
 struct RunningWorkCard: View {
     let item: CommandCenterHome.Activity
     let pack: CommandCenterHome.PackCard?
+    let member: MobileNavigation.Contact?
     let server: URL
     let palette: WolfpackPalette
     let active: Bool
@@ -12,31 +13,16 @@ struct RunningWorkCard: View {
     let open: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var portrait: URL? {
-        guard let host = Bundle.main.object(forInfoDictionaryKey: "WolfpackPortraitHost") as? String,
-              !host.isEmpty else { return nil }
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = host
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-_")
-        let identity = item.pack + "-" + (item.avatarKey ?? item.agent.lowercased())
-        guard let handle = identity.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
-        components.percentEncodedPath = "/" + handle + ".png"
-        components.query = "kit=v7&size=96&crop=avatar"
-        return components.url
-    }
-
     var body: some View {
         let queued = item.state == "queued"
         let accent = palette.packAccent(pack?.colorTheme)
         Button(action: open) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    AsyncImage(url: portrait) { image in image.resizable().scaledToFit() }
-                        placeholder: { Image(systemName: "person.crop.circle").foregroundStyle(palette.quiet) }
+                    WolfpackFace(color: member?.color ?? "coral", glasses: member?.glasses ?? false)
+                        .frame(width: 30, height: 30)
                         .frame(width: 38, height: 38)
-                        .background(palette.packAvatar(pack?.colorTheme), in: Circle()).clipShape(Circle())
+                        .background(palette.packAvatar(pack?.colorTheme), in: Circle())
                         .padding([.trailing, .bottom], 4)
                         .overlay(alignment: .bottomTrailing) {
                             PackHeaderIcon(url: PackHome.iconURL(icon: pack?.icon, server: server), size: 12)

@@ -37,7 +37,7 @@ public struct WorkDecisionDeck: View {
         VStack(alignment: .leading, spacing: 8) {
             if let position = AssignmentDeckPosition(visible.map { $0.version.id }, selected: selected) {
                 HStack {
-                    Text("Needs you").font(WolfpackType.font(19, relativeTo: .headline, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    WorkSectionHeading("Needs you", systemImage: "hand.raised", palette: palette)
                     Spacer()
                     Text("\(position.index + 1) of \(position.count)").foregroundStyle(palette.quiet).font(.subheadline)
                     if position.count > 1 {

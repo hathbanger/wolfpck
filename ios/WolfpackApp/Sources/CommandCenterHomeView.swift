@@ -46,24 +46,26 @@ struct CommandCenterHomeView: View {
                         deckBanner(data.deck)
                     }
                     if !data.work.isEmpty {
-                        WorkShelf(title: "In progress", rows: data.work, id: \.scopedID, palette: palette) { row, current in
+                        WorkShelf(title: "In progress", systemImage: "waveform.path.ecg", rows: data.work, id: \.scopedID, palette: palette) { row, current in
                             workRow(row, row: .activityWork(row.scopedID), active: visible && scene == .active && current)
                         }
                     }
                     if let reports { RecentReportsView(reports: reports, client: client, palette: palette) }
                     finishedSection(data)
-                    DisclosureGroup("More activity", isExpanded: $activityDetails) {
+                    DisclosureGroup(isExpanded: $activityDetails) {
                         VStack(alignment: .leading, spacing: 10) {
                             if admin { costSection }
                             if data.mobileWork != nil {
                                 Button("Clear the deck", action: activateDeck).frame(minHeight: 44)
                             }
                             if !data.outcomes.isEmpty {
-                                WorkShelf(title: "Recent routines", rows: data.outcomes, id: \.id, palette: palette) { row, _ in
+                                WorkShelf(title: "Recent routines", systemImage: "clock.arrow.circlepath", rows: data.outcomes, id: \.id, palette: palette) { row, _ in
                                     outcomeRow(row, packName: row.packName)
                                 }
                             }
                         }.padding(.top, 8)
+                    } label: {
+                        WorkSectionHeading("More activity", systemImage: "ellipsis.circle", palette: palette)
                     }
                     .tint(palette.quiet)
                 } else if error == nil {
@@ -164,12 +166,6 @@ struct CommandCenterHomeView: View {
         }
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
-            .accessibilityAddTraits(.isHeader)
-    }
-
     private enum FinishedRow: Identifiable {
         case task(MobileWork.Finished), verified(CommandCenterHome.VerifiedOutcome)
         var pack: String {
@@ -197,7 +193,7 @@ struct CommandCenterHomeView: View {
         let rows = recentFinishes(data)
         if !rows.isEmpty {
             WorkShelf(title: since.isEmpty ? "Recently finished" : "Finished since you were here",
-                      rows: rows, id: \.id, palette: palette) { item, _ in
+                      systemImage: "checkmark.circle", rows: rows, id: \.id, palette: palette) { item, _ in
                 VStack(alignment: .leading, spacing: 0) {
                     switch item {
                     case .verified(let row): verifiedOutcomeRow(row)
@@ -216,7 +212,11 @@ struct CommandCenterHomeView: View {
     }
 
     private func workRow(_ item: CommandCenterHome.Activity, row: ChatOpeningRow, active: Bool) -> some View {
-        RunningWorkCard(item: item, pack: data?.packs.first { $0.id == item.pack }, server: client.config.api,
+        let contacts = projects.first { $0.id == item.pack }?.contacts
+        let member = contacts?.first { contact in
+            item.avatarKey.map { contact.member == $0 } ?? (contact.thread == item.thread)
+        }
+        return RunningWorkCard(item: item, pack: data?.packs.first { $0.id == item.pack }, member: member, server: client.config.api,
                         palette: palette, active: active, phase: openingPhase(row)) {
             selectChat(row, item.title, item.target)
         }
@@ -317,7 +317,7 @@ struct CommandCenterHomeView: View {
     private var costSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                sectionTitle("Cost & efficiency")
+                WorkSectionHeading("Cost & efficiency", systemImage: "chart.bar", palette: palette)
                 Spacer()
                 if let meter = costs?.meter {
                     Button {

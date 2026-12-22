@@ -47,8 +47,6 @@
 	</array>
 	<key>WolfpackPasskeyDomain</key>
 	<string>$(WOLFPACK_PASSKEY_DOMAIN)</string>
-	<key>WolfpackPortraitHost</key>
-	<string>$(WOLFPACK_PORTRAIT_HOST)</string>
 	<key>WolfpackPushEnvironment</key>
 	<string>$(WOLFPACK_PUSH_ENVIRONMENT)</string>
 	<key>WolfpackServerHost</key>
