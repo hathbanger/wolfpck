@@ -1,3 +1,4 @@
+import type { PackSnapshot } from './pack-snapshot.ts'
 import { legacyQueueActivity, type Change } from './github-activity.ts'
 import {publishNativeLiveMessage,type LiveMessageBody} from './live-messages.ts'
 import { randomUUID } from 'node:crypto'
@@ -1060,7 +1061,7 @@ function observeIssueQueue(p:Pack,lead:Row,issues:Map<string,Issue>,base:string|
   })
 }
 
-export function serialIssueBatchView(p:Pack):Row[] {
+export function serialIssueBatchView(p:Pack):PackSnapshot['serialIssues'] {
   return p.rows(`select s.batch,lead.thread leadThread,lead.state batchState,a.name lead,s.builder,b.repository,
     coalesce(parallel.slots,1) slots,i.url,i.closed_at closedAt,i.worker,w.thread workerThread,w.state workerState,
     g.kind preflight,coalesce(g.detail,case when existing.watch is null and (w.state is null or w.state not in ('queued','running')) then h.detail end) blocker,
@@ -1095,7 +1096,7 @@ export function serialIssueBatchView(p:Pack):Row[] {
     left join issue_batch_preflight g on g.batch=s.batch and g.url=i.url
     left join issue_batch_assists assistant on assistant.batch=s.batch and assistant.url=i.url left join tasks review on review.id=assistant.task
     order by s.rowid desc,i.rowid`).map(item=>({...item,quietTasks:JSON.parse(item.quietTasks),
-      reviewsRequired:issueReviewsRequired(p,item.repository),reviewBots:repositoryReviewBots(p,item.repository,true)}))
+      reviewsRequired:issueReviewsRequired(p,item.repository),reviewBots:repositoryReviewBots(p,item.repository,true)}) as PackSnapshot['serialIssues'][number])
 }
 
 export function retryIssueBuild(p:Pack,batch:string,url:string,recovery?: {

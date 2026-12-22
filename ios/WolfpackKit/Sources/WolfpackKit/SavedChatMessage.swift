@@ -24,7 +24,7 @@ public struct SavedChatMessage: Identifiable, Codable, Equatable, Sendable {
 
     public static func visibleEvents(in snapshot: PackSnapshot, for references: [Self]) -> [Key: ChatEvent] {
         let agents = Set(snapshot.agents.map(\.id))
-        let privateThreads = Set((snapshot.raw["councils"]?.array ?? []).compactMap { $0["id"]?.string })
+        let privateThreads = Set((snapshot.raw[.councils]?.array ?? []).compactMap { $0["id"]?.string })
         let visibleThreads = Set(snapshot.threads.filter {
             $0.peer == nil && agents.contains($0.owner) && !privateThreads.contains($0.id)
         }.map(\.id))

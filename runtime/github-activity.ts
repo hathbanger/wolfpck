@@ -1,3 +1,4 @@
+import type { SnapshotEvent } from './pack-snapshot.ts'
 import type { ChatMergeRow } from './github-watches.ts'
 import type { Row } from './toolkit/contracts.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
@@ -29,12 +30,12 @@ export function legacyQueueActivity(event: Row): Row {
   return { ...event, kind: 'github_activity', body: { category: 'issue_queue', group: event.task, text, changes } }
 }
 
-export function withGithubActivity<T extends { events: Row[]; chatMergeStatuses: Record<string, ChatMergeRow[]>; threads: Row[] }>(snapshot: T) {
+export function withGithubActivity<T extends { events: SnapshotEvent[]; chatMergeStatuses: Record<string, ChatMergeRow[]>; threads: Row[] }>(snapshot: T) {
   return { ...snapshot, githubActivityVersion: 1,
     events: activityTranscript(snapshot.events, snapshot.chatMergeStatuses, snapshot.threads) }
 }
 
-export function activityTranscript(events: Row[], merges: Record<string, ChatMergeRow[]>, threads: Row[]) {
+export function activityTranscript(events: Row[], merges: Record<string, ChatMergeRow[]>, threads: Row[]): SnapshotEvent[] {
   const cards = new Map<string, { anchor: Row; latest: Map<string, ActivityRow> }>()
   const managed: Row[] = []
   const owners = new Map(threads.map(thread => [thread.id, thread.owner]))
@@ -89,5 +90,5 @@ export function activityTranscript(events: Row[], merges: Record<string, ChatMer
   }
   while (index < managed.length) collect(managed[index++])
   for (const card of cards.values()) card.anchor.body.rows = [...card.latest.values()]
-  return output
+  return output as SnapshotEvent[]
 }

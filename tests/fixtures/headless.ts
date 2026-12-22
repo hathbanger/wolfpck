@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { assertSnapshotContract } from './snapshot-contract.ts'
 
 export type BrokerReply = { result: unknown } | { error: string }
 type BrokerScript = (args: Record<string, any>, reply: (response: BrokerReply) => void) => void
@@ -56,7 +57,10 @@ export function forkRuntime(
     const waiter = Promise.withResolvers<any>()
     inflight.set(id, waiter)
     child.send({ id, action, args })
-    return waiter.promise
+    return waiter.promise.then((result) => {
+      assertSnapshotContract(action, result)
+      return result
+    })
   }
   async function close() {
     const timer = setTimeout(() => child.kill('SIGKILL'), 2000)

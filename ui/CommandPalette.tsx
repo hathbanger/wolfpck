@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDown,
@@ -29,7 +30,7 @@ import { Dialog, Face } from './Chrome'
 import { agentChatRoutes } from './agent-chat-routes'
 import { api, type Row } from './cards'
 
-export function conversationName(thread: Row, data: Row) {
+export function conversationName(thread: Row, data: PackSnapshotView) {
   const name = (id: string) =>
     data.agents.find((a: Row) => a.id === id)?.name ?? 'Agent'
   const group = data.groups.find((g: Row) => g.id === thread.id)
@@ -52,7 +53,7 @@ type Command = {
 type Props = {
   pack: string
   packs: Row[]
-  data: Row | null
+  data: PackSnapshotView | null
   agent?: Row
   hasIssueRemote: boolean
   peer: boolean

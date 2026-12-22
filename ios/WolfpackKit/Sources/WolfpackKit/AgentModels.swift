@@ -77,20 +77,20 @@ public struct AgentModelSettings: Equatable, Sendable {
     public let authorized: Set<ModelProvider>
 
     public init?(snapshot: PackSnapshot, member: String, thread: String) {
-        guard let channel = snapshot.raw["threads"]?.array?.first(where: {
+        guard let channel = snapshot.raw[.threads]?.array?.first(where: {
             $0["id"]?.string == thread && $0["owner"]?.string == member
         }), let work = AgentModelBinding(channel["binding"]) else { return nil }
         self.work = work
-        pending = AgentModelBinding(snapshot.raw["switches"]?.array?.first { $0["thread"]?.string == thread }?["binding"])
-        mode = snapshot.raw["conversationModes"]?[member]?.string.flatMap(AgentConversationMode.init(rawValue:)) ?? .fast
-        let replyModels = snapshot.raw["conversationModels"]
+        pending = AgentModelBinding(snapshot.raw[.switches]?.array?.first { $0["thread"]?.string == thread }?["binding"])
+        mode = snapshot.raw[.conversationModes]?[member]?.string.flatMap(AgentConversationMode.init(rawValue:)) ?? .fast
+        let replyModels = snapshot.raw[.conversationModels]
         replyOverride = replyModels?["conversation-model:" + member]?.string
         packDefault = replyModels?["conversation-model"]?.string
-        let last = snapshot.raw["conversationTurns"]?.array?.first {
+        let last = snapshot.raw[.conversationTurns]?.array?.first {
             $0["member"]?.string == member && $0["thread"]?.string == thread && $0["diagnostics"]?["binding"] != nil
         }?["diagnostics"]
         lastReply = AgentModelBinding(last?["binding"])
-        authorized = Set((snapshot.raw["grants"]?.array ?? []).compactMap { row in
+        authorized = Set((snapshot.raw[.grants]?.array ?? []).compactMap { row in
             guard row["member"]?.string == member,
                   row["enabled"]?.number == 1 || row["enabled"]?.bool == true else { return nil }
             return row["scope"]?.string.flatMap(ModelProvider.init(rawValue:))

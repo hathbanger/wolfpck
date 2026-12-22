@@ -69,7 +69,7 @@ public enum PackOwnerQuestion: Equatable, Sendable {
     }
 
     public static func cancelledRoots(in snapshot: PackSnapshot) -> Set<String> {
-        Set((snapshot.raw["roots"]?.array ?? []).compactMap { row -> String? in
+        Set((snapshot.raw[.roots]?.array ?? []).compactMap { row -> String? in
             row["cancelled"]?.bool == true || row["cancelled"]?.number == 1 ? row["id"]?.string : nil
         })
     }

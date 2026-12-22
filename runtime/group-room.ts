@@ -1,3 +1,4 @@
+import type { PackSnapshot } from './pack-snapshot.ts'
 import { roomAuth, roomInstructions } from './extensions/registry.ts'
 import { createHash, randomBytes, randomUUID as uuid } from 'node:crypto'
 import { z } from 'zod'
@@ -274,7 +275,7 @@ export function groupRoomSnapshot(p: Pack) {
       .rows("select id,thread,label,trust,disclosure,state,name,agent,source,created,seated,seen,posts from group_guests where state<>'closed' or closed>? order by created", now - 86_400_000)
       .map((g) => {
         const s = statuses.get(g.id)
-        return { ...g, status: s && now - s.at < roomLimits.statusWindow ? s.text : null }
+        return { ...g, status: s && now - s.at < roomLimits.statusWindow ? s.text : null } as PackSnapshot['groupGuests'][number]
       }),
   }
 }

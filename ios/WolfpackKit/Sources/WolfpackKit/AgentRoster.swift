@@ -15,7 +15,7 @@ public struct ArchivedAgent: Decodable, Identifiable, Sendable {
 
 public extension PackSnapshot {
     var archivedAgents: [ArchivedAgent] {
-        guard let value = raw["removed"], let data = try? JSONEncoder().encode(value) else { return [] }
+        guard let value = raw[.removed], let data = try? JSONEncoder().encode(value) else { return [] }
         return (try? JSONDecoder().decode([ArchivedAgent].self, from: data)) ?? []
     }
 }

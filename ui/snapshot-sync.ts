@@ -1,21 +1,10 @@
-type Row = Record<string, any>
+import type { PackSnapshotView, PackSyncDelta as SyncDelta } from '../runtime/pack-snapshot'
 
-export type SyncDelta = {
-  seq: number
-  reset?: boolean
-  events?: Row[]
-  removedEvents?: string[]
-  tasks?: Row[]
-  roots?: Row[]
-  cards?: Row[]
-  conversationWork?: Row[]
-  conversationTurns?: Row[]
-  liveMessages?: Row[]
-}
+export type { SyncDelta }
 
 const keyed = ['tasks', 'roots', 'cards', 'conversationWork', 'conversationTurns', 'liveMessages'] as const
 
-function upsert(rows: Row[] | undefined, changes: Row[] | undefined) {
+function upsert<T extends { id: string }>(rows: T[] | undefined, changes: T[] | undefined) {
   if (!changes?.length) return rows
   const next = [...(rows ?? [])]
   const index = new Map(next.map((row, n) => [row.id, n]))
@@ -29,13 +18,13 @@ function upsert(rows: Row[] | undefined, changes: Row[] | undefined) {
   return next
 }
 
-export function applySyncDelta(snapshot: Row, delta: SyncDelta): Row {
+export function applySyncDelta<T extends PackSnapshotView>(snapshot: T, delta: SyncDelta): T {
   const removed = new Set(delta.removedEvents ?? [])
   const changed = new Map((delta.events ?? []).map(event => [event.id, event]))
   const newest = new Map<string, number>()
-  for (const event of snapshot.events as Row[]) newest.set(event.thread, Math.max(newest.get(event.thread) ?? -Infinity, event.at))
-  const events: Row[] = []
-  for (const event of snapshot.events as Row[]) {
+  for (const event of snapshot.events) newest.set(event.thread, Math.max(newest.get(event.thread) ?? -Infinity, event.at))
+  const events: PackSnapshotView['events'] = []
+  for (const event of snapshot.events) {
     if (removed.has(event.id)) continue
     const update = changed.get(event.id)
     events.push(update ?? event)
@@ -43,11 +32,12 @@ export function applySyncDelta(snapshot: Row, delta: SyncDelta): Row {
   }
   for (const event of changed.values())
     if (!removed.has(event.id) && event.at >= (newest.get(event.thread) ?? -Infinity)) events.push(event)
-  const next: Row = { ...snapshot, events, syncSeq: delta.seq }
-  for (const key of keyed) {
-    const rows = upsert(snapshot[key], delta[key])
-    if (rows) next[key] = rows
+  const next: T = { ...snapshot, events, syncSeq: delta.seq }
+  const apply = <K extends (typeof keyed)[number]>(key: K) => {
+    const rows = upsert<{ id: string }>(snapshot[key], delta[key])
+    if (rows) next[key] = rows as T[K]
   }
+  keyed.forEach(apply)
   return next
 }
 

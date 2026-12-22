@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { useEffect, useRef, useState } from 'react'
 import { FileText, Paperclip, UploadCloud, X } from 'lucide-react'
 import { Dialog } from './Chrome'
@@ -242,7 +243,7 @@ export function UploadSheet({
 }: {
   files: File[]
   pack: string
-  data: Row
+  data: PackSnapshotView
   thread: string
   done: (id: string) => void
   close: () => void

@@ -1,3 +1,4 @@
+import type { SnapshotConversationWork } from './pack-snapshot.ts'
 import { assignmentDisplayTitle } from './assignment-title.ts'
 import {
   publishNativeLiveMessage,
@@ -282,16 +283,16 @@ const projection = `with delivery as materialized (select task,state,detail,upda
   from conversation_work w join tasks t on t.id=w.task join agents a on a.id=t.owner join active_threads h on h.id=w.thread
   left join conversation_work_events u on u.seq=(select max(x.seq) from conversation_work_events x where x.task=w.task)
   left join delivery d on d.task=t.id`
-function parseConversationTask(row: Row): Row {
-  return { ...row, updatePayload: JSON.parse(row.updatePayload ?? '{}') }
+function parseConversationTask(row: Row): SnapshotConversationWork {
+  return { ...row, updatePayload: JSON.parse(row.updatePayload ?? '{}') } as SnapshotConversationWork
 }
 
-export function conversationTask(p: Pack, thread: string, member: string, id: string): Row | undefined {
+export function conversationTask(p: Pack, thread: string, member: string, id: string): SnapshotConversationWork | undefined {
   const [row] = p.rows(projection + ' where w.task=? and w.thread=? and t.owner=?', id, thread, member)
   return row && parseConversationTask(row)
 }
 
-export function conversationTasksById(p: Pack, ids: string[]): Row[] {
+export function conversationTasksById(p: Pack, ids: string[]): SnapshotConversationWork[] {
   if (!ids.length) return []
   return p.rows(projection + ' where w.task in (select value from json_each(?))', JSON.stringify(ids)).map(parseConversationTask)
 }
@@ -300,7 +301,7 @@ export function conversationTasks(
   p: Pack,
   thread?: string,
   member?: string,
-): Row[] {
+): SnapshotConversationWork[] {
   return p
     .rows(
       projection +

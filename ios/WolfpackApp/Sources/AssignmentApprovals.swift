@@ -5,7 +5,7 @@ struct PackAssignmentApprovals {
     private let operations: [String: JSONValue]
 
     init(snapshot: PackSnapshot) {
-        operations = Dictionary((snapshot.raw["operations"]?.array ?? []).compactMap { row -> (String, JSONValue)? in
+        operations = Dictionary((snapshot.raw[.operations]?.array ?? []).compactMap { row -> (String, JSONValue)? in
             guard row["kind"]?.string == "team.assignment", let id = row["id"]?.string else { return nil }
             return (id, row)
         }, uniquingKeysWith: { first, _ in first })

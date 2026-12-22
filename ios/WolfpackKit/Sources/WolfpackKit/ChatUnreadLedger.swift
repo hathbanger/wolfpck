@@ -56,8 +56,8 @@ public struct ChatUnreadLedger: Codable, Equatable, Sendable {
 
     public mutating func receive(pack: String, snapshot: PackSnapshot) {
         let previous = packs[pack]
-        let groupIDs = Set((snapshot.raw["groups"]?.array ?? []).compactMap { $0["id"]?.string })
-        let councilIDs = Set((snapshot.raw["councils"]?.array ?? []).compactMap { $0["id"]?.string })
+        let groupIDs = Set((snapshot.raw[.groups]?.array ?? []).compactMap { $0["id"]?.string })
+        let councilIDs = Set((snapshot.raw[.councils]?.array ?? []).compactMap { $0["id"]?.string })
         let personal = personalThreads(in: snapshot)
         let members = Set(snapshot.agents.map(\.id))
         var conversations = Dictionary(uniqueKeysWithValues:

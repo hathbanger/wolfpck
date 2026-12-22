@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { ConversationModelSetting } from './ConversationModelSetting'
 import { CodingTools } from './CodingTools'
 import { AssistantConnection } from './Routines'
@@ -207,7 +208,7 @@ export function EditPack({
   save,
 }: {
   pack: string
-  data: Row
+  data: PackSnapshotView
   showCoding?: boolean
   drafts: Map<string, PackDraft>
   go: (page: string, section?: string) => void

@@ -1,3 +1,4 @@
+import { snapshotView } from './fixtures/snapshot-view.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { desktopNotificationUpdates, packInbox } from '../ui/pack-inbox-model.ts'
@@ -17,7 +18,7 @@ const update = (id: string): PackNotificationItem => ({ id, thread: `thread-${id
 test('desktop updates lead with wins and blockers, keep retries last, and preserve exact targets', () => {
   const unread = ['retry', 'missing', 'check-failure', 'win-new', 'ordinary', 'win-old', 'routine-failure', 'merged'].map(update)
   const watchNotices = new Map([['retry', 'retry'], ['check-failure', 'checks'], ['merged', 'merged']])
-  const details = packInbox({
+  const details = packInbox(snapshotView({
     cards: [], operations: [], reports: [], tasks: [{ id: 'watch', owner: 'wolf' }, { id: 'triage', owner: 'wolf' }],
     routineChat: { notices: { triage: { outcome: 'failed' } } },
     inboxUpdates: unread.filter(({ id }) => id !== 'missing').map(({ id }) => ({
@@ -28,7 +29,7 @@ test('desktop updates lead with wins and blockers, keep retries last, and preser
       id, thread, at, kind: 'text', author: 'wolf', task: id === 'routine-failure' ? 'triage' : 'watch',
       body: { text: 'Identical message text should not decide priority.', watchNotice: watchNotices.get(id) },
     })),
-  })
+  }))
   const byEvent = new Map(details.map(detail => [detail.event, detail]))
   const ordered = desktopNotificationUpdates(unread, byEvent)
   assert.deepEqual(ordered.map(({ id }) => id), ['win-new', 'win-old', 'merged', 'check-failure', 'routine-failure', 'missing', 'ordinary', 'retry'])

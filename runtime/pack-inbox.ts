@@ -1,3 +1,4 @@
+import type { PackSnapshot } from './pack-snapshot.ts'
 import { z } from 'zod'
 import type { Pack } from './store.ts'
 import { routineChatState } from './routines.ts'
@@ -35,7 +36,7 @@ function updates(p: Pack, includeReady = true) {
 export function inboxUpdates(p: Pack) {
   return p.rows(
     `select u.*,r.event is not null reviewed from (${updates(p)}) u left join inbox_reviewed r on r.event=u.id`,
-  )
+  ) as PackSnapshot['inboxUpdates']
 }
 export type PackNotificationItem = {
   id: string

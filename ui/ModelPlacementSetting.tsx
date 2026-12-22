@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { useState } from 'react'
 import { Button } from './Button'
 import { ModelPicker, type ModelSelection, sourceName } from './ModelPicker'
@@ -12,7 +13,7 @@ const included = ['vercel-token-pass','codex-account','claude-code','antigravity
 const same = (a:ModelSelection,b:ModelSelection) => a.provider===b.provider && a.model===b.model && a.effort===b.effort
 type Policy = {primary:ModelSelection; taskClass:string; candidates:ModelSelection[]; automaticCandidates:boolean; minimumCases:number; canaryPercent:number; maximumTailRatio:number; maximumCostRatio?:number}
 
-export function ModelPlacementSetting({pack,agent,current,data,act}:{pack:string;agent:Row;current:ModelSelection;data:Row;act:(action:string,args:Row)=>Promise<any>}) {
+export function ModelPlacementSetting({pack,agent,current,data,act}:{pack:string;agent:Row;current:ModelSelection;data:PackSnapshotView;act:(action:string,args:Row)=>Promise<any>}) {
   const stored=data.modelPlacement?.[agent.id] as Policy|undefined
   const active=stored&&same(stored.primary,current)?stored:undefined
   const [taskClass,setTaskClass]=useState(active?.taskClass??'routine-read')

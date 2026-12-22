@@ -32,7 +32,7 @@ export function RecommendedTeam({
   agents: Row[];
   edit: () => void;
   chat: (thread: string) => void;
-  graph: () => void; design:()=>void; lastModel?:ModelSelection;
+  graph: () => void; design:()=>void; lastModel?:ModelSelection | null;
 }) {
   const [view, V] = useState<View>(),
     [revision, refresh] = useState(0),

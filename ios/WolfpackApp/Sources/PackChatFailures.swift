@@ -11,14 +11,14 @@ struct PackChatFailures {
     let replies: [String: Item]
 
     init(snapshot: PackSnapshot, thread: String? = nil) {
-        let cancelled = Set((snapshot.raw["roots"]?.array ?? []).compactMap { root in
+        let cancelled = Set((snapshot.raw[.roots]?.array ?? []).compactMap { root in
             root["cancelled"]?.number == 1 || root["cancelled"]?.bool == true ? root["id"]?.string : nil
         })
         let recoverableTasks = snapshot.tasks.filter {
             (thread == nil || $0.thread == thread) && !cancelled.contains($0.root)
                 && ["blocked", "interrupted"].contains($0.state)
         }
-        let recoverableReplies = (snapshot.raw["conversationTurns"]?.array ?? []).filter {
+        let recoverableReplies = (snapshot.raw[.conversationTurns]?.array ?? []).filter {
             (thread == nil || $0["thread"]?.string == thread) && ["failed", "stopped"].contains($0["state"]?.string ?? "")
         }
         if recoverableTasks.isEmpty && recoverableReplies.isEmpty {
@@ -42,7 +42,7 @@ struct PackChatFailures {
             else if let task = event.task, taskIDs.contains(task) { taskErrors[task] = event }
         }
 
-        let activityByTask = Dictionary((snapshot.raw["conversationWork"]?.array ?? []).compactMap { row -> (String, JSONValue)? in
+        let activityByTask = Dictionary((snapshot.raw[.conversationWork]?.array ?? []).compactMap { row -> (String, JSONValue)? in
             row["id"]?.string.map { ($0, row) }
         }, uniquingKeysWith: { first, _ in first })
         tasks = Dictionary(uniqueKeysWithValues: recoverableTasks.map { task in

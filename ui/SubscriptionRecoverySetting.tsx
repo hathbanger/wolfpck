@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { useState } from 'react'
 import { ModelPicker, type ModelSelection, sourceName } from './ModelPicker'
 import { Button } from './Button'
@@ -10,7 +11,7 @@ function matches(a: ModelSelection, b: ModelSelection) {
   return a.provider===b.provider && a.model===b.model && a.effort===b.effort
 }
 
-export function SubscriptionRecoverySetting({pack,agent,current,data,act}:{pack:string;agent:Row;current:ModelSelection;data:Row;act:(action:string,args:Row)=>Promise<any>}) {
+export function SubscriptionRecoverySetting({pack,agent,current,data,act}:{pack:string;agent:Row;current:ModelSelection;data:PackSnapshotView;act:(action:string,args:Row)=>Promise<any>}) {
   const stored = data.subscriptionRecovery?.[agent.id] as Policy | undefined
   const policy = stored && matches(stored.primary,current) ? stored : {primary:current,chat:[],work:[]}
   const [choosing,setChoosing]=useState<Surface>()

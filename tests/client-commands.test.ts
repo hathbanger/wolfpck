@@ -5,6 +5,8 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { commands, runtimeCommands } from '../runtime/command-surface.ts'
 import { swiftCommands, swiftPath } from '../scripts/generate-client-commands.ts'
+import { swiftModels, swiftSnapshot, swiftSnapshotPath, swiftType } from '../scripts/generate-client-snapshot.ts'
+import { agentRow, eventRow, packSnapshot } from '../runtime/pack-snapshot.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 
@@ -24,6 +26,16 @@ function called(paths: string[], call: RegExp): Map<string, string> {
 
 test('the Swift command list matches the command table', () => {
   assert.equal(readFileSync(swiftPath, 'utf8'), swiftCommands(), 'Run `npm run generate:client-commands`.')
+})
+
+test('the Swift snapshot models match the snapshot contract', () => {
+  assert.equal(readFileSync(swiftSnapshotPath, 'utf8'), swiftSnapshot(), 'Run `npm run generate:client-snapshot`.')
+  for (const { name, schema, required, optional } of swiftModels)
+    for (const key of [...required, ...optional]) assert.ok(key in schema.shape, `${name}.${key}`)
+  assert.equal(swiftType(agentRow.shape.color, 'color'), 'String')
+  assert.equal(swiftType(eventRow.shape.hidden, 'hidden'), 'Int')
+  assert.equal(swiftType(eventRow.shape.at, 'at'), 'Double')
+  assert.equal(swiftType(packSnapshot.shape.pack, 'pack'), 'JSONValue')
 })
 
 test('the iPhone app only calls commands a paired device may run', () => {

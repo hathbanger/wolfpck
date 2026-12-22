@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { api, type Row } from './cards'
 
 type Saved = { values: Record<string, string>; builderRevision?: string }
@@ -13,7 +14,7 @@ function pendingValue(stored: string): string | null {
   return value
 }
 
-async function load(pack: string, snapshot: Row, report: OwnerInputs['report'], readOnly: boolean) {
+async function load(pack: string, snapshot: PackSnapshotView, report: OwnerInputs['report'], readOnly: boolean) {
   let saved: Saved
   try {
     saved = await api.command('ownerInputState', { pack })
@@ -85,7 +86,7 @@ async function load(pack: string, snapshot: Row, report: OwnerInputs['report'], 
   ready.set(pack, {values, report})
 }
 
-export function openOwnerInputs(pack: string, snapshot: Row, report: OwnerInputs['report'], { readOnly = false } = {}) {
+export function openOwnerInputs(pack: string, snapshot: PackSnapshotView, report: OwnerInputs['report'], { readOnly = false } = {}) {
   if (ready.has(pack)) return
   const started = opening.get(pack)
   if (started) return started

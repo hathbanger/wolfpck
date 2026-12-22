@@ -1,10 +1,12 @@
-import type { Row } from './cards'
+import type { PackSnapshotPatch, PackSnapshotView, SnapshotEvent } from '../runtime/pack-snapshot'
 
-export type SnapshotTranscript = { pack: string; version: string; events: Row[] }
+type PatchedSnapshot = Omit<PackSnapshotView, 'events'> & { events?: SnapshotEvent[]; transcriptPatch?: PackSnapshotPatch }
 
-export function restoreSnapshotTranscript(snapshot: Row, before: SnapshotTranscript | undefined) {
+export type SnapshotTranscript = { pack: string; version: string; events: SnapshotEvent[] }
+
+export function restoreSnapshotTranscript(snapshot: PatchedSnapshot, before: SnapshotTranscript | undefined): PackSnapshotView | undefined {
   const patch = snapshot.transcriptPatch
-  if (patch === undefined) return snapshot
+  if (patch === undefined) return snapshot as PackSnapshotView
   if (!before || patch?.base !== before.version || snapshot.pack?.id !== before.pack ||
       !Number.isSafeInteger(patch.start) || patch.start < 0 ||
       !Number.isSafeInteger(patch.remove) || patch.remove < 0 ||
@@ -16,7 +18,7 @@ export function restoreSnapshotTranscript(snapshot: Row, before: SnapshotTranscr
   return { ...rest, events }
 }
 
-export function readSnapshotTranscript(snapshot: Row): SnapshotTranscript | undefined {
+export function readSnapshotTranscript(snapshot: PackSnapshotView): SnapshotTranscript | undefined {
   if (typeof snapshot.pack?.id === 'string' && typeof snapshot.transcriptVersion === 'string' && Array.isArray(snapshot.events)) {
     return { pack: snapshot.pack.id, version: snapshot.transcriptVersion, events: snapshot.events }
   }

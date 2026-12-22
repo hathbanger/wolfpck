@@ -1,20 +1,7 @@
 import Foundation
 
-public struct Pack: Codable, Hashable, Identifiable, Sendable {
-    public let id: String
-    public let name: String
-    public let icon: String?
-    public let paused: Int?
-    public let colorTheme: String?
+extension Pack {
     public var isPaused: Bool { (paused ?? 0) != 0 }
-
-    public init(id: String, name: String, icon: String? = nil, paused: Int? = nil, colorTheme: String? = nil) {
-        self.id = id
-        self.name = name
-        self.icon = icon
-        self.paused = paused
-        self.colorTheme = colorTheme
-    }
 
     public func renamed(_ title: String) -> Self {
         .init(id: id, name: title, icon: icon, paused: paused, colorTheme: colorTheme)
@@ -22,29 +9,6 @@ public struct Pack: Codable, Hashable, Identifiable, Sendable {
 
     public func colored(_ color: String) -> Self {
         .init(id: id, name: name, icon: icon, paused: paused, colorTheme: color)
-    }
-}
-
-public struct Agent: Codable, Hashable, Identifiable, Sendable {
-    public let id: String
-    public let name: String
-    public let role: String?
-    public let avatar: String?
-    public let color: String?
-    public let pattern: String?
-    public let glasses: String?
-    public let portraitIndex: Int?
-    public let description: String?
-    public let specialties: String?
-    public let ownership: String?
-    public let dayToDay: String?
-    public let denId: String?
-    public let denName: String?
-    public let denMission: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id, name, role, avatar, color, pattern, glasses, description, specialties, ownership, dayToDay, denId, denName, denMission
-        case portraitIndex = "portrait_index"
     }
 }
 
@@ -62,32 +26,7 @@ public struct AgentWorkExample: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct ChatThread: Codable, Hashable, Identifiable, Sendable {
-    public let id: String
-    public let owner: String
-    public let peer: String?
-    public let root: String?
-    public let surface: String?
-
-    public init(id: String, owner: String, peer: String?, root: String?, surface: String? = nil) {
-        self.id = id
-        self.owner = owner
-        self.peer = peer
-        self.root = root
-        self.surface = surface
-    }
-}
-
-public struct ChatEvent: Codable, Hashable, Identifiable, Sendable {
-    public let id: String
-    public let thread: String
-    public let task: String?
-    public let author: String
-    public let kind: String
-    public let body: JSONValue
-    public let at: Double
-    public let hidden: Int?
-
+extension ChatEvent {
     public var text: String? { body["text"]?.string }
     public var isOwner: Bool { author == "owner" }
     public var date: Date { Date(timeIntervalSince1970: at / 1000) }
@@ -115,38 +54,8 @@ public struct LinkedChatMessage: Sendable {
     }
 }
 
-public struct WorkTask: Codable, Hashable, Identifiable, Sendable {
-    public let id: String
-    public let root: String
-    public let owner: String
-    public let thread: String
-    public let parent: String?
-    public let depth: Int
-    public let state: String
-    public let input: String
-    public let started: Double?
-    public let epoch: Int?
-    public let displayTitle: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id, root, owner, thread, parent, depth, state, input, started, epoch
-        case displayTitle = "display_title"
-    }
-
-    public init(id: String, root: String, owner: String, thread: String, parent: String?, depth: Int,
-                state: String, input: String, started: Double?, epoch: Int?, displayTitle: String? = nil) {
-        self.id = id
-        self.root = root
-        self.owner = owner
-        self.thread = thread
-        self.parent = parent
-        self.depth = depth
-        self.state = state
-        self.input = input
-        self.started = started
-        self.epoch = epoch
-        self.displayTitle = displayTitle
-    }
+extension JSONValue {
+    public subscript(section: PackSnapshotSection) -> JSONValue? { self[section.rawValue] }
 }
 
 /// One Pack's view. The full payload has many more keys; `raw` keeps all of them for screens that need more.

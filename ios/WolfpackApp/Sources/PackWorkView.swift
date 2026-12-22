@@ -32,7 +32,7 @@ struct PackWorkItem: Identifiable {
         let membersByID = Dictionary(uniqueKeysWithValues: members.map { ($0.id, $0) })
         let visibleThreads = fromPersonalChats ? Array(personalThreads(in: snapshot).values) : snapshot.threads
         let threadOwners = Dictionary(uniqueKeysWithValues: visibleThreads.map { ($0.id, $0.owner) })
-        let cancelled = Set((snapshot.raw["roots"]?.array ?? []).compactMap { root in
+        let cancelled = Set((snapshot.raw[.roots]?.array ?? []).compactMap { root in
             root["cancelled"]?.number == 1 || root["cancelled"]?.bool == true ? root["id"]?.string : nil
         })
         let events = snapshot.events.filter { $0.hidden != 1 }
@@ -42,7 +42,7 @@ struct PackWorkItem: Identifiable {
             return (task, event)
         }, uniquingKeysWith: { first, _ in first })
         let eventsByID = Dictionary(uniqueKeysWithValues: events.map { ($0.id, $0) })
-        let activityByTask = Dictionary((snapshot.raw["conversationWork"]?.array ?? []).compactMap { row -> (String, JSONValue)? in
+        let activityByTask = Dictionary((snapshot.raw[.conversationWork]?.array ?? []).compactMap { row -> (String, JSONValue)? in
             row["id"]?.string.map { ($0, row) }
         }, uniquingKeysWith: { first, _ in first })
         let pendingInputs = Dictionary(snapshot.cards.compactMap { card -> (String, JSONValue)? in
@@ -93,7 +93,7 @@ struct PackWorkItem: Identifiable {
                          status: stopping ? "Stopping" : reviewRequired ? "Review external action" : presentation.label,
                          section: presentation.section, recoverable: failures.tasks[task.id] != nil, stop: stop)
         }
-        let pendingReplies = (snapshot.raw["conversationTurns"]?.array ?? []).reversed().compactMap { turn -> Self? in
+        let pendingReplies = (snapshot.raw[.conversationTurns]?.array ?? []).reversed().compactMap { turn -> Self? in
             guard let id = turn["id"]?.string, !trackedOrigins.contains(id),
                   let event = eventsByID[id], let title = event.text, event.isOwner,
                   let state = turn["state"]?.string, let presentation = presentation(for: state),

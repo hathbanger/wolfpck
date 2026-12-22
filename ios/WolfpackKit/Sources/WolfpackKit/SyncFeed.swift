@@ -37,7 +37,7 @@ enum SyncFeed {
         ("roots", "id"), ("cards", "id"), ("conversationWork", "task"), ("conversationTurns", "id"), ("liveMessages", "id"),
     ]
 
-    static func seq(of snapshot: PackSnapshot) -> Double? { snapshot.raw["syncSeq"]?.number }
+    static func seq(of snapshot: PackSnapshot) -> Double? { snapshot.raw[.syncSeq]?.number }
 
     static func apply(_ delta: SyncDelta, to window: SnapshotWindow, older: inout [String: OlderThread]) -> SnapshotWindow? {
         let base = window.snapshot
@@ -74,11 +74,11 @@ enum SyncFeed {
             }
         }
         guard case .object(var fields) = base.raw else { return nil }
-        let rawEvents = (delta.raw["events"]?.array ?? []).filter { $0["id"]?.string.map(kept.contains) == true }
+        let rawEvents = (delta.raw[.events]?.array ?? []).filter { $0["id"]?.string.map(kept.contains) == true }
         fields["events"] = .array(upsert(rawEvents, into: (fields["events"]?.array ?? []).filter {
             !($0["id"]?.string.map(removed.contains) ?? false)
         }, key: "id"))
-        fields["tasks"] = .array(upsert(delta.raw["tasks"]?.array ?? [], into: fields["tasks"]?.array ?? [], key: "id"))
+        fields["tasks"] = .array(upsert(delta.raw[.tasks]?.array ?? [], into: fields["tasks"]?.array ?? [], key: "id"))
         for section in sections {
             guard let rows = delta.raw[section.name]?.array, !rows.isEmpty else { continue }
             fields[section.name] = .array(upsert(rows, into: fields[section.name]?.array ?? [], key: section.key))
@@ -94,7 +94,7 @@ enum SyncFeed {
         fields["syncSeq"] = .number(delta.seq)
         let raw = JSONValue.object(fields)
         return SnapshotWindow(snapshot: PackSnapshot(rev: base.rev, agents: base.agents, threads: base.threads,
-                                                     events: events, tasks: tasks, cards: raw["cards"]?.array ?? [],
+                                                     events: events, tasks: tasks, cards: raw[.cards]?.array ?? [],
                                                      raw: raw, olderCursors: base.olderCursors))
     }
 

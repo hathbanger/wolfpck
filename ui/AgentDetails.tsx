@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { SubscriptionRecoverySetting } from './SubscriptionRecoverySetting'
 import { ModelPlacementSetting } from './ModelPlacementSetting'
 import { ConversationModelSetting } from './ConversationModelSetting'
@@ -41,7 +42,7 @@ export function AgentDetails({
 }: {
   agent: Row
   pack: string
-  data: Row
+  data: PackSnapshotView
   act: (action: string, args: Row) => Promise<any>
   close: () => void
   openChat: (id: string, event?: string) => void
@@ -388,7 +389,7 @@ export function AgentDetails({
                 </p>
                 <button
                   onClick={() =>
-                    act('unshareRelay', { thread: personal.id, id: e.id })
+                    act('unshareRelay', { thread: personal!.id, id: e.id })
                   }
                 >
                   {e.profile_field

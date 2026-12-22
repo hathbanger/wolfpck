@@ -1,3 +1,4 @@
+import { snapshotView } from './fixtures/snapshot-view.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { agentChatRoutes } from '../ui/agent-chat-routes.ts'
@@ -26,7 +27,7 @@ const data = {
 }
 
 test('one Nova route selects the transcript with both fixture receipts', () => {
-  const routes = agentChatRoutes(data, 'widgets')
+  const routes = agentChatRoutes(snapshotView(data), 'widgets')
   assert.deepEqual([...routes.personal], [['nova', 'home']])
   const selected = routes.personal.get('nova')
   assert.deepEqual(data.events.filter(event => event.thread === selected).map(event => event.text), ['QW-01', 'QW-02'])
@@ -36,7 +37,7 @@ test('one Nova route selects the transcript with both fixture receipts', () => {
 })
 
 test('a stale snapshot cannot offer another Pack’s agent or conversation routes', () => {
-  const routes = agentChatRoutes(data, 'wolfpack')
+  const routes = agentChatRoutes(snapshotView(data), 'wolfpack')
   assert.equal(routes.personal.size, 0)
   assert.equal(routes.conversations.size, 0)
 })

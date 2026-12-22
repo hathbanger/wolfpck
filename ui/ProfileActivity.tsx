@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, CalendarClock, Monitor, AudioLines } from 'lucide-react'
 import { api, type Row } from './cards'
@@ -6,7 +7,7 @@ import { startVisibleInterval } from './visible-interval'
 import { profileSuggestions, type Profile } from './profile-suggestions'
 
 export function ProfileActivity({ member, pack, data, personal, active, act, openRoutine, suggest }: {
-  member: string; pack: string; data: Row; personal?: string; active: boolean
+  member: string; pack: string; data: PackSnapshotView; personal?: string; active: boolean
   act: (action: string, args: Row) => Promise<unknown>
   openRoutine: (id?: string) => void
   suggest: (source: string, recipient: string, question: string) => void

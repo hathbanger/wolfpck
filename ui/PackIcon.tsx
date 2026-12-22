@@ -8,11 +8,11 @@ export function PackIcon({
   size = 32,
   color,
 }: {
-  name?: string
+  name?: string | null
   size?: number
   color?: string
 }) {
-  const src = './game-icons/' + gameIconFile(/^Gi[A-Za-z0-9]+$/.test(name) ? name : defaultPackIcon)
+  const src = './game-icons/' + gameIconFile(/^Gi[A-Za-z0-9]+$/.test(name!) ? name! : defaultPackIcon)
   if (color) return <span aria-hidden="true" className="pack-symbol-tinted"
     style={{ width: size, height: size, backgroundColor: color, maskImage: `url("${src}")` }} />
   return (

@@ -33,7 +33,7 @@ test('queue polls keep one observation per issue and record simultaneous activit
   assert.equal(rows()[1].queueState, 'Held')
   assert.equal(rows().length, 2)
   assert.equal(rows().filter(row => row.closedAt).length, 0)
-  assert.match(rows()[0].queueDetail, /pull\/9/)
+  assert.match(rows()[0].queueDetail!, /pull\/9/)
   assert.equal(activity().length, 2)
   assert.deepEqual(activity().at(-1).changes.map(({ url, state }: {url: string; state: string}) => [url, state]),
     [[first.url, 'Waiting'], [second.url, 'Held']])

@@ -26,7 +26,7 @@ export function useMessageActions({
   composer: RefObject<HTMLTextAreaElement | null>
   active: boolean
   act: (action: string, args: Row) => Promise<any>
-  packIcon?: string
+  packIcon?: string | null
   senderName: (author: string) => string
   reply: (message: Row) => void
   sendToAgent: (message: Row) => void

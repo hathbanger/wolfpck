@@ -30,7 +30,7 @@ export function RoutineNotice({
     reference: string,
     source: 'sentry' | 'github',
   ) => void
-  dashboard?: string
+  dashboard?: string | null
   history: () => void
   onError: (message: string) => void
   receipts?: TriageReceipts

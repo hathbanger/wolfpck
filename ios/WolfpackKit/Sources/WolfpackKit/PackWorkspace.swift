@@ -70,7 +70,7 @@ public struct PackWorkspaceSettings: Codable, Equatable, Sendable {
     public var workspace: PackWorkspace
 
     public init?(snapshot: PackSnapshot) {
-        guard let pack = snapshot.raw["pack"], let name = pack["name"]?.string,
+        guard let pack = snapshot.raw[.pack], let name = pack["name"]?.string,
               let value = pack["workspace"], let data = try? JSONEncoder().encode(value),
               let workspace = try? JSONDecoder().decode(PackWorkspace.self, from: data) else { return nil }
         self.name = name

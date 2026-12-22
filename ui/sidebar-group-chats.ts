@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import type { Row } from './cards'
 
 export type GroupAppearance = { icon?: string | null; color?: string | null }
@@ -21,7 +22,7 @@ export function groupChatIdentity(group: Row, agents: readonly Row[]) {
   return { title: title || names || 'Group chat', members, names }
 }
 
-export function sidebarGroupChats(data: Row | null, pack: string, agents: readonly Row[], active?: string) {
+export function sidebarGroupChats(data: PackSnapshotView | null, pack: string, agents: readonly Row[], active?: string) {
   if (data?.pack.id !== pack) return []
   const councils = new Set((data.councils ?? []).map((session: Row) => session.id))
   return ((data.groups ?? []) as Row[])

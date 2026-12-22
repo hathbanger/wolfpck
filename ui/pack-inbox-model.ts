@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { githubItemLink } from '../runtime/toolkit/evidence-url.ts'
 import { githubRoutine } from '../runtime/routine-kinds.ts'
 import { githubHeadline, triageDigest } from './triage-digest.ts'
@@ -59,7 +60,7 @@ function inlineQuestion(card: Row): InboxQuestion | undefined {
 function byId(rows: Row[]): Map<string, Row> {
   return new Map(rows.map((row) => [row.id, row]))
 }
-export function packInbox(data: Row | null): InboxItem[] {
+export function packInbox(data: PackSnapshotView | null): InboxItem[] {
   if (!data) return []
   const cards = byId(data.cards),
     operations = byId(data.operations),
@@ -69,7 +70,7 @@ export function packInbox(data: Row | null): InboxItem[] {
   const items: InboxItem[] = []
   for (const e of data.events) {
     if (e.hidden) continue
-    const task = tasks.get(e.task)
+    const task = tasks.get(e.task!)
     const update = updates.get(e.id)
     if (e.kind === 'text' && update?.source === 'workshop.release') {
       items.push({event:e.id,thread:e.thread,member:e.author,at:e.at,category:update.reviewed ? 'reviewed' : 'update',
@@ -147,7 +148,7 @@ export function packInbox(data: Row | null): InboxItem[] {
           ).replace(/\\([\\`*_\[\]<>])/g, '$1'),
         })
       } else {
-        const notice = data.routineChat?.notices[e.task]
+        const notice = data.routineChat?.notices[e.task!]
         if (!notice || notice.recoveredAt) continue
         if (update.source === githubRoutine) {
           const digest = e.body.githubDigest

@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { councilTitle } from '../runtime/council-title.ts'
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -195,7 +196,7 @@ export function Rail({
   packs: Row[]
   pack: string
   agents: Row[]
-  data: Row | null
+  data: PackSnapshotView | null
   thread: string
   page: string
   toolsOpen: boolean

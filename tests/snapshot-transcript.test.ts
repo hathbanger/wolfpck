@@ -1,3 +1,4 @@
+import { snapshotView } from './fixtures/snapshot-view.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { snapshotEvents } from '../runtime/snapshot-events.ts'
@@ -44,15 +45,15 @@ test('opt-in transcript updates reconstruct exact snapshots in order', () => {
     [],
   ]) {
     const next = { pack, rev: current.rev + 1, events, tasks: [current.rev] }
-    const before = readSnapshotTranscript(current)!
+    const before = readSnapshotTranscript(snapshotView(current))!
     const result = wire.project(next, before.version) as Row
     if (events[0] === appended) assert.deepEqual(result.events, events)
     else {
       assert.equal(result.events, undefined)
-      assert.equal(restoreSnapshotTranscript(result, undefined), undefined)
-      assert.equal(restoreSnapshotTranscript(result, { ...before, pack: 'other' }), undefined)
+      assert.equal(restoreSnapshotTranscript(snapshotView(result), undefined), undefined)
+      assert.equal(restoreSnapshotTranscript(snapshotView(result), { ...before, pack: 'other' }), undefined)
     }
-    current = restoreSnapshotTranscript(result, before)!
+    current = restoreSnapshotTranscript(snapshotView(result), before)!
     assert.deepEqual(current, { ...next, transcriptVersion: result.transcriptVersion })
   }
   const mismatched = { pack: 'other', rev: 1, transcriptVersion: current.transcriptVersion }

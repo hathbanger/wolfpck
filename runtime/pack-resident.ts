@@ -1,3 +1,4 @@
+import type { PackSnapshot } from './pack-snapshot.ts'
 import { randomUUID } from 'node:crypto'
 import { saveTeammateProfile } from './teammate-profile.ts'
 import { packEnvelope as envelope } from './pack-envelope.ts'
@@ -88,18 +89,18 @@ function identity(p: Pack) {
     where not exists(select 1 from sqlite_master where type='table' and name='workshop_identity')`)[0]
 }
 
-export function packResidentState(p: Pack) {
+export function packResidentState(p: Pack): PackSnapshot['resident'] {
   const resident = identity(p)
   if (!resident) return
   const incidents =
     p.rows(`select kind,subject,thread,state,detail,observed,recovered,event
-    from pack_resident_incidents where state!='dismissed' order by coalesce(recovered,observed) desc limit 12`)
+    from pack_resident_incidents where state!='dismissed' order by coalesce(recovered,observed) desc limit 12`) as NonNullable<PackSnapshot['resident']>['incidents']
   const needsAttention = p.one(
     "select count(*) n from pack_resident_incidents where state in ('open','retrying')",
   ).n
   const procedures = p.rows(
     `select p.kind,p.document from pack_resident_procedures p join knowledge_docs d on d.id=p.document where d.active=1`,
-  )
+  ) as NonNullable<PackSnapshot['resident']>['procedures']
   return {
     member: resident.member,
     thread: resident.thread,

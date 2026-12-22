@@ -1,3 +1,4 @@
+import type { PackSnapshot } from './pack-snapshot.ts'
 import { assertCouncilActive } from './council-settings.ts'
 import { publicBase } from './pages.ts'
 import { touchVolatile } from './volatile-state.ts'
@@ -479,13 +480,13 @@ export function hearingSnapshot(p: Pack) {
         from council_hearings h order by h.opened`)
       .map((h) => {
         const said = status.get(h.id)
-        return { ...h, status: said && now - said.at < statusWindow ? said.text : '' }
+        return { ...h, status: said && now - said.at < statusWindow ? said.text : '' } as PackSnapshot['councilHearings'][number]
       }),
     councilDocket: p.rows(
       `select d.id,d.hearing,d.n,d.kind,d.owner,d.title,d.detail,
         (select text from council_answers a where a.item=d.id order by a.at desc,a.rowid desc limit 1) answer,
         r.ruling,r.reason
        from council_docket d left join council_rulings r on r.item=d.id order by d.hearing,d.n`,
-    ),
+    ) as PackSnapshot['councilDocket'],
   }
 }

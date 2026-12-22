@@ -1,7 +1,8 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import type { Row } from './cards'
 
 /** Shared by the rail and palette; snapshots list threads in creation order. */
-export function agentChatRoutes(data: Row | null, pack: string) {
+export function agentChatRoutes(data: PackSnapshotView | null, pack: string) {
   const personal = new Map<string, string>()
   const conversations = new Set<string>()
   if (!data || !pack || data.pack?.id !== pack) return { personal, conversations }

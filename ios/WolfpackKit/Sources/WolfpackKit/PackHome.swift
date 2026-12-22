@@ -30,7 +30,7 @@ public enum PackHome {
         let cards = Dictionary(snapshot.cards.compactMap { row -> (String, JSONValue)? in
             row["id"]?.string.map { ($0, row) }
         }, uniquingKeysWith: { first, _ in first })
-        let approvals = Dictionary((snapshot.raw["operations"]?.array ?? []).compactMap { row -> (String, JSONValue)? in
+        let approvals = Dictionary((snapshot.raw[.operations]?.array ?? []).compactMap { row -> (String, JSONValue)? in
             guard row["kind"]?.string == "team.assignment" else { return nil }
             return row["id"]?.string.map { ($0, row) }
         }, uniquingKeysWith: { first, _ in first })

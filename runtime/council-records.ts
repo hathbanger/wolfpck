@@ -80,7 +80,7 @@ export function readCouncilRecords(p: Pack, c: Principal, a: Row) {
   }))
   if (a.item && !items.length) throw new KitError('failed', 'That docket item was not found in this hearing.')
   return {
-    pack, council: scrub(groups.get(seriesBySitting.get(selected.council))!.name),
+    pack, council: scrub(groups.get(seriesBySitting.get(selected.council)!)!.name),
     hearing: { id: selected.id, name: scrub(selected.name), state: selected.state, opened: selected.opened, closed: selected.closed },
     items,
   }

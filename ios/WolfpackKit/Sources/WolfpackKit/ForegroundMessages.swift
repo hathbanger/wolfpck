@@ -46,7 +46,7 @@ extension ChatEvent {
 
 /// The same owner-facing thread must be used for alert eligibility and chat routing.
 public func personalThreads(in snapshot: PackSnapshot) -> [String: ChatThread] {
-    let groups = Set(snapshot.raw["groups"]?.array?.compactMap { $0["id"]?.string } ?? [])
+    let groups = Set(snapshot.raw[.groups]?.array?.compactMap { $0["id"]?.string } ?? [])
     return Dictionary(snapshot.threads.filter { $0.peer == nil && $0.surface == nil && !groups.contains($0.id) }.map { ($0.owner, $0) },
                       uniquingKeysWith: { first, _ in first })
 }

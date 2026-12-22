@@ -1,3 +1,4 @@
+import { snapshotView } from './fixtures/snapshot-view.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { packInbox } from '../ui/pack-inbox-model.ts'
@@ -91,7 +92,7 @@ test('only actionable decisions and attributed updates enter the inbox; credenti
       },
     },
   }
-  const inbox = packInbox(data)
+  const inbox = packInbox(snapshotView(data))
   assert.deepEqual(
     inbox.map((i) => i.event),
     ['github', 'legacy', 'review', 'edit', 'secret', 'question'],
@@ -105,7 +106,7 @@ test('only actionable decisions and attributed updates enter the inbox; credenti
   data.operations[0].state = 'approved'
   data.reports[0].status = 'accepted'
   assert.deepEqual(
-    packInbox(data)
+    packInbox(snapshotView(data))
       .filter((i) => i.category === 'decision')
       .map((i) => i.event),
     ['secret'],
@@ -121,8 +122,8 @@ test('decision choices display labels but retain exact answer, card version and 
     { id: 'old', thread: 'session-chat', author: 'session', task: 'task', kind: 'card', body: { id: 'card' }, at: 1 },
     { id: 'visible', thread: 'bolt-chat', author: 'bolt', task: 'task', kind: 'card', body: { id: 'card', routedBuildQuestion: true }, at: 2 },
   ] }
-  const [item] = packInbox(data)
-  assert.equal(packInbox(data).length, 1)
+  const [item] = packInbox(snapshotView(data))
+  assert.equal(packInbox(snapshotView(data)).length, 1)
   assert.equal(item.event, 'visible')
   assert.equal(item.member, 'bolt')
   assert.equal(item.detail, 'Repository A')
@@ -130,7 +131,7 @@ test('decision choices display labels but retain exact answer, card version and 
     { label: 'Canary', answer: 'Use canary in Repository A' }, { label: 'Wait', answer: 'Wait for CI' },
   ] })
   card.scope.answers.push('third', 'fourth')
-  assert.equal(packInbox(data)[0].question, undefined, 'Longer lists must stay accessible in chat')
+  assert.equal(packInbox(snapshotView(data))[0].question, undefined, 'Longer lists must stay accessible in chat')
   card.state = 'submitted'
-  assert.deepEqual(packInbox(data), [])
+  assert.deepEqual(packInbox(snapshotView(data)), [])
 })

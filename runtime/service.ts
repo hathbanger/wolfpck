@@ -104,6 +104,7 @@ import { forkHost, type Host } from './host.ts'
 import { packRevisions, snapshotCache } from './pack-revisions.ts'
 import { syncKeys, syncSeq } from './sync-feed.ts'
 import { snapshotEvents } from './snapshot-events.ts'
+import type { PackHistoryPage, PackSnapshot, PackSyncDelta, SnapshotCard, SnapshotConversationTurn, SnapshotEvent, SnapshotRoot, SnapshotTask } from './pack-snapshot.ts'
 import { volatileGeneration } from './volatile-state.ts'
 import { RuntimeChildren } from './runtime-children.ts'
 import { extensionWorkers, loadExtensions, refreshExtensions } from './extensions/registry.ts'
@@ -147,35 +148,35 @@ const projectSnapshotEvents = snapshotEvents<Pack>()
 const projectFullEvents = snapshotEvents<Pack>()
 const snapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p))
 const fullSnapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p, true))
-const fullAtRev = new WeakMap<object, { rev: number; value: object }>()
-const listCache = new WeakMap<object, object>()
+const fullAtRev = new WeakMap<object, { rev: number; value: PackSnapshot & { rev: number } }>()
+const listCache = new WeakMap<object, PackSnapshot & { history: 'list' }>()
 const settledWork = new Set(['completed', 'cancelled', 'failed', 'interrupted', 'blocked'])
-function listSnapshot(window: Row) {
+function listSnapshot(window: PackSnapshot): PackSnapshot & { history: 'list' } {
   const hit = listCache.get(window)
   if (hit) return hit
-  const latest = new Map<string, Row>()
-  for (const event of window.events as Row[])
+  const latest = new Map<string, SnapshotEvent>()
+  for (const event of window.events)
     if (!event.hidden && (latest.get(event.thread)?.at ?? -Infinity) <= event.at) latest.set(event.thread, event)
-  const events = (window.events as Row[]).filter(event => latest.get(event.thread) === event || event.kind === 'card' || event.kind === 'approval')
+  const events = window.events.filter(event => latest.get(event.thread) === event || event.kind === 'card' || event.kind === 'approval')
   const referenced = new Set(events.map(event => event.task).filter(Boolean))
-  const active = (row: Row) => !settledWork.has(row.state)
-  const value = {
+  const active = (row: { state: string }) => !settledWork.has(row.state)
+  const value: PackSnapshot & { history: 'list' } = {
     ...window,
     history: 'list',
     events,
-    tasks: (window.tasks as Row[]).filter(task => referenced.has(task.id) || active(task)),
-    conversationWork: (window.conversationWork as Row[]).filter(active),
-    conversationTurns: (window.conversationTurns as Row[]).filter(active),
+    tasks: window.tasks.filter(task => referenced.has(task.id) || active(task)),
+    conversationWork: window.conversationWork.filter(active),
+    conversationTurns: window.conversationTurns.filter(active),
     liveMessages: [], serialIssues: [], roots: [], consultations: [], outbox: [],
   }
   listCache.set(window, value)
   return value
 }
-function fullSnapshot(p: Pack, rev: number) {
+function fullSnapshot(p: Pack, rev: number): PackSnapshot & { rev: number } {
   const full = fullSnapshots.get(p)
   const hit = fullAtRev.get(full)
   if (hit?.rev === rev) return hit.value
-  const value = { ...full, rev }
+  const value = { ...full as PackSnapshot, rev }
   fullAtRev.set(full, { rev, value })
   return value
 }
@@ -436,6 +437,14 @@ function workshopNews(w: Pack): number {
   return w.one('select count(*) n from workshop_inbox_updates n left join inbox_reviewed r on r.event=n.event where r.event is null and not exists(select 1 from hidden_messages h where h.event=n.event)').n
 }
 
+type Stored<T, K extends keyof T> = Omit<T, K> & Record<K, string>
+type StoredSnapshotEvent = Stored<SnapshotEvent, 'body'>
+type StoredCard = Stored<SnapshotCard, 'scope'>
+type StoredTurn = Stored<SnapshotConversationTurn, 'diagnostics'>
+type StoredOperation = Stored<PackSnapshot['operations'][number], 'args'>
+type StoredAssessment = Stored<PackSnapshot['councilAssessments'][number], 'body'>
+const rows = <T = Row>(p: Pack, query: string, ...args: SQLInputValue[]) => p.rows(query, ...args) as T[]
+
 const snapshotWindow = 60
 const finishedTask = "('completed','cancelled','failed')"
 const visibleEvent = `(not exists(select 1 from issue_build_chat b where b.task=e.task) and not exists(select 1 from issue_build_tasks b where b.task=e.task)
@@ -471,7 +480,7 @@ function eventWindow(p: Pack, inbox: string[]) {
 }
 
 function snapshotEventRows(p: Pack, scope: string, ...params: SQLInputValue[]) {
-  return p.rows(
+  return rows<StoredSnapshotEvent>(p,
     `select e.*,exists(select 1 from segments s join tasks t on t.id=s.task where ${citationSegments}) hasSources,exists(select 1 from hidden_messages hm where hm.event=e.id) as hidden,exists(select 1 from relay_decisions rd where rd.source=e.id) as relay_recorded,(select topic from teammate_preferences where source=e.id) as teammate_topic,(select group_concat(field, ', ' order by field) from profile_facts where source=e.id) as profile_field,
           exists(select 1 from github_watch_checks poll where poll.task=e.task) as watch_observation,
           case when e.kind='error' then (
@@ -488,7 +497,7 @@ function snapshotEventRows(p: Pack, scope: string, ...params: SQLInputValue[]) {
 
 function referencedTasks(p: Pack, events: Row[], open: boolean) {
   const ids = JSON.stringify([...new Set(events.map(event => event.task).filter(Boolean))])
-  const tasks = p.rows(
+  const tasks = rows<SnapshotTask>(p,
     `select t.*${p === workshop ? ',exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview' : ''} from tasks t
     where t.thread in (select id from active_threads) and not ${quietWatchCheck}
     and (${open ? `t.state not in ${finishedTask} or ` : ''}t.id in (select value from json_each(?1))
@@ -498,17 +507,17 @@ function referencedTasks(p: Pack, events: Row[], open: boolean) {
     order by t.rowid`,
     ids,
   )
-  const roots = p.rows('select * from roots where id in (select value from json_each(?))', JSON.stringify([...new Set(tasks.map(task => task.root))]))
+  const roots = rows<SnapshotRoot>(p, 'select * from roots where id in (select value from json_each(?))', JSON.stringify([...new Set(tasks.map(task => task.root))]))
   return { tasks, roots }
 }
 
 function allTasks(p: Pack) {
-  const tasks = p.rows(
+  const tasks = rows<SnapshotTask>(p,
     p === workshop
       ? `select t.*,exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`
       : `select * from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`,
   )
-  const roots = p.rows(
+  const roots = rows<SnapshotRoot>(p,
     `select * from roots where id in (select t.root from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck})`,
   )
   return { tasks, roots }
@@ -547,20 +556,20 @@ function messageSearch(p: Pack, a: Record<string, any>) {
   return { matches }
 }
 
-function syncChanges(p: Pack, a: Record<string, any>) {
+function syncChanges(p: Pack, a: Record<string, any>): PackSyncDelta {
   const since = z.number().int().nonnegative().parse(a.since)
   const { seq, reset, keys } = syncKeys(p, since)
   if (reset) return { reset: true, seq }
   const archived = new Set([...councilSittings(p,'archived').map(sitting=>sitting.id),...archivedGroups(p).map(group=>group.id)])
-  const live = (rows: Row[]) => rows.filter(row => !archived.has(row.thread))
+  const live = <T extends { thread: string }>(rows: T[]) => rows.filter(row => !archived.has(row.thread))
   const eventIds = keys.event ?? []
-  const rows = eventIds.length ? snapshotEventRows(p, `e.id in (select value from json_each(?)) and ${visibleEvent}`, JSON.stringify(eventIds)) : []
-  const events = live(rows.map(row => ({ ...row, body: JSON.parse(row.body) })))
+  const eventRows = eventIds.length ? snapshotEventRows(p, `e.id in (select value from json_each(?)) and ${visibleEvent}`, JSON.stringify(eventIds)) : []
+  const events = live(eventRows.map(row => ({ ...row, body: JSON.parse(row.body) })))
   const present = new Set(p.rows('select id from events where id in (select value from json_each(?))', JSON.stringify(eventIds)).map(row => row.id))
   const work = referencedTasks(p, (keys.task ?? []).map(task => ({ task })), false)
-  const cards = (keys.card ?? []).length ? p.rows('select * from cards where id in (select value from json_each(?)) and task in (select id from tasks where thread in (select id from active_threads))', JSON.stringify(keys.card))
+  const cards = (keys.card ?? []).length ? rows<StoredCard>(p, 'select * from cards where id in (select value from json_each(?)) and task in (select id from tasks where thread in (select id from active_threads))', JSON.stringify(keys.card))
     .map(c => ({ ...c, scope: JSON.parse(c.scope), answer: c.answer ? JSON.parse(c.answer) : null })) : []
-  const turns = (keys.turn ?? []).length ? p.rows('select id,thread,member,state,queued,diagnostics from conversation_turns where id in (select value from json_each(?))', JSON.stringify(keys.turn))
+  const turns = (keys.turn ?? []).length ? rows<StoredTurn>(p, 'select id,thread,member,state,queued,diagnostics from conversation_turns where id in (select value from json_each(?))', JSON.stringify(keys.turn))
     .map(row => ({ ...row, diagnostics: JSON.parse(row.diagnostics ?? 'null') })) : []
   return {
     seq,
@@ -575,7 +584,7 @@ function syncChanges(p: Pack, a: Record<string, any>) {
   }
 }
 
-function threadHistory(p: Pack, a: Record<string, any>) {
+function threadHistory(p: Pack, a: Record<string, any>): PackHistoryPage {
   const thread = uid(a.thread)
   p.one('select id from active_threads where id=?', thread)
   const limit = z.number().int().min(1).max(500).optional().parse(a.limit) ?? snapshotWindow
@@ -588,18 +597,18 @@ function threadHistory(p: Pack, a: Record<string, any>) {
   const page = p.rows(`select e.rowid seq from events e where e.thread=? and e.rowid<? and ${visibleEvent} order by e.rowid desc limit ?`, thread, before, limit)
   const through = a.through === undefined ? Number.MAX_SAFE_INTEGER : position(a.through, 'This message is no longer available.')
   const lowest = Math.min(page.at(-1)?.seq ?? before, through)
-  const rows = snapshotEventRows(p, 'e.thread=? and e.rowid>=? and e.rowid<?', thread, lowest, before)
-  const events = activityTranscript(rows.map(row => ({ ...row, body: JSON.parse(row.body) })), {}, [])
-  const ids = rows.map(row => row.id)
-  const older = rows.length > 0 && !!p.rows(`select 1 from events e where e.thread=? and e.rowid<? and ${visibleEvent} limit 1`, thread, lowest).length
+  const eventRows = snapshotEventRows(p, 'e.thread=? and e.rowid>=? and e.rowid<?', thread, lowest, before)
+  const events = activityTranscript(eventRows.map(row => ({ ...row, body: JSON.parse(row.body) })), {}, [])
+  const ids = eventRows.map(row => row.id)
+  const older = eventRows.length > 0 && !!p.rows(`select 1 from events e where e.thread=? and e.rowid<? and ${visibleEvent} limit 1`, thread, lowest).length
   return {
     thread, events, ...referencedTasks(p, events, false),
     liveMessages: liveMessageView(p, ids, null),
-    historyBefore: older ? rows[0].id : null,
+    historyBefore: older ? eventRows[0].id : null,
   }
 }
 
-function buildPackSnapshot(p: Pack, full = false) {
+function buildPackSnapshot(p: Pack, full = false): PackSnapshot {
     const councils = councilSittings(p)
     const archivedCouncils = councilSittings(p,'archived')
     const removedGroups = archivedGroups(p)
@@ -624,13 +633,13 @@ function buildPackSnapshot(p: Pack, full = false) {
       inboxUpdates: updates,
       pendingNotificationItems: pendingNotificationItems(p),
       taskInbox: taskInboxView(p),
-      issueBatchTasks: p.rows("select b.task from issue_batches b join tasks t on t.id=b.task where t.state='waiting_for_teammate'").map(row=>row.task),
+      issueBatchTasks: rows(p, "select b.task from issue_batches b join tasks t on t.id=b.task where t.state='waiting_for_teammate'").map(row=>row.task),
       firstAssignments: firstAssignments(p),
       routineChat: routineChatState(p),
-      githubTriage: githubTriageReceipts(p),
+      githubTriage: githubTriageReceipts(p) as PackSnapshot['githubTriage'],
       chatMergeStatuses: chatMergeStatuses(p),
       orchestration: actionReceipts(p),
-      consultations: p.rows(
+      consultations: rows(p, 
         `select c.*,t.owner member,exists(select 1 from background_assignments b where b.child=c.child) background,
         (select invocation from goal_consultations g where g.child=c.child) invocation from consultations c join tasks t on t.id=c.child join active_threads h on h.id=t.thread
         union all select c.child,c.request,c.continuation,null,null,coalesce(c.unavailable,'Agent removed'),child.owner,exists(select 1 from background_assignments b where b.child=c.child),
@@ -638,13 +647,13 @@ function buildPackSnapshot(p: Pack, full = false) {
         join tasks parent on parent.id=c.continuation join active_threads h on h.id=parent.thread
         join tasks child on child.id=c.child where child.thread not in (select id from active_threads) and exists(select 1 from consultations sibling where sibling.continuation=c.continuation and sibling.child!=c.child)`,
       ),
-      reports: p.rows(
+      reports: rows(p, 
         "select * from reports r where not exists(select 1 from consultations c where c.child=r.task) and exists(select 1 from events e where e.kind='report' and e.thread in (select id from active_threads) and json_extract(e.body,'$.id')=r.id)",
       ),
-      switches: p.rows(
+      switches: rows(p, 
         'select * from switches where thread in (select id from active_threads)',
       ),
-      groups: p.rows(
+      groups: rows<PackSnapshot['groups'][number]>(p, 
         `select g.*,coalesce(n.title,'') title from groups g left join group_titles n on n.thread=g.id where g.id in (select id from active_threads)`,
       ).filter(group=>!archivedThreads.has(group.id)),
       archivedGroups: removedGroups,
@@ -652,49 +661,48 @@ function buildPackSnapshot(p: Pack, full = false) {
       archivedCouncils,
       councilSettings: Object.fromEntries([...new Set(councils.map(sitting=>sitting.series))]
         .map(series=>[series,councilSeriesSettings(p,series)])),
-      councilIssueOutputs: p.rows('select * from council_issue_outputs order by rowid'),
-      councilMembers: p.rows(
+      councilIssueOutputs: rows(p, 'select * from council_issue_outputs order by rowid'),
+      councilMembers: rows(p, 
         'select council,id,kind,name,lens,chair,decider from council_members where council in (select id from active_threads) order by chair desc,rowid',
       ),
       councilMurmurs: councilMurmurs(p),
       councilStreams: councilStreams(p),
       ...hearingSnapshot(p),
       ...groupRoomSnapshot(p),
-      councilPosts: p.rows('select session,member,text,at from council_posts order by at,rowid'),
-      councilTemperatures: p.rows('select session,member,value,note,at from council_temperatures order by at,rowid'),
-      councilPositions: p.rows('select session,member,target,finding,position,reason from council_positions order by at,rowid'),
-      councilSessions: p.rows(
+      councilPosts: rows(p, 'select session,member,text,at from council_posts order by at,rowid'),
+      councilTemperatures: rows(p, 'select session,member,value,note,at from council_temperatures order by at,rowid'),
+      councilPositions: rows(p, 'select session,member,target,finding,position,reason from council_positions order by at,rowid'),
+      councilSessions: rows(p, 
         "select id,council,objective,case when phase='assessing' and exists(select 1 from council_debates d where d.session=council_sessions.id) then 'debating' else phase end phase,(select round from council_debates d where d.session=council_sessions.id) round,(select rounds from council_debates d where d.session=council_sessions.id) rounds,opened from council_sessions where council in (select id from active_threads) order by opened,rowid",
       ),
-      councilTurns: p.rows(
+      councilTurns: rows(p, 
         'select c.session,c.member,c.kind,t.state from council_turns c join tasks t on t.id=c.task where c.attempt=(select max(attempt) from council_turns x where x.session=c.session and x.member=c.member and x.kind=c.kind)',
       ),
-      councilAssessments: p
-        .rows('select session,member,stance,body from council_assessments')
+      councilAssessments: rows<StoredAssessment>(p, 'select session,member,stance,body from council_assessments')
         .map((a) => ({ ...a, body: JSON.parse(a.body) })),
-      councilReports: p.rows(
+      councilReports: rows(p, 
         'select id,session,version,markdown,at from council_reports order by at,rowid',
       ),
-      councilBriefs: p.rows('select report,body from council_briefs').map((b) => ({ report: b.report, ...JSON.parse(b.body) })),
-      councilArtifacts: p.rows(
+      councilBriefs: rows(p, 'select report,body from council_briefs').map((b) => ({ report: b.report, ...JSON.parse(b.body) })),
+      councilArtifacts: rows(p, 
         'select id,council,name,lines,pages,event,at from council_artifacts where council in (select id from active_threads) order by at,rowid',
       ),
-      pack: { ...p.one('select * from pack'), id: p.id, workspace: storedWorkspace(p) },
-      memberInstructions: p.rows(
+      pack: { ...p.one('select * from pack') as Omit<PackSnapshot['pack'], 'id' | 'workspace'>, id: p.id, workspace: storedWorkspace(p) },
+      memberInstructions: rows(p, 
         'select member,path from member_instructions order by position',
       ),
-      agents: p.rows(
+      agents: rows<PackSnapshot['agents'][number]>(p, 
         "select a.id,a.name,a.avatar,a.role,a.binding,a.portrait_index,a.color,a.pattern,a.glasses,d.id denId,d.name denName,d.mission denMission,coalesce(x.specialties,'') specialties,coalesce(x.ownership,'') ownership,coalesce(x.description,'') description,coalesce(x.dayToDay,'') dayToDay,(select id from private_revisions r where r.member=a.id order by r.rowid desc limit 1) memory_version,(select id from working_revisions w where w.member=a.id order by rowid desc limit 1) working_version from roster_agents a left join teammate_profiles x on x.member=a.id left join den_members dm on dm.member=a.id left join dens d on d.id=dm.den order by a.portrait_index",
       ).map(agent=>p===commandCenter && agent.id===chiefChat(p)?.member ? {...agent,chief:true} : agent),
-      removed: p.rows(
+      removed: rows(p, 
         'select a.id,a.name,a.role,a.avatar,a.color,a.pattern,a.glasses,a.rowid-1 as portrait_index,m.removed_at from removed_members m join agents a on a.id=m.member order by m.removed_at desc',
       ),
-      threads: p.rows(`select h.id,h.owner,h.peer,h.root,h.binding,
+      threads: rows<PackSnapshot['threads'][number]>(p, `select h.id,h.owner,h.peer,h.root,h.binding,
         case when s.thread is not null then 'slack' end surface
         from threads h left join slack_conversations s on s.thread=h.id
         where h.id in (select id from active_threads) order by h.rowid`).filter(thread=>!archivedThreads.has(thread.id)),
-      messageReactions: p.rows('select r.event,r.emoji,r.device from message_reactions r join events e on e.id=r.event join active_threads h on h.id=e.thread order by r.event,r.emoji,r.device'),
-      hiddenEvents: p.rows('select m.event from hidden_messages m join events e on e.id=m.event join active_threads h on h.id=e.thread').map(row => row.event),
+      messageReactions: rows(p, 'select r.event,r.emoji,r.device from message_reactions r join events e on e.id=r.event join active_threads h on h.id=e.thread order by r.event,r.emoji,r.device'),
+      hiddenEvents: rows(p, 'select m.event from hidden_messages m join events e on e.id=m.event join active_threads h on h.id=e.thread').map(row => row.event),
       events,
       eventHistory: cursors,
       syncSeq: syncSeq(p),
@@ -707,14 +715,13 @@ function buildPackSnapshot(p: Pack, full = false) {
       modelPlacement: modelPlacementPolicies(p),
       modelPlacementReceipts: modelPlacementReceipts(p),
       conversationModes: conversationModes(p),
-      conversationTurns: p.rows(`select id,thread,member,state,queued,diagnostics from conversation_turns
+      conversationTurns: rows<StoredTurn>(p, `select id,thread,member,state,queued,diagnostics from conversation_turns
         where state!='completed' or id in (select id from conversation_turns order by rowid desc limit 100)
         order by rowid desc`).map(row=>({...row,diagnostics:JSON.parse(row.diagnostics ?? 'null')})),
       tasks: work.tasks.filter(task=>!archivedThreads.has(task.thread)),
       roots: work.roots,
-      outbox: p.rows('select id,state,tries from outbox'),
-      operations: p
-        .rows(
+      outbox: rows(p, 'select id,state,tries from outbox'),
+      operations: rows<StoredOperation>(p, 
           'select * from operations where task in (select id from tasks where thread in (select id from active_threads))',
         )
         .map((o) => {
@@ -724,8 +731,7 @@ function buildPackSnapshot(p: Pack, full = false) {
           const rule = !!p.rows('select 1 from assignment_approval_rules where operation=?', o.id).length
           return { ...o, args: { member, question, criteria, homebase, child, decision, rule } }
         }),
-      cards: p
-        .rows(
+      cards: rows<StoredCard>(p, 
           'select * from cards where task in (select id from tasks where thread in (select id from active_threads))',
         )
         .map((c) => ({
@@ -733,7 +739,7 @@ function buildPackSnapshot(p: Pack, full = false) {
           scope: JSON.parse(c.scope),
           answer: c.answer ? JSON.parse(c.answer) : null,
         })),
-      grants: p.rows(
+      grants: rows(p, 
         'select * from grants where member in (select id from active_agents)',
       ),
     })

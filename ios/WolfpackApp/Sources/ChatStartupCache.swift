@@ -206,8 +206,8 @@ actor ChatStartupCache {
 
     func save(pack: WolfpackKit.Pack, thread: ChatThread, snapshot: PackSnapshot, in scope: Scope) {
         guard !Task.isCancelled, !cleared.contains(scope.file), thread.peer == nil, thread.surface == nil,
-              snapshot.raw["councils"]?.array?.contains(where: { $0["id"]?.string == thread.id }) != true else { return }
-        let group = snapshot.raw["groups"]?.array?.first { $0["id"]?.string == thread.id }
+              snapshot.raw[.councils]?.array?.contains(where: { $0["id"]?.string == thread.id }) != true else { return }
+        let group = snapshot.raw[.groups]?.array?.first { $0["id"]?.string == thread.id }
         let roster = (group?["members"]?.string).flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) }
         let memberIDs = Set((roster ?? []) + [thread.owner])
         let agents = snapshot.agents.filter { memberIDs.contains($0.id) }
@@ -218,7 +218,7 @@ actor ChatStartupCache {
         }
         let events = Array(visible.prefix(80).reversed().map { $0.transcriptPreview() })
         let value = Preview(pack: pack, thread: thread, role: scope.role, agents: agents, events: events,
-                            group: group, groupRecipients: snapshot.raw["groupRecipients"]?.bool == true)
+                            group: group, groupRecipients: snapshot.raw[.groupRecipients]?.bool == true)
         // A Pack revision can change without altering this thread's protected preview.
         if lastPreview?.file == scope.file, lastPreview?.value == value { return }
         do {

@@ -49,25 +49,25 @@ enum SnapshotHistory {
                               : try decoder.decode(Lists.self, from: data)
         return .snapshot(PackSnapshot(rev: rev, agents: lists.agents ?? [], threads: lists.threads ?? [],
                                       events: lists.events ?? [], tasks: lists.tasks ?? [],
-                                      cards: raw["cards"]?.array ?? [], raw: raw, olderCursors: cursors(in: raw)))
+                                      cards: raw[.cards]?.array ?? [], raw: raw, olderCursors: cursors(in: raw)))
     }
 
     static func cursors(in raw: JSONValue) -> [String: String] {
-        guard case .object(let map)? = raw["eventHistory"] else { return [:] }
+        guard case .object(let map)? = raw[.eventHistory] else { return [:] }
         return map.compactMapValues(\.string)
     }
 
     static func merge(_ window: SnapshotWindow, older: [String: OlderThread]) -> PackSnapshot {
         let base = window.snapshot
         let fresh = Dictionary(base.events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let hiddenKnown = base.raw["hiddenEvents"]?.array != nil
-        let hidden = Set(base.raw["hiddenEvents"]?.array?.compactMap(\.string) ?? [])
+        let hiddenKnown = base.raw[.hiddenEvents]?.array != nil
+        let hidden = Set(base.raw[.hiddenEvents]?.array?.compactMap(\.string) ?? [])
         let live = Set(base.threads.map(\.id))
         var loaded = Set<String>()
         var events: [ChatEvent] = []
         var tasks = base.tasks
         var taskIDs = Set(tasks.map(\.id))
-        var roots = base.raw["roots"]?.array ?? []
+        var roots = base.raw[.roots]?.array ?? []
         var rootIDs = Set(roots.compactMap { $0["id"]?.string })
         var cursors = base.olderCursors
         for thread in older.keys.sorted() where live.contains(thread) && base.olderCursors[thread] != nil {

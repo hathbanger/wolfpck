@@ -381,7 +381,7 @@ struct WolfpackRootView: View {
         }
         .modifier(WolfpackPanel(isPresented: $showsLibrary, palette: palette, edge: .trailing, maxWidth: 690, inset: 0) {
             if let pack = selectedPack {
-                let homebase = snapshot?.raw["pack"]?["workspace"]?["homebase"]?.string
+                let homebase = snapshot?.raw[.pack]?["workspace"]?["homebase"]?.string
                 PackLibraryView(pack: pack, client: model.client, theme: theme, initialSection: librarySection,
                                 canAsk: session.device.role != "viewer",
                                 canEnableCleanup: ["operator", "admin"].contains(session.device.role),
@@ -1217,7 +1217,7 @@ struct WolfpackRootView: View {
                 guard let source else { throw WolfpackError.invalidResponse }
                 try await setMessageVisibility(pack: pack.id, thread: source.id, event: event, visible: visible)
             } : nil,
-            react: !maySend || showingChatPreview || timeline.snapshot.raw["messageReactions"]?.array == nil ? nil : { event, emoji, present in
+            react: !maySend || showingChatPreview || timeline.snapshot.raw[.messageReactions]?.array == nil ? nil : { event, emoji, present in
                 guard let thread = timeline.thread else { return }
                 Task { await react(pack: pack.id, thread: thread.id, event: event, emoji: emoji, present: present) }
             },
@@ -1267,7 +1267,7 @@ struct WolfpackRootView: View {
                 guard let thread = timeline.thread else { throw WolfpackError.invalidResponse }
                 try await queueMessage(pack: pack.id, thread: thread.id, text: text, quote: quote, attachments: attachments)
             },
-            createDesignReview: maySend && !showingChatPreview && timeline.snapshot.raw["designReviewImports"]?.bool == true
+            createDesignReview: maySend && !showingChatPreview && timeline.snapshot.raw[.designReviewImports]?.bool == true
                 ? source.flatMap { thread in
                     guard thread.surface == nil, thread.peer == nil else { return nil }
                     return { files, request, recipient in
@@ -1318,11 +1318,11 @@ struct WolfpackRootView: View {
             createGroup: maySend && !showingChatPreview && members.count >= 2 ? { roster, title, request in
                 try await createGroup(pack: pack.id, roster: roster, title: title, request: request)
             } : nil,
-            nameGroups: timeline.snapshot.raw["groupNames"]?.bool == true,
-            renameGroup: maySend && !showingChatPreview && timeline.snapshot.raw["groupNames"]?.bool == true ? { group, title in
+            nameGroups: timeline.snapshot.raw[.groupNames]?.bool == true,
+            renameGroup: maySend && !showingChatPreview && timeline.snapshot.raw[.groupNames]?.bool == true ? { group, title in
                 try await renameGroup(pack: pack.id, group: group, title: title)
             } : nil,
-            sendToGroupMember: maySend && isGroup && timeline.snapshot.raw["groupRecipients"]?.bool == true
+            sendToGroupMember: maySend && isGroup && timeline.snapshot.raw[.groupRecipients]?.bool == true
                 ? { text, attachments, quote, recipient in
                     guard let thread = timeline.thread else { throw WolfpackError.invalidResponse }
                     try await queueMessage(pack: pack.id, thread: thread.id, text: text,
@@ -1784,7 +1784,7 @@ struct WolfpackRootView: View {
               value.agents.contains(where: { $0.id == thread.owner }) else { throw WolfpackError.invalidResponse }
         if !packs.contains(where: { $0.id == target.pack }) {
             guard session.device.role == "admin" else { throw WolfpackError.invalidResponse }
-            if target.pack == Self.chiefPackID, value.raw["pack"]?["name"]?.string == "Command Center" {
+            if target.pack == Self.chiefPackID, value.raw[.pack]?["name"]?.string == "Command Center" {
                 chiefPack = .init(id: target.pack, name: "Command Center")
             } else {
                 let cost = try await model.client.commandCenterCost()
@@ -1794,7 +1794,7 @@ struct WolfpackRootView: View {
                 let meter = cost.meter?.target.pack == target.pack && cost.meter?.target.thread == target.thread
                 let evaluation = cost.evaluations?.contains { $0.target.pack == target.pack && $0.target.thread == target.thread } == true
                 guard meter || evaluation,
-                      let name = value.raw["pack"]?["name"]?.string else { throw WolfpackError.invalidResponse }
+                      let name = value.raw[.pack]?["name"]?.string else { throw WolfpackError.invalidResponse }
                 workshopCostPack = .init(id: target.pack, name: name)
             }
         }
@@ -1872,7 +1872,7 @@ struct WolfpackRootView: View {
             return
         }
         if !packs.contains(where: { $0.id == destination.pack }) {
-            guard session.device.role == "admin", value.raw["pack"]?["name"]?.string == "Command Center" else {
+            guard session.device.role == "admin", value.raw[.pack]?["name"]?.string == "Command Center" else {
                 failNotification("This Pack is no longer available.")
                 return
             }
@@ -1936,7 +1936,7 @@ struct WolfpackRootView: View {
         guard selectedPack?.id == pack, let snapshot,
               let event = snapshot.events.first(where: { $0.id == contact && $0.thread == thread && $0.kind == "contact" && $0.hidden != 1 }),
               let child = event.task,
-              let answer = snapshot.raw["consultations"]?.array?.first(where: { $0["child"]?.string == child })?["answer"]?.string,
+              let answer = snapshot.raw[.consultations]?.array?.first(where: { $0["child"]?.string == child })?["answer"]?.string,
               let destinationThread = consultationReplyThreads(in: snapshot, thread: thread)[answer],
               destinationThread == event.body["pair"]?.string else { return }
         let destination = ChatPosition(thread: destinationThread, entry: answer)
@@ -2041,8 +2041,8 @@ struct WolfpackRootView: View {
                     chatLocation = readingLocation(pack: id, thread: thread.id)
                 }
             }
-            if let name = value.raw["pack"]?["name"]?.string { syncPackName(name, pack: id) }
-            if let color = value.raw["pack"]?["colorTheme"]?.string { syncPackColor(color, pack: id) }
+            if let name = value.raw[.pack]?["name"]?.string { syncPackName(name, pack: id) }
+            if let color = value.raw[.pack]?["colorTheme"]?.string { syncPackColor(color, pack: id) }
             reconcileOutgoing(pack: id, snapshot: value)
             if scenePhase == .active {
                 let available = Set(value.events.lazy.filter { $0.hidden != 1 }.map(\.id))
@@ -2614,7 +2614,7 @@ struct WolfpackRootView: View {
     private func createDesignReview(pack: String, thread: String, request: String,
                                     recipient: String?, files: [WolfpackClient.Upload]) async throws {
         guard selectedPack?.id == pack, session.device.role != "viewer",
-              let snapshot, snapshot.raw["designReviewImports"]?.bool == true,
+              let snapshot, snapshot.raw[.designReviewImports]?.bool == true,
               snapshot.threads.contains(where: { $0.id == thread && $0.surface == nil && $0.peer == nil })
         else { throw DesignDecisionChanged.importUnavailable }
 
@@ -2683,7 +2683,7 @@ struct WolfpackRootView: View {
     private func addInstruction(pack: String, thread: String, task: String, text: String) async throws -> WolfpackInstructionDelivery {
         guard selectedPack?.id == pack, let snapshot,
               let current = snapshot.tasks.first(where: { $0.id == task && $0.thread == thread }),
-              let work = snapshot.raw["conversationWork"]?.array?.first(where: { $0["id"]?.string == task }),
+              let work = snapshot.raw[.conversationWork]?.array?.first(where: { $0["id"]?.string == task }),
               PackTimeline.instructionTarget(task: current, detail: work) != nil else {
             throw TaskInstructionUnavailable()
         }
@@ -2783,7 +2783,7 @@ extension WolfpackMember {
 }
 
 private func consultationReplyThreads(in snapshot: PackSnapshot, thread: String) -> [String: String] {
-    let receipts = snapshot.raw["orchestration"]?[thread]?["receipts"]?.array ?? []
+    let receipts = snapshot.raw[.orchestration]?[thread]?["receipts"]?.array ?? []
     return Dictionary(receipts.compactMap { receipt in
         guard receipt["kind"]?.string == "reply", let target = receipt["target"],
               target["kind"]?.string == "event", let event = target["id"]?.string,
@@ -2805,12 +2805,12 @@ private struct PackTimeline {
 
     var model: String? {
         guard let id = thread?.id,
-              let binding = snapshot.raw["threads"]?.array?.first(where: { $0["id"]?.string == id })?["binding"] else { return nil }
+              let binding = snapshot.raw[.threads]?.array?.first(where: { $0["id"]?.string == id })?["binding"] else { return nil }
         return AgentModelBinding(binding)?.model
     }
 
     var work: [String: JSONValue] {
-        Dictionary((snapshot.raw["conversationWork"]?.array ?? []).compactMap { row in
+        Dictionary((snapshot.raw[.conversationWork]?.array ?? []).compactMap { row in
             row["id"]?.string.map { ($0, row) }
         }, uniquingKeysWith: { first, _ in first })
     }
@@ -2842,7 +2842,7 @@ private struct PackTimeline {
         let eventByID = Dictionary(localEvents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let latestHuman = PersonalChatProvenance.latestRequest(in: localEvents.filter { !snapshot.pinnedEvents.contains($0.id) })?.id
         let trackedOrigins = Set(details.values.compactMap { $0["origin"]?.string })
-        let replyItems: [WolfpackChatWorkItem] = (snapshot.raw["conversationTurns"]?.array ?? []).compactMap { turn in
+        let replyItems: [WolfpackChatWorkItem] = (snapshot.raw[.conversationTurns]?.array ?? []).compactMap { turn in
             guard turn["thread"]?.string == thread.id, let id = turn["id"]?.string,
                   !trackedOrigins.contains(id), let request = eventByID[id], request.isOwner,
                   let state = turn["state"]?.string else { return nil }
@@ -2866,7 +2866,7 @@ private struct PackTimeline {
         let allTasks = Dictionary(snapshot.tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let tasks = allTasks.filter { $0.value.thread == thread.id }
         let details = work
-        let consultations = Dictionary((snapshot.raw["consultations"]?.array ?? []).compactMap { row in
+        let consultations = Dictionary((snapshot.raw[.consultations]?.array ?? []).compactMap { row in
             row["child"]?.string.map { ($0, row) }
         }, uniquingKeysWith: { first, _ in first })
         let events = snapshot.events.filter { $0.thread == thread.id && $0.hidden != 1 && !snapshot.pinnedEvents.contains($0.id) }
@@ -2978,7 +2978,7 @@ private struct PackTimeline {
             activity[eventID] = .init(id: "follow-up-" + id, content: .task(agents[task.owner] ?? member, progress),
                                       operatorLane: eventsByID[eventID]?.operatorLane)
         }
-        for turn in snapshot.raw["conversationTurns"]?.array ?? [] {
+        for turn in snapshot.raw[.conversationTurns]?.array ?? [] {
             guard turn["thread"]?.string == thread.id, let id = turn["id"]?.string,
                   let owner = (turn["member"]?.string).flatMap({ agents[$0] }), activity[id] == nil else { continue }
             let progress: WolfpackProgress
@@ -3004,7 +3004,7 @@ private struct PackTimeline {
                    !tasksWithQuestions.contains(id), !tasksWithApprovals.contains(id),
                    let progress = progress(task, detail: details[id]) {
                     activity[anchor] = .init(id: id, content: .task(member, progress))
-                } else if let turn = snapshot.raw["conversationTurns"]?.array?.first(where: {
+                } else if let turn = snapshot.raw[.conversationTurns]?.array?.first(where: {
                     $0["id"]?.string == request.id && $0["thread"]?.string == thread.id && $0["member"]?.string == member.id
                 }), let state = turn["state"]?.string, state == "queued" || state == "running" {
                     activity[anchor] = .init(id: "preparing-" + request.id,
@@ -3013,7 +3013,7 @@ private struct PackTimeline {
             }
         }
 
-        let reactionRows = Dictionary(grouping: snapshot.raw["messageReactions"]?.array ?? [], by: { $0["event"]?.string ?? "" })
+        let reactionRows = Dictionary(grouping: snapshot.raw[.messageReactions]?.array ?? [], by: { $0["event"]?.string ?? "" })
         let taskStates = Dictionary(snapshot.tasks.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
         let answerIDs = Set(consultations.values.compactMap { $0["answer"]?.string })
         // The runtime records the answer IDs used in a continuation. Read only the

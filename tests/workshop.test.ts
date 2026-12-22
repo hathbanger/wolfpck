@@ -1333,7 +1333,7 @@ test('a scheduled issue handoff recovers in the recipient conversation and Dexte
   dispatchAutonomy(w,packs,three.due+62000)
   const [news] = inboxUpdates(w)
   assert.equal(inboxUpdates(w).length,1)
-  assert.match(news.title,/Rivet received the assignment for #55/)
+  assert.match(news.title!,/Rivet received the assignment for #55/)
   assert.equal(pendingNotifications(w),1)
   const announcements = desktop.collect(w)
   assert.deepEqual(announcements.map(item => item.event),[news.id])
@@ -1502,7 +1502,7 @@ test('an issue handoff preflight, background workers and their receipts survive 
   p.receive(rivet, lead, q)
   p.receive(rivet, lead, q)
   pumpFeed(w, p)
-  assert.match(inboxUpdates(w)[0].title, /Rivet received #55/)
+  assert.match(inboxUpdates(w)[0].title!, /Rivet received #55/)
   assert.equal(inboxUpdates(w).length, 1)
   assert.deepEqual(handoffReports(), [['unverified', 'recovered']])
   const next = p.claim()!
@@ -1673,7 +1673,7 @@ test('Dexter confirms a retried miniapp action only from its matching app receip
   assert.equal((await call('apps.invoke', input)).outcome, 'ok')
   pumpFeed(w, pack)
   assert.equal(inboxUpdates(w).length, 1)
-  assert.match(inboxUpdates(w)[0].title, /accepted the retried operation/)
+  assert.match(inboxUpdates(w)[0].title!, /accepted the retried operation/)
 })
 
 test('Workshop classifies exact handoff receipts without exporting source diagnostics or asking for them', async t => {

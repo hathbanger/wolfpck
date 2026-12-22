@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { displayTime } from './display-time'
 import { WorkspaceSummary } from './PackWorkspace'
 import { AgentMailSettings } from './AgentMailSettings'
@@ -168,7 +169,7 @@ export function Settings({
   changeColor: (color: PackColor) => Promise<void>
   initialSection?: Section
   pack: string
-  data: Row
+  data: PackSnapshotView
   act: (action: string, args: Row) => Promise<any>
   inspect: (agent: Row) => void
   modal: (name: string) => void

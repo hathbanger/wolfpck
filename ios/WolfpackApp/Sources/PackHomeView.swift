@@ -84,7 +84,7 @@ struct PackHomeView: View {
     @Binding var teamProfile: String?
 
     private var paused: Bool {
-        let value = snapshot?.raw["pack"]?["paused"]
+        let value = snapshot?.raw[.pack]?["paused"]
         return value?.bool == true || value?.number == 1
     }
 
@@ -243,7 +243,7 @@ struct PackHomeView: View {
     private func stopWasRecorded(_ item: PackWorkItem, _ action: PackWorkItem.StopAction, in snapshot: PackSnapshot) -> Bool {
         switch action {
         case .reply(let queued):
-            return (snapshot.raw["conversationTurns"]?.array ?? []).contains {
+            return (snapshot.raw[.conversationTurns]?.array ?? []).contains {
                 $0["id"]?.string == item.id && $0["thread"]?.string == item.thread &&
                     $0["queued"]?.number == Double(queued) && $0["state"]?.string == "stopped"
             }

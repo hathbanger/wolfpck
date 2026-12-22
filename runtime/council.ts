@@ -1,3 +1,4 @@
+import type { PackSnapshot } from './pack-snapshot.ts'
 import { saveCouncilIssue } from './council-issues.ts'
 import { assertCouncilActive, councilRunSettings, councilSeriesSettings } from './council-settings.ts'
 import type { CouncilIssueOutput } from './council-outputs.ts'
@@ -260,7 +261,7 @@ export function councilSittings(p: Pack, visibility: 'active' | 'archived' | 'al
       where c.id in (select id from active_threads)
       ${visibility==='all' ? '' : visibility==='archived' ? `and ${archived} is not null` : `and ${archived} is null`}
       order by c.created,c.rowid`,
-  )
+  ) as PackSnapshot['councils']
 }
 
 export function councilRecipients(p: Pack, thread: string, text: string, round?: 'named') {

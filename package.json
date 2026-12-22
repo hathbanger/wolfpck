@@ -36,6 +36,7 @@
     "format:check:changed": "node scripts/format-check-changed.mjs",
     "format:cold": "node scripts/format-cold.mjs",
     "generate:client-commands": "node scripts/generate-client-commands.ts",
+    "generate:client-snapshot": "node scripts/generate-client-snapshot.ts",
     "garden": "node scripts/code-garden.ts",
     "package:mac": "npm run build && node scripts/package-mac.mjs",
     "changeset": "changeset",

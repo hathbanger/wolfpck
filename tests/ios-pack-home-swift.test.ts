@@ -14,7 +14,7 @@ test('Swift Pack Home groups recent visible evidence, keeps its sources, and iso
   const fixture = fileURLToPath(new URL('./fixtures/ios-pack-home/main.swift', import.meta.url))
   const executable = join(dir, 'pack-home-tests')
   execFileSync('swiftc', ['-module-cache-path', join(dir, 'cache'), '-o', executable,
-    ...['Models.swift', 'JSONValue.swift', 'ForegroundMessages.swift', 'OperatorLane.swift', 'PackHome.swift'].map((name) => join(src, name)), fixture])
+    ...['Models.swift', 'PackSnapshot.generated.swift', 'JSONValue.swift', 'ForegroundMessages.swift', 'OperatorLane.swift', 'PackHome.swift'].map((name) => join(src, name)), fixture])
   execFileSync(executable)
   const views = ['WolfpackApp/Sources/PackHomeView.swift', 'WolfpackApp/Sources/WolfpackRootView.swift',
     'WolfpackUI/Sources/WolfpackUI/PackHeaderIcon.swift', 'WolfpackUI/Sources/WolfpackUI/WolfpackChat.swift',

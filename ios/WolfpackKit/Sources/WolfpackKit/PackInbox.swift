@@ -32,10 +32,10 @@ public enum PackInbox {
                                  uniquingKeysWith: { first, _ in first })
         let tasks = Dictionary(snapshot.tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let cards = keyed(snapshot.cards)
-        let approvals = keyed(snapshot.raw["operations"]?.array ?? [])
-        let reports = keyed(snapshot.raw["reports"]?.array ?? [])
-        let updates = keyed(snapshot.raw["inboxUpdates"]?.array ?? [])
-        let notices = snapshot.raw["routineChat"]?["notices"]
+        let approvals = keyed(snapshot.raw[.operations]?.array ?? [])
+        let reports = keyed(snapshot.raw[.reports]?.array ?? [])
+        let updates = keyed(snapshot.raw[.inboxUpdates]?.array ?? [])
+        let notices = snapshot.raw[.routineChat]?["notices"]
         let cancelled = PackOwnerQuestion.cancelledRoots(in: snapshot)
 
         return snapshot.events.reversed().compactMap { event -> Item? in

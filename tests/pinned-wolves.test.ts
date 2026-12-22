@@ -1,3 +1,4 @@
+import { snapshotView } from './fixtures/snapshot-view.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pinnedWolfChats, readWolfPins, saveWolfPins, toggleWolfPin } from '../ui/pinned-wolves.ts'
@@ -23,9 +24,9 @@ test('pin and unpin change the dock only, using the existing personal chat', () 
   const initial: string[] = []
   const pins = toggleWolfPin(initial, rivet.id)
   assert.deepEqual(initial, [])
-  assert.deepEqual(pinnedWolfChats(widgets, 'widgets', pins), [{ agent: rivet, thread: 'home' }])
-  assert.equal(pinnedWolfChats(widgets, 'widgets', pins)[0]?.agent, rivet)
-  assert.deepEqual(pinnedWolfChats(widgets, 'widgets', toggleWolfPin(pins, rivet.id)), [])
+  assert.deepEqual(pinnedWolfChats(snapshotView(widgets), 'widgets', pins), [{ agent: rivet, thread: 'home' }])
+  assert.equal(pinnedWolfChats(snapshotView(widgets), 'widgets', pins)[0]?.agent, rivet)
+  assert.deepEqual(pinnedWolfChats(snapshotView(widgets), 'widgets', toggleWolfPin(pins, rivet.id)), [])
   assert.deepEqual(widgets.agents, [rivet, scout])
   assert.deepEqual(other.agents, [scout])
 })
@@ -37,9 +38,9 @@ test('saved pins restore in order without leaking to another Pack', () => {
   const afterRestart = storage(values)
   assert.deepEqual(readWolfPins('widgets', afterRestart), [scout.id, rivet.id])
   assert.deepEqual(readWolfPins('other', afterRestart), [])
-  assert.deepEqual(pinnedWolfChats(other, 'widgets', pins), [])
-  assert.deepEqual(pinnedWolfChats(other, 'other', readWolfPins('other', afterRestart)), [])
-  assert.deepEqual(pinnedWolfChats(widgets, 'widgets', pins).map(pin => pin.agent.id), pins)
+  assert.deepEqual(pinnedWolfChats(snapshotView(other), 'widgets', pins), [])
+  assert.deepEqual(pinnedWolfChats(snapshotView(other), 'other', readWolfPins('other', afterRestart)), [])
+  assert.deepEqual(pinnedWolfChats(snapshotView(widgets), 'widgets', pins).map(pin => pin.agent.id), pins)
   saveWolfPins('widgets', toggleWolfPin(pins, scout.id), afterRestart)
   assert.deepEqual(readWolfPins('widgets', storage(values)), [rivet.id])
 })
@@ -50,5 +51,5 @@ test('malformed storage and missing wolves cannot add a dock entry', () => {
   values.set('pinned-wolves:widgets', JSON.stringify([rivet.id, rivet.id, {}, '', 'removed']))
   const pins = readWolfPins('widgets', storage(values))
   assert.deepEqual(pins, [rivet.id, 'removed'])
-  assert.deepEqual(pinnedWolfChats(widgets, 'widgets', pins), [{ agent: rivet, thread: 'home' }])
+  assert.deepEqual(pinnedWolfChats(snapshotView(widgets), 'widgets', pins), [{ agent: rivet, thread: 'home' }])
 })

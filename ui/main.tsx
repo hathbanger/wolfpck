@@ -1,6 +1,7 @@
 import { readSnapshotTranscript, restoreSnapshotTranscript, type SnapshotTranscript } from './snapshot-transcript'
 import { addHistoryPage, mergeSnapshotHistory, olderHistoryCursor, retainSnapshotHistory, type PackHistory } from './snapshot-history'
 import { applySyncDelta, syncedRecently } from './snapshot-sync'
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { councilTitle } from '../runtime/council-title.ts'
 import { sidebarCouncils } from './sidebar-councils'
 import { CouncilDetails, CouncilWelcome, councilOutputStatus } from './CouncilDetails'
@@ -254,7 +255,7 @@ function App() {
     if (next === 'Chats' && ch?.peer) {
       const personal = previous.current.findLast(location =>
         location.pack === pack && data?.threads.some((t: Row) => t.id === location.thread && !t.peer && !t.surface))
-      T(personal?.thread ?? origin?.id ?? data?.threads.find((t: Row) => !t.peer && !t.surface)?.id ?? '')
+      T(personal?.thread ?? (origin || undefined)?.id ?? data?.threads.find((t: Row) => !t.peer && !t.surface)?.id ?? '')
     }
     previous.current = []
     setDestination(d => ({page:next, section, key: d.key + 1}))
@@ -276,7 +277,7 @@ function App() {
   }
   const [packs, setPacks] = useState<Row[]>([]),
     [pack, P] = useState(''),
-    [data, D] = useState<Row | null>(null),
+    [data, D] = useState<PackSnapshotView | null>(null),
     [thread, T] = useState(''),
     [page, Page] = useState(() => centerAccess.home ? 'Command Center' : 'Chats'),
     [modal, setModal] = useState(''),
@@ -467,7 +468,7 @@ function App() {
     request = useRef(0),
     lastRev = useRef<number | undefined>(undefined),
     transcript = useRef<SnapshotTranscript | undefined>(undefined),
-    rawSnapshot = useRef<Row | undefined>(undefined),
+    rawSnapshot = useRef<PackSnapshotView | undefined>(undefined),
     windowAt = useRef(0),
     windowPack = useRef(''),
     syncFollowUp = useRef<number | undefined>(undefined),
@@ -796,7 +797,7 @@ function App() {
       snapshotError.current = ''
       if (previousError) E(previous => previous === previousError ? '' : previous)
     }
-    let s: Row
+    let s: PackSnapshotView & { unchanged?: boolean }
     try {
       const base = rawSnapshot.current
       if (conditional && base?.syncSeq !== undefined && windowPack.current === id && syncedRecently(windowAt.current, Date.now())) {
@@ -1047,7 +1048,7 @@ function App() {
     agents: Row[] = data?.agents ?? [],
     member = (id: string) => agents.find((a) => a.id === id),
     agent = ch && member(ch.owner),
-    other = ch && member(ch.peer),
+    other = ch && member(ch.peer!),
     group = data?.groups.find((g: Row) => g.id === thread),
     council = (data?.councils ?? []).find((c: Row) => c.id === thread),
     councilMembers: Row[] = council ? (data?.councilMembers ?? []).filter((x: Row) => x.council === council.id) : [],
@@ -1064,7 +1065,7 @@ function App() {
       : ch?.peer
         ? other?.name + ' & ' + agent?.name
         : agent?.name
-  const currentCouncilSettings = data?.councilSettings?.[council?.series] ?? defaultCouncilSettings
+  const currentCouncilSettings = data?.councilSettings?.[council?.series!] ?? defaultCouncilSettings
   const currentCouncilOutput = (data?.councilIssueOutputs ?? []).find((row: Row)=>row.session===councilSession?.id)
   const councilPanelKey = council && 'council:'+council.series
   const councilPanelOpen = page==='Chats' && !!councilPanelKey && inspected===councilPanelKey
@@ -1561,7 +1562,7 @@ function App() {
   const homebaseAuditApp = 'workshop.homebase-audit'
   const appView=apps.current?.app === 'wolfpack.builders' && agent
     ? <Builders key={pack+'/'+thread} pack={pack} thread={thread} member={agent.id} close={apps.close}/>
-    : apps.current?.app === 'workshop.dependencies' && data?.workshop?.aegis === thread
+    : apps.current?.app === 'workshop.dependencies' && (data?.workshop as Row | null | undefined)?.aegis === thread
     ? <DependencyWatch pack={pack} thread={thread} close={apps.close} />
     : apps.current?.app === homebaseAuditApp && auditThread === thread
     ? <HomebaseAuditor pack={pack} thread={thread} close={apps.close} openDraft={openAuditDraft} />
@@ -2127,9 +2128,9 @@ function App() {
         key={e.body.id}
         card={data?.cards.find(
           (c: Row) => c.id === e.body.id,
-        )}
+        )!}
         pack={pack}
-        packName={data?.pack.name}
+        packName={data?.pack.name!}
         agent={member(e.author)?.name ?? ''}
         resume={tasks.find(task=>task.id===e.task)?.input}
         maintenance={maintenance}
@@ -2932,7 +2933,7 @@ function App() {
                                       : 'Contacting ' + agent + ' about it'}
                                 <ArrowUpRight size={14} />
                                 {['unknown', 'expired', 'cancelled'].includes(
-                                  delivery,
+                                  delivery!,
                                 ) && (
                                   <small>
                                     {delivery === 'unknown'
@@ -2949,7 +2950,7 @@ function App() {
                                     onClick={() =>
                                       act('finishConsultation', {
                                         thread,
-                                        id: consult.child,
+                                        id: consult!.child,
                                       })
                                     }
                                   >
@@ -3021,7 +3022,7 @@ function App() {
                         })()
                       ) : e.kind === 'dossier' ? (
                         <DossierUpdate body={e.body} />
-                      ) : e.kind === 'text' && e.body.routine && data?.routineChat?.notices[e.task] ? (
+                      ) : e.kind === 'text' && e.body.routine && data?.routineChat?.notices[e.task!] ? (
                         <RoutineNotice receipts={data.githubTriage} navigate={nav} agents={agents} draftInvestigation={draftInvestigation} event={e} notice={data.routineChat.notices[e.task]} dashboard={data.routineChat.dashboard} pack={pack} history={()=>goWorkspace('Routines',data.routineChat.notices[e.task].routine)} onError={E}/>
                       ) : e.kind === 'text' ? (
                         <ChatReply text={e.body.text} full={!!council} initiallyExpanded={!liveTask && e.body.defaultView==='full'} agentReply={e.author!=='owner'} pack={pack} member={agent?.id} sharedOnly={!!ch?.peer || !!data?.groups.some((g:Row)=>g.id===thread)} onError={E} before={<>
@@ -3447,7 +3448,7 @@ function App() {
                       <p>{t.input}</p>
                     </details>}
                     {destination.page==='Tasks' && destination.section===t.id && data?.conversationWork?.some((task:Row)=>task.id===t.id) &&
-                      <ConversationTaskHistory pack={pack} task={data.conversationWork.find((task:Row)=>task.id===t.id)}/>}
+                      <ConversationTaskHistory pack={pack} task={data.conversationWork.find((task:Row)=>task.id===t.id)!}/>}
                     {destination.page==='Tasks' && destination.section===t.id && <TaskThinking task={t.id} running={t.state==='running'} act={(op, args) => api.command(op, { pack, ...args })}/>}
                     {t.criteria !== 'Answer the owner’s instruction' && (
                       <p>{t.criteria}</p>
@@ -3828,7 +3829,7 @@ function App() {
                     required
                   >
                     {agents
-                      .filter((x) => x.id !== agent.id)
+                      .filter((x) => x.id !== agent!.id)
                       .map((x) => (
                         <option key={x.id} value={x.id}>
                           {x.name} · {x.role}

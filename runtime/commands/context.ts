@@ -1,3 +1,4 @@
+import type { PackHistoryPage, PackSnapshot, PackSyncDelta } from '../pack-snapshot.ts'
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { z } from 'zod'
 import type { answerNotifications } from '../answer-notifications.ts'
@@ -57,10 +58,10 @@ export type RuntimeContext = {
   checkWorkEffort: (binding: z.infer<typeof bindingSchema>) => Promise<void>
   saveInitialToolAccess: (p: Pack, member: string, excluded: unknown, desktopVerification: unknown) => void
   registrationPath: (value: unknown) => string
-  listSnapshot: (window: Row) => object
-  fullSnapshot: (p: Pack, rev: number) => object
-  syncChanges: (p: Pack, a: Record<string, any>) => object
-  threadHistory: (p: Pack, a: Record<string, any>) => object
+  listSnapshot: (window: PackSnapshot) => PackSnapshot
+  fullSnapshot: (p: Pack, rev: number) => PackSnapshot
+  syncChanges: (p: Pack, a: Record<string, any>) => PackSyncDelta
+  threadHistory: (p: Pack, a: Record<string, any>) => PackHistoryPage
   messageSearch: (p: Pack, a: Record<string, any>) => object
   taskHistory: (p: Pack) => object
   command: Command

@@ -6,9 +6,9 @@ enum PackChatGroups {
     static func groups(in snapshot: PackSnapshot, members: [WolfpackMember]) -> [WolfpackChatGroup] {
         let people = Dictionary(uniqueKeysWithValues: members.map { ($0.id, $0) })
         let threads = Dictionary(uniqueKeysWithValues: snapshot.threads.map { ($0.id, $0) })
-        let councils = Set(snapshot.raw["councils"]?.array?.compactMap { $0["id"]?.string } ?? [])
+        let councils = Set(snapshot.raw[.councils]?.array?.compactMap { $0["id"]?.string } ?? [])
         let rooms = snapshot.groupRooms
-        return snapshot.raw["groups"]?.array?.compactMap { row in
+        return snapshot.raw[.groups]?.array?.compactMap { row in
             guard let id = row["id"]?.string, !councils.contains(id),
                   let thread = threads[id], thread.peer == nil,
                   let encoded = row["members"]?.string,

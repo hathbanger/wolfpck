@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { agentChatRoutes } from './agent-chat-routes.ts'
 import type { Row } from './cards'
 
@@ -29,7 +30,7 @@ export function toggleWolfPin(pins: readonly string[], id: string): string[] {
   return pins.includes(id) ? pins.filter(pin => pin !== id) : [...pins, id]
 }
 
-export function pinnedWolfChats(data: Row | null, pack: string, pins: readonly string[]) {
+export function pinnedWolfChats(data: PackSnapshotView | null, pack: string, pins: readonly string[]) {
   if (!data || !pack || data.pack?.id !== pack || !pins.length) return []
   const members = new Map((data.agents as Row[]).map(agent => [agent.id, agent]))
   const { personal } = agentChatRoutes(data, pack)

@@ -82,7 +82,7 @@ public struct PackDesignDecision: Equatable, Sendable {
               snapshot.threads.contains(where: { $0.id == event.thread }),
               let task = snapshot.tasks.first(where: { $0.id == event.task }),
               let card = snapshot.cards.first(where: { $0["id"]?.string == event.body["id"]?.string }) else { return nil }
-        let cancelled = (snapshot.raw["roots"]?.array ?? []).contains {
+        let cancelled = (snapshot.raw[.roots]?.array ?? []).contains {
             $0["id"]?.string == task.root && ($0["cancelled"]?.number == 1 || $0["cancelled"]?.bool == true)
         }
         self.init(card: card, event: event, task: task, rootCancelled: cancelled)

@@ -146,7 +146,7 @@ export async function threadCommands(rt: RuntimeContext, p: Pack, action: string
     const current = await rt.refreshing.read(p, windowed ? known : undefined)
     const snapshot = windowed ? current
       : known === current.rev ? { unchanged: true, rev: current.rev }
-      : history === 'list' ? rt.listSnapshot(current as Row) : rt.fullSnapshot(p, current.rev)
+      : history === 'list' ? rt.listSnapshot(current) : rt.fullSnapshot(p, current.rev)
     // Drain state is process-wide and can change without a Pack revision. Do not cache it.
     return rt.draining() ? { ...snapshot, deploymentMaintenance: true } : snapshot
   }

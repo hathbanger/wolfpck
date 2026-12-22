@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Activity, Bell, CircleCheck, GitPullRequest, Hammer, RotateCw, TriangleAlert } from 'lucide-react'
 import { githubItemLink } from '../runtime/toolkit/evidence-url'
@@ -23,7 +24,7 @@ const chatAction = { update: 'Open update in chat', card: 'Answer in chat', appr
 
 export function PackNotifications({ pack, data, agents, desktop, maintenance, open, refresh }: {
   pack: string
-  data: Row
+  data: PackSnapshotView
   agents: Row[]
   desktop: boolean
   maintenance?: boolean

@@ -1,20 +1,20 @@
-import type { Row } from './cards'
+import type { PackHistoryPage, PackSnapshotView, SnapshotEvent, SnapshotLiveMessage, SnapshotRoot, SnapshotTask } from '../runtime/pack-snapshot'
 
-export type ThreadHistory = { events: Row[]; tasks: Row[]; roots: Row[]; liveMessages: Row[]; before: string | null }
+export type ThreadHistory = { events: SnapshotEvent[]; tasks: SnapshotTask[]; roots: SnapshotRoot[]; liveMessages: SnapshotLiveMessage[]; before: string | null }
 export type PackHistory = Map<string, ThreadHistory>
 
-function threadEvents(snapshot: Row, thread: string): Row[] {
-  return (snapshot.events ?? []).filter((event: Row) => event.thread === thread)
+function threadEvents(snapshot: PackSnapshotView, thread: string) {
+  return (snapshot.events ?? []).filter((event) => event.thread === thread)
 }
 
-function windowStart(events: Row[], cursor: string | undefined) {
+function windowStart(events: SnapshotEvent[], cursor: string | undefined) {
   if (!cursor) return 0
   const index = events.findIndex(event => event.id === cursor)
   return index < 0 ? 0 : index
 }
 
-function unite(older: Row[], newer: Row[]) {
-  const rows = new Map<string, Row>()
+function unite<T extends { id: string }>(older: T[], newer: T[]) {
+  const rows = new Map<string, T>()
   for (const row of older) rows.set(row.id, row)
   for (const row of newer) {
     rows.delete(row.id)
@@ -23,22 +23,22 @@ function unite(older: Row[], newer: Row[]) {
   return [...rows.values()]
 }
 
-function related(snapshot: Row, events: Row[]) {
+function related(snapshot: PackSnapshotView, events: SnapshotEvent[]) {
   const ids = new Set(events.map(event => event.id))
   const taskIds = new Set(events.map(event => event.task).filter(Boolean))
-  const tasks = (snapshot.tasks ?? []).filter((task: Row) => taskIds.has(task.id))
-  const rootIds = new Set(tasks.map((task: Row) => task.root))
+  const tasks = (snapshot.tasks ?? []).filter((task) => taskIds.has(task.id))
+  const rootIds = new Set(tasks.map((task) => task.root))
   return {
     tasks,
-    roots: (snapshot.roots ?? []).filter((root: Row) => rootIds.has(root.id)),
-    liveMessages: (snapshot.liveMessages ?? []).filter((view: Row) => ids.has(view.id)),
+    roots: (snapshot.roots ?? []).filter((root) => rootIds.has(root.id)),
+    liveMessages: (snapshot.liveMessages ?? []).filter((view) => ids.has(view.id)),
   }
 }
 
-export function retainSnapshotHistory(history: PackHistory, previous: Row | undefined, next: Row) {
+export function retainSnapshotHistory(history: PackHistory, previous: PackSnapshotView | undefined, next: PackSnapshotView) {
   if (!previous || previous.pack?.id !== next.pack?.id) return
-  const kept = new Set((next.events ?? []).map((event: Row) => event.id))
-  const threads = new Set<string>((previous.events ?? []).map((event: Row) => event.thread))
+  const kept = new Set((next.events ?? []).map((event) => event.id))
+  const threads = new Set<string>((previous.events ?? []).map((event) => event.thread))
   for (const thread of threads) {
     const cursor = next.eventHistory?.[thread]
     if (!cursor) continue
@@ -59,13 +59,13 @@ export function retainSnapshotHistory(history: PackHistory, previous: Row | unde
   }
 }
 
-export function olderHistoryCursor(snapshot: Row | null | undefined, history: PackHistory, thread: string): string | undefined {
+export function olderHistoryCursor(snapshot: PackSnapshotView | null | undefined, history: PackHistory, thread: string): string | undefined {
   const loaded = history.get(thread)
   if (loaded) return loaded.before ?? undefined
   return snapshot?.eventHistory?.[thread] ?? undefined
 }
 
-export function addHistoryPage(history: PackHistory, cursor: string, page: Row) {
+export function addHistoryPage(history: PackHistory, cursor: string, page: PackHistoryPage) {
   const thread = page.thread
   const current = history.get(thread)
   if (current && current.before !== cursor) return false
@@ -79,15 +79,15 @@ export function addHistoryPage(history: PackHistory, cursor: string, page: Row) 
   return true
 }
 
-export function mergeSnapshotHistory(snapshot: Row, history: PackHistory): Row {
-  const live = new Set((snapshot.events ?? []).map((event: Row) => event.thread))
+export function mergeSnapshotHistory(snapshot: PackSnapshotView, history: PackHistory): PackSnapshotView {
+  const live = new Set((snapshot.events ?? []).map((event) => event.thread))
   for (const thread of history.keys()) if (!live.has(thread)) history.delete(thread)
   if (!history.size && !Object.keys(snapshot.eventHistory ?? {}).length) return snapshot
-  const fresh = new Map<string, Row>((snapshot.events ?? []).map((event: Row) => [event.id, event]))
+  const fresh = new Map<string, SnapshotEvent>((snapshot.events ?? []).map((event) => [event.id, event]))
   const hidden = Array.isArray(snapshot.hiddenEvents) ? new Set<string>(snapshot.hiddenEvents) : undefined
   const loaded = new Set<string>()
-  const older: Row[] = []
-  const tasks: Row[] = [], roots: Row[] = [], liveMessages: Row[] = []
+  const older: SnapshotEvent[] = []
+  const tasks: SnapshotTask[] = [], roots: SnapshotRoot[] = [], liveMessages: SnapshotLiveMessage[] = []
   for (const entry of history.values()) {
     for (const event of entry.events) {
       loaded.add(event.id)
@@ -106,7 +106,7 @@ export function mergeSnapshotHistory(snapshot: Row, history: PackHistory): Row {
   }
   return {
     ...snapshot,
-    events: [...older, ...(snapshot.events ?? []).filter((event: Row) => !loaded.has(event.id))],
+    events: [...older, ...(snapshot.events ?? []).filter((event) => !loaded.has(event.id))],
     tasks: unite(tasks, snapshot.tasks ?? []),
     roots: unite(roots, snapshot.roots ?? []),
     liveMessages: unite(liveMessages, snapshot.liveMessages ?? []),

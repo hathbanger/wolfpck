@@ -1,18 +1,19 @@
+import { snapshotView } from './fixtures/snapshot-view.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { addHistoryPage, mergeSnapshotHistory, olderHistoryCursor, retainSnapshotHistory, type PackHistory } from '../ui/snapshot-history.ts'
 import type { Row } from '../ui/cards.tsx'
 
-const event = (n: number, extra: Row = {}) => ({ id: 'e' + n, thread: 'a', kind: 'text', task: null, body: { text: 'Message ' + n }, ...extra })
+const event = (n: number, extra: Row = {}): any => ({ id: 'e' + n, thread: 'a', kind: 'text', task: null, body: { text: 'Message ' + n }, ...extra })
 const snapshot = (events: Row[], cursor?: string, extra: Row = {}) =>
-  ({ pack: { id: 'pack' }, events, tasks: [], roots: [], liveMessages: [], eventHistory: cursor ? { a: cursor } : {}, ...extra })
+  snapshotView({ pack: { id: 'pack' }, events, tasks: [], roots: [], liveMessages: [], eventHistory: cursor ? { a: cursor } : {}, ...extra })
 const ids = (rows: Row[]) => rows.filter(row => row.thread === 'a').map(row => row.id)
 
 test('an older page lands before the window, and the next cursor comes from the page', () => {
   const history: PackHistory = new Map()
   const current = snapshot([event(5), event(6)], 'e5')
   assert.equal(olderHistoryCursor(current, history, 'a'), 'e5')
-  const page = { thread: 'a', events: [event(3), event(4, { task: 't' })], tasks: [{ id: 't', root: 'r', state: 'completed' }], roots: [{ id: 'r' }], liveMessages: [], historyBefore: 'e3' }
+  const page: any = { thread: 'a', events: [event(3), event(4, { task: 't' })], tasks: [{ id: 't', root: 'r', state: 'completed' }], roots: [{ id: 'r' }], liveMessages: [], historyBefore: 'e3' }
   assert.equal(addHistoryPage(history, 'e5', page), true)
   const merged = mergeSnapshotHistory(current, history)
   assert.deepEqual(ids(merged.events), ['e3', 'e4', 'e5', 'e6'])
@@ -20,7 +21,7 @@ test('an older page lands before the window, and the next cursor comes from the 
   assert.deepEqual(merged.roots.map((root: Row) => root.id), ['r'])
   assert.equal(olderHistoryCursor(merged, history, 'a'), 'e3')
   assert.equal(addHistoryPage(history, 'e5', page), false)
-  addHistoryPage(history, 'e3', { thread: 'a', events: [event(1), event(2)], historyBefore: null })
+  addHistoryPage(history, 'e3', { thread: 'a', events: [event(1), event(2)], historyBefore: null } as any)
   assert.equal(olderHistoryCursor(current, history, 'a'), undefined)
   assert.deepEqual(ids(mergeSnapshotHistory(current, history).events), ['e1', 'e2', 'e3', 'e4', 'e5', 'e6'])
 })
@@ -42,17 +43,17 @@ test('old events the shell still needs stay out of the transcript until their pa
   const history: PackHistory = new Map()
   const current = snapshot([event(1, { kind: 'card' }), event(8), event(9)], 'e8')
   const merged = mergeSnapshotHistory(current, history)
-  assert.deepEqual([...merged.pinnedEvents], ['e1'])
-  addHistoryPage(history, 'e8', { thread: 'a', events: [event(1, { kind: 'card' }), event(2)], historyBefore: null })
+  assert.deepEqual([...merged.pinnedEvents!], ['e1'])
+  addHistoryPage(history, 'e8', { thread: 'a', events: [event(1, { kind: 'card' }), event(2)], historyBefore: null } as any)
   const paged = mergeSnapshotHistory(current, history)
-  assert.deepEqual([...paged.pinnedEvents], [])
+  assert.deepEqual([...paged.pinnedEvents!], [])
   assert.deepEqual(ids(paged.events), ['e1', 'e2', 'e8', 'e9'])
 })
 
 test('a conversation that leaves the snapshot drops its history, and a short conversation passes through unchanged', () => {
   const history: PackHistory = new Map()
-  addHistoryPage(history, 'e5', { thread: 'a', events: [event(4)], historyBefore: null })
-  const other = { pack: { id: 'pack' }, events: [{ id: 'x', thread: 'b' }], tasks: [], eventHistory: {} }
+  addHistoryPage(history, 'e5', { thread: 'a', events: [event(4)], historyBefore: null } as any)
+  const other = snapshotView({ pack: { id: 'pack' }, events: [{ id: 'x', thread: 'b' }], tasks: [], eventHistory: {} })
   assert.equal(mergeSnapshotHistory(other, history), other)
   assert.equal(history.size, 0)
 })

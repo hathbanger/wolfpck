@@ -1,3 +1,4 @@
+import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { useState } from 'react'
 import { Button } from './Button'
 import { api, type Row } from './cards'
@@ -9,7 +10,7 @@ export function ConversationModelSetting({
 }: {
   pack: string
   member?: string
-  data: Row
+  data: PackSnapshotView
 }) {
   const key = member ? 'conversation-model:' + member : 'conversation-model'
   const saved = data.conversationModels?.[key] ?? ''
@@ -47,8 +48,8 @@ export function ConversationModelSetting({
       {member && mode==='execute' && <p>New owner requests go straight to the agent’s tool-enabled worker.</p>}
       {last && (
         <p>
-          Last used {last.diagnostics.binding.model} ·{' '}
-          {last.diagnostics.profile}
+          Last used {last.diagnostics!.binding.model} ·{' '}
+          {last.diagnostics!.profile}
         </p>
       )}
       {mode!=='execute' && <form
