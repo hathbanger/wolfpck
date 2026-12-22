@@ -12,7 +12,7 @@ import { chromeObservation as chromeObservationSchema,nativeWindowImage,nativeWi
 import { basename,join,relative } from 'node:path'
 import { storedWorkspace } from '../../pack-config.ts'
 import { stat,realpath,readFile as fsReadFile } from 'node:fs/promises'
-import { applyPatchToUnifiedDiff,isApplyPatch,PatchFormatError } from '../apply-patch.ts'
+import { alignUnifiedDiff,applyPatchToUnifiedDiff,isApplyPatch,PatchFormatError } from '../apply-patch.ts'
 import { createHash,randomUUID } from 'node:crypto'
 import { buildOutput } from '../../issue-builder-view.ts'
 import {
@@ -464,7 +464,8 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
           }
         }
       }
-      const diff = patch && isApplyPatch(inv.a.patch) ? await applyPatchToUnifiedDiff(inv.a.patch, async path => {
+      let miss: PatchFormatError | undefined
+      const diff = patch ? await (isApplyPatch(inv.a.patch) ? applyPatchToUnifiedDiff : alignUnifiedDiff)(inv.a.patch, async path => {
         try {
           const file = await realpath(join(workspace!.root, path))
           if (!file.startsWith(await realpath(workspace!.root) + '/')) throw new PatchFormatError(path + ' is outside the homebase.')
@@ -478,8 +479,15 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
           if (error instanceof PatchFormatError || error instanceof KitError) throw error
           return null
         }
-      }).catch(error => { throw error instanceof PatchFormatError ? new KitError('failed', error.message) : error }) : inv.a.patch
-      const data = patch
+      }).catch(error => {
+        if (!(error instanceof PatchFormatError)) throw error
+        if (!error.hint) throw new KitError('failed', error.message)
+        miss = error
+        return ''
+      }) : ''
+      const data = miss
+        ? {command:'git',stdout:'',stderr:scrub(miss.hint!),exitCode:1,truncated:false,log:undefined}
+        : patch
         ? await runCommand('git',['apply','--recount','--whitespace=nowarn','-'],diff,inv.signal,[],workspace)
         : await runCommand(inv.a.command,inv.a.args ?? [],inv.a.stdin ?? '',inv.signal,files,workspace,buildOutput(inv.p,inv.c.run))
       if (source) {
@@ -498,7 +506,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       inv.result.data = {...preview, location: workspace ? 'workspace' : 'inputs', writable: !workspace?.readOnly,
         ...(noMatches && {noMatches:true}),...(!patch ? inv.saveCommandLog(log) : {})}
       if (data.exitCode !== 0 && !noMatches) inv.result.outcome = 'failed'
-      inv.result.summary = (patch ? (data.exitCode === 0 ? 'Applied the patch' : 'Patch failed')
+      inv.result.summary = miss ? miss.message : (patch ? (data.exitCode === 0 ? 'Applied the patch' : 'Patch failed')
         : noMatches ? 'rg found no matches' : inv.a.command+' exited with code '+data.exitCode)
         +(workspace?' in '+basename(workspace.root):'')+(data.truncated?' · output truncated':'')
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??

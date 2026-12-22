@@ -7,7 +7,7 @@ export const workspaceTools = {
       'Computer',
       'Pack homebase',
       'edit',
-      'Apply a unified diff or *** Begin Patch edit to homebase files, with surrounding lines in each hunk. Changes persist for testing and review. This tool and computer.run share the same workspace write grant. Removing this tool makes the homebase read-only during local commands.',
+      'Apply a unified diff or *** Begin Patch edit to homebase files, with surrounding lines in each hunk so it matches one place. Changes persist for testing and review. computer.run shares this write grant. Without this tool, local commands see a read-only homebase.',
       { patch: z.string().min(1).max(20000) },
     ),
     z.object({
