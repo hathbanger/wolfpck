@@ -76,7 +76,7 @@ async function fixture(t: TestContext, shape: Shape = 'single', revokeBefore = f
     assert.equal(links().length, shape === 'multi' ? 2 : 1)
     if (shape === 'work') assert.equal(p.one('select count(*) n from work_handoffs where child=?', links()[0].child).n, 1)
   }
-  return { p, id, links, state, claim, settle, steer, deliver, answer, task, lead, worker, result, denyWorker }
+  return { p, id, links, state, claim, settle, steer, deliver, answer, task, lead, worker, second, result, denyWorker }
 }
 
 function resumed(f: Awaited<ReturnType<typeof fixture>>) {
@@ -244,6 +244,61 @@ test('a read-only interrupted child can recover once without starting another co
   f.settle()
   assert.equal(f.links()[0].unavailable, 'Specialist interrupted')
   resumed(f)
+})
+
+test('an update continues the job after its teammates have finished', async t => {
+  for (const state of ['completed', 'cancelled', 'blocked'] as const)
+    await t.test(state, async t => {
+      const f = await fixture(t)
+      const other = f.p.task(f.task.root, f.lead.id, f.lead.thread, 'Continue with the earlier answer.', state)
+      f.p.event(f.lead.thread, other, f.lead.id, 'text', { text: 'The Cobalt marker was already corrected.' })
+      const sent = f.deliver()
+      f.steer()
+      f.answer(sent)
+      const prompt = await runLead(f, resumed(f))
+      assert.ok(prompt.includes(revised))
+      const earlier = prompt.split('Earlier work on this assignment')[1]
+      assert.ok(earlier?.includes(evidence))
+      assert.equal(earlier.includes('The Cobalt marker was already corrected.'), state !== 'cancelled')
+      assert.equal(f.p.rows("select 1 from events where task=? and json_extract(body,'$.text') like 'I saved your update%'", f.id).length, 0)
+    })
+})
+
+test('an update waits for a teammate who is still working, then continues by itself', async t => {
+  const f = await fixture(t)
+  const other = f.p.task(f.task.root, f.second.id, f.second.thread, 'Check the legend.', 'running')
+  const run = uuid()
+  f.p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome,evidence)
+    values(?,'agent',?,'fixture',?,?,?,'computer.run','terminal','{}',?,'running','{}')`,
+  run, f.second.id, uuid(), uuid(), f.task.root, Date.now())
+  const sent = f.deliver()
+  f.steer()
+  f.answer(sent)
+  f.settle()
+  f.settle()
+  assert.equal(f.state(), 'waiting_for_teammate')
+  assert.equal(f.claim(), undefined)
+  f.p.run("update kit_activity set outcome='ok',finished=? where id=?", Date.now(), run)
+  f.p.run("update tasks set state='completed' where id=?", other)
+  const prompt = await runLead(f, resumed(f))
+  assert.ok(prompt.includes(revised))
+})
+
+test('an update still stops when a finished teammate left an action unconfirmed', async t => {
+  const f = await fixture(t)
+  const other = f.p.task(f.task.root, f.second.id, f.second.thread, 'Publish the chart.', 'running')
+  f.p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome,evidence)
+    values(?,'agent',?,'fixture',?,?,?,'computer.run','terminal','{}',?,?,'unknown','{}')`,
+  uuid(), f.second.id, uuid(), uuid(), f.task.root, Date.now(), Date.now())
+  const sent = f.deliver()
+  f.steer()
+  f.answer(sent)
+  f.settle()
+  assert.equal(f.state(), 'waiting_for_teammate')
+  f.p.run("update tasks set state='completed' where id=?", other)
+  f.settle()
+  assert.equal(f.state(), 'interrupted')
+  assert.equal(f.claim(), undefined)
 })
 
 test('a final consultation receipt does not bypass the uncertainty fence on revised work', async t => {

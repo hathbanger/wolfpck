@@ -1557,7 +1557,7 @@ export class Pack {
           )
           if (!consult.continuation)
             this.run(
-              "update tasks set state='completed' where id=? and state='waiting_for_teammate'",
+              "update tasks set state='completed' where id=? and state='waiting_for_teammate' and not exists(select 1 from conversation_work w where w.task=tasks.id and w.revision>w.applied)",
               t.parent,
             )
         }
@@ -1576,7 +1576,7 @@ export class Pack {
             from: body.from,
           })
           this.run(
-            "update tasks set state=? where id=? and state='waiting_for_teammate' and not exists(select 1 from tasks child where child.parent=? and child.state!='cancelled' and not exists(select 1 from events e where e.task=child.id and e.kind='report'))",
+            "update tasks set state=? where id=? and state='waiting_for_teammate' and not exists(select 1 from conversation_work w where w.task=tasks.id and w.revision>w.applied) and not exists(select 1 from tasks child where child.parent=? and child.state!='cancelled' and not exists(select 1 from events e where e.task=child.id and e.kind='report'))",
             workReport ? 'queued' : 'completed',
             t.parent,
             t.parent,

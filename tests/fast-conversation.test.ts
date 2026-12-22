@@ -353,7 +353,6 @@ test('a chat follow-up creates separate work while a GitHub backlog keeps pollin
   const builder = p.one('select owner from threads where id=?', bolt)
   p.task(lead.root, builder.owner, bolt, 'Inspect the existing PR.', 'completed', batch.id)
   p.tx(() => steerConversationWork(p, thread, batch.id, 'Use the reviewed patch for the build.'))
-  p.tx(() => p.retry(batch.id))
   const resumed = p.tx(() => p.claim())!
   assert.match(resumed.input, /Use the reviewed patch for the build/)
   assert.equal(await startIssueBatch(p, resumed, new AbortController().signal), true)

@@ -114,8 +114,10 @@ export function settleWaitingTeams(p: Pack) {
   for (const {
     id,
   } of p.rows(`select t.id from tasks t join roots r on r.id=t.root
-    where t.state='waiting_for_teammate' and r.cancelled=0 and exists(
-      select 1 from consultations c where c.continuation=t.id)`))
+    where t.state='waiting_for_teammate' and r.cancelled=0 and (exists(
+      select 1 from consultations c where c.continuation=t.id) or exists(
+      select 1 from conversation_work w where w.task=t.id and w.revision>w.applied and w.cancel_requested is null
+        and not exists(select 1 from team_message_batches where task=t.id)))`))
     settle(p, id, false)
 }
 
