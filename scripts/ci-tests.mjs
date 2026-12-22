@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { run } from 'node:test'
 import { spec } from 'node:test/reporters'
+import { serverTestFiles } from './server-test-files.ts'
 import { globalSetup, globalTeardown } from '../tests/fixtures/pack-template-setup.ts'
 
 // Timings affect priority only. The caller supplies every path to execute.
@@ -62,13 +63,7 @@ const workers = Number(count)
 if (!Number.isSafeInteger(workers) || workers < 1 || !files.length)
   throw Error('Expected a positive worker count and one or more test files.')
 if (files.length === 1 && files[0] === '--server') {
-  // The checked-in server suite is the source of truth. Reject any other
-  // command form instead of accidentally running a subset of its files.
-  const command = JSON.parse(readFileSync('package.json', 'utf8')).scripts['test:server']
-  const prefix =
-    'node --test-global-setup=./tests/fixtures/pack-template-setup.ts --import ./tests/fixtures/use-pack-template.ts --test '
-  if (!command.startsWith(prefix)) throw Error('Update the CI runner for the new test:server invocation.')
-  files.splice(0, 1, ...command.slice(prefix.length).trim().split(/\s+/))
+  files.splice(0, 1, ...serverTestFiles(JSON.parse(readFileSync('package.json', 'utf8'))))
 }
 if (!files.every((file) => /^tests\/[a-zA-Z0-9._-]+\.test\.ts$/.test(file)))
   throw Error('Expected a list of test files in tests/.')

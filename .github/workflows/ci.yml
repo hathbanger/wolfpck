@@ -74,6 +74,73 @@ jobs:
             exit 1
           fi
           printf 'Node test workers: %s\n' "$workers"
+          tests=()
+          plugins=()
+          case "$CI_SCOPE" in
+            renderer|ios)
+              selected=$(node scripts/ci-selection.mjs tests "$CI_SCOPE")
+              printf 'Selected tests: %s\n' "$selected"
+              read -r -a tests <<< "$selected"
+              ;;
+            server)
+              selected=$(node scripts/server-test-files.ts)
+              read -r -a tests <<< "$selected"
+              plugins=(plugins/*/)
+              ;;
+            full)
+              tests=(tests/*.test.ts)
+              plugins=(plugins/*/)
+              ;;
+            *)
+              printf 'Invalid CI scope.\n' >&2
+              exit 1
+              ;;
+          esac
+
+          # Use only the operator-installed release. Resolve its active path
+          # once to keep capability detection and execution on the same release.
+          host_dir="$HOME/.wolfpack/fly-ci/active/private/fly-ci"
+          host_ready=false
+          if [[ "$WOLFPACK_FLY_CI_HOST" == 1 && -f "$host_dir/run.mjs" && "${#tests[@]}" -ge 24 ]]; then
+            host_dir=$(cd "$host_dir" && pwd -P)
+            host_ready=true
+          fi
+          run_host() {
+            local frontend=0
+            if [[ "$CI_SCOPE" == full ]]; then frontend=1; fi
+            /usr/bin/env -i HOME="$HOME" PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
+              CI=true GITHUB_ACTIONS=true CI_BASE="$CI_BASE" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+              GITHUB_SHA="$GITHUB_SHA" WP_CI_WAIT_FOR_MAC="$1" WP_CI_FRONTEND="$frontend" "$(command -v node)" "$host_dir/run.mjs" "$workers" "${@:2}"
+          }
+          fly_pid=''
+          gate_open=false
+          plugin_contract=true
+          if [[ "$CI_SCOPE" == full || "$CI_SCOPE" == server ]]; then
+            plugin_script=$(node -p 'require("./package.json").scripts["test:plugins"]')
+            if [[ "$plugin_script" != 'for d in plugins/*/; do node server/ctl.ts ext test "$d" || exit 1; done' ]]; then
+              plugin_contract=false
+            fi
+          fi
+          if $host_ready && $plugin_contract && [[ -f "$host_dir/plan.mjs" ]]; then
+            gate_dir=$(mktemp -d "${RUNNER_TEMP}/wp-ci-gate.XXXXXX")
+            mkfifo "$gate_dir/ready"
+            # The child can export and dispatch immediately. Only Mac tests
+            # wait for the acknowledgement after their build prerequisites.
+            (run_host 1 "${tests[@]}" ${plugins[@]+"${plugins[@]}"} < "$gate_dir/ready") &
+            fly_pid=$!
+            exec 3>"$gate_dir/ready"
+            gate_open=true
+            finish_fly() {
+              if $gate_open; then
+                printf 'stop\n' >&3 || true
+                exec 3>&-
+              fi
+              if [[ -n "$fly_pid" ]]; then wait "$fly_pid" || true; fi
+              rm -rf "$gate_dir"
+            }
+            trap finish_fly EXIT
+          fi
+
           npm run check
           npm run format:check:changed
 
@@ -81,41 +148,26 @@ jobs:
             npm exec --offline -- vite build
             npm exec --offline -- vite build --config vite.council-watch.config.ts
             node scripts/build-app-frame.mjs
+            node scripts/build-codex-guard.mjs
           fi
 
-          # Only the operator-installed release can request a scanned upload.
-          run_tests() {
-            local host="$HOME/.wolfpack/fly-ci/active/private/fly-ci/run.mjs"
-            if [[ "$WOLFPACK_FLY_CI_HOST" == 1 && -f "$host" && "$#" -ge 24 ]]; then
-              /usr/bin/env -i HOME="$HOME" PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
-                CI=true GITHUB_ACTIONS=true CI_BASE="$CI_BASE" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
-                GITHUB_SHA="$GITHUB_SHA" "$(command -v node)" "$host" "$workers" "$@"
+          if [[ -n "$fly_pid" ]]; then
+            printf 'ready\n' >&3
+            exec 3>&-
+            gate_open=false
+            wait "$fly_pid"
+            fly_pid=''
+          elif [[ "$CI_SCOPE" == server ]]; then
+            node scripts/ci-tests.mjs "$workers" --server
+            npm run test:plugins
+          else
+            if $host_ready; then
+              run_host 0 "${tests[@]}"
             else
-              node scripts/ci-tests.mjs "$workers" "$@"
+              node scripts/ci-tests.mjs "$workers" "${tests[@]}"
             fi
-          }
-          case "$CI_SCOPE" in
-            renderer|ios)
-              node scripts/build-codex-guard.mjs
-              selected=$(node scripts/ci-selection.mjs tests "$CI_SCOPE")
-              printf 'Selected tests: %s\n' "$selected"
-              # shellcheck disable=SC2086
-              run_tests $selected
-              ;;
-            server)
-              node scripts/ci-tests.mjs "$workers" --server
-              npm run test:plugins
-              ;;
-            full)
-              node scripts/build-codex-guard.mjs
-              run_tests tests/*.test.ts
-              npm run test:plugins
-              ;;
-            *)
-              printf 'Invalid CI scope.\n' >&2
-              exit 1
-              ;;
-          esac
+            if [[ "$CI_SCOPE" == full ]]; then npm run test:plugins; fi
+          fi
   test:
     needs: [scope, checks]
     if: ${{ always() }}

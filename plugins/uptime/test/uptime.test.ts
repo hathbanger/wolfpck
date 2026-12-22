@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
@@ -124,7 +124,9 @@ function opensslAvailable() {
 test('reads the peer certificate from a local TLS server', { skip: !opensslAvailable() && 'openssl is not installed' }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'uptime-tls-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '5', '-subj', '/CN=uptime.test/O=Uptime Test'], { stdio: 'ignore' })
+  const config = join(dir, 'openssl.cnf')
+  writeFileSync(config, '[req]\ndistinguished_name=subject\n[subject]\n')
+  execFileSync('openssl', ['req', '-config', config, '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '5', '-subj', '/CN=uptime.test/O=Uptime Test'], { stdio: 'ignore' })
   const server = createHttpsServer({ key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) }, (_, res) => res.end('secure'))
   const host = await listen(server as unknown as Server)
   t.after(() => { server.closeAllConnections(); server.close() })
