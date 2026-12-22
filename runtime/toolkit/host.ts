@@ -1928,7 +1928,7 @@ export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<an
       .strictObject({
         origin: z.string().max(200),
         interactions: z.boolean(),
-        budget: z.number().int().min(1).max(256),
+        budget: z.number().int().min(1).max(512),
         retention: z.number().int().min(1).max(30),
       })
       .parse(a.settings)

@@ -112,7 +112,7 @@ export const limits = {
   clarifications: 2,
   reviews: 2,
   retries: 2,
-  computeMs: 1800000,
+  computeMs: 3600000,
 }
 export const bindingSchema = z
   .object({

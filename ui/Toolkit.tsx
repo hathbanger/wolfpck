@@ -1466,7 +1466,7 @@ export function Toolkit({
                     type="number"
                     name="budget"
                     min="1"
-                    max="256"
+                    max="512"
                     defaultValue={s.settings.budget}
                   />
                 </label>
