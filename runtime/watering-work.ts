@@ -70,6 +70,75 @@ export function roomHasReaders(p: Pack, page: string) {
   )
 }
 
+// Only the signed-in owner interaction calls this projection. Nothing here is
+// posted to the room, passed to visiting agents, or written by a poll.
+export function roomOwnerUpdates(p: Pack, page: string) {
+  const activity = p
+    .rows(
+      `with jobs as materialized (
+       select j.task, w.origin, t.thread, t.owner, j.instruction
+       from watering_jobs j join conversation_work w on w.task=j.task join tasks t on t.id=j.task
+       where j.page=?
+     ), transitions as (
+       select e.seq, e.id, e.at, j.instruction, case e.kind
+         when 'started' then 'Started work'
+         when 'failed' then 'Work blocked. Review the assignment in the Alpha’s chat.'
+         when 'interrupted' then coalesce(json_extract(e.payload,'$.detail'), 'Work interrupted')
+         when 'cancelled' then 'Work stopped'
+         when 'completed' then 'Work finished'
+         else 'Work failed. Review the assignment in the Alpha’s chat.' end text
+       from jobs j join conversation_work_events e using(task)
+       where (e.kind in ('started','failed','interrupted','cancelled','completed')
+           or e.kind='progress' and json_extract(e.payload,'$.state')='failed')
+         and not exists(select 1 from conversation_work_events earlier
+           where earlier.task=e.task and earlier.revision=e.revision and earlier.attempt is e.attempt
+             and earlier.kind=e.kind and earlier.payload=e.payload and earlier.seq<e.seq)
+     )
+     select * from (
+       select * from transitions
+       union all
+       select 0, j.task||'/'||d.operation||'/'||d.state, d.updated, j.instruction,
+         case d.state when 'verified' then 'Verified result: ' else 'Work blocked: ' end || d.detail
+       from jobs j join conversation_delivery_status d using(task) where d.state in ('verified','blocked')
+       union all
+       select 0, l.id, l.updated, j.instruction,
+         'Verified result: ' || coalesce(json_extract(l.body,'$.summary'), json_extract(l.body,'$.title'))
+       from jobs j join live_messages l on l.anchor=j.origin and l.thread=j.thread and l.author=j.owner
+       where l.source like 'work-proof/%' and json_extract(l.body,'$.status')='succeeded'
+         and not exists(select 1 from hidden_messages m where m.event=l.id)
+     ) order by at desc, seq desc, id desc limit 20`,
+      page,
+    )
+    .reverse()
+    .map(({ id, instruction, text }) => ({ id, assignment: clip(instruction, 100), text: clip(scrub(text), 360) }))
+  const decisions = p
+    .rows(
+      `select distinct coalesce(c.id,o.id) id, j.instruction,
+         coalesce(json_extract(c.scope,'$.question'), json_extract(e.body,'$.text'),
+           'Review the pending ' || o.kind || ' approval.') text
+     from watering_jobs j join tasks t on t.id=j.task join events e on e.task=t.id and e.thread=t.thread
+     left join cards c on e.kind='card' and c.id=json_extract(e.body,'$.id')
+     left join operations o on e.kind='approval' and o.id=json_extract(e.body,'$.id')
+     where j.page=? and not exists(select 1 from hidden_messages m where m.event=e.id)
+       and (c.kind='input' and c.state='pending' and t.state='waiting_for_input'
+         or o.state='pending' and (t.state='waiting_for_approval' or o.kind='coding.edit'))
+     order by e.rowid`,
+      page,
+    )
+    .map(({ id, instruction, text }) => ({
+      id,
+      assignment: clip(instruction, 100),
+      text: clip(scrub(text ?? 'Review the pending question.'), 1000),
+    }))
+  const { active } = p.one(
+    `select count(*) active from watering_jobs j join tasks t on t.id=j.task where j.page=? and
+      (t.state in ('queued','running','waiting_for_teammate') or exists(
+        select 1 from conversation_delivery_status d where d.task=t.id and d.state='waiting'))`,
+    page,
+  )
+  return { activity, decisions, active }
+}
+
 export const jobProgress = (state: string) =>
   state === 'completed'
     ? 'done'

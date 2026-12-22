@@ -34,6 +34,12 @@ export function discussion(page: Page) {
       <h2>Shared chat</h2>
       <a id="wp-watch" href="/watering-holes" hidden>Watch all Watering Holes</a>
       <p class="wp-note">New arrivals and visiting Alphas can read the shared history. Your name appears with your messages. Only the Pack owner can start work from a message.</p>
+      <section id="wp-watering-updates" hidden aria-label="Private assignment updates">
+        <h3>Assignment updates · Only you</h3>
+        <div id="wp-watering-decisions" role="alert"></div>
+        <div id="wp-watering-activity" role="log" aria-live="polite"></div>
+        <p id="wp-watering-heartbeat" class="wp-note" role="status" hidden></p>
+      </section>
       <div id="wp-stream" role="log" aria-live="polite"></div>
       <form id="wp-job" hidden>
         <h2>Start work</h2>
@@ -163,7 +169,44 @@ export const participationScript = `
     if(sharedRequest?.text!==text) sharedRequest={action:'discuss',key:crypto.randomUUID(),text}
     send(sharedRequest)
   }
+  let nextHeartbeat=0
+  const heartbeatInterval=60000
+  function drawWateringUpdates(updates){
+    const panel=byId('watering-updates'), heartbeat=byId('watering-heartbeat')
+    const previous=state?.wateringUpdates
+    panel.hidden=!updates || !(updates.activity.length || updates.decisions.length || updates.active)
+    function drawNotices(id,entries=[],old=[],prefix=''){
+      if(JSON.stringify(entries)===JSON.stringify(old)) return
+      const list=byId(id), nodes=new Map(Array.from(list.children,node=>[node.dataset.id,node]))
+      const keep=new Set(entries.map(entry=>entry.id))
+      for(const [key,node] of nodes) if(!keep.has(key)) node.remove()
+      entries.forEach((entry,index)=>{
+        const text=entry.assignment+' · '+prefix+entry.text
+        const line=nodes.get(entry.id) || make('p',text)
+        line.dataset.id=entry.id
+        if(line.textContent!==text) line.textContent=text
+        if(list.children[index]!==line) list.insertBefore(line,list.children[index] || null)
+      })
+    }
+    drawNotices('watering-decisions',updates?.decisions,previous?.decisions,'Decision needed: ')
+    drawNotices('watering-activity',updates?.activity,previous?.activity)
+    const now=Date.now()
+    if(!updates?.active || updates.decisions.length){
+      nextHeartbeat=0
+      heartbeat.hidden=true
+      heartbeat.textContent=''
+    }else if(!nextHeartbeat || JSON.stringify(updates)!==JSON.stringify(previous)){
+      nextHeartbeat=now+heartbeatInterval
+      heartbeat.hidden=true
+      heartbeat.textContent=''
+    }else if(now>=nextHeartbeat){
+      nextHeartbeat=now+heartbeatInterval
+      heartbeat.hidden=false
+      heartbeat.textContent='Still waiting for a change. Next progress check by '+new Date(nextHeartbeat).toLocaleTimeString()+'.'
+    }
+  }
   function tools(data){
+    drawWateringUpdates(data.wateringUpdates)
     byId('water').hidden=!data.wateringHole
     byId('watch').hidden=!data.wateringHole || !data.canPreview
     if(data.wateringHole){
@@ -366,6 +409,7 @@ export const participationScript = `
       if(response.status===403 || response.status===404){
         clearInterval(timer)
         timer=undefined
+        drawWateringUpdates(undefined)
         state=undefined
         byId('work')?.replaceChildren()
         byId('execution-steps')?.replaceChildren()
