@@ -1,6 +1,21 @@
 import Foundation
 
 public struct CommandCenterCost: Decodable, Sendable {
+    public struct CloudUsage: Decodable, Sendable {
+        public struct Row: Decodable, Sendable {
+            public let scope: String
+            public let providerUsd: Double?
+            public let checked: Double?
+            public let machines: Int
+            public let seconds: Int
+            public let estimateUsd: Double
+            public let pending: Int
+        }
+        public let month: String
+        public let updated: Double
+        public let rows: [Row]
+    }
+    public let cloudUsage: CloudUsage?
     public struct Pool: Decodable, Sendable {
         public let runRateMonthly: Double
         public let runRateDaily: Double

@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import {CloudUsageNote,CloudUsageRows} from '../../ui/CloudUsage.tsx'
+import type {CloudUsage} from '../../runtime/cloud-usage.ts'
 import { api } from '../api.ts'
 import { Button, Panel, Table, Tile } from '../charts.tsx'
 import { usePoll } from '../live.ts'
@@ -6,7 +8,7 @@ import type { Money } from './spend.tsx'
 import type { CostFile, costReport } from '../../runtime/cost-ledger.ts'
 
 type Report = ReturnType<typeof costReport>
-type View = { file:CostFile; revision:string; report:Report; error?:string }
+type View = { file:CostFile; revision:string; report:Report; error?:string; cloudUsage?:CloudUsage }
 const dollars = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2})
 const money = (value:number) => dollars.format(value)
 
@@ -31,6 +33,12 @@ export function CostLedgerPanel({modelSpend}:{modelSpend:Money}) {
   const {report}=data
   const {pool,attributed,unallocated,outside}=report
   return <Panel title="Operating costs">
+    {data.cloudUsage && <>
+      <div className="grid gap-3 md:grid-cols-3 [&_small]:block [&_small]:text-[var(--muted)] [&_strong]:text-xl [&_strong]:tabular-nums">
+        <CloudUsageRows usage={data.cloudUsage}/>
+      </div>
+      <p className="my-3 text-[var(--muted)]"><CloudUsageNote usage={data.cloudUsage}/></p>
+    </>}
     {data.error && <div role="alert" className="text-[var(--warning)] mb-3">{data.error}</div>}
     {report.entryCount===0 ? <p className="text-[var(--muted)] mb-3">Add verified subscriptions and receipts to calculate your run rate.</p> : <>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8 mb-3">

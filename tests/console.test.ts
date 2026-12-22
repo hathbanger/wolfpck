@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, symlinkSync, readFileSync } from 'node:fs'
+import { existsSync, symlinkSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
@@ -13,6 +13,8 @@ import { darwinAvailable, parseVmStat, systemMemory } from '../server/system-mem
 import { Pack } from '../runtime/store.ts'
 import { exited, launch, serverEnv, wolfpackd } from './fixtures/wolfpackd.ts'
 import { tempDir } from './fixtures/pack.ts'
+import { seedCloudUsage } from './fixtures/cloud-usage.ts'
+import {setPackEnabled} from '../runtime/extensions/install.ts'
 
 test('telemetry aggregates latency, keeps per-second timelines and nests spans', async (t) => {
   const tel = await telemetry({ version: 'test' })
@@ -323,9 +325,29 @@ test('owner operating cost ledger and usage rollup include Workshop and Command 
   assert.equal(usage.totals.billed,1.5)
   const now=Date.now()
   const row={id:'fixture-plan',vendor:'Provider',label:'Subscription',scope:'shared',category:'subscription',kind:'recurring',amount:200,currency:'USD',cadence:'monthly',startsAt:now-1000,source:{type:'receipt',reference:'fixture source',checkedAt:now}}
+  const cloudUsage={month:new Date(now).toISOString().slice(0,7),updated:now,rows:[
+    {scope:'organization',providerUsd:0.31,checked:now,machines:2,seconds:260,estimateUsd:0.027,pending:1},
+    {scope:'trial',providerUsd:null,checked:null,machines:0,seconds:0,estimateUsd:0,pending:0},
+  ]}
+  const saveUsage=await seedCloudUsage(s.root,normal,cloudUsage)
   const saved=await post('/v1/console/costs',{entries:[row]})
   assert.equal(saved.status,200)
   const view=await(await get('/v1/console/costs')).json()
+  assert.deepEqual(view.cloudUsage,cloudUsage)
+  assert.deepEqual((await s.command('commandCenterCost')).cloudUsage,cloudUsage)
+  const hidden=async()=>{
+    assert.equal((await s.command('commandCenterCost')).cloudUsage,undefined)
+    assert.equal((await(await get('/v1/console/costs')).json()).cloudUsage,undefined)
+  }
+  saveUsage({...cloudUsage,unexpected:'private'})
+  await hidden()
+  saveUsage(cloudUsage)
+  setPackEnabled(s.root,'flymeter',normal,false)
+  await hidden()
+  setPackEnabled(s.root,'flymeter',normal,true)
+  assert.deepEqual((await s.command('commandCenterCost')).cloudUsage,cloudUsage)
+  writeFileSync(join(s.root,'server','flyworker.json'),JSON.stringify({pack:normal,app:'another'}))
+  await hidden()
   assert.equal(view.report.pool.runRateMonthly,200)
   assert.equal(view.report.unallocated.runRateMonthly,200)
   assert.equal(view.report.attributed.runRateMonthly,0)

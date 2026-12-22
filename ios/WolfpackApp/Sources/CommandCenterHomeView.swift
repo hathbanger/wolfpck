@@ -341,6 +341,31 @@ struct CommandCenterHomeView: View {
                         costMetric("Prepaid · 30d", usd(costs.pool.prepaid30))
                     }
                 } else { empty("Add cost entries in the desktop console.") }
+                if let usage = costs.cloudUsage {
+                    Divider()
+                    Text("Fly · \(usage.month) UTC")
+                        .font(.subheadline.weight(.semibold))
+                    ForEach(usage.rows, id: \.scope) { row in
+                        let label = row.scope == "organization" ? "Wolfpack org" : "Personal trial app"
+                        let amount = row.providerUsd.map { String(format: "$%.4f", $0) } ?? "Pending"
+                        HStack {
+                            Text(label)
+                            Spacer()
+                            Text(amount).monospacedDigit()
+                        }.font(.subheadline)
+                        if let checked = row.checked {
+                            Text("Before credits · " + Date(timeIntervalSince1970: checked / 1000).formatted())
+                                .font(.caption).foregroundStyle(palette.quiet)
+                        }
+                    }
+                    let estimate = usage.rows.reduce(0.0) { $0 + $1.estimateUsd }
+                    let machines = usage.rows.reduce(0) { $0 + $1.machines }
+                    let pending = usage.rows.reduce(0) { $0 + $1.pending }
+                    Text("Worker estimate \(String(format: "$%.4f", estimate)) · \(machines) Machines · \(pending) pending or unmeasured")
+                        .font(.caption).foregroundStyle(palette.quiet)
+                    Text("Usage can lag by hours. Estimates include idle time and stay separate from payments and model spend.")
+                        .font(.caption).foregroundStyle(palette.quiet)
+                }
                 if let evidence = costs.evidence {
                     HStack(alignment: .top) {
                         costMetric("API reference · 7d", usd(evidence.coverage.current.apiReferenceUsd))

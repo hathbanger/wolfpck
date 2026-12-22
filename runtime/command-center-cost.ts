@@ -1,4 +1,5 @@
 import { readCostFile, costReport } from './cost-ledger.ts'
+import { readCloudUsage } from './cloud-usage.ts'
 import { liveMessageBody } from './live-messages.ts'
 import type { Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
@@ -76,6 +77,7 @@ export class CommandCenterCosts {
     for (const entry of current.unconverted) currencies.set(entry.currency,(currencies.get(entry.currency)??0)+1)
     return {
       asOf: now, entryCount: current.entryCount, error,
+      cloudUsage: readCloudUsage(root,now),
       pool: current.pool, attributed: current.attributed, unallocated: current.unallocated,
       priorPool: prior.pool,
       vendors: current.vendors.slice(0, 8).map(v => ({ vendor: scrub(v.vendor), runRateMonthly: v.runRateMonthly, prepaid30: v.prepaid30 })),

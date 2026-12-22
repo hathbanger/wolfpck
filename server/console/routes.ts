@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { pricesView, pricing, readPrices, writePrices } from '../prices.ts'
 import { spendWatch, totalSpend } from '../spend.ts'
 import { costReport, costRevision, readCostFile, writeCostFile } from '../../runtime/cost-ledger.ts'
+import { readCloudUsage } from '../../runtime/cloud-usage.ts'
 import { buildInfo } from '../../runtime/version.ts'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
@@ -235,7 +236,7 @@ export function consoleRoutes(d: ConsoleDeps, logs: LogRing) {
     }],
     ['GET', /^\/v1\/console\/costs$/, (_req, res) => {
       const { file, error } = readCostFile(d.root)
-      json(res, 200, { file, revision:costRevision(file), report: costReport(file), ...(error ? { error } : {}) })
+      json(res, 200, { file, revision:costRevision(file), report: costReport(file), cloudUsage:readCloudUsage(d.root), ...(error ? { error } : {}) })
     }],
     ['POST', /^\/v1\/console\/costs$/, async (req, res) => {
       const body = await readJson(req, 2_000_000)
@@ -244,7 +245,7 @@ export function consoleRoutes(d: ConsoleDeps, logs: LogRing) {
         if(update.success&&update.data.revision!==undefined&&update.data.revision!==costRevision(readCostFile(d.root).file))
           throw new HttpError(409,'The cost ledger changed. Reload it before saving.')
         const file = writeCostFile(d.root, update.success?update.data.file:body)
-        json(res, 200, { file, revision:costRevision(file), report: costReport(file) })
+        json(res, 200, { file, revision:costRevision(file), report: costReport(file), cloudUsage:readCloudUsage(d.root) })
       } catch (e) {
         if (e instanceof z.ZodError) throw new HttpError(400, z.prettifyError(e))
         throw e

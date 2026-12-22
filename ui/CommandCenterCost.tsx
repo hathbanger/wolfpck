@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CloudUsageNote, CloudUsageRows } from './CloudUsage'
 import { ArrowUpRight, RefreshCw, TrendingDown } from 'lucide-react'
 import { api } from './api'
 import { startVisibleInterval } from './visible-interval'
@@ -51,6 +52,10 @@ export function CommandCenterCost({openChat}: {openChat:(target:Target)=>void}) 
         <div><small>Cash funding / month</small><strong>{money(pool.cashFundingMonthly)}</strong><small>{money(pool.prepaid30)} prepaid in 30d</small></div>
         <div><small>Verified cash paid · 30d</small><strong>{money(pool.cash30)}</strong><small>{money(pool.estimateMonthly)} / mo hardware and other estimates</small></div>
       </div> : <p className="command-center-empty">Add verified cost entries in the Models &amp; tokens console to calculate your run rate.</p>}
+      {data.cloudUsage&&<>
+        <div className="center-cost-evidence"><CloudUsageRows usage={data.cloudUsage}/></div>
+        <p className="center-cost-notice"><CloudUsageNote usage={data.cloudUsage}/></p>
+      </>}
       <div className="center-cost-evidence">
         <div><small>API-reference usage · 7d</small><strong>{money(current?.apiReferenceUsd)}</strong><small>Previous 7d {money(previous?.apiReferenceUsd)} · {current?percent(current.measured,current.calls):'—'} measured calls</small></div>
         <div><small>Provider-reported charges · 7d</small><strong>{money(current?.reportedUsd)}</strong><small>{current?.reportedCostCalls??0} charge receipts · reconcile against invoices</small></div>

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
+import {seedCloudUsage} from '../tests/fixtures/cloud-usage.ts'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, expect } from '@playwright/test'
@@ -65,6 +66,12 @@ recordModelEvaluation(workshop,evaluationTask,{key:'haiku-intake',subject:'Intak
 workshop.event(gauge.thread,evaluationTask,gauge.member,'text',{text:'Matched intake evidence: one candidate failure.',segment:evaluationSegment})
 workshop.run("update tasks set state='completed' where id=?",evaluationTask)
 
+await seedCloudUsage(profile,target.pack.id,{
+  month:new Date(now).toISOString().slice(0,7),updated:now,rows:[
+    {scope:'organization',providerUsd:0.14,checked:now,machines:1,seconds:100,estimateUsd:0.0102,pending:0},
+    {scope:'trial',providerUsd:null,checked:null,machines:1,seconds:106,estimateUsd:0.0108,pending:1},
+  ],
+})
 for (const pack of packs) pack.db.close()
 const modelHome = process.env.WOLFPACK_CODEX_ACCOUNT_HOME
 const useModel = !!modelHome || process.env.WOLFPACK_PROOF_MODEL==='1'
@@ -87,6 +94,9 @@ try {
   await expect(center).toBeVisible()
   await expect(center.getByText('Loading Command Center…', { exact: true })).toBeHidden({ timeout: 25_000 })
   const costs=center.getByRole('region',{name:'Cost & efficiency'})
+  await expect(costs.getByText('Fly · Wolfpack org',{exact:true})).toBeVisible()
+  await expect(costs.getByText('$0.0210',{exact:true})).toBeVisible()
+  await expect(costs.getByText('2 Machines · 206 seconds',{exact:true})).toBeVisible()
   await expect(costs.getByText('$200.00',{exact:false}).first()).toBeVisible()
   await expect(costs.getByText('$250.00',{exact:true})).toBeVisible()
   await expect(costs.getByText('$3.00',{exact:true}).first()).toBeVisible()
