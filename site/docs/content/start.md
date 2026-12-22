@@ -47,8 +47,11 @@ The line under the message box says who is doing what. The crew plans, builds in
 ## Check it from a terminal
 
 ```sh
-wolfpack status
-wolfpack packs
+wolfpack
 ```
+
+This opens your last chat in the terminal. Type to talk, `ctrl+t` to see the team, `/inbox` to answer questions and `/help` for the rest. Leaving never stops an agent.
+
+For scripts, use commands such as `wolfpack status` and `wolfpack packs`.
 
 Something off? See [Troubleshooting](/troubleshooting).

@@ -2,6 +2,26 @@
 
 `wolfpackctl` (`node server/ctl.ts`, or `npm run ctl --`) can do anything the desktop can do through wolfpackd. It uses the root's control token, so run it on the daemon host. This guide is for agents, test scripts and people who want to script a Pack. For installing and operating the daemon itself, see [wolfpackd](Server.md#running-and-operating-it).
 
+## Terminal app
+
+Run `wolfpack` (or `wolfpackctl`) with no command in a terminal to open it. `--pack <id|name>` picks the Pack; otherwise it reopens the last Pack and chat. Without a terminal, no command still prints the help and exits 1, so scripts are unaffected.
+
+What you type goes to the open chat as your own message, exactly as in the desktop app. Leaving never stops an agent.
+
+| Input | What it does |
+| --- | --- |
+| `/agent [name]`, `@name`, `ctrl+t` | See who is working or waiting, or switch to an agent or group |
+| `/pack [name]` | Switch Pack |
+| `/inbox` | Answer questions and decide approvals. Secrets and file changes open in the app |
+| `/tasks` | List running work, open its chat or stop it |
+| `/steer <instruction>`, `/stop` | Redirect or stop the work in this chat. `esc` twice also stops it |
+| `/new-agent <name> <role>` | Add an agent on the model most of the Pack uses |
+| `/new-pack <name> [folder]` | Create a Pack, with an optional project folder |
+| `/pause`, `/resume` | Pause the Pack and stop its work, or resume it |
+| `/help`, `/quit` | List commands, or leave (`ctrl+c` twice, or `ctrl+d`) |
+
+It is a client of wolfpackd (`server/tui/`): it reads `snapshot` and `history`, follows `/v1/events`, and reconnects after a restart. The last Pack and chat are saved in `<root>/server/terminal.json`.
+
 ## Conventions
 
 - `--root <dir>` selects the server. Without it, `wolfpackctl` uses the root the loaded LaunchAgent serves, or `~/.wolfpack/server-root`. In tests, always pass a disposable root.

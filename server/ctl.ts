@@ -8,6 +8,7 @@ import { supervisorLogs } from './cli-logs.ts'
 
 const help = `wolfpackctl: operate a running wolfpackd
 
+  node server/ctl.ts [--root <dir>] [--pack <id|name>]   Open the terminal app
   node server/ctl.ts [--root <dir>] <command>
 
   import <profile>    Import missing Packs and preferences from a quit desktop.
@@ -180,6 +181,16 @@ const { values, positionals } = parseArgs({
   },
 })
 const [command, ...rest] = positionals
+if (!command && !values.help && process.stdin.isTTY && process.stdout.isTTY) {
+  const extra = Object.keys(process.argv.slice(2).length ? parseArgs({ allowPositionals: true, strict: false }).values : {}).filter(flag => flag !== 'root' && flag !== 'pack')
+  if (extra.length) {
+    console.error(`--${extra[0]} needs a command. Run --help to list them.`)
+    process.exit(1)
+  }
+  const { startTerminal } = await import('./tui/start.ts')
+  await startTerminal(resolve(values.root ?? installedRoot() ?? join(homedir(), '.wolfpack', 'server-root')), values.pack)
+  process.exit(process.exitCode ?? 0)
+}
 if (values.help || !command) {
   console.log(help)
   process.exit(command || values.help ? 0 : 1)
