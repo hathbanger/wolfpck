@@ -17,7 +17,7 @@ Wolfpack is a server (wolfpackd) for persistent agent teams, with desktop, iPhon
 | What the owner sees or clicks | `ui/` for React, `desktop/preload.cjs` for the renderer bridge, `runtime/command-surface.ts` to register the command and `runtime/commands/` for its handler |
 | How clients reach the runtime | `server/` (wolfpackd) for the API and process, `desktop/wolfpackd.cjs` for the desktop connection, [docs/Server.md](docs/Server.md) |
 | Who runs a task and what survives restart | `runtime/engine.ts` for execution and provider selection, `runtime/store.ts` for durable state, `runtime/migrations.ts` for a schema change |
-| What a tool can do | `runtime/toolkit/contracts.ts` for the agent-facing interface, `runtime/toolkit/host.ts` for dispatch and grants, `runtime/toolkit/adapters.ts` for provider exposure |
+| What a tool can do | `runtime/toolkit/tools/` for the agent-facing interface, `runtime/toolkit/handlers/` for behaviour, `runtime/toolkit/session-policy.ts` for who may use it, `runtime/toolkit/adapters.ts` for provider exposure |
 | What a teammate receives | `runtime/goal-consultation.ts`, `runtime/work-handoffs.ts` and `tests/toolkit.test.ts` |
 | Agent Apps and Babysitting | `runtime/apps/` for app behavior, `runtime/github-watches.ts` for polling and care, `ui/agent-apps/` for the drawer |
 | The public landing page at wolfpck.app and wolfpck.dev | `site/`, and [site/README.md](site/README.md) for routes, the `wolfpck.dev` tunnel pass-through and deploys |

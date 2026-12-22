@@ -1,14 +1,18 @@
-import { extensionSummary, extensionTool } from '../../extensions/registry.ts'
+import type { ToolHandler } from './index.ts'
+import { runIntegration } from '../integrations.ts'
+import { storedConnector,diagnostics } from '../host.ts'
+import { extensionSummary,extensionTool } from '../../extensions/registry.ts'
 import { sentryMcp } from '../sentry-mcp.ts'
-import {digest as hashCodingInput} from '../coding/local.ts'
+import { digest as hashCodingInput } from '../coding/local.ts'
 import { randomUUID } from 'node:crypto'
 import {
-  deny,
-  KitError
+deny,
+KitError
 } from '../contracts.ts'
-import { access, extensionToolContext, type InvokeState } from '../host.ts'
+import { access,extensionToolContext,type InvokeState } from '../host.ts'
 
-export async function sentryMcpTool(inv: InvokeState, t: "sentry.mcp" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function sentryMcpTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "sentry.mcp" | import("../contracts.ts").ExtensionToolId
       const config = inv.p.rows('select target,revision from kit_integrations where tool=?',t)[0]
       if (!config) throw new KitError('setup_required','Connect Sentry MCP in Edit Pack.')
       if (inv.a.action === 'evidence') {
@@ -55,7 +59,8 @@ export async function sentryMcpTool(inv: InvokeState, t: "sentry.mcp" | import("
       }
     }
 
-export async function extensionCallTool(inv: InvokeState, t: import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function extensionCallTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as import("../contracts.ts").ExtensionToolId
       const run = extensionTool(t)
       if (!run) deny()
       const out = await run.spec.run(inv.a,extensionToolContext(inv.p,inv.c,t,inv.signal))
@@ -65,3 +70,35 @@ export async function extensionCallTool(inv: InvokeState, t: import("../contract
       if (out.provenance) inv.result.provenance = out.provenance
       if (out.outcome === 'failed') inv.result.outcome = 'failed'
     }
+
+async function integrationTool(inv: InvokeState) {
+  const { p, a, signal, result } = inv, t = inv.tool as Parameters<typeof runIntegration>[0]
+      const config=p.rows('select target,revision from kit_integrations where tool=?',t)[0]
+      if(!config) throw new KitError('setup_required','Connect this integration in Edit Pack.')
+      inv.integrationRevision=config.revision
+      const data=await runIntegration(t,config.target,a,signal,resolutions => { inv.sentryOutcomes = resolutions })
+      result.data=data
+      result.summary=data.provider+' · '+data.items.length+' results'
+      result.provenance=data.items.map((item:{url:string})=>item.url).filter(Boolean)
+}
+
+async function diagnosticsIssuesTool(inv: InvokeState) {
+  const { p, a, signal, result } = inv
+      result.data = await storedConnector(p, 'sentry', { deployment: a.deployment, since: a.since }, signal)
+}
+
+async function diagnosticsQueryTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      result.data = diagnostics(p, c, a)
+}
+
+export const providersHandlers = {
+  'sentry.mcp': sentryMcpTool,
+  'sentry.issues': integrationTool,
+  'gog.mail': integrationTool,
+  'gog.calendar': integrationTool,
+  'gog.drive': integrationTool,
+  'bird.posts': integrationTool,
+  'diagnostics.issues': diagnosticsIssuesTool,
+  'diagnostics.query': diagnosticsQueryTool,
+} satisfies Record<string, ToolHandler>

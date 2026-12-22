@@ -1,13 +1,19 @@
+import type { ToolHandler } from './index.ts'
+import { swarmBoard } from '../../swarm-board.ts'
+import { jobCoordination } from '../../job-coordination.ts'
+import { workWatch } from '../../work-watches.ts'
+import { recordWorkProof } from '../../work-proof.ts'
+import { workBrief } from '../../work-brief.ts'
 import { assignmentBrief } from '../../first-assignment.ts'
 import { contextPage } from '../../managed-context.ts'
 import { activeIssueBuild } from '../../issue-builder-view.ts'
 import {
-  KitError,
-  type ToolId,
+KitError
 } from '../contracts.ts'
 import { type InvokeState } from '../host.ts'
 
-export async function assignmentBriefTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function assignmentBriefTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       if (inv.a.section) {
         const current = inv.c.actor === 'agent' && inv.c.contextSection && inv.p.rows(`select 1 from segments s
           join tasks t on t.id=s.task and t.thread=s.thread
@@ -52,3 +58,49 @@ export async function assignmentBriefTool(inv: InvokeState, t: ToolId): Promise<
         })}
       }
     }
+
+async function workWatchTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      const data = workWatch(p,c,a)
+      result.data = data
+      result.summary = a.action === 'report' ? a.status === 'done' ? 'Finish condition recorded. The watch has ended.' : 'Watch check recorded.'
+        : a.action === 'start' ? 'Work watch scheduled.' : a.action === 'stop' ? 'Watch stopped.' : data.watches.length+' work watches'
+}
+
+async function artifactTool(inv: InvokeState) {
+  const { p, c, a, result, tool: t } = inv
+      result.data = jobCoordination(p,c,a,t==='work.artifact_publish')
+      result.summary = t==='work.artifact_publish' ? 'Artifact saved for this root job.' : 'Read coordination artifacts for this root job.'
+}
+
+async function swarmTool(inv: InvokeState) {
+  const { p, c, a, result, tool: t } = inv
+      result.data = swarmBoard(p,c,t as 'work.swarm_read' | 'work.swarm_post' | 'work.swarm_wait',a)
+      result.summary = t==='work.swarm_read' ? 'Read authorized swarm findings.' : t==='work.swarm_post' ? 'Stored a swarm finding.' : 'Checked swarm wait eligibility.'
+}
+
+async function workProofTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      result.data = recordWorkProof(p,c,a)
+      result.summary = a.action === 'list' ? 'Recent proof records.' :
+        a.status === 'confirmed' ? 'Recorded the receiving-side verification.' : 'Recorded an unconfirmed result.'
+}
+
+async function workBriefTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      const data = workBrief(p,c,a)
+      result.data = data
+      result.summary = data.changed ? 'Updated the change brief.' : 'No material changes since the last brief.'
+}
+
+export const workHandlers = {
+  'work.watch': workWatchTool,
+  'work.artifact_publish': artifactTool,
+  'work.swarm_read': swarmTool,
+  'work.swarm_post': swarmTool,
+  'work.swarm_wait': swarmTool,
+  'work.artifact_read': artifactTool,
+  'work.proof': workProofTool,
+  'work.brief': workBriefTool,
+  'assignment.brief': assignmentBriefTool,
+} satisfies Record<string, ToolHandler>

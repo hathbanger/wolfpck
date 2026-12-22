@@ -1,0 +1,468 @@
+import { z } from 'zod'
+import { githubAuthorPattern } from '../github-author.ts'
+import {
+  defineTool,
+  text,
+  version,
+  body,
+  directory,
+  reviewFix,
+  tool,
+  str,
+  num,
+  maybe,
+  object,
+  feedbackNoteSchema,
+  githubActor,
+} from './fields.ts'
+
+export const githubTools = {
+  'github.repository': defineTool(
+    tool(
+      'Project',
+      'GitHub CLI',
+      'read',
+      'Read Pack repository files, releases, Actions settings, workflows, runs, jobs, or environments. Filter runs by workflow ID; list jobs by run ID. Use job_diagnostics with job ID and PR head for annotations, formatter filenames and bounded failed-step excerpts on an assigned watch. Use environment by name for review rules and paginated branch/tag patterns; use an exact tag for a release. Page is for listings and offset is for file reads.',
+      {
+        action: z
+          .enum(['workflows', 'files', 'runs', 'jobs', 'job_diagnostics', 'permissions', 'environments', 'release'])
+          .optional(),
+        tag: z.string().min(1).max(255).optional(),
+        environment: z.string().min(1).max(255).optional(),
+        directory,
+        base: z.string().trim().min(1).max(160).optional(),
+        revision: z
+          .string()
+          .regex(/^[0-9a-f]{40}$/)
+          .optional(),
+        path: z.string().min(1).max(360).optional(),
+        offset: z.number().int().min(0).max(262144).optional(),
+        workflow: version.optional(),
+        run: version.optional(),
+        job: version.optional(),
+        page: z.number().int().min(1).max(10000).optional(),
+      },
+    ),
+    z.object({
+      repository: str,
+      action: str,
+      url: str,
+      revision: maybe,
+      text: maybe,
+      next: num.nullable(),
+      items: z.array(object),
+      checkedAt: num,
+    }),
+  ),
+  'npm.trust': defineTool(
+    tool(
+      'Project',
+      'npm CLI',
+      'read',
+      'Read trusted-publisher settings from the npm registry using the local npm account. Set directory to the project-relative directory containing the published package.json.',
+      { directory },
+    ),
+    z.object({ package: str, registry: str, settings: str, checkedAt: num }),
+  ),
+  'github.create_issue': defineTool(
+    tool(
+      'Project',
+      'GitHub CLI',
+      'create issues',
+      'File a new GitHub issue in the Pack homebase repository. Use action=create with title and body after checking for an existing issue. A successful filing returns its number, title and canonical URL. If delivery is uncertain, retry with the same title. The default action checks tracker availability without publishing.',
+      {
+        action: z.enum(['check', 'create']).optional(),
+        title: z
+          .string()
+          .trim()
+          .min(1)
+          .max(256)
+          .regex(/^[^\r\n]+$/)
+          .optional(),
+        body: body.optional(),
+        directory,
+      },
+    ),
+    z.object({ repository: str, status: str, url: str, number: num.optional(), title: str.optional() }),
+  ),
+  'github.issue_update': defineTool(
+    tool(
+      'Project',
+      'GitHub CLI',
+      'manage conversations',
+      'Inspect or comment on any accessible GitHub issue or PR as the signed-in account. Post a review note as a PR conversation comment. Start a diff read with the PR URL. Use its returned revision with nextPage and nextOffset for every following page. For a formal GitHub review, publish against that exact revision. For a new diff comment use line_comment with the exact head revision, file path, side and line. For an inline reply use the PR review comment permalink ending in #discussion_rID. Supply the full URL or a #number in the Pack repository. Use updated when posting against a specific read. For addressed inline feedback, resolve_thread takes the threadId, exact thread permalink and current PR revision from github.issues evidence. To revise a Pack PR description without a commit, use edit_pr_description with the exact PR URL, updated and revision from inspect, the unique existing passage as beforeText, and its replacement as body. Close Pack issues with updated from a fresh read. For an owner-authorized superseded draft, use retire_draft with its exact PR URL, updated, revision and the merged replacement PR URL. GitHub must confirm the closed issues and the replacement on the default branch. Verify the returned permalink.',
+      {
+        directory,
+        threadId: z
+          .string()
+          .regex(/^[A-Za-z0-9_=-]{1,150}$/)
+          .optional(),
+        page: z.number().int().min(1).max(300).optional(),
+        offset: z.number().int().min(0).max(4000000).optional(),
+        action: z
+          .enum([
+            'inspect',
+            'diff',
+            'comment',
+            'review',
+            'line_comment',
+            'resolve_thread',
+            'close',
+            'edit_pr_description',
+            'retire_draft',
+          ])
+          .optional(),
+        replacement: z.string().max(300).optional(),
+        revision: z
+          .string()
+          .regex(/^[a-f0-9]{40}$/)
+          .optional(),
+        path: z
+          .string()
+          .min(1)
+          .max(500)
+          .regex(/^[^\x00-\x1f]+$/)
+          .optional(),
+        line: z.number().int().positive().optional(),
+        side: z.enum(['LEFT', 'RIGHT']).optional(),
+        target: z.string().max(300).optional(),
+        updated: z.iso.datetime().optional(),
+        beforeText: z.string().min(1).max(6000).optional(),
+        body: z.string().trim().min(1).max(6000).optional(),
+        reason: z.enum(['completed', 'not_planned']).optional(),
+      },
+    ),
+    z.object({
+      url: str,
+      revision: str.optional(),
+      nextPage: num.optional(),
+      nextOffset: num.optional(),
+      author: githubActor.optional(),
+      baseBranch: str.optional(),
+      totalComments: num.optional(),
+      status: str,
+      updated: maybe,
+      comment: maybe,
+      text: maybe,
+    }),
+  ),
+  'github.watch': defineTool(
+    tool(
+      'Project',
+      'GitHub CLI',
+      'monitor',
+      'Use start with a PR URL or #number and care=true for CI and review repairs; care=false follows changes only. Set watcher to a teammate name or ID. For owner merge requests in a personal chat, merge_when_ready waits for required CI and reviews. In an opted-in review-only care job inspect transient failed Actions steps, then rerun_failed with target, revision, runId, attempt and note (once per run and head). Report care via report with target, disposition and note. Handled requires a fresh complete thread list, per-thread reply and resolution, zero unresolved threads. For unresolved behavior use needs_decision; when waiting name the next dependency. policy=blocked alerts only on blockers; assist=true only on request. Managed PRs use the Pack interval (initially 1 minute); other watches use 15 minutes. Set minutes or null for default. List or stop watches.',
+      {
+        kind: z.enum(['issue', 'pull_request']).optional(),
+        action: z.enum([
+          'start',
+          'list',
+          'stop',
+          'pause',
+          'resume',
+          'configure',
+          'report',
+          'merge_when_ready',
+          'rerun_failed',
+        ]),
+        runId: z.number().int().positive().optional(),
+        attempt: z.number().int().positive().optional(),
+        independentThreads: z.array(z.string().trim().min(1).max(160)).min(1).max(50).optional(),
+        revision: z
+          .string()
+          .regex(/^[0-9a-f]{40}$/)
+          .optional(),
+        watcher: text.optional(),
+        care: z.boolean().optional(),
+        disposition: z.enum(['handled', 'waiting', 'critical', 'needs_decision']).optional(),
+        dependency: z.string().trim().min(1).max(180).optional(),
+        impact: z.enum(['production_outage', 'data_loss', 'confirmed_compromise']).optional(),
+        evidence: z.string().url().max(500).optional(),
+        note: z.string().trim().min(1).max(420).optional(),
+        policy: z.enum(['milestones', 'blocked', 'all']).optional(),
+        assist: z.boolean().optional(),
+        minutes: z.number().int().min(1).max(1440).nullable().optional(),
+        target: z.string().trim().min(1).max(350).optional(),
+      },
+    ),
+    z.object({
+      confirmation: str.optional(),
+      retry: z
+        .object({ runId: num, head: str, previousAttempt: num, status: z.enum(['confirmed', 'submitted']), url: str })
+        .optional(),
+      watches: z.array(
+        z.object({
+          url: str,
+          status: str,
+          watchId: str.optional(),
+          watcher: str.optional(),
+          care: z.boolean().optional(),
+          title: str,
+          summary: str,
+          requiredChecks: z
+            .object({
+              base: str,
+              head: str,
+              checkedAt: num,
+              complete: z.boolean(),
+              checks: z.array(
+                z.object({
+                  name: str,
+                  appId: num.optional(),
+                  state: str,
+                  url: str.optional(),
+                  failedSteps: z.array(str).optional(),
+                }),
+              ),
+              workflows: z.array(z.object({ path: str, source: num, ref: str, state: str, url: str.optional() })),
+              protections: z.array(z.object({ name: str, report: str.optional() })).optional(),
+              workflowApprovals: z
+                .object({
+                  complete: z.boolean(),
+                  runs: z.array(
+                    z.object({ name: str, url: str, approval: z.boolean(), sentinelReview: z.boolean().optional() }),
+                  ),
+                })
+                .optional(),
+            })
+            .optional(),
+          minutes: num.optional(),
+          checked: num,
+          next: num.nullable(),
+          error: maybe,
+        }),
+      ),
+      truncated: z.boolean(),
+    }),
+  ),
+  'github.pull_request': defineTool(
+    {
+      ...tool(
+        'Project',
+        'GitHub CLI',
+        'publish',
+        'For review fixes on an existing PR in the Pack repository, supply its URL as target to inspect, check or update. Update commits exact edits to the reviewed head with a commit title and returns the verified revision. Use draft=true to publish a draft PR. To open a new PR, inspect the base branch and supply its revision, exact edits, title and body. Each edit replaces one unique before string, or creates a new file when before is empty. Use check with tests and a revision to run the unmodified baseline. To apply those edits again, pass reuseDraft=true and the same target, branch and revision, leaving edits and formatPaths out. After a teammate reply resumes interrupted work, first use action=check to recover its original draft at the same revision. For an unpublished new PR draft whose base advanced, use action=check, reuseDraft=true, draftRevision for the saved commit, and revision for the current base. Exact edits must apply and checks must pass before the draft moves. For a saved conflict resolution also include its exact baseRevision. For recurring behavior repairs, reviewFix describes the contract source (a tracked file or owner), behavior when uncertain, distinct supportedTest and restrictedTest names, and the ciManifest and ciScript that run them. Set kind=independent with a reason for unrelated findings. For a failed Prettier check on an existing PR, pass formatPaths instead of edits to check or update. Supply the filenames from job_diagnostics or an empty array to check changed source files. The host formats and verifies them. For a branch conflict, use inspect to get baseRevision, then check with revision and baseRevision. Use the returned conflict text and exact edits to resolve the files, and run relevant tests before update with the same inputs and a commit title. Supply test file paths. Node, Python and pnpm 9 Jest or Vitest suites run in an isolated checkout. The host checks changes, pushes a task branch and returns the PR URL. Paginate directory listings or file text with offset. To include native desktop screenshots in a new PR, pass desktopProof from a completed desktop.verify comparison. For a registered fixture only, hostedFixtureFallback=true requires draft=true, one registered test, and exact edits at the inspected revision. An existing PR must already be an open draft and contain the current target commit. A hosted-required receipt is not a local pass and does not mark the PR ready or merge it.',
+        {
+          directory,
+          reviewFix: reviewFix.optional(),
+          target: z.string().max(300).optional(),
+          desktopProof: z.uuid().optional(),
+          draft: z.boolean().optional(),
+          hostedFixtureFallback: z
+            .boolean()
+            .optional()
+            .describe(
+              'Defer only a matching registered loopback denial on the reviewed and edited trees to required hosted CI. Supports explicit new or existing drafts; no ready or merge.',
+            ),
+          reuseDraft: z.boolean().optional(),
+          draftRevision: z
+            .string()
+            .regex(/^[0-9a-f]{40}$/)
+            .optional(),
+          action: z.enum(['inspect', 'check', 'open', 'update']).optional(),
+          base: z.string().trim().min(1).max(160).optional(),
+          baseRevision: z
+            .string()
+            .regex(/^[0-9a-f]{40}$/)
+            .optional(),
+          revision: z
+            .string()
+            .regex(/^[0-9a-f]{40}$/)
+            .optional(),
+          path: z.string().min(1).max(360).optional(),
+          offset: z.number().int().min(0).max(262144).optional(),
+          formatPaths: z.array(z.string().min(1).max(360)).max(32).optional(),
+          edits: z
+            .array(
+              z.strictObject({
+                path: z.string().min(1).max(360),
+                before: z.string().max(10000),
+                after: z.string().max(16000),
+              }),
+            )
+            .min(1)
+            .max(16)
+            .optional(),
+          tests: z.array(z.string().min(1).max(360)).max(4).optional(),
+          title: z.string().trim().min(1).max(160).optional(),
+          body: z.string().trim().min(1).max(4000).optional(),
+        },
+      ),
+      timeoutMs: 360000,
+    },
+    z.object({
+      repository: str,
+      base: str,
+      baseRevision: str.optional(),
+      revision: str,
+      branch: str,
+      url: str,
+      text: str,
+      checks: z.array(str),
+      draftSaved: z.boolean().optional(),
+      babysitting: z
+        .discriminatedUnion('care', [
+          z.object({ care: z.literal(true), id: z.uuid(), url: str }),
+          z.object({ care: z.literal(false), blocker: str }),
+        ])
+        .optional(),
+    }),
+  ),
+  'github.review_build': defineTool(
+    tool(
+      'Project',
+      'Wolfpack',
+      'record',
+      'Record the assigned backlog review for the exact PR commit. A ready verdict requires a successful test of the unchanged PR through github.pull_request check. Use changes to record an unmet acceptance check.',
+      {
+        target: z.string().url().max(300),
+        head: z.string().regex(/^[a-f0-9]{40}$/),
+        verdict: z.enum(['ready', 'changes', 'waiting']),
+        detail: z.string().trim().min(1).max(360),
+      },
+    ),
+    object,
+  ),
+  'github.issues': defineTool(
+    {
+      ...tool(
+        'Project',
+        'GitHub CLI',
+        'read',
+        'Read live open issues from the Git remote of this Pack homebase. Use number and evidence=true to read recent issue comment excerpts with links, or unresolved review threads for a pull request. Each issue and PR includes the GitHub author login and actor type when available. For items opened by a person or bot, filter with author (e.g. octocat or app/dependabot). The total and cursor apply to the filtered search. GitHub search can page through up to 1,000 matches. Use triage=true for compact issue pages with assignee and open closing PR counts. Use kind pull_request to list open pull requests. Supply number to resolve either an issue or pull request (including merged PRs) to its canonical link, label to filter for small fixes, cursor for another page or remote for a different configured checkout remote.',
+        {
+          directory,
+          author: z.string().trim().max(100).regex(githubAuthorPattern).optional(),
+          expectedRepository: z
+            .string()
+            .regex(/^[a-z0-9-]+\/[\w.-]+$/i)
+            .max(150)
+            .optional(),
+          kind: z.enum(['issue', 'pull_request']).optional(),
+          triage: z.boolean().optional(),
+          evidence: z.boolean().optional(),
+          label: z.string().trim().min(1).max(80).optional(),
+          remote: z
+            .string()
+            .regex(/^[\w.-]{1,80}$/)
+            .optional(),
+          number: z.number().int().positive().max(999999999).optional(),
+          cursor: z
+            .string()
+            .regex(/^[A-Za-z0-9_+/=:-]{1,400}$/)
+            .optional(),
+        },
+      ),
+      timeoutMs: 60000,
+    },
+    z.object({
+      repository: str,
+      configuredRepository: str,
+      tracker: str,
+      searchUrl: str.optional(),
+      homepage: maybe,
+      total: num.nullable(),
+      next: maybe,
+      checkedAt: num,
+      issues: z.array(
+        z.object({
+          number: num,
+          author: githubActor,
+          providerId: str.optional(),
+          kind: z.enum(['issue', 'pull_request']),
+          baseBranch: str.optional(),
+          totalComments: num.optional(),
+          recentComments: z
+            .array(z.object({ id: str, url: str, by: str, at: str, mine: z.boolean(), excerpt: z.string().max(1200) }))
+            .max(5)
+            .optional(),
+          title: str,
+          state: str,
+          url: str,
+          updated: str,
+          labels: z.array(str),
+          references: z.array(str).max(100).optional(),
+          assessment: z
+            .object({
+              project: str.optional(),
+              affected: num.optional(),
+              level: num.optional(),
+              needsPerson: z.boolean(),
+              reason: str.optional(),
+              summary: str,
+            })
+            .optional(),
+          triage: z
+            .object({
+              assignees: num.nullable(),
+              closingPRs: num.nullable(),
+              pullStatus: z
+                .array(
+                  z.object({
+                    url: str,
+                    draft: z.boolean(),
+                    review: str,
+                    mergeable: str,
+                    mergeState: str.optional(),
+                    checks: str,
+                  }),
+                )
+                .max(3)
+                .optional(),
+            })
+            .optional(),
+          tracking: z
+            .object({
+              latestComment: feedbackNoteSchema,
+              latestReview: feedbackNoteSchema,
+              latestInline: feedbackNoteSchema,
+              providerId: str.optional(),
+              repositoryId: str.optional(),
+              threads: num.nullable().optional(),
+              outdatedUnresolved: num.nullable().optional(),
+              threadExamples: z
+                .array(
+                  z.object({
+                    path: str,
+                    url: str,
+                    threadId: str.optional(),
+                    excerpt: str,
+                    outdated: z.boolean(),
+                    author: str.optional(),
+                    line: num.optional(),
+                    severity: str.optional(),
+                    suggestion: str.optional(),
+                  }),
+                )
+                .max(10)
+                .optional(),
+              coverage: str.optional(),
+              checks: z
+                .array(
+                  z.object({
+                    name: str,
+                    state: str,
+                    url: str.optional(),
+                    required: z.boolean().optional(),
+                    appId: num.optional(),
+                  }),
+                )
+                .optional(),
+              assignees: z.array(str),
+              comments: num,
+              reviews: num,
+              review: str,
+              mergeable: str,
+              ci: str,
+              draft: z.boolean(),
+              linked: z.array(str),
+              failed: z.array(str),
+              head: str,
+            })
+            .optional(),
+          excerpt: str,
+        }),
+      ),
+    }),
+  ),
+}

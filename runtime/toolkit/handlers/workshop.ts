@@ -1,16 +1,28 @@
+import { checkAccessPolicy } from '../host.ts'
+import { packTools, toolAudience } from '../contracts.ts'
+import { toolGrantDenial } from '../access.ts'
+import { readPlugins } from '../../workshop/permission-routes.ts'
+import { broker } from '../host.ts'
+import type { ToolHandler } from './index.ts'
+import { improveMiniapp } from '../../workshop/miniapps.ts'
+import { operationalActivity } from '../../workshop/operational-feed.ts'
+import { permissionCaseTool } from '../../workshop/permissions-cases.ts'
+import { recordModelEvaluation } from '../../workshop/model-evaluations.ts'
+import { workshopModelMetrics } from '../../workshop/model-advisor.ts'
+import { verifyPermissionInvocation,toolkitCommand } from '../host.ts'
 import { workshopPack } from '../../workshop/workspace.ts'
 import { githubItemLink } from '../evidence-url.ts'
 import { listBuilders } from '../../issue-builder-view.ts'
 import { retryIssueBuild } from '../../issue-batches.ts'
 import {
-  scrub,
-  KitError,
-  type Row,
-  type ToolId,
+scrub,
+KitError,
+type Row
 } from '../contracts.ts'
-import { access, type InvokeState } from '../host.ts'
+import { access,type InvokeState } from '../host.ts'
 
-export async function workshopOnboardTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function workshopOnboardTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const { inspectExisting, onboardBuild, onboardHomebase } = await import('../../workshop/onboarding.ts')
       const { recordWorkshopBuild } = await import('../../workshop/alpha.ts')
       if (inv.a.action === 'homebase') {
@@ -33,7 +45,8 @@ export async function workshopOnboardTool(inv: InvokeState, t: ToolId): Promise<
       }
     }
 
-export async function buildersRetryTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function buildersRetryTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const issue = githubItemLink(inv.a.issue)
       if (issue?.kind !== 'Issue') throw new KitError('failed','Use a full GitHub issue URL.')
       const accepted = retryIssueBuild(inv.p,inv.a.batch,issue.url,{
@@ -45,7 +58,8 @@ export async function buildersRetryTool(inv: InvokeState, t: ToolId): Promise<vo
         : 'Queued a fresh GitHub preflight for the held build and saved the recovery guidance.'
     }
 
-export async function buildersListTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function buildersListTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       let source = inv.p
       if (inv.a.pack && inv.a.pack !== inv.p.id && inv.a.pack.toLowerCase() !== inv.p.one('select name from pack').name.toLowerCase()) {
         access(inv.p,inv.c,'workshop.activity')
@@ -65,7 +79,8 @@ export async function buildersListTool(inv: InvokeState, t: ToolId): Promise<voi
       inv.result.summary='Read '+view.rows.length+' of '+view.total+' Builders rows in '+view.pack.name+'.'
     }
 
-export async function appsTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function appsTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const {agentApps}=await import('../../apps/runtime.ts')
       try{inv.result.data=await agentApps(inv.p,inv.c,t,inv.a,inv.signal)}catch(e){if(e instanceof KitError)throw e;throw new KitError('failed',scrub(String((e as Error).message)).slice(0,1500))}
       inv.result.summary='Pack apps · '+(inv.a.action||inv.a.tool||'Catalog')
@@ -79,3 +94,80 @@ export async function appsTool(inv: InvokeState, t: ToolId): Promise<void> {
         }
       }
     }
+
+async function workshopActivityTool(inv: InvokeState) {
+  const { p, a, result } = inv
+      if (a.after!==undefined && !a.pack) throw new KitError('failed','Choose a Pack to resume its sequence.')
+      result.data=operationalActivity(p,a.pack,a.after)
+      result.summary='Read subscribed Pack activity.'
+}
+
+async function workshopModelEvaluationTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      const task=p.one('select task from segments where id=? and thread=?',c.run,c.session).task
+      result.data=recordModelEvaluation(p,task,a,undefined,c.run)
+      result.summary='Recorded matching model acceptance and cost observations for Command Center.'
+}
+
+async function workshopModelMetricsTool(inv: InvokeState) {
+  const { p, a, result } = inv
+      result.data = workshopModelMetrics(p,a)
+      result.summary = 'Read aggregate model performance cohorts from authorized Packs.'
+}
+
+async function workshopPermissionsTool(inv: InvokeState) {
+  const { p, c, a, signal, result } = inv
+  if (c.permissionsRole==='observer' && a.action==='inspect') {
+    const resource=packTools(p).find(([id])=>id===a.resource)?.[0]
+    if (!resource || Object.keys(a).some(key=>key!=='action' && key!=='resource'))
+      throw new KitError('denied','Inspect a single tool in this assignment.','context')
+    // Check the actual invocation policy locally. No brief, participants or case leave this Pack.
+    try {
+      checkAccessPolicy(p,c,resource)
+      result.data={resource,enabled:true}
+    } catch (error) {
+      if (!(error instanceof KitError) || error.outcome!=='denied') throw error
+      result.data={resource,enabled:false,reason:toolGrantDenial(p,resource,toolAudience(c,resource)) ?? error.reason ?? 'context'}
+    }
+    result.summary='Checked the tool grant for this assignment. No permission changed.'
+    return
+  }
+  result.data=await permissionCaseTool(p,c,a,(target,input)=>toolkitCommand(target,'toolkitAccess',input),broker,signal,verifyPermissionInvocation)
+  result.summary='Read or updated the tracked Workshop permission case. Check the returned repair and delivery evidence.'
+}
+
+async function appsImproveTool(inv: InvokeState) {
+  const { p, c, a, signal, result } = inv
+      result.data=await improveMiniapp(p,c,a,signal)
+      result.summary=a.action==='inspect'?'Read the reviewed miniapp.':'Published the verified miniapp update.'
+}
+
+async function pluginReadTool(inv: InvokeState) {
+  const { p, c, signal, result } = inv,
+    t = inv.tool as Parameters<typeof readPlugins>[1]
+  const grant = (inv.pluginGrant = c.pluginRead?.(t))
+  if (!grant) throw new KitError('denied', 'Ask Latch to check the selected read permission.', 'grant')
+  const data = await readPlugins(p, t)
+  signal.throwIfAborted()
+  access(p, c, t)
+  if (c.pluginRead?.(t) !== grant)
+    throw new KitError('stale', 'The owner replaced this permission. Retry the read.')
+  result.data = data
+  result.summary = 'Read ' + data.plugins.length + ' live entries from ' + t + '.'
+}
+
+export const workshopHandlers = {
+  'workshop.onboard': workshopOnboardTool,
+  'workshop.activity': workshopActivityTool,
+  'workshop.model_evaluation': workshopModelEvaluationTool,
+  'workshop.model_metrics': workshopModelMetricsTool,
+  'workshop.plugin_catalog': pluginReadTool,
+  'workshop.plugin_inventory': pluginReadTool,
+  'workshop.permissions': workshopPermissionsTool,
+  'builders.list': buildersListTool,
+  'builders.retry': buildersRetryTool,
+  'apps.improve': appsImproveTool,
+  'apps.list': appsTool,
+  'apps.author': appsTool,
+  'apps.invoke': appsTool,
+} satisfies Record<string, ToolHandler>

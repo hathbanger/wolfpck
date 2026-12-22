@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { liveGithubIssues } from '../runtime/ceremony-services.ts'
-import { catalog, outputs } from '../runtime/toolkit/contracts.ts'
+import { catalog, toolOutput } from '../runtime/toolkit/contracts.ts'
 import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url.ts'
 import { githubAuthor, githubAuthorFilter } from '../runtime/toolkit/github-author.ts'
 
@@ -25,7 +25,7 @@ test('GitHub filters by author before paging, including unlabeled bot PRs, and e
     assert.match(query,/author\{login __typename\}/)
     return {data:{repository,matches:{totalCount:25,pageInfo:{hasNextPage:true,endCursor:'page-three'},nodes:[{...pr,labels:{nodes:[{name:'needs review'}]}}]}}}
   })
-  const parsed = outputs['github.issues'].parse({
+  const parsed = toolOutput('github.issues').parse({
     ...result, repository:repo,configuredRepository:repo,tracker:'https://github.com/'+repo+'/issues',checkedAt:42,
   })
   assert.equal(result.next,'page-three')
@@ -92,7 +92,7 @@ test('a numbered issue evidence read returns bounded, scrubbed discussion for th
   })
   assert.equal((await read(false)).issues[0].recentComments,undefined)
   const result=await read(true)
-  const parsed=outputs['github.issues'].parse({
+  const parsed=toolOutput('github.issues').parse({
     ...result,repository:repo,configuredRepository:repo,tracker:'https://github.com/'+repo+'/issues',checkedAt:42,
   })
   const comments=(parsed as typeof result).issues[0].recentComments ?? []

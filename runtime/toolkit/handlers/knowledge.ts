@@ -1,30 +1,32 @@
-import {homeSource} from '../coding/local.ts'
+import type { ToolHandler } from './index.ts'
+import { inspectCode,lookupDocs } from '../workspace.ts'
+import { homeSource } from '../coding/local.ts'
 import { packGuide } from '../../knowledge-guide.ts'
 import { recordCareRead } from '../../github-watches.ts'
 import { projectLookup } from '../project.ts'
 import { JobBudgetError } from '../../store.ts'
 import {
-  deny,
-  KitError,
-  type Row,
-  type ToolId,
+deny,
+KitError,
+type Row
 } from '../contracts.ts'
 import {
-  allowedSources,
-  getSource,
-  checkTree,
-  checkIndexedFile,
-  checkSourceRead,
-  mountedRoot,
-  readFile,
-  search,
-  queue
+allowedSources,
+getSource,
+checkTree,
+checkIndexedFile,
+checkSourceRead,
+mountedRoot,
+readFile,
+search,
+queue
 } from '../sources.ts'
 import { readCheckoutRevision } from '../../team-evidence.ts'
 import { memory } from '../memory.ts'
-import { access, running, broker, type InvokeState } from '../host.ts'
+import { access,running,broker,type InvokeState } from '../host.ts'
 
-export async function councilReadSourceTool(inv: InvokeState, t: "council.read_source" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function councilReadSourceTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "council.read_source" | import("../contracts.ts").ExtensionToolId
       access(inv.p,inv.c,'source.read')
       const source = homeSource(inv.p,inv.c)
       running.get(inv.key)!.source = source.id
@@ -52,7 +54,8 @@ export async function councilReadSourceTool(inv: InvokeState, t: "council.read_s
         : [data.to ? ref+'#L'+data.from+'-'+data.to : ref]
     }
 
-export async function projectContextTool(inv: InvokeState, t: "project.context" | "github.issues"): Promise<void> {
+export async function projectContextTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "project.context" | "github.issues"
       const readEnv = broker ? (root:string) => broker!('projectEnvironment',{homebase:root}) : undefined
       const data = await projectLookup(inv.p,inv.c,t as 'project.context' | 'github.issues',inv.a,inv.signal,readEnv,inv.projectResources)
       inv.result.data = data
@@ -65,7 +68,8 @@ export async function projectContextTool(inv: InvokeState, t: "project.context" 
       } else inv.result.provenance = ['Pack homebase']
     }
 
-export async function knowledgeLibrarianTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function knowledgeLibrarianTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const task = inv.librarianPreparation?.task ?? inv.p.rows(`select t.* from tasks t join segments s on s.task=t.id
         where s.id=? and t.thread=? and t.owner=?`, inv.c.run, inv.c.session, inv.c.member)[0]
       if (!task) throw new KitError('stale','Ask the Librarian from an active agent task.')
@@ -82,7 +86,8 @@ export async function knowledgeLibrarianTool(inv: InvokeState, t: ToolId): Promi
       inv.result.summary = library.state==='answered' ? 'The Pack Librarian answered with the available project evidence.' : library.reason
     }
 
-export async function knowledgeGuideTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function knowledgeGuideTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const guide = packGuide(inv.p)
       const entries = inv.a.entry ? guide.entries.filter(e => e.key === inv.a.entry) : guide.entries
       if (inv.a.entry && !entries.length) throw new KitError('stale','This guide entry changed. List the guide again.')
@@ -113,7 +118,8 @@ export async function knowledgeGuideTool(inv: InvokeState, t: ToolId): Promise<v
       inv.result.summary = entries.length+' Pack guide entries'
     }
 
-export async function knowledgeVaultSearchTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function knowledgeVaultSearchTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const permitted = () => {
         if (!allowedSources(inv.p, inv.c).some((s) => s.id === 'vault')) deny()
       }
@@ -124,7 +130,8 @@ export async function knowledgeVaultSearchTool(inv: InvokeState, t: ToolId): Pro
       inv.result.provenance = hits.map((h) => 'vault/' + h.id + '@' + h.version)
     }
 
-export async function knowledgeSearchTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function knowledgeSearchTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const data = await search(inv.p, inv.c, inv.a, inv.signal,inv.projectResources)
       inv.result.data = data
       inv.result.next = data.next
@@ -135,7 +142,8 @@ export async function knowledgeSearchTool(inv: InvokeState, t: ToolId): Promise<
       )
     }
 
-export async function sourceReadTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function sourceReadTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const s = checkSourceRead(inv.p,inv.c,inv.a)
       if (inv.a.revision) await checkTree(inv.p,s)
       const f = await readFile(inv.p,inv.c,s,inv.a.path,inv.a.hash,inv.projectResources),
@@ -155,7 +163,8 @@ export async function sourceReadTool(inv: InvokeState, t: ToolId): Promise<void>
       inv.result.provenance = [s.id + '/' + f.path + '#' + f.hash]
     }
 
-export async function memoryTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function memoryTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       if (inv.a.action === 'promote') access(inv.p, inv.c, 'memory.write')
       inv.result.data = memory(inv.p, inv.c, t, inv.a, inv.key, inv.token)
       if (t !== 'memory.search') {
@@ -166,3 +175,39 @@ export async function memoryTool(inv: InvokeState, t: ToolId): Promise<void> {
         if (index) queue(inv.p, index.id)
       }
     }
+
+async function repoIndexTool(inv: InvokeState) {
+  const { p, c, a, signal, result, projectResources, tool: t } = inv
+      const guard=()=>{access(p,c,t); access(p,c,'source.read'); signal.throwIfAborted()}
+      const { repoIndex } = await import('../repo-index.ts')
+      result.data=await repoIndex(p,c,t,a,signal,guard,projectResources)
+      result.summary=t+' completed'
+}
+
+async function codeInspectTool(inv: InvokeState) {
+  const { p, c, a, signal, result, projectResources } = inv
+      result.data = await inspectCode(p, c, a, signal,projectResources)
+}
+
+async function docsLookupTool(inv: InvokeState) {
+  const { p, c, a, result, projectResources } = inv
+      result.data = await lookupDocs(p, c, a,projectResources)
+}
+
+export const knowledgeHandlers = {
+  'index.status': repoIndexTool,
+  'index.coverage': repoIndexTool,
+  'index.refresh': repoIndexTool,
+  'graph.refresh': repoIndexTool,
+  'graph.query': repoIndexTool,
+  'project.context': projectContextTool,
+  'knowledge.librarian': knowledgeLibrarianTool,
+  'knowledge.guide': knowledgeGuideTool,
+  'knowledge.search': (inv) => (inv.originalVaultFormat ? knowledgeVaultSearchTool(inv) : knowledgeSearchTool(inv)),
+  'source.read': sourceReadTool,
+  'code.inspect': codeInspectTool,
+  'memory.search': memoryTool,
+  'memory.write': memoryTool,
+  'memory.update': memoryTool,
+  'docs.lookup': docsLookupTool,
+} satisfies Record<string, ToolHandler>

@@ -168,13 +168,16 @@ Run `node --test tests/ci-selection.test.ts tests/ci-server-selection.test.ts` t
 
 ## Add or change a tool
 
-A tool has three parts:
+A core tool has two parts, each in the module for its family:
 
-- Its contract (id, input and output schema, description) in `runtime/toolkit/contracts.ts`.
-- Its place in the dispatch chain inside `invoke` in `runtime/toolkit/host.ts`. The chain is ordered: exact tool ids first, then families such as `apps.`, coding tools and extension tools. `invoke` also owns access checks, queueing, timeouts, receipts and the result envelope.
-- Its handler in `runtime/toolkit/handlers/`, grouped by area (`computer.ts`, `github.ts`, `knowledge.ts`, `people.ts`, ...). A handler receives `inv`, the `InvokeState` exported from `host.ts`: the Pack `inv.p`, the caller `inv.c`, the parsed input `inv.a`, the result under construction `inv.result`, and the call's live flags such as `inv.signal` and `inv.visualImage`. Assigning a live flag changes the value `invoke` reads afterwards.
+- Its contract in `runtime/toolkit/tools/<family>.ts`: `defineTool(tool(…), output)` holds the id's description, permission, input schema and output schema. Shared field schemas are in `tools/fields.ts`. `contracts.ts` only merges the families into `catalog`.
+- Its handler in `runtime/toolkit/handlers/<family>.ts`, listed in that file's `…Handlers` map. `handlers/index.ts` merges the maps into a table typed by every core tool id, so `npm run check` fails if a tool has no handler.
 
-A branch of a few lines stays inline in the chain. Run `node --test tests/toolkit.test.ts tests/contracts.test.ts`.
+A handler receives `inv`, the `InvokeState` in `runtime/toolkit/invocation.ts`: the Pack `inv.p`, the caller `inv.c`, the parsed input `inv.a`, the result under construction `inv.result`, and the call's live flags such as `inv.signal`. Return `'settled'` only when the handler recorded its own outcome and the shared source and provenance recording must not run.
+
+`invoke` in `host.ts` runs the phases in `invocation.ts`: access, budget, queue, input, handler, source recording, then receipts. Which sessions may see a tool is decided in one place, `sessionAllows` in `runtime/toolkit/session-policy.ts`. Its rules are ordered, and an earlier session limit overrides a later per-tool rule, so keep them together.
+
+Run `node --test tests/tool-registry.test.ts tests/toolkit.test.ts tests/contracts.test.ts`.
 
 ## Pick a change and its proof
 

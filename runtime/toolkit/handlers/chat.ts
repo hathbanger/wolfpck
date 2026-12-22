@@ -1,15 +1,19 @@
+import type { ToolHandler } from './index.ts'
+import { agentLiveMessage } from '../../live-messages.ts'
+import { manageChatRoutines } from '../../chat-routines.ts'
+import { listPages } from '../../pages.ts'
 import { claimsSetupChange } from '../../reply-actions.ts'
 import {
-  KitError,
-  type ToolId,
+KitError
 } from '../contracts.ts'
-import { agentPageAccess, packPageAccess, publishPage } from '../../pages.ts'
-import { describeAccess, effectiveAccess } from '../../page-access.ts'
+import { agentPageAccess,packPageAccess,publishPage } from '../../pages.ts'
+import { describeAccess,effectiveAccess } from '../../page-access.ts'
 import { requestedWolfpage } from '../../wolfpage.ts'
 import { ownerReportDelivery } from '../../owner-report-page.ts'
 import { type InvokeState } from '../host.ts'
 
-export async function pagesPublishTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function pagesPublishTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       try {
         const page = inv.p.tx(() => {
           inv.c.guard()
@@ -37,7 +41,8 @@ export async function pagesPublishTool(inv: InvokeState, t: ToolId): Promise<voi
       }
     }
 
-export async function chatSuggestActionsTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function chatSuggestActionsTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const options = [...new Set<string>(inv.a.options)]
       if (inv.a.blocked && options.some(claimsSetupChange))
         throw new KitError('failed','Offer a request you can perform or verify. A reply button sends text and cannot confirm that the owner changed the setup.')
@@ -51,3 +56,35 @@ export async function chatSuggestActionsTool(inv: InvokeState, t: ToolId): Promi
       inv.result.data = {options}
       inv.result.summary = 'Next actions ready for this reply'
     }
+
+async function chatLiveMessageTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      const task = p.rows(`select t.id from segments s join tasks t on t.id=s.task
+        where s.id=? and s.thread=? and t.thread=? and t.owner=? and t.root=?`,c.run,c.session,c.session,c.member,c.root)[0]?.id
+      result.data = agentLiveMessage(p, c.session, c.member, a, c.audience,task)
+      result.summary = 'Live message operation completed.'
+}
+
+async function pagesListTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      const pages = listPages(p, a.mine ? c.member : undefined, a.limit ?? 20)
+      result.data = { pages }
+      result.summary = pages.length + ' published pages'
+}
+
+async function routineChatTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      const data=manageChatRoutines(p,c,a)
+      result.data=data
+      const r=data.routines[0]
+      result.summary=a.action==='list' ? data.routines.length+' chat routines' : a.action==='stop' ? 'Routine stopped' :
+        r.status==='scheduled' ? 'Scheduled every '+r.everyMinutes+' minutes'+(r.occurrences?' for '+r.occurrences+' occurrences':'')+'. Next due '+new Date(r.nextAt).toISOString()+'. Wolfpack must be running.' : 'This routine has already '+r.status+'.'
+}
+
+export const chatHandlers = {
+  'chat.live_message': chatLiveMessageTool,
+  'pages.publish': pagesPublishTool,
+  'pages.list': pagesListTool,
+  'chat.suggest_actions': chatSuggestActionsTool,
+  'routine.chat': routineChatTool,
+} satisfies Record<string, ToolHandler>

@@ -1,7 +1,14 @@
+import { projectContextTool } from './knowledge.ts'
+import type { ToolHandler } from './index.ts'
+import { createIssue } from '../create-issue.ts'
+import { inspectRepository } from '../github-repository.ts'
+import { pushBranch } from '../workspace-push.ts'
+import { npmTrust } from '../npm-trust.ts'
+import { reportBuildReview } from '../../issue-autonomy.ts'
 import { retryReviewRun } from '../../apps/watch-review-retry.ts'
 import { desktopPublication } from '../desktop-proof.ts'
 import { rememberReviewTarget } from '../../pr-review-handoff.ts'
-import {homeSource} from '../coding/local.ts'
+import { homeSource } from '../coding/local.ts'
 import { manageWatches } from '../../github-watches.ts'
 import { updateIssue } from '../issue-update.ts'
 import { connectSlackGithub } from '../../slack-github-app.ts'
@@ -11,11 +18,12 @@ import { projectLookup } from '../project.ts'
 import { buildOutput } from '../../issue-builder-view.ts'
 import { noteIssueCheckpoint,recordBuildReviewCheck } from '../../issue-autonomy.ts'
 import {
-  deny
+deny
 } from '../contracts.ts'
-import { access, running, type InvokeState } from '../host.ts'
+import { access,running,type InvokeState } from '../host.ts'
 
-export async function githubWatchTool(inv: InvokeState, t: "github.watch" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function githubWatchTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "github.watch" | import("../contracts.ts").ExtensionToolId
       const guard = () => {
         access(inv.p,inv.c,t,inv.a)
         if (inv.a.action!=='stop') access(inv.p,inv.c,'github.issues')
@@ -46,7 +54,8 @@ export async function githubWatchTool(inv: InvokeState, t: "github.watch" | impo
       }
     }
 
-export async function githubIssueUpdateTool(inv: InvokeState, t: "github.issue_update" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function githubIssueUpdateTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "github.issue_update" | import("../contracts.ts").ExtensionToolId
       const app = inv.c.slackOperator?.github?.app
       const connect = app && !['inspect','diff'].includes(inv.a.action ?? 'inspect')
         ? (repo:string, signal:AbortSignal) => connectSlackGithub(inv.p,repo,app,signal) : undefined
@@ -58,7 +67,8 @@ export async function githubIssueUpdateTool(inv: InvokeState, t: "github.issue_u
       inv.result.summary = data.comment ? 'Comment posted · '+data.comment : 'GitHub · '+data.status+' · '+data.url
     }
 
-export async function githubPullRequestTool(inv: InvokeState, t: "github.pull_request" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function githubPullRequestTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "github.pull_request" | import("../contracts.ts").ExtensionToolId
       if ((inv.c.connectorOperator || inv.c.connectorPublisher) && (inv.a.action ?? 'inspect')!=='inspect') {
         if ((await repository(inv.p,inv.c,inv.a,inv.signal,inv.projectResources)).toLowerCase()!==inv.c.telegramOwnerRepository) deny()
         access(inv.p,inv.c,t)
@@ -92,3 +102,55 @@ export async function githubPullRequestTool(inv: InvokeState, t: "github.pull_re
         if (!data.babysitting.care) inv.result.outcome = 'failed'
       }
     }
+
+async function workspacePushTool(inv: InvokeState) {
+  const { p, c, a, signal, result, projectResources, tool: t } = inv
+      access(p,c,'source.read')
+      const data = await pushBranch(p,c,a,signal,() => { access(p,c,t); access(p,c,'source.read'); signal.throwIfAborted() },projectResources)
+      result.data = data
+      result.provenance = [data.pullRequest ?? data.url]
+      result.summary = (data.unchanged ? data.remoteBranch+' already points at '+data.sha.slice(0,12)+'.' : (data.created ? 'Created ' : data.forced ? 'Force-updated ' : 'Updated ')+data.repo+':'+data.remoteBranch+' at '+data.sha.slice(0,12)+'.')+(data.pullRequest ? ' PR: '+data.pullRequest : '')
+}
+
+async function githubRepositoryTool(inv: InvokeState) {
+  const { p, c, a, signal, result, projectResources, repositoryProvider } = inv
+      const data = await inspectRepository(p,c,a,signal,projectResources,repositoryProvider)
+      result.data = data
+      result.next = data.next
+      result.provenance = [data.url]
+      result.summary = 'Read '+data.action+' from '+data.repository
+}
+
+async function npmTrustTool(inv: InvokeState) {
+  const { p, c, a, signal, result, projectResources } = inv
+      const data = await npmTrust(p,c,a,signal,projectResources)
+      result.data=data
+      result.summary='Read npm trusted publishers for '+data.package
+      result.provenance=['https://www.npmjs.com/package/'+data.package]
+}
+
+async function githubCreateIssueTool(inv: InvokeState) {
+  const { p, c, a, signal, result, projectResources, tool: t } = inv
+      const data = await createIssue(p,c,a,signal,projectResources,()=>access(p,c,t,a))
+      result.data = data
+      result.provenance = [data.url]
+      result.summary = data.number ? 'GitHub issue #' + data.number + ' · ' + data.status : 'GitHub tracker available'
+}
+
+async function githubReviewBuildTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      result.data=reportBuildReview(p,c,a)
+      result.summary=a.verdict==='ready'?'Review recorded for this commit.':a.verdict==='changes'?'Changes required on this commit.':'Verification dependency recorded.'
+}
+
+export const githubHandlers = {
+  'workspace.push': workspacePushTool,
+  'github.repository': githubRepositoryTool,
+  'npm.trust': npmTrustTool,
+  'github.create_issue': githubCreateIssueTool,
+  'github.issue_update': githubIssueUpdateTool,
+  'github.watch': githubWatchTool,
+  'github.pull_request': githubPullRequestTool,
+  'github.review_build': githubReviewBuildTool,
+  'github.issues': projectContextTool,
+} satisfies Record<string, ToolHandler>

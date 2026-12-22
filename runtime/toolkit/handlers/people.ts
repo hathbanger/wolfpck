@@ -1,22 +1,24 @@
-import { chiefLibrarians, chiefDeck, chiefDeckQuestion, chiefStaff, chiefStaffOwnerAmendment } from '../../command-center.ts'
+import type { ToolHandler } from './index.ts'
+import { alphaHandoff } from '../../command-center.ts'
+import { chiefLibrarians,chiefDeck,chiefDeckQuestion,chiefStaff,chiefStaffOwnerAmendment } from '../../command-center.ts'
 import { notificationAlphaChat } from '../../notification-policy.ts'
-import { createPersonInvite, lookupDossiers, recordPersonSuggestion, rememberPerson } from '../../people.ts'
+import { createPersonInvite,lookupDossiers,recordPersonSuggestion,rememberPerson } from '../../people.ts'
 import { requestsPersonSuggestion } from '../../consultation.ts'
 import { join } from 'node:path'
 import { JobBudgetError } from '../../store.ts'
 import {
-  scrub,
-  deny,
-  KitError,
-  readOnlyEffects,
-  type Row,
-  type ToolId,
+scrub,
+deny,
+KitError,
+readOnlyEffects,
+type Row
 } from '../contracts.ts'
 import { publicBase } from '../../pages.ts'
 import { sendMailInput } from '../../agentmail.ts'
-import { access, broker, type InvokeState } from '../host.ts'
+import { access,broker,type InvokeState } from '../host.ts'
 
-export async function slackChannelTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function slackChannelTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       if (!broker || !inv.c.slackOwnerDM) throw new KitError('setup_required','The paired Slack connector is unavailable.')
       if (inv.a.action==='react_to_latest_alert' && (!inv.a.emoji || readOnlyEffects(inv.c)))
         throw new KitError('denied','A reaction needs the requested Slack emoji and a writable task.')
@@ -27,7 +29,8 @@ export async function slackChannelTool(inv: InvokeState, t: ToolId): Promise<voi
       inv.result.summary = receipt.reacted ? 'Slack confirmed the reaction on '+receipt.permalink : 'Latest verified Slack alert · '+receipt.permalink
     }
 
-export async function ownerNotifyTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function ownerNotifyTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const chat = notificationAlphaChat(inv.p)
       if (!chat || chat.member !== inv.c.member) throw new KitError('denied','Only this Pack’s Alpha can notify the owner.')
       const text = String(inv.a.text).trim()
@@ -39,7 +42,8 @@ export async function ownerNotifyTool(inv: InvokeState, t: ToolId): Promise<void
       inv.result.summary = prior ? 'The owner was already notified with this message.' : 'Notified the owner ('+inv.a.kind+').'
     }
 
-export async function slackDmTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function slackDmTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
       const root = join(inv.p.dir,'..','..')
       let to = String(inv.a.to).trim()
@@ -69,7 +73,8 @@ export async function slackDmTool(inv: InvokeState, t: ToolId): Promise<void> {
       }
     }
 
-export async function peopleLookupTool(inv: InvokeState, t: "people.invite" | "people.lookup" | "people.remember" | "people.suggest"): Promise<void> {
+export async function peopleLookupTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "people.invite" | "people.lookup" | "people.remember" | "people.suggest"
       const owner = inv.p.rows(`select e.id, json_extract(e.body,'$.text') text, m.name
         from segments s join events e on e.task=s.task and e.thread=s.thread
         join app_threads chat on chat.id=s.thread and chat.peer is null
@@ -111,7 +116,8 @@ export async function peopleLookupTool(inv: InvokeState, t: "people.invite" | "p
       }
     }
 
-export async function chiefStaffTool(inv: InvokeState, t: "chief.staff"): Promise<void> {
+export async function chiefStaffTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "chief.staff"
       if (inv.a.action==='find_task' || inv.a.action==='amend_task') {
         inv.result.data = chiefStaffOwnerAmendment(inv.p,inv.c,inv.a)
         inv.result.summary = inv.a.action==='find_task' ? 'Resolved the original tasks named in the current owner instruction.' :
@@ -139,7 +145,8 @@ export async function chiefStaffTool(inv: InvokeState, t: "chief.staff"): Promis
       }
     }
 
-export async function agentmailReadTool(inv: InvokeState, t: "agentmail.read" | "agentmail.send"): Promise<void> {
+export async function agentmailReadTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "agentmail.read" | "agentmail.send"
       if (!broker) throw new KitError('setup_required','AgentMail is not available on this server.')
       if (inv.c.actor==='agent' && !inv.p.rows('select 1 from app_threads where id=? and owner=? and peer is null',inv.c.session,inv.c.member).length)
         deny()
@@ -165,3 +172,23 @@ export async function agentmailReadTool(inv: InvokeState, t: "agentmail.read" | 
         inv.result.summary = inv.a.messageId ? 'Read an AgentMail message.' : 'Listed AgentMail messages.'
       }
     }
+
+async function packHandoffTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+      result.data = alphaHandoff(p,c,a)
+      result.summary = a.action==='dispatch' ? 'Assignment recorded in the destination Pack.' : a.action==='result' ? 'Read the verified handoff result.' : a.action==='results' ? 'Read this Slack thread’s handoff receipts.' : 'Read configured Pack leads.'
+}
+
+export const peopleHandlers = {
+  'agentmail.read': agentmailReadTool,
+  'agentmail.send': agentmailReadTool,
+  'slack.channel': slackChannelTool,
+  'owner.notify': ownerNotifyTool,
+  'slack.dm': slackDmTool,
+  'people.invite': peopleLookupTool,
+  'people.lookup': peopleLookupTool,
+  'people.remember': peopleLookupTool,
+  'people.suggest': peopleLookupTool,
+  'pack.handoff': packHandoffTool,
+  'chief.staff': chiefStaffTool,
+} satisfies Record<string, ToolHandler>

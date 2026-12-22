@@ -1,16 +1,18 @@
-import {executeCoding} from '../coding/dispatch.ts'
+import type { ToolHandler } from './index.ts'
+import { executeCoding } from '../coding/dispatch.ts'
 import { storedWorkspace } from '../../pack-config.ts'
 import { randomUUID } from 'node:crypto'
 import {
-  deny,
-  type Row
+deny,
+type Row
 } from '../contracts.ts'
 import {
-  allowedSources
+allowedSources
 } from '../sources.ts'
-import { access, broker, rememberHealth, type InvokeState } from '../host.ts'
+import { access,broker,rememberHealth,type InvokeState } from '../host.ts'
 
-export async function codingTool(inv: InvokeState, t: "coding.serena" | "coding.ast_grep" | "coding.semgrep" | "coding.context7"): Promise<void> {
+export async function codingTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "coding.serena" | "coding.ast_grep" | "coding.semgrep" | "coding.context7"
       const guard=()=>{access(inv.p,inv.c,t);access(inv.p,inv.c,'source.read');inv.signal.throwIfAborted()}
       guard()
       if((inv.a.rewrite!==undefined||inv.a.action==='preview') && (!inv.c.privateAccess||inv.c.goalRecipient))deny()
@@ -30,3 +32,10 @@ export async function codingTool(inv: InvokeState, t: "coding.serena" | "coding.
       inv.result.artifacts=[artifact]
       rememberHealth(inv.p,t,inv.result.outcome==='partial'?'degraded':'ready',data.summary,info.version,data.location,true)
     }
+
+export const codingHandlers = {
+  'coding.serena': codingTool,
+  'coding.ast_grep': codingTool,
+  'coding.semgrep': codingTool,
+  'coding.context7': codingTool,
+} satisfies Record<string, ToolHandler>

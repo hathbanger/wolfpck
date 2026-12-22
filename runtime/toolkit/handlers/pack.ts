@@ -1,14 +1,17 @@
+import type { ToolHandler } from './index.ts'
+import { type Row } from '../contracts.ts'
+import { checkAction } from '../host.ts'
 import {
-  KitError,
-  type ToolId,
+KitError
 } from '../contracts.ts'
 import {
-  allowedSources
+allowedSources
 } from '../sources.ts'
-import { packQuery, packQueryRepair, packSchema, QueryError } from '../../pack-query.ts'
-import { access, discover, workspaceToolAccess, type InvokeState } from '../host.ts'
+import { packQuery,packQueryRepair,packSchema,QueryError } from '../../pack-query.ts'
+import { access,discover,workspaceToolAccess,type InvokeState } from '../host.ts'
 
-export async function packSchemaTool(inv: InvokeState, t: "pack.schema" | "pack.query" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function packSchemaTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "pack.schema" | "pack.query" | import("../contracts.ts").ExtensionToolId
       try {
         const out = t === 'pack.schema' ? packSchema(inv.p, inv.a.table) : await packQuery(inv.p, inv.a.sql, inv.a.limit ?? 100)
         inv.result.data = out
@@ -33,7 +36,8 @@ export async function packSchemaTool(inv: InvokeState, t: "pack.schema" | "pack.
       }
     }
 
-export async function toolkitListTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function toolkitListTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const tools = discover(inv.p,inv.c).filter(x=>x.enabled && x.allowed)
       const { writable } = workspaceToolAccess(inv.p,inv.c,new Set(tools.map(x=>x.id)))
       inv.result.data = {
@@ -53,3 +57,18 @@ export async function toolkitListTool(inv: InvokeState, t: ToolId): Promise<void
         })),
       }
     }
+
+async function toolkitCheckTool(inv: InvokeState) {
+  const { p, c, a, signal, result } = inv
+      const {verifiedSourceBlock,...checked} = await checkAction(p,c,a,signal)
+      result.data=checked
+      if (verifiedSourceBlock) result.provenance=[verifiedSourceBlock]
+      result.summary=(result.data as Row).reason.slice(0,600)
+}
+
+export const packHandlers = {
+  'pack.schema': packSchemaTool,
+  'pack.query': packSchemaTool,
+  'toolkit.check': toolkitCheckTool,
+  'toolkit.list': toolkitListTool,
+} satisfies Record<string, ToolHandler>

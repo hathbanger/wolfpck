@@ -1,40 +1,42 @@
+import type { ToolHandler } from './index.ts'
+import { listCommands } from '../computer.ts'
 import { recordConversationDelivery } from '../../conversation-work.ts'
 import { verifyDesktop } from '../desktop-proof.ts'
-import {homeSource} from '../coding/local.ts'
+import { homeSource } from '../coding/local.ts'
 import { checkProjectDirectoryScope } from '../github-repository.ts'
-import { gitDirectories, runCommand, type CommandWorkspace } from '../computer.ts'
-import { commandLogKind, type CommandLog } from '../command-output.ts'
-import { runTerminal, type TerminalInput } from '../terminal.ts'
+import { gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
+import { commandLogKind,type CommandLog } from '../command-output.ts'
+import { runTerminal,type TerminalInput } from '../terminal.ts'
 import { lookupPeopleBindings } from '../../people.ts'
-import {chromeObservation as chromeObservationSchema,nativeWindowImage,nativeWindowObservation} from '../contracts.ts'
-import { basename, join, relative } from 'node:path'
+import { chromeObservation as chromeObservationSchema,nativeWindowImage,nativeWindowObservation } from '../contracts.ts'
+import { basename,join,relative } from 'node:path'
 import { storedWorkspace } from '../../pack-config.ts'
-import { stat, realpath, readFile as fsReadFile } from 'node:fs/promises'
-import { applyPatchToUnifiedDiff, isApplyPatch, PatchFormatError } from '../apply-patch.ts'
-import { createHash, randomUUID } from 'node:crypto'
+import { stat,realpath,readFile as fsReadFile } from 'node:fs/promises'
+import { applyPatchToUnifiedDiff,isApplyPatch,PatchFormatError } from '../apply-patch.ts'
+import { createHash,randomUUID } from 'node:crypto'
 import { buildOutput } from '../../issue-builder-view.ts'
 import {
-  toolId,
-  scrub,
-  deny,
-  KitError,
-  readOnlyEffects,
-  type Row,
-  type ToolId,
+toolId,
+scrub,
+deny,
+KitError,
+readOnlyEffects,
+type Row
 } from '../contracts.ts'
 import {
-  allowedSources,
-  getSource,
-  checkIndexedFile,
-  checkSourcePath,
-  deniedSourcePaths,
-  sourceUnavailable,
-  mountedRoot,
-  readFile
+allowedSources,
+getSource,
+checkIndexedFile,
+checkSourcePath,
+deniedSourcePaths,
+sourceUnavailable,
+mountedRoot,
+readFile
 } from '../sources.ts'
-import { access, running, broker, ownerRequest, requireDesktopProof, scrubWindowView, usableChromeImage, desktopProofDirectory, checkVisibleDesktopPreview, checkCommandSource, canEditWorkspace, type InvokeState } from '../host.ts'
+import { access,running,broker,ownerRequest,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
 
-export async function computerTerminalTool(inv: InvokeState, t: "computer.terminal" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function computerTerminalTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "computer.terminal" | import("../contracts.ts").ExtensionToolId
       ownerRequest(inv.p,inv.c,'Ask for the command in your personal chat with this agent.')
       const reply = await runTerminal({...(inv.a as TerminalInput), cwd:(inv.a as TerminalInput).cwd ?? storedWorkspace(inv.p).homebase ?? undefined}, inv.signal, undefined, {pack:inv.p.id, root:inv.c.root})
       inv.signal.throwIfAborted()
@@ -47,7 +49,8 @@ export async function computerTerminalTool(inv: InvokeState, t: "computer.termin
       inv.result.summary = noMatches ? 'rg found no matches' : 'Command exited with code ' + reply.exitCode
     }
 
-export async function computerWindowTool(inv: InvokeState, t: "computer.window" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function computerWindowTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "computer.window" | import("../contracts.ts").ExtensionToolId
       if (!broker) throw new KitError('setup_required','Open this personal chat in Wolfpack on your Mac to share an app window.')
       const observing = inv.a.action === 'observe'
       const waiting = inv.a.action === 'wait_for'
@@ -175,7 +178,8 @@ export async function computerWindowTool(inv: InvokeState, t: "computer.window" 
       } else throw new KitError(inv.windowInput ? 'unknown' : 'failed','The Mac app did not confirm the requested action.')
     }
 
-export async function computerChromeTool(inv: InvokeState, t: "computer.chrome" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function computerChromeTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "computer.chrome" | import("../contracts.ts").ExtensionToolId
       if (!broker) throw new KitError('setup_required','Open this personal chat in Wolfpack on your Mac to use Chrome.')
       const observing = inv.a.action === 'observe'
       const point = ['click','move','scroll'].includes(inv.a.action)
@@ -258,7 +262,8 @@ export async function computerChromeTool(inv: InvokeState, t: "computer.chrome" 
       }
     }
 
-export async function desktopAppTool(inv: InvokeState, t: "desktop.app" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function desktopAppTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "desktop.app" | import("../contracts.ts").ExtensionToolId
       if (!broker) throw new KitError('setup_required','Open this chat in Wolfpack on your Mac to use the desktop tool.')
       const inbox = inv.a.app === 'x-chat'
       const xBrowser = inv.a.app === 'x-browser'
@@ -383,7 +388,8 @@ export async function desktopAppTool(inv: InvokeState, t: "desktop.app" | import
       }
     }
 
-export async function desktopVerifyTool(inv: InvokeState, t: "desktop.verify" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function desktopVerifyTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "desktop.verify" | import("../contracts.ts").ExtensionToolId
       if (!broker || process.platform !== 'darwin') throw new KitError('setup_required','Open Wolfpack on a Mac to verify the desktop.')
       const {source,root,directory}=await desktopProofDirectory(inv.p,inv.c,inv.a,inv.projectResources)
       const guard = () => {
@@ -408,7 +414,8 @@ export async function desktopVerifyTool(inv: InvokeState, t: "desktop.verify" | 
       }
     }
 
-export async function computerOutputTool(inv: InvokeState, t: ToolId): Promise<void> {
+export async function computerOutputTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool
       const row = inv.p.rows(`select e.bytes,k.tool from kit_evidence e join kit_activity k on k.id=e.invocation
         join segments old on old.id=k.run and old.thread=k.session
         join segments current on current.id=? and current.thread=k.session and current.task=old.task
@@ -426,7 +433,8 @@ export async function computerOutputTool(inv: InvokeState, t: ToolId): Promise<v
       inv.result.summary = 'Read saved command '+inv.a.stream
     }
 
-export async function computerRunTool(inv: InvokeState, t: "workspace.edit" | "computer.run" | import("../contracts.ts").ExtensionToolId): Promise<void> {
+export async function computerRunTool(inv: InvokeState): Promise<void> {
+      const t = inv.tool as "workspace.edit" | "computer.run" | import("../contracts.ts").ExtensionToolId
       const patch = t === 'workspace.edit'
       if (patch) inv.projectResources.add('computer.run')
       const {useWorkspace,source} = checkCommandSource(inv.p,inv.c,t,inv.a)
@@ -496,3 +504,23 @@ export async function computerRunTool(inv: InvokeState, t: "workspace.edit" | "c
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??
         [process.platform === 'linux' ? 'Linux system PATH' : 'Desktop PATH']
     }
+
+async function computerToolsTool(inv: InvokeState) {
+  const { a, signal, result } = inv
+      const data = await listCommands(a.query ?? '',a.offset ?? 0,signal)
+      result.data = data
+      result.next = data.next
+      result.summary = data.total+' installed commands matched'
+}
+
+export const computerHandlers = {
+  'workspace.edit': computerRunTool,
+  'computer.tools': computerToolsTool,
+  'computer.output': computerOutputTool,
+  'computer.run': computerRunTool,
+  'desktop.app': desktopAppTool,
+  'computer.chrome': computerChromeTool,
+  'computer.window': computerWindowTool,
+  'computer.terminal': computerTerminalTool,
+  'desktop.verify': desktopVerifyTool,
+} satisfies Record<string, ToolHandler>

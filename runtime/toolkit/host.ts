@@ -1,157 +1,116 @@
-import { recordedQuestionAnswers } from '../deck-question-reconciliation.ts'
-import { swarmBoard } from '../swarm-board.ts'
-import { jobCoordination } from '../job-coordination.ts'
-import { captureGoalReceipt, goalReceiptTool } from '../owner-goal-assessment.ts'
-import { requestedReadOnlyScope, strictestReadOnlyScope } from '../read-only.ts'
-import type { HandoffReason } from '../workshop/handoff-reasons.ts'
-import { nativeXHandoffIntent, requestsNativeX } from '../x-dm-intent.ts'
-import { connectedMessageIntent, connectedMessageRecipients, connectedRoutineIntent, connectedScheduleIntent } from '../connected-message.ts'
-import { connectedAssignment, connectedMessageResult, connectionResolution, connectionTarget, connectionRequest, type ConnectionScope, type ConnectedAssignment } from '../connected-message-contract.ts'
-import { currentTelegramGuestLevel, currentTelegramOwner, manageTelegramGuest } from '../telegram-guest-access.ts'
-import { slackChannelTask, slackPairedOwner } from '../slack-channel.ts'
+import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
+import { ownerExecution, requestedPluginRead } from './owner-execution.ts'
+import { settleUnansweredQuestions } from '../unanswered-questions.ts'
+import { refreshMounts } from './mount-identity.ts'
+import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot } from './invocation.ts'
+import { toolHandler } from './handlers/index.ts'
+import { requestedReadOnlyScope,strictestReadOnlyScope } from '../read-only.ts'
+import { nativeXHandoffIntent,requestsNativeX } from '../x-dm-intent.ts'
+import { connectedMessageIntent,connectedMessageRecipients,connectedRoutineIntent,connectedScheduleIntent } from '../connected-message.ts'
+import { connectedAssignment,connectedMessageResult,connectionTarget,connectionRequest,type ConnectedAssignment } from '../connected-message-contract.ts'
+import { currentTelegramGuestLevel,currentTelegramOwner } from '../telegram-guest-access.ts'
+import { slackChannelTask,slackPairedOwner } from '../slack-channel.ts'
 import { currentSlackOwnerDM } from '../slack-dm.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
-import { extensionEnabledFor, extensionPrincipal, extensionTool, ownerExtensionFacts } from '../extensions/registry.ts'
-import type { ConnectorScope, ToolContext } from '../extensions/api.ts'
-import { alphaHandoff, ownerConnectedPacks, chiefConnectedPacks, chiefPrincipal, checkChiefStaff, chiefStaff, chiefNativeX, chiefNativeXDestination, chiefAssignmentOrigin } from '../command-center.ts'
-import { conveneCouncil } from '../council-convene.ts'
-import { agentLiveMessage } from '../live-messages.ts'
+import { extensionEnabledFor,extensionPrincipal,extensionTool,ownerExtensionFacts } from '../extensions/registry.ts'
+import type { ConnectorScope,ToolContext } from '../extensions/api.ts'
+import { ownerConnectedPacks,chiefPrincipal,checkChiefStaff,chiefNativeXDestination,chiefAssignmentOrigin } from '../command-center.ts'
 import { isPackResident } from '../pack-resident.ts'
-import { discoverPublicPackSkills } from '../public-pack-skills.ts'
 import { routineHandoffOrigin } from '../chat-routines.ts'
-import { sourceAccessProof, workWatch } from '../work-watches.ts'
-import { recordWorkProof, workProofSource } from '../work-proof.ts'
-import { recordConversationDelivery } from '../conversation-work.ts'
-import { workBrief } from '../work-brief.ts'
-import { improveMiniapp } from '../workshop/miniapps.ts'
-import { reviewForTask, inspectReview, propose } from '../workshop/reviews.ts'
-import { nominateSkill } from '../workshop/skill-nominations.ts'
-import { recordAgentOperation, recordInvocationScope, operationalActivity } from '../workshop/operational-feed.ts'
-import { usageEvidence } from '../workshop/activity.ts'
-import { draftScoutSkill } from '../workshop/skill-scout.ts'
-import { searchBirdSkills } from './integrations.ts'
+import { sourceAccessProof } from '../work-watches.ts'
+import { workProofSource } from '../work-proof.ts'
+import { reviewForTask } from '../workshop/reviews.ts'
 import { sentryMedia } from './sentry-mcp.ts'
-import { recordSentryOutcomes, type SentryResolution } from '../pack-outcomes.ts'
-import { workshopOf, workshopIdentity } from '../workshop/workspace.ts'
-import { isPluginRead, readPlugins, routeEpoch } from '../workshop/permission-routes.ts'
-import { ownerExecution, requestedPluginRead } from './owner-execution.ts'
-import { permissionsRole, permissionCaseTool, permissionNotificationAuthorized, pluginReadGrant, recordPluginRead } from '../workshop/permissions-cases.ts'
+import { workshopOf,workshopIdentity } from '../workshop/workspace.ts'
+import { permissionsRole,permissionNotificationAuthorized, pluginReadGrant } from '../workshop/permissions-cases.ts'
 import { nativeModelReview } from '../workshop/model-finding.ts'
-import { registeredModelEvaluator, recordModelEvaluation } from '../workshop/model-evaluations.ts'
-import { modelAdvisor, workshopModelMetrics } from '../workshop/model-advisor.ts'
-import { reportRunbookStep } from '../library-runs.ts'
-import { readSkill, recordOutcome, skillCatalog } from '../workshop/skills.ts'
+import { registeredModelEvaluator } from '../workshop/model-evaluations.ts'
+import { modelAdvisor } from '../workshop/model-advisor.ts'
 import { desktopPublication } from './desktop-proof.ts'
 import { toolCallActivity } from './schema.ts'
-import { jobToolAllowance, jobToolkitCalls } from '../job-budget-renewals.ts'
-import { checkIssueCreateInput, createIssue } from './create-issue.ts'
+import { jobToolAllowance } from '../job-budget-renewals.ts'
+import { checkIssueCreateInput } from './create-issue.ts'
 import { githubItemLink } from './evidence-url.ts'
-import {homeSource} from './coding/local.ts'
-import {codingSettings,isCoding,config as codingConfig,options as codingOptions,type CodingId} from './coding/settings.ts'
-import {health as codingHealth} from './coding/dispatch.ts'
-import {retireSerena} from './coding/serena.ts'
-import {decideEdit} from './coding/edits.ts'
-import { manageChatRoutines, stopChatRoutine } from '../chat-routines.ts'
-import { recordCareRead } from '../github-watches.ts'
-import { assignedReviewInput, checkIssueUpdateScope } from './issue-update.ts'
-import { checkProjectDirectoryScope, inspectRepository, projectDirectory, type RepositoryProvider } from './github-repository.ts'
-import { pushBranch } from './workspace-push.ts'
-import { commandSetupError, listCommands } from './computer.ts'
+import { homeSource } from './coding/local.ts'
+import { codingSettings,isCoding,config as codingConfig,options as codingOptions,type CodingId } from './coding/settings.ts'
+import { health as codingHealth } from './coding/dispatch.ts'
+import { retireSerena } from './coding/serena.ts'
+import { decideEdit } from './coding/edits.ts'
+import { stopChatRoutine } from '../chat-routines.ts'
+import { assignedReviewInput,checkIssueUpdateScope } from './issue-update.ts'
+import { checkProjectDirectoryScope,projectDirectory,type RepositoryProvider } from './github-repository.ts'
+import { commandSetupError } from './computer.ts'
 import { describeInputError } from './input-errors.ts'
-import { proposeDen } from '../dens.ts'
-import { capacityHire, capacityHiringEnabled } from '../pack-capacity-hire.ts'
 import { packSecondContacts } from '../command-center-home.ts'
 import { notificationAlpha } from '../notification-policy.ts'
-import { defaultAsk, openSession, retireCase, saveCase, submitProposal, therapyBoard, therapyTurn, TherapyError, type Ask } from '../agent-therapy.ts'
-import { commandLogKind, type CommandLog } from './command-output.ts'
-import { npmTrust } from './npm-trust.ts'
+import { defaultAsk,type Ask } from '../agent-therapy.ts'
 import { checkPullRequestScope } from './pull-request.ts'
-import { signedInGoogle, isExternal, runIntegration, configureIntegration, connectionRecord, integrationSettings } from './integrations.ts'
-import { checkProjectScope, projectLookup } from './project.ts'
+import { signedInGoogle,isExternal,configureIntegration,connectionRecord,integrationSettings } from './integrations.ts'
+import { checkProjectScope } from './project.ts'
 import { MissingIssueLookup } from '../work-handoffs.ts'
-import { authenticatedIssueHandoff, publicIssueHandoffAllowed } from '../public-issue-handoff.ts'
-import { chiefConsultation, consultTeammate, prepareConsultation, leaveOriginalMessage } from '../goal-consultation.ts'
-import { recordAssignmentLaunch, stageAssignmentApproval } from '../assignment-approval.ts'
-import { lookupPeople, lookupPeopleBindings, reviewedOwnerProfile } from '../people.ts'
-import { asksForAssignmentApproval, namedTeammates, ownerCommandText } from '../consultation.ts'
-import { rememberSources } from '../source-context.ts'
+import { authenticatedIssueHandoff,publicIssueHandoffAllowed } from '../public-issue-handoff.ts'
+import { chiefConsultation,prepareConsultation } from '../goal-consultation.ts'
+import { lookupPeople,lookupPeopleBindings,reviewedOwnerProfile } from '../people.ts'
+import { namedTeammates,ownerCommandText } from '../consultation.ts'
 import { safeProviderErrors } from '../provider-errors.ts'
-import {nativeWindowObservation,scheduledWorkWatchDescription,scheduledWorkWatchInput,toolAudience,toolSpec,toolOutput,isCoreTool,packTools} from './contracts.ts'
+import { nativeWindowObservation,scheduledWorkWatchDescription,scheduledWorkWatchInput,toolAudience,toolSpec,toolOutput,isCoreTool,packTools } from './contracts.ts'
 import { requestsWindowPilot } from '../browser-intent.ts'
-import { recordAccess, toolGrantDenial } from './access.ts'
-import { basename, isAbsolute, join, normalize } from 'node:path'
+import { toolGrantDenial } from './access.ts'
+import { basename,isAbsolute,join,normalize } from 'node:path'
 import { storedWorkspace } from '../pack-config.ts'
 import { stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash,randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { type Pack } from '../store.ts'
-import { askMember, councilDiscussing, councilTurn, fileAssessment, fileReport, isCouncil, postTake, readArtifact, setTemperature, takePosition } from '../council.ts'
-import { hearingOpen, ruleAnswer } from '../council-hearing.ts'
-import { activeIssueBuild, holdBuilderQuestion } from '../issue-builder-view.ts'
-import { reportBuildReview } from '../issue-autonomy.ts'
+import { councilDiscussing,councilTurn,isCouncil } from '../council.ts'
+import { hearingOpen } from '../council-hearing.ts'
+import { activeIssueBuild } from '../issue-builder-view.ts'
 import {
-  catalog,
-  toolId,
-  sessionAllows,
-  hasWorkspaceSession,
-  scrub,
-  deny,
-  KitError,
-  envelope,
-  checkReadOnlyAction,
-  readOnlyActions,
-  readOnlyEffects,
-  type Principal,
-  type Row,
-  type ToolId,
+catalog,
+toolId,
+sessionAllows,
+hasWorkspaceSession,
+scrub,
+deny,
+KitError,
+envelope,
+checkReadOnlyAction,
+readOnlyActions,
+readOnlyEffects,
+type Principal,
+type Row,
+type ToolId,
 } from './contracts.ts'
 import {
-  allowedSources,
-  vaultCitation,
-  getSource,
-  checkIndexedFile,
-  checkSourceRead,
-  mountedRoot,
-  resolveIndexedPath,
-  queue,
-  tick,
-  cancelJob,
-  mount,
-  freshnessFact,
-  knownFreshness,
+allowedSources,getSource,
+checkIndexedFile,
+checkSourceRead,
+mountedRoot,
+resolveIndexedPath,
+queue,
+tick,
+cancelJob,
+mount,
+freshnessFact,
+knownFreshness
 } from './sources.ts'
-import { checkCodeSource, checkDocsSource, inspectCode, lookupDocs } from './workspace.ts'
-import { refreshMounts } from './mount-identity.ts'
-import { alreadyUnanswered, evidenceIsNotTheirs, settleUnansweredQuestions, startedByAgent, wentUnanswered } from '../unanswered-questions.ts'
-import { holdForSource, legacySourceCards, sharedSourceBlocker, tagSourceCard, recordSourceFailure, recoverLegacySourceCards, recoverSourceWaits } from './source-recovery.ts'
+import { checkCodeSource,checkDocsSource } from './workspace.ts'
+import { legacySourceCards,recoverLegacySourceCards,recoverSourceWaits } from './source-recovery.ts'
 import { knowledgeGraph } from './graph.ts'
-import { listPages, pageLinks } from '../pages.ts'
-import { readCouncilRecords } from '../council-records.ts'
-import { handoffTier, setTaskTier } from '../model-usage.ts'
+import { pageLinks } from '../pages.ts'
 import {
-  previewOrigin,
-  closeBrowsers,
-  browserInstalled,
+previewOrigin,
+closeBrowsers,
+browserInstalled,
 } from './browser.ts'
 import { railwayId } from '../railway-broker.ts'
-import { councilReadSourceTool, projectContextTool, knowledgeLibrarianTool, knowledgeGuideTool, knowledgeVaultSearchTool, knowledgeSearchTool, sourceReadTool, memoryTool } from './handlers/knowledge.ts'
-import { workshopOnboardTool, buildersRetryTool, buildersListTool, appsTool } from './handlers/workshop.ts'
-import { codingTool } from './handlers/coding.ts'
-import { sentryMcpTool, extensionCallTool } from './handlers/providers.ts'
-import { pagesPublishTool, chatSuggestActionsTool } from './handlers/chat.ts'
-import { packSchemaTool, toolkitListTool } from './handlers/pack.ts'
-import { githubWatchTool, githubIssueUpdateTool, githubPullRequestTool } from './handlers/github.ts'
-import { computerTerminalTool, computerWindowTool, computerChromeTool, desktopAppTool, desktopVerifyTool, computerOutputTool, computerRunTool } from './handlers/computer.ts'
-import { assignmentBriefTool } from './handlers/work.ts'
-import { slackChannelTool, ownerNotifyTool, slackDmTool, peopleLookupTool, chiefStaffTool, agentmailReadTool } from './handlers/people.ts'
-import { fallbackTool } from './handlers/fallback.ts'
 
 type DiagnosticsBroker = (op: string, args: Row,signal?:AbortSignal) => Promise<any>
 export let broker: DiagnosticsBroker | undefined
 let therapyAskOverride: ((p: Pack, member: string) => Ask) | undefined
 export function setTherapyAsk(override: ((p: Pack, member: string) => Ask) | undefined) { therapyAskOverride = override }
-const therapyAsk = (p: Pack, member: string) => therapyAskOverride?.(p, member) ??
+export const therapyAsk = (p: Pack, member: string) => therapyAskOverride?.(p, member) ??
   defaultAsk(p, member, broker ?? (async () => { throw Error('This provider needs the desktop broker for therapy.') }))
 export function bindDiagnostics(call: DiagnosticsBroker) {
   broker = call
@@ -195,10 +154,10 @@ export const running = new Map<
     abort: AbortController
   }
 >()
-const queued = new Map<string,{
+export const queued = new Map<string,{
   p:Pack,c:Principal,tool:ToolId,abort:AbortController,source?:string,task?:string,limit:number,wake:()=>void
 }>()
-function active(p: Pack, member: string) {
+export function active(p: Pack, member: string) {
   if (!p.rows('select 1 from active_agents where id=?', member).length) deny()
 }
 // The same resource controls the patch operation and writes from headless commands.
@@ -730,7 +689,7 @@ export function access(p: Pack, c: Principal, t: ToolId, input?: Row) {
 
 // This also serves read-only inspection of a recorded blocked invocation.
 // Executing a tool always uses access(), including its live run guard.
-function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
+export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
   if (c.authenticatedIssue && !publicIssueHandoffAllowed(p,c.authenticatedIssue.child))
     throw new KitError('denied','The issue handoff scope is no longer authorized.','grant')
   if (!isCoreTool(t) && !extensionEnabledFor(p,t.split('.',1)[0]))
@@ -771,7 +730,7 @@ function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
 }
 
 /** Recheck the affected invocation's actual policy without executing it or impersonating its owner. */
-function verifyPermissionInvocation(p:Pack,resource:string,member:string|undefined,invocation:string|undefined,repairAt:number):Row {
+export function verifyPermissionInvocation(p:Pack,resource:string,member:string|undefined,invocation:string|undefined,repairAt:number):Row {
   const prior=p.rows(`select a.id,a.member,a.tool,a.run,a.at,s.task from kit_activity a join segments s on s.id=a.run
     where a.id=? and a.tool=? and (? is null or a.member=?) and a.outcome='denied'`,invocation??null,resource,member??null,member??null)[0]
   if (!prior || !prior.member || !isCoreTool(resource) && !extensionTool(resource)) return {state:'grant_only',reason:'The exact blocked operation could not be matched to an agent invocation.'}
@@ -877,7 +836,7 @@ export function discover(p: Pack, c: Principal) {
     ).length,
   }))
 }
-function diagnostics(p: Pack, c: Principal, a: Row) {
+export function diagnostics(p: Pack, c: Principal, a: Row) {
   if (a.deployment)
     throw new KitError(
       'setup_required',
@@ -964,7 +923,7 @@ function diagnostics(p: Pack, c: Principal, a: Row) {
 }
 // Only retry the typed, read-only prerequisite. Both invocations use the original
 // principal and signal, and the actual handoff checks all grants again on commit.
-async function withIssueLookup<T>(
+export async function withIssueLookup<T>(
   p: Pack,
   c: Principal,
   signal: AbortSignal,
@@ -984,7 +943,7 @@ async function withIssueLookup<T>(
   }
 }
 
-function consultInputHint(c: Principal, error: z.ZodError) {
+export function consultInputHint(c: Principal, error: z.ZodError) {
   const topicTooLong = error.issues.some(issue => issue.code === 'too_big' && issue.path.at(-1) === 'topic')
   if (topicTooLong && c.privateAccess && !c.scheduled && !c.issueBuild)
     return ' Quote one exact passage and attach reports with replyId or contextReplyId. If the whole owner request applies, set useOwnerRequest=true and omit topic.'
@@ -993,7 +952,7 @@ function consultInputHint(c: Principal, error: z.ZodError) {
 
 // These are local assignment decisions. Preflight and execution evaluate the same
 // arguments, including the host-owned destination normalization, without provider calls.
-function checkHostAction(c: Principal, t: ToolId, a: Row) {
+export function checkHostAction(c: Principal, t: ToolId, a: Row) {
   checkReadOnlyAction(c,t,a)
   if (t==='github.issue_update' && c.workHandoff && c.ownerExecution && !c.prReview && !['inspect','diff'].includes(a.action ?? 'inspect'))
     throw new KitError('denied','Return the evidence to the lead for publication, or use the assigned review workflow.','context')
@@ -1170,7 +1129,7 @@ export async function desktopProofDirectory(p: Pack,c: Principal,input: Row,reso
   return {source,root,directory}
 }
 
-async function checkAction(
+export async function checkAction(
   p: Pack,
   c: Principal,
   args: Row,
@@ -1373,31 +1332,7 @@ export function requireDesktopProof(p:Pack,c:Principal,table:'kit_chrome_receipt
   if (pending) throw new KitError('conflict',`Input not sent. Inspect the original ${table==='kit_chrome_receipts'?'tab and page':'window'} and use work.proof to verify the result of ${pending.id}. If the result remains unclear, stop. If it already happened, continue without repeating it.`)
 }
 
-export type InvokeState = {
-  readonly p: Pack
-  readonly c: Principal
-  readonly key: `${string}-${string}-${string}-${string}-${string}`
-  readonly projectResources: Set<string>
-  readonly a: Row
-  signal: AbortSignal
-  readonly result: z.infer<typeof envelope>
-  readonly settings: Row
-  integrationRevision: string | undefined
-  sentryOutcomes: SentryResolution[]
-  sentryWrite: boolean
-  readonly saveCommandLog: (log: CommandLog | undefined) => { outputEvidence?: undefined; } | { outputEvidence: `${string}-${string}-${string}-${string}-${string}`; }
-  windowInput: boolean
-  desktopReadback: {id:string;ref:string;target:string;table:'kit_chrome_receipts'|'kit_window_receipts'} | undefined
-  windowObservation: {ref:string;target:string} | undefined
-  visualImage: string | undefined
-  chromeAction: boolean
-  chromeObservation: {ref:string; target:string|null} | undefined
-  nativeDelivery: {task:string;operation:string;recovered?:true} | undefined
-  readonly librarianPreparation: { task: Row } | undefined
-  readonly token: string | undefined
-  browserReceipt: string | undefined
-  inspectedDestination: string | undefined
-}
+export type { InvokeState } from './invocation.ts'
 
 export async function invoke(
   p: Pack,
@@ -1410,902 +1345,27 @@ export async function invoke(
   librarianPreparation?: { task: Row },
   repositoryProvider?: RepositoryProvider,
 ): Promise<z.infer<typeof envelope> & {visualImage?: string}> {
-  const key = randomUUID(),
-    t = toolId(id),
-    d = toolSpec(t),
-    settings = p.one('select * from kit_settings')
   const abort = new AbortController()
-  const waiting = AbortSignal.any([
-    abort.signal,
-    ...(parent ? [parent] : []),
-  ])
-  let signal = waiting
-  let visualImage: string | undefined
-  const result: z.infer<typeof envelope> = {
-    id: key,
-    outcome: 'ok',
-    summary: '',
-    data: null,
-    artifacts: [],
-    provenance: [],
-    next: null,
-  }
+  const waiting = AbortSignal.any([abort.signal, ...(parent ? [parent] : [])])
   const allowance = jobToolAllowance(p,c.root)
-  // Only service-derived identity is persisted. No parameters, URLs, payloads or upstream errors.
-  active(p, c.member)
-  p.run(
-    "insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome,job_allowance) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-    key,
-    c.actor,
-    c.member,
-    p.one('select profile from kit_profiles where member=?', c.member).profile,
-    c.session,
-    c.run,
-    c.root,
-    t,
-    d.provider,
-    settings.revision,
-    Date.now(),
-    'queued',
-    allowance,
-  )
-  recordInvocationScope(p, c, t, input, key)
-  let browserReceipt: string | undefined
-  let chromeAction = false
-  let windowInput = false
-  let windowObservation: {ref:string;target:string} | undefined
-  let desktopReadback: {id:string;ref:string;target:string;table:'kit_chrome_receipts'|'kit_window_receipts'} | undefined
-  let nativeDelivery: {task:string;operation:string;recovered?:true} | undefined
-  let chromeObservation: {ref:string; target:string|null} | undefined
-  let sentryWrite = false
-  let inspectedDestination: string | undefined
-  let deniedReason: string | undefined
-  let runtimeFault = false
-  let pluginGrant: string | undefined
-  let handoffReason: HandoffReason | undefined
-  let inConsultation = false
-  let codingTask: string | undefined
-  let integrationRevision: string | undefined
-  let sentryOutcomes: SentryResolution[] = []
-  const saveCommandLog = (log: CommandLog | undefined) => {
-    if (!log || c.actor !== 'agent') return {}
-    const id = randomUUID()
-    p.run('insert into kit_evidence values(?,?,?,?,?,?,?)',id,key,c.member,c.session,commandLogKind,
-      Buffer.from(JSON.stringify(log)),Date.now()+settings.retention*86400000)
-    return {outputEvidence:id}
-  }
+  const inv = beginInvocation({ p, c, tool: toolId(id), input, signal: waiting, token, originalVaultFormat, librarianPreparation, repositoryProvider }, allowance)
+  const { key, tool: t, result } = inv
   try {
     access(p, c, t)
-    signal.throwIfAborted()
-    if (
-      (!t.startsWith('council.') || t === 'council.records' || t === 'council.convene') &&
-      jobToolkitCalls(p,c.root,allowance,c.council ? c.member : null) > settings.budget
-    ) {
-      if (c.actor==='agent') p.run(`update segments set manifest=json_set(manifest,'$.jobToolkitLimit',1)
-        where id=? and exists(select 1 from tasks t where t.id=segments.task and t.root=?
-          and t.thread=? and t.owner=? and t.state='running')`,c.run,c.root,c.session,c.member)
-      throw new KitError('limited','Toolkit call budget reached. Continue the blocked task with an owner-authorized allowance.')
-    }
-    if (isCoding(t) && c.actor==='agent') {
-      codingTask=p.one('select task from segments where id=? and thread=?',c.run,c.session).task
-      for(const old of running.values())
-        if(old.p===p && old.task===codingTask && old.c.run!==c.run)old.abort.abort()
-    }
-    const source=typeof (input as Row)?.source==='string' ? (input as Row).source : undefined
-    if ([...queued.values()].filter(x=>x.p===p).length>=32)
-      throw new KitError('limited','The Pack toolkit queue is full. Retry after an active call finishes.')
-    queued.set(key,{p,c,tool:t,abort,source,task:codingTask,
-      limit:t==='computer.chrome'?1:isCoding(t)?codingConfig(p,t).concurrency:4,wake:()=>{}})
-    signal=AbortSignal.any([waiting,AbortSignal.timeout(360_000)])
-    for (;;) {
-      signal.throwIfAborted()
-      access(p,c,t)
-      const all=[...running.values()]
-      const active=all.filter(x=>x.p===p)
-      const first=[...queued].find(([,x])=>x.p===p && !x.abort.signal.aborted &&
-        !(x.task && active.some(r=>r.task===x.task && r.c.run!==x.c.run)) &&
-        (x.tool!=='knowledge.librarian' || !active.some(r=>r.tool===x.tool && r.c.member===x.c.member)) &&
-        (!x.c.buildLead || active.filter(r=>r.c.buildLead).length<3) &&
-        active.filter(r=>r.tool===x.tool).length<x.limit &&
-        (x.tool!=='desktop.verify' || !all.some(r=>r.tool==='desktop.verify')))
-      if (active.length<4 && first?.[0]===key) break
-      const ready=Promise.withResolvers<void>()
-      const wake=()=>ready.resolve()
-      queued.get(key)!.wake=wake
-      signal.addEventListener('abort',wake,{once:true})
-      try { await ready.promise } finally { signal.removeEventListener('abort',wake) }
-    }
-    queued.delete(key)
-    p.run("update kit_activity set outcome='running' where id=?",key)
-    signal=AbortSignal.any([waiting,AbortSignal.timeout(isCoding(t)?codingConfig(p,t).timeout*1000:d.timeoutMs)])
-    running.set(key, {
-      p,
-      c,
-      task: codingTask,
-      abort,
-      tool: t,
-      source,
-    })
-    const parsed = d.input.safeParse(input)
-    if (!parsed.success) {
-      const hint = t === 'builders.list' ? ' Start with {}. Use offset 0 or the returned next value and a limit of 1 to 25.'
-        : t === 'team.consult'
-          ? consultInputHint(c, parsed.error)
-          : ''
-      throw new KitError('failed','Correct '+t+' input ('+describeInputError(d.input,parsed.error)+').'+hint, undefined, t==='team.consult' ? 'invalid-input' : undefined)
-    }
-    const a: Row = parsed.data
-    checkHostAction(c,t,a)
-    if (c.care && ['github.pull_request','github.issue_update','github.watch'].includes(t))
-      p.run('insert or replace into watch_work_steps values(?,?)',key,a.action ?? 'inspect')
-
-    if (t === 'council.convene') {
-      c.guard()
-      const data = await conveneCouncil(p, c, a as { council: string; proposal: string; title?: string })
-      result.data = data
-      result.summary = 'The ' + data.council + (data.phase === 'assessing' ? ' council is assessing.' : ' council status: ' + data.phase + '.') +
-        (data.watch ? ' Watch: ' + data.watch : '')
-      result.provenance = ['council/' + data.session]
-      return result
-    }
-    if (t === 'council.records') {
-      c.guard()
-      const data = readCouncilRecords(p, c, a)
-      result.data = data
-      result.summary = data.hearing ? 'Hearing docket in ' + data.pack : 'Council records in ' + data.pack
-      return result
-    }
-    if (t === 'council.read_artifact') {
-      c.guard()
-      const data = readArtifact(p, c.session, a.artifact, a.from, a.lines)
-      result.data = data
-      result.summary = data.name + ' lines ' + data.from + '–' + data.to + ' of ' + data.total
-      result.provenance = ['council/' + data.artifact + '#L' + data.from + '-' + data.to]
-      return result
-    }
-    if (t === 'council.ask' || t === 'council.position' || t === 'council.temperature' || t === 'council.post' || t === 'council.rule') {
-      try {
-        const data = p.tx(() => {
-          c.guard()
-          const task = p.one("select t.* from tasks t join segments s on s.task=t.id where s.id=? and t.state='running'", c.run)
-          return t === 'council.rule' ? ruleAnswer(p, task, a) : t === 'council.post' ? postTake(p, task, a) : t === 'council.ask' ? askMember(p, task, a) : t === 'council.temperature' ? setTemperature(p, task, a) : takePosition(p, task, a)
-        })
-        result.data = data
-        result.summary = 'ruling' in data ? 'Ruling recorded on item ' + data.item + '.' : 'posted' in data ? 'Closing post published.' : 'value' in data ? 'Gauge set to ' + data.value + '.' : 'to' in data ? 'Question put to ' + data.to + '. Their answer will appear in the chat.' : 'Position recorded on ' + data.target + '’s finding ' + data.finding + '.'
-      } catch (e) {
-        if (e instanceof KitError) throw e
-        throw new KitError('failed', e instanceof Error ? e.message : 'The Council could not record this.')
-      }
-      return result
-    }
-    if (t === 'council.assess' || t === 'council.report') {
-      try {
-        result.data = p.tx(() => {
-          c.guard()
-          const task = p.one("select t.* from tasks t join segments s on s.task=t.id where s.id=? and t.state='running'", c.run)
-          const filed = t === 'council.assess' ? fileAssessment(p, task.id, a) : fileReport(p, task.id, a)
-          p.finish(task, 'completed')
-          return filed
-        })
-      } catch (e) {
-        if (e instanceof KitError) throw e
-        throw new KitError('failed', e instanceof Error ? e.message : 'The Council could not file this.')
-      }
-      result.summary = t === 'council.assess' ? 'Assessment filed. The Council sees it once every member has filed.' : 'Report filed for the humans to review.'
-      return result
-    }
-    if (t === 'team.ask_owner') {
-      const task=p.one("select t.* from tasks t join segments s on s.task=t.id where s.id=? and t.state='running'",c.run)
-      if (a.sourceBlocker) {
-        result.data = p.tx(() => { c.guard(); return holdForSource(p,task,c,a.sourceBlocker) })
-        result.summary = 'Waiting for the approved homebase through Toolkit → Sources. No chat approval is needed.'
-        return result
-      }
-      if (c.issueBuild && c.consultationMembers?.length) {
-        try {
-          access(p,c,'team.consult')
-          const handoff=consultTeammate(p,c,{},key,{builderQuestion:a.question})
-          result.data={build:task.id,...handoff}
-          result.summary='Queued the blocker for the backlog lead. This build will resume after the consultation.'
-          result.provenance=['task/'+handoff.child]
-          return result
-        } catch (error) {
-          if (!(error instanceof KitError) || !['denied','conflict','limited'].includes(error.outcome)) throw error
-        }
-      }
-      result.data=p.tx(()=>{
-        c.guard()
-        const held=holdBuilderQuestion(p,task,a.question)
-        if (held) return held
-        if (a.answerLabels && (a.answerLabels.length !== a.answers?.length ||
-            new Set(a.answers).size !== a.answers.length || new Set(a.answerLabels).size !== a.answerLabels.length))
-          throw new KitError('failed', 'Supply one distinct label for each distinct answer.')
-        const matches = recordedQuestionAnswers(p,{ id:task.id,thread:task.thread },a)
-        const answered = matches.length === 1 ? matches[0] : undefined
-        if (answered) return { card: answered.id, alreadyAnswered: true }
-        const blocker = sharedSourceBlocker(p,task,c,a.question)
-        if (!blocker && wentUnanswered(p,task.id)) throw new KitError('limited', alreadyUnanswered)
-        if (!blocker && !a.answers && startedByAgent(p,task.root)) throw new KitError('limited', evidenceIsNotTheirs)
-        if (a.answer) {
-          const target = p.ownerQuestionTarget(task)
-          p.event(target.thread,task.id,target.author,'text',{text:scrub(a.answer),...(target.routedBuildQuestion && {routedBuildQuestion:true})})
-        }
-        if (blocker?.asked) return holdForSource(p,task,c,blocker.token)
-        const card=p.askOwner(task,a.question,a.answers,a.nextStep,a.context,a.answerLabels)
-        if (blocker) tagSourceCard(p,card,blocker.token)
-        p.finish(task,'waiting_for_input')
-        return {card}
-      })
-      result.summary=(result.data as Row).alreadyAnswered
-        ? 'The owner already answered this question on this assignment. Read the recorded decision and continue the authorized work. A separate action still needs its own approval when required.'
-        : 'build' in (result.data as Row)
-        ? 'Recorded the blocker for the backlog lead to review.'
-        : 'Your question is waiting in the owner’s conversation.'
-      return result
-    }
-    if (t.startsWith('team.therapy_')) {
-      const lead = packSecondContacts(p)
-      if (c.actor !== 'agent' || !(c.packCapacityAlpha && lead.alpha?.member === c.member || c.packSecond && lead.second?.member === c.member)) deny()
-      const who = { actor: 'agent' as const, member: c.member }
-      try {
-        if (t === 'team.therapy_list') {
-          if (a.dismiss?.length && (c.readOnlyTask || readOnlyEffects(c))) deny()
-          const board = therapyBoard(p, a as {dismiss?:string[]})
-          result.data = board
-          result.summary = `${board.flags.length} flag${board.flags.length === 1 ? '' : 's'}, ${board.sessions.length} open session${board.sessions.length === 1 ? '' : 's'}, ${board.watches.length} fix${board.watches.length === 1 ? '' : 'es'} under watch.`
-        } else if (t === 'team.therapy_open') {
-          const opened = openSession(p, who, a as {member:string;tasks?:string[];flag?:string;note:string})
-          result.data = opened
-          result.summary = `Opened therapy with ${opened.name} on ${opened.incident.runs.length} run${opened.incident.runs.length === 1 ? '' : 's'}. Continue with team.therapy_turn session=${opened.session}.`
-          result.provenance = ['member/' + opened.member]
-        } else if (t === 'team.therapy_turn') {
-          const s = a as {session:string;message:string}
-          const member = String(p.one('select member from therapy_sessions where id=?', s.session).member)
-          const turn = await therapyTurn(p, who, s, therapyAsk(p, member))
-          result.data = turn
-          result.summary = turn.proposal
-            ? turn.proposal.rehearsal.length
-              ? `Proposal ${turn.proposal.passed ? 'passed' : 'failed'} rehearsal (${turn.proposal.rehearsal.filter((r: {pass:boolean}) => r.pass).length}/${turn.proposal.rehearsal.length}). Cause: ${turn.cause ?? 'unclear'}.`
-              : `Proposal not rehearsed: there is no regression check yet. Ask the teammate for one or save it with team.therapy_case, then continue. Cause: ${turn.cause ?? 'unclear'}.`
-            : `Reply received. Cause: ${turn.cause ?? 'unclear'}. No edit proposed yet.`
-        } else if (t === 'team.therapy_case') {
-          const input = a as {session:string;prompt?:string;expect?:unknown;retire?:string}
-          const saved = input.retire ? retireCase(p, who, {session:input.session, case:input.retire}) : saveCase(p, who, {...input, expect:input.expect})
-          result.data = saved
-          result.summary = input.retire ? `Retired that regression case; ${saved.cases} remain for this teammate.` : `Saved regression case ${saved.cases} for this teammate.`
-        } else {
-          const s = a as {session:string;summary:string}
-          const member = String(p.one('select member from therapy_sessions where id=?', s.session).member)
-          const submitted = await submitProposal(p, who, s, therapyAsk(p, member))
-          result.data = submitted
-          result.summary = submitted.state === 'applied' ? 'Applied under the owner’s auto-apply policy.' : 'Submitted for the owner to apply.'
-        }
-      } catch (error) {
-        if (error instanceof TherapyError) throw new KitError('denied', error.message, 'context')
-        throw error
-      }
-      return result
-    }
-    if (t === 'team.leave_message') {
-      result.data = leaveOriginalMessage(p, c, a, key)
-      result.summary = 'Scheduled private composition and delivery.'
-      result.provenance = ['task/' + (result.data as Row).task]
-      return result
-    }
-    if(t==='apps.delegate'){
-      access(p,c,'apps.author')
-      access(p,c,'team.consult')
-      p.one("select id from app_builds where id=? and builder=? and thread=? and status in ('draft','failed')",a.draft,c.member,c.session)
-      const child=consultTeammate(p,c,{member:a.member,topic:a.topic,focus:'recommendation'},key,{appDraft:a.draft})
-      result.data=child;result.summary='Draft delegated to the selected Pack builder.';result.provenance=['task/'+child.child]
-      return result
-    }
-    if (t === 'team.den') {
-      const draft = proposeDen(p,c,a)
-      result.data = draft
-      result.summary = 'Den proposed. The exact roster and a Create Den action will appear with your reply. No wolves or schedules created.'
-      return result
-    }
-    if (t === 'team.hire') {
-      const hire = capacityHire(p,c,{skill:a.skill,name:a.name,role:a.role})
-      const member = {id:hire.member,name:hire.name}
-      if (!c.consultationMembers?.some(m=>m.id===hire.member)) c.consultationMembers = [...(c.consultationMembers ?? []),member]
-      if (c.consultationScope?.kind==='eligible' && !c.consultationScope.members.some(m=>m.id===hire.member)) c.consultationScope = {kind:'eligible',members:[...c.consultationScope.members,member]}
-      result.data = hire
-      result.summary = `${hire.reused ? 'Reused' : 'Recruited'} ${hire.name} for ${hire.skill}. Assign new work using team.consult member=${hire.member}.`
-      result.provenance = ['member/'+hire.member]
-      return result
-    }
-    if (t === 'team.consult') {
-      inConsultation = true
-      const origin = p.rows('select t.input from tasks t join segments s on s.task=t.id where s.id=?', c.run)[0]
-      const approval = a.approval === true || !!origin && asksForAssignmentApproval(origin.input)
-      const group = await withIssueLookup(p,c,signal,()=>{
-        if (!approval) return consultTeammate(p,c,a,key)
-        const plan = prepareConsultation(p,c,a)
-        const staged = stageAssignmentApproval(p,c,plan,a,key)
-        if (staged.state === 'pending') return
-        return consultTeammate(p,c,a,key,staged.state === 'allowed' ? {
-          approval: { finish: child => recordAssignmentLaunch(p,plan.task,staged.details,key,child) },
-        } : undefined)
-      })
-      if (!group) {
-        result.outcome = 'waiting_for_authorization'
-        result.summary = 'Waiting for the owner to approve the background assignment.'
-        return result
-      }
-      result.data = group
-      const children = [group, ...(group.additional ?? [])]
-      const tiers = [a, ...(a.additional ?? [])].map((spec: Parameters<typeof handoffTier>[0]) =>
-        c.swarmRole === 'coordinator' ? 'standard' as const : handoffTier(spec, a.mode))
-      children.forEach((child, i) => { if (child?.child && !child.capacity?.reused) setTaskTier(p, child.child, tiers[i]) })
-      const route = group.capacity
-      if (route) {
-        const reason = {
-          available: 'the preferred qualified teammate was available',
-          available_backup: 'an eligible backup was available ahead of busier or ineligible choices',
-          qualified_pool_busy: 'all eligible candidates were busy; this is the least-loaded eligible queue',
-          pack_paused: 'the Pack is paused; the work will wait for resume',
-        }[route.reason]
-        result.summary = route.reused ? `Reused the existing assignment to ${route.member.name}; no new work was queued.`
-          : `Queued with ${route.member.name}: ${reason}.`
-        if (route.shortage) {
-          result.summary += ` ${route.shortage.roots} distinct ${route.shortage.skill} requests queued while the qualified pool was busy in the last ${route.shortage.windowDays} days.`
-          result.summary += capacityHiringEnabled(p,c.member)
-            ? ' Owner-enabled automatic recruitment allows one additional specialist with team.hire; no specialist has been created yet.'
-            : ' Automatic recruitment is off. Recommend one additional specialist to the owner; no specialist has been created.'
-        }
-      } else result.summary = group.mode==='assign' ? 'Background work queued. Continue this assignment. Reports will arrive in this conversation.' : children.length === 1 ? 'Queued a question for the teammate.' : 'Queued questions for ' + children.length + ' specialists.'
-      result.provenance = children.map(child => 'task/' + child.child)
-      return result
-    }
-    const projectResources = new Set<string>()
-    const inv: InvokeState = {
-      p,
-      c,
-      key,
-      projectResources,
-      a,
-      get signal() { return signal },
-      set signal(value) { signal = value },
-      result,
-      settings,
-      get integrationRevision() { return integrationRevision },
-      set integrationRevision(value) { integrationRevision = value },
-      get sentryOutcomes() { return sentryOutcomes },
-      set sentryOutcomes(value) { sentryOutcomes = value },
-      get sentryWrite() { return sentryWrite },
-      set sentryWrite(value) { sentryWrite = value },
-      saveCommandLog,
-      get windowInput() { return windowInput },
-      set windowInput(value) { windowInput = value },
-      get desktopReadback() { return desktopReadback },
-      set desktopReadback(value) { desktopReadback = value },
-      get windowObservation() { return windowObservation },
-      set windowObservation(value) { windowObservation = value },
-      get visualImage() { return visualImage },
-      set visualImage(value) { visualImage = value },
-      get chromeAction() { return chromeAction },
-      set chromeAction(value) { chromeAction = value },
-      get chromeObservation() { return chromeObservation },
-      set chromeObservation(value) { chromeObservation = value },
-      get nativeDelivery() { return nativeDelivery },
-      set nativeDelivery(value) { nativeDelivery = value },
-      librarianPreparation,
-      token,
-      get browserReceipt() { return browserReceipt },
-      set browserReceipt(value) { browserReceipt = value },
-      get inspectedDestination() { return inspectedDestination },
-      set inspectedDestination(value) { inspectedDestination = value },
-    }
-    if (t === 'council.read_source') { await councilReadSourceTool(inv, t) } else if(t==='apps.improve') {
-      result.data=await improveMiniapp(p,c,a,signal)
-      result.summary=a.action==='inspect'?'Read the reviewed miniapp.':'Published the verified miniapp update.'
-    } else if (t === 'workshop.onboard') { await workshopOnboardTool(inv, t) } else if (t === 'workshop.permissions') {
-      if (c.permissionsRole==='observer' && a.action==='inspect') {
-        const resource=packTools(p).find(([id])=>id===a.resource)?.[0]
-        if (!resource || Object.keys(a).some(key=>key!=='action' && key!=='resource'))
-          throw new KitError('denied','Inspect a single tool in this assignment.','context')
-        // Check the actual invocation policy locally. No brief, participants or case leave this Pack.
-        try {
-          checkAccessPolicy(p,c,resource)
-          result.data={resource,enabled:true}
-        } catch (error) {
-          if (!(error instanceof KitError) || error.outcome!=='denied') throw error
-          result.data={resource,enabled:false,reason:toolGrantDenial(p,resource,toolAudience(c,resource)) ?? error.reason ?? 'context'}
-        }
-        result.summary='Checked the tool grant for this assignment. No permission changed.'
-      } else {
-        result.data=await permissionCaseTool(p,c,a,(target,input)=>toolkitCommand(target,'toolkitAccess',input),broker,signal,verifyPermissionInvocation)
-        result.summary='Read or updated the tracked Workshop permission case. Check the returned repair and delivery evidence.'
-      }
-    } else if (isPluginRead(t)) {
-      pluginGrant=c.pluginRead?.(t)
-      if (!pluginGrant) throw new KitError('denied','Ask Latch to check the selected read permission.','grant')
-      const data=await readPlugins(p,t)
-      signal.throwIfAborted()
-      access(p,c,t)
-      if (c.pluginRead?.(t)!==pluginGrant) throw new KitError('stale','The owner replaced this permission. Retry the read.')
-      result.data=data
-      result.summary='Read '+data.plugins.length+' live entries from '+t+'.'
-    } else if (t === 'workshop.model_evaluation') {
-      const task=p.one('select task from segments where id=? and thread=?',c.run,c.session).task
-      result.data=recordModelEvaluation(p,task,a,undefined,c.run)
-      result.summary='Recorded matching model acceptance and cost observations for Command Center.'
-    } else if (t === 'workshop.model_metrics') {
-      result.data = workshopModelMetrics(p,a)
-      result.summary = 'Read aggregate model performance cohorts from authorized Packs.'
-    } else if (t === 'workshop.activity') {
-      if (a.after!==undefined && !a.pack) throw new KitError('failed','Choose a Pack to resume its sequence.')
-      result.data=operationalActivity(p,a.pack,a.after)
-      result.summary='Read subscribed Pack activity.'
-    } else if (t === 'builders.retry') { await buildersRetryTool(inv, t) } else if (t === 'builders.list') { await buildersListTool(inv, t) } else if (t === 'sessions.inspect') {
-      result.data = inspectReview(p,c,a.review,a.page,a.skill,a.path,a.previousProposal)
-      result.summary = 'Read the submitted execution.'
-    } else if (t === 'skills.nominate') {
-      result.data = nominateSkill(p,c,a)
-      result.summary = 'Nominated the verified procedure for Workshop review.'
-    } else if (t === 'skills.propose') {
-      result.data = propose(p,c,a)
-      result.summary = 'Recorded the review decision.'
-    } else if (t === 'runbook.report') {
-      result.data = reportRunbookStep(p,c.runbookTask!,a.step,a.status,a.detail)
-      result.summary = 'Recorded the result for step '+a.step+'.'
-    } else if (t === 'skills.list') {
-      if (a.usage && (!c.dexter || !c.privateAccess)) deny()
-      result.data = {skills:skillCatalog(p,c.member,c.audience,!c.privateAccess),...(a.usage ? {usage:usageEvidence(p)} : {})}
-      result.summary = 'Read the effective skill catalog.'
-    } else if (t === 'skills.discover_public') {
-      const found=await discoverPublicPackSkills(p,c.member,a.topic,signal)
-      c.guard()
-      result.data = found
-      if (c.dexter) result.provenance = found.candidates.map(candidate=>candidate.source)
-      result.summary = 'Compared published skill catalogues with Pack skills.'
-    } else if (t === 'bird.search') {
-      if (scrub(a.query)!==a.query) throw new KitError('failed','Use public search terms without credential material.')
-      const found=await searchBirdSkills(a.query,signal)
-      access(p,c,t)
-      result.data=found
-      result.provenance=found.items.map(item=>item.url)
-      result.summary='Searched recent public X posts through Birdclaw.'
-    } else if (t === 'skills.scout_draft') {
-      result.data=draftScoutSkill(p,c,a)
-      result.summary='Recorded the scouting draft result.'
-    } else if (t === 'skills.read') {
-      result.data = readSkill(p,c,a.id,a.path)
-      result.summary = 'Loaded '+a.id+'.'
-    } else if (t === 'skills.recordOutcome') {
-      result.data = recordOutcome(p,c,a.invocation,a.outcome,scrub(a.detail))
-      result.summary = 'Recorded the reported skill outcome.'
-    } else if(t.startsWith('apps.')){ await appsTool(inv, t) } else if(isCoding(t) && t!=='browser.verify'){ await codingTool(inv, t) } else if (t === 'sentry.mcp') { await sentryMcpTool(inv, t) } else if (isExternal(t)) {
-      const config=p.rows('select target,revision from kit_integrations where tool=?',t)[0]
-      if(!config) throw new KitError('setup_required','Connect this integration in Edit Pack.')
-      integrationRevision=config.revision
-      const data=await runIntegration(t,config.target,a,signal,resolutions => { sentryOutcomes = resolutions })
-      result.data=data
-      result.summary=data.provider+' · '+data.items.length+' results'
-      result.provenance=data.items.map((item:{url:string})=>item.url).filter(Boolean)
-    } else if (t === 'chat.live_message') {
-      const task = p.rows(`select t.id from segments s join tasks t on t.id=s.task
-        where s.id=? and s.thread=? and t.thread=? and t.owner=? and t.root=?`,c.run,c.session,c.session,c.member,c.root)[0]?.id
-      result.data = agentLiveMessage(p, c.session, c.member, a, c.audience,task)
-      result.summary = 'Live message operation completed.'
-    } else if (t === 'pages.publish') { await pagesPublishTool(inv, t) } else if (t === 'pack.schema' || t === 'pack.query') { await packSchemaTool(inv, t) } else if (t === 'pages.list') {
-      const pages = listPages(p, a.mine ? c.member : undefined, a.limit ?? 20)
-      result.data = { pages }
-      result.summary = pages.length + ' published pages'
-    } else if (t === 'chat.suggest_actions') { await chatSuggestActionsTool(inv, t) } else if (t === 'routine.chat') {
-      const data=manageChatRoutines(p,c,a)
-      result.data=data
-      const r=data.routines[0]
-      result.summary=a.action==='list' ? data.routines.length+' chat routines' : a.action==='stop' ? 'Routine stopped' :
-        r.status==='scheduled' ? 'Scheduled every '+r.everyMinutes+' minutes'+(r.occurrences?' for '+r.occurrences+' occurrences':'')+'. Next due '+new Date(r.nextAt).toISOString()+'. Wolfpack must be running.' : 'This routine has already '+r.status+'.'
-    } else if (t === 'work.watch') {
-      const data = workWatch(p,c,a)
-      result.data = data
-      result.summary = a.action === 'report' ? a.status === 'done' ? 'Finish condition recorded. The watch has ended.' : 'Watch check recorded.'
-        : a.action === 'start' ? 'Work watch scheduled.' : a.action === 'stop' ? 'Watch stopped.' : data.watches.length+' work watches'
-    } else if (t === 'work.swarm_read' || t === 'work.swarm_post' || t === 'work.swarm_wait') {
-      result.data = swarmBoard(p,c,t as 'work.swarm_read' | 'work.swarm_post' | 'work.swarm_wait',a)
-      result.summary = t==='work.swarm_read' ? 'Read authorized swarm findings.' : t==='work.swarm_post' ? 'Stored a swarm finding.' : 'Checked swarm wait eligibility.'
-    } else if (t === 'work.artifact_read' || t === 'work.artifact_publish') {
-      result.data = jobCoordination(p,c,a,t==='work.artifact_publish')
-      result.summary = t==='work.artifact_publish' ? 'Artifact saved for this root job.' : 'Read coordination artifacts for this root job.'
-    } else if (t === 'work.proof') {
-      result.data = recordWorkProof(p,c,a)
-      result.summary = a.action === 'list' ? 'Recent proof records.' :
-        a.status === 'confirmed' ? 'Recorded the receiving-side verification.' : 'Recorded an unconfirmed result.'
-    } else if (t === 'work.brief') {
-      const data = workBrief(p,c,a)
-      result.data = data
-      result.summary = data.changed ? 'Updated the change brief.' : 'No material changes since the last brief.'
-    } else if (t === 'github.watch') { await githubWatchTool(inv, t) } else if (t === 'computer.terminal') { await computerTerminalTool(inv, t) } else if (t === 'computer.window') { await computerWindowTool(inv, t) } else if (t === 'computer.chrome') { await computerChromeTool(inv, t) } else if (t === 'desktop.app') { await desktopAppTool(inv, t) } else if (t === 'desktop.verify') { await desktopVerifyTool(inv, t) } else if (t === 'computer.tools') {
-      const data = await listCommands(a.query ?? '',a.offset ?? 0,signal)
-      result.data = data
-      result.next = data.next
-      result.summary = data.total+' installed commands matched'
-    } else if (t === 'computer.output') { await computerOutputTool(inv, t) } else if (t === 'computer.run' || t === 'workspace.edit') { await computerRunTool(inv, t) } else if (t === 'github.create_issue') {
-      const data = await createIssue(p,c,a,signal,projectResources,()=>access(p,c,t,a))
-      result.data = data
-      result.provenance = [data.url]
-      result.summary = data.number ? 'GitHub issue #' + data.number + ' · ' + data.status : 'GitHub tracker available'
-    } else if (t === 'github.issue_update') { await githubIssueUpdateTool(inv, t) } else if (t === 'github.repository') {
-      const data = await inspectRepository(p,c,a,signal,projectResources,repositoryProvider)
-      result.data = data
-      result.next = data.next
-      result.provenance = [data.url]
-      result.summary = 'Read '+data.action+' from '+data.repository
-    } else if (t === 'npm.trust') {
-      const data = await npmTrust(p,c,a,signal,projectResources)
-      result.data=data
-      result.summary='Read npm trusted publishers for '+data.package
-      result.provenance=['https://www.npmjs.com/package/'+data.package]
-    } else if(t==='github.review_build') {
-      result.data=reportBuildReview(p,c,a)
-      result.summary=a.verdict==='ready'?'Review recorded for this commit.':a.verdict==='changes'?'Changes required on this commit.':'Verification dependency recorded.'
-    } else if(t==='workspace.push') {
-      access(p,c,'source.read')
-      const data = await pushBranch(p,c,a,signal,() => { access(p,c,t); access(p,c,'source.read'); signal.throwIfAborted() },projectResources)
-      result.data = data
-      result.provenance = [data.pullRequest ?? data.url]
-      result.summary = (data.unchanged ? data.remoteBranch+' already points at '+data.sha.slice(0,12)+'.' : (data.created ? 'Created ' : data.forced ? 'Force-updated ' : 'Updated ')+data.repo+':'+data.remoteBranch+' at '+data.sha.slice(0,12)+'.')+(data.pullRequest ? ' PR: '+data.pullRequest : '')
-    } else if(t==='github.pull_request') { await githubPullRequestTool(inv, t) } else if (t === 'telegram.guest_access') {
-      const guest = manageTelegramGuest(p,c,a as Parameters<typeof manageTelegramGuest>[2])
-      result.data = guest
-      result.summary = a.action==='enable' ? 'Enabled Telegram guest access for '+guest.agent+'.' :
-        guest.handleKnown===false ? 'This Telegram handle has no unique match in '+guest.agent+'’s admitted messages.' :
-        guest.allowed ? 'Verified Telegram access to '+guest.agent+' at the '+guest.level+' level.' : 'This account has no guest access to '+guest.agent+'.'
-    } else if (!isCoreTool(t)) { await extensionCallTool(inv, t) } else if (t === 'project.context' || t === 'github.issues') { await projectContextTool(inv, t) } else if (t === 'assignment.brief') { await assignmentBriefTool(inv, t) } else if (t === 'toolkit.check') {
-      const {verifiedSourceBlock,...checked} = await checkAction(p,c,a,signal)
-      result.data=checked
-      if (verifiedSourceBlock) result.provenance=[verifiedSourceBlock]
-      result.summary=(result.data as Row).reason.slice(0,600)
-    } else if (t === 'toolkit.list') { await toolkitListTool(inv, t) } else if (t === 'slack.channel') { await slackChannelTool(inv, t) } else if (t === 'connections.send') {
-      if (c.explicitNativeX) {
-        if (!c.chiefStaff || a.action!=='send' || a.text!==undefined)
-          throw new KitError('denied','Use the assigned Native X route. No alternate provider was contacted.')
-        if (!broker) throw new KitError('setup_required','Send the request from Chief’s chat in the Wolfpack Mac app.')
-        const guard = () => {signal.throwIfAborted(); access(p,c,t)}
-        const desktop = broker
-        const assigned = await chiefNativeX(p,c,async binding=>{
-          const reply = await desktop('desktopApp',{action:'attestChiefNativeX',binding},signal)
-          if (reply?.outcome!=='ok') throw new KitError('denied','The original Chief Mac composer is not live or its access was reset. No Native X assignment was created.')
-        },guard)
-        result.data = assigned
-        result.summary = 'Tracked Native X assignment for '+assigned.agent+' in the owning Pack; no message sent by Chief.'
-        return result
-      }
-      const task = p.one('select task from segments where id=? and thread=?',c.run,c.session).task
-      const ownerTelegram = telegramTaskScope(p,c.root)
-      const requests = connectedDeliveryRequests(p,task,c.session,!!c.chiefStaff,!!ownerTelegram && currentTelegramOwner(p,ownerTelegram),!!c.scheduled)
-      const request = a.recipient ? requests.find(value=>value.recipient.toLowerCase()===a.recipient.toLowerCase()) : requests.length===1 ? requests[0] : undefined
-      if (!request) throw new KitError('denied',requests.length ? 'Select an exact authorized recipient: '+requests.map(value=>value.recipient).join(', ') : 'Ask directly to send a message to the named contact through a connected channel or Pack agent.')
-      const contextual = 'contextualLink' in request
-      if (!request.literal && !request.canCompose)
-        throw new KitError('denied',contextual ? 'No unique, available Page link was verified in this chat for the original self-DM request and its clarification.'
-          : 'Ask the owner what they want to say before sending.')
-      const packs = (contextual ? [p] : c.chiefStaff ? chiefConnectedPacks(p,c) : request.via && request.channel ? ownerConnectedPacks(p) : [p])
-        .filter(pack=>!pack.rows("select 1 from pack where paused=1 union all select 1 from kit_disabled where tool='connections.send'").length)
-      const scopes: ConnectionScope[] = packs.flatMap(pack => {
-        if (!request.via) return [{pack:pack.id}]
-        const match = request.via.toLowerCase()
-        if (pack.one('select name from pack').name.toLowerCase()===match) return [{pack:pack.id}]
-        return pack.rows(`select a.id member,h.id thread from app_threads h join active_agents a on a.id=h.owner
-          where h.peer is null and lower(a.name)=? and not exists(select 1 from groups where id=h.id) order by h.id`,match)
-          .map(({member,thread})=>({pack:pack.id,member,thread}))
-      })
-      if (!scopes.length) throw new KitError('denied','The named agent or Pack is outside this request’s connection scope.')
-      scopes.sort((a,b)=>a.pack.localeCompare(b.pack) || (a.thread ?? '').localeCompare(b.thread ?? ''))
-      const selector = {origin:request.origin,scopes,channel:request.channel,recipient:request.recipient}
-      access(p,c,t)
-      if (!broker) throw new KitError('failed','The connected messaging broker is unavailable.')
-      p.db.exec('create table if not exists connected_delivery_targets(id text primary key,target text not null)')
-      const saved = p.rows('select target from connected_delivery_targets where id=?',request.binding)[0]
-      const pinned = request.target ?? (saved && connectionTarget.parse(JSON.parse(saved.target)))
-      const resolved = pinned && a.action!=='context' ? {target:pinned,context:request.context,reason:undefined}
-        : connectionResolution.parse(await broker('connectedMessageResolve',selector,signal))
-      if (!resolved.target) throw new KitError('failed',resolved.reason ?? 'The connected conversation is unavailable.')
-      access(p,c,t)
-      // Re-read the owner occurrence and target grant after the asynchronous lookup.
-      if (!connectedDeliveryRequests(p,task,c.session,!!c.chiefStaff,!!ownerTelegram && currentTelegramOwner(p,ownerTelegram),!!c.scheduled).some(value=>value.origin===request.origin))
-        throw new KitError('denied','The owner’s contact or schedule authorization is no longer active.')
-      // Pin the verified account before crossing the provider boundary. Concurrent
-      // attempts must use the same verified account, including on later ticks.
-      p.run('insert or ignore into connected_delivery_targets values(?,?)',request.binding,JSON.stringify(resolved.target))
-      const target = connectionTarget.parse(JSON.parse(p.one('select target from connected_delivery_targets where id=?',request.binding).target))
-      if (JSON.stringify(target)!==JSON.stringify(resolved.target))
-        throw new KitError('stale','A different verified conversation was already bound to this owner request.')
-      const binding = target.scope
-      const pack = packs.find(pack=>pack.id===binding.pack)
-      const agent = binding.member ?? (binding.thread && pack?.rows('select owner from app_threads where id=? and peer is null',binding.thread)[0]?.owner)
-      if (!pack || !agent || !pack.rows('select 1 from active_agents where id=?',agent).length ||
-          pack.rows("select 1 from pack where paused=1 union all select 1 from kit_disabled where tool='connections.send' union all select 1 from kit_denials where resource='connections.send' and member=?",agent).length)
-        throw new KitError('denied','The connected Pack agent is unavailable to send this message.')
-      if (c.chiefStaff) {
-        const dispatched = chiefStaff(p,c,{
-          action:'dispatch',pack:pack.id,member:agent,
-          request:'Handle the owner’s contact request as yourself in the connected conversation.'+(requests.length>1 ? ' Recipient: '+request.recipient : ''),
-          criteria:'Use the contact’s context and the owner’s request. Send once and report the provider receipt or the concrete blocker.',
-        },{origin:request.origin,recipient:request.recipient,target:resolved.target,literal:request.literal,
-          canCompose:request.canCompose,context:resolved.context && scrub(resolved.context),deliveryGroup:request.deliveryGroup})
-        if (!('assignment' in dispatched)) throw new KitError('failed','Chief could not queue the connected messaging assignment.')
-        const {assignment,task:assignedTask,thread,agent:agentName} = dispatched
-        result.data = {state:'assigned',receipt:assignment,pack:pack.id,task:assignedTask,thread,agent:agentName}
-        result.summary = 'Assigned to '+agentName+' to compose and send through their connected conversation.'
-        return result
-      }
-      if (a.action==='context') {
-        const context = c.privateAccess && pack===p && agent===c.member ? resolved.context : undefined
-        if (context) p.run("update segments set manifest=json_set(manifest,'$.privatePeerReply',1) where id=?",c.run)
-        result.data = {state:'ready',context:context && scrub(context)}
-        result.summary = 'The destination conversation is ready.'
-        return result
-      }
-      const text = request.literal ?? a.text
-      if (!text || text.length>3500 || scrub(text)!==text)
-        throw new KitError('denied','Supply a message of at most 3,500 characters without credential material.')
-      const delivered = connectedMessageResult.parse(await broker('connectedMessageSend',{
-        ...selector,text,target,deliveryGroup:request.deliveryGroup,authorization:{pack:p.id,task,thread:c.session,run:c.run,epoch:p.one('select epoch from tasks where id=?',task).epoch},
-      },signal))
-      result.data = delivered
-      if (delivered.state!=='sent') result.outcome = 'failed'
-      result.summary = delivered.state==='sent' ? delivered.reason ?? 'The connected provider confirmed delivery.'
-        : delivered.state==='unconfirmed' ? 'Delivery is unconfirmed. Check the recipient conversation before trying again.'
-        : delivered.state==='rejected' ? 'The connected provider rejected the message.'
-        : delivered.reason ?? 'The connected conversation is unavailable.'
-    } else if (t === 'owner.notify') { await ownerNotifyTool(inv, t) } else if (t === 'slack.alert_watch') {
-      if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
-      const receipt = await broker('slackAlertWatch',{pack:p.id,action:a.action},signal)
-      if (receipt.failure) throw new KitError('failed',receipt.failure)
-      result.data = receipt
-      result.summary = receipt.channel+' alert watch is '+(receipt.paused ? 'paused: no reactions or replies on new alerts' : 'running')
-    } else if (t === 'slack.dm') { await slackDmTool(inv, t) } else if (t === 'people.lookup' || t === 'people.suggest' || t === 'people.remember' || t === 'people.invite') { await peopleLookupTool(inv, t) } else if (t === 'pack.handoff') {
-      result.data = alphaHandoff(p,c,a)
-      result.summary = a.action==='dispatch' ? 'Assignment recorded in the destination Pack.' : a.action==='result' ? 'Read the verified handoff result.' : a.action==='results' ? 'Read this Slack thread’s handoff receipts.' : 'Read configured Pack leads.'
-    } else if (t === 'chief.staff') { await chiefStaffTool(inv, t) } else if (t === 'agentmail.read' || t === 'agentmail.send') { await agentmailReadTool(inv, t) } else if (t === 'diagnostics.issues') {
-      result.data = await storedConnector(p, 'sentry', { deployment: a.deployment, since: a.since }, signal)
-    } else if (t.startsWith('index.') || t.startsWith('graph.')) {
-      const guard=()=>{access(p,c,t); access(p,c,'source.read'); signal.throwIfAborted()}
-      const { repoIndex } = await import('./repo-index.ts')
-      result.data=await repoIndex(p,c,t,a,signal,guard,projectResources)
-      result.summary=t+' completed'
-    } else if (t === 'knowledge.librarian') { await knowledgeLibrarianTool(inv, t) } else if (t === 'knowledge.guide') { await knowledgeGuideTool(inv, t) } else if (t === 'knowledge.search' && originalVaultFormat) { await knowledgeVaultSearchTool(inv, t) } else if (t === 'knowledge.search') { await knowledgeSearchTool(inv, t) } else if (t === 'source.read') { await sourceReadTool(inv, t) } else if (t === 'code.inspect')
-      result.data = await inspectCode(p, c, a, signal,projectResources)
-    else if (t === 'docs.lookup') result.data = await lookupDocs(p, c, a,projectResources)
-    else if (t.startsWith('memory.')) { await memoryTool(inv, t) } else if (t === 'diagnostics.query') result.data = diagnostics(p, c, a)
-    else { await fallbackTool(inv, t) }
-    access(p, c, t)
-    signal.throwIfAborted()
-    const resources = new Set([String(t),...projectResources])
-    if (t === 'pack.query' && result.outcome === 'failed') resources.add('pack.schema')
-    if (originalVaultFormat) resources.add('vault')
-    if (a.source) resources.add(a.source)
-    if (t === 'knowledge.search' && !originalVaultFormat)
-      for (const h of (result.data as Row).hits) resources.add(h.source)
-    if (
-      p.rows(
-        "select 1 from kit_sources where kind='memory' and id in(select value from json_each(?))",
-        JSON.stringify([...resources]),
-      ).length
-    )
-      resources.add('memory.search')
-    if (t === 'memory.search')
-      for (const m of result.data as Row[]) resources.add('memory/' + m.id)
-    if (
-      c.actor === 'agent' &&
-      !originalVaultFormat &&
-      resources.has('vault') &&
-      (t === 'knowledge.search' || t === 'source.read')
-    ) {
-      const hits =
-        t === 'source.read'
-          ? [result.data as Row]
-          : ((result.data as Row).hits as Row[])
-      p.knowledge.sync()
-      const refs = hits
-        .filter((h) => h.source === 'vault')
-        .map((h) => vaultCitation(p, h.path, h.hash))
-      const row = p.rows(
-        'select manifest from segments where id=? and thread=?',
-        c.run,
-        c.session,
-      )[0]
-      if (row && refs.length) {
-        const manifest = JSON.parse(row.manifest)
-        manifest.knowledge ??= []
-        for (const ref of refs)
-          if (
-            !manifest.knowledge.some(
-              (s: Row) => s.id === ref.id && s.version === ref.version,
-            )
-          )
-            manifest.knowledge.push(ref)
-        p.tx(() => {
-          rememberSources(p, c.run, refs)
-          p.run(
-            'update segments set manifest=? where id=?',
-            JSON.stringify(manifest),
-            c.run,
-          )
-        })
-      }
-    }
-    recordAccess(p, c, resources)
-    if (t === 'github.issues') recordAccess(p, {...c, run:key}, resources)
-    if(isCoding(t) || t==='desktop.verify'){
-      for(const resource of resources)for(const member of toolAudience(c,resource))
-        p.run('insert or ignore into kit_exposure values(?,?,?,coalesce((select epoch from kit_epoch where member=? and resource=?),0))',key,member,resource,member,resource)
-      const inspected=inspectedDestination
-      if(inspected)p.tx(()=>{
-        const scope=[c.member,c.session,c.root]
-        const receipts=p.rows("select t.token from kit_browser_targets t join kit_receipts r using(member,session,root,token) where t.member=? and t.session=? and t.root=? and t.destination=? and r.result='unknown'",...scope,inspected)
-        for(const {token} of receipts){
-          p.run('delete from kit_browser_targets where member=? and session=? and root=? and token=? and destination=?',...scope,token,inspected)
-          if(!p.rows('select 1 from kit_browser_targets where member=? and session=? and root=? and token=?',...scope,token).length)
-            p.run("update kit_receipts set result='inspected' where member=? and session=? and root=? and token=?",...scope,token)
-        }
-      })
-    }
-    if (
-      c.actor === 'agent' &&
-      c.privateAccess &&
-      (t === 'browser.verify' || t === 'desktop.verify' ||
-        t === 'diagnostics.query' ||
-        (t === 'memory.search' &&
-          (result.data as Row[]).some((r) => r.visibility === 'private')) ||
-        p.rows(
-          'select 1 from kit_sources where owner is not null and id in(select value from json_each(?)) union all select 1 from kit_denials where resource in(select value from json_each(?)) limit 1',
-          JSON.stringify([...resources]),
-          JSON.stringify([...resources]),
-        ).length)
-    )
-      p.run(
-        "update segments set manifest=json_set(manifest,'$.privatePeerReply',1) where id=?",
-        c.run,
-      )
-    if (!originalVaultFormat) result.data = toolOutput(t).parse(result.data)
-    const data = result.data as Row
-    if (!result.provenance.length)
-      result.provenance =
-        t === 'code.inspect'
-          ? [data.source + '#' + data.revision]
-          : t === 'docs.lookup'
-            ? [a.source + '/' + data.path + '#' + data.hash, data.url]
-            : t.startsWith('memory.')
-              ? (Array.isArray(data) ? data : [data])
-                  .slice(0, 10)
-                  .map((m) => 'memory/' + m.id + '@' + m.version)
-              : t === 'diagnostics.query'
-                ? data.records.map((r: Row) => 'event/' + r.id)
-                : [d.provider]
-    if (c.care && ((t==='github.pull_request' && a.action==='update') ||
-        (t==='github.issue_update' && ['resolve_thread','comment'].includes(a.action)) ||
-        (t==='github.watch' && a.action==='report'))) {
-      // A successful write retains its receipt even if the follow-up read is unavailable.
-      p.run("update github_watches set next_at=min(next_at,?) where id=? and status='watching'",Date.now(),c.care.watch)
-      try {
-        const target=githubItemLink(c.care.url)!
-        access(p,c,'github.issues')
-        const fresh=await projectLookup(p,c,'github.issues',{number:target.number,expectedRepository:target.repo},signal,undefined,projectResources)
-        access(p,c,'github.issues')
-        recordCareRead(p,c,fresh)
-      } catch { /* The scheduled watch retains its own retry and authorization. */ }
-    }
-    result.summary ||=
-      d.category +
-      ' · ' +
-      (t.startsWith('memory.') && t !== 'memory.search'
-        ? 'Memory saved'
-        : 'Completed')
+    checkToolBudget(inv, allowance)
+    joinQueue(inv, abort, waiting)
+    while (!claimSlot(inv, abort, waiting)) await nextTurn(inv)
+    parseToolInput(inv)
+    if (await toolHandler(t)(inv) === 'settled') return result
+    await recordUse(inv)
   } catch (e) {
-    const ended = !(e instanceof KitError) && e instanceof Error && !signal.aborted
-      ? e.message === 'Work instructions changed or cancellation was requested' ? 'changed' : e.message === 'Run stopped' ? 'stopped' : undefined : undefined
-    if (e instanceof KitError) deniedReason=e.reason
-    runtimeFault = !signal.aborted && !(e instanceof KitError) && !ended
-    if (t==='team.consult' && !signal.aborted) {
-      handoffReason = e instanceof KitError ? e.handoffReason : inConsultation ? 'runtime-fault' : undefined
-    }
-    result.outcome = signal.aborted
-      ? browserReceipt || sentryWrite || chromeAction || windowInput || t === 'computer.terminal' || t === 'desktop.app' && ['press','fill','send'].includes((input as Row)?.action) ? 'unknown' : 'cancelled'
-      : e instanceof KitError
-        ? e.outcome
-        : ended === 'changed' && t !== 'team.consult' ? 'stale' : 'failed'
-    result.summary = signal.aborted
-      ? result.outcome==='unknown' ? ((t==='desktop.app' || t==='computer.chrome' || t==='computer.window') ? 'Desktop action interrupted. Inspect the destination before trying again.' : t==='computer.terminal' ? 'Command interrupted. Inspect the destination before trying again.' : sentryWrite ? 'Sentry write interrupted. Inspect the destination before trying again.' : 'Preview interrupted. Inspect the destination before retrying the action.') : 'Call cancelled or timed out.'
-      : e instanceof KitError
-        ? e.message
-        : ended === 'changed' ? 'The owner sent new instructions, so this turn is over and nothing ran. Stop calling tools and end the turn; the next turn starts with the new message.'
-        : ended === 'stopped' ? 'This run was stopped, paused or cancelled, so nothing ran. Stop calling tools and end the turn.'
-        : (t.startsWith('skills.') || t==='sessions.inspect' || t==='apps.improve' || t==='workshop.onboard') && e instanceof Error ? scrub(e.message) : 'Provider unavailable. Inspect the source, runtime, or provider settings and retry.'
-    if (t === 'github.issue_update' && result.outcome === 'stale' && c.actor === 'agent' && ['comment','review','line_comment'].includes((input as Row)?.action)) {
-      const target = githubItemLink((input as Row).target)
-      if (target?.kind === 'PR')
-        p.run("update segments set manifest=json_set(manifest,'$.pendingReview',?) where id=? and thread=?",target.url,c.run,c.session)
-    }
-    if (result.outcome==='stale' && recordSourceFailure(p,c,key,t,e))
-      result.summary += ' To wait for this approved homebase, use team.ask_owner with sourceBlocker set to this invocation ID.'
-    result.data = null
-    result.artifacts = []
-    result.provenance = []
-    p.run('delete from kit_evidence where invocation=?', key)
+    explainFailure(inv, e)
   } finally {
-    const prConnection = t === 'github.pull_request' && (result.outcome === 'ok' ||
-      (input != null && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).length === 0))
-    if ((t==='github.create_issue'||t==='github.issue_update'||t==='github.issues'||prConnection||t==='github.repository'||t==='npm.trust'||(t==='github.watch' && (input as Row)?.action==='start')) && ['ok','failed','setup_required'].includes(result.outcome) && settings.revision===p.one('select revision from kit_settings').revision)
-      p.run("insert into kit_integrations(tool,target,revision,checked,health,detail) values(?,'',?,?,?,?) on conflict(tool) do update set checked=excluded.checked,health=excluded.health,detail=excluded.detail",t,randomUUID(),Date.now(),result.outcome,result.summary)
-    if (integrationRevision && ['ok','failed','setup_required'].includes(result.outcome))
-      p.run('update kit_integrations set checked=?, health=?, detail=? where tool=? and revision=?', Date.now(),result.outcome,result.summary,t,integrationRevision)
-    if (sentryWrite) p.run("update kit_receipts set result=? where kind='sentry.mcp' and member=? and session=? and root=? and token=?",
-      result.outcome,c.member,c.session,c.root,key)
-    if(browserReceipt)p.run("update kit_receipts set result=? where kind='browser.verify' and member=? and session=? and root=? and token=?",result.outcome,c.member,c.session,c.root,browserReceipt)
-    if(isCoding(t)){
-      if(settings.revision===p.one('select revision from kit_settings').revision && ['failed','setup_required'].includes(result.outcome))rememberHealth(p,t,result.outcome==='setup_required'?'setup required':'failed',result.summary)
-      if(c.actor==='agent'){
-        const segment=p.rows('select task from segments where id=? and thread=?',c.run,c.session)[0]
-        if(segment){
-          if(result.outcome==='waiting_for_authorization'){
-            const edit=result.data as Row
-            p.tx(()=>{
-              p.run("insert into operations values(?,?, 'coding.edit',?, 'pending')",key,segment.task,JSON.stringify({path:edit.path,base:edit.base,target:edit.target,fingerprint:edit.fingerprint}))
-              p.event(c.session,segment.task,c.member,'approval',{id:key})
-            })
-          }else p.event(c.session,segment.task,c.member,'coding_tool',{id:key,tool:t,summary:result.summary,outcome:result.outcome})
-        }
-      }
-    }
     running.delete(key)
     queued.delete(key)
-    for(const entry of queued.values())if(entry.p===p || t==='desktop.verify')entry.wake()
-    p.tx(() => {
-      const finished = Date.now()
-      if (chromeObservation && result.outcome === 'ok')
-        p.run("insert into kit_chrome_receipts values(?,'observation',?,?)",key,chromeObservation.ref,chromeObservation.target)
-      if (windowObservation && result.outcome === 'ok')
-        p.run("insert into kit_window_receipts values(?,'observation',?,?)",key,windowObservation.ref,windowObservation.target)
-      if (desktopReadback && (result.outcome === 'ok' || result.outcome === 'unknown' ||
-          (t==='computer.window' && (input as Row)?.action==='wait_for' && result.outcome==='failed'))) {
-        const {id,ref,target,table} = desktopReadback
-        p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome,evidence)
-          select ?,actor,member,profile,session,run,root,tool,provider,config,?,?,'ok','[]' from kit_activity where id=?`,id,finished,finished,key)
-        p.run(`insert into ${table} values(?,'observation',?,?)`,id,ref,target)
-      }
-      const provenance = t==='desktop.app' && c.nativeXHandoff?.chief && (input as Row)?.action==='send'
-        ? [...result.provenance,'chief-native-x/send'] : result.provenance
-      p.run('insert or replace into kit_provenance values(?,?)', key, JSON.stringify(provenance))
-      p.run('update kit_activity set finished=?,outcome=?,evidence=? where id=?',
-        finished, result.outcome, JSON.stringify(result.artifacts), key)
-      if (c.actor==='agent' && result.outcome==='ok' && result.data!=null &&
-        goalReceiptTool(t,input as Row)) {
-        const task = p.rows('select s.task from segments s join durable_goal_tasks g on g.task=s.task where s.id=? and s.thread=?',c.run,c.session)[0]?.task
-        if (task) captureGoalReceipt(p,task,c.session,c.run,key,c.member,finished+settings.retention*86400000,t,input as Row,result.data)
-      }
-      if (result.outcome === 'ok' && c.actor === 'agent' && !c.externalConversation && sentryOutcomes.length &&
-          p.rows(`select 1 from kit_integrations where tool=? and revision=?
-            and not exists(select 1 from segments s join routine_runs x on x.task=s.task
-              join routines r on r.id=x.routine where s.id=? and (r.member!=? or r.revision!=x.revision))`,
-            t, integrationRevision ?? '', c.run, c.member).length)
-        recordSentryOutcomes(p,sentryOutcomes,c.member,key)
-      if (nativeDelivery && (!nativeDelivery.recovered || result.outcome==='ok')) {
-        const verified = result.outcome==='ok' && (result.data as Row)?.submitted===true
-        const uncertain = result.outcome==='unknown' || result.outcome==='conflict' || result.outcome==='ok' && !verified
-        recordConversationDelivery(p,nativeDelivery.task,nativeDelivery.operation,
-          verified ? 'verified' : uncertain ? 'unverified' : 'blocked',
-          verified ? 'Verified the X DM in the conversation.' : uncertain ? 'X DM delivery is unconfirmed.' : 'The X DM was blocked.')
-      }
-      if (['failed','denied','conflict','limited','stale','setup_required','unknown','cancelled','review_expired'].includes(result.outcome)) {
-        const kind=result.outcome==='denied'?deniedReason ?? 'permission':result.outcome==='setup_required'?'dependency':
-          result.outcome==='unknown'?'unconfirmed': ['limited','cancelled','review_expired'].includes(result.outcome) ||
-          /timed? out|rate limit|retry after|temporar(?:y|ily)|finishing a previous turn/i.test(result.summary)
-            ? 'transient':runtimeFault?'runtime':'input'
-        p.run('insert or replace into toolkit_failures values(?,?,?)',key,kind,scrub(result.summary).slice(0,360))
-        if (input!=null) p.run('insert or replace into toolkit_failure_inputs values(?,?)',key,scrub(JSON.stringify(input)).slice(0,600))
-      }
-      if (pluginGrant && !pluginGrant.startsWith('task/') && (result.outcome==='ok' || result.outcome==='failed'))
-        recordPluginRead(p,c.member,t,pluginGrant,key,result.outcome==='ok')
-      recordAgentOperation(p,c,t,input,key,result.outcome,handoffReason)
-    })
+    settleInvocation(inv)
   }
-  return {...envelope.parse(result), ...((result.outcome==='ok' || (t==='computer.chrome' && !!desktopReadback && result.outcome==='unknown')) && visualImage ? {visualImage} : {})}
+  return {...envelope.parse(result), ...((result.outcome==='ok' || (t==='computer.chrome' && !!inv.desktopReadback && result.outcome==='unknown')) && inv.visualImage ? {visualImage:inv.visualImage} : {})}
 }
 function reconfigure(p: Pack, member?: string, resource?: string) {
   p.run('update kit_settings set revision=revision+1')
