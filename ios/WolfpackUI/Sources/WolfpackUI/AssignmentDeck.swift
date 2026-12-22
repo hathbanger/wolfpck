@@ -435,8 +435,8 @@ struct AssignmentCard: View {
             Spacer(minLength: 0)
             if !handedOff, handOff != nil, item.taskID != nil, tone == .input || tone == .attention {
                 Button {
-                    composing = true
-                    showsDetails = true
+                    guard !showsDetails else { return }
+                    perform("handoff") { try await sendToWorkshop(note: nil) }
                 } label: {
                     ViewThatFits(in: .horizontal) {
                         Label("Hand off to Workshop", systemImage: "arrow.triangle.turn.up.right.diamond")
@@ -447,9 +447,19 @@ struct AssignmentCard: View {
                     .frame(minHeight: 40)
                     .background(palette.canvas, in: Capsule())
                     .overlay { Capsule().strokeBorder(palette.line) }
+                    .opacity(pending == "handoff" ? 0 : 1)
+                    .overlay {
+                        if pending == "handoff" { ProgressView().controlSize(.small) }
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(WorkshopPressStyle(hold: composeHandoff))
                 .foregroundStyle(palette.ink)
                 .accessibilityLabel("Hand off to Workshop")
+                .accessibilityHint("Sends immediately. Touch and hold to add a note.")
+                .accessibilityValue(pending == "handoff" ? "Sending" : "")
+                .accessibilityAction(named: "Hand off with a note", composeHandoff)
                 .accessibilityIdentifier("assignment-handoff-" + item.id)
             }
         }
@@ -457,6 +467,18 @@ struct AssignmentCard: View {
         .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
         .foregroundStyle(palette.quiet)
         .disabled(pending != nil)
+    }
+
+    private func composeHandoff() {
+        guard pending == nil, !handedOff, !showsDetails else { return }
+        composing = true
+        showsDetails = true
+    }
+
+    private func sendToWorkshop(note: String?) async throws {
+        guard !handedOff, let task = item.taskID, let handOff else { return }
+        try await handOff(task, note)
+        handedOffAssignments.insert(item.id)
     }
 
     private var handOffComposer: some View {
@@ -473,11 +495,22 @@ struct AssignmentCard: View {
                 .background(palette.canvas, in: RoundedRectangle(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line) }
             choice("Send to Workshop", primary: true, key: "handoff") {
-                guard let task = item.taskID, let handOff else { return }
                 let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
-                try await handOff(task, text.isEmpty ? nil : text)
-                handedOffAssignments.insert(item.id)
+                try await sendToWorkshop(note: text.isEmpty ? nil : text)
             }
+        }
+    }
+
+    private func perform(_ key: String, run: @escaping () async throws -> Void) {
+        guard pending == nil else { return }
+        pending = key
+        error = nil
+        Task {
+            defer { pending = nil }
+            do {
+                try await run()
+                showsDetails = false
+            } catch { self.error = error.localizedDescription }
         }
     }
 
@@ -485,16 +518,7 @@ struct AssignmentCard: View {
                         run: @escaping () async throws -> Void) -> some View {
         let busy = pending == key
         return Button {
-            guard pending == nil else { return }
-            pending = key
-            error = nil
-            Task {
-                defer { pending = nil }
-                do {
-                    try await run()
-                    showsDetails = false
-                } catch { self.error = error.localizedDescription }
-            }
+            perform(key, run: run)
         } label: {
             HStack(spacing: 10) {
                 Text(title)
@@ -524,6 +548,23 @@ struct AssignmentCard: View {
     private func markdown(_ text: String) -> Text {
         Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
              ?? AttributedString(text))
+    }
+}
+
+/// A hold owns the touch through release. A drag must fail both gestures so
+/// the deck can change cards without handing off either assignment.
+private struct WorkshopPressStyle: PrimitiveButtonStyle {
+    let hold: () -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .gesture(LongPressGesture().exclusively(before: TapGesture()).onEnded { result in
+                switch result {
+                case .first: hold()
+                case .second: configuration.trigger()
+                }
+            })
+            .accessibilityAction { configuration.trigger() }
     }
 }
 

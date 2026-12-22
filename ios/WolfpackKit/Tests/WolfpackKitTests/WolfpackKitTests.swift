@@ -230,6 +230,20 @@ final class WolfpackKitTests: XCTestCase {
         }
     }
 
+    func testWorkshopHandoffOmitsTheNoteUnlessProvided() async throws {
+        let (client, _) = client(SessionTokens(access: access("a"), refresh: "r1"))
+        StubProtocol.handler = { _ in (200, self.json(["result": ["handoff": "receipt"]])) }
+        _ = try await client.unlock()
+        try await client.handOffAssignment(pack: "p1", task: "blocked", note: nil)
+        try await client.handOffAssignment(pack: "p1", task: "waiting", note: "Check the log.")
+        let requests = StubProtocol.requests.map(body)
+        XCTAssertEqual(requests.compactMap { $0["action"] as? String }, ["handOffAssignment", "handOffAssignment"])
+        XCTAssertEqual(requests.compactMap { $0["args"] as? [String: String] }, [
+            ["pack": "p1", "task": "blocked"],
+            ["pack": "p1", "task": "waiting", "note": "Check the log."],
+        ])
+    }
+
     func testHandoffSendsAReferenceToTheOriginalChatEvent() async throws {
         let (client, _) = client(SessionTokens(access: access("a"), refresh: "r1"))
         StubProtocol.handler = { _ in (200, self.json(["result": "destination-message"])) }

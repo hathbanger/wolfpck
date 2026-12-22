@@ -137,6 +137,8 @@ When stuck work needs you, **Pack Home → Team** shows **Clear the deck · N ne
 
 In a one-on-one chat, tap the assignments summary above the messages to see one card at a time. Swipe left for the next assignment, swipe right for the previous one, or use the arrows. Browsing leaves every task unchanged. Tap **Details** for the full text and answer choices, or the history icon for **Work updates**.
 
+Tap **Hand off to Workshop** on an assignment card to send it immediately without a note. Touch and hold the same button to add an optional note, then choose **Send to Workshop** or **Not now**. VoiceOver offers **Hand off with a note** in the Actions rotor.
+
 **Work → Needs attention** opens interrupted replies and blocked tasks in their chats. Use **Retry reply** or **Resume task** on the failure, with your current draft still in the composer.
 
 Tap **+** on a task’s activity line to redirect that task. Chat keeps your separate message draft. The activity line shows when Wolfpack saves the instruction and when the worker picks it up. If the server response drops, **Check delivery** looks for a receipt without sending a second instruction.
