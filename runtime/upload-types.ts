@@ -4,6 +4,9 @@ export const attachmentTypes: Record<string, string> = {
   jpeg: 'image/jpeg',
   webp: 'image/webp',
   gif: 'image/gif',
+  m4a: 'audio/mp4',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
   pdf: 'application/pdf',
   txt: 'text/plain',
   md: 'text/markdown',
@@ -42,7 +45,7 @@ export const designTextLimit = 24 * 1024
 
 export function designFileType(name: string) {
   const type = attachmentType(name)
-  if (type === 'application/pdf' || type === 'image/gif')
+  if (type === 'application/pdf' || type === 'image/gif' || type.startsWith('audio/') || type.startsWith('video/'))
     throw Error('Choose PNG, JPEG, WebP, or UTF-8 text references for the builder.')
   return type
 }
@@ -68,7 +71,7 @@ export function attachmentType(name: string) {
     attachmentTypes[extension]
   if (!type)
     throw Error(
-      'Choose images, PDFs, text, Markdown, data or source-code files.',
+      'Choose images, M4A, MP4, MOV, PDFs, text, Markdown, data or source-code files.',
     )
   return type
 }

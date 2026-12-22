@@ -95,13 +95,15 @@ Tap the chat title to open **Switch chat**. Give a new group an optional name. T
 
 ## Attachments
 
-Use **+ → Add files** for PDFs, text, Markdown, data, source files, or images from Files. **Add photos** selects from your photo library. Preview or remove attachments before sending. Tap a document in chat to read it or save the original to Files. Text attachments supply an excerpt to the agent. PDF attachments can be opened in chat and saved to Files.
+Tap **+** and choose **View Library** to pick photos and videos without granting access to the rest of your library. **Show Recents** lets you grant access to selected photos or your library for the scrolling preview. Tap thumbnails in order, then **Add**. Use the camera tile for a photo, **Record an Audio Clip** for a voice recording or **Record a Video Clip** for a short video.
 
-If you’ve copied an image, choose **+ → Paste** to attach it to the current draft.
+**Upload a File** accepts images, M4A, MOV, MP4, PDFs, text, Markdown, data and source files. A message can have up to eight attachments, 5 MB each and 12 MB total. Tap a clip to play it or a document to read it. Both can be saved to Files. Agents receive text excerpts and images. A clip is stored for playback without an automatic transcript.
+
+**Recent Files** reuses a file from this chat. In owner chats with Wolfpages, **Recent Canvases** inserts a link to a page from the conversation. Tap the handle or swipe up for the other composer actions, including **Paste** for copied images.
 
 Unsent text and attachments stay with their chat when you switch wolves or reopen Wolfpack. Remove an attachment from the composer to discard that draft copy.
 
-Choose **Expand draft** from the composer’s plus menu, or tap the expand arrow beside a long draft. **Done** returns to the composer with your edits, reply quote, recipient, and attachments ready to send.
+Swipe up in the plus menu and choose **Expand draft**, or tap the expand arrow beside a long draft. **Done** returns to the composer with your edits, reply quote, recipient, and attachments ready to send.
 
 The composer keeps your quoted reply, selected group recipient, and attachments above the message field. Tap a thumbnail to preview it or use its remove button to take it out of the draft.
 

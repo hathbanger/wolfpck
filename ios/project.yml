@@ -50,6 +50,10 @@ targets:
         NSUserActivityTypes: [INSendMessageIntent]
         UILaunchScreen: {}
         NSFaceIDUsageDescription: Wolfpack uses Face ID to unlock your session and sign in with your passkey.
+        NSPhotoLibraryUsageDescription: Show recent photos and videos so you can choose what to attach to your message.
+        NSCameraUsageDescription: Take a photo or record a video clip to attach to your message.
+        NSMicrophoneUsageDescription: Record an audio clip or include sound in a video you attach to a message.
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:
       base:

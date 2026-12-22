@@ -20,12 +20,20 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo or record a video clip to attach to your message.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Wolfpack uses Face ID to unlock your session and sign in with your passkey.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record an audio clip or include sound in a video you attach to a message.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Show recent photos and videos so you can choose what to attach to your message.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INSendMessageIntent</string>
 	</array>
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

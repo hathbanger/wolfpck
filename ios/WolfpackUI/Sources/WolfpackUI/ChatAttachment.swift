@@ -30,7 +30,11 @@ public struct WolfpackChatAttachment: Identifiable, Equatable, Sendable, Codable
     var isImage: Bool { type.hasPrefix("image/") }
     var isPDF: Bool { type == "application/pdf" }
     var isMarkdown: Bool { type == "text/markdown" }
-    var icon: String { isImage ? "photo" : isPDF ? "doc.richtext" : "doc.text" }
+    var isClip: Bool { type.hasPrefix("video/") || type.hasPrefix("audio/") }
+    var icon: String {
+        if isClip { return type.hasPrefix("audio/") ? "waveform" : "video" }
+        return isImage ? "photo" : isPDF ? "doc.richtext" : "doc.text"
+    }
     var fileExtension: String { (name as NSString).pathExtension.lowercased() }
     var exportType: UTType { UTType(filenameExtension: fileExtension) ?? UTType(mimeType: type) ?? .data }
     static let exportTypes = [.data] + types.keys.sorted().compactMap { UTType(filenameExtension: $0) }
@@ -48,6 +52,7 @@ public struct WolfpackChatAttachment: Identifiable, Equatable, Sendable, Codable
     // Keep in sync with runtime/upload-types.ts. The server verifies contents and names.
     private static let types: [String: String] = [
         "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif",
+        "m4a": "audio/mp4", "mp4": "video/mp4", "mov": "video/quicktime",
         "pdf": "application/pdf", "txt": "text/plain", "md": "text/markdown", "csv": "text/csv", "json": "application/json",
         "yaml": "text/plain", "yml": "text/plain", "ts": "text/plain", "tsx": "text/plain", "js": "text/plain",
         "jsx": "text/plain", "css": "text/plain", "py": "text/plain", "rs": "text/plain", "go": "text/plain",
@@ -84,7 +89,7 @@ public struct WolfpackChatAttachment: Identifiable, Equatable, Sendable, Codable
 
         var errorDescription: String? {
             switch self {
-            case .unsupported: "Choose photos, PDFs, Markdown, text, data, or source files."
+            case .unsupported: "Choose photos, M4A, MP4, MOV, PDFs, Markdown, text, data, or source files."
             case .unreadable: "This file couldn’t be opened."
             case .tooLarge: "Choose files up to 5 MB each and 12 MB total."
             case .tooMany: "Choose up to eight attachments per message."

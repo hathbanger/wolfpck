@@ -88,7 +88,9 @@ struct ChatDocumentReader: View {
     }
 
     @ViewBuilder private func preview(_ data: Data) -> some View {
-        if file.isPDF {
+        if file.isClip {
+            ChatClipPlayer(data: data, fileExtension: file.fileExtension)
+        } else if file.isPDF {
             if let document = pdf, !document.isLocked, document.pageCount > 0 {
                 AttachmentPDF(document: document, background: UIColor(palette.canvas))
             } else {

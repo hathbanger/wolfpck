@@ -1,4 +1,3 @@
-import PhotosUI
 import UniformTypeIdentifiers
 import SwiftUI
 import WolfpackKit
@@ -429,11 +428,7 @@ public struct WolfpackChat: View {
     @Environment(\.scenePhase) private var scenePhase
     @Binding private var composerDraft: WolfpackChatDraft
     @State private var chatWidth: CGFloat = 0
-    @State private var photoItems: [PhotosPickerItem] = []
-    @State private var pastedPhotos: [NSItemProvider] = []
-    @State private var showsPhotoPicker = false
-    @State private var fileURLs: [URL] = []
-    @State private var showsFilePicker = false
+    @State private var pendingImport: ChatImport?
     @State private var loadingAttachments = false
     @State private var attachmentError: String?
     @State private var openContent: ChatContentPreview?
@@ -780,29 +775,29 @@ public struct WolfpackChat: View {
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             messageSaveFeedback = nil
         }
-        .photosPicker(isPresented: $showsPhotoPicker, selection: $photoItems,
-                      maxSelectionCount: max(1, WolfpackChatAttachment.maxCount - composerDraft.attachments.count), selectionBehavior: .ordered,
-                      matching: .images, preferredItemEncoding: .current)
-        .task(id: photoItems) {
-            await preparePhotos(photoItems) { item in
-                guard let data = try await item.loadTransferable(type: Data.self) else {
-                    throw WolfpackChatAttachment.PhotoError.unreadable
+        .task(id: pendingImport?.id) {
+            guard let request = pendingImport else { return }
+            loadingAttachments = true
+            attachmentError = nil
+            defer {
+                if pendingImport?.id == request.id {
+                    loadingAttachments = false
+                    pendingImport = nil
                 }
-                return data
             }
-            if !Task.isCancelled { photoItems = [] }
-        }
-        .task(id: pastedPhotos) {
-            await preparePhotos(pastedPhotos, load: WolfpackChatAttachment.pastedPhotoData)
-            if !Task.isCancelled { pastedPhotos = [] }
-        }
-        .fileImporter(isPresented: $showsFilePicker, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): fileURLs = urls
-            case .failure(let error): attachmentError = error.localizedDescription
+            do {
+                let initial = composerDraft
+                let result = try await request.prepare(for: initial)
+                guard pendingImport?.id == request.id, initial.attachments == composerDraft.attachments else { return }
+                // The owner can keep typing while Photos downloads a selection.
+                var updated = composerDraft
+                updated.attachments = result.attachments
+                updated.nextPhotoNumber = result.nextPhotoNumber
+                composerDraft = updated
+            } catch {
+                if !Task.isCancelled { attachmentError = error.localizedDescription }
             }
         }
-        .task(id: fileURLs) { await prepareFiles() }
         .sheet(isPresented: $showsHiddenMessages) {
             NavigationStack {
                 List {
@@ -912,12 +907,12 @@ public struct WolfpackChat: View {
             menuContents(menu, palette: palette)
         })
         .background {
-            if chatMenu != nil || showsPhotoPicker || showsFilePicker || showsHiddenMessages || showsDraftEditor || designReview != nil || showsWorkUpdates {
+            if chatMenu != nil || showsHiddenMessages || showsDraftEditor || designReview != nil || showsWorkUpdates {
                 NavigationPanExclusion().allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .transformEnvironment(\.chatGesturesCovered) {
-            $0 = $0 || chatMenu != nil || showsPhotoPicker || showsFilePicker || showsWorkUpdates
+            $0 = $0 || chatMenu != nil || showsWorkUpdates
         }
         .onChange(of: showsMembers) { _, open in
             if open {
@@ -930,6 +925,9 @@ public struct WolfpackChat: View {
         }
         .onChange(of: member.id) { _, _ in
             activityID = nil
+            pendingImport = nil
+            loadingAttachments = false
+            chatMenu = nil
             attachmentError = nil
             followsLatest = true
             restoreComposerFocus = false
@@ -1092,7 +1090,7 @@ public struct WolfpackChat: View {
 
     private var canRestoreComposerFocus: Bool {
         restoreComposerFocus && canSend && scenePhase == .active
-            && !choosingGroupRecipient && !showsPhotoPicker && !showsFilePicker
+            && !choosingGroupRecipient
             && openContent == nil && chatMenu == nil && instructionTarget == nil && !showsDraftEditor
             && !showsMembers && !showsPackPicker && !showsSearch && !showsGroupRoom
     }
@@ -2360,66 +2358,13 @@ public struct WolfpackChat: View {
         .accessibilityLabel(label)
     }
 
-    private func preparePhotos<Item>(_ items: [Item], load: @MainActor (Item) async throws -> Data) async {
-        guard !items.isEmpty, !loadingAttachments else { return }
-        loadingAttachments = true
-        attachmentError = nil
-        defer { if !Task.isCancelled { loadingAttachments = false } }
-        do {
-            guard items.count <= remainingAttachmentCount else { throw WolfpackChatAttachment.ImportError.tooMany }
-            var prepared: [WolfpackChatAttachment] = []
-            var bytes = remainingAttachmentBytes
-            for item in items {
-                try Task.checkCancellation()
-                let data = try await load(item)
-                let number = composerDraft.nextPhotoNumber + prepared.count
-                let photo = try await Task.detached(priority: .userInitiated) {
-                    try WolfpackChatAttachment.preparePhoto(data, number: number)
-                }.value
-                bytes -= photo.data?.count ?? 0
-                guard bytes >= 0 else { throw WolfpackChatAttachment.ImportError.tooLarge }
-                prepared.append(photo)
-            }
-            try Task.checkCancellation()
-            var updated = composerDraft
-            updated.attachments.append(contentsOf: prepared)
-            updated.nextPhotoNumber += prepared.count
-            composerDraft = updated
-        } catch {
-            if !Task.isCancelled { attachmentError = error.localizedDescription }
-        }
-    }
-
     private var remainingAttachmentCount: Int { WolfpackChatAttachment.maxCount - composerDraft.attachments.count }
 
-    private var remainingAttachmentBytes: Int {
-        WolfpackChatAttachment.maxBatchBytes - composerDraft.attachments.reduce(0) { $0 + ($1.size ?? 0) }
-    }
-
-    private func prepareFiles() async {
-        let urls = fileURLs
-        guard !urls.isEmpty else { return }
+    private func importItems(_ items: [ChatImport.Item]) {
+        guard canSend, !savingDraft, !loadingAttachments, pendingImport == nil, !items.isEmpty else { return }
+        chatMenu = nil
         loadingAttachments = true
-        attachmentError = nil
-        defer { if !Task.isCancelled { loadingAttachments = false; fileURLs = [] } }
-        do {
-            guard urls.count <= remainingAttachmentCount else { throw WolfpackChatAttachment.ImportError.tooMany }
-            let limit = remainingAttachmentBytes
-            let files = try await Task.detached(priority: .userInitiated) {
-                var remaining = limit
-                var files: [WolfpackChatAttachment] = []
-                for url in urls {
-                    let file = try WolfpackChatAttachment.prepareFile(url, remainingBytes: remaining)
-                    remaining -= file.size ?? 0
-                    files.append(file)
-                }
-                return files
-            }.value
-            try Task.checkCancellation()
-            composerDraft.attachments.append(contentsOf: files)
-        } catch {
-            if !Task.isCancelled { attachmentError = error.localizedDescription }
-        }
+        pendingImport = ChatImport(items: items)
     }
 
     private func attachmentReader(_ file: WolfpackChatAttachment, event: String?) -> (() async throws -> Data)? {
@@ -2700,8 +2645,12 @@ public struct WolfpackChat: View {
                 .background(palette.bubble, in: Circle().inset(by: 3))
             } else if canAskTeammate || canAddAttachments {
                 iconButton("Message actions", icon: "plus", palette: palette) {
-                    chatMenu = .composer
+                    if canAddAttachments {
+                        holdComposerFocus()
+                        chatMenu = .composer
+                    } else { chatMenu = .options }
                 }
+                .disabled(loadingAttachments || savingDraft)
                 .background(palette.bubble, in: Circle().inset(by: 3))
             } else if let attach = actions.attach {
                 iconButton("Add attachment", icon: "plus", palette: palette, perform: attach)
@@ -2767,49 +2716,20 @@ public struct WolfpackChat: View {
         }
     }
 
-    private func pickPhotos() {
-        holdComposerFocus()
-        showsPhotoPicker = true
-    }
-
     @ViewBuilder
     private func menuContents(_ menu: ChatMenu, palette: WolfpackPalette) -> some View {
         switch menu {
         case .composer:
-            if actions.setMessageVisibility != nil, !hiddenMessages.isEmpty {
-                menuButton("Hidden messages", icon: "eye.slash") { showsHiddenMessages = true }
+            ChatImportSheet(palette: palette, entries: entries, remaining: max(0, remainingAttachmentCount),
+                            read: actions.readAttachment, canLinkPages: actions.readOwnerPage != nil,
+                            add: importItems, link: { link in
+                chatMenu = nil
+                composerDraft.text += (composerDraft.text.isEmpty || composerDraft.text.last?.isWhitespace == true ? "" : " ") + link
+            }, close: { chatMenu = nil }) {
+                composerOptions(palette)
             }
-            if canSend && !savingDraft {
-                menuButton("Expand draft", icon: "arrow.up.left.and.arrow.down.right", action: openDraftEditor)
-            }
-            if canSend && actions.sendAttachments != nil {
-                menuButton("Add photos", icon: "photo.on.rectangle", action: pickPhotos)
-                    .disabled(loadingAttachments || remainingAttachmentCount <= 0)
-                menuButton("Add files", icon: "paperclip") {
-                    holdComposerFocus()
-                    showsFilePicker = true
-                }
-                .disabled(loadingAttachments || remainingAttachmentCount <= 0)
-                PasteButton(supportedContentTypes: [.image]) { items in
-                    chatMenu = nil
-                    pastedPhotos = items
-                }
-                .tint(palette.accent)
-                .frame(minHeight: 44)
-                .padding(.leading, 10)
-                .disabled(loadingAttachments || remainingAttachmentCount <= 0)
-                .accessibilityLabel("Paste images")
-            }
-            if let attach = actions.attach {
-                menuButton("Add attachment", icon: "paperclip", action: attach)
-            }
-            if canAskTeammate {
-                menuButton("Ask a teammate", icon: "person.2") {
-                    composerFocused = false
-                    teammateDraft = .init(text: composerDraft.text, failedID: nil)
-                }
-                .disabled(!composerDraft.attachments.isEmpty || loadingAttachments)
-            }
+        case .options:
+            composerOptions(palette)
         case .message(let message, let react):
             let quote = message.quote
             if let react {
@@ -2895,6 +2815,35 @@ public struct WolfpackChat: View {
         }
     }
 
+    @ViewBuilder private func composerOptions(_ palette: WolfpackPalette) -> some View {
+        if actions.setMessageVisibility != nil, !hiddenMessages.isEmpty {
+            menuButton("Hidden messages", icon: "eye.slash") { showsHiddenMessages = true }
+        }
+        if canSend && !savingDraft {
+            menuButton("Expand draft", icon: "arrow.up.left.and.arrow.down.right", action: openDraftEditor)
+        }
+        if canSend && actions.sendAttachments != nil {
+            PasteButton(supportedContentTypes: [.image]) { items in
+                importItems(items.map(ChatImport.Item.paste))
+            }
+            .tint(palette.accent)
+            .frame(minHeight: 44)
+            .padding(.leading, 10)
+            .disabled(loadingAttachments || remainingAttachmentCount <= 0)
+            .accessibilityLabel("Paste images")
+        }
+        if let attach = actions.attach {
+            menuButton("Add attachment", icon: "paperclip", action: attach)
+        }
+        if canAskTeammate {
+            menuButton("Ask a teammate", icon: "person.2") {
+                composerFocused = false
+                teammateDraft = .init(text: composerDraft.text, failedID: nil)
+            }
+            .disabled(!composerDraft.attachments.isEmpty || loadingAttachments)
+        }
+    }
+
     private func menuButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button {
             chatMenu = nil
@@ -2923,7 +2872,7 @@ private struct TaskInstructionTarget {
 }
 
 private enum ChatMenu {
-    case composer
+    case composer, options
     case message(ChatMessageReader.Message, react: ((String) -> Void)?)
 }
 
@@ -2947,34 +2896,42 @@ private struct ChatMenuOverlay<MenuContent: View>: ViewModifier {
             .accessibilityHidden(isOpen)
             .overlay(alignment: .bottomLeading) {
                 if let active {
-                    Color.black.opacity(palette.dark ? 0.30 : 0.16)
+                    let importing = if case .composer = active { true } else { false }
+                    Color.black.opacity(importing ? 0.59 : palette.dark ? 0.30 : 0.16)
                         .ignoresSafeArea()
                         .onTapGesture { self.active = nil }
                         .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(title(active))
-                                .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
-                                .foregroundStyle(palette.quiet)
-                                .accessibilityAddTraits(.isHeader)
-                            Spacer(minLength: 0)
-                            Button("Close actions", systemImage: "xmark") { self.active = nil }
-                                .labelStyle(.iconOnly)
-                                .frame(width: 44, height: 44)
-                        }
-                        .padding(.leading, 9)
+                    if importing {
                         menu(active)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .ignoresSafeArea(.container, edges: .bottom)
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                    } else {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(title(active))
+                                    .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
+                                    .foregroundStyle(palette.quiet)
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer(minLength: 0)
+                                Button("Close actions", systemImage: "xmark") { self.active = nil }
+                                    .labelStyle(.iconOnly)
+                                    .frame(width: 44, height: 44)
+                            }
+                            .padding(.leading, 9)
+                            menu(active)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(7)
+                        .frame(maxWidth: 290)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.line) }
+                        .shadow(color: .black.opacity(0.18), radius: 16, y: 7)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 62)
+                        .accessibilityAction(.escape) { self.active = nil }
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.96, anchor: .bottomLeading).combined(with: .opacity))
                     }
-                    .buttonStyle(.plain)
-                    .padding(7)
-                    .frame(maxWidth: 290)
-                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(palette.line) }
-                    .shadow(color: .black.opacity(0.18), radius: 16, y: 7)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 62)
-                    .accessibilityAction(.escape) { self.active = nil }
-                    .transition(reduceMotion ? .opacity : .scale(scale: 0.96, anchor: .bottomLeading).combined(with: .opacity))
                 }
             }
             .animation(reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.26, dampingFraction: 0.84), value: isOpen)
@@ -2982,7 +2939,7 @@ private struct ChatMenuOverlay<MenuContent: View>: ViewModifier {
 
     private func title(_ menu: ChatMenu) -> String {
         switch menu {
-        case .composer: "Add to message"
+        case .composer, .options: "Add to message"
         case .message: "Message actions"
         }
     }
