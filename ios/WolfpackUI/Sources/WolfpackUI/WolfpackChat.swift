@@ -1382,88 +1382,9 @@ public struct WolfpackChat: View {
         let ids = header.ids
         return Group {
             if !work.isEmpty || !updates.isEmpty || sending {
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        Button {
-                            composerFocused = false
-                            if work.isEmpty {
-                                showsWorkUpdates = true
-                            } else {
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { expandsWork.toggle() }
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "tray")
-                                    .overlay(alignment: .topTrailing) {
-                                        if header.hasWorking {
-                                            Circle().fill(palette.accent).frame(width: 6, height: 6).offset(x: 3, y: -2)
-                                        }
-                                    }
-                                Text(sending ? "Sending…" : typeSize.isAccessibilitySize ? header.title : header.label)
-                                    .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
-                                    .minimumScaleFactor(0.8)
-                                    .accessibilityLabel(sending ? "Sending" : header.label)
-                                Spacer(minLength: 4)
-                                Image(systemName: work.isEmpty ? "chevron.right" : "chevron.down")
-                                    .rotationEffect(.degrees(expandsWork && !work.isEmpty ? 180 : 0))
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("personal-work-summary")
-                        .accessibilityHint(expandsWork && !work.isEmpty ? "Hide work" : "Show work")
-                        if let first = failures.first {
-                            Button {
-                                composerFocused = false
-                                expandsWork = true
-                                selectAssignment(first.id)
-                            } label: {
-                                Text("\(failures.count) failed")
-                                    .foregroundStyle(AssignmentTone.attention.color(palette))
-                                    .fixedSize()
-                                    .frame(minHeight: 44)
-                            }
-                            .padding(.leading, 8)
-                            .accessibilityLabel("Show failed action")
-                        }
-                        if expandsWork && !updates.isEmpty && !work.isEmpty {
-                            Button {
-                                showsWorkUpdates = true
-                            } label: {
-                                Image(systemName: "clock.arrow.circlepath")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .accessibilityLabel("Work updates")
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(palette.quiet)
-                    if !work.isEmpty {
-                        AssignmentPulse(tones: header.tones, working: header.pulsing, palette: palette)
-                            .padding(.bottom, 8)
-                    }
-                    if expandsWork, let position = AssignmentDeckPosition(ids, selected: selectedAssignment, replacing: previousAssignments) {
-                        let item = work[position.index]
-                        assignmentCard(item, position: position, palette: palette)
-                            .id(item.version)
-                            .background {
-                                NavigationPanExclusion(openingOnly: true)
-                                    .padding(.leading, max(0, ChatSwipe.edgeWidth - transcriptHorizontalInset))
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                            .transition(reduceMotion ? .identity : .asymmetric(
-                                insertion: .scale(scale: 0.95, anchor: .bottom).combined(with: .opacity),
-                                removal: .opacity))
-                    }
-                }
-                .padding(.horizontal, transcriptHorizontalInset)
-                .background(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
-                .sheet(isPresented: $showsWorkUpdates) { workUpdates(updates, palette: palette) }
+                summaryPanel(work: work, failures: failures, updates: updates, sending: sending,
+                             header: header, palette: palette)
+                    .sheet(isPresented: $showsWorkUpdates) { AnyView(workUpdates(updates, palette: palette)) }
             }
         }
         .onChange(of: ids, initial: true) { previous, current in
@@ -1488,6 +1409,106 @@ public struct WolfpackChat: View {
         .onChange(of: instructionTarget?.id) { _, id in
             if id != nil { expandsWork = false }
         }
+    }
+
+    // Keep the generic view types at the sheet boundary small. On iOS 26.2
+    // resolving the whole deck and its sheet as one type overflowed the main stack.
+    private func summaryPanel(work: [WolfpackChatWorkItem], failures: [WolfpackChatWorkItem],
+                              updates: [WolfpackChatEntry], sending: Bool, header: AssignmentSummaryCache.Summary,
+                              palette: WolfpackPalette) -> AnyView {
+        let ids = header.ids
+        return AnyView(
+            VStack(spacing: 0) {
+                summaryControls(work: work, failures: failures, updates: updates, sending: sending,
+                                header: header, palette: palette)
+                if !work.isEmpty {
+                    AssignmentPulse(tones: header.tones, working: header.pulsing, palette: palette)
+                        .padding(.bottom, 8)
+                }
+                if expandsWork, let position = AssignmentDeckPosition(ids, selected: selectedAssignment, replacing: previousAssignments) {
+                    let item = work[position.index]
+                    assignmentCard(item, position: position, palette: palette)
+                        .id(item.version)
+                        .background {
+                            NavigationPanExclusion(openingOnly: true)
+                                .padding(.leading, max(0, ChatSwipe.edgeWidth - transcriptHorizontalInset))
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                        .transition(reduceMotion ? .identity : .asymmetric(
+                            insertion: .scale(scale: 0.95, anchor: .bottom).combined(with: .opacity),
+                            removal: .opacity))
+                }
+            }
+            .padding(.horizontal, transcriptHorizontalInset)
+            .background(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
+        )
+    }
+
+    private func summaryControls(work: [WolfpackChatWorkItem], failures: [WolfpackChatWorkItem],
+                                 updates: [WolfpackChatEntry], sending: Bool, header: AssignmentSummaryCache.Summary,
+                                 palette: WolfpackPalette) -> AnyView {
+        AnyView(
+            HStack(spacing: 0) {
+                Button {
+                    composerFocused = false
+                    if work.isEmpty {
+                        showsWorkUpdates = true
+                    } else {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { expandsWork.toggle() }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "tray")
+                            .overlay(alignment: .topTrailing) {
+                                if header.hasWorking {
+                                    Circle().fill(palette.accent).frame(width: 6, height: 6).offset(x: 3, y: -2)
+                                }
+                            }
+                        Text(sending ? "Sending…" : typeSize.isAccessibilitySize ? header.title : header.label)
+                            .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
+                            .minimumScaleFactor(0.8)
+                            .accessibilityLabel(sending ? "Sending" : header.label)
+                        Spacer(minLength: 4)
+                        Image(systemName: work.isEmpty ? "chevron.right" : "chevron.down")
+                            .rotationEffect(.degrees(expandsWork && !work.isEmpty ? 180 : 0))
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("personal-work-summary")
+                .accessibilityHint(expandsWork && !work.isEmpty ? "Hide work" : "Show work")
+                if let first = failures.first {
+                    Button {
+                        composerFocused = false
+                        expandsWork = true
+                        selectAssignment(first.id)
+                    } label: {
+                        Text("\(failures.count) failed")
+                            .foregroundStyle(AssignmentTone.attention.color(palette))
+                            .fixedSize()
+                            .frame(minHeight: 44)
+                    }
+                    .padding(.leading, 8)
+                    .accessibilityLabel("Show failed action")
+                }
+                if expandsWork && !updates.isEmpty && !work.isEmpty {
+                    Button {
+                        showsWorkUpdates = true
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 16, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Work updates")
+                }
+            }
+            .buttonStyle(.plain)
+            .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .foregroundStyle(palette.quiet)
+        )
     }
 
     private func selectAssignment(_ id: String) {
