@@ -10,7 +10,7 @@ import { Pack } from '../runtime/store.ts'
 import { toolkitCommand } from '../runtime/toolkit/host.ts'
 import { mountedRoot, tick } from '../runtime/toolkit/sources.ts'
 
-test('explicit homebase approval repairs a device number change without replacing the source', async (t) => {
+test('explicit homebase approval repairs a device number change it cannot verify, without replacing the source', async (t) => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'wolf-homebase-reapproval-')))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const packs = join(dir, 'profile', 'packs')
@@ -35,7 +35,7 @@ test('explicit homebase approval repairs a device number change without replacin
       member: member(thread), tool: 'source.read', input: { source: id, path: 'README.md', hash: indexed },
     })
     const device = source().device
-    pack.run('update kit_sources set device=? where id=?', device + 1, id)
+    pack.run('update kit_sources set device=?,birth=null where id=?', device + 1, id)
     await assert.rejects(mountedRoot(pack, source()), /mount was replaced/)
     assert.equal((await read(ownerThread)).outcome, 'stale')
     assert.equal(await approve(), id)

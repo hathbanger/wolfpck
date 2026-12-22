@@ -24,6 +24,7 @@ import { seatSchema } from './council-seat.ts'
 import { packResidentSchema } from './pack-resident.ts'
 import { assignmentDisplayTitle } from './assignment-title.ts'
 import { claimConversationWork, conversationHasUnconfirmedEffects, conversationSchema, finishConversationWork, obsoleteConversationAttempt, reconcileConversationCancellation, switchWaitingConversationWork } from './conversation-work.ts'
+import { noteRestart } from './restart-recovery.ts'
 import { taskInboxSchema } from './task-inbox.ts'
 import { watchSignalSchema } from './watch-signals.ts'
 import { ensurePageAccessColumns, pageSchema } from './pages.ts'
@@ -894,6 +895,7 @@ export class Pack {
       this.run("update operations set state='unknown' where state='executing'")
       this.run(`update conversation_deliveries set state='unverified',detail='X DM delivery is unconfirmed.',updated=?
         where state='waiting' and operation glob 'x-dm/*'`, Date.now())
+      noteRestart(this)
       // Charge elapsed time conservatively on recovery. Never replay interrupted provider requests.
       for (const t of this.rows("select * from tasks where state='running'")) {
         const pending = this.rows(`select 1 from swarm_wakes w join roots r on r.id=?

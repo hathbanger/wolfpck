@@ -5,7 +5,19 @@ export type Migration = {
   after?: readonly string[]
 }
 
-export const migrations: Record<string, Migration> = {}
+export const migrations: Record<string, Migration> = {
+  'restart-interruptions': {
+    up(p) {
+      p.db.exec(`create table restart_interruptions(task text not null references tasks, epoch integer not null,
+        at integer not null, outcome text, primary key(task,epoch))`)
+    },
+  },
+  'source-birth-identity': {
+    up(p) {
+      p.db.exec('alter table kit_sources add column birth text')
+    },
+  },
+}
 
 export function migrationOrder(list: Record<string, Migration>): string[] {
   const ordered: string[] = [], state = new Map<string, 'visiting' | 'done'>()

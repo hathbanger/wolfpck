@@ -1796,6 +1796,10 @@ test('Workshop reports typed tool failures per member and target and settles the
   assert.equal((await invoke(p, b, 'memory.write', { visibility: 'shared', kind: 'decision' })).outcome, 'failed')
   p.db.exec("create trigger fixture_fault before insert on kit_memory begin select raise(abort,'PRIVATE_RUNTIME_ERROR'); end")
   assert.equal((await save(b)).outcome, 'failed')
+  pump()
+  assert.equal(byClass()['memory.write:runtime:Forge'].taskState ?? null, null, 'one failure is recorded, not investigated')
+  assert.equal((await save(b)).outcome, 'failed')
+  assert.equal((await save(b)).outcome, 'failed')
   receipt(a, 'computer.terminal', terminal, 'unknown', 'unconfirmed')
   receipt(a, 'index.status', {}, 'unknown', 'unconfirmed')
   const fullScope = receipt(a, 'computer.run', terminal, 'ok')
@@ -1862,7 +1866,7 @@ test('Workshop reports typed tool failures per member and target and settles the
   const states = Object.fromEntries(operationalActivity(workshop, p.id).problems.map(x => [`${x.operation}:${x.class}:${x.occurrences}`, [x.state, x.taskState ?? null]]))
   assert.deepEqual(states, {
     'knowledge.search:transient:3': ['recovered', 'cancelled'], 'knowledge.search:transient:1': ['open', null],
-    'memory.write:runtime:1': ['recovered', 'completed'], 'index.status:unconfirmed:1': ['recovered', null],
+    'memory.write:runtime:3': ['recovered', 'completed'], 'index.status:unconfirmed:1': ['recovered', null],
     'memory.write:grant:1': ['recovered', null], 'computer.terminal:unconfirmed:1': ['open', null], 'computer.run:unverified:1': ['open', null],
   })
   assert.deepEqual(inboxUpdates(workshop).map(u => u.title), ['memory.write recovered'])
@@ -2003,4 +2007,46 @@ test('the Workshop janitor expires stalled reviews and replays whose watch ended
   assert.deepEqual(sweepStaleWorkshopQueues(w, packs, now + 3600001), { reviews: 0, replays: 1 })
   assert.deepEqual([live, working].map(state), ['expired', 'assigned'])
   assert.equal(w.one('select count(*) n from dexter_watch_recoveries').n, 2)
+})
+
+test('one investigation covers a repeated runtime fault, and recovery closes it and its question', async t => {
+  const { pack: p, w, thread } = fixture(t)
+  setAutonomy(w, p, true)
+  const id = p.message(thread, 'Read the pull requests')
+  const task = p.claim()!
+  assert.equal(task.id, id)
+  const run = randomUUID()
+  p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)', run, thread, id, '{}')
+  const c = agentPrincipal(p, task, run)
+  const call = (target: number, outcome: string) => p.tx(() => {
+    const key = randomUUID()
+    p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome,evidence)
+      values(?,'agent',?,'default',?,?,?,'github.pull_request','native',0,?,null,'running','[]')`, key, c.member, c.session, c.run, c.root, Date.now())
+    recordInvocationScope(p, c, 'github.pull_request', { target }, key)
+    p.run('update kit_activity set finished=?,outcome=? where id=?', Date.now(), outcome, key)
+    if (outcome !== 'ok') p.run('insert into toolkit_failures values(?,?,?)', key, 'runtime', 'Provider unavailable')
+  })
+  const investigations = () => w.rows('select t.* from dexter_investigations i join tasks t on t.id=i.task')
+  call(1, 'failed'); call(2, 'failed')
+  pumpFeed(w, p)
+  assert.equal(investigations().length, 0)
+  for (const target of [3, 4, 5, 6]) call(target, 'failed')
+  pumpFeed(w, p)
+  assert.equal(investigations().length, 1)
+  assert.equal(w.rows('select 1 from dexter_problems where task=?', investigations()[0].id).length, 6)
+
+  w.run("update tasks set state='waiting_for_input' where id=?", investigations()[0].id)
+  w.askOwner(investigations()[0], 'Will you approve this?')
+  for (const target of [1, 2, 3, 4, 5]) call(target, 'ok')
+  pumpFeed(w, p)
+  assert.equal(investigations()[0].state, 'waiting_for_input', 'one target is still failing')
+  call(6, 'ok')
+  pumpFeed(w, p)
+  assert.equal(investigations()[0].state, 'cancelled')
+  assert.equal(w.rows("select 1 from cards where state='pending'").length, 0)
+  assert.equal(inboxUpdates(w).length, 0)
+
+  for (const target of [7, 8, 9]) call(target, 'failed')
+  pumpFeed(w, p)
+  assert.equal(investigations().length, 1, 'the same fault is not investigated twice in a day')
 })

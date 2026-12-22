@@ -10,7 +10,7 @@ import type { Pack } from '../store.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
 import { workshopIdentity, workshopOf } from './workspace.ts'
 import { handoffReasons, verifiedHandoffReason } from './handoff-reasons.ts'
-import { installProblems, observeTool, problemReports, recordUnverifiedHandoff, settleHandoff } from './problem-reports.ts'
+import { closeStalledInvestigations, installProblems, observeTool, problemReports, recordUnverifiedHandoff, settleHandoff } from './problem-reports.ts'
 
 // These triggers copy typed operational facts. Chats, tool inputs, provider errors
 // and app records stay in the source Pack.
@@ -507,6 +507,7 @@ export function pumpFeed(w: Pack, p: Pack) {
       else if (['app-source', 'handoff', 'app-call'].includes(e.kind))
         investigate(w, p, e)
     }
+    closeStalledInvestigations(w)
     const last = batch.at(-1)!.seq
     w.run(
       'update dexter_cursors set cursor=?,snapshot=?,snapshot_seq=? where pack=?',

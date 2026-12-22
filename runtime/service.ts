@@ -43,6 +43,8 @@ import { setOnboardingHost } from './workshop/onboarding.ts'
 import { connectWorkshop, workshopOf, workshopIdentity } from './workshop/workspace.ts'
 import { bindAppLayout } from './apps/runtime.ts'
 import { sweepDeck } from './deck.ts'
+import { noteRestart, resumeAfterRestart } from './restart-recovery.ts'
+import { refreshMounts } from './toolkit/mount-identity.ts'
 import { syncChiefReleaseGoals } from './chief-release-goals.ts'
 import { dispatchReleaseGoal } from './release-goals.ts'
 import { closeStaleRoutineTicks, dispatchChatRoutine } from './chat-routines.ts'
@@ -836,6 +838,13 @@ if (workshop) {
 }
 if ([...packs].some(p=>p.rows("select 1 from active_agents where json_extract(binding,'$.provider')='codex-account' limit 1").length))
   warmConversationModels()
+for (const p of packs) {
+  try {
+    const reconnected = refreshMounts(p)
+    const { resumed, held } = resumeAfterRestart(p)
+    if (reconnected || resumed || held) console.error('Restart recovery:', JSON.stringify({ pack: p.id, reconnected, resumed, held }))
+  } catch (error) { console.error('Restart recovery failed:', error instanceof Error ? error.message : 'unexpected error') }
+}
 const timer = setInterval(() => engine.tick(!draining()), 450)
 const conversationTimer = setInterval(() => conversation.tick(),150)
 let nextLeadershipReportSync = 0
@@ -916,7 +925,10 @@ async function shutdown() {
   clearInterval(conversationTimer)
   extensionWork.close()
   conversation.stop()
-  for (const p of packs) engine.stop(p)
+  for (const p of packs) {
+    noteRestart(p)
+    engine.stop(p)
+  }
   await Promise.allSettled([children.close(), closeAllBrowsers(), ...[...packs].map(p => retireSerena(p.id))])
 }
 host.onShutdown(shutdown)

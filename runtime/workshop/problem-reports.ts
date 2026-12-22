@@ -18,8 +18,11 @@ export const problemClasses = {
 export type ProblemClass = keyof typeof problemClasses
 
 // Routine and setup faults escalate to an investigation only when they recur
-// within one open episode.
+// within one open episode. A runtime fault escalates when the same operation
+// fails the same way three times in a day, for any members and targets.
 export const recurrenceThreshold = 3
+const day = 24 * 3600000
+const idle = new Set(['queued', 'waiting_for_input', 'waiting_for_event', 'blocked', 'interrupted'])
 const handledElsewhere = new Set(['team.consult', 'apps.invoke'])
 
 export function classifyFailure(kind: unknown): ProblemClass | undefined {
@@ -42,27 +45,49 @@ export function installProblems(w: Pack) {
   const columns = new Set(w.rows('pragma table_info(dexter_problems)').map(c => c.name))
   // Reports written before scopes existed cannot be matched to a success.
   if (!columns.has('scope')) w.db.exec('alter table dexter_problems add column scope text')
+  if (!columns.has('investigated_at')) w.db.exec('alter table dexter_problems add column investigated_at integer')
   if (!columns.has('settles')) w.db.exec('alter table dexter_problems add column settles integer not null default 0')
 }
 
-function request(w: Pack, problem: Row) {
+const alike = (w: Pack, problem: Row) => w.rows(`select p.*,t.state taskState from dexter_problems p left join tasks t on t.id=p.task
+  where p.pack=? and p.operation=? and p.class=?`, problem.pack, problem.operation, problem.class)
+
+function request(w: Pack, problem: Row, group: Row[]) {
+  const occurrences = group.reduce((n, x) => n + x.occurrences, 0), first = Math.min(...group.map(x => x.first_seq))
   const name = w.one('select name from dexter_cursors where pack=?', problem.pack).name
   return `${problemClasses[problem.class as ProblemClass][1]} Operation ${problem.operation} in ${name} (Pack ${problem.pack}) ` +
-    `returned ${problem.occurrences} typed ${problem.class} failure${problem.occurrences === 1 ? '' : 's'} for one member and target since sequence ${problem.first_seq}. ` +
-    `Read workshop.activity for Pack ${problem.pack} with after=${problem.first_seq - 1}. Reproduce in the Workshop checkout before changing anything. ` +
-    (problem.settles ? 'The report closes on its own when the same member next succeeds on the same target. ' : '') +
+    `returned ${occurrences} typed ${problem.class} failures for ${group.length === 1 ? 'one member and target' : `${group.length} member and target pairs`} since sequence ${first}. ` +
+    `Read workshop.activity for Pack ${problem.pack} with after=${first - 1}. Reproduce in the Workshop checkout before changing anything. ` +
+    'If that checkout is unavailable, call team.ask_owner with the failed call as sourceBlocker; do not ask the owner to approve it. ' +
+    (group.every(x => x.settles) ? 'The report closes on its own when each member next succeeds on the same target. ' : '') +
     'Ask the owner only for a specific decision only they can make, never for error text or tool arguments. Record the verified diagnosis in Activity.'
 }
 
-function investigate(w: Pack, problem: Row, seq: number) {
+// One investigation covers an operation and failure class for a day.
+function escalate(w: Pack, problem: Row, e: Row) {
+  const related = alike(w, problem)
+  const active = related.find(x => x.task && !['completed', 'cancelled'].includes(x.taskState))
+  if (active) {
+    w.run('update dexter_problems set task=?,investigated_at=? where pack=? and fingerprint=?', active.task, active.investigated_at, problem.pack, problem.fingerprint)
+    return
+  }
+  if (related.some(x => x.investigated_at > e.at - day)) return
+  const group = problem.class === 'runtime'
+    ? related.filter(x => x.state === 'open' && !x.task && x.last_at > e.at - day)
+    : [problem]
+  if (group.reduce((n, x) => n + x.occurrences, 0) >= recurrenceThreshold) investigate(w, problem, group, e)
+}
+
+function investigate(w: Pack, problem: Row, group: Row[], e: Row) {
   const { dexter, thread } = workshopIdentity(w)!
-  const objective = request(w, problem)
+  const objective = request(w, problem, group)
   const root = randomUUID()
   w.run('insert into roots(id,objective,request_limit) values(?,?,null)', root, objective)
   const task = w.task(root, dexter, thread, objective)
-  w.run('insert into dexter_investigations(pack,seq,task,diagnosis) values(?,?,?,?)', problem.pack, seq, task,
+  w.run('insert into dexter_investigations(pack,seq,task,diagnosis) values(?,?,?,?)', problem.pack, e.seq, task,
     problemClasses[problem.class as ProblemClass][1])
-  w.run('update dexter_problems set task=? where pack=? and fingerprint=?', task, problem.pack, problem.fingerprint)
+  for (const x of group)
+    w.run('update dexter_problems set task=?,investigated_at=? where pack=? and fingerprint=?', task, e.at, x.pack, x.fingerprint)
 }
 
 // One report per operation, class, member and invocation scope. Returns the
@@ -102,7 +127,7 @@ export function observeTool(w: Pack, p: Pack, e: Row) {
   if (!problem) return
   const route = problemClasses[cls][0]
   if (!problem.task && (route === 'investigate' || ((route === 'retry' || route === 'setup') && problem.occurrences >= recurrenceThreshold)))
-    investigate(w, problem, e.seq)
+    escalate(w, problem, e)
 }
 
 // A handoff without an exact typed receipt is recorded quietly. Only the
@@ -124,15 +149,31 @@ function settle(w: Pack, p: Pack, e: Row, member: string | null, scope: string) 
       e.seq, e.at, p.id, problem.fingerprint)
     const job = problem.task && w.rows('select root,state from tasks where id=?', problem.task)[0]
     if (!job || job.state === 'cancelled') continue
-    // A report that has not been picked up needs no further work or announcement.
-    if (job.state === 'queued') { w.cancel(job.root); continue }
+    // Other calls covered by the same investigation can still be failing.
+    if (w.rows("select 1 from dexter_problems where task=? and state='open' limit 1", problem.task).length) continue
+    // Work that has not started, or stopped before a diagnosis, needs no further attention.
+    if (idle.has(job.state)) { w.cancel(job.root); continue }
+    const occurrences = w.one('select sum(occurrences) n from dexter_problems where task=?', problem.task).n
+    if (occurrences < recurrenceThreshold) continue
     const { dexter, thread } = workshopIdentity(w)!
     const name = w.one('select name from dexter_cursors where pack=?', p.id).name
     const title = problem.operation + ' recovered'
-    const detail = `The same ${problem.operation} call by the same member succeeded in ${name} after ${problem.occurrences} typed ${problem.class} failure${problem.occurrences === 1 ? '' : 's'}.`
+    const detail = `Every failing ${problem.operation} call has since succeeded in ${name}, after ${occurrences} typed ${problem.class} failures.`
     const news = w.event(thread, null, dexter, 'text', { text: title + '. ' + detail, skillRelease: title, releaseDetail: detail })
     w.run('insert into dexter_watch_recoveries values(?)', news)
   }
+}
+
+// An automatic investigation that stopped is not the owner's work to restart.
+// The report stays open, so a recurring failure can start a fresh one.
+export function closeStalledInvestigations(w: Pack, now = Date.now()) {
+  const stalled = w.rows(`select distinct t.root from dexter_investigations i join tasks t on t.id=i.task join roots r on r.id=t.root
+    where t.state in ('blocked','interrupted') and r.cancelled=0
+      and max(coalesce((select max(at) from events where task=t.id),0),
+        coalesce((select max(k.at) from kit_activity k where k.root=t.root),0),
+        coalesce((select o.at from dexter_observations o where o.pack=i.pack and o.seq=i.seq),0))<?`, now - day)
+  for (const { root } of stalled) w.cancel(root)
+  return stalled.length
 }
 
 export function problemReports(w: Pack, pack?: string) {

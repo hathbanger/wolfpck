@@ -51,6 +51,10 @@ export const knowledgeSchema = `
  CREATE TABLE IF NOT EXISTS knowledge_edits(id TEXT PRIMARY KEY,name TEXT NOT NULL,base TEXT,body TEXT NOT NULL,resolves TEXT,status TEXT NOT NULL,revision TEXT,at INTEGER NOT NULL,captured TEXT);
  PRAGMA user_version=10;`
 
+// Notes share one folder, so the inode identifies a renamed note even after a
+// restart gives the volume a different device number.
+const inodeOf = (value: string | null) => value?.split('/').at(-1)
+
 // Inspect the opened descriptor. A path check alone races external editors.
 function readMarkdown(
   path: string,
@@ -232,7 +236,7 @@ export class Knowledge {
           file,
           previous:
             old ??
-            previous.find((d) => !names.has(d.name) && d.inode === file.inode),
+            previous.find((d) => !names.has(d.name) && inodeOf(d.inode) === inodeOf(file.inode)),
         })
     }
     const missing = previous.filter((d) => !valid.has(d.name))

@@ -26,6 +26,7 @@ import {
   type Row,
   type Principal,
 } from './contracts.ts'
+import { birthOf } from './mount-identity.ts'
 
 export const formats = new Set(
   '.md .mdx .txt .json .yaml .yml .toml .ts .tsx .js .jsx .mjs .cjs .css .html .rs .go .py .swift .java .sql .c .cpp .h .sh'.split(
@@ -115,8 +116,8 @@ export async function confinedBytes(root: string, file: string, max: number) {
     await handle.close()
   }
 }
-const replacedMount = 'The mount was replaced. Review its approval in Toolkit → Sources.'
-const missingMount = 'The approved mount is unavailable. Restore it in Toolkit → Sources.'
+export const replacedMount = 'The mount was replaced. Review its approval in Toolkit → Sources.'
+export const missingMount = 'The approved mount is unavailable. Restore it in Toolkit → Sources.'
 export class SourceMountUnavailable extends KitError {
   readonly source: Row
   constructor(source: Row, message = replacedMount) {
@@ -130,6 +131,7 @@ export async function mount(p: Pack, path: string, current = () => true, options
   if (options.reapprove && root !== path) throw Error('A linked directory cannot be reapproved as the homebase.')
   if (!inManagedHomebase(root, storedManagedHomebase(p))) checkRemotePath(root)
   const identity = await fs.stat(root)
+  const birth = birthOf(await fs.stat(root, { bigint: true }))
   if (!current()) stale()
   const prior = p.rows(
     "select id,device,inode from kit_sources where kind='disk' and location=?",
@@ -144,7 +146,7 @@ export async function mount(p: Pack, path: string, current = () => true, options
     return p.tx(() => {
       if (p.rows("select 1 from kit_jobs where source=? and state='running'", prior.id).length)
         throw Error('Wait for indexing to finish, then reapprove the homebase.')
-      p.run("update kit_sources set device=?,state='queued',issue=null where id=?", identity.dev, prior.id)
+      p.run("update kit_sources set device=?,birth=?,state='queued',issue=null where id=?", identity.dev, birth, prior.id)
       const job = queue(p, prior.id)
       const receipt = { source: prior.id, path: root, previousDevice: prior.device, device: identity.dev, inode: identity.ino, job }
       p.run(
@@ -157,12 +159,13 @@ export async function mount(p: Pack, path: string, current = () => true, options
   if (options.reapprove) throw Error('There is no existing homebase source to reapprove. Use Index homebase.')
   const id = randomUUID()
   p.run(
-    "insert into kit_sources(id,kind,label,location,device,inode) values(?,'disk',?,?,?,?)",
+    "insert into kit_sources(id,kind,label,location,device,inode,birth) values(?,'disk',?,?,?,?,?)",
     id,
     basename(root),
     root,
     identity.dev,
     identity.ino,
+    birth,
   )
   queue(p, id)
   return id

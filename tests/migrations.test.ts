@@ -35,7 +35,7 @@ test('a named migration runs once per Pack and survives reopening', (t) => {
   assert.deepEqual(applyMigrations(f.p, list), [])
   assert.deepEqual(applyMigrations(f.reopen(), list), [])
   assert.equal(runs, 1)
-  assert.equal(f.p.rows('select name from schema_migrations').length, 1)
+  assert.equal(f.p.rows("select name from schema_migrations where name='widgets-table'").length, 1)
 })
 
 test('two migrations added on separate branches both apply, whichever a Pack saw first', (t) => {

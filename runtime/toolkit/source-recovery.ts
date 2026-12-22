@@ -2,7 +2,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { conversationHasUnconfirmedEffects } from '../conversation-work.ts'
 import { storedWorkspace } from '../pack-config.ts'
 import type { Pack } from '../store.ts'
-import { mountedRoot, allowedSources, SourceMountUnavailable } from './sources.ts'
+import { mountedRoot, allowedSources, missingMount, replacedMount, SourceMountUnavailable } from './sources.ts'
 import { KitError, type Principal, type Row } from './contracts.ts'
 
 const mount = (p: Pack) => p.rows(`select s.* from kit_homebase_index h join kit_sources s on s.id=h.source
@@ -47,7 +47,7 @@ export function canWakeSourceTask(p: Pack, root: string, source: string, tool: s
 // invocation ID is checked against its own current task and segment.
 export function recordSourceFailure(p: Pack, c: Principal, key: string, tool: string, error: unknown) {
   if (c.actor !== 'agent' || !(error instanceof SourceMountUnavailable) ||
-      !['source.read','knowledge.search','code.inspect','docs.lookup'].includes(tool)) return false
+      !['source.read','knowledge.search','code.inspect','docs.lookup','computer.run','workspace.edit'].includes(tool)) return false
   const s = error.source
   if (!allowedSources(p,c).some(x => x.id===s.id && x.location===s.location && x.device===s.device && x.inode===s.inode)) return false
   return !!p.run(`insert or ignore into kit_source_failures
@@ -56,6 +56,23 @@ export function recordSourceFailure(p: Pack, c: Principal, key: string, tool: st
     where g.id=? and t.thread=? and t.owner=? and t.root=? and t.state='running' and h.path=?`,
     key,s.id,s.location,s.device,s.inode,tool,JSON.stringify(c.audience),s.id,s.location,c.run,c.session,c.member,c.root,storedWorkspace(p).homebase).changes
 }
+
+// The owner sees one question about an unavailable homebase. Every other task
+// blocked by it waits for the same recovery.
+export function sharedSourceBlocker(p: Pack, task: Row, c: Principal, question: string) {
+  if (!/toolkit|homebase|checkout|\bmount\b|workspace source/i.test(question) || !/approv|authori[sz]|restore|replacement/i.test(question)) return
+  const failure = p.rows(`select f.invocation,f.source from kit_source_failures f join kit_activity a on a.id=f.invocation
+    join kit_sources s on s.id=f.source where f.task=? and a.run=? and a.outcome='stale' and s.issue in (?,?) order by a.rowid desc limit 1`,
+    task.id, c.run, replacedMount, missingMount)[0]
+  if (!failure) return
+  const asked = p.rows(`select 1 from cards k join tasks t on t.id=k.task join roots r on r.id=t.root
+    join kit_source_failures f on f.invocation=json_extract(k.scope,'$.sourceBlocker')
+    where k.state='pending' and t.state='waiting_for_input' and r.cancelled=0 and f.source=? limit 1`, failure.source).length > 0
+  return { token: String(failure.invocation), asked }
+}
+
+export const tagSourceCard = (p: Pack, card: string, token: string) =>
+  p.run("update cards set scope=json_set(scope,'$.sourceBlocker',?) where id=?", token, card)
 
 export function holdForSource(p: Pack, task: Row, c: Principal, token: string) {
   const f = p.rows(`select f.source from kit_source_failures f join kit_activity a on a.id=f.invocation
@@ -71,6 +88,14 @@ export function holdForSource(p: Pack, task: Row, c: Principal, token: string) {
 export async function recoverSourceWaits(p: Pack, audience: (task: string) => string[]) {
   const s = mount(p)
   if (!s) return 0
+  for (const card of p.rows(`select k.id,k.task,f.invocation from cards k join tasks t on t.id=k.task join roots r on r.id=t.root
+    join kit_source_failures f on f.invocation=json_extract(k.scope,'$.sourceBlocker') and f.task=t.id
+    where k.state='pending' and t.state='waiting_for_input' and r.cancelled=0 and f.source=? and f.path=? and f.inode=?`, s.id, s.location, s.inode))
+    p.tx(() => {
+      p.run("update cards set state='cancelled' where id=? and state='pending'", card.id)
+      p.run("update tasks set state='queued' where id=? and state='waiting_for_input'", card.task)
+      p.waitForTaskEvent(card.task, card.invocation)
+    })
   const waits = p.rows(`select f.*,t.root from kit_source_failures f
     join task_event_waits w on w.token=f.invocation and w.task=f.task and w.event is null
     join tasks t on t.id=f.task join roots r on r.id=t.root join active_threads h on h.id=t.thread

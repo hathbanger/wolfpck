@@ -121,7 +121,8 @@ import {
   knownFreshness,
 } from './sources.ts'
 import { checkCodeSource, checkDocsSource, inspectCode, lookupDocs } from './workspace.ts'
-import { holdForSource, legacySourceCards, recordSourceFailure, recoverLegacySourceCards, recoverSourceWaits } from './source-recovery.ts'
+import { refreshMounts } from './mount-identity.ts'
+import { holdForSource, legacySourceCards, sharedSourceBlocker, tagSourceCard, recordSourceFailure, recoverLegacySourceCards, recoverSourceWaits } from './source-recovery.ts'
 import { knowledgeGraph } from './graph.ts'
 import { listPages, pageLinks } from '../pages.ts'
 import { readCouncilRecords } from '../council-records.ts'
@@ -1590,7 +1591,10 @@ export async function invoke(
           const target = p.ownerQuestionTarget(task)
           p.event(target.thread,task.id,target.author,'text',{text:scrub(a.answer),...(target.routedBuildQuestion && {routedBuildQuestion:true})})
         }
+        const blocker = sharedSourceBlocker(p,task,c,a.question)
+        if (blocker?.asked) return holdForSource(p,task,c,blocker.token)
         const card=p.askOwner(task,a.question,a.answers,a.nextStep,a.context,a.answerLabels)
+        if (blocker) tagSourceCard(p,card,blocker.token)
         p.finish(task,'waiting_for_input')
         return {card}
       })
@@ -2863,6 +2867,7 @@ export function maintain(p: Pack) {
   const now = Date.now()
   if (now - (lastPoll.get(p) ?? 0) > 30000) {
     lastPoll.set(p, now)
+    refreshMounts(p)
     void syncHomebase(p).catch(() => {})
     void updateAutomaticSearch(p, now).catch(() => {})
     p.run('delete from kit_evidence where expires<=?', now)

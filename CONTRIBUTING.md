@@ -261,6 +261,17 @@ Add an entry to the `migrations` table in `runtime/migrations.ts` instead:
 
 There is no number to claim, so two branches can each add a migration and merge without a conflict. Run `node --test tests/migrations.test.ts`.
 
+## Restarts and blocked work
+
+A restart must not create work for the owner.
+
+- `runtime/toolkit/mount-identity.ts` recognizes an approved folder by its path, inode and creation time. The operating system can change a volume's device number on any boot, so do not treat a stored device number as proof that a folder was replaced. A new folder at the homebase path is approved automatically when its history contains the last indexed commit, as a fresh clone does. Any other replacement still needs the owner.
+- `runtime/restart-recovery.ts` records what was running at a crash or clean shutdown and continues it at the next start. Work with an action that may already have landed stays stopped for reconciliation, as does work that stops with the server more than three times in an hour.
+- `runtime/toolkit/source-recovery.ts` lets one question stand for every task blocked by the same homebase. They all continue when it returns.
+- `runtime/workshop/problem-reports.ts` investigates a runtime fault after three failures of the same operation in a day, and at most once a day. Recovery closes an unfinished investigation with its question.
+
+Run `node --test tests/restart-recovery.test.ts tests/toolkit-source-remount.test.ts tests/toolkit-source-recovery.test.ts tests/workshop.test.ts`.
+
 ## Command Center
 
 Command Center opens first for operators and administrators. **Clear the deck** brings decisions across Packs into one queue. **Active work**, **Upcoming routines**, and **Packs** link to the corresponding chat or Pack. **Latest outcomes** shows the latest finished run of each routine. The Librarian writes short executive notes with citations to the original results.
