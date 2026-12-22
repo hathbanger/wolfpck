@@ -1,3 +1,4 @@
+import { yieldToServer } from '../../agent-priority.ts'
 import { offlinePolicy, run as runSandbox } from '../../sandbox.ts'
 import { watchBuildOutput, type BuildOutput } from '../../issue-builder-view.ts'
 import { spawn } from 'node:child_process'
@@ -64,6 +65,7 @@ export async function run(
       const child = offline
         ? runSandbox(offlinePolicy, { argv: [exe, ...args], launch })
         : launch(exe, args)
+      yieldToServer(child)
       const output: Buffer[] = [],
         errors: Buffer[] = []
       let size = 0

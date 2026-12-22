@@ -1,3 +1,4 @@
+import { yieldToServer } from '../agent-priority.ts'
 import { spawn } from 'node:child_process'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
@@ -65,6 +66,7 @@ export function runTerminal({ command, args = [], cwd, stdin = '' }: TerminalInp
       detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
+    yieldToServer(child)
     rememberGroup(child.pid, tag)
     let killTimer: NodeJS.Timeout | undefined
     const stdout = terminalCapture()

@@ -4,32 +4,58 @@ import { DatabaseSync, constants } from 'node:sqlite'
 type Watched = { id: string; db: DatabaseSync }
 type Mark = { rev: number; version: number; volatile: number; read: ReturnType<typeof observe>; foreign: number; touched: number; dirty?: boolean; sent?: number }
 
-// The tables a snapshot build reads, learned with SQLite's authorizer (views resolve to their tables).
-export function readsDuring<T>(db: DatabaseSync, fn: () => T): { value: T; tables: Set<string> } {
-  const tables = new Set<string>()
-  db.setAuthorizer((code, table, _column, schema) => {
-    if (code === constants.SQLITE_READ && schema !== 'temp' && table) tables.add(table)
+// Table name to the columns read from it. A read that names no column, such as count(*), leaves the set empty.
+export type Reads = Map<string, Set<string>>
+
+// The columns a snapshot build reads, learned with SQLite's authorizer (views resolve to their tables).
+export function readsDuring<T>(db: DatabaseSync, fn: () => T): { value: T; reads: Reads } {
+  const reads: Reads = new Map()
+  db.setAuthorizer((code, table, column, schema) => {
+    if (code === constants.SQLITE_READ && schema !== 'temp' && table) {
+      let columns = reads.get(table)
+      if (!columns) reads.set(table, (columns = new Set()))
+      if (column) columns.add(column)
+    }
     return constants.SQLITE_OK
   })
   try {
-    return { value: fn(), tables }
+    return { value: fn(), reads }
   } finally {
     db.setAuthorizer(null)
   }
 }
 
-// Temp triggers on the server's own connection count writes to the tables a snapshot reads.
-// The counter is a temp table, so a rolled-back write takes its count back with it.
-function watchTables(db: DatabaseSync, watched: Set<string>, tables: Iterable<string>) {
+const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/
+const countWrite = 'begin update wolfpack_snapshot_writes set n=n+1; end'
+// Temp triggers on the server's own connection count writes that can change a snapshot: added and removed rows, and
+// updates that give a column it reads a new value. The counter is a temp table, so a rolled-back write takes its count
+// back with it. Returns whether anything new is watched.
+function watchReads(db: DatabaseSync, watched: Reads, reads: Reads) {
   db.exec('create temp table if not exists wolfpack_snapshot_writes(n integer not null); insert into wolfpack_snapshot_writes select 0 where not exists(select 1 from wolfpack_snapshot_writes)')
-  for (const table of tables) {
-    if (watched.has(table)) continue
-    watched.add(table)
+  let grew = false
+  for (const [table, columns] of reads) {
+    const known = watched.get(table)
+    if (known && [...columns].every(column => known.has(column))) continue
+    grew = true
+    const all = new Set([...(known ?? []), ...columns])
+    watched.set(table, all)
     const row = db.prepare("select sql from main.sqlite_master where type='table' and name=?").get(table) as { sql: string } | undefined
-    if (!row || /^\s*create\s+virtual/i.test(row.sql) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(table) || /^sqlite_/i.test(table)) continue
-    for (const op of ['insert', 'update', 'delete'])
-      db.exec(`create temp trigger if not exists wolfpack_snapshot_${op}_${table} after ${op} on main.${table} begin update wolfpack_snapshot_writes set n=n+1; end`)
+    if (!row || /^\s*create\s+virtual/i.test(row.sql) || !identifier.test(table) || /^sqlite_/i.test(table)) continue
+    if (!known) {
+      for (const op of ['insert', 'delete'])
+        db.exec(`create temp trigger if not exists wolfpack_snapshot_${op}_${table} after ${op} on main.${table} ${countWrite}`)
+    }
+    db.exec(`drop trigger if exists temp.wolfpack_snapshot_update_${table}`)
+    const info = db.prepare(`select name,hidden from pragma_table_xinfo('${table}')`).all() as { name: string; hidden: number }[]
+    const names = new Map(info.map(column => [column.name.toLowerCase(), column.name]))
+    const read = [...all].map(column => names.get(column.toLowerCase()))
+    // A computed column, the bare rowid or an unusual name cannot be compared this way, so any update counts.
+    const exact = !info.some(column => column.hidden) && read.every(name => name && identifier.test(name))
+    if (exact && !read.length) continue
+    db.exec(`create temp trigger wolfpack_snapshot_update_${table} after update on main.${table}
+      ${exact ? 'when ' + read.map(name => `old."${name}" is not new."${name}"`).join(' or ') : ''} ${countWrite}`)
   }
+  return grew
 }
 const touchedCount = (db: DatabaseSync) => (db.prepare('select n from temp.wolfpack_snapshot_writes').get() as { n: number }).n
 const totalChanges = (db: DatabaseSync) => (db.prepare('select total_changes() n').get() as { n: number }).n
@@ -64,7 +90,7 @@ export function packRevisions<P extends Watched>(o: {
   every?: number
 }) {
   const state = new Map<P, Mark>()
-  const watched = new WeakMap<P, Set<string>>()
+  const watched = new WeakMap<P, Reads>()
   const touched = (p: P) => (watched.has(p) ? touchedCount(p.db) : -1)
   const counts = new Map<string, number>()
   const causes = { commit: 0, memory: 0, workshop: 0, ignored: 0 }
@@ -78,7 +104,7 @@ export function packRevisions<P extends Watched>(o: {
     }
     return m
   }
-  // A Pack's own counter moves on a committed write to a table its snapshot reads, a commit from another
+  // A Pack's own counter moves on a committed write that changes something its snapshot reads, a commit from another
   // connection, or a change to its in-memory snapshot state. Until a build has shown what it reads, every commit counts.
   function own(p: P) {
     const m = mark(p)
@@ -104,13 +130,11 @@ export function packRevisions<P extends Watched>(o: {
     m.volatile = volatile
     return m.rev
   }
-  // Record what a snapshot build read, so later writes to other tables leave the revision alone.
-  function learn(p: P, tables: Iterable<string>) {
-    const set = watched.get(p) ?? new Set<string>()
-    watched.set(p, set)
-    const before = set.size
-    watchTables(p.db, set, tables)
-    if (set.size !== before) {
+  // Record what a snapshot build read, so later writes to anything else leave the revision alone.
+  function learn(p: P, reads: Reads) {
+    const known = watched.get(p) ?? new Map()
+    watched.set(p, known)
+    if (watchReads(p.db, known, reads)) {
       const m = mark(p)
       m.touched = touched(p)
       m.foreign = foreignVersion(p.db)
@@ -202,13 +226,14 @@ export function snapshotStats() {
   return snapshotStatsOf?.() ?? null
 }
 
-export function snapshotCache<P extends Watched, S extends object>(revisions: { current: (p: P) => number; learn?: (p: P, tables: Iterable<string>) => boolean }, build: (p: P) => S) {
+export function snapshotCache<P extends Watched, S extends object>(revisions: { current: (p: P) => number; learn?: (p: P, reads: Reads) => boolean }, build: (p: P) => S) {
   type Entry = { internal: number | undefined; hash: string; served: number; value: S & { rev: number } }
   const cache = new WeakMap<P, Entry>()
   const counts = { unchanged: 0, cache_hit: 0, built: 0, same: 0, warmed: 0, projection_hit: 0, projection_read: 0 }
   const changed = new Map<string, number>()
   const builds = new Map<string, { ms: number; bytes: number; at: number; count: number; totalMs: number }>()
-  snapshotStatsOf = () => ({ ...counts, builds: Object.fromEntries(builds) })
+  // The first cache holds the snapshots clients follow; later ones serve full history.
+  snapshotStatsOf ??= () => ({ ...counts, builds: Object.fromEntries(builds) })
   // The last revision settle announced, kept apart from the cache: a read may rebuild first, and settle still owes the event.
   const sent = new WeakMap<P, number>()
 
@@ -218,10 +243,10 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
     if (hit && hit.internal === internal) return { entry: hit, built: false }
     const written = totalChanges(p.db)
     const started = performance.now()
-    const read = revisions.learn ? readsDuring(p.db, () => build(p)) : { value: build(p), tables: [] as string[] }
+    const read = revisions.learn ? readsDuring(p.db, () => build(p)) : { value: build(p), reads: new Map() as Reads }
     // A build that wrote is not trusted under any revision, so the next request builds again.
     const clean = totalChanges(p.db) === written
-    if (revisions.learn?.(p, read.tables) && clean) internal = revisions.current(p)
+    if (revisions.learn?.(p, read.reads) && clean) internal = revisions.current(p)
     const text = JSON.stringify(read.value)
     const hash = createHash('sha1').update(text).digest('hex')
     const ms = Math.round(performance.now() - started), last = builds.get(p.id)

@@ -130,7 +130,18 @@ export function telegramReply(markdown: string) {
     part(text,entities,0,safeEnd(text,messageLimit-1),'…')
 }
 
+// Delivery checks every recent reply each second. A sent reply never changes, so render each text once.
+const rendered = new Map<string, readonly ReturnType<typeof telegramReply>[]>()
 export function telegramReplies(markdown: string) {
+  const known = rendered.get(markdown)
+  if (known) return known
+  const parts = splitReply(markdown)
+  if (rendered.size >= 512) rendered.delete(rendered.keys().next().value!)
+  rendered.set(markdown,parts)
+  return parts
+}
+
+function splitReply(markdown: string) {
   const {text,entities} = render(markdown)
   const parts: ReturnType<typeof telegramReply>[] = []
   for (let start=0;start<text.length;) {

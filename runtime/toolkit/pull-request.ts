@@ -1,3 +1,4 @@
+import { yieldToServer } from '../agent-priority.ts'
 import { enrollPublishedReview, policyForPublication } from '../apps/watch-review-ready.ts'
 import { checkReadOnlyAction } from './contracts.ts'
 import { run as runSandbox, testPolicy } from '../sandbox.ts'
@@ -298,16 +299,18 @@ export async function pullRequest(
     env = profile ? {...environment(), GH_CONFIG_DIR: profile} : environment()
   const reviewPolicy = action === 'open' && !publisher ? policyForPublication(p,c,repo) : undefined
   const draft=input.draft===true || c.draftRequested===true || !!reviewPolicy || !!publisher
-  const execute = (file: string, args: string[], cwd: string) =>
-    hostCommand
-      ? hostCommand(file, args, cwd)
-      : exec(file, args, {
-          cwd,
-          env,
-          signal,
-          timeout: file===gitBin && args.includes('fetch') ? 100000 : 50000,
-          maxBuffer: 4 * 1024 * 1024,
-        }).then((r) => r.stdout.trimEnd())
+  const execute = (file: string, args: string[], cwd: string) => {
+    if (hostCommand) return hostCommand(file, args, cwd)
+    const running = exec(file, args, {
+      cwd,
+      env,
+      signal,
+      timeout: file===gitBin && args.includes('fetch') ? 100000 : 50000,
+      maxBuffer: 4 * 1024 * 1024,
+    })
+    yieldToServer(running.child)
+    return running.then((r) => r.stdout.trimEnd())
+  }
   const run = async (file: string, args: string[], cwd = userInfo().homedir) => {
     const write = file===gitBin ? args.includes('push') && 'push' as const :
       file===gh && (args[0]!=='api' || args.some(arg => publisherWriteFlags.has(arg))) && 'api' as const

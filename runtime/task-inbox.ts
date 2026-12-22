@@ -130,17 +130,27 @@ function routeRows(rows: Row[]) {
   }))
 }
 
-function route(p: Pack, task: Row, rows: ReturnType<typeof routeRows>) {
-  const targets = p.rows(`
-    select url,head from consultation_pr_reviews where child=?
-    union all select w.url,r.head from issue_batch_reviews r join github_watches w on w.id=r.watch where r.task=?
-    union all select url,head from consultation_pr_targets where task=?
-    union all select w.url,json_extract(w.snapshot,'$.head') from watch_care_jobs j join github_watches w on w.id=j.watch where j.task=?
-  `, task.id, task.id, task.id, task.id) as Target[]
+// Read what every task targets and has already received in two queries, not two per task.
+function routeFacts(p: Pack, tasks: string[]) {
+  const ids = JSON.stringify(tasks)
+  const targets = Map.groupBy(p.rows(`
+    with ids as materialized (select value id from json_each(?))
+    select c.child task,c.url,c.head from ids join consultation_pr_reviews c on c.child=ids.id
+    union all select r.task,w.url,r.head from ids join issue_batch_reviews r on r.task=ids.id join github_watches w on w.id=r.watch
+    union all select t.task,t.url,t.head from ids join consultation_pr_targets t on t.task=ids.id
+    union all select j.task,w.url,json_extract(w.snapshot,'$.head') from ids join watch_care_jobs j on j.task=ids.id join github_watches w on w.id=j.watch
+  `, ids), row => row.task as string)
+  const delivered = Map.groupBy(p.rows(`select d.task,d.event,d.at,d.outcome from task_inbox_deliveries d
+    where d.task in (select value from json_each(?))`, ids), row => row.task as string)
+  return { targets, delivered }
+}
+
+function route(p: Pack, task: Row, rows: ReturnType<typeof routeRows>, facts = routeFacts(p,[task.id])) {
+  const targets = (facts.targets.get(task.id) ?? []) as unknown as Target[]
   const parent = task.parent ? p.rows('select input from tasks where id=?', task.parent)[0]?.input ?? '' : ''
   const ownership = p.rows('select ownership from teammate_profiles where member=?', task.owner)[0]?.ownership ?? ''
   const ownedRepositories = new Set(String(ownership).toLowerCase().match(/[\w.-]+\/[\w.-]+/g))
-  const delivered = new Map(p.rows('select event,at,outcome from task_inbox_deliveries where task=?',task.id).map(row => [row.event,row]))
+  const delivered = new Map((facts.delivered.get(task.id) ?? []).map(row => [row.event,row]))
 
   const ownRefs = references(task.input)
   const canInherit = !ownRefs.length && !targets.length
@@ -207,7 +217,7 @@ export function taskInboxView(p: Pack): TaskUpdate[] {
   // Reuse identical access checks only inside this single synchronous snapshot.
   const permissions = new Map<string,boolean>()
   // Select task IDs first to keep the wider joins scoped to inbox candidates.
-  return p.rows(`
+  const tasks = p.rows(`
     select t.*,h.peer audience,g.members groupMembers from tasks t join active_threads h on h.id=t.thread
     join roots r on r.id=t.root left join groups g on g.id=t.thread
     where t.id in (
@@ -221,10 +231,12 @@ export function taskInboxView(p: Pack): TaskUpdate[] {
       )
     )
     order by t.rowid desc
-  `).flatMap(task => {
+  `)
+  const facts = routeFacts(p,tasks.map(task => task.id))
+  return tasks.flatMap(task => {
     const members = [task.owner,...(task.audience ? [task.audience] : []),...JSON.parse(task.groupMembers ?? '[]')]
     const deliveredOnly = ['completed','failed','blocked','cancelled','interrupted'].includes(task.state)
-    const matching = route(p,task,routes).filter(update => {
+    const matching = route(p,task,routes,facts).filter(update => {
       const {member,resources,key:resourceKey} = byWatch.get(update.watch)!
       const recipients = [...new Set([...members,member])].sort()
       const key = JSON.stringify([recipients,resourceKey])

@@ -80,7 +80,7 @@ test('the snapshot cache rebuilds only when the revision moved', (t) => {
   const base = content.get(p) as { rev: number }
   db.exec('insert into t values(2)')
   assert.equal(content.settle(p), base.rev + 1, 'a write that changes the snapshot advances its revision')
-  db.exec('update t set x=x+1')
+  db.exec('insert into t values(7); delete from t where x=7')
   assert.equal(content.settle(p), undefined, 'a write that leaves the snapshot identical does not')
   assert.deepEqual(content.get(p, base.rev + 1), { unchanged: true, rev: base.rev + 1 })
   assert.equal(content.counts().same, 1)
@@ -104,7 +104,7 @@ test('a foreground read can reuse a warmed Pack and publish through its queued s
   const p = { id: 'p', db }
   const sent: number[] = []
   let builds = 0
-  const cache = snapshotCache({ current: (q: typeof p) => revs.current(q), learn: (q, tables) => revs.learn(q, tables) }, (q: typeof p) => (builds++, { count: (q.db.prepare('select count(*) n from t').get() as { n: number }).n }))
+  const cache = snapshotCache({ current: (q: typeof p) => revs.current(q), learn: (q, reads) => revs.learn(q, reads) }, (q: typeof p) => (builds++, { count: (q.db.prepare('select count(*) n from t').get() as { n: number }).n }))
   const turns: (() => void)[] = []
   let clock = 0
   const settling = pacer((q: typeof p) => {
@@ -388,4 +388,42 @@ test('background snapshot work leaves an aggregate rest interval even when sever
   assert.deepEqual(ran,[['big',0],['small',800],['last',1000],['big',1200]],'per-Pack cooldown and FIFO work are retained')
   settle.request('small'); settle.stop(); advance(5000); turns.shift()?.()
   assert.equal(ran.length,4,'stopped work cannot execute through the aggregate timer')
+})
+
+test('only a new value in a column the snapshot reads rebuilds it', (t) => {
+  const dir = tempDir(t, 'wp-columns-')
+  const db = new DatabaseSync(join(dir, 'p.sqlite'))
+  db.exec(`pragma journal_mode=wal; create table watch(id integer primary key, state, checked, note);
+    create view open_watch as select id,state from watch where state!='closed';
+    create table made(a, b as (a+1)); insert into watch values(1,'open',0,'a'); insert into made values(1)`)
+  const p = { id: 'p', db }
+  let builds = 0, withNote = false
+  const revs = packRevisions({ packs: () => [p], workshop: () => undefined, publish: () => {}, every: 60_000 })
+  t.after(() => { revs.stop(); db.close() })
+  const cache = snapshotCache(revs, (q: typeof p) => (builds++, {
+    open: q.db.prepare('select state from open_watch').all(), made: q.db.prepare('select b from made').all(),
+    ...(withNote && { notes: q.db.prepare('select note from watch').all() }),
+  }))
+  const rebuilds = (sql: string) => {
+    const before = builds
+    db.exec(sql)
+    const value = JSON.parse(JSON.stringify(cache.get(p)))
+    return { rebuilt: builds > before, value: value as { open: unknown[]; made: { b: number }[]; notes?: { note: string }[] } }
+  }
+  cache.get(p)
+  cache.get(p)
+  assert.equal(rebuilds('update watch set checked=checked+1').rebuilt, false, 'a column no build reads')
+  assert.equal(rebuilds("update watch set state='open'").rebuilt, false, 'the value it already had')
+  assert.deepEqual(rebuilds("update watch set state='done'").value.open, [{ state: 'done' }])
+  assert.equal(rebuilds('update watch set state=null').rebuilt, true, 'a value replaced by null')
+  assert.deepEqual(rebuilds("insert into watch values(2,'open',0,'b')").value.open, [{ state: 'open' }])
+  assert.deepEqual(rebuilds('delete from watch where id=2').value.open, [])
+  assert.deepEqual(rebuilds('update made set a=5').value.made, [{ b: 6 }], 'a computed column follows its source')
+  db.exec('begin; insert into watch values(3,null,0,null); rollback')
+  assert.equal(rebuilds('select 1').rebuilt, false, 'a write that was rolled back')
+
+  withNote = true
+  assert.equal(rebuilds("update watch set note='c'").rebuilt, false, 'not read yet')
+  rebuilds("update watch set state='x'")
+  assert.deepEqual(rebuilds("update watch set note='d'").value.notes, [{ note: 'd' }], 'a column a later build starts to read')
 })

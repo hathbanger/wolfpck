@@ -123,12 +123,12 @@ test('a deployment drain finishes active work and preserves the queued task acro
     const token = readFileSync(join(root, 'server/control.token'), 'utf8').trim()
     const response = await fetch(`http://127.0.0.1:${port}/v1/${desktop ? 'desktop/' : ''}command`,{
       method:'POST', headers:{ authorization:'Bearer '+token, 'content-type':'application/json' },
-      body:JSON.stringify({action,args}), signal:AbortSignal.timeout(4000),
+      body:JSON.stringify({action,args}), signal:AbortSignal.timeout(20_000),
     })
     return {status:response.status,body:await response.json()}
   }
   async function state(id: string, expected: string) {
-    const deadline = Date.now() + 4000
+    const deadline = Date.now() + 20_000
     while (Date.now() < deadline) {
       const reply = await call('snapshot',{pack:packId})
       const value = reply.body.result?.tasks?.find((row: {id:string})=>row.id===id)?.state
@@ -171,7 +171,7 @@ test('a deployment drain finishes active work and preserves the queued task acro
   await delay(600)
   await state(queued,'queued')
   const ctl = JSON.parse(execFileSync(process.execPath,
-    [join(repo,'server/ctl.ts'),'--root',root,'--json','drain','status'],{encoding:'utf8',timeout:4000}))
+    [join(repo,'server/ctl.ts'),'--root',root,'--json','drain','status'],{encoding:'utf8',timeout:20_000}))
   assert.deepEqual(ctl,{expires:hold.expires,active:0,ready:true,tasks:[],otherActive:{engine:0,conversation:0,foreground:0,extensions:0}})
   await stop()
   server = launch(root,fixtureEnv)

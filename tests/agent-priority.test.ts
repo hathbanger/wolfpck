@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { agentNice, lowPriority } from '../runtime/agent-priority.ts'
+import { runTerminal } from '../runtime/toolkit/terminal.ts'
 import { codexServer } from '../runtime/codex.ts'
 import { tempDir } from './fixtures/pack.ts'
 
@@ -32,4 +33,13 @@ test('the Codex app-server and the shells it starts run below wolfpackd', { time
   await server.init()
   const expected = Math.min(getPriority() + agentNice, ceiling)
   assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), { server: expected, shell: expected })
+})
+
+test('a command an agent runs yields to wolfpackd, and a missing one still reports that it could not start', async () => {
+  const ran = await runTerminal({ command: '/bin/sh', args: ['-c', 'sleep 0.3; ps -o nice= -p $$; /bin/sh -c "ps -o nice= -p \\$\\$"'] }, AbortSignal.timeout(5000))
+  assert.equal(ran.outcome, 'ok')
+  const expected = String(Math.min(19, getPriority() + agentNice))
+  assert.deepEqual('stdout' in ran && String(ran.stdout).trim().split(/\s+/), [expected, expected])
+  const missing = await runTerminal({ command: '/no/such/command' }, AbortSignal.timeout(5000))
+  assert.equal(missing.outcome, 'failed')
 })

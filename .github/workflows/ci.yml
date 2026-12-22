@@ -88,7 +88,8 @@ jobs:
               selected=$(node scripts/ci-selection.mjs tests "$CI_SCOPE")
               printf 'Selected tests: %s\n' "$selected"
               # shellcheck disable=SC2086
-              node --test --test-concurrency="$workers" $selected
+              node --test-global-setup=./tests/fixtures/pack-template-setup.ts --import ./tests/fixtures/use-pack-template.ts \
+                --test --test-concurrency="$workers" $selected
               ;;
             server)
               npm run test:server -- --test-concurrency="$workers"

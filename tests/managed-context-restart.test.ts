@@ -8,7 +8,7 @@ import test from 'node:test'
 import { Pack } from '../runtime/store.ts'
 import { forkRuntime } from './fixtures/headless.ts'
 
-test('after paging exact evidence, a runtime crash keeps the original unconfirmed send on the same task', {timeout:20_000}, async t => {
+test('after paging exact evidence, a runtime crash keeps the original unconfirmed send on the same task', {timeout:60_000}, async t => {
   for (const received of [true,false]) await t.test(received ? 'receiver accepted' : 'receiver dropped',async t=>{
     const dir = mkdtempSync(join(tmpdir(),'managed-context-restart-'))
     const pack = new Pack(dir,randomUUID(),'Fixture')

@@ -1,3 +1,4 @@
+import { yieldToServer } from '../agent-priority.ts'
 import { browserCache, commandPolicy, run, type LinuxPolicy } from '../sandbox.ts'
 import { watchBuildOutput, type BuildOutput } from '../issue-builder-view.ts'
 import { spawn } from 'node:child_process'
@@ -205,6 +206,7 @@ export async function runCommand(
           stdio: 'pipe',
         }),
       })
+      yieldToServer(child)
       const stdout: Buffer[] = [],
         stderr: Buffer[] = []
       let bytes = 0
