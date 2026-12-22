@@ -933,7 +933,8 @@ public actor WolfpackClient {
     public func handOffAssignment(pack: String, task: String, note: String?) async throws {
         var args: [String: JSONValue] = ["pack": .string(pack), "task": .string(task)]
         if let note { args["note"] = .string(note) }
-        _ = try await command("handOffAssignment", args)
+        let receipt = try await command("handOffAssignment", args)
+        guard receipt["handoff"]?.string?.isEmpty == false else { throw WolfpackError.invalidResponse }
     }
 
     public func stopQuestion(pack: String, card: String, version: Int) async throws {

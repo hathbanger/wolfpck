@@ -230,6 +230,28 @@ final class WolfpackKitTests: XCTestCase {
         }
     }
 
+    func testAssignmentStopsIncludeTheObservedAttemptAndRejectStaleResponses() async throws {
+        let (client, _) = client(SessionTokens(access: access("a"), refresh: "r1"))
+        StubProtocol.handler = { _ in (200, self.json(["result": true])) }
+        _ = try await client.unlock()
+        try await client.stopAssignment(pack: "p", thread: "t", id: "task", attempt: .task(epoch: 3, state: "blocked"))
+        try await client.stopAssignment(pack: "p", thread: "t", id: "reply", attempt: .reply(queued: 42))
+        let requests = StubProtocol.requests.map(body)
+        XCTAssertEqual(requests.compactMap { $0["action"] as? String }, ["conversationCancel", "conversationStop"])
+        let task = try XCTUnwrap(requests[0]["args"] as? [String: Any])
+        XCTAssertEqual(task["expectedState"] as? String, "blocked")
+        XCTAssertEqual(task["attempt"] as? Int, 3)
+        XCTAssertEqual(task["thread"] as? String, "t")
+        let reply = try XCTUnwrap(requests[1]["args"] as? [String: Any])
+        XCTAssertEqual(reply["attempt"] as? Int, 42)
+        XCTAssertNil(reply["expectedState"])
+        StubProtocol.handler = { _ in (200, self.json(["result": false])) }
+        do {
+            try await client.stopAssignment(pack: "p", thread: "t", id: "reply", attempt: .reply(queued: 42))
+            XCTFail("Expected a stale attempt to fail")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("changed")) }
+    }
+
     func testWorkshopHandoffOmitsTheNoteUnlessProvided() async throws {
         let (client, _) = client(SessionTokens(access: access("a"), refresh: "r1"))
         StubProtocol.handler = { _ in (200, self.json(["result": ["handoff": "receipt"]])) }
@@ -242,6 +264,16 @@ final class WolfpackKitTests: XCTestCase {
             ["pack": "p1", "task": "blocked"],
             ["pack": "p1", "task": "waiting", "note": "Check the log."],
         ])
+    }
+
+    func testMissingWorkshopReceiptReturnsTheCardForRetry() async throws {
+        let (client, _) = client(SessionTokens(access: access("a"), refresh: "r1"))
+        StubProtocol.handler = { _ in (200, self.json(["result": [:]])) }
+        _ = try await client.unlock()
+        do {
+            try await client.handOffAssignment(pack: "p1", task: "blocked", note: nil)
+            XCTFail("An empty response does not confirm the handoff")
+        } catch { XCTAssertEqual(error as? WolfpackError, .invalidResponse) }
     }
 
     func testHandoffSendsAReferenceToTheOriginalChatEvent() async throws {

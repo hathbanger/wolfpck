@@ -68,8 +68,15 @@ public struct WolfpackChatWorkItem: Identifiable, Sendable {
     let progress: WolfpackProgress?
     let failure: WolfpackChatEntry?
     let destination: String?
+    let stop: AssignmentStop?
+    let allowsHandoff: Bool
+    let revision: Int?
 
-    public init(id: String, title: String, taskID: String? = nil, progress: WolfpackProgress?, failure: WolfpackChatEntry?, destination: String?) {
+    public init(id: String, title: String, taskID: String? = nil, progress: WolfpackProgress?, failure: WolfpackChatEntry?,
+                destination: String?, stop: AssignmentStop? = nil, allowsHandoff: Bool = true, revision: Int? = nil) {
+        self.stop = stop
+        self.allowsHandoff = allowsHandoff
+        self.revision = revision
         self.id = id
         self.title = title
         self.taskID = taskID
@@ -264,6 +271,7 @@ public struct WolfpackChat: View {
         let decideAssignment: ((String, WolfpackAssignmentApproval.Decision) async throws -> Void)?
         let openAssignment: ((String) -> Void)?
         let viewTeammates: ((String) -> Void)?
+        let stopAssignment: ((String, AssignmentStop) async throws -> Void)?
         let handOffAssignment: ((String, String?) async throws -> Void)?
         let groupRoom: WolfpackGroupRoomActions?
 
@@ -311,6 +319,7 @@ public struct WolfpackChat: View {
             openAssignment: ((String) -> Void)? = nil,
             viewTeammates: ((String) -> Void)? = nil,
             handOffAssignment: ((String, String?) async throws -> Void)? = nil,
+            stopAssignment: ((String, AssignmentStop) async throws -> Void)? = nil,
             selectGroup: ((WolfpackChatGroup) -> Void)? = nil,
             createGroup: (([String], String, String) async throws -> Void)? = nil,
             nameGroups: Bool = false,
@@ -366,6 +375,7 @@ public struct WolfpackChat: View {
             self.decideAssignment = decideAssignment
             self.openAssignment = openAssignment
             self.viewTeammates = viewTeammates
+            self.stopAssignment = stopAssignment
             self.handOffAssignment = handOffAssignment
         }
     }
@@ -389,7 +399,10 @@ public struct WolfpackChat: View {
     @State private var assignmentSummary = AssignmentSummaryCache()
     @State private var expandsWork = false
     @State private var selectedAssignment: String?
-    @State private var handedOffAssignments: Set<String> = []
+    @State private var previousAssignments: [String] = []
+    @Environment(AssignmentOutbox.self) private var sharedOutbox: AssignmentOutbox?
+    @State private var localOutbox = AssignmentOutbox()
+    private var outbox: AssignmentOutbox { sharedOutbox ?? localOutbox }
     @State private var showsWorkUpdates = false
     private let theme: String
     private let packColor: String?
@@ -1358,14 +1371,17 @@ public struct WolfpackChat: View {
         return entries.filter { !$0.quietWork || $0.id == target }
     }
 
-    private func workSummary(_ work: [WolfpackChatWorkItem], palette: WolfpackPalette) -> some View {
+    private func workSummary(_ source: [WolfpackChatWorkItem], palette: WolfpackPalette) -> some View {
+        let work = source.filter { outbox.visible($0.version) }
+        let failures = work.filter { outbox.failure($0.version) != nil }
+        let sending = work.isEmpty && source.contains { outbox.sending($0.version) }
         let updates = entries.filter(\.quietWork)
         let header = assignmentSummary.summary(for: work)
         let target = (searchLocation ?? location)?.entry
         let linkedID = target.flatMap { entry in work.first { $0.id == entry || $0.failure?.id == entry }?.id }
         let ids = header.ids
         return Group {
-            if !work.isEmpty || !updates.isEmpty {
+            if !work.isEmpty || !updates.isEmpty || sending {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         Button {
@@ -1383,10 +1399,10 @@ public struct WolfpackChat: View {
                                             Circle().fill(palette.accent).frame(width: 6, height: 6).offset(x: 3, y: -2)
                                         }
                                     }
-                                Text(typeSize.isAccessibilitySize ? header.title : header.label)
+                                Text(sending ? "Sending…" : typeSize.isAccessibilitySize ? header.title : header.label)
                                     .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
                                     .minimumScaleFactor(0.8)
-                                    .accessibilityLabel(header.label)
+                                    .accessibilityLabel(sending ? "Sending" : header.label)
                                 Spacer(minLength: 4)
                                 Image(systemName: work.isEmpty ? "chevron.right" : "chevron.down")
                                     .rotationEffect(.degrees(expandsWork && !work.isEmpty ? 180 : 0))
@@ -1396,6 +1412,20 @@ public struct WolfpackChat: View {
                         }
                         .accessibilityIdentifier("personal-work-summary")
                         .accessibilityHint(expandsWork && !work.isEmpty ? "Hide work" : "Show work")
+                        if let first = failures.first {
+                            Button {
+                                composerFocused = false
+                                expandsWork = true
+                                selectAssignment(first.id)
+                            } label: {
+                                Text("\(failures.count) failed")
+                                    .foregroundStyle(AssignmentTone.attention.color(palette))
+                                    .fixedSize()
+                                    .frame(minHeight: 44)
+                            }
+                            .padding(.leading, 8)
+                            .accessibilityLabel("Show failed action")
+                        }
                         if expandsWork && !updates.isEmpty && !work.isEmpty {
                             Button {
                                 showsWorkUpdates = true
@@ -1416,23 +1446,19 @@ public struct WolfpackChat: View {
                         AssignmentPulse(tones: header.tones, working: header.pulsing, palette: palette)
                             .padding(.bottom, 8)
                     }
-                    if expandsWork, let position = AssignmentDeckPosition(ids, selected: selectedAssignment) {
-                        AssignmentStack(ids: ids, position: position, palette: palette, select: selectAssignment) { page, locked in
-                            assignmentCard(work[page.index], position: page, palette: palette, browsingLocked: locked)
-                        }
-                        .id(position.id)
-                        .background {
-                            // Keep the screen edge for Chats, and the card interior for browsing.
-                            if position.count > 1 {
+                    if expandsWork, let position = AssignmentDeckPosition(ids, selected: selectedAssignment, replacing: previousAssignments) {
+                        let item = work[position.index]
+                        assignmentCard(item, position: position, palette: palette)
+                            .id(item.version)
+                            .background {
                                 NavigationPanExclusion(openingOnly: true)
                                     .padding(.leading, max(0, ChatSwipe.edgeWidth - transcriptHorizontalInset))
                                     .allowsHitTesting(false)
                                     .accessibilityHidden(true)
                             }
-                        }
-                        .transition(reduceMotion ? .identity : .asymmetric(
-                            insertion: .scale(scale: 0.95, anchor: .bottom).combined(with: .opacity),
-                            removal: .opacity))
+                            .transition(reduceMotion ? .identity : .asymmetric(
+                                insertion: .scale(scale: 0.95, anchor: .bottom).combined(with: .opacity),
+                                removal: .opacity))
                     }
                 }
                 .padding(.horizontal, transcriptHorizontalInset)
@@ -1442,8 +1468,14 @@ public struct WolfpackChat: View {
         }
         .onChange(of: ids, initial: true) { previous, current in
             selectedAssignment = AssignmentDeckPosition(current, selected: selectedAssignment, replacing: previous)?.id
-            handedOffAssignments.formIntersection(current)
-            if current.isEmpty { expandsWork = false }
+            previousAssignments = current
+            if current.isEmpty && !sending { expandsWork = false }
+        }
+        .onChange(of: source.map(\.version)) { previous, current in
+            outbox.retire(previous, keeping: current)
+        }
+        .onChange(of: sending) { _, busy in
+            if !busy && work.isEmpty { expandsWork = false }
         }
         .onChange(of: linkedID == nil ? nil : (searchLocation ?? location), initial: true) { _, _ in
             guard let id = linkedID, !returnsToWork else { return }
@@ -1463,13 +1495,16 @@ public struct WolfpackChat: View {
     }
 
     private func assignmentCard(_ item: WolfpackChatWorkItem, position: AssignmentDeckPosition,
-                                palette: WolfpackPalette, browsingLocked: Binding<Bool>) -> some View {
-        let destination = item.destination.flatMap { id in entries.contains(where: { $0.id == id }) ? id : nil }
-        return AssignmentCard(item: item, question: question(for: item), palette: palette,
-                              position: position, select: selectAssignment, browsingLocked: browsingLocked,
-                              handedOffAssignments: $handedOffAssignments,
+                                palette: WolfpackPalette) -> some View {
+        let entry = item.destination.flatMap { id in entries.first { $0.id == id } }
+        let approval: WolfpackAssignmentApproval?
+        if case .approval(_, let value) = entry?.content { approval = value } else { approval = nil }
+        let destination = entry?.id
+        return AssignmentCard(item: item, question: question(for: item), approval: approval, palette: palette,
+                              position: position, select: selectAssignment, outbox: outbox,
                               answer: actions.answerQuestion, recover: actions.recover,
-                              handOff: actions.handOffAssignment,
+                              handOff: actions.handOffAssignment, stop: actions.stopAssignment,
+                              stopQuestion: actions.stopQuestion, decide: actions.decideAssignment,
                               open: destination.map { destination in {
                                   expandsWork = false
                                   returnsToWork = true

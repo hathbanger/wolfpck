@@ -117,37 +117,59 @@ struct AssignmentPulse: View {
     }
 }
 
-struct AssignmentStack<Card: View>: View {
-    let ids: [String]
-    let position: AssignmentDeckPosition
+/// Keep motion local to the front card. Neither a drag nor its spring rebuilds
+/// the transcript, the entire deck or another copy of the active controls.
+private struct AssignmentSwipe: ViewModifier {
+    let count: Int
     let palette: WolfpackPalette
-    let select: (String) -> Void
-    let card: (AssignmentDeckPosition, Binding<Bool>) -> Card
+    let left: DeckAction?
+    let canHandOff: Bool
+    let locked: Bool
+    let send: (DeckAction) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
-    @State private var browsingLocked = false
+    @State private var leaving = false
+    @State private var visible = false
 
-    var body: some View {
-        card(position, $browsingLocked)
-            .rotationEffect(.degrees(Double(offset / 32)), anchor: .bottom)
-            .offset(x: offset)
-            .background {
-                if position.count > 2 { backingCard(depth: 2) }
-                if position.count > 1 { backingCard(depth: 1) }
-                // Only the front card takes touches or participates in VoiceOver.
-                if offset != 0, let id = offset > 0 ? position.previous : position.next,
-                   let behind = AssignmentDeckPosition(ids, selected: id) {
-                    card(behind, .constant(false))
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                        .scaleEffect(0.96, anchor: .bottom)
+    func body(content: Content) -> some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            content
+                .rotationEffect(.degrees(reduceMotion ? 0 : Double(offset / 38)), anchor: .bottom)
+                .offset(x: reduceMotion ? 0 : offset)
+                .background {
+                    if count > 2 { backingCard(depth: 2) }
+                    if count > 1 { backingCard(depth: 1) }
+                    if !reduceMotion, let action = revealed {
+                        cue(action, width: width)
+                    }
                 }
-            }
-            .contentShape(Rectangle())
-            .modifier(pan(movingRight: true))
-            .modifier(pan(movingRight: false))
-            .padding(.bottom, position.count > 1 ? 24 : 12)
+                .overlay {
+                    if reduceMotion, let action = revealed {
+                        Text(action.title)
+                            .font(.subheadline.bold())
+                            .padding(.horizontal, 15).padding(.vertical, 9)
+                            .foregroundStyle(palette.canvas)
+                            .background(action == .workshop ? palette.accent : AssignmentTone.attention.color(palette), in: Capsule())
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+                .allowsHitTesting(!leaving)
+                .modifier(pan(right: true, width: width))
+                .modifier(pan(right: false, width: width))
+        }
+        .frame(height: 254)
+        .padding(.bottom, count > 1 ? 24 : 12)
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+    }
+
+    private var revealed: DeckAction? {
+        if offset < 0 { return left }
+        return offset > 0 && canHandOff ? .workshop : nil
     }
 
     private func backingCard(depth: CGFloat) -> some View {
@@ -160,19 +182,44 @@ struct AssignmentStack<Card: View>: View {
             .accessibilityHidden(true)
     }
 
-    private func pan(movingRight: Bool) -> LegacyChatPan {
-        LegacyChatPan(enabled: position.count > 1 && !browsingLocked,
-                      start: .interior, movesRight: movingRight) { distance in
-            guard !reduceMotion else { return }
+    private func cue(_ action: DeckAction, width: CGFloat) -> some View {
+        let right = action == .workshop
+        let color = right ? palette.accent : AssignmentTone.attention.color(palette)
+        let armed = AssignmentDeckPosition.commits(distance: abs(offset), velocity: 0, width: width)
+        return VStack(spacing: 5) {
+            Image(systemName: right ? "arrow.triangle.turn.up.right.diamond.fill" : "xmark.circle.fill")
+                .font(.title2)
+            Text(action.title).font(.caption.bold())
+        }
+        .foregroundStyle(color)
+        .frame(width: 92)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: right ? .leading : .trailing)
+        .background(color.opacity(armed ? 0.21 : 0.09), in: RoundedRectangle(cornerRadius: 18))
+        .opacity(armed ? 1 : 0.65)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    private func pan(right: Bool, width: CGFloat) -> LegacyChatPan {
+        let action: DeckAction? = right ? (canHandOff ? .workshop : nil) : left
+        let sign: CGFloat = right ? 1 : -1
+        return LegacyChatPan(enabled: !locked && !leaving, start: .interior, movesRight: right) { distance in
             if distance == 0 {
-                withAnimation(.snappy(duration: 0.2)) { offset = 0 }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { offset = 0 }
             } else {
-                let canMove = movingRight ? position.previous != nil : position.next != nil
-                offset = (movingRight ? distance : -distance) * (canMove ? 1 : 0.15)
+                offset = sign * (action == nil ? min(24, distance * 0.14) : distance)
             }
         } ended: { distance, velocity in
-            if let id = position.destination(movingRight: movingRight, distance: distance, velocity: velocity) {
-                select(id)
+            guard let action, !leaving, !locked,
+                  AssignmentDeckPosition.commits(distance: distance, velocity: velocity, width: width) else { return }
+            leaving = true
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                offset = sign * width * 1.2
+            } completion: {
+                guard visible else { return }
+                send(action)
+                leaving = false
+                offset = 0
             }
         }
     }
@@ -181,14 +228,17 @@ struct AssignmentStack<Card: View>: View {
 struct AssignmentCard: View {
     let item: WolfpackChatWorkItem
     let question: WolfpackChatQuestion?
+    let approval: WolfpackAssignmentApproval?
     let palette: WolfpackPalette
     let position: AssignmentDeckPosition
     let select: (String) -> Void
-    @Binding var browsingLocked: Bool
-    @Binding var handedOffAssignments: Set<String>
+    let outbox: AssignmentOutbox
     let answer: ((WolfpackChatQuestion, String) async throws -> Void)?
     let recover: ((WolfpackChatFailure.Recovery) async throws -> Void)?
     let handOff: ((String, String?) async throws -> Void)?
+    let stop: ((String, AssignmentStop) async throws -> Void)?
+    let stopQuestion: ((WolfpackChatQuestion) async throws -> Void)?
+    let decide: ((String, WolfpackAssignmentApproval.Decision) async throws -> Void)?
     let open: (() -> Void)?
     let instructionControl: AnyView?
 
@@ -200,7 +250,41 @@ struct AssignmentCard: View {
     @FocusState private var noteFocused: Bool
 
     private var tone: AssignmentTone { AssignmentTone(item) }
-    private var handedOff: Bool { handedOffAssignments.contains(item.id) }
+    private var canHandOff: Bool {
+        item.allowsHandoff && item.taskID != nil && handOff != nil && approval == nil &&
+            (tone == .attention || tone == .input) && question?.recordedAnswer == nil
+    }
+    private var left: DeckAction? {
+        if let approval { return approval.state == .pending && decide != nil ? .deny : nil }
+        if let question { return question.canStop && question.recordedAnswer == nil && stopQuestion != nil ? .cancel : nil }
+        return item.stop != nil && stop != nil ? .cancel : nil
+    }
+    private var failed: AssignmentOutbox.Failure? { outbox.failure(item.version) }
+    private var retryAction: DeckAction? {
+        guard let action = failed?.action else { return nil }
+        if action == .workshop { return canHandOff ? action : nil }
+        return left == action ? action : nil
+    }
+
+    private func dispatch(_ action: DeckAction) {
+        guard pending == nil, !showsDetails else { return }
+        let key = item.version
+        switch action {
+        case .workshop:
+            guard canHandOff, let task = item.taskID, let handOff else { return }
+            outbox.submit(action, for: key) { try await handOff(task, nil) }
+        case .deny:
+            guard left == action, let approval, let decide else { return }
+            outbox.submit(action, for: key) { try await decide(approval.id, .deny) }
+        case .cancel:
+            guard left == action else { return }
+            if let question, let stopQuestion {
+                outbox.submit(action, for: key) { try await stopQuestion(question) }
+            } else if let attempt = item.stop, let stop {
+                outbox.submit(action, for: key) { try await stop(key.id, attempt) }
+            }
+        }
+    }
     private var failure: WolfpackChatFailure? {
         if case .failure(let failure) = item.failure?.content { return failure }
         return nil
@@ -224,11 +308,15 @@ struct AssignmentCard: View {
             .frame(height: 44)
             .padding(.trailing, -10)
             preview
-            if handedOff {
-                Label("Workshop has it. You’ll hear back here.", systemImage: "checkmark.seal.fill")
-                    .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-                    .frame(minHeight: 44)
+            if let retryAction {
+                Button { dispatch(retryAction) } label: {
+                    Label(retryAction.retryTitle, systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(palette.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 13))
+                }
+                .foregroundStyle(palette.accent)
+                .accessibilityIdentifier("assignment-retry-" + item.id)
             } else {
                 choices(compact: true)
             }
@@ -250,9 +338,18 @@ struct AssignmentCard: View {
                 }
         }
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(palette.line).allowsHitTesting(false) }
+        .background {
+            Color.clear.contentShape(Rectangle()).onTapGesture(count: 2) { showsDetails = true }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("assignment-card-" + item.id)
-        .onChange(of: showsDetails || pending != nil) { _, value in browsingLocked = value }
+        .accessibilityAction(named: "Handle myself") { showsDetails = true }
+        .accessibilityActions {
+            if let left { Button(left.title) { dispatch(left) } }
+            if canHandOff { Button("Hand off to Workshop") { dispatch(.workshop) } }
+        }
+        .modifier(AssignmentSwipe(count: position.count, palette: palette, left: left, canHandOff: canHandOff,
+                                  locked: pending != nil || showsDetails, send: dispatch))
         .sheet(isPresented: $showsDetails, onDismiss: { composing = false }) { detailSheet }
     }
 
@@ -273,18 +370,19 @@ struct AssignmentCard: View {
     }
 
     private var status: some View {
-        HStack(spacing: 6) {
-            Circle().fill(tone.color(palette)).frame(width: 7, height: 7)
-            Text(tone.label(item).uppercased())
+        let color = (failed == nil ? tone : .attention).color(palette)
+        return HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(failed == nil ? tone.label(item).uppercased() : "ACTION FAILED")
                 .font(WolfpackType.font(11, relativeTo: .caption2, weight: .semibold))
                 .tracking(0.8)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(tone.color(palette))
+        .foregroundStyle(color)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(tone.color(palette).opacity(0.13), in: Capsule())
+        .background(color.opacity(0.13), in: Capsule())
     }
 
     private var preview: some View {
@@ -294,8 +392,10 @@ struct AssignmentCard: View {
                 .foregroundStyle(palette.ink)
                 .lineLimit(2)
                 .layoutPriority(1)
-            if let error {
-                Text(error).foregroundStyle(AssignmentTone.attention.color(palette))
+            if let message = error ?? failed?.message {
+                Text(message).foregroundStyle(AssignmentTone.attention.color(palette))
+            } else if let approval {
+                Text(approval.question).foregroundStyle(palette.ink)
             } else if let question {
                 Text(question.text).foregroundStyle(palette.ink).layoutPriority(0.5)
                 if let context = question.context, !context.isEmpty {
@@ -314,7 +414,7 @@ struct AssignmentCard: View {
         .lineLimit(3)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
-        .onTapGesture { showsDetails = true }
+        .onTapGesture(count: 2) { showsDetails = true }
     }
 
     private var detailSheet: some View {
@@ -334,7 +434,8 @@ struct AssignmentCard: View {
                         }
                         Text(item.title).font(WolfpackType.font(19, relativeTo: .title3, weight: .semibold))
                         details
-                        if !handedOff { choices(compact: false) }
+                        if question == nil && approval == nil { choices(compact: false) }
+                        if let failed { Text(failed.message).foregroundStyle(AssignmentTone.attention.color(palette)) }
                     }
                     if let error { Text(error).foregroundStyle(AssignmentTone.attention.color(palette)) }
                 }
@@ -356,19 +457,10 @@ struct AssignmentCard: View {
     }
 
     @ViewBuilder private var details: some View {
-        if let question {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(question.text)
-                    .font(WolfpackType.font(16, relativeTo: .body))
-                    .foregroundStyle(palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let context = question.context, !context.isEmpty {
-                    markdown(context)
-                        .font(WolfpackType.font(14, relativeTo: .subheadline))
-                        .foregroundStyle(palette.quiet)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+        if let approval {
+            AssignmentApprovalCard(approval: approval, palette: palette, decide: decide, open: nil)
+        } else if let question {
+            QuestionCard(question: question, palette: palette, submit: answer, stop: stopQuestion)
         } else if let failure {
             VStack(alignment: .leading, spacing: 6) {
                 Text(failure.title)
@@ -433,10 +525,15 @@ struct AssignmentCard: View {
             }
             if let instructionControl { instructionControl }
             Spacer(minLength: 0)
-            if !handedOff, handOff != nil, item.taskID != nil, tone == .input || tone == .attention {
+            if canHandOff && failed?.action == .workshop {
+                Button(action: composeHandoff) {
+                    Label("Add a note", systemImage: "square.and.pencil")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityHint("Opens the Workshop note before you retry.")
+            } else if canHandOff {
                 Button {
-                    guard !showsDetails else { return }
-                    perform("handoff") { try await sendToWorkshop(note: nil) }
+                    dispatch(.workshop)
                 } label: {
                     ViewThatFits(in: .horizontal) {
                         Label("Hand off to Workshop", systemImage: "arrow.triangle.turn.up.right.diamond")
@@ -447,10 +544,6 @@ struct AssignmentCard: View {
                     .frame(minHeight: 40)
                     .background(palette.canvas, in: Capsule())
                     .overlay { Capsule().strokeBorder(palette.line) }
-                    .opacity(pending == "handoff" ? 0 : 1)
-                    .overlay {
-                        if pending == "handoff" { ProgressView().controlSize(.small) }
-                    }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
@@ -458,7 +551,6 @@ struct AssignmentCard: View {
                 .foregroundStyle(palette.ink)
                 .accessibilityLabel("Hand off to Workshop")
                 .accessibilityHint("Sends immediately. Touch and hold to add a note.")
-                .accessibilityValue(pending == "handoff" ? "Sending" : "")
                 .accessibilityAction(named: "Hand off with a note", composeHandoff)
                 .accessibilityIdentifier("assignment-handoff-" + item.id)
             }
@@ -470,15 +562,15 @@ struct AssignmentCard: View {
     }
 
     private func composeHandoff() {
-        guard pending == nil, !handedOff, !showsDetails else { return }
+        guard pending == nil, canHandOff, !showsDetails else { return }
         composing = true
         showsDetails = true
     }
 
     private func sendToWorkshop(note: String?) async throws {
-        guard !handedOff, let task = item.taskID, let handOff else { return }
+        guard canHandOff, let task = item.taskID, let handOff else { return }
         try await handOff(task, note)
-        handedOffAssignments.insert(item.id)
+        outbox.confirm(item.version)
     }
 
     private var handOffComposer: some View {
@@ -551,8 +643,7 @@ struct AssignmentCard: View {
     }
 }
 
-/// A hold owns the touch through release. A drag must fail both gestures so
-/// the deck can change cards without handing off either assignment.
+/// Dragging across the button belongs to the card. Only a tap or hold belongs to the button.
 private struct WorkshopPressStyle: PrimitiveButtonStyle {
     let hold: () -> Void
 

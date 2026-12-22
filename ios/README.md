@@ -137,7 +137,9 @@ For a message that hasn’t started sending, open **Edit** to revise it or choos
 
 When stuck work needs you, **Pack Home → Team** shows **Clear the deck · N need you** above the agent list. Each card leads with the question or reason work stopped. Choose a suggested answer or write your own. **Task details** shows the original request, the last reply, and any unconfirmed actions. Swipe right or tap **Resume** to retry. If an outside action still needs checking, the card links to the chat. Swipe left or tap **Drop** to cancel the task with a note, and use **Undo** to restore it. **Recently cleared** keeps seven days of restore history. Wolfpack can clear old watch checks after a later check verifies completion or records the same failure, while keeping pending decisions and uncertain actions available to review.
 
-In a one-on-one chat, tap the assignments summary above the messages to see one card at a time. Swipe left for the next assignment, swipe right for the previous one, or use the arrows. Browsing leaves every task unchanged. Tap **Details** for the full text and answer choices, or the history icon for **Work updates**.
+In a one-on-one chat, tap the assignments summary above the messages to see one card at a time. Use the arrows to browse without taking action. Double-tap the card text or tap **Details** to handle the assignment yourself. The history icon opens **Work updates**.
+
+Swipe right to hand a stuck assignment or pending question to Workshop without a note. Swipe left to cancel a stoppable assignment or reply, or deny a pending teammate approval. The label under the card shows the action. Short drags and unavailable directions snap back. Swipes also work on the last card. The next assignment is ready while the request sends. If it fails, tap the failed count to return to that card and retry. VoiceOver offers the available actions on the card.
 
 Tap **Hand off to Workshop** on an assignment card to send it immediately without a note. Touch and hold the same button to add an optional note, then choose **Send to Workshop** or **Not now**. VoiceOver offers **Hand off with a note** in the Actions rotor.
 

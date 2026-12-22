@@ -9,6 +9,7 @@ struct WolfpackRootView: View {
     @AppStorage("wolfpack.theme") private var theme = "system"
     @AppStorage("wolfpack.chat-pins") private var savedChatPins = Data()
     @State private var packs: [WolfpackKit.Pack] = []
+    @State private var assignmentOutbox = AssignmentOutbox()
     @State private var selectedPack: WolfpackKit.Pack?
     @State private var selectedMember: String?
     @State private var lastThreadByPack: ChatStartupCache.ConversationSelections?
@@ -847,6 +848,7 @@ struct WolfpackRootView: View {
                 actions: chatActions(pack: pack, timeline: timeline, isGroup: group != nil)
             )
             .chatPhotoCache(photos, pack: pack.id, thread: showingChatPreview ? nil : timeline.thread?.id)
+            .environment(assignmentOutbox)
             .id(pack.id + "/" + (timeline.thread?.id ?? member.id))
             .task(id: historyTarget(pack: pack.id, thread: timeline.thread?.id, in: snapshot)) {
                 await loadHistory(to: historyTarget(pack: pack.id, thread: timeline.thread?.id, in: snapshot))
@@ -1304,8 +1306,20 @@ struct WolfpackRootView: View {
                       let thread = snapshot?.threads.first(where: { $0.id == task.thread }) else { return }
                 openChat(member: thread.owner, thread: thread.id)
             },
-            handOffAssignment: ["operator", "admin"].contains(session.device.role) ? { task, note in
+            handOffAssignment: !showingChatPreview && ["operator", "admin"].contains(session.device.role) ? { task, note in
                 try await model.client.handOffAssignment(pack: pack.id, task: task, note: note)
+                try? await refresh(pack.id, force: true)
+            } : nil,
+            stopAssignment: session.device.role != "viewer" && !showingChatPreview ? { id, attempt in
+                guard let thread = timeline.thread?.id else { throw TaskInstructionUnavailable() }
+                do {
+                    try await model.client.stopAssignment(pack: pack.id, thread: thread, id: id, attempt: attempt)
+                } catch {
+                    try? await refresh(pack.id, force: true)
+                    guard selectedPack?.id == pack.id, let snapshot, attempt.recorded(id: id, thread: thread, in: snapshot)
+                    else { throw error }
+                    return
+                }
                 try? await refresh(pack.id, force: true)
             } : nil,
             selectGroup: { group in
@@ -2827,6 +2841,17 @@ private struct PackTimeline {
             TaskFollowUps.task(of: event).map { ($0, event.id) }
         }, uniquingKeysWith: { first, _ in first })
         let ids = Set(localEvents.map(\.id))
+        let pending = Dictionary(snapshot.cards.compactMap { card -> (String, JSONValue)? in
+            guard card["state"]?.string == "pending", let id = card["id"]?.string else { return nil }
+            return (id, card)
+        }, uniquingKeysWith: { first, _ in first })
+        let approvals = PackAssignmentApprovals(snapshot: snapshot)
+        let prompts = Dictionary(localEvents.compactMap { event -> (String, ChatEvent)? in
+            guard let task = event.task, let id = event.body["id"]?.string else { return nil }
+            if event.kind == "card", pending[id]?["task"]?.string == task { return (task, event) }
+            if approvals.approval(for: event, members: [:], pending: true)?.state == .pending { return (task, event) }
+            return nil
+        }, uniquingKeysWith: { first, second in first.date > second.date ? first : second })
         let taskItems: [WolfpackChatWorkItem] = snapshot.tasks.compactMap { task in
             guard task.thread == thread.id, !cancelled.contains(task.root) else { return nil }
             let detail = details[task.id]
@@ -2835,9 +2860,15 @@ private struct PackTimeline {
             guard progress != nil || failure != nil else { return nil }
             let source = task.displayTitle ?? detail?["displayTitle"]?.string ?? detail?["title"]?.string ?? task.input
             let title = String(source.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
+            let prompt = prompts[task.id]
+            let revision = prompt?.body["id"]?.string.flatMap { pending[$0]?["version"]?.number }.flatMap { Int(exactly: $0) }
+            let destination = prompt?.id ?? detail?["pendingInput"]?.string.flatMap { ids.contains($0) ? $0 : nil }
+                ?? detail?["origin"]?.string.flatMap { ids.contains($0) ? $0 : nil } ?? ownerRequests[task.id]
             return .init(id: task.id, title: title.isEmpty ? "Assignment" : title, taskID: task.id, progress: progress,
-                         failure: failure, destination: detail?["pendingInput"]?.string.flatMap { ids.contains($0) ? $0 : nil }
-                             ?? detail?["origin"]?.string.flatMap { ids.contains($0) ? $0 : nil } ?? ownerRequests[task.id])
+                         failure: failure, destination: destination,
+                         stop: progress?.status == .stopping ? nil : AssignmentStop(task: task, tracked: detail != nil),
+                         allowsHandoff: task.parent == nil && ["waiting_for_input", "blocked", "interrupted"].contains(task.state),
+                         revision: revision ?? task.epoch)
         }
         let eventByID = Dictionary(localEvents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let latestHuman = PersonalChatProvenance.latestRequest(in: localEvents.filter { !snapshot.pinnedEvents.contains($0.id) })?.id
@@ -2855,7 +2886,10 @@ private struct PackTimeline {
             }
             guard progress != nil || (failure != nil && PersonalChatProvenance.groupsReplyRecovery(request, latestHumanRequest: latestHuman)) else { return nil }
             let title = String((request.text ?? "Reply").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
-            return .init(id: id, title: title.isEmpty ? "Reply" : title, progress: progress, failure: failure, destination: request.id)
+            let queued = turn["queued"]?.number.flatMap { Int(exactly: $0) }
+            return .init(id: id, title: title.isEmpty ? "Reply" : title, progress: progress, failure: failure,
+                         destination: request.id, stop: progress == nil ? nil : queued.map { .reply(queued: $0) },
+                         revision: queued)
         }
         return (taskItems + replyItems).sorted { ($0.title, $0.id) < ($1.title, $1.id) }
     }

@@ -17,9 +17,10 @@ public struct AssignmentDeckPosition: Equatable, Sendable {
         next = index + 1 < count ? ids[index + 1] : nil
     }
 
-    /// The chat pan recognizer supplies direction-filtered distance and velocity.
-    public func destination(movingRight: Bool, distance: Double, velocity: Double) -> String? {
-        guard distance >= 68 || (distance >= 24 && velocity >= 500) else { return nil }
-        return movingRight ? previous : next
+    /// Never commit a short flick or a swipe that the owner is pulling back.
+    public static func commits(distance: Double, velocity: Double, width: Double) -> Bool {
+        guard width > 0, velocity > -120 else { return false }
+        let threshold = min(140, max(88, width * 0.30))
+        return distance >= threshold || (distance >= threshold * 0.75 && velocity >= 650)
     }
 }

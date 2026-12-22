@@ -18,7 +18,7 @@ import {packResidentState} from '../pack-resident.ts'
 import { intakeMessage } from '../intake-links.ts'
 import { copiedChatQuote } from '../issue-chat-context.ts'
 import {acceptConversationMessage, applyDirectTaskControl, fastConversationEnabled, retryConversationTurn, setConversationModel, usesAntigravity} from '../fast-conversation.ts'
-import {requestConversationCancellation, steerConversationWork, trackConversationWork} from '../conversation-work.ts'
+import {cancelFailedAssignment, requestConversationCancellation, steerConversationWork, trackConversationWork} from '../conversation-work.ts'
 import { workshopIdentity } from '../workshop/workspace.ts'
 import { messageAppSelection, saveMessageSelection } from '../apps/runtime.ts'
 import { continueOwnerGoal, namedOwnerGoal, registerOwnerGoal } from '../durable-goals.ts'
@@ -398,6 +398,14 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
       case 'conversationCancel': {
         const thread = uid(a.thread), id = uid(a.id)
         const attempt = z.number().int().nonnegative().optional().parse(a.attempt)
+        if (a.expectedState !== undefined) {
+          const state = z.string().parse(a.expectedState)
+          if (attempt === undefined) return false
+          if (state === 'blocked' || state === 'interrupted')
+            return cancelFailedAssignment(p, thread, id, attempt, state)
+          if (!p.rows(`select 1 from tasks t join conversation_work w on w.task=t.id and w.thread=t.thread
+            where t.id=? and t.parent is null and t.state=?`, id, state).length) return false
+        }
         if (attempt !== undefined && !p.rows(`select 1 from tasks t join roots r on r.id=t.root
           where t.id=? and t.thread=? and t.epoch=? and r.cancelled=0
           and t.state in ('queued','running','waiting_for_teammate','waiting_for_input','waiting_for_approval','review_pending')`,

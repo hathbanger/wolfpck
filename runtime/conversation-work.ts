@@ -592,6 +592,24 @@ export function applyTaskAmendment(p: Pack, update: TaskAmendment) {
   return { event, revision: revision + 1, mode }
 }
 
+// A retryable failure is terminal for the worker. Only an explicit dismissal
+// of that exact attempt can retire it. A late stop must never retire new work.
+export function cancelFailedAssignment(p: Pack, thread: string, id: string, epoch: number, state: 'blocked' | 'interrupted') {
+  const task = p.rows(`select t.root from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread
+    where t.id=? and t.thread=? and t.epoch=? and t.state=? and t.parent is null and r.cancelled=0
+    and not exists(select 1 from tasks other where other.root=t.root and other.id!=t.id
+      and (other.parent is null or other.state not in ('completed','cancelled','blocked','interrupted','failed')))`,
+    id, thread, epoch, state)[0]
+  if (!task) return false
+  if (conversationHasUnconfirmedEffects(p,task.root))
+    throw Error('Review the unconfirmed external action before cancelling this assignment.')
+  if (p.rows("select 1 from outbox where json_extract(body,'$.root')=? and state='queued'",task.root).length)
+    throw Error('This assignment still has a pending delivery.')
+  closePending(p, task.root)
+  p.cancel(task.root)
+  return true
+}
+
 export function requestConversationCancellation(
   p: Pack,
   thread: string,
