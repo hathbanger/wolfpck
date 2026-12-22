@@ -32,6 +32,7 @@ export function syncKeys(p: Pack, since: number, limit = 5000): SyncKeys {
   if (since > seq || (oldest !== null && since < oldest - 1) || (oldest === null && since < seq))
     return { seq, reset: true, keys: {} }
   const rows = p.rows('select seq,kind,key from sync_log where seq>? order by seq limit ?', since, limit)
+  if (rows.some(row => row.kind === 'conversationMode')) return { seq, reset: true, keys: {} }
   const keys: Record<string, Set<string>> = {}
   for (const row of rows) (keys[row.kind] ??= new Set()).add(row.key)
   return {

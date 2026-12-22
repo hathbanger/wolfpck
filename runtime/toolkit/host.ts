@@ -33,7 +33,8 @@ import { searchBirdSkills } from './integrations.ts'
 import { sentryMedia } from './sentry-mcp.ts'
 import { recordSentryOutcomes, type SentryResolution } from '../pack-outcomes.ts'
 import { workshopOf, workshopIdentity } from '../workshop/workspace.ts'
-import { isPluginRead, readPlugins } from '../workshop/permission-routes.ts'
+import { isPluginRead, readPlugins, routeEpoch } from '../workshop/permission-routes.ts'
+import { ownerExecution, requestedPluginRead } from './owner-execution.ts'
 import { permissionsRole, permissionCaseTool, permissionNotificationAuthorized, pluginReadGrant, recordPluginRead } from '../workshop/permissions-cases.ts'
 import { nativeModelReview } from '../workshop/model-finding.ts'
 import { registeredModelEvaluator, recordModelEvaluation } from '../workshop/model-evaluations.ts'
@@ -369,7 +370,7 @@ export function connectedDeliveryAuthorized(p:Pack, input:unknown) {
     const task = p.rows('select * from tasks where id=? and thread=? and epoch=?',a.task,a.thread,a.epoch)[0]
     if (!task) return false
     const c = agentPrincipal(p,task,a.run)
-    if (c.permissionsRole==='resident') {
+    if (c.permissionsRole==='resident' && !c.connectedSend) {
       access(p,c,'workshop.permissions')
       return permissionNotificationAuthorized(p,c,request,verifyPermissionInvocation)
     }
@@ -474,6 +475,30 @@ export function agentPrincipal(
     ? { origin: delegated.origin, sender: delegated.sender, recipient: delegated.recipient }
     : undefined
   const telegram = telegramTaskScope(p,c.root)
+  const execution = !telegram && !c.grouped && (!c.parent ? !c.peer : !!handoff) && !schedule?.watch &&
+    !care && !issueBuild && !batchReview && !batchRepair ? ownerExecution(p,c,!!schedule) : undefined
+  const standingRead = !c.parent && !c.peer && !c.grouped && !telegram && (!schedule || ownerRoutineOccurrence) &&
+    (ownerRoutineOccurrence || !!p.rows("select 1 from events where task=? and thread=? and author='owner' and kind='text' and json_extract(body,'$.ownerReportAuthorized')=1",c.id,c.thread).length)
+  const pluginRead = workshopOf(p)===p && (standingRead || execution) ? (resource:string) => {
+    // A redirect also stops use of a saved route in this attempt. The saved
+    // route itself remains available for a fresh request.
+    if (execution?.updates.length) return
+    if (standingRead) {
+      const saved = pluginReadGrant(p,c.owner,resource)
+      if (saved) return saved
+    }
+    if (!execution || !isPluginRead(resource) || !requestedPluginRead(execution,resource)) return
+    const chain = ['task',execution.event]
+    for (const member of new Set([c.owner, ...(handoff ? [handoff.lead] : [])])) {
+      const current = pluginReadGrant(p,member,resource)
+      if (current) { chain.push(current); continue }
+      if (routeEpoch(p,member,resource)!==0) return
+      // An invalidated or cancelled standing grant must never fall back to task access.
+      if (p.rows("select 1 from sqlite_schema where name='workshop_plugin_reads'").length &&
+          p.rows('select 1 from workshop_plugin_reads where member=? and resource=?',member,resource).length) return
+    }
+    return chain.join('/')
+  } : undefined
   const extension = extensionPrincipal(p,{id:c.id,owner:c.owner,thread:c.thread,root:c.root,parent:c.parent ?? null},connectorScope(p,c.root),
     !c.parent && !c.peer && !c.grouped && (!schedule || ownerRoutineOccurrence))
   const chief = chiefPrincipal(p,c)
@@ -496,6 +521,7 @@ export function agentPrincipal(
   const workshopModelReview = !!c.parent && !!nativeModelReview(p, c.id)
   const scope = strictestReadOnlyScope(
     workshopModelReview ? 'task' : undefined,
+    ...(execution?.updates.map(update=>requestedReadOnlyScope(update.text)) ?? []),
     root.read_only_scope ?? requestedReadOnlyScope(root.objective),
     chiefReadOnly && (chiefReadOnly.scope === 'workspace' ? 'workspace' : 'task'),
     schedule && (schedule.read_only_scope ?? requestedReadOnlyScope(schedule.objective)),
@@ -523,10 +549,9 @@ export function agentPrincipal(
     runbookTask: p.rows("select 1 from sqlite_schema where type='table' and name='library_runs'").length
       ? p.rows('select r.task from library_runs r join tasks t on t.id=r.task where t.root=? and t.owner=? and t.thread=?',c.root,c.owner,c.thread)[0]?.task : undefined,
     workshopAvailable: !!workshopOf(p),
-    permissionsRole: permissionsRole(p,task),
-    pluginRead: workshopOf(p)===p && !c.parent && !c.peer && !c.grouped && !telegram && !chiefRelay && (!schedule || ownerRoutineOccurrence) &&
-      (ownerRoutineOccurrence || !!p.rows("select 1 from events where task=? and thread=? and author='owner' and kind='text' and json_extract(body,'$.ownerReportAuthorized')=1",c.id,c.thread).length)
-      ? resource=>!!pluginReadGrant(p,c.owner,resource) : undefined,
+    permissionsRole: execution?.delegated && workshopOf(p) ? 'observer' : permissionsRole(p,task),
+    ownerExecution: !!execution,
+    pluginRead,
     reviewApps: workshopOf(p) === p && !!p.rows("select 1 from improvement_reviews r join dexter_review_access a on a.task=r.task where r.task=? and json_array_length(r.snapshot,'$.apps')>0",c.id).length,
     reviewId: workshopOf(p) === p ? reviewForTask(p,c.id) : undefined,
     dexter: workshopOf(p) === p && workshopIdentity(p)?.dexter === c.owner,
@@ -600,6 +625,8 @@ export function agentPrincipal(
     resident: isPackResident(p,c.thread,c.owner),
     guard: () => {
       p.guard(task)
+      if (execution && JSON.stringify(ownerExecution(p,c,!!schedule))!==JSON.stringify(execution))
+        throw new KitError('denied','The owner request behind this assignment changed or is no longer available.','context')
       if (planWork) verifyPlanWork(p,c.root)
       if (chiefRelay && !chiefConsultation(p,chiefRelay.id))
         throw new KitError('denied','The owner request behind this Chief assignment is no longer available.','context')
@@ -809,10 +836,16 @@ export async function desktopImageStillShared(p: Pack, c: Principal, image: Desk
 }
 
 export function toolPresentation(c: Principal, id: string, d: {input:z.ZodType;description:string}) {
+  if (id==='workshop.permissions' && c.permissionsRole==='observer')
+    return {input:z.strictObject({action:z.enum(['inspect','request','status']),resource:z.string().min(1).optional()}),
+      description:'Inspect one tool grant locally. For a disabled tool, request an inspection by Latch using only the resource ID. Status returns this task’s case.'}
+  if (id==='workshop.permissions' && c.permissionsRole==='requester')
+    return {input:z.strictObject({action:z.enum(['request','status']),resource:z.string().optional(),case:z.uuid().optional()}),
+      description:'Ask Latch to check your own blocked tool by resource ID. Only a signed owner instruction can restore a grant. Use status to read this task’s case.'}
   if (id === 'work.watch' && c.workWatch)
     return {input:scheduledWorkWatchInput,description:scheduledWorkWatchDescription}
   const input = id === 'github.issue_update' && c.prReview ? assignedReviewInput(c.prReview) : d.input
-  const scopeActions = c.readOnlyScope === 'task' && (readOnlyActions[id as ToolId] ?? extensionTool(id)?.spec.readOnlyActions)
+  const scopeActions = (c.readOnlyScope === 'task' || id==='github.issue_update' && c.workHandoff && c.ownerExecution && !c.prReview) && (readOnlyActions[id as ToolId] ?? extensionTool(id)?.spec.readOnlyActions)
   if (scopeActions && input instanceof z.ZodObject) {
     const action = id === 'github.issue_update' && c.prReview ? z.literal('diff') : z.enum([...scopeActions])
     const scoped = input.extend({action: input.shape.action.isOptional() ? action.optional() : action})
@@ -962,6 +995,8 @@ function consultInputHint(c: Principal, error: z.ZodError) {
 // arguments, including the host-owned destination normalization, without provider calls.
 function checkHostAction(c: Principal, t: ToolId, a: Row) {
   checkReadOnlyAction(c,t,a)
+  if (t==='github.issue_update' && c.workHandoff && c.ownerExecution && !c.prReview && !['inspect','diff'].includes(a.action ?? 'inspect'))
+    throw new KitError('denied','Return the evidence to the lead for publication, or use the assigned review workflow.','context')
   if (c.authenticatedIssue && t === 'github.issue_update' &&
       ((a.action ?? 'inspect') !== 'inspect' || a.target !== c.authenticatedIssue.url || a.directory))
     throw new KitError('denied','This assignment may inspect only its exact GitHub issue.','context')
@@ -1767,15 +1802,30 @@ export async function invoke(
       result.data=await improveMiniapp(p,c,a,signal)
       result.summary=a.action==='inspect'?'Read the reviewed miniapp.':'Published the verified miniapp update.'
     } else if (t === 'workshop.onboard') { await workshopOnboardTool(inv, t) } else if (t === 'workshop.permissions') {
-      result.data=await permissionCaseTool(p,c,a,(target,input)=>toolkitCommand(target,'toolkitAccess',input),broker,signal,verifyPermissionInvocation)
-      result.summary='Read or updated the tracked Workshop permission case. Check the returned repair and delivery evidence.'
+      if (c.permissionsRole==='observer' && a.action==='inspect') {
+        const resource=packTools(p).find(([id])=>id===a.resource)?.[0]
+        if (!resource || Object.keys(a).some(key=>key!=='action' && key!=='resource'))
+          throw new KitError('denied','Inspect a single tool in this assignment.','context')
+        // Check the actual invocation policy locally. No brief, participants or case leave this Pack.
+        try {
+          checkAccessPolicy(p,c,resource)
+          result.data={resource,enabled:true}
+        } catch (error) {
+          if (!(error instanceof KitError) || error.outcome!=='denied') throw error
+          result.data={resource,enabled:false,reason:toolGrantDenial(p,resource,toolAudience(c,resource)) ?? error.reason ?? 'context'}
+        }
+        result.summary='Checked the tool grant for this assignment. No permission changed.'
+      } else {
+        result.data=await permissionCaseTool(p,c,a,(target,input)=>toolkitCommand(target,'toolkitAccess',input),broker,signal,verifyPermissionInvocation)
+        result.summary='Read or updated the tracked Workshop permission case. Check the returned repair and delivery evidence.'
+      }
     } else if (isPluginRead(t)) {
-      pluginGrant=pluginReadGrant(p,c.member,t)
+      pluginGrant=c.pluginRead?.(t)
       if (!pluginGrant) throw new KitError('denied','Ask Latch to check the selected read permission.','grant')
       const data=await readPlugins(p,t)
       signal.throwIfAborted()
       access(p,c,t)
-      if (pluginReadGrant(p,c.member,t)!==pluginGrant) throw new KitError('stale','The owner replaced this permission. Retry the read.')
+      if (c.pluginRead?.(t)!==pluginGrant) throw new KitError('stale','The owner replaced this permission. Retry the read.')
       result.data=data
       result.summary='Read '+data.plugins.length+' live entries from '+t+'.'
     } else if (t === 'workshop.model_evaluation') {
@@ -2250,7 +2300,7 @@ export async function invoke(
         p.run('insert or replace into toolkit_failures values(?,?,?)',key,kind,scrub(result.summary).slice(0,360))
         if (input!=null) p.run('insert or replace into toolkit_failure_inputs values(?,?)',key,scrub(JSON.stringify(input)).slice(0,600))
       }
-      if (pluginGrant && (result.outcome==='ok' || result.outcome==='failed'))
+      if (pluginGrant && !pluginGrant.startsWith('task/') && (result.outcome==='ok' || result.outcome==='failed'))
         recordPluginRead(p,c.member,t,pluginGrant,key,result.outcome==='ok')
       recordAgentOperation(p,c,t,input,key,result.outcome,handoffReason)
     })

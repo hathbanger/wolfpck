@@ -206,7 +206,11 @@ export function acceptConversationMessage(
   } catch (error) {
     p.db.exec('rollback to conversation_ingress; release conversation_ingress')
     if (!(error instanceof ForegroundMessage)) throw error
-    const event = p.event(thread, null, 'owner', 'text', { ...error.body, ...(options.peopleOwner && { peopleOwner: 1 }) }, key)
+    const event = p.event(thread, null, 'owner', 'text', {
+      ...error.body,
+      ...(options.peopleOwner && { peopleOwner: 1 }),
+      ...(options.peopleOwner && options.connectedOwner && !error.body.quote && { ownerReportAuthorized: 1 }),
+    }, key)
     p.run(
       "insert into conversation_turns(id,thread,member,options,state,queued) values(?,?,?,?,'queued',?)",
       event,
@@ -814,7 +818,15 @@ export class FastConversation {
     const personal = isPersonalAgentChat(p,turn.thread,turn.member)
     const groupDiscussion = !personal && requestsGroupDiscussion(text) && !!consultationBrief(text, '') &&
       !!groupConsultationRoster(p, turn.thread)
-    const mode = personal ? conversationMode(p,turn.member) : 'fast'
+    // Keep the foreground router for steering or cancelling work already in progress.
+    // A new signed-in owner request goes straight to the worker unless the owner chose a chat mode.
+    const ownerRequest = personal && options.peopleOwner === true && options.connectedOwner === true &&
+      !readOperatorLane(JSON.parse(turn.body)) && !p.one('select paused from pack').paused && !p.rows(
+      `select 1 from conversation_work w join tasks t on t.id=w.task
+       where w.thread=? and t.owner=? and t.state in ('queued','running','waiting_for_input','waiting_for_approval','waiting_for_teammate')
+       and w.cancel_requested is null limit 1`,turn.thread,turn.member,
+    ).length
+    const mode = personal ? conversationMode(p,turn.member,ownerRequest) : 'fast'
     const stillRunning = () => p.rows(
       "select 1 from conversation_turns where id=? and state='running' and started=?",
       turn.id, started,

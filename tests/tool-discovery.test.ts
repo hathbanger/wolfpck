@@ -438,3 +438,30 @@ test('the tools named by release and follow-up workflows stay direct when availa
     assert.ok(exposed.has(id))
   }
 })
+
+test('both provider adapters refresh grants in an existing tool session without replaying calls', async t => {
+  const {p, member, principal, close} = setup()
+  t.after(close)
+  const resource = 'pages.list'
+  const change = (enabled:boolean) => toolkitCommand(p,'toolkitAccess',{member,resource,enabled})
+  await change(false)
+  const native = accountToolkit(p,principal,signal())
+  const managed = piToolkit(p,principal,signal())
+  const pi = async (id:string,args:Row) => {
+    const tool=managed.find(tool=>tool.label===id)!
+    const result=await tool.execute(randomUUID(),args,undefined,undefined,{} as never)
+    return JSON.parse((result.content[0] as {text:string}).text)
+  }
+  const adapters = [(id:string,args:Row)=>native.call(id,args),pi]
+  for (const enabled of [false,true,false]) {
+    await change(enabled)
+    for (const call of adapters) {
+      const result = await call(toolFind,{tools:[resource]})
+      const {tools,missing} = result.data as Row
+      assert.deepEqual(missing,enabled?[]:[resource])
+      assert.deepEqual(tools.map((tool:Row)=>[tool.id,tool.direct]),enabled?[[resource,false]]:[])
+      assert.equal((await call(toolCall,{tool:resource,input:{}})).outcome,enabled?'ok':'denied')
+    }
+  }
+  assert.equal(p.one('select count(*) n from kit_activity where tool=?',resource).n,2)
+})

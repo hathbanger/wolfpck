@@ -13,13 +13,15 @@ import { telegramTaskScope } from '../telegram-owner.ts'
 import { currentSlackOwnerDM } from '../slack-dm.ts'
 import { slackChannelTask, slackPairedOwner } from '../slack-channel.ts'
 import { connectionRequest, connectionTarget, connectionResolution, connectedMessageResult, type ConnectionRequest } from '../connected-message-contract.ts'
-import { isPluginRead, ownerRoutes, requestsRoutes, routeEpoch, selectedRoutes, pluginReads } from './permission-routes.ts'
+import { isPluginRead, selfAccessRequest, ownerRoutes, requestsRoutes, routeEpoch, selectedRoutes, pluginReads } from './permission-routes.ts'
 import { KitError, packTools, scrub, readOnlyEffects, type Principal, type Row } from '../toolkit/contracts.ts'
 import { permissionsResident } from './permissions-resident.ts'
 import { workshopOf, workshopPack, workshopPacks } from './workspace.ts'
 import { workshopEngineer } from './watch-engineering.ts'
+import { ownerExecution, privateOwnerRequest } from '../toolkit/owner-execution.ts'
+import { toolGrantDenial } from '../toolkit/access.ts'
 
-export type PermissionsRole = 'owner' | 'alpha' | 'resident'
+export type PermissionsRole = 'owner' | 'alpha' | 'resident' | 'requester' | 'observer'
 type Broker = (op:string,args:Row,signal?:AbortSignal)=>Promise<any>
 type RepairTool = (p:Pack,input:Row)=>Promise<unknown>
 export type VerifyPermission = (p:Pack,resource:string,member:string|undefined,invocation:string|undefined,repairAt:number)=>Row
@@ -48,6 +50,7 @@ export function permissionsRole(p:Pack,task:Row):PermissionsRole|undefined {
           channel?.policy && channel.scope.thread===alpha.thread && slackPairedOwner(p,channel.scope)) return 'alpha'
     }
   }
+  if (privateOwnerRequest(p,task.id)) return 'requester'
 }
 
 /** Let an Alpha resolve a named Latch request through the Workshop tool. */
@@ -122,9 +125,11 @@ function install(w:Pack) {
 function currentTask(p:Pack,c:Principal) {
   c.guard()
   const task=p.rows(`select t.* from tasks t join segments s on s.task=t.id and s.thread=t.thread
-    where s.id=? and t.thread=? and t.owner=? and t.root=? and t.state='running' and t.parent is null
+    where s.id=? and t.thread=? and t.owner=? and t.root=? and t.state='running'
       and not exists(select 1 from segments newer where newer.task=t.id and newer.rowid>s.rowid)`,c.run,c.session,c.member,c.root)[0]
-  if (!task || !c.privateAccess || c.telegramGuestLevel || c.workHandoff || c.goalRecipient || c.council || c.reviewId || c.care || c.monitorAssist || c.appDraft || c.issueBuild || c.batchReview || c.batchRepair)
+  if (task && c.permissionsRole==='observer' && c.ownerExecution && ownerExecution(p,task,!!c.scheduled)?.delegated)
+    return {task,role:c.permissionsRole}
+  if (!task || task.parent || !c.privateAccess || c.telegramGuestLevel || c.workHandoff || c.goalRecipient || c.council || c.reviewId || c.care || c.monitorAssist || c.appDraft || c.issueBuild || c.batchReview || c.batchRepair)
     return fail('Use a current private owner or Pack Alpha permission assignment.')
   const role=permissionsRole(p,task)
   if (!role || role!==c.permissionsRole) return fail('The permission specialist or requesting Alpha is no longer available.')
@@ -142,10 +147,22 @@ function exactPack(w:Pack,value:string):Pack {
 function sourceCaseValid(w:Pack,row:Row) {
   const p=workshopPack(w,row.source_pack)
   if (!p) return false
+  if (row.authority==='observer') {
+    const source=p.rows(`select t.*,exists(select 1 from chat_routine_ticks x join tasks lead on lead.id=x.task where lead.root=t.root) scheduled
+      from tasks t join active_agents a on a.id=t.owner join roots r on r.id=t.root
+      where t.id=? and t.thread=? and t.owner=? and t.root=? and r.cancelled=0 and t.state!='cancelled'`,
+      row.source_task,row.source_thread,row.source_member,row.source_root)[0]
+    return !!source && row.mode==='inspect' && row.target_pack===p.id && row.target_member===source.owner &&
+      !toolGrantDenial(p,'workshop.permissions',[source.owner]) && !!ownerExecution(p,source,!!source.scheduled)?.delegated
+  }
   const source=p.rows(`select t.* from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread and h.owner=t.owner
     join active_agents a on a.id=t.owner where t.id=? and t.thread=? and t.owner=? and t.root=?
       and r.cancelled=0 and t.state!='cancelled' and t.parent is null and h.peer is null`,row.source_task,row.source_thread,row.source_member,row.source_root)[0]
   if (!source) return false
+  if (row.authority==='requester' && (row.target_pack!==p.id || row.target_member!==source.owner ||
+      privateOwnerRequest(p,source.id)?.id!==row.source_event ||
+      p.rows('select 1 from conversation_instructions where task=?',source.id).length ||
+      p.rows("select 1 from kit_disabled where tool='workshop.permissions' union all select 1 from kit_denials where member=? and resource='workshop.permissions'",source.owner).length)) return false
   if (row.authority==='alpha' && permissionsRole(p,source)!=='alpha') return false
   if (row.authority==='owner' && !['owner','resident'].includes(permissionsRole(p,source)??'')) return false
   if (row.target_routes && !p.rows(`select 1 from events where id=? and author='owner' and json_extract(body,'$.text')=?
@@ -161,7 +178,7 @@ export function pluginReadGrant(w:Pack,member:string,resource:string):string|und
   if (!isPluginRead(resource) || workshopOf(w)!==w || !w.rows("select 1 from sqlite_schema where type='table' and name='workshop_plugin_reads'").length) return
   const row=w.rows(`select c.* from workshop_plugin_reads g join workshop_permission_cases c on c.id=g.case_id
     where g.member=? and g.resource=? and g.epoch=? and c.target_member=g.member and c.target_pack=?
-      and c.mode='repair' and c.authority='owner' and c.target_routes is not null`,member,resource,routeEpoch(w,member,resource),w.id)[0]
+      and c.mode='repair' and c.authority in ('owner','requester') and c.target_routes is not null`,member,resource,routeEpoch(w,member,resource),w.id)[0]
   if (row && sourceCaseValid(w,row)) return row.id
 }
 
@@ -177,6 +194,7 @@ export function recordPluginRead(w:Pack,member:string,resource:string,grant:stri
 }
 
 function sourceUpdate(w:Pack,row:Row,key:string,text:string) {
+  if (row.authority==='observer') return
   if (row.source_pack===w.id && row.source_task===row.task) return
   const p=workshopPack(w,row.source_pack)
   if (!p || !sourceCaseValid(w,row)) return
@@ -230,14 +248,34 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
   if (prior) return caseReceipt(w,prior,role==='resident')
   const resident=permissionsResident(w)
   if (!resident) return fail('Latch is not currently available in the Workshop.')
-  const event=p.rows(`select e.id,json_extract(e.body,'$.text') text,
+  const observer=role==='observer'
+  const event=observer ? undefined : p.rows(`select e.id,json_extract(e.body,'$.text') text,
       (e.author='owner' and (json_extract(e.body,'$.ownerReportAuthorized')=1 or json_extract(e.body,'$.nativeOwnerAnswer')=1 or json_type(e.body,'$.chiefIntake')='object')) authenticated
     from events e where e.task=? and e.thread=? and (e.author='owner' or e.author='system' and json_type(e.body,'$.slackRequester')='object') and e.kind='text'
     and not exists(select 1 from hidden_messages h where h.event=e.id) order by e.rowid limit 1`,task.id,task.thread)[0]
-  if (role!=='alpha' && !event) return fail('A permission request needs the original authenticated owner message.')
-  const original=String(event?.text ?? task.input ?? '')
+  if (!observer && role!=='alpha' && !event) return fail('A permission request needs the original authenticated owner message.')
+  const original=observer ? 'Check my access to '+a.resource : String(event?.text ?? task.input ?? '')
   if (!original.trim()) return fail('Supply the permission problem or the affected task.')
-  const selection=ownerRoutes(original,role!=='alpha' && !!event?.authenticated,workshopPacks(w),w)
+  const self = role==='requester' || observer
+  if (observer) {
+    if (!packTools(p).some(([id])=>id===a.resource) || !toolGrantDenial(p,a.resource,[c.member]))
+      return fail('Choose a disabled tool for this agent.')
+  } else if (self) {
+    if (privateOwnerRequest(p,task.id)?.id!==event?.id || p.rows('select 1 from conversation_instructions where task=?',task.id).length ||
+        a.scope || a.recipient || a.notify || a.kind==='telegram_guest' ||
+        a.pack && exactPack(w,a.pack)!==p || a.member && memberOf(p,a.member)?.id!==c.member ||
+        a.resource && !packTools(p).some(([id])=>id===a.resource))
+      return fail('Request a case for one of your own tools in this Pack.')
+    if (requestsRoutes(original)) return fail('Send a standing route selection to Chief or Latch.')
+  }
+  const selection=observer ? undefined : self ? selfAccessRequest(p,c.member,original,!!event?.authenticated) :
+    ownerRoutes(original,role!=='alpha' && !!event?.authenticated,workshopPacks(w),w)
+  if (self && !selection) {
+    if (a.mode==='repair' || !a.resource) return fail('Choose the blocked tool to check your access.')
+    // For ordinary work share only a tool identifier, never the owner's private brief or uploads.
+    a={action:'request',pack:p.id,member:c.member,resource:a.resource,kind:'tool',notify:false,
+      request:'Check my access to '+a.resource,mode:'inspect'}
+  }
   if (selection) {
     if (a.pack && exactPack(w,a.pack)!==selection.target || a.member && memberOf(selection.target,a.member)?.id!==selection.member.id ||
         a.resource && !selection.routes.some(route=>route.resource===a.resource) || a.scope || a.kind==='telegram_guest' || a.invocation || a.recipient ||
@@ -267,7 +305,7 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
   const id=stableId(['workshop-permission-case',p.id,task.id])
   // Copy only owner-selected uploads associated with this exact request, not the
   // surrounding history or attachments from unrelated tasks.
-  const uploads=event && role!=='resident' ? p.rows(`select id from events where task=? and thread=? and kind='upload' and author='owner'
+  const uploads=event && role!=='resident' && role!=='requester' ? p.rows(`select id from events where task=? and thread=? and kind='upload' and author='owner'
     and json_extract(body,'$.captionEvent')=? and not exists(select 1 from hidden_messages h where h.event=events.id)`,task.id,task.thread,event.id)
     .flatMap(row=>storedIntakeFiles(p,{thread:task.thread,event:row.id},c.externalConversation?task.id:undefined)) : []
   return w.tx(()=>{
@@ -276,7 +314,7 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
     if (raced) return caseReceipt(w,raced,role==='resident')
     let assigned=task.id
     if (role!=='resident') {
-      const brief=['Permission case '+id,'Request from '+p.one('select name from pack').name+(role==='alpha'?' Alpha':' owner'),scrub(original),
+      const brief=['Permission case '+id,'Request from '+p.one('select name from pack').name+(role==='alpha'?' Alpha':self?' agent':' owner'),self && !selection ? '' : scrub(original),
         'Specific request: '+scrub(instruction),selection && mode==='repair' ? 'The signed-in owner selected these exact routes. Call workshop.permissions repair once without resource to apply the entire selection. A local grant still needs a successful member invocation for proof.' : '', 'Inspect the actual affected Pack and permission. '+(mode==='repair'?'Repair authorized access, verify and contact the affected person when requested.':'Inspect only and report the blocker.')].filter(Boolean).join('\n\n')
       w.run('insert into roots(id,objective,read_only_scope) values(?,?,?)',id,brief,mode==='inspect'?'task':null)
       assigned=w.task(id,resident.member,resident.thread,brief)
@@ -288,7 +326,7 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
       trackConversationWork(w,resident.thread,assigned,instruction,origin)
     }
     w.run(`insert into workshop_permission_cases(id,source_pack,source_task,source_thread,source_member,source_root,source_event,authority,mode,original,request,target_pack,recipient,task,created,target_member,target_resource,target_kind,target_change,target_invocation,target_scope,contact_authorized) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,p.id,task.id,task.thread,task.owner,task.root,event?.id??null,
-      role==='alpha'?'alpha':'owner',mode,scrub(original),scrub(instruction),target?.id??null,a.recipient??null,assigned,Date.now(),affectedMember??null,targetResource??null,targetKind??null,targetChange,a.invocation??null,targetScope,Number(contactAuthorized))
+      role==='resident'?'owner':role,mode,self && !selection?'':scrub(original),scrub(instruction),target?.id??null,a.recipient??null,assigned,Date.now(),affectedMember??null,targetResource??null,targetKind??null,targetChange,a.invocation??null,targetScope,Number(contactAuthorized))
     if (selection) w.run('update workshop_permission_cases set target_routes=? where id=?',JSON.stringify(selection.routes),id)
     return caseReceipt(w,w.one('select * from workshop_permission_cases where id=?',id),role==='resident')
   })
@@ -696,10 +734,21 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
   const w=workshopOf(p)
   if (!w) return fail('The Workshop is unavailable.')
   install(w)
+  if (role==='requester' || role==='observer') {
+    if (role==='observer' && Object.keys(a).some(key=>key!=='action' && key!=='resource'))
+      return fail('Use only the blocked tool ID in this assignment.')
+    if (a.action==='status') {
+      const rows=w.rows('select * from workshop_permission_cases where source_pack=? and source_task=? and (? is null or id=?)',p.id,task.id,a.case??null,a.case??null)
+      return {cases:rows.filter(row=>sourceCaseValid(w,row)).map(row=>caseReceipt(w,row,false))}
+    }
+    if (a.action!=='request') return fail('Request your own access check or read its status.')
+  }
   if (a.action==='request') return requestCase(p,c,a,w,task,role)
   const assignment=role==='resident' ? w.rows('select * from workshop_permission_cases where task=?',task.id)[0] : undefined
+  if (assignment?.authority==='observer' && !['inspect','status','report'].includes(a.action))
+    return fail('This assignment is limited to inspecting the blocked tool.')
   if (a.action==='directory') {
-    const available=role==='alpha'?[p]:assignment?.authority==='alpha'?workshopPacks(w).filter(pack=>pack.id===assignment.source_pack):workshopPacks(w)
+    const available=role==='alpha'?[p]:assignment && ['alpha','requester'].includes(assignment.authority)?workshopPacks(w).filter(pack=>pack.id===assignment.source_pack):workshopPacks(w)
     return {packs:available.map(pack=>({id:pack.id,name:pack.one('select name from pack').name,agents:pack.rows('select id,name from active_agents order by name'),
       ...(a.recipient && {contacts:lookupPeopleBindings(join(pack.dir,'../..'),pack.id,a.recipient).map(contact=>({name:contact.name,telegram:contact.telegram?true:false}))})}))}
   }
@@ -746,6 +795,11 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
     return caseReceipt(w,w.one('select * from workshop_permission_cases where id=?',row.id))
   }
   if (a.action==='inspect') {
+    if (row.authority==='observer') {
+      if (a.resource!==row.target_resource || a.kind==='telegram_guest') return fail('Inspect only this case’s tool.')
+      const member=bindMember(w,row,target,a.member)!
+      return {case:row.id,agent:member.name,resource:a.resource,grant:toolGrant(target,member.id,a.resource)}
+    }
     if (a.kind==='telegram_guest') {
       const recipient=a.recipient??row.recipient
       if (!recipient) return fail('Specify the affected Telegram contact.')

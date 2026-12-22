@@ -666,7 +666,8 @@ export type Principal = {
   packSecond?: boolean
   chiefOfStaffHandoff?: { name: string; alpha: string; alphaMember: string }
   notifyAlpha?: boolean
-  pluginRead?: (resource:string)=>boolean
+  ownerExecution?: boolean
+  pluginRead?: (resource:string)=>string | undefined
   permissionsRole?: import('../workshop/permissions-cases.ts').PermissionsRole
   reviewApps?: boolean
   reviewId?: string
@@ -782,15 +783,18 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (c.teammateChoiceReview && !teammateReviewTools.has(t)) return false
   if (t==='team.den') return c.ownerPeople===true && !c.telegramOwnerRepository && !c.chiefStaff && sessionAllows(c,'team.hire')
   if (t==='team.hire') return c.actor==='agent' && c.packCapacityAlpha===true && c.privateAccess && !c.scheduled && !c.readOnlyTask && !readOnlyEffects(c) && !c.goalRecipient && !c.workHandoff && !c.externalConversation && !c.telegramGuestLevel && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft && !c.issueBuild && !c.batchRepair && !c.batchReview && !c.buildConversation && !c.publicIssueOnly
-  if (t==='workshop.permissions') return c.actor==='agent' && !!c.permissionsRole && c.privateAccess && !c.telegramGuestLevel && !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft && !c.issueBuild && !c.batchRepair && !c.batchReview && !c.buildConversation
-  if (c.permissionsRole==='resident') return ['toolkit.list','toolkit.check','team.ask_owner','work.proof','work.brief'].includes(t)
+  if (t==='workshop.permissions') return c.actor==='agent' && !!c.permissionsRole &&
+    (c.permissionsRole==='observer' ? !!c.ownerExecution && !!c.workshopAvailable : c.privateAccess && !c.goalRecipient && !c.workHandoff && !c.scheduled) &&
+    !c.telegramGuestLevel && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft && !c.issueBuild && !c.batchRepair && !c.batchReview && !c.buildConversation
+  if (c.permissionsRole==='resident' && !c.ownerExecution) return ['toolkit.list','toolkit.check','team.ask_owner','work.proof','work.brief'].includes(t)
   if (t==='workshop.plugin_catalog' || t==='workshop.plugin_inventory')
-    return c.actor==='agent' && c.privateAccess && !c.externalConversation && !c.telegramGuestLevel && !c.telegramOwnerRepository && !c.slackOwnerDM &&
-      !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft && !c.issueBuild && !c.batchRepair && !c.batchReview && !c.buildConversation &&
-      c.audience.length===1 && c.audience[0]===c.member && c.pluginRead?.(t)===true
+    return c.actor==='agent' && !c.externalConversation && !c.telegramGuestLevel && !c.telegramOwnerRepository && !c.slackOwnerDM &&
+      !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft && !c.issueBuild && !c.batchRepair && !c.batchReview && !c.buildConversation &&
+      (c.privateAccess && !c.goalRecipient && !c.workHandoff && c.audience.length===1 && c.audience[0]===c.member ||
+        !!c.ownerExecution && !!c.workHandoff && c.audience.length===2) && !!c.pluginRead?.(t)
   if (t==='workshop.model_evaluation') return c.actor==='agent' && c.modelEvaluator===true && c.privateAccess && !c.readOnlyTask && !readOnlyEffects(c) && !c.externalConversation && !c.telegramGuestLevel && !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft
   if (t==='workshop.model_metrics') return c.actor==='agent' && c.modelAdvisor===true && c.privateAccess && !c.externalConversation && !c.telegramGuestLevel && !c.goalRecipient && !c.workHandoff && !c.council && !c.care && !c.monitorAssist && !c.reviewId && !c.appDraft
-  if (c.modelAdvisor && !['toolkit.list','toolkit.check','routine.chat','team.consult','team.ask_owner','work.proof','work.brief','memory.search','memory.write','memory.update','pages.list','pages.publish','assignment.brief','chat.suggest_actions'].includes(t)) return false
+  if (c.modelAdvisor && !c.ownerExecution && !['toolkit.list','toolkit.check','routine.chat','team.consult','team.ask_owner','work.proof','work.brief','memory.search','memory.write','memory.update','pages.list','pages.publish','assignment.brief','chat.suggest_actions'].includes(t)) return false
   if (t==='pack.handoff') return c.actor==='agent' && c.slackAlphaHandoff===true
   if (t==='owner.notify') return c.actor==='agent' && c.notifyAlpha===true && !c.council && !c.reviewId && !c.appDraft && !c.goalRecipient && !c.workHandoff
   if (t==='connections.send') return c.actor==='agent' && c.connectedSend===true && (c.privateAccess || c.externalConversation===true && c.slackProjectReader===true) && !c.telegramGuestLevel && !readOnlyEffects(c) &&
@@ -875,7 +879,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     if (t === 'computer.window' && !c.windowPilot) return false
     return c.privateAccess && !c.goalRecipient && !c.workHandoff && (t === 'desktop.app' || !c.readOnlyTask)
   }
-  if (t === 'desktop.verify') return hasWorkspaceSession(c) && (!c.scheduled || !!c.workHandoff)
+  if (t === 'desktop.verify') return hasWorkspaceSession(c) && (!c.scheduled || !!c.workHandoff || !!c.ownerExecution)
   if(t==='apps.delegate')return !!c.consultationMembers?.length && c.privateAccess && !c.scheduled && !c.goalRecipient
   if(c.monitorAssist && !['toolkit.list','project.context','github.issues','github.repository','code.inspect','source.read','docs.lookup','sentry.issues','sentry.mcp'].includes(t))return false
   if (t in repoIndexTools) return !c.readOnlyTask || !t.endsWith('.refresh')
@@ -897,6 +901,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (t === 'github.create_issue') return c.privateAccess && !c.goalRecipient && !c.scheduled && !c.prReview
   if (t === 'github.issue_update' && c.authenticatedIssue) return c.actor === 'agent' && c.publicIssueOnly === true
   if (t === 'github.issue_update' && c.prReview && c.goalRecipient) return true
+  if (t === 'github.issue_update' && c.ownerExecution && c.workHandoff) return true
   if (t === 'github.pull_request' && c.workHandoff) return !c.readOnlyTask
   if (t === 'github.issue_update' || t === 'github.pull_request') return c.privateAccess && !c.goalRecipient
   if (t === 'assignment.brief') return c.privateAccess

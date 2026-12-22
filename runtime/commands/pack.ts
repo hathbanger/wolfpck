@@ -360,7 +360,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     if (action==='denCreate') return p.tx(()=>createDen(p,uid(a.alpha),uid(a.request),a.plan))
     return createDenRoutines(p,addressDen(p,rt.str(a.den,60)),a.routine)
   }
-  if (action === 'routineCreate') return createOwnerRoutine(p,a.routine)
+  if (action === 'routineCreate') return createOwnerRoutine(p,a.routine,Date.now(),false,a.connectedOwner===true)
   if (action === 'workshopModelEvaluationRoutineCreate') return createOwnerRoutine(p,a.routine,Date.now(),true)
   if (action === 'routinePause') return pauseRoutine(p,z.boolean().parse(a.paused),Date.now(),a.routine)
   if (action === 'routineRun') return dispatchRoutine(p,Date.now(),uid(a.request),a.routine)

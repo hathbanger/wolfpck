@@ -146,6 +146,7 @@ for (const [request,expected] of [
   assert.equal(worker.id,assigned.task)
   team.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',workerRun,worker.thread,worker.id,JSON.stringify({workspace:{homebase:root}}))
   const receiver=agentPrincipal(team,worker,workerRun)
+  assert.equal(receiver.ownerExecution,false)
   const input={tool:'desktop.verify',input:{showPreview:true,scene:'task-activity'}}
   const check=await invoke(team,receiver,'toolkit.check',input)
   assert.equal((check.data as {status:string}).status,expected,check.summary)
@@ -442,7 +443,7 @@ test('Chief preserves checkout-only restrictions through a differently worded ha
   const member=team.one('select owner from app_threads where id=?',thread).owner
   const center=setupCommandCenter(dir,packs), chief=chiefChat(center)!
   const request='Keep the checkout read-only. File an issue for the synthetic chart finding.'
-  center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),request,{ownerComposer:true}))
+  center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),request,{ownerComposer:true,reportAuthorized:true}))
   const task=center.claim()!,run=randomUUID()
   center.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,task.thread,task.id,'{}')
   const actor=agentPrincipal(center,task,run)
@@ -453,12 +454,15 @@ test('Chief preserves checkout-only restrictions through a differently worded ha
   assert.equal(worker.id,sent.task)
   team.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',workerRun,worker.thread,worker.id,'{}')
   const receiver=agentPrincipal(team,worker,workerRun)
+  assert.equal(receiver.ownerExecution,true)
   assert.equal(receiver.readOnlyScope,'workspace')
   assert.match(worker.input,/Keep the checkout read-only/)
   assert.throws(()=>access(team,receiver,'workspace.edit'),/unavailable/)
   access(team,receiver,'github.create_issue',{action:'create'})
   team.run('update roots set objective=? where id=?','File the finding.',worker.root)
   assert.equal(agentPrincipal(team,worker,workerRun).readOnlyScope,'workspace')
+  center.run('update roots set cancelled=1 where id=?',task.root)
+  assert.throws(()=>access(team,receiver,'github.create_issue',{action:'create'}),/no longer available/)
 })
 
 test('an authorized connected assignment keeps the exact contact request for composition',t=>{

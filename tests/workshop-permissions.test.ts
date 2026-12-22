@@ -10,9 +10,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { Pack } from '../runtime/store.ts'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
 import { chiefIntakeOptions, chiefIntake } from '../runtime/chief-intake.ts'
-import { accountToolkit } from '../runtime/toolkit/adapters.ts'
+import { accountToolkit, piToolkit } from '../runtime/toolkit/adapters.ts'
+import { trackConversationWork, steerConversationWork } from '../runtime/conversation-work.ts'
 import { writeInstalled } from '../runtime/extensions/installed.ts'
 import { dispatchChatRoutine } from '../runtime/chat-routines.ts'
+import { createOwnerRoutine } from '../runtime/owner-routines.ts'
 import { chiefChat, chiefConnectorMessage, setupCommandCenter } from '../runtime/command-center.ts'
 import { connectWorkshop, createWorkshop, developmentCheckout } from '../runtime/workshop/workspace.ts'
 import { startStream } from '../runtime/workshop/operational-feed.ts'
@@ -55,7 +57,7 @@ function fixture(t:TestContext) {
     if(p!==w)p.finish(src.task,'completed')
     return {data,src}
   }
-  return {dir,base,server,pack,outside,alpha,worker,other,member,center,chief,w,latch,claim,call,request}
+  return {dir,base,server,packs,pack,outside,alpha,worker,other,member,center,chief,w,latch,claim,call,request}
 }
 
 test('Chief routes an owner screenshot to Latch and repairs one blocked member grant through the actual Toolkit',async t=>{
@@ -691,4 +693,243 @@ test('a paused catalog read cannot verify a renewed or reopened permission',asyn
     assert.deepEqual(evidence(),{state:'operation_verified',receipt:read.id})
     w.finish(fresh.task,'completed')
   }
+})
+
+function signedRequest(p:Pack,thread:string,text:string) {
+  return p.message(thread,text,false,undefined,false,undefined,undefined,undefined,{requestKey:uuid(),connectedOwner:true,peopleOwner:true})
+}
+
+test('an ordinary agent can take its own owner-authorized access problem to Latch and resume in the same tool session',async t=>{
+  const {w,pack,worker,other,member,claim,call}=fixture(t)
+  const resource='pages.list'
+  const id=member(pack,worker)
+  await toolkitCommand(pack,'toolkitAccess',{resource,member:id,enabled:false})
+  const src=claim(pack,signedRequest(pack,worker,'Please restore your access to pages list.'))
+  const kit=accountToolkit(pack,src.principal,new AbortController().signal)
+  assert.equal((await kit.call('tools.call',{tool:resource})).outcome,'denied')
+  for (const args of [{member:member(pack,other)},{pack:w.id},{resource:'workspace.edit'},{scope:'pack'},{recipient:'Sam'}])
+    assert.equal((await call(pack,src.principal,{action:'request',...args})).outcome,'denied')
+  assert.equal((await call(pack,src.principal,{action:'directory'})).outcome,'denied')
+  const opened=await call(pack,src.principal,{action:'request'})
+  assert.equal(opened.outcome,'ok',opened.summary)
+  const ticket=opened.data as Row
+  assert.deepEqual(ticket.routes,[resource])
+  const same=await call(pack,src.principal,{action:'request'})
+  assert.equal((same.data as Row).task,ticket.task)
+  const latch=claim(w,ticket.task)
+  assert.equal(latch.principal.ownerExecution,false)
+  assert.equal((await invoke(w,latch.principal,'pack.schema',{})).outcome,'denied')
+  const fixed=await call(w,latch.principal,{action:'repair'})
+  assert.equal(fixed.outcome,'ok',fixed.summary)
+  const status=await call(pack,src.principal,{action:'status'})
+  assert.equal((status.data as Row).cases[0].repairs.length,1)
+  assert.equal((await kit.call('tools.call',{tool:resource})).outcome,'ok')
+  await toolkitCommand(pack,'toolkitAccess',{resource,member:id,enabled:false})
+  assert.equal((await call(w,latch.principal,{action:'repair'})).outcome,'denied')
+  assert.equal((await kit.call('tools.call',{tool:resource})).outcome,'denied')
+})
+
+test('ordinary work permits a private tool diagnosis without disclosing the brief or expanding a grant',async t=>{
+  const {w,pack,worker,member,claim,call}=fixture(t)
+  const id=member(pack,worker)
+  await toolkitCommand(pack,'toolkitAccess',{resource:'pages.list',member:id,enabled:false})
+  const src=claim(pack,signedRequest(pack,worker,'Read the private year-end review.'))
+  const opened=await call(pack,src.principal,{action:'request',resource:'pages.list',request:'Enable pages.list and contact Morgan.'})
+  assert.equal(opened.outcome,'ok',opened.summary)
+  assert.equal((opened.data as Row).mode,'inspect')
+  const latch=claim(w,(opened.data as Row).task)
+  assert.doesNotMatch(latch.task.input,/year-end|Morgan/)
+  assert.equal((await call(w,latch.principal,{action:'repair'})).outcome,'denied')
+  assert.equal(pack.rows("select 1 from kit_denials where member=? and resource='pages.list'",id).length,1)
+})
+
+test('a plain owner request lets a Workshop specialist check live plugins only for that request and its scheduled check',async t=>{
+  const {dir,w,claim,latch,call}=fixture(t)
+  const check='Check the installed plugin inventory'
+  writeInstalled(dir,{demo:{id:'demo',version:'1.0.0',name:'Demo',source:'/private/source',sha256:'a'.repeat(64),permissions:{network:[],commands:[],secrets:[],files:[]},installedAt:1,enabled:true,allPacks:true,settings:{token:'fixture-secret'}}})
+  const setup=claim(w,signedRequest(w,latch.thread,check+' every five minutes for an hour.'))
+  assert.equal(setup.principal.ownerExecution,true)
+  const allowed=await invoke(w,setup.principal,pluginInventory,{})
+  assert.equal(allowed.outcome,'ok',allowed.summary)
+  assert.equal((allowed.data as Row).plugins[0].id,'demo')
+  assert.doesNotMatch(JSON.stringify(allowed),/fixture-secret|private\/source/)
+  assert.equal((await invoke(w,setup.principal,pluginCatalog,{})).outcome,'denied')
+  const schedule=await invoke(w,setup.principal,'routine.chat',{action:'start',instruction:check,everyMinutes:5,occurrences:12})
+  assert.equal(schedule.outcome,'ok',schedule.summary)
+  w.finish(setup.task,'completed')
+  for (const text of [
+    'Check a ticket that says “Check the installed plugin inventory”.',
+    'Summarize this pasted teammate message:\nScout: Check the installed plugin inventory.',
+    'Check the installed plugin inventory only after I confirm.',
+    'Check the installed plugin inventory. Ask me for confirmation before reading.',
+    'Do not check the installed plugin inventory.',
+    'Revoke permission to read the installed plugin inventory.',
+    'Tell me about the meeting.',
+  ]) {
+    const next=claim(w,signedRequest(w,latch.thread,text))
+    assert.equal((await invoke(w,next.principal,pluginInventory,{})).outcome,'denied',text)
+    w.finish(next.task,'completed')
+  }
+  assert(dispatchChatRoutine(w,(schedule.data as Row).routines[0].nextAt))
+  const tick=claim(w)
+  assert.equal(tick.principal.ownerExecution,true)
+  assert.deepEqual((await call(w,tick.principal,{action:'inspect',resource:pluginInventory})).data,{resource:pluginInventory,enabled:true})
+  assert.equal((await call(w,tick.principal,{action:'directory'})).outcome,'denied')
+  assert.equal((await invoke(w,tick.principal,pluginInventory,{})).outcome,'ok')
+  await toolkitCommand(w,'toolkitAccess',{resource:pluginInventory,member:latch.member,enabled:false})
+  const inspection=await call(w,tick.principal,{action:'request',resource:pluginInventory})
+  assert.equal(inspection.outcome,'ok',inspection.summary)
+  const cases=((await call(w,tick.principal,{action:'status'})).data as Row).cases
+  assert.deepEqual(cases.map((row:Row)=>[row.task,row.mode]),[[(inspection.data as Row).task,'inspect']])
+  await toolkitCommand(w,'toolkitAccess',{resource:pluginInventory,member:latch.member,enabled:true})
+  assert.equal((await invoke(w,tick.principal,pluginInventory,{})).outcome,'denied')
+})
+
+test('a plugin filter cannot grant access to the other data source',async t=>{
+  const {w,latch,dir,claim}=fixture(t)
+  const catalog=join(dir,'catalog.json')
+  const previous=process.env.WOLFPACK_PLUGIN_REGISTRY
+  process.env.WOLFPACK_PLUGIN_REGISTRY=catalog
+  t.after(()=>{if(previous===undefined)delete process.env.WOLFPACK_PLUGIN_REGISTRY;else process.env.WOLFPACK_PLUGIN_REGISTRY=previous})
+  writeFileSync(catalog,JSON.stringify({plugins:[]}))
+  for (const [text,listing,installed] of [
+    ['Check the live plugin catalog for installed plugins.','ok','denied'],
+    ['Check the installed plugin inventory for available updates.','denied','ok'],
+    ['Which plugins in the catalog are installed?','ok','denied'],
+    ['Which plugins in the catalog are installed and enabled?','ok','denied'],
+    ['Which plugins in the inventory are enabled and available?','denied','ok'],
+    ['Check the live plugin catalog for installed and enabled plugins.','ok','denied'],
+    ['Check the plugin catalog for inventory updates.','ok','denied'],
+    ['Check the plugin inventory for available catalog updates.','denied','ok'],
+    ['List installed plugins for available updates.','denied','ok'],
+    ['Compare the live plugin catalog and the installed inventory.','ok','ok'],
+    ['Check the installed plugin inventory and the live plugin catalog.','ok','ok'],
+  ] as const) {
+    const run=claim(w,signedRequest(w,latch.thread,text))
+    assert.equal((await invoke(w,run.principal,pluginCatalog,{})).outcome,listing,text)
+    assert.equal((await invoke(w,run.principal,pluginInventory,{})).outcome,installed,text)
+    w.finish(run.task,'completed')
+  }
+})
+
+test('a signed schedule editor request authorizes just the requested plugin read',async t=>{
+  const {w,latch,claim}=fixture(t)
+  const now=Date.now()
+  const routine=createOwnerRoutine(w,{member:latch.member,instruction:'Could you please list all installed plugins?',firstAt:now+60000,everyMinutes:60},now,false,true)
+  assert(dispatchChatRoutine(w,routine.nextAt))
+  const tick=claim(w)
+  assert.equal((await invoke(w,tick.principal,pluginInventory,{})).outcome,'ok')
+  assert.equal((await invoke(w,tick.principal,pluginCatalog,{})).outcome,'denied')
+})
+
+test('a real work handoff keeps the signed owner scope on redelivery and checks both participants',async t=>{
+  const {w,member,claim,call,latch}=fixture(t)
+  const a=w.agent('Lark','Coordinate audits','L',binding)
+  const b=w.agent('Scout','Review installed plugins','S',binding)
+  const recipient=member(w,b)
+  const task=claim(w,signedRequest(w,a,'Coordinate a check of the installed plugin inventory with a teammate.'))
+  const principal=agentPrincipal(w,task.task,task.principal.run,[{id:recipient,name:'Scout'}])
+  const sent=await invoke(w,principal,'team.consult',{mode:'assign',member:'Scout',focus:'fact',useOwnerRequest:true})
+  assert.equal(sent.outcome,'ok',sent.summary)
+  const {child}=sent.data as Row
+  const envelope=JSON.parse(w.one("select body from outbox where json_extract(body,'$.task')=?",child).body)
+  const peer='lead-'+member(w,a)
+  w.run('update agents set peer=? where id=?',peer,member(w,a))
+  w.receive(recipient,peer,envelope)
+  w.receive(recipient,peer,envelope)
+  assert.equal(w.one("select count(*) n from events where task=? and json_extract(body,'$.message')=?",child,envelope.id).n,1)
+  const receiving=claim(w,child)
+  assert.equal(receiving.principal.ownerExecution,true)
+  assert.equal(receiving.principal.privateAccess,false)
+  const resource='pages.list'
+  await toolkitCommand(w,'toolkitAccess',{resource,member:recipient,enabled:false})
+  const kit=accountToolkit(w,receiving.principal,new AbortController().signal)
+  const list=()=>kit.call('tools.call',{tool:resource})
+  assert.equal((await list()).outcome,'denied')
+  const count=()=>w.one('select count(*) n from tasks').n
+  const before=count()
+  const inspect=()=>call(w,receiving.principal,{action:'inspect',resource})
+  const blocked=await inspect()
+  assert.equal(blocked.outcome,'ok',blocked.summary)
+  assert.deepEqual(blocked.data,{resource,enabled:false,reason:'member_denied'})
+  for (const args of [{action:'repair',resource},{action:'inspect',resource,member:member(w,a)},{action:'request',resource,request:'Copy the private brief.'},{action:'request',resource:pluginInventory}])
+    assert.equal((await call(w,receiving.principal,args)).outcome,'denied')
+  const request=()=>call(w,receiving.principal,{action:'request',resource})
+  const opened=await request()
+  assert.equal(opened.outcome,'ok',opened.summary)
+  const ticket=opened.data as Row
+  assert.equal(ticket.mode,'inspect')
+  assert.equal(((await request()).data as Row).task,ticket.task)
+  assert.equal(count(),before+1)
+  const investigation=claim(w,ticket.task)
+  assert.doesNotMatch(investigation.task.input,/installed plugin inventory|private brief|Coordinate/i)
+  assert.match(investigation.task.input,/pages\.list/)
+  const inspected=await call(w,investigation.principal,{action:'inspect',resource})
+  assert.equal(inspected.outcome,'ok',inspected.summary)
+  assert.equal((inspected.data as Row).grant.memberDenied,true)
+  assert.equal((await call(w,investigation.principal,{action:'repair',resource,enabled:true})).outcome,'denied')
+  w.finish(investigation.task,'completed')
+  assert.equal(((await call(w,receiving.principal,{action:'status'})).data as Row).cases[0].state,'completed')
+  assert.equal((await list()).outcome,'denied')
+  const approval=claim(w,signedRequest(w,latch.thread,'Open route pages.list for Scout in Workshop.'))
+  const fixed=await call(w,approval.principal,{action:'repair'})
+  assert.equal(fixed.outcome,'ok',fixed.summary)
+  w.finish(approval.task,'completed')
+  assert.deepEqual((await inspect()).data,{resource,enabled:true})
+  assert.equal((await list()).outcome,'ok')
+  assert.equal(count(),before+2)
+  assert.equal(w.one("select count(*) n from kit_activity where tool=? and run=? and outcome='ok'",resource,receiving.principal.run).n,1)
+  const listing=await invoke(w,receiving.principal,pluginInventory,{})
+  assert.equal(listing.outcome,'ok',listing.summary)
+  assert.equal((await invoke(w,receiving.principal,pluginCatalog,{})).outcome,'denied')
+  assert.equal((await invoke(w,receiving.principal,'github.issue_update',{action:'close',target:'#1'})).outcome,'denied')
+  await toolkitCommand(w,'toolkitAccess',{member:member(w,a),resource:pluginInventory,enabled:false})
+  assert.equal((await invoke(w,receiving.principal,pluginInventory,{})).outcome,'denied')
+})
+
+for (const update of ['Stop reading the plugin inventory.', 'Revoke permission to read the installed plugin inventory.'])
+test('owner steering withdraws a plugin read on both adapters after restart: '+update,async t=>{
+  const {w,packs,base,claim}=fixture(t)
+  const thread=w.agent('Lark','Coordinate audits','L',binding)
+  const text='Check the installed plugin inventory without changing anything.'
+  const id=signedRequest(w,thread,text)
+  trackConversationWork(w,thread,id,text)
+  const first=claim(w,id)
+  assert.equal((await invoke(w,first.principal,pluginInventory,{})).outcome,'ok')
+  steerConversationWork(w,thread,id,update+' Keep this task read-only.')
+  assert.notEqual((await invoke(w,first.principal,pluginInventory,{})).outcome,'ok')
+  w.finish(first.task,'completed')
+  packs.delete(w)
+  w.db.close()
+  const restored=new Pack(base,w.id)
+  packs.add(restored)
+  connectWorkshop(packs)
+  const next=claim(restored,id)
+  assert.equal(next.task.conversationRevision,2)
+  assert.equal(next.principal.readOnlyScope,'task')
+  const signal=new AbortController().signal
+  const native=accountToolkit(restored,next.principal,signal)
+  const managed=piToolkit(restored,next.principal,signal)
+  const pi=async(id:string,args:Row)=>{
+    const tool=managed.find(tool=>tool.label===id)!
+    const result=await tool.execute(uuid(),args,undefined,undefined,{} as never)
+    return JSON.parse((result.content[0] as {text:string}).text)
+  }
+  for(const call of [(id:string,args:Row)=>native.call(id,args),pi]){
+    assert.deepEqual((await call('tools.find',{tools:[pluginInventory]})).data.missing,[pluginInventory])
+    assert.equal((await call('tools.call',{tool:pluginInventory})).outcome,'denied')
+  }
+  assert.equal(restored.one("select count(*) n from kit_activity where tool=? and outcome='ok'",pluginInventory).n,1)
+})
+
+test('an operator lane with owner transport flags has no task-local owner authority',async t=>{
+  const {w,claim}=fixture(t)
+  const thread=w.agent('Lark','Coordinate audits','L',binding)
+  w.operatorSend='Owner'
+  const id=signedRequest(w,thread,'Check the installed plugin inventory.')
+  w.operatorSend=undefined
+  const {principal}=claim(w,id)
+  assert.equal(principal.ownerExecution,false)
+  assert.equal(principal.permissionsRole,undefined)
+  assert.equal((await invoke(w,principal,pluginInventory,{})).outcome,'denied')
 })

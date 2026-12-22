@@ -25,10 +25,8 @@ let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
 try {
   writeFileSync(join(bin,tool),'#!/bin/sh\nexit 42\n',{mode:0o755})
   const p = new Pack(join(profile,'packs'),pack,'Agent tools proof')
-  const thread = p.agent('Workshop Engineer','Maintain the local environment','W',{provider:'ollama',model:'fixture'})
+  const thread = p.agent('Release Checker','Maintain the local environment','W',{provider:'ollama',model:'fixture'})
   const member = p.one('select owner from threads where id=?',thread).owner
-  p.db.exec('create table workshop_engineer(id integer primary key, member text not null references agents)')
-  p.run('insert into workshop_engineer values(1,?)',member)
   setConversationModel(p,member,'fixture')
   p.db.close()
   app = await _electron.launch({args:[resolve('.')],env:{
@@ -41,8 +39,10 @@ try {
     WOLFPACK_OLLAMA_URL:server.url,
   }})
   const page = await app.firstWindow()
+  await page.getByRole('button',{name:'Chat with Release Checker',exact:true}).click()
   const snapshot = () => page.evaluate(id=>(window as any).wolfpack.command('snapshot',{pack:id}),pack)
-  await page.getByRole('button',{name:'Agent details for Workshop Engineer'}).click()
+  await page.getByRole('button',{name:'Agent details for Release Checker'}).click()
+  await page.getByRole('button',{name:'Agent settings',exact:true}).click()
   await page.getByRole('tab',{name:'Setup',exact:true}).click()
   const mode = page.getByLabel('Conversation tools')
   await expect(mode).toHaveValue('execute')
@@ -54,7 +54,8 @@ try {
   await expect.poll(async()=>(await snapshot()).conversationTurns.find((turn:any)=>turn.member===member)?.diagnostics.modelCalls).toBe(0)
   await expect(page.locator('.entry-text:not(.mine) p').filter({hasText:'The worker received the setup request.'})).toBeVisible()
 
-  await page.getByRole('button',{name:'Agent details for Workshop Engineer'}).click()
+  await page.getByRole('button',{name:'Agent details for Release Checker'}).click()
+  await page.getByRole('button',{name:'Agent settings',exact:true}).click()
   await page.getByRole('tab',{name:'Setup',exact:true}).click()
   await mode.selectOption('inspect')
   await expect.poll(async()=>(await snapshot()).conversationModes[member]).toBe('inspect')
@@ -68,7 +69,7 @@ try {
   assert.equal(inspected?.diagnostics.modelCalls,2)
   assert.equal(result.conversationWork.length,1)
   assert(server.requests.some(r=>r.text.includes('Inspection results') && r.text.includes(tool)))
-  console.log('PASS Workshop Engineer routing and fast local inspection from Agent details')
+  console.log('PASS Release Checker routing and fast local inspection from Agent details')
 } finally {
   await app?.close()
   await server.close()

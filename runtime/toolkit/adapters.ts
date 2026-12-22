@@ -23,7 +23,7 @@ export function suspendsForTeam(id: string, data?:unknown) {
   return id === 'team.ask_owner' || id === 'team.consult' || id === 'team.leave_message' || id === 'apps.delegate' || id === 'council.assess' || id === 'council.report'
 }
 
-function available(p: Pack, c: Principal, onConsult?: () => void) {
+function readyTools(p: Pack, c: Principal, onConsult?: () => void) {
   const entries = packTools(p)
     .filter(
       ([id]) =>
@@ -34,7 +34,12 @@ function available(p: Pack, c: Principal, onConsult?: () => void) {
     )
   const enabled = new Set(entries.map(([id]) => id))
   const { mounted, writable } = workspaceToolAccess(p,c,enabled)
-  return entries.filter(([id]) => id!=='workspace.edit' || writable).map(([id, definition]) => {
+  return { entries: entries.filter(([id]) => id!=='workspace.edit' || writable), mounted, writable }
+}
+
+function available(p: Pack, c: Principal, onConsult?: () => void) {
+  const { entries, mounted, writable } = readyTools(p,c,onConsult)
+  return entries.map(([id, definition]) => {
       const d = id === 'computer.run' ? {...definition, description: definition.description + (writable
         ? ' This turn has a mounted homebase with write access. Edit it with workspace.edit or this command, then run the checks.'
         : mounted ? ' This turn has read-only access to the homebase.' : ' Project edits require an accessible mounted homebase.')} : definition
@@ -88,12 +93,14 @@ function unavailableTool(p: Pack, c: Principal, name: string, known: ReturnType<
   return { id, outcome: 'denied' as const, reason: 'context', detail: 'This operation was not offered for this turn. Start a fresh turn if the assignment or access has changed.' }
 }
 
-export function findTools(p: Pack, c: Principal, tools: Available, input: unknown) {
+function findTools(p: Pack, c: Principal, direct: Set<string>, input: unknown, onConsult?: () => void) {
   c.guard()
   const parsed = toolFindInput.safeParse(input)
   if (!parsed.success) return receipt('denied', 'Send query, tools or both.')
   const { query, tools: named } = parsed.data
-  const direct = taskDirectTools(tools, c.toolQuery)
+  // The provider's direct registrations stay fixed. Grants and mounts can change
+  // while a task is running, so search and indirect calls need today's policy.
+  const tools = available(p,c,onConsult)
   const full = (t: Available[number], input = t.schema) => ({
     id: t.id, direct: direct.has(t.id), category: t.d.category, description: t.d.description, input,
   })
@@ -133,17 +140,17 @@ export function findTools(p: Pack, c: Principal, tools: Available, input: unknow
     { tools: results, index, missing, unavailable })
 }
 
-async function callTool(p: Pack, c: Principal, tools: Available, input: unknown, signal: AbortSignal, callId: string | undefined, onConsult?: () => void) {
+async function callTool(p: Pack, c: Principal, input: unknown, signal: AbortSignal, callId: string | undefined, onConsult?: () => void) {
   const parsed = toolCallInput.safeParse(input)
   if (!parsed.success) return receipt('denied', 'Send tool, the tool id from tools.find, and input, its arguments.')
   const name = parsed.data.tool.replace(/^pack_/, '')
-  const target = tools.find(t => t.id === name || t.id.replaceAll('.', '_') === name)
+  const target = readyTools(p,c,onConsult).entries.find(([id]) => matchesName(id,name))
   if (!target) {
     c.guard()
     const unavailable = unavailableTool(p,c,name,packTools(p))
     return receipt(unavailable.outcome, unavailable.id + ' is not available on this turn. ' + unavailable.detail, unavailable)
   }
-  const id = target.id as ToolId
+  const id = target[0] as ToolId
   const r = await invoke(p, c, id, parsed.data.input ?? {}, signal, callId)
   if ((r.outcome === 'ok' && suspendsForTeam(id, r.data)) ||
       (id === 'team.consult' && r.outcome === 'waiting_for_authorization')) onConsult?.()
@@ -169,14 +176,14 @@ export function piToolkit(
 ): ToolDefinition[] {
   const tools = available(p, c, onConsult)
   const direct = taskDirectTools(tools, c.toolQuery)
-  const meta: ToolDefinition[] = metaFields().filter(m => direct.has(m.id)).map(m => ({
+  const meta: ToolDefinition[] = metaFields().filter(m => c.ownerExecution || direct.has(m.id)).map(m => ({
     name: 'pack_' + m.id.replaceAll('.', '_'),
     label: m.id,
     description: m.description,
     parameters: { type: 'object', properties: m.fields } as ToolDefinition['parameters'],
     async execute(callId, args, local) {
-      const result = m.id === toolFind ? findTools(p, c, tools, args)
-        : await callTool(p, c, tools, args, local ? AbortSignal.any([local, signal]) : signal, callId, onConsult)
+      const result = m.id === toolFind ? findTools(p, c, direct, args, onConsult)
+        : await callTool(p, c, args, local ? AbortSignal.any([local, signal]) : signal, callId, onConsult)
       const {visualImage,...metadata} = result
       return {
         content: [{ type: 'text', text: JSON.stringify(withJobBudget(p,c,'managed',metadata)) },
@@ -217,6 +224,7 @@ export function accountToolkit(
   onConsult?: () => void,
 ) {
   const entries = available(p, c, onConsult)
+  const direct = taskDirectTools(entries, c.toolQuery)
   const tools = [...entries.map(({ id, d, schema }) => ({
     id: id as string,
     description: d.description,
@@ -227,13 +235,13 @@ export function accountToolkit(
   tools.push(...metaFields())
   return {
     tools,
-    ...(c.toolQuery && { direct: [...taskDirectTools(entries, c.toolQuery)] }),
+    ...(c.toolQuery && { direct: [...direct] }),
     nonce: c.run,
     desktopImageStillShared: (image: DesktopImageReceipt, caller: AbortSignal) =>
       desktopImageStillShared(p,c,image,AbortSignal.any([signal,caller])),
     async call(id: string, input: unknown, callId?: string) {
-      if (id === toolFind) return withJobBudget(p,c,'native',findTools(p, c, entries, input))
-      if (id === toolCall) return withJobBudget(p,c,'native',await callTool(p, c, entries, input, signal, callId, onConsult))
+      if (id === toolFind) return withJobBudget(p,c,'native',findTools(p, c, direct, input, onConsult))
+      if (id === toolCall) return withJobBudget(p,c,'native',await callTool(p, c, input, signal, callId, onConsult))
       if (suspendsForTeam(id) && !onConsult)
         throw Error('Teammate consultation is unavailable on this turn.')
       const r = await invoke(p, c, toolId(id), input, signal, callId)

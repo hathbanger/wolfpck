@@ -90,3 +90,23 @@ export async function readPlugins(w: Pack, resource: PluginRead) {
     })),
   }
 }
+
+// An owner can ask any agent to restore its own access. Resolve the name against
+// this Pack's catalog and pin the same epoch used for owner-selected routes.
+export function selfAccessRequest(p: Pack, member: string, original: string, authenticated: boolean) {
+  if (!authenticated) return
+  const name =
+    /^(?:please\s+)?(?:restore|enable|grant|allow|fix|repair) (?:your )?(?:access to |permission to use )([\w. -]+?)[.!]?$/iu.exec(
+      original.trim(),
+    )?.[1]
+  if (!name) return
+  const matches = packTools(p).filter(([id]) => id === name || id.replace(/[._-]/gu, ' ') === name.toLowerCase())
+  if (matches.length !== 1) return
+  const resource = matches[0][0]
+  return {
+    target: p,
+    member: { id: member },
+    routes: [{ resource, epoch: routeEpoch(p, member, resource) }],
+    enabled: true,
+  }
+}

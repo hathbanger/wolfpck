@@ -22,8 +22,8 @@ const cadence = (minutes: number) =>
   : minutes % 60 === 0 ? (minutes === 60 ? 'Every hour' : `Every ${minutes / 60} hours`)
   : `Every ${minutes} minutes`
 
-export function createOwnerRoutine(p: Pack, raw: unknown, now = Date.now(), modelEvaluation = false) {
-  return p.tx(()=>insertRoutine(p,input.parse(raw),now,modelEvaluation))
+export function createOwnerRoutine(p: Pack, raw: unknown, now = Date.now(), modelEvaluation = false, signedOwner = false) {
+  return p.tx(()=>insertRoutine(p,input.parse(raw),now,modelEvaluation,false,signedOwner))
 }
 
 // One explicit schedule applies atomically to the current roster. A retry reuses
@@ -54,7 +54,7 @@ export function createDenRoutines(p: Pack, den: ReturnType<typeof addressDen>, r
   })
 }
 
-function insertRoutine(p: Pack, a: z.infer<typeof input>, now: number, modelEvaluation: boolean, forDen = false) {
+function insertRoutine(p: Pack, a: z.infer<typeof input>, now: number, modelEvaluation: boolean, forDen = false, signedOwner = false) {
   if (a.firstAt < now - 60_000) throw Error('Choose a first run in the future.')
   if (p.rows("select 1 from kit_disabled where tool='routine.chat' union all select 1 from kit_denials where member=? and resource='routine.chat'", a.member).length)
     throw Error('Scheduled replies are turned off for this agent. Allow routine.chat in the Toolkit first.')
@@ -84,7 +84,7 @@ function insertRoutine(p: Pack, a: z.infer<typeof input>, now: number, modelEval
   const root = randomUUID()
   p.run('insert into roots(id,objective) values(?,?)', root, text)
   const request = p.task(root, a.member, thread.id, text, 'completed')
-  p.event(thread.id, request, 'owner', 'text', { text, ...(modelEvaluation && { modelEvaluationRoutine:true }), ...(connectedRoutineIntent(a.instruction)?.channel && {connectedRoutineEditor:true}) })
+  p.event(thread.id, request, 'owner', 'text', { text, ...((signedOwner || forDen) && {ownerRoutineEditor:true}), ...(modelEvaluation && { modelEvaluationRoutine:true }), ...(connectedRoutineIntent(a.instruction)?.channel && {connectedRoutineEditor:true}) })
   const id = randomUUID()
   p.run(
     `insert into chat_routines(id,member,thread,request_task,instruction,every_minutes,occurrences,first_at,next_at)

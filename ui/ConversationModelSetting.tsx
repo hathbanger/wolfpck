@@ -44,7 +44,7 @@ export function ConversationModelSetting({
         </select>
       </label>}
       {member && mode==='inspect' && <p>Fast chat can check installed commands and read the indexed homebase using this agent’s grants.</p>}
-      {member && mode==='execute' && <p>Direct messages go to the agent’s tool-enabled worker.</p>}
+      {member && mode==='execute' && <p>New owner requests go straight to the agent’s tool-enabled worker.</p>}
       {last && (
         <p>
           Last used {last.diagnostics.binding.model} ·{' '}

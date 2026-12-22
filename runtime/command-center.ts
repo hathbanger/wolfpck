@@ -161,10 +161,14 @@ export function chiefAssignmentOrigin(p: Pack, task: string) {
     where current.id=? and current.parent is null and t.parent is null and h.peer is null and r.cancelled=0
       and not exists(select 1 from groups g where g.id=h.id)
       and e.author='system' and e.kind='text' and json_extract(e.body,'$.chiefAssignment')=t.root
+      and not exists(select 1 from hidden_messages where event=e.id)
       and json_extract(e.body,'$.chiefChoiceReview') is null and json_extract(e.body,'$.connectedAssignment') is null
       and json_extract(e.body,'$.chiefNativeX') is null`,task)[0]
   if (!destination) return
-  const origin = center.rows(`select a.request,a.criteria,t.input original,e.id ownerEvent
+  const origin = center.rows(`select a.request,a.criteria,t.input original,e.id ownerEvent,
+      (json_extract(e.body,'$.nativeOwnerAnswer')=1 or json_type(e.body,'$.chiefIntake')='object')
+      and json_extract(e.body,'$.chiefConnector') is null and json_extract(e.body,'$.lane') is not 'operator'
+      and not exists(select 1 from conversation_instructions i where i.task=t.id) signedOwner
     from chief_assignments a join chief_requests q on q.task=a.lead join tasks t on t.id=q.task
     join roots r on r.id=t.root join events e on e.task=t.id and e.thread=t.thread
     where a.id=? and a.pack=? and a.member=? and a.thread=? and t.owner=? and t.thread=?
@@ -174,7 +178,7 @@ export function chiefAssignmentOrigin(p: Pack, task: string) {
     destination.root,p.id,destination.owner,destination.thread,chief.member,chief.thread)[0]
   if (!origin || destination.text!=='Assignment from Chief\n\n'+origin.request ||
       scrub(origin.request)!==origin.request || scrub(origin.criteria)!==origin.criteria) return
-  return {event:destination.event as string,original:origin.original as string,
+  return {event:destination.event as string,original:origin.original as string,signedOwner:origin.signedOwner===1,
     request:origin.request as string,criteria:origin.criteria as string}
 }
 

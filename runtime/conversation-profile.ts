@@ -33,14 +33,14 @@ export function isPersonalAgentChat(p: Pack, thread: string, member?: string) {
     and id not in (select id from groups)`, thread, member ?? null, member ?? null).length > 0
 }
 
-export function conversationMode(p: Pack, member: string): ConversationMode {
+export function conversationMode(p: Pack, member: string, ownerRequest = true): ConversationMode {
   const saved = mode.safeParse(p.rows('select value from owner_inputs where key=?', prefix+member)[0]?.value)
-  return saved.success ? saved.data : isWorkshopEngineer(p,member) ? 'execute' : 'fast'
+  return saved.success ? saved.data : ownerRequest || isWorkshopEngineer(p,member) ? 'execute' : 'fast'
 }
 
 export function conversationModes(p: Pack): Record<string, ConversationMode> {
-  const member = engineer(p)
-  const modes: Record<string, ConversationMode> = member ? { [member]: 'execute' } : {}
+  const modes: Record<string, ConversationMode> = {}
+  for (const {id} of p.rows('select id from active_agents')) modes[id] = 'execute'
   for (const row of p.rows("select key,value from owner_inputs where key like 'conversation-mode:%'")) {
     const saved = mode.safeParse(row.value)
     if (saved.success) modes[row.key.slice(prefix.length)] = saved.data
@@ -50,5 +50,9 @@ export function conversationModes(p: Pack): Record<string, ConversationMode> {
 
 export function setConversationMode(p: Pack, member: string, value: unknown) {
   p.one('select id from active_agents where id=?', member)
-  p.run('insert or replace into owner_inputs values(?,?)', prefix+member, mode.parse(value))
+  const next = mode.parse(value)
+  if (p.rows('select 1 from owner_inputs where key=? and value=?',prefix+member,next).length) return
+  p.run('insert or replace into owner_inputs values(?,?)',prefix+member,next)
+  // The event delta has no settings. Invalidate it on every paired client.
+  p.run("insert into sync_log(kind,key) values('conversationMode',?)",member)
 }

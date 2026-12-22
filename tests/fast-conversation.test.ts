@@ -23,6 +23,7 @@ import {
 import { Engine } from '../runtime/engine.ts'
 import { attachFiles } from '../runtime/chat-uploads.ts'
 import { captureAgentWorkspace } from '../runtime/agent-instructions.ts'
+import { syncKeys, syncSeq } from '../runtime/sync-feed.ts'
 import { conversationModes, setConversationMode } from '../runtime/conversation-profile.ts'
 import { inspectionHandoff } from '../runtime/conversation-inspection.ts'
 import { agentPrincipal, discover } from '../runtime/toolkit/host.ts'
@@ -1535,4 +1536,43 @@ test('revoked native selection cannot be published or resent to the fast fallbac
     assert.equal(p.rows('select 1 from conversation_work where origin=?',id).length,0)
   }
   assert.equal(calls,2)
+})
+
+test('signed owner chats with ordinary agents start a worker with the original event and honor saved fast mode', async t => {
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-owner-execution-'))
+  const p=new Pack(dir,uuid())
+  const thread=p.agent('Rook','Check releases','R',binding)
+  const peer=p.agent('Slate','Write copy','S',binding)
+  const member=p.one('select owner from threads where id=?',thread).owner
+  const other=p.one('select owner from threads where id=?',peer).owner
+  assert.deepEqual(conversationModes(p),{[member]:'execute',[other]:'execute'})
+  let calls=0
+  const fast=new FastConversation(new Set([p]),async()=>{throw Error('unexpected broker')},()=>{},async()=>{
+    calls++
+    return {text:JSON.stringify({action:'reply',text:'Hi there.'})}
+  })
+  t.after(()=>{fast.stop();p.db.close();rmSync(dir,{recursive:true,force:true})})
+  const send=(text:string)=>p.tx(()=>acceptConversationMessage(p,thread,uuid(),text,{connectedOwner:true,peopleOwner:true})).id
+  const id=send('Is the release ready?')
+  fast.tick()
+  const work=await until(async()=>p.rows('select * from conversation_work where origin=?',id)[0])
+  assert.equal(calls,0)
+  const task=p.claim()!
+  assert.equal(work.task,task.id)
+  const event=p.one("select id,body from events where task=? and author='owner'",task.id)
+  assert.equal(event.id,id)
+  assert.equal(JSON.parse(event.body).ownerReportAuthorized,1)
+  const run=uuid()
+  p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",run,thread,task.id)
+  assert.equal(agentPrincipal(p,task,run).ownerExecution,true)
+  p.finish(task,'completed')
+  const since=syncSeq(p)
+  setConversationMode(p,member,'fast')
+  assert.equal(syncKeys(p,since).reset,true)
+  assert.deepEqual(conversationModes(p),{[member]:'fast',[other]:'execute'})
+  const next=send('Hello')
+  fast.tick()
+  await until(async()=>p.rows("select 1 from conversation_turns where id=? and state='completed'",next)[0])
+  assert.equal(calls,1)
+  assert.equal(p.rows('select 1 from conversation_work where origin=?',next).length,0)
 })
