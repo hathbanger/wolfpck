@@ -1,5 +1,6 @@
 import { recordPluginRead } from '../workshop/permissions-cases.ts'
 import { captureGoalReceipt, goalReceiptTool } from '../owner-goal-assessment.ts'
+import { observeCall } from '../outside-content.ts'
 import type { HandoffReason } from '../workshop/handoff-reasons.ts'
 import { recordConversationDelivery } from '../conversation-work.ts'
 import { recordAgentOperation, recordInvocationScope } from '../workshop/operational-feed.ts'
@@ -14,6 +15,7 @@ import { describeFault, logFault } from './tool-fault.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
 import { projectLookup } from './project.ts'
 import { rememberSources } from '../source-context.ts'
+import { isCoreTool } from './contracts.ts'
 import { toolAudience, toolSpec, toolOutput } from './contracts.ts'
 import { recordAccess } from './access.ts'
 import { randomUUID } from 'node:crypto'
@@ -687,5 +689,16 @@ export function settleInvocation(inv: InvokeState) {
     )
       recordPluginRead(p, c.member, t, inv.pluginGrant, key, result.outcome === 'ok')
     recordAgentOperation(p, c, t, input, key, result.outcome, inv.handoffReason)
+    if (c.actor === 'agent')
+      observeCall(p, c.run, {
+        id: key,
+        tool: t,
+        input: (input ?? {}) as Row,
+        outcome: result.outcome,
+        refs: provenance,
+        plugin: !isCoreTool(t),
+        guest: !!(c.externalConversation || c.telegramGuestLevel),
+        at: finished,
+      })
   })
 }

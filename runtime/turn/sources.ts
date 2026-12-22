@@ -1,3 +1,4 @@
+import { inheritOutside } from '../outside-content.ts'
 import { recordTaskInbox, taskInboxAccess } from '../task-inbox.ts'
 import { workBrief, recordBriefAccess, handoffPrompt } from '../work-handoffs.ts'
 import { recordDirectorySources } from '../teammate-profile.ts'
@@ -151,6 +152,15 @@ export function trackSources(
         recordAccess(p, { ...principal, audience }, new Set(['team.consult']))
       }
       if (briefForPeer) recordBriefAccess(p, principal, briefForPeer)
+      inheritOutside(
+        p,
+        [
+          ...(briefForPeer ? [t.parent] : []),
+          ...replies.map((reply) => reply.answerTask),
+          ...(resumed && last?.task ? [last.task] : []),
+        ],
+        t.id,
+      )
       if (checkResources.length) recordAccess(p, principal, new Set(checkResources))
       if (taskUpdates.length) {
         recordTaskInbox(

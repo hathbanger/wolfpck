@@ -20,6 +20,7 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
   const now = options.now ?? Date.now()
   const since = now - (options.days ?? 14) * day
   const skipped: string[] = []
+  const effects: Record<string, { total: number; afterOutside: number; direct: number; sources: Counts }> = {}
   const checks = { recorded: 0, passed: 0, rerunByTeammate: 0 }
   const outcomes: Counts = {},
     failedTools: Counts = {},
@@ -96,6 +97,20 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
           )
           .get(since, now)!.n,
       )
+      if (tables.has('outside_effects'))
+        for (const row of db
+          .prepare(
+            `select o.effect,o.sources,o.direct,count(*) n from outside_effects o
+          join kit_activity a on a.id=o.invocation where a.at>=? and a.at<? group by 1,2,3`,
+          )
+          .all(since, now)) {
+          const total = (effects[String(row.effect)] ??= { total: 0, afterOutside: 0, direct: 0, sources: {} })
+          const sources = JSON.parse(String(row.sources)) as string[]
+          total.total += Number(row.n)
+          if (sources.length) total.afterOutside += Number(row.n)
+          if (row.direct) total.direct += Number(row.n)
+          for (const source of sources) add(total.sources, source, Number(row.n))
+        }
       if (tables.has('check_receipts')) {
         const row = db
           .prepare(
@@ -147,6 +162,7 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
     github: { limited: githubLimited, accessDenied },
     budgetStops,
     checks,
+    effects,
     tools: Object.fromEntries(
       Object.entries(failedTools).map(([tool, n]) => [tool, { failed: n, calls: calls[tool] }]),
     ),
@@ -201,6 +217,27 @@ ${Object.entries(report.tools)
   .slice(0, 12)
   .map(([tool, row]) => `| ${tool} | ${n(row.failed)} | ${n(row.calls)} |`)
   .join('\n')}
+
+## Actions after reading outside content
+
+Observed only. Nothing is blocked.
+
+| Action | Total | After outside content | Read by the same agent | Sources |
+| --- | --- | --- | --- | --- |
+${
+  Object.entries(report.effects)
+    .sort((a, b) => b[1].afterOutside - a[1].afterOutside)
+    .map(
+      ([effect, row]) =>
+        `| ${effect} | ${n(row.total)} | ${n(row.afterOutside)} (${share(row.afterOutside, row.total)}%) | ${n(row.direct)} | ${
+          Object.entries(row.sources)
+            .sort((a, b) => b[1] - a[1])
+            .map(([source, count]) => `${source} ${n(count)}`)
+            .join(', ') || 'None'
+        } |`,
+    )
+    .join('\n') || '| None | 0 | 0 | 0 | None |'
+}
 
 ## Model turns
 

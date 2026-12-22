@@ -19,6 +19,16 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create index merge_rechecks_task on merge_rechecks(task)')
     },
   },
+  'outside-content': {
+    up(p) {
+      p.db.exec(`create table outside_content(task text not null references tasks on delete cascade, source text not null, origin text not null,
+        via text, at integer not null, primary key(task,source,origin))`)
+      p.db.exec(`create table outside_effects(invocation text primary key references kit_activity on delete cascade,
+        task text not null references tasks on delete cascade, effect text not null, sources text not null,
+        direct integer not null)`)
+      p.db.exec('create index outside_effects_task on outside_effects(task)')
+    },
+  },
   'plan-step-reports': {
     up(p) {
       p.db.exec(`create table plan_step_reports(work text not null references page_work(id),step integer not null check(step between 1 and 24),

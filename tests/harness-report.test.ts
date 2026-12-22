@@ -80,6 +80,12 @@ test('the harness report counts outcomes by cause and leaves private text out', 
   check(a, now - 400)
   check(b, now - 300)
   check(b, now - 200, 'tree-2')
+  const lead = p.message(p.one('select id from threads where owner=?', a).id, 'Private request')
+  const [first, second] = p
+    .rows("select id from kit_activity where run='run-3' order by at limit 2")
+    .map((row) => row.id)
+  p.run("insert into outside_effects values(?,?,'publish','[]',0)", first, lead)
+  p.run('insert into outside_effects values(?,?,\'publish\',\'["github","web"]\',1)', second, lead)
   p.db.close()
 
   const report = harnessReport(root, { now })
@@ -93,6 +99,9 @@ test('the harness report counts outcomes by cause and leaves private text out', 
     'github.watch task: expects UUID': 1,
   })
   assert.equal(report.rejectedInputs.total, 1)
+  assert.deepEqual(report.effects, {
+    publish: { total: 2, afterOutside: 1, direct: 1, sources: { github: 1, web: 1 } },
+  })
   assert.deepEqual(report.unexplained, { total: 2, tools: { 'github.pull_request': 2 } })
   assert.deepEqual(report.edits, { total: 2, ok: 1, notOkPercent: 50 })
   assert.deepEqual(report.repeatedFailures, { fingerprinted: 3, repeated: 1, percent: 33.3 })
