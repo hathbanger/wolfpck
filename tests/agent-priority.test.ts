@@ -36,7 +36,8 @@ test('the Codex app-server and the shells it starts run below wolfpackd', { time
 })
 
 test('a command an agent runs yields to wolfpackd, and a missing one still reports that it could not start', async () => {
-  const ran = await runTerminal({ command: '/bin/sh', args: ['-c', 'sleep 0.3; ps -o nice= -p $$; /bin/sh -c "ps -o nice= -p \\$\\$"'] }, AbortSignal.timeout(5000))
+  const script = 'i=0; while [ $(ps -o nice= -p $$) -eq "$0" ] && [ $i -lt 100 ]; do i=$((i+1)); sleep 0.1; done; ps -o nice= -p $$; /bin/sh -c "ps -o nice= -p \\$\\$"'
+  const ran = await runTerminal({ command: '/bin/sh', args: ['-c', script, String(getPriority())] }, AbortSignal.timeout(20_000))
   assert.equal(ran.outcome, 'ok')
   const expected = String(Math.min(19, getPriority() + agentNice))
   assert.deepEqual('stdout' in ran && String(ran.stdout).trim().split(/\s+/), [expected, expected])

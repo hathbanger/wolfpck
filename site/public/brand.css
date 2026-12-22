@@ -138,4 +138,5 @@ code { font: .85em var(--mono); }
   .landing nav a { justify-content: center; }
 }
 
-.member-access { display:inline-flex; min-height:44px; align-items:center; margin-top:1.75rem; color:var(--quiet); font-size:.95rem; }
+.home-links { display:flex; justify-content:center; gap:1.75rem; margin-top:1.75rem; }
+.member-access { display:inline-flex; min-height:44px; align-items:center; color:var(--quiet); font-size:.95rem; }

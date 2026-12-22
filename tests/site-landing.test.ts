@@ -49,6 +49,7 @@ test('the deployable homepage uses the Predator product mark and is immediately 
     assert.doesNotMatch(mark, /animation|<style/)
     assert.doesNotMatch(animated, /<script/)
     assert.match(html, /class="member-access" href="https:\/\/pages\.wolfpck\.dev\/p\/[a-f0-9]{48}">Sign in<\/a>/)
+    assert.match(html, /href="https:\/\/docs\.wolfpck\.app\/">Docs<\/a>/)
     assert.doesNotMatch(html, /Download for Mac|Browse plugins|Source on GitHub/)
     assert.doesNotMatch(html, /role="(?:status|progressbar)"|aria-busy|Hold still\./)
     assert.equal(html.match(/<script\b/g)?.length, 3)
