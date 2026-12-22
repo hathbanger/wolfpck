@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-const renderer = readFileSync(new URL('../ui/main.tsx', import.meta.url), 'utf8')
+const renderer = readFileSync(new URL('../ui/app/ComposerStatus.tsx', import.meta.url), 'utf8')
 const dock = readFileSync(new URL('../ui/chat-dock.css', import.meta.url), 'utf8')
 
 test('Jump to latest shows only a named down arrow and retains the jump action', () => {
@@ -11,7 +11,7 @@ test('Jump to latest shows only a named down arrow and retains the jump action',
   assert.match(button, /aria-label="Jump to latest"/)
   assert.match(button, /title="Jump to latest"/)
   assert.match(button, /onClick=\{\(\) => \{\s*jumpToLatest\(\)/)
-  assert.match(button, /\}\}>\s*<ArrowDown\b[^>]*aria-hidden="true"[^>]*\/>\s*<\/button>$/)
+  assert.match(button, /\}\}\s*>\s*<ArrowDown\b[^>]*aria-hidden="true"[^>]*\/>\s*<\/button>$/)
 })
 
 test('the jump strip uses the transcript canvas and retains a wide hit area', () => {

@@ -6,8 +6,9 @@ import { Script } from 'node:vm'
 test('the chat composer shrinks when an accepted attachment clears its wrapped caption without changing the draft', () => {
   // Exercise the renderer's actual value binding and layout effect with a small
   // textarea stand-in. React runs layout effects after committing the value.
-  const source = readFileSync(new URL('../ui/main.tsx', import.meta.url), 'utf8')
-  const value = source.match(/ref=\{composer\}[\s\S]*?\bvalue=\{([^}]+)\}/)?.[1]
+  const read = (file: string) => readFileSync(new URL('../ui/app/' + file, import.meta.url), 'utf8')
+  const source = read('useComposer.ts')
+  const value = read('ComposerDock.tsx').match(/ref=\{composer\}[\s\S]*?\bvalue=\{([^}]+)\}/)?.[1]
   const sizing = source.match(/useLayoutEffect\(\(\) => \{\n    const field = composer\.current[\s\S]*?\n  \}, \[[^\n]*\]\)/)?.[0]
   const declaration = source.match(/^  const composerValue = .+$/m)?.[0] ?? ''
   assert.ok(value && sizing, 'find the chat textarea value and layout effect')

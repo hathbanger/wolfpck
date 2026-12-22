@@ -117,8 +117,8 @@ test('tasks steer sends its instruction as a labelled operator', async t => {
 })
 
 test('jumping to a message inside a folded operator run opens that run', () => {
-  const chat = readFileSync(new URL('../ui/main.tsx', import.meta.url), 'utf8')
-  assert.match(chat, /const folded = operatorRuns\.get\(chatTimeline\[jumpIndex\]\.id\)\s*if \(folded && !openOperatorLanes\.has\(folded\.head\)\) \{\s*setOpenOperatorLanes\(current => new Set\(current\)\.add\(folded\.head\)\)\s*return/)
+  const chat = readFileSync(new URL('../ui/app/useTranscriptScroll.ts', import.meta.url), 'utf8')
+  assert.match(chat, /const folded = operatorRuns\.get\(chatTimeline\[jumpIndex\]\.id\)\s*if \(folded && !openOperatorLanes\.has\(folded\.head\)\) \{\s*setOpenOperatorLanes\(\(current\) => new Set\(current\)\.add\(folded\.head\)\)\s*return/)
   assert.match(chat, /\[historyKey, visibleStart, chatJump, jumpIndex, page, data, openOperatorLanes\]/)
   const ios = readFileSync(new URL('../ios/WolfpackUI/Sources/WolfpackUI/WolfpackChat.swift', import.meta.url), 'utf8')
   assert.match(ios, /if let run = operatorRuns\[destination\.entry\], !expandedOperatorLanes\.contains\(run\.head\) \{\s*expandedOperatorLanes\.insert\(run\.head\)/)

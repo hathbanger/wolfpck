@@ -61,6 +61,6 @@ test('identical in-flight snapshot reads share one request; sends are never shar
 test('task activity reads do not refresh the Pack or restart when the renderer re-renders', () => {
   const thinking = readFileSync(new URL('../ui/TaskThinking.tsx', import.meta.url), 'utf8')
   assert.match(thinking, /\}, \[open, running, task\]\)/)
-  const main = readFileSync(new URL('../ui/main.tsx', import.meta.url), 'utf8')
-  assert.match(main, /<TaskThinking [^>]*act=\{\(op, args\) => api\.command\(op, \{ pack, \.\.\.args \}\)\}/)
+  const main = readFileSync(new URL('../ui/app/TasksPage.tsx', import.meta.url), 'utf8')
+  assert.match(main, /<TaskThinking\s[^>]*act=\{\(op, args\) => api\.command\(op, \{ pack, \.\.\.args \}\)\}/)
 })

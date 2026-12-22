@@ -5,12 +5,12 @@ import test from 'node:test'
 import { Script } from 'node:vm'
 
 const rail = readFileSync(new URL('../ui/Chrome.tsx', import.meta.url), 'utf8')
-const main = readFileSync(new URL('../ui/main.tsx', import.meta.url), 'utf8')
+const main = readFileSync(new URL('../ui/app/useWolfChat.ts', import.meta.url), 'utf8')
 
 function fixture(personal = 'alice', thread = 'alice') {
   // Exercise the actual rail handler and committed-layout focus logic.
   const click = rail.match(/onClick=\{(\(\) => \{\n[^\n]*\n        \})\}\n        onDoubleClick=/)?.[1]
-  const handlers = main.match(/^  function focusWolfComposer\([\s\S]*?(?=^  async function openAuditDraft)/m)?.[0]
+  const handlers = main.match(/^  function focusWolfComposer\([\s\S]*?(?=^  return \{ openWolfChat)/m)?.[0]
   assert.ok(click, 'find the Wolf button click handler')
   const calls: string[] = []
   const field = {

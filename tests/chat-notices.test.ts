@@ -24,6 +24,6 @@ test('personal chat keeps one actionable sign-in notice during and after a turn'
 })
 
 test('a chat row without renderable content omits the article and its header', () => {
-  const renderer = readFileSync(new URL('../ui/main.tsx', import.meta.url), 'utf8')
-  assert.match(renderer, /if \(!content && !live && !batchItems\.length && !appSource && !retryStopped && !retryConversation\) return null\s+return <article/)
+  const renderer = readFileSync(new URL('../ui/app/entryFrame.tsx', import.meta.url), 'utf8')
+  assert.match(renderer, /if \(!content && !live && !batchItems\.length && !appSource && !retryStopped && !retryConversation\) return null\s+return \(\s*<article/)
 })
