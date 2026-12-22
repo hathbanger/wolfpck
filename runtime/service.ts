@@ -190,7 +190,7 @@ const refreshing = snapshots.schedule({
 })
 const snapshotLog = setInterval(() => {
   const c = snapshots.counts(), sent = snapshots.changed()
-  if (c.built + c.cache_hit + c.unchanged + c.projection_hit + c.projection_read || Object.keys(sent).length) console.error('Snapshots:', JSON.stringify({ ...c, changed: sent, moved: revisions.published(), causes: revisions.causes() }))
+  if (c.built + c.cache_hit + c.unchanged + c.projection_hit + c.projection_read || Object.keys(sent).length) console.error('Snapshots:', JSON.stringify({ ...c, changed: sent, moved: revisions.published(), causes: revisions.causes(), wasted: snapshots.wasted() }))
 }, 60_000)
 snapshotLog.unref()
 let sweeping = false

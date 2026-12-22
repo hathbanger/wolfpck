@@ -26,12 +26,14 @@ export function readsDuring<T>(db: DatabaseSync, fn: () => T): { value: T; reads
 }
 
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/
-const countWrite = 'begin update wolfpack_snapshot_writes set n=n+1; end'
 // Temp triggers on the server's own connection count writes that can change a snapshot: added and removed rows, and
 // updates that give a column it reads a new value. The counter is a temp table, so a rolled-back write takes its count
-// back with it. Returns whether anything new is watched.
+// back with it. Each source (`table insert`, `table delete`, `table.column`) has its own row, to explain wasted rebuilds.
+// Returns whether anything new is watched.
 function watchReads(db: DatabaseSync, watched: Reads, reads: Reads) {
-  db.exec('create temp table if not exists wolfpack_snapshot_writes(n integer not null); insert into wolfpack_snapshot_writes select 0 where not exists(select 1 from wolfpack_snapshot_writes)')
+  db.exec('create temp table if not exists wolfpack_snapshot_writes(source text primary key, n integer not null) without rowid')
+  const track = db.prepare('insert or ignore into temp.wolfpack_snapshot_writes values(?,0)')
+  const count = (source: string) => `begin update wolfpack_snapshot_writes set n=n+1 where source in (${source}); end`
   let grew = false
   for (const [table, columns] of reads) {
     const known = watched.get(table)
@@ -42,8 +44,10 @@ function watchReads(db: DatabaseSync, watched: Reads, reads: Reads) {
     const row = db.prepare("select sql from main.sqlite_master where type='table' and name=?").get(table) as { sql: string } | undefined
     if (!row || /^\s*create\s+virtual/i.test(row.sql) || !identifier.test(table) || /^sqlite_/i.test(table)) continue
     if (!known) {
-      for (const op of ['insert', 'delete'])
-        db.exec(`create temp trigger if not exists wolfpack_snapshot_${op}_${table} after ${op} on main.${table} ${countWrite}`)
+      for (const op of ['insert', 'delete']) {
+        track.run(`${table} ${op}`)
+        db.exec(`create temp trigger if not exists wolfpack_snapshot_${op}_${table} after ${op} on main.${table} ${count(`'${table} ${op}'`)}`)
+      }
     }
     db.exec(`drop trigger if exists temp.wolfpack_snapshot_update_${table}`)
     const info = db.prepare(`select name,hidden from pragma_table_xinfo('${table}')`).all() as { name: string; hidden: number }[]
@@ -52,12 +56,20 @@ function watchReads(db: DatabaseSync, watched: Reads, reads: Reads) {
     // A computed column, the bare rowid or an unusual name cannot be compared this way, so any update counts.
     const exact = !info.some(column => column.hidden) && read.every(name => name && identifier.test(name))
     if (exact && !read.length) continue
+    if (!exact) {
+      track.run(`${table} update`)
+      db.exec(`create temp trigger wolfpack_snapshot_update_${table} after update on main.${table} ${count(`'${table} update'`)}`)
+      continue
+    }
+    for (const name of read) track.run(`${table}.${name}`)
+    const moved = read.map(name => ({ name, differs: `old."${name}" is not new."${name}"` }))
     db.exec(`create temp trigger wolfpack_snapshot_update_${table} after update on main.${table}
-      ${exact ? 'when ' + read.map(name => `old."${name}" is not new."${name}"`).join(' or ') : ''} ${countWrite}`)
+      when ${moved.map(({ differs }) => differs).join(' or ')}
+      ${count(moved.map(({ name, differs }) => `case when ${differs} then '${table}.${name}' end`).join(','))}`)
   }
   return grew
 }
-const touchedCount = (db: DatabaseSync) => (db.prepare('select n from temp.wolfpack_snapshot_writes').get() as { n: number }).n
+const touchedCount = (db: DatabaseSync) => (db.prepare('select coalesce(sum(n),0) n from temp.wolfpack_snapshot_writes').get() as { n: number }).n
 const totalChanges = (db: DatabaseSync) => (db.prepare('select total_changes() n').get() as { n: number }).n
 // On the server's own connection data_version moves only when another connection commits.
 const foreignVersion = (db: DatabaseSync) => (db.prepare('select data_version n from pragma_data_version').get() as { n: number }).n
@@ -208,6 +220,7 @@ export function packRevisions<P extends Watched>(o: {
     learn,
     poll,
     published: () => Object.fromEntries(counts),
+    writes: (p: P) => new Map(!watched.has(p) ? [] : (p.db.prepare('select source,n from temp.wolfpack_snapshot_writes where n>0').all() as { source: string; n: number }[]).map(({ source, n }) => [source, n])),
     causes: () => ({ ...causes }),
     stop: () => {
       clearInterval(timer)
@@ -226,12 +239,15 @@ export function snapshotStats() {
   return snapshotStatsOf?.() ?? null
 }
 
-export function snapshotCache<P extends Watched, S extends object>(revisions: { current: (p: P) => number; learn?: (p: P, reads: Reads) => boolean }, build: (p: P) => S) {
+export function snapshotCache<P extends Watched, S extends object>(revisions: { current: (p: P) => number; learn?: (p: P, reads: Reads) => boolean; writes?: (p: P) => Map<string, number> }, build: (p: P) => S) {
   type Entry = { internal: number | undefined; hash: string; served: number; value: S & { rev: number } }
   const cache = new WeakMap<P, Entry>()
   const counts = { unchanged: 0, cache_hit: 0, built: 0, same: 0, warmed: 0, projection_hit: 0, projection_read: 0 }
   const changed = new Map<string, number>()
   const builds = new Map<string, { ms: number; bytes: number; at: number; count: number; totalMs: number }>()
+  // What changed before each rebuild that produced the same snapshot: how often a source was involved, and how often it was the only one.
+  const wasted = new Map<string, { rebuilds: number; alone: number; ms: number }>()
+  const seen = new WeakMap<P, Map<string, number>>()
   // The first cache holds the snapshots clients follow; later ones serve full history.
   snapshotStatsOf ??= () => ({ ...counts, builds: Object.fromEntries(builds) })
   // The last revision settle announced, kept apart from the cache: a read may rebuild first, and settle still owes the event.
@@ -241,6 +257,9 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
     let internal = revisions.current(p)
     const hit = cache.get(p)
     if (hit && hit.internal === internal) return { entry: hit, built: false }
+    const writes = revisions.writes?.(p) ?? new Map<string, number>()
+    const before = seen.get(p)
+    seen.set(p, writes)
     const written = totalChanges(p.db)
     const started = performance.now()
     const read = revisions.learn ? readsDuring(p.db, () => build(p)) : { value: build(p), reads: new Map() as Reads }
@@ -255,7 +274,14 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
     const entry: Entry = { internal: clean && revisions.current(p) === internal ? internal : undefined, hash, served, value: { ...read.value, rev: served } }
     cache.set(p, entry)
     counts.built++
-    if (hit && hit.served === served) counts.same++
+    if (hit && hit.served === served) {
+      counts.same++
+      const moved = [...writes].filter(([source, n]) => n !== (before?.get(source) ?? 0)).map(([source]) => source)
+      for (const source of moved.length ? moved : ['other']) {
+        const w = wasted.get(source) ?? { rebuilds: 0, alone: 0, ms: 0 }
+        wasted.set(source, { rebuilds: w.rebuilds + 1, alone: w.alone + (moved.length > 1 ? 0 : 1), ms: w.ms + ms })
+      }
+    }
     if (!hit && !sent.has(p)) sent.set(p, served)
     return { entry, built: true }
   }
@@ -374,6 +400,7 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
       return announce(p, refresh(p).entry)
     },
     counts: () => ({ ...counts }),
+    wasted: (limit = 15) => Object.fromEntries([...wasted].sort(([, a], [, b]) => b.ms - a.ms).slice(0, limit)),
     changed: () => Object.fromEntries(changed),
   }
 }

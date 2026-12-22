@@ -427,3 +427,27 @@ test('only a new value in a column the snapshot reads rebuilds it', (t) => {
   rebuilds("update watch set state='x'")
   assert.deepEqual(rebuilds("update watch set note='d'").value.notes, [{ note: 'd' }], 'a column a later build starts to read')
 })
+
+test('a rebuild that changes nothing names the writes that caused it', (t) => {
+  const db = new DatabaseSync(join(tempDir(t, 'wp-wasted-'), 'p.sqlite'))
+  db.exec("pragma journal_mode=wal; create table a(id integer primary key, x, y, z); create table b(v); insert into a values(1,'old',0,0)")
+  const p = { id: 'p', db }
+  const revs = packRevisions({ packs: () => [p], workshop: () => undefined, publish: () => {}, every: 60_000 })
+  t.after(() => { revs.stop(); db.close() })
+  const cache = snapshotCache(revs, (q: typeof p) => {
+    q.db.prepare('select x,y from a').all()
+    q.db.prepare('select v from b').all()
+    return { shown: q.db.prepare("select count(*) n from a where x='new'").get() }
+  })
+  const after = (sql: string) => (db.exec(sql), cache.get(p), cache.wasted())
+  cache.get(p)
+  cache.get(p)
+  assert.deepEqual(after('update a set z=1'), {}, 'nothing the snapshot reads')
+  assert.deepEqual(Object.keys(after('update a set y=1')), ['a.y'])
+  after("begin; update a set x='other',y=2; insert into b values(1); commit")
+  after('update a set y=3')
+  const before = cache.wasted()
+  assert.deepEqual(Object.fromEntries(Object.entries(before).map(([k, w]) => [k, [w.rebuilds, w.alone]])), { 'a.y': [3, 2], 'a.x': [1, 0], 'b insert': [1, 0] })
+  assert.deepEqual(after("update a set x='new'"), before, 'a rebuild that changed the snapshot is not wasted')
+  assert.deepEqual(after('begin; delete from b; rollback'), before)
+})
