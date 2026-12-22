@@ -1240,7 +1240,20 @@ public struct WolfpackChat: View {
     }
 
     @ViewBuilder private func agentPicker(_ palette: WolfpackPalette) -> some View {
-        if chatSwitcherEnabled && (sizeClass == .compact || group != nil) {
+        if group == nil, let openWolfProfile {
+            Button {
+                composerFocused = false
+                openWolfProfile()
+            } label: {
+                memberPill(palette, showModel: false, profile: true)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("View " + member.name + "’s profile")
+            .accessibilityValue(ChatUnreadBadge.label(unreadCount))
+            .accessibilityIdentifier("chat-agent-profile")
+        } else if chatSwitcherEnabled && (sizeClass == .compact || group != nil) {
             Button {
                 composerFocused = false
                 showsMembers = true
@@ -1276,6 +1289,12 @@ public struct WolfpackChat: View {
             openSearch()
         }
         Menu {
+            if group == nil, openWolfProfile != nil, chatSwitcherEnabled {
+                Button("Switch chat", systemImage: "bubble.left.and.bubble.right") {
+                    composerFocused = false
+                    showsMembers = true
+                }
+            }
             if group != nil, actions.groupRoom != nil {
                 Button("Group chat details", systemImage: "info.circle") {
                     holdComposerFocus()
@@ -1323,7 +1342,7 @@ public struct WolfpackChat: View {
         .accessibilityIdentifier("mobile-chat-options")
     }
 
-    private func memberPill(_ palette: WolfpackPalette, showModel: Bool, picker: Bool = false) -> some View {
+    private func memberPill(_ palette: WolfpackPalette, showModel: Bool, picker: Bool = false, profile: Bool = false) -> some View {
         let wrapsName = sizeClass == .compact || typeSize.isAccessibilitySize
         let shape = RoundedRectangle(cornerRadius: 16)
         return HStack(spacing: 6) {
@@ -1348,11 +1367,11 @@ public struct WolfpackChat: View {
             if showModel, let model {
                 Text("· " + model).lineLimit(1)
             }
-            if picker {
+            if picker || profile {
                 if unreadCount > 0 {
                     Circle().fill(palette.accent).frame(width: 6, height: 6).accessibilityHidden(true)
                 }
-                Image(systemName: "chevron.down")
+                Image(systemName: profile ? "chevron.forward" : "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
                     .accessibilityHidden(true)
             }

@@ -258,7 +258,9 @@ struct WolfpackRootView: View {
             get: { homePack != nil && !showsChatDirectory }, set: { if !$0 { closePackHome() } }
         ), palette: palette, edge: packHomeFromChatProfile && layoutDirection == .rightToLeft ? .leading : .trailing,
            maxWidth: .infinity, inset: 0) {
-            if let pack = homePack, selectedPack?.id == pack.id {
+            if packHomeFromChatProfile, let pack = selectedPack, homePack?.id == pack.id {
+                chatAgentProfile(pack)
+            } else if let pack = homePack, selectedPack?.id == pack.id {
                 PackHomeView(pack: pack, client: model.client, snapshot: snapshot, members: members,
                              unread: unreadLedger?.counts(pack: pack.id) ?? [:], palette: palette,
                              reconnecting: streamUnavailable || reconnecting,
@@ -887,6 +889,21 @@ struct WolfpackRootView: View {
                   personalThreads(in: snapshot)[wolf.id]?.id == thread.id,
                   snapshot.agents.contains(where: { $0.id == wolf.id }) else { return }
             openPackHome(pack, page: .team, profile: wolf.id)
+        }
+    }
+
+    @ViewBuilder private func chatAgentProfile(_ pack: WolfpackKit.Pack) -> some View {
+        if let snapshot, let agent = snapshot.agents.first(where: { $0.id == teamProfile }),
+           let member = members.first(where: { $0.id == agent.id }) {
+            ChatAgentProfile(agent: agent, member: member, pack: pack, server: model.client.config.api,
+                             snapshot: snapshot, members: members, palette: palette, close: closePackHome,
+                             details: session.device.role == "viewer" ? nil : { packHomeFromChatProfile = false })
+        } else {
+            ContentUnavailableView {
+                Label("Profile unavailable", systemImage: "person.crop.circle")
+            } actions: {
+                Button("Back to chat", action: closePackHome)
+            }
         }
     }
 
