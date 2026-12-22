@@ -5,6 +5,7 @@ import { verifyDesktop } from '../desktop-proof.ts'
 import { homeSource } from '../coding/local.ts'
 import { checkProjectDirectoryScope } from '../github-repository.ts'
 import { gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
+import { isCheck,projectFiles,recordCheck } from '../check-receipts.ts'
 import { commandLogKind,type CommandLog } from '../command-output.ts'
 import { runTerminal,type TerminalInput } from '../terminal.ts'
 import { lookupPeopleBindings } from '../../people.ts'
@@ -485,6 +486,8 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
         miss = error
         return ''
       }) : ''
+      const check = !patch && inv.c.actor === 'agent' && workspace && isCheck(inv.a.command,inv.a.args ?? []) ? workspace : undefined
+      const before = check && await projectFiles(check,inv.signal)
       const data = miss
         ? {command:'git',stdout:'',stderr:scrub(miss.hint!),exitCode:1,truncated:false,log:undefined}
         : patch
@@ -501,6 +504,8 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
           for (const file of inv.a.files) checkIndexedFile(inv.p,inv.c,source,file.path,file.hash,inv.projectResources)
         }
       }
+      if (check) recordCheck(inv.p,inv.key,{root:check.root,command:inv.a.command,args:inv.a.args ?? [],exitCode:data.exitCode,
+        output:data.stdout+'\n'+data.stderr,before,after:before && await projectFiles(check,inv.signal)})
       const {log,...preview} = data
       const noMatches = !patch && inv.a.command === 'rg' && data.exitCode === 1
       inv.result.data = {...preview, location: workspace ? 'workspace' : 'inputs', writable: !workspace?.readOnly,

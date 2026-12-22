@@ -20,6 +20,7 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
   const now = options.now ?? Date.now()
   const since = now - (options.days ?? 14) * day
   const skipped: string[] = []
+  const checks = { recorded: 0, passed: 0, rerunByTeammate: 0 }
   const outcomes: Counts = {},
     failedTools: Counts = {},
     unexplainedTools: Counts = {},
@@ -95,6 +96,19 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
           )
           .get(since, now)!.n,
       )
+      if (tables.has('check_receipts')) {
+        const row = db
+          .prepare(
+            `select count(*) checks,sum(c.result='passed') passed,sum(exists(select 1 from check_receipts e
+          join kit_activity b on b.id=e.invocation where b.root=a.root and b.member!=a.member and b.finished<=a.at and e.command=c.command
+          and e.project=c.project and e.files=c.files and e.result='passed')) rerun
+          from check_receipts c join kit_activity a on a.id=c.invocation where a.at>=? and a.at<?`,
+          )
+          .get(since, now)!
+        checks.recorded += Number(row.checks)
+        checks.passed += Number(row.passed ?? 0)
+        checks.rerunByTeammate += Number(row.rerun ?? 0)
+      }
       if (tables.has('model_usage'))
         for (const row of db
           .prepare(
@@ -132,6 +146,7 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
     repeatedFailures: { fingerprinted, repeated, percent: share(repeated, fingerprinted) },
     github: { limited: githubLimited, accessDenied },
     budgetStops,
+    checks,
     tools: Object.fromEntries(
       Object.entries(failedTools).map(([tool, n]) => [tool, { failed: n, calls: calls[tool] }]),
     ),
@@ -162,6 +177,8 @@ ${report.from.slice(0, 10)} to ${report.to.slice(0, 10)}, ${report.packs} Packs$
 | GitHub request limit reached | ${n(report.github.limited)} |
 | GitHub access denied | ${n(report.github.accessDenied)} |
 | Jobs stopped by their budget | ${n(report.budgetStops)} |
+| Checks recorded | ${n(report.checks.recorded)}, ${n(report.checks.passed)} passed |
+| Checks a teammate had already passed on the same files | ${n(report.checks.rerunByTeammate)} |
 
 ## Rejected input fields
 

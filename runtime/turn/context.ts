@@ -4,6 +4,7 @@ import { readConversation } from './conversation.ts'
 import { addGuidance } from './guidance.ts'
 import { writeInstructions } from './instructions.ts'
 import { describeManifest } from './manifest.ts'
+import { readChecks } from './checks.ts'
 import type { Turn, TurnJob, TurnSelection } from './plan.ts'
 import { fitPrompt } from './prompt.ts'
 import { writeRequest } from './request-prompt.ts'
@@ -23,7 +24,8 @@ export async function buildContext(turn: Turn, start: TurnSelection & TurnJob) {
   const resumed = { ...permitted, ...restoreSession(turn, permitted) }
   const described = { ...resumed, ...(await describeManifest(turn, resumed)) }
   const instructed = { ...described, ...writeInstructions(turn, described) }
-  const asked = { ...instructed, ...writeRequest(turn, instructed) }
+  const checked = { ...instructed, ...(await readChecks(turn, instructed)) }
+  const asked = { ...checked, ...writeRequest(turn, checked) }
   const sectioned = { ...asked, ...composeSections(turn, asked) }
   const introduced = { ...sectioned, ...readContacts(turn, sectioned) }
   const guided = { ...introduced, ...(await addGuidance(turn, introduced)) }

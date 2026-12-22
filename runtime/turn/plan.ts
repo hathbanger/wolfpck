@@ -10,6 +10,7 @@ import type { readConversation } from './conversation.ts'
 import type { readRequest } from './request.ts'
 import type { grantAccess } from './access.ts'
 import type { restoreSession } from './session.ts'
+import type { readChecks } from './checks.ts'
 import type { describeManifest } from './manifest.ts'
 import type { writeInstructions } from './instructions.ts'
 import type { writeRequest } from './request-prompt.ts'
@@ -37,6 +38,7 @@ export type TurnAccess = Stage<typeof grantAccess>
 export type TurnSession = Stage<typeof restoreSession>
 export type TurnManifest = Stage<typeof describeManifest>
 export type TurnInstructions = Stage<typeof writeInstructions>
+export type TurnChecks = Stage<typeof readChecks>
 export type TurnRequestPrompt = Stage<typeof writeRequest>
 export type TurnSections = Stage<typeof composeSections>
 export type TurnContacts = Stage<typeof readContacts>

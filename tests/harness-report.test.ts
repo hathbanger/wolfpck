@@ -61,12 +61,32 @@ test('the harness report counts outcomes by cause and leaves private text out', 
   call('github.repository', 'denied', 'GitHub denied this read for example/private-repo.')
   for (const run of ['run-1', 'run-1', 'run-2'])
     call('computer.run', 'failed', 'private command output', { run, scope: 'same' })
+  const check = (member: string, at: number, files = 'tree-1') => {
+    const invocation = randomUUID()
+    p.run(
+      "insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome) values(?,'agent',?,'default','s','run-3','r2','computer.run','core',1,?,?,'ok')",
+      invocation,
+      member,
+      at,
+      at + 1,
+    )
+    p.run("insert into check_receipts values(?,'npm test','/private-project','passed',?)", invocation, files)
+  }
+  const [a, b] = ['A', 'B'].map((name) => {
+    const thread = p.agent(name, name, name, { provider: 'ollama', model: 'fixture' })
+    return p.one('select owner from threads where id=?', thread).owner
+  })
+  check(a, now - 500)
+  check(a, now - 400)
+  check(b, now - 300)
+  check(b, now - 200, 'tree-2')
   p.db.close()
 
   const report = harnessReport(root, { now })
   assert.equal(report.packs, 1)
   assert.deepEqual(report.skipped, ['no Pack database'])
-  assert.equal(report.calls, 12)
+  assert.equal(report.calls, 16)
+  assert.deepEqual(report.checks, { recorded: 4, passed: 4, rerunByTeammate: 1 })
   assert.equal(report.failed, 9)
   assert.deepEqual(report.rejectedInputs.fields, {
     'github.watch dependency: exceeds the limit of 420 characters': 1,
@@ -77,6 +97,6 @@ test('the harness report counts outcomes by cause and leaves private text out', 
   assert.deepEqual(report.edits, { total: 2, ok: 1, notOkPercent: 50 })
   assert.deepEqual(report.repeatedFailures, { fingerprinted: 3, repeated: 1, percent: 33.3 })
   assert.deepEqual(report.github, { limited: 1, accessDenied: 1 })
-  assert.equal(harnessReport(root, { now, days: 30 }).calls, 13)
+  assert.equal(harnessReport(root, { now, days: 30 }).calls, 17)
   assert.doesNotMatch(JSON.stringify(report) + reportMarkdown(report), /private/)
 })

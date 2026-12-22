@@ -17,6 +17,7 @@ import type {
   TurnSections,
   TurnContacts,
   TurnPrompt,
+  TurnChecks,
 } from './plan.ts'
 
 export function trackSources(
@@ -31,7 +32,8 @@ export function trackSources(
     TurnManifest &
     TurnSections &
     TurnContacts &
-    TurnPrompt,
+    TurnPrompt &
+    TurnChecks,
 ) {
   const { p, t } = turn
   const {
@@ -60,6 +62,7 @@ export function trackSources(
     buildConsultation,
     grouped,
     briefForPeer,
+    checkResources,
     taskUpdates,
     availableTeammates,
     document,
@@ -148,6 +151,7 @@ export function trackSources(
         recordAccess(p, { ...principal, audience }, new Set(['team.consult']))
       }
       if (briefForPeer) recordBriefAccess(p, principal, briefForPeer)
+      if (checkResources.length) recordAccess(p, principal, new Set(checkResources))
       if (taskUpdates.length) {
         recordTaskInbox(
           p,

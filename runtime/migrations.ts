@@ -6,6 +6,12 @@ export type Migration = {
 }
 
 export const migrations: Record<string, Migration> = {
+  'check-receipts': {
+    up(p) {
+      p.db.exec(`create table check_receipts(invocation text primary key references kit_activity on delete cascade, command text not null,
+        project text not null, result text not null check(result in ('passed','failed','unverified')), files text)`)
+    },
+  },
   'merge-rechecks': {
     up(p) {
       p.db.exec(`create table merge_rechecks(root text not null references roots, pulls text not null, task text not null references tasks,
