@@ -53,6 +53,7 @@ import { viewerAuth } from './viewer-auth/routes.ts'
 import { viewerAuthStore } from './viewer-auth/store.ts'
 import { insights } from './insights.ts'
 import { processMetrics } from './process-metrics.ts'
+import { watchStalls } from './stalls.ts'
 import { telemetry } from './telemetry.ts'
 import { councilGuestRoutes } from './council/routes.ts'
 import { councilWatch } from './council/watch.ts'
@@ -151,6 +152,7 @@ export async function startServer(o: ServerOptions) {
   }
   usageTaps.add(usageTap)
   const stopProcessMetrics = processMetrics(t)
+  const stopStalls = watchStalls(stall => console.error(JSON.stringify({ event: 'server.stall', ...stall })))
   loadAnthropicCredential()
   const backup = backups(root)
   const auditLog = audit(join(dir, 'server.sqlite'))
@@ -414,6 +416,7 @@ export async function startServer(o: ServerOptions) {
     agentMail.close()
     push.close()
     stopProcessMetrics()
+    stopStalls()
     logs.close()
     await t.close()
     metrics.close()
