@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { sse, type Res } from './http.ts'
 
-type Client = { send: ReturnType<typeof sse>; res: Res; deviceId: string; desktop: boolean; chief?: () => boolean; presence: boolean; closed: AbortController }
+type Client = { send: ReturnType<typeof sse>; res: Res; deviceId: string; desktop: boolean; chief?: () => boolean; external?: () => boolean; presence: boolean; closed: AbortController }
 type Kept = { seq: number; at: number; event: Record<string, unknown> }
 
 function restarting(res: Res) {
@@ -39,16 +39,18 @@ export function eventHub(heartbeat = 25_000, keep = { count: 200, ms: 15 * 60_00
     return available.filter((k) => k.seq > after && k.at >= since)
   }
   return {
-    subscribe(res: Res, o: { deviceId: string; desktop?: boolean; chief?: () => boolean; presence?: boolean; lastEventId?: string | null }) {
+    subscribe(res: Res, o: { deviceId: string; desktop?: boolean; chief?: () => boolean; external?: () => boolean; presence?: boolean; lastEventId?: string | null }) {
       if (closed) return restarting(res)
       const hadDesktop = desktopConnected()
-      const client = { send: sse(res), res, deviceId: o.deviceId, desktop: !!o.desktop, chief: o.chief, presence: !!o.presence, closed: new AbortController() }
+      const client = { send: sse(res), res, deviceId: o.deviceId, desktop: !!o.desktop, chief: o.chief, external: o.external, presence: !!o.presence, closed: new AbortController() }
       clients.add(client)
       const replay = missed(o.lastEventId, client.chief)
       // A connection can drop after hello but before the first replayed notice.
       const checkpoint = replay.length ? replay[0].seq - 1 : seq
       client.send({ type: 'hello' }, id(checkpoint))
       for (const k of replay) client.send(k.event, id(k.seq))
+      // This also acknowledges support, and makes a reconnect fetch the current page.
+      if (client.external?.()) client.send({ type: 'externalConversations' })
       if (client.presence) client.send({ type: 'desktopPresence', connected: hadDesktop || client.desktop })
       if (client.desktop && !hadDesktop) publishPresence(true, client)
       res.once('close', () => disconnect(client))
@@ -59,6 +61,10 @@ export function eventHub(heartbeat = 25_000, keep = { count: 200, ms: 15 * 60_00
         disconnect(client)
         client.res.end()
       }
+    },
+    externalChanged(history = false) {
+      // Never retain guest activity in the replay buffer or include message data.
+      for (const client of clients) if (client.external?.()) client.send({ type: history ? 'externalHistory' : 'externalConversations' })
     },
     publish(event: Record<string, unknown>) {
       for (const c of clients) c.send(event)

@@ -39,7 +39,6 @@ test('personal chat keeps conversation order, groups work, and reveals an exact 
   assert.match(deck, /if let recovery = failure\?\.recovery, let recover[\s\S]*?try await recover\(recovery\)/)
   assert.match(root, /PersonalChatProvenance\.groupsReplyRecovery/)
   assert.match(chat, /else if returnsToWork \{\s+transcriptReturnButton\("Back to assignments",[\s\S]*?expandsWork = true/)
-  assert.match(chat, /recoveryCount == 1 \? "1 needs attention"/)
   assert.match(root, /origin: event.body\["conversationTurn"\]/)
 })
 

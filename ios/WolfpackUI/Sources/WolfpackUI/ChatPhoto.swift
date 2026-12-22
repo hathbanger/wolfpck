@@ -93,19 +93,30 @@ struct ChatPhotoTile: View {
     let photo: WolfpackChatAttachment
     let palette: WolfpackPalette
     let read: (() async throws -> Data)?
+    var event: String?
     var expanded = false
     var compact = false
     var previewHeight: CGFloat?
     let open: ((Data) -> Void)?
 
+    @Environment(\.chatPhotoScope) private var scope
+    @State private var loaded: LoadRequest?
     @State private var downloaded: Data?
     @State private var thumbnail: UIImage?
     @State private var failed = false
     @State private var attempt = 0
 
     private struct LoadRequest: Equatable {
+        let id: String
         let attempt: Int
         let hasSource: Bool
+        let key: ChatPhotoCache.Key?
+        let size: Int
+    }
+
+    private var cacheKey: ChatPhotoCache.Key? {
+        guard let scope, let event, let hash = photo.hash, read != nil else { return nil }
+        return .init(pack: scope.pack, thread: scope.thread, event: event, hash: hash)
     }
 
     private var tileSize: CGSize {
@@ -118,7 +129,9 @@ struct ChatPhotoTile: View {
     }
 
     var body: some View {
-        let request = LoadRequest(attempt: attempt, hasSource: photo.data != nil || read != nil)
+        let key = cacheKey
+        let size = compact ? 162 : expanded || previewHeight != nil ? 520 : 330
+        let request = LoadRequest(id: photo.id, attempt: attempt, hasSource: photo.data != nil || read != nil, key: key, size: size)
         Button {
             if failed { attempt += 1 }
             else if let data = photo.data ?? downloaded { open?(data) }
@@ -139,20 +152,32 @@ struct ChatPhotoTile: View {
         .disabled(!failed && (thumbnail == nil || open == nil))
         .accessibilityLabel(failed ? "Retry loading " + photo.name : photo.name)
         .task(id: request) {
+            if loaded == request, thumbnail != nil { return }
+            loaded = nil
+            downloaded = nil
+            thumbnail = nil
             // A saved transcript can show the tile before the server is ready for downloads.
             guard request.hasSource else { return }
             failed = false
             do {
+                if let scope, let key, let read {
+                    let (data, image) = try await scope.cache.photo(key, size: size, read: read)
+                    try Task.checkCancellation()
+                    loaded = request
+                    downloaded = data
+                    thumbnail = image
+                    return
+                }
                 let data: Data
-                if let local = photo.data ?? downloaded { data = local }
+                if let local = photo.data { data = local }
                 else if let read { data = try await read() }
                 else { throw WolfpackChatAttachment.PhotoError.unreadable }
-                let size = compact ? 162 : expanded || previewHeight != nil ? 520 : 330
                 let image = await Task.detached(priority: .userInitiated) {
                     WolfpackChatAttachment.preview(data, size: size)
                 }.value
                 try Task.checkCancellation()
                 guard let image else { throw WolfpackChatAttachment.PhotoError.unreadable }
+                loaded = request
                 thumbnail = image
                 if photo.data == nil { downloaded = data }
             } catch {

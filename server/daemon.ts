@@ -262,7 +262,7 @@ export async function startServer(o: ServerOptions) {
     return remote && !lockdown
   }
   const slack = slackBridge(dir,host.command,chatConnectorAllowed)
-  const telegram = telegramBridge(dir,host.command,chatConnectorAllowed)
+  const telegram = telegramBridge(dir,host.command,chatConnectorAllowed,false,events.externalChanged)
   const chiefSlack = slackBridge(dir,host.command,chatConnectorAllowed,true)
   const chiefTelegram = telegramBridge(dir,host.command,chatConnectorAllowed,true)
   const settled = Promise.withResolvers<void>()

@@ -1056,12 +1056,13 @@ public actor WolfpackClient {
     }
 
     /// Live server events. Ends when the device is revoked or the server locks down; reconnect by calling again.
-    public func events() async throws -> AsyncThrowingStream<ServerEvent, Error> {
+    public func events(externalConversations: Bool = false) async throws -> AsyncThrowingStream<ServerEvent, Error> {
         let config = self.config
         let session = self.session
         let (bytes, response) = try await authorized { (access: String) -> (URLSession.AsyncBytes, URLResponse, Data?) in
-            var request = URLRequest(url: config.api.appendingPathComponent("v1/events")
-                .appending(queryItems: [.init(name: "presence", value: "1")]))
+            var query = [URLQueryItem(name: "presence", value: "1")]
+            if externalConversations { query.append(.init(name: "external", value: "1")) }
+            var request = URLRequest(url: config.api.appendingPathComponent("v1/events").appending(queryItems: query))
             request.setValue("Bearer " + access, forHTTPHeaderField: "Authorization")
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
             // The server emits a heartbeat every 25 seconds.

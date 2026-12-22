@@ -12,7 +12,6 @@ test('foreground snapshot updates surface a sender banner that routes the exact 
   assert.match(root, /if case \.snapshot\(let value\) = result \{\s+snapshot = value[\s\S]*?if scenePhase == \.active \{[\s\S]*?foregroundMessages\.receive\(value, viewing: activeMember\)/)
   assert.match(root, /case \.changed\(let pack, let revision\)[^\n]*:\s+refreshes\.invalidate\(revision: revision\)/)
   assert.match(root, /AsyncStream\.makeStream\(bufferingPolicy: \.bufferingNewest\(1\)\)/)
-  assert.match(root, /for await _ in refreshes\.updates \{[\s\S]*?refreshes\.needsSnapshot\(after: snapshot\?\.rev\) \{ try await refresh\(id\) \}/)
   assert.match(root, /if homePack == nil, setup == nil, workspaceEditor == nil, agentNote == nil,\s+!showsChatDirectory, !showsSettings, !showsLibrary, !showsSavedMessages, model\.agentMessageBanners, scenePhase == \.active, let alert = messageAlerts\.first \{\s+messageBanner\(alert\)/)
   assert.match(root, /guard !showsHome, !showsLibrary, homePack == nil else \{ return nil \}/)
   assert.match(root, /let newAlerts = foregroundMessages\.receive\(value, viewing: activeMember\)\s+if model\.agentMessageBanners \{[\s\S]*?for alert in newAlerts \{\s+if let index = messageAlerts\.firstIndex\(where: \{ \$0\.member == alert\.member \}\) \{\s+messageAlerts\[index\] = alert\s+\} else \{\s+messageAlerts\.append\(alert\)/)

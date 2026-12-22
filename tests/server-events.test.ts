@@ -151,3 +151,85 @@ test('Chief notices replay only on the current owner Desktop, without changing o
   hub.subscribe(replay.res, { deviceId: 'owner', desktop: true, chief: () => owner, lastEventId: desktop.out[1].id })
   assert.deepEqual(replay.out.slice(1).map(x=>x.event.type), ['notice', 'chiefNotice'])
 })
+
+test('external conversation changes only reach opted-in current admins and never replay guest activity', t => {
+  const hub = eventHub()
+  t.after(() => hub.close())
+  const admin = client(), ordinary = client(), unauthorized = client()
+  let allowed = true
+  hub.subscribe(admin.res, { deviceId: 'owner', external: () => allowed })
+  hub.subscribe(ordinary.res, { deviceId: 'desktop' })
+  hub.subscribe(unauthorized.res, { deviceId: 'reader', external: () => false })
+  const marker = { type: 'externalConversations' }
+  assert.deepEqual(admin.out[1].event, marker)
+  hub.externalChanged()
+  assert.deepEqual(admin.out[2].event, marker)
+  allowed = false
+  hub.externalChanged()
+  assert.equal(admin.out.length, 3)
+  assert.equal(ordinary.out.length, 1)
+  assert.equal(unauthorized.out.length, 1)
+  const reconnect = client()
+  hub.subscribe(reconnect.res, { deviceId: 'owner', external: () => true, lastEventId: admin.out[0].id })
+  assert.deepEqual(reconnect.out.map(m => m.event), [{ type: 'hello' }, marker])
+})
+
+test('only an opted-in admin receives the external message stream handshake', { timeout: 30_000 }, async t => {
+  const s = await wolfpackd(t)
+  async function post(route: string, input: object, token?: string) {
+    const response = await fetch(s.url + route, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) },
+      body: JSON.stringify(input),
+    })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  async function read(role: string, optIn: boolean) {
+    const { code } = await post('/v1/pairing-codes', { role }, s.token)
+    const { access } = await post('/v1/pair', { code, name: 'Chat energy fixture' })
+    const response = await fetch(s.url + '/v1/events?presence=1' + (optIn ? '&external=1' : ''), {
+      headers: { authorization: 'Bearer ' + access },
+    })
+    assert.equal(response.status, 200)
+    const reader = response.body!.getReader()
+    let text = ''
+    while (!text.includes('desktopPresence')) {
+      const part = await reader.read()
+      if (part.done) break
+      text += new TextDecoder().decode(part.value)
+    }
+    await reader.cancel()
+    return text.includes('"type":"externalConversations"')
+  }
+  assert.equal(await read('viewer', true), false)
+  assert.equal(await read('admin', false), false)
+  assert.equal(await read('admin', true), true)
+})
+
+test('hiding a linked message invalidates external history after the command succeeds', { timeout: 30_000 }, async t => {
+  const s = await wolfpackd(t)
+  const pack = await s.command('createPack', { name: 'External history' })
+  const { threads } = await s.command('snapshot', { pack })
+  const thread = threads[0].id
+  await s.command('message', { pack, thread, key: crypto.randomUUID(), text: 'History fixture' })
+  const snapshot = await s.command('snapshot', { pack })
+  const event = snapshot.events.find((row: { thread: string; kind: string; author: string }) =>
+    row.thread === thread && row.kind === 'text' && row.author === 'owner')
+  assert.ok(event)
+  const stream = await fetch(s.url + '/v1/events?external=1', {
+    headers: { authorization: 'Bearer ' + s.token }, signal: AbortSignal.timeout(10_000),
+  })
+  const reader = stream.body!.getReader()
+  try {
+    await s.command('messageVisibility', { pack, thread, id: event.id, visible: false })
+    let text = ''
+    while (!text.includes('"type":"externalHistory"')) {
+      const part = await reader.read()
+      assert.equal(part.done, false)
+      text += new TextDecoder().decode(part.value)
+    }
+    const after = await s.command('snapshot', { pack })
+    assert.equal(after.events.find((e: { id: string }) => e.id === event.id)?.hidden, 1)
+  } finally { await reader.cancel() }
+})

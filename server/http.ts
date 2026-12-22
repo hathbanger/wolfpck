@@ -22,7 +22,7 @@ type LogEvent =
   | [event: 'listening', fields: { port: number; publicPort: number }]
   | [event: 'public_port.unavailable', fields: { port: number }]
   | [event: 'command.failed' | 'auth.failed', fields: { status: number }]
-  | [event: 'telegram.configuration_failed' | 'telegram.connection_failed' | 'telegram.connected' | 'telegram.delivery_failed' | 'telegram.owner_configuration_failed' | 'telegram.owner_delivery_failed' | 'telegram.owner_enabled' | 'telegram.conversation_record_failed']
+  | [event: 'telegram.configuration_failed' | 'telegram.connection_failed' | 'telegram.connected' | 'telegram.delivery_failed' | 'telegram.owner_configuration_failed' | 'telegram.owner_delivery_failed' | 'telegram.owner_enabled' | 'telegram.conversation_record_failed' | 'telegram.conversation_notice_failed']
   | [event: `chief-${'slack' | 'telegram'}.${'configuration_failed' | 'connected' | 'connection_failed' | 'delivery_failed'}`]
   | [event: 'slack.configuration_failed' | 'slack.connection_failed' | 'slack.connected' | 'slack.delivery_failed' | 'slack.ingress_failed' | 'chief-slack.ingress_failed' | 'slack.sentry_reply_unconfirmed']
   | [event: `${'' | 'chief-'}${'slack' | 'telegram'}.reaction_failed`]

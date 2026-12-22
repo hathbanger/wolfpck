@@ -7,6 +7,7 @@ let package = Package(
     products: [.library(name: "WolfpackUI", targets: ["WolfpackUI"])],
     dependencies: [.package(path: "../WolfpackKit")],
     targets: [
-        .target(name: "WolfpackUI", dependencies: ["WolfpackKit"], resources: [.process("Resources")])
+        .target(name: "WolfpackUI", dependencies: ["WolfpackKit"], resources: [.process("Resources")]),
+        .testTarget(name: "WolfpackUITests", dependencies: ["WolfpackUI", "WolfpackKit"])
     ]
 )

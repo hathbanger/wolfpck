@@ -157,6 +157,16 @@ cd ios/WolfpackKit && swift test
 
 `LiveServerTests` runs against a real wolfpackd when `WOLFPACK_LIVE_URL` and `WOLFPACK_LIVE_CODE` are set: it pairs, reads Packs and a snapshot, checks `unchanged`, sends a message and waits for the Pack's `changed` event.
 
+## Chat refresh and battery use
+
+When a Pack change arrives during a refresh, the app checks whether the response already includes that revision. Reconnecting and unversioned changes still request a fresh view. The protected chat preview is saved when its contents change. Assignment counts and colors update when the order, status or failure state changes.
+
+External conversations use the signed-in admin event stream. A new server sends a signal without message content when the guest log updates. The app reloads on entry and reconnect. If the server lacks this support, a read fails or heartbeats stop, the visible screen falls back to checking every two seconds.
+
+The signed-in workspace reuses chat photos in memory. It retains up to 12 MiB of originals and 8 MiB of thumbnails across chats within the current Pack. Removing access or signing out clears affected entries. Memory warnings release unused entries. Opening a photo still uses the original bytes.
+
+Run the Swift package tests for the cache and assignment header from `WolfpackUI/` with `xcodebuild -scheme WolfpackUI -destination 'platform=iOS Simulator,name=iPhone 16 Pro' test`. Use a physical iPhone for energy measurements.
+
 ## iPhone push notifications
 
 Open **Settings → Notifications → iPhone push notifications** and allow alerts in the iPhone prompt. Push uses the paired server while Wolfpack is in the background. New reports also alert the owner's registered phone while Wolfpack is open. Alerts show a generic message, and tapping one opens the receiving chat after the app unlocks. **Agent message banners** controls the separate in-app banners.

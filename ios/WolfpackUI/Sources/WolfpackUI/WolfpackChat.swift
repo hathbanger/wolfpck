@@ -387,6 +387,7 @@ public struct WolfpackChat: View {
     private let model: String?
     private let entries: [WolfpackChatEntry]
     private let personalWork: [WolfpackChatWorkItem]?
+    @State private var assignmentSummary = AssignmentSummaryCache()
     @State private var expandsWork = false
     @State private var selectedAssignment: String?
     @State private var handedOffAssignments: Set<String> = []
@@ -1361,21 +1362,10 @@ public struct WolfpackChat: View {
 
     private func workSummary(_ work: [WolfpackChatWorkItem], palette: WolfpackPalette) -> some View {
         let updates = entries.filter(\.quietWork)
-        let active = work.filter { $0.progress != nil }
-        let statuses: [WolfpackProgress.Status] = [.working, .queued, .waitingForTeammate, .needsInput, .inReview, .paused, .stopping]
-        var counts = statuses.compactMap { status -> String? in
-            let count = active.filter { $0.progress?.status == status }.count
-            return count == 0 ? nil : "\(count) " + status.label.lowercased()
-        }
-        let recoveryCount = work.filter { $0.failure != nil }.count
-        if recoveryCount > 0 {
-            counts.append(recoveryCount == 1 ? "1 needs attention" : "\(recoveryCount) need attention")
-        }
-        let title = work.isEmpty ? "Work history" : "\(work.count) " + (work.count == 1 ? "assignment" : "assignments")
-        let summary = ([title] + (counts.isEmpty ? [] : [counts.joined(separator: ", ")])).joined(separator: " · ")
+        let header = assignmentSummary.summary(for: work)
         let target = (searchLocation ?? location)?.entry
         let linkedID = target.flatMap { entry in work.first { $0.id == entry || $0.failure?.id == entry }?.id }
-        let ids = work.map(\.id)
+        let ids = header.ids
         return Group {
             if !work.isEmpty || !updates.isEmpty {
                 VStack(spacing: 0) {
@@ -1391,14 +1381,14 @@ public struct WolfpackChat: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "tray")
                                     .overlay(alignment: .topTrailing) {
-                                        if active.contains(where: { $0.progress?.status == .working }) {
+                                        if header.hasWorking {
                                             Circle().fill(palette.accent).frame(width: 6, height: 6).offset(x: 3, y: -2)
                                         }
                                     }
-                                Text(typeSize.isAccessibilitySize ? title : summary)
+                                Text(typeSize.isAccessibilitySize ? header.title : header.label)
                                     .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
                                     .minimumScaleFactor(0.8)
-                                    .accessibilityLabel(summary)
+                                    .accessibilityLabel(header.label)
                                 Spacer(minLength: 4)
                                 Image(systemName: work.isEmpty ? "chevron.right" : "chevron.down")
                                     .rotationEffect(.degrees(expandsWork && !work.isEmpty ? 180 : 0))
@@ -1425,7 +1415,7 @@ public struct WolfpackChat: View {
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(palette.quiet)
                     if !work.isEmpty {
-                        AssignmentPulse(items: work, palette: palette)
+                        AssignmentPulse(tones: header.tones, working: header.pulsing, palette: palette)
                             .padding(.bottom, 8)
                     }
                     if expandsWork, let position = AssignmentDeckPosition(ids, selected: selectedAssignment) {
@@ -2441,7 +2431,7 @@ public struct WolfpackChat: View {
                                              palette: WolfpackPalette, photos: [WolfpackChatAttachment] = [],
                                              compactDraft: Bool = false) -> some View {
         if file.isImage {
-            ChatPhotoTile(photo: file, palette: palette, read: attachmentReader(file, event: event),
+            ChatPhotoTile(photo: file, palette: palette, read: attachmentReader(file, event: event), event: event,
                           expanded: event != nil && photos.count == 1, compact: compactDraft) { data in
                 if compactDraft { holdComposerFocus() }
                 else { composerFocused = false }

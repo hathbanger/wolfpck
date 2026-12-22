@@ -65,17 +65,34 @@ test('the external transcript pairs visible Telegram traffic without merging gue
         from:{id:row.user,is_bot:false,username:row.handle},text:row.text,date:1700000001+row.updateId},
     }))})
     if (method==='setMessageReaction') return Response.json({ok:true,result:true})
+    if (method==='sendMessage' && args.chat_id===202 && args.text==='Historical reply with no delivery receipt')
+      return Response.json({ok:true,result:{message_id:101,date:1700000021,chat:{id:202,type:'private'}}})
     if (method==='sendMessage' && args.chat_id===202)
       return Response.json({ok:true,result:{message_id:10,date:1700000020,chat:{id:202,type:'private'}}})
     if (method==='sendMessage')
       return Response.json({ok:false,error_code:400,description:'Fixture provider rejected send'})
     throw Error('Unexpected mock Telegram request')
   })
-  const bridge=telegramBridge(dir,async action=>action==='telegramDMAnswer' ? '**Confirmed** outside reply.' : undefined,()=>true)
+  const notices: string[][] = []
+  const invalidations: boolean[] = []
+  let visible: ReturnType<typeof read>['messages'] = []
+  const bridge=telegramBridge(dir,async action=>action==='telegramDMAnswer' ? '**Confirmed** outside reply.' : undefined,()=>true,
+    false,history=>{
+      invalidations.push(history)
+      const latest=read()
+      notices.push(latest.messages.map(m=>m.text))
+      if (history && latest.before) {
+        const previous=externalConversations(profile,[p],{conversation:conversation('202'),before:latest.before,historicalReplies:true})
+        visible=[...previous.messages,...latest.messages]
+      }
+    })
   try {
     const until=Date.now()+6500
     while (Date.now()<until && read().messages.length<4) await delay(50)
     const result=read()
+    assert.deepEqual(invalidations,[false,false,true],'only the confirmed reply can replace an older row')
+    assert.equal(notices[0].at(-1),'Hello from the outside','the log is readable before notification')
+    assert.equal(notices.at(-1)?.at(-1),'Confirmed outside reply.')
     assert.deepEqual(result.conversations.map(row=>row.id).sort(),['202','303'].map(conversation).sort())
     assert.equal(result.conversations.find(row=>row.id===conversation('202'))?.participant,'@outside_fixture')
     assert.deepEqual(result.messages.map(({direction,text,at})=>[direction,text,at]),[
@@ -105,10 +122,14 @@ test('the external transcript pairs visible Telegram traffic without merging gue
     assert.equal(new Set([...earlier.messages,...newest.messages].map(row=>row.id)).size,94)
     const archived=earlier.messages.find(row=>row.delivery==='unverified')!
     assert.equal(externalForwardOptions(profile,undefined,[p],{conversation:conversation('202'),message:archived.id}).quote.delivery,'unverified')
-    add.run(scope,'202',9,'outgoing','Historical reply with no delivery receipt',1700000019000)
-    const archivedNowConfirmed=externalConversations(profile,[p],{conversation:conversation('202'),before:11,historicalReplies:true}).messages
-      .filter(row=>row.text==='Historical reply with no delivery receipt')
-    assert.deepEqual(archivedNowConfirmed.map(({id,delivery})=>({id,delivery})),[{id:'9',delivery:'confirmed'}])
+    // A provider confirmation on the latest page replaces the older copy
+    // immediately, even when the reader has not reconnected or paged again.
+    visible=[...earlier.messages,...newest.messages]
+    assert.ok(visible.some(row=>row.id===archived.id))
+    assert.equal(await bridge.outbound!.send('202',archived.text,new AbortController().signal),'101')
+    assert.deepEqual(invalidations,[false,false,true,true])
+    const copies=visible.filter(row=>row.text===archived.text)
+    assert.deepEqual(copies.map(({id,delivery})=>({id,delivery})),[{id:'101',delivery:'confirmed'}])
   } finally {
     bridge.close()
     db.close()

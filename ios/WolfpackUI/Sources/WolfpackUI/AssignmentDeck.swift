@@ -32,18 +32,76 @@ enum AssignmentTone: Equatable {
     }
 }
 
+/// Keep only the inputs that affect the header. Each card still reads its live work item.
+@MainActor final class AssignmentSummaryCache {
+    struct Summary {
+        let ids: [String]
+        let title: String
+        let label: String
+        let hasWorking: Bool
+        let tones: [AssignmentTone]
+        let pulsing: Int
+    }
+
+    private struct Input: Equatable {
+        let id: String
+        let status: WolfpackProgress.Status?
+        let failed: Bool
+
+        init(_ item: WolfpackChatWorkItem) {
+            id = item.id
+            status = item.progress?.status
+            failed = item.failure != nil
+        }
+    }
+
+    private var inputs: [Input] = []
+    private var saved: Summary?
+
+    func summary(for work: [WolfpackChatWorkItem]) -> Summary {
+        if let saved, inputs.count == work.count,
+           work.indices.allSatisfy({ inputs[$0] == Input(work[$0]) }) { return saved }
+
+        inputs.removeAll(keepingCapacity: true)
+        var counts: [WolfpackProgress.Status: Int] = [:]
+        var colors: [AssignmentTone: Int] = [:]
+        var failures = 0
+        for item in work {
+            let input = Input(item)
+            inputs.append(input)
+            if let status = input.status { counts[status, default: 0] += 1 }
+            if input.failed { failures += 1 }
+            colors[AssignmentTone(item), default: 0] += 1
+        }
+        let statuses: [WolfpackProgress.Status] = [.working, .queued, .waitingForTeammate, .needsInput, .inReview, .paused, .stopping]
+        var labels = statuses.compactMap { status in
+            counts[status].map { "\($0) " + status.label.lowercased() }
+        }
+        if failures > 0 { labels.append(failures == 1 ? "1 needs attention" : "\(failures) need attention") }
+        let title = work.isEmpty ? "Work history" : "\(work.count) " + (work.count == 1 ? "assignment" : "assignments")
+        let order: [AssignmentTone] = [.working, .review, .waiting, .input, .attention]
+        let summary = Summary(ids: inputs.map(\.id), title: title,
+                              label: labels.isEmpty ? title : title + " · " + labels.joined(separator: ", "),
+                              hasWorking: counts[.working] != nil,
+                              tones: order.flatMap { repeatElement($0, count: colors[$0, default: 0]) },
+                              pulsing: colors[.working, default: 0])
+        saved = summary
+        return summary
+    }
+}
+
 struct AssignmentPulse: View {
-    let items: [WolfpackChatWorkItem]
+    let tones: [AssignmentTone]
+    let working: Int
     let palette: WolfpackPalette
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var glow = false
 
     var body: some View {
-        let tones = items.map(AssignmentTone.init).sorted { rank($0) < rank($1) }
-        let working = tones.filter { $0 == .working }.count
         HStack(spacing: 3) {
-            ForEach(Array(tones.enumerated()), id: \.offset) { _, tone in
+            ForEach(tones.indices, id: \.self) { index in
+                let tone = tones[index]
                 Capsule()
                     .fill(tone.color(palette))
                     .opacity(tone == .working && !reduceMotion ? (glow ? 1 : 0.35) : 1)
@@ -56,16 +114,6 @@ struct AssignmentPulse: View {
         .onChange(of: working) { _, count in glow = count > 0 }
         .accessibilityElement()
         .accessibilityLabel(working == 0 ? "Nothing running" : "\(working) of \(tones.count) running")
-    }
-
-    private func rank(_ tone: AssignmentTone) -> Int {
-        switch tone {
-        case .working: 0
-        case .review: 1
-        case .waiting: 2
-        case .input: 3
-        case .attention: 4
-        }
     }
 }
 

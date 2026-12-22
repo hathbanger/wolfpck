@@ -17,7 +17,10 @@ struct WolfpackRootView: View {
     @State private var quoteTrail: [ChatPosition] = []
     @State private var searchPreferences = WolfpackPackChatSearch.Preferences()
     @State private var searchResult: ChatPosition?
-    @State private var snapshot: PackSnapshot?
+    @State private var photos = ChatPhotoCache()
+    @State private var snapshot: PackSnapshot? {
+        didSet { photos.retainVisible(in: snapshot, pack: selectedPack?.id) }
+    }
     @State private var navigationRoute = PushMenuRoute.home
     @State private var pushMenuRequest: PushMenuRequest?
     @State private var pushMenuInMotion = false
@@ -52,6 +55,7 @@ struct WolfpackRootView: View {
     @State private var libraryHistoryRevision = 0
     @State private var showsSettings = false
     @State private var peoplePending: Int?
+    @State private var externalUpdates = ExternalConversationUpdates()
     @State private var externalPack: WolfpackKit.Pack?
     @State private var settingsPage: WolfpackSettings.Page = .settings
     @State private var settingsPreview: String?
@@ -64,6 +68,7 @@ struct WolfpackRootView: View {
     @State private var reconnecting = false
     @State private var showsRecovery = false
     @State private var connectionAttempt = 0
+    @State private var snapshotRefresh = PackSnapshotRefresh()
     @State private var read = 0
     @State private var outgoing: [OutgoingMessage] = []
     @State private var loadingOutbox = true
@@ -120,12 +125,13 @@ struct WolfpackRootView: View {
             signal.yield()
         }
 
-        func needsSnapshot(after revision: Int?) -> Bool {
+        func takeRevision() -> Int? {
             defer {
                 latestRevision = Int.min
                 hasDataUpdate = false
             }
-            return hasDataUpdate || latestRevision > (revision ?? Int.min)
+            // Unversioned data invalidations need a read after the notice.
+            return hasDataUpdate ? nil : latestRevision
         }
     }
 
@@ -207,6 +213,9 @@ struct WolfpackRootView: View {
         @Bindable var model = model
         mainSurface
         .preferredColorScheme(theme == "system" ? nil : WolfpackPalette.options.first { $0.id == theme }.map { $0.dark ? .dark : .light })
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in photos.releaseUnused() }
+        .onChange(of: session) { _, _ in photos.clear() }
+        .onDisappear { photos.clear() }
         .task(id: scenePhase == .active ? session : nil) {
             if scenePhase == .active {
                 heldShares.removeAll()
@@ -366,7 +375,7 @@ struct WolfpackRootView: View {
                              canReviewPeople: session.device.role == "admin", close: { showsSettings = false })
         })
         .sheet(item: $externalPack) { pack in
-            ExternalConversationsView(client: model.client, packID: pack.id, palette: palette,
+            ExternalConversationsView(client: model.client, updates: externalUpdates, packID: pack.id, palette: palette,
                                       signedOut: { await model.signOut() }, forwardAttempts: $externalForwardAttempts)
                 .id(pack.id)
         }
@@ -837,6 +846,7 @@ struct WolfpackRootView: View {
                 openWolfProfile: chatProfileAction(pack: pack, timeline: timeline, isGroup: group != nil),
                 actions: chatActions(pack: pack, timeline: timeline, isGroup: group != nil)
             )
+            .chatPhotoCache(photos, pack: pack.id, thread: showingChatPreview ? nil : timeline.thread?.id)
             .id(pack.id + "/" + (timeline.thread?.id ?? member.id))
             .task(id: historyTarget(pack: pack.id, thread: timeline.thread?.id, in: snapshot)) {
                 await loadHistory(to: historyTarget(pack: pack.id, thread: timeline.thread?.id, in: snapshot))
@@ -1983,7 +1993,13 @@ struct WolfpackRootView: View {
         readingPositions?[pack, default: [:]][thread] = entry
     }
 
-    private func refresh(_ id: String, force: Bool = false) async throws {
+    private func refresh(_ id: String, force: Bool = false, through revision: Int? = nil) async throws {
+        try await snapshotRefresh.run(pack: id, through: revision, current: { snapshot?.rev }) {
+            try await loadSnapshot(id, force: force)
+        }
+    }
+
+    private func loadSnapshot(_ id: String, force: Bool) async throws {
         guard selectedPack?.id == id else { return }
         read += 1
         let request = read
@@ -2426,12 +2442,16 @@ struct WolfpackRootView: View {
     }
 
     private func followPackChanges(_ id: String, alreadyLoaded: Bool) async throws {
-        let events = try await model.client.events()
+        let events = try await model.client.events(externalConversations: session.device.role == "admin")
+        try Task.checkCancellation()
+        let connection = externalUpdates.connected()
+        defer { externalUpdates.disconnected(connection) }
         let refreshes = PackRefreshQueue()
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { @MainActor in
                 for try await event in events {
                     guard !Task.isCancelled, selectedPack?.id == id else { return }
+                    externalUpdates.receive(event, on: connection)
                     switch event {
                     case .hello:
                         // The daemon can reuse revision numbers after a restart.
@@ -2458,7 +2478,7 @@ struct WolfpackRootView: View {
             group.addTask { @MainActor in
                 for await _ in refreshes.updates {
                     guard !Task.isCancelled, selectedPack?.id == id else { return }
-                    if refreshes.needsSnapshot(after: snapshot?.rev) { try await refresh(id) }
+                    try await refresh(id, through: refreshes.takeRevision())
                 }
             }
             defer { group.cancelAll() }

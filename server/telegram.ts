@@ -250,7 +250,7 @@ class TelegramRejected extends Error {
   }
 }
 
-export function telegramBridge(dir: string, command: Command, allowed: () => boolean, chief = false) {
+export function telegramBridge(dir: string, command: Command, allowed: () => boolean, chief = false, externalChanged?: (history: boolean) => void) {
   const name = chief ? 'chief-telegram' : 'telegram'
   const file = join(dir,name+'.json')
   const unavailable = {outbound:undefined,close() {}}
@@ -289,6 +289,14 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
   const db = join(dir,'server.sqlite')
   const inbox = telegramInbox(db,bot,config,undefined,chief,ownerUser ?? config.owner?.user)
   const owner = config.owner
+  // Only signal after the guest log transaction commits. A listener failure
+  // must never turn a delivered Telegram message into a retry.
+  // Confirmations and reply reservations can replace unverified replies
+  // attached to earlier pages. Incoming messages alone update the latest page.
+  function changed(user: string, history = true) {
+    if (chief || closed || user === ownerUser || user === owner?.user) return
+    try { externalChanged?.(history) } catch { log('telegram.conversation_notice_failed') }
+  }
   const ownerInbox = owner && telegramInbox(db,bot,{...config,users:[owner.user],invites:[]},
     owner.user+':'+owner.repository,true)
   const scopedInboxes = new Map<string,ReturnType<typeof telegramInbox>>()
@@ -367,7 +375,12 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
   function confirmedMessage(user: string, response: unknown, text: string) {
     const message = sentMessage.safeParse(response).data
     if (!message || String(message.chat.id)!==user) return
-    try { if (!closed) inbox.delivered(user,message.message_id,text,message.date ? message.date*1000 : Date.now()) }
+    try {
+      if (!closed) {
+        inbox.delivered(user,message.message_id,text,message.date ? message.date*1000 : Date.now())
+        changed(user)
+      }
+    }
     catch { log('telegram.conversation_record_failed') }
     return message.message_id
   }
@@ -405,7 +418,10 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
         const level = owner && user && inbox.guestLevel(user)
         const destination = owner && user===owner.user ? ownerInbox!
           : user && (level==='read' || level==='work') ? scopedInbox(user,level) : inbox
-        if (destination.receive(update) && update.dm) react(update.dm)
+        if (destination.receive(update) && update.dm) {
+          changed(update.dm.user,false)
+          react(update.dm)
+        }
       }
       backoff = 1000
     } catch (error) {
@@ -483,6 +499,7 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
           {...scope,source,key,text:turn.text,...(quoted && {connectedReply:quoted}),...(image && {image})}))
         if (!stillAvailable()) return
         work.acceptChief(turn,origin)
+        changed(user)
       }
     }
     const recent = work.chiefOrigins(user,exactOwner ? 0 : undefined)
@@ -502,12 +519,14 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
         for (const [index,part] of telegramReplies(reply.text).entries()) {
           const receipt = index ? reply.id+':'+index : reply.id
           if (!stillAvailable() || !work.reserveChiefReply(receipt)) continue
+          changed(user)
           try {
             const sent=await sendFormatted(user,messageId,part,exactOwner)
             if (exactOwner && sent && !closed) work.confirmChiefReply(receipt,user,messageId,sent)
           } catch (error) {
             if (!closed && error instanceof TelegramRejected && error.retryAfter) {
               work.retryChiefReply(receipt)
+              changed(user)
               nextReply = Date.now()+error.retryAfter*1000
             }
             throw error

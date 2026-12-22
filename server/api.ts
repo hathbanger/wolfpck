@@ -222,6 +222,8 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         if (action === 'snapshot') transcripts.prepare(input)
         const result = await (d.telemetry ? d.telemetry.timed('wolfpack.command.duration', { action }, execute, 'command ' + action) : execute())
         d.frames?.changed(action, input)
+        // The historical Telegram view also projects linked, visible Pack messages.
+        if (action === 'messageVisibility') d.events.externalChanged(true)
         if (write) audited(device, 'command', { action, ok: true })
         if (action === 'snapshot') {
           const full = input.transcriptVersion === undefined && !!result && typeof result === 'object' && !('unchanged' in result)
@@ -428,6 +430,10 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         deviceId: device.id,
         desktop: device.id === d.controlDeviceId && url.searchParams.get('desktop') === '1',
         chief: device.id === d.controlDeviceId && url.searchParams.get('desktop') === '1' ? () => currentOwner(device.id) : undefined,
+        external: device.role === 'admin' && url.searchParams.get('external') === '1' ? () => {
+          const current = d.devices.get(device.id)
+          return current?.role === 'admin' && current.revoked === null
+        } : undefined,
         presence: url.searchParams.get('presence') === '1',
         lastEventId: [req.headers['last-event-id']].flat()[0],
       }))],

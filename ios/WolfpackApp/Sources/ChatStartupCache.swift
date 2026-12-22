@@ -26,7 +26,7 @@ actor ChatStartupCache {
         }
     }
 
-    struct Preview: Codable, Sendable {
+    struct Preview: Codable, Sendable, Equatable {
         let pack: WolfpackKit.Pack
         let thread: ChatThread
         let role: String
@@ -43,6 +43,7 @@ actor ChatStartupCache {
 
     private let logger = Logger(subsystem: "dev.wolfpck.app", category: "ChatStartup")
     private var cleared: Set<URL> = []
+    private var lastPreview: (file: URL, value: Preview)?
     private var packSaves: [URL: Date] = [:]
     private static let packLimit = 6
     private static let packSaveInterval: TimeInterval = 20
@@ -199,6 +200,7 @@ actor ChatStartupCache {
               let data = try? Data(contentsOf: scope.file),
               let value = try? JSONDecoder().decode(Preview.self, from: data),
               value.role == scope.role else { return nil }
+        lastPreview = (scope.file, value)
         return value
     }
 
@@ -217,8 +219,11 @@ actor ChatStartupCache {
         let events = Array(visible.prefix(80).reversed().map { $0.transcriptPreview() })
         let value = Preview(pack: pack, thread: thread, role: scope.role, agents: agents, events: events,
                             group: group, groupRecipients: snapshot.raw["groupRecipients"]?.bool == true)
+        // A Pack revision can change without altering this thread's protected preview.
+        if lastPreview?.file == scope.file, lastPreview?.value == value { return }
         do {
             try write(value, to: scope.file)
+            lastPreview = (scope.file, value)
         } catch {
             logger.error("Could not save the recent chat preview.")
         }
@@ -236,6 +241,7 @@ actor ChatStartupCache {
     }
 
     func clear(_ scope: Scope, signingOut: Bool = false) {
+        if lastPreview?.file == scope.file { lastPreview = nil }
         if signingOut {
             cleared.insert(scope.file)
             remove(scope.unreadFile)

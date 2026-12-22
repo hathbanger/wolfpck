@@ -4,6 +4,7 @@ import WolfpackUI
 
 struct ExternalConversationsView: View {
     let client: WolfpackClient
+    let updates: ExternalConversationUpdates
     let packID: String
     let palette: WolfpackPalette
     let signedOut: () async -> Void
@@ -11,6 +12,7 @@ struct ExternalConversationsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scene
+    @State private var requests = ExternalConversationRequests()
     @State private var directory: [ExternalConversations.Conversation]?
     @State private var error: String?
     @State private var path: [ExternalConversations.Conversation] = []
@@ -48,24 +50,25 @@ struct ExternalConversationsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(for: ExternalConversations.Conversation.self) { conversation in
-                ExternalTranscriptView(client: client, packID: packID, palette: palette, conversation: conversation, signedOut: signedOut,
+                ExternalTranscriptView(client: client, updates: updates, packID: packID, palette: palette, conversation: conversation, signedOut: signedOut,
                                        forwardAttempts: $forwardAttempts)
             }
         }
         .task(id: scene == .active && path.isEmpty) {
             guard scene == .active, path.isEmpty else { return }
-            while !Task.isCancelled {
+            await updates.follow {
                 await load()
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                return error == nil
             }
         }
     }
 
     private func load() async {
         do {
-            let result = try await client.externalConversations(pack: packID)
-            guard !Task.isCancelled else { return }
-            directory = result.conversations
+            guard let conversations = try await requests.load({
+                try await client.externalConversations(pack: packID).conversations
+            }) else { return }
+            if directory != conversations { directory = conversations }
             error = nil
         } catch WolfpackError.signedOut {
             await signedOut()
@@ -78,14 +81,17 @@ struct ExternalConversationsView: View {
 
 private struct ExternalTranscriptView: View {
     let client: WolfpackClient
+    let updates: ExternalConversationUpdates
     let packID: String
     let palette: WolfpackPalette
     let conversation: ExternalConversations.Conversation
     let signedOut: () async -> Void
 
     @Environment(\.scenePhase) private var scene
-    @State private var messages: [ExternalConversations.Message]?
-    @State private var cursor: Int?
+    @State private var requests = ExternalConversationRequests()
+    @State private var window: ExternalConversations.Window?
+    @State private var historyRevision: Int?
+    private var cursor: Int? { window?.before }
     @State private var unavailable = false
     @State private var error: String?
     @State private var pagingError: String?
@@ -102,7 +108,7 @@ private struct ExternalTranscriptView: View {
                                        description: Text(error))
             } else if unavailable {
                 ContentUnavailableView("Conversation unavailable", systemImage: "tray")
-            } else if let messages {
+            } else if let messages = window?.messages {
                 transcript(messages)
             } else {
                 ProgressView("Loading messages")
@@ -124,9 +130,10 @@ private struct ExternalTranscriptView: View {
         }
         .task(id: scene) {
             guard scene == .active else { return }
-            while !Task.isCancelled {
+            historyRevision = nil
+            await updates.follow {
                 await load()
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                return error == nil
             }
         }
     }
@@ -204,12 +211,24 @@ private struct ExternalTranscriptView: View {
 
     private func load() async {
         do {
-            let result = try await client.externalConversations(pack: packID, conversation: conversation.id)
-            guard !Task.isCancelled else { return }
-            unavailable = !result.conversations.contains { $0.id == conversation.id }
-            let known = messages ?? []
-            if messages == nil { cursor = result.before }
-            messages = merge(known, result.messages)
+            let revision = updates.historyRevision
+            guard let (available, next) = try await requests.load({
+                let result = try await client.externalConversations(pack: packID, conversation: conversation.id)
+                let available = result.conversations.contains { $0.id == conversation.id }
+                // A manual page can arrive while a reconnect is bridging a gap.
+                // Reconcile against that expanded window before publishing.
+                while true {
+                    try Task.checkCancellation()
+                    let previous = window
+                    let next = try await result.updating(previous, recheckHistory: historyRevision != revision) { before in
+                        try await client.externalConversations(pack: packID, conversation: conversation.id, before: before)
+                    }
+                    if window?.before == previous?.before { return (available, next) }
+                }
+            }), revision == updates.historyRevision else { return }
+            unavailable = !available
+            historyRevision = revision
+            if window?.messages != next.messages || window?.before != next.before { window = next }
             error = nil
         } catch WolfpackError.signedOut {
             await signedOut()
@@ -219,29 +238,17 @@ private struct ExternalTranscriptView: View {
         }
     }
 
-    private func merge(_ previous: [ExternalConversations.Message], _ current: [ExternalConversations.Message]) -> [ExternalConversations.Message] {
-        var known = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
-        for message in current { known[message.id] = message }
-        return known.values.sorted { first, second in
-            let firstPosition = first.position ?? Int(first.id) ?? 0
-            let secondPosition = second.position ?? Int(second.id) ?? 0
-            if firstPosition != secondPosition { return firstPosition < secondPosition }
-            return first.id.compare(second.id, options: .numeric, locale: Locale(identifier: "en")) == .orderedAscending
-        }
-    }
-
     private func loadEarlier() async {
         guard let cursor, !paging else { return }
+        let revision = updates.historyRevision
         paging = true
         pagingError = nil
         defer { paging = false }
         do {
             let page = try await client.externalConversations(pack: packID, conversation: conversation.id, before: cursor)
-            guard !Task.isCancelled else { return }
-            let current = messages ?? []
-            messages = merge(page.messages, current)
-            jumpTo = current.first?.id
-            self.cursor = page.before
+            guard !Task.isCancelled, let window, window.before == cursor, revision == updates.historyRevision else { return }
+            jumpTo = window.messages.first?.id
+            self.window = page.prepending(to: window)
         } catch WolfpackError.signedOut {
             await signedOut()
         } catch {
