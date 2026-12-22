@@ -146,7 +146,7 @@ const revisions = packRevisions({
 })
 const projectSnapshotEvents = snapshotEvents<Pack>()
 const projectFullEvents = snapshotEvents<Pack>()
-const snapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p))
+const snapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p), { trustMs: Number(process.env.WOLFPACK_SNAPSHOT_TRUST_MS ?? 10_000) })
 const fullSnapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p, true))
 const fullAtRev = new WeakMap<object, { rev: number; value: PackSnapshot & { rev: number } }>()
 const listCache = new WeakMap<object, PackSnapshot & { history: 'list' }>()

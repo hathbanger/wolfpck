@@ -24,7 +24,7 @@ Target: −50% server RSS + CPU at rest, −90% disk growth, −80% iOS foregrou
 
 | # | Change | Where | Expected win |
 | --- | --- | --- | --- |
-| 1 | Sectioned snapshot: rebuild only sections whose tables changed (`readsDuring` already tracks reads); cap events per thread and page older ones | `runtime/service.ts` `buildPackSnapshot`, `runtime/pack-revisions.ts` | 70–90% of snapshot CPU, most RSS churn |
+| 1 | Sectioned snapshot: rebuild only sections whose tables changed (`recordReads` already tracks reads); cap events per thread and page older ones | `runtime/service.ts` `buildPackSnapshot`, `runtime/pack-revisions.ts` | 70–90% of snapshot CPU, most RSS churn |
 | 2 | Cache the serialized gzipped body per `(pack, rev)`; ship reactions as their own section; `ETag: rev` | `server/api.ts` snapshot route, `messageReactionSnapshot` | One stringify+gzip per rev instead of per device per event |
 | 3 | GitHub watch polls stop creating roots/tasks/segments. Run them as in-memory jobs that write only `github_watches` state, or prune finished polls after 24 h | `runtime/github-watches.ts` (`'Check GitHub #'` label) | ~95% fewer poll rows; fewer revision bumps feeding #1 |
 | 4 | Store each embedding once: drop `kit_chunks.vector` and join `kit_vectors` by `content_hash`; optional f16/int8 | `runtime/toolkit/sources.ts` (insert `kit_vectors`, update `kit_chunks set vector`) | ~180 MB per indexed Pack, 2–4× more with quantization |

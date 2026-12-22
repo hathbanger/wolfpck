@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import { pacer, packRevisions, snapshotCache } from '../runtime/pack-revisions.ts'
 import { tempDir } from './fixtures/pack.ts'
 
@@ -74,7 +74,7 @@ test('the snapshot cache rebuilds only when the revision moved', (t) => {
   const second = cache.get(p, first.rev) as { n: number; rev: number }
   assert.equal(second.n, 2)
   assert.equal(second.rev, first.rev + 1)
-  assert.deepEqual(cache.counts(), { unchanged: 1, cache_hit: 1, built: 2, same: 0, warmed: 0, projection_hit: 0, projection_read: 0 })
+  assert.deepEqual(cache.counts(), { unchanged: 1, cache_hit: 1, built: 2, same: 0, warmed: 0, checked: 0, missed: 0, projection_hit: 0, projection_read: 0 })
 
   const content = snapshotCache(revs, (q: typeof p) => ({ count: (q.db.prepare('select count(*) n from t').get() as { n: number }).n }))
   const base = content.get(p) as { rev: number }
@@ -450,4 +450,82 @@ test('a rebuild that changes nothing names the writes that caused it', (t) => {
   assert.deepEqual(Object.fromEntries(Object.entries(before).map(([k, w]) => [k, [w.rebuilds, w.alone]])), { 'a.y': [3, 2], 'a.x': [1, 0], 'b insert': [1, 0] })
   assert.deepEqual(after("update a set x='new'"), before, 'a rebuild that changed the snapshot is not wasted')
   assert.deepEqual(after('begin; delete from b; rollback'), before)
+})
+
+function answerPack(t: TestContext, trustMs: number, now = Date.now) {
+  const db = new DatabaseSync(join(tempDir(t, 'wp-answers-'), 'p.sqlite'))
+  db.exec(`pragma journal_mode=wal; create table call(id integer primary key, task, tool, outcome); create table task(id integer primary key, state, title);
+    create table blocked(task); create table noise(id integer primary key, v);
+    insert into task values(1,'running','one'),(2,'done','two'),(3,'running','three')`)
+  const held = db.prepare('select count(*) n from blocked where task=?')
+  db.function('is_blocked', (task) => Number((held.get(task as number) as { n: number }).n > 0))
+  db.exec('create view open_task as select * from task where not is_blocked(id)')
+  const kept = db.prepare("select count(*) n from noise where v='kept'")
+  const p = { id: 'p', db }
+  const build = (q: typeof p) => ({
+    tasks: (q.db.prepare('select id,title,state from open_task order by id').all() as { id: number; title: string; state: string }[]).map((task) => ({
+      ...task, tool: task.state === 'running' ? q.db.prepare("select tool from call where task=? and outcome='running' order by id desc limit 1").get(task.id)?.tool : null,
+    })),
+    failed: (q.db.prepare("select count(*) n from call where outcome='failed'").get() as { n: number }).n > 2,
+    kept: (kept.get() as { n: number }).n,
+  })
+  let builds = 0
+  const revs = packRevisions({ packs: () => [p], workshop: () => undefined, publish: () => {}, every: 60_000 })
+  t.after(() => { revs.stop(); db.close() })
+  const cache = snapshotCache(revs, (q: typeof p) => (builds++, build(q)), { trustMs, now })
+  return { db, p, cache, revs, built: () => builds, truth: () => JSON.parse(JSON.stringify(build(p))), shown: () => { const { rev: _, ...value } = JSON.parse(JSON.stringify(cache.get(p))); return value } }
+}
+
+test('a write that changes no answer is checked, not rebuilt, and full builds still come round', (t) => {
+  let clock = 0
+  const x = answerPack(t, 1000, () => clock)
+  x.shown(); x.shown()
+  x.db.exec("insert into call values(1,2,'read','running')")
+  x.shown()
+  x.db.exec("update call set outcome='ok' where id=1")
+  x.shown()
+  const before = x.built()
+  for (let i = 2; i < 30; i++) {
+    x.db.exec(`insert into call values(${i},2,'read','running')`)
+    x.shown()
+    x.db.exec(`update call set outcome='ok' where id=${i}`)
+    assert.deepEqual(x.shown(), x.truth())
+  }
+  assert.equal(x.built(), before, 'tool calls on a finished task show nothing')
+  assert.ok(x.cache.counts().checked >= 50)
+  x.db.exec("insert into call values(99,1,'search','running')")
+  assert.equal(x.shown().tasks[0].tool, 'search')
+  x.db.exec("insert into call values(100,2,'read','running')")
+  clock = 5000
+  const now = x.built()
+  x.shown()
+  assert.equal(x.built(), now + 1, 'the trust limit forces a full build')
+  assert.equal(x.cache.counts().missed, 0)
+  const other = new DatabaseSync(x.db.location()!)
+  other.exec("update task set title='elsewhere' where id=1")
+  other.close()
+  x.db.exec("insert into call values(101,2,'read','running')")
+  assert.equal(x.shown().tasks[0].title, 'elsewhere', 'a write from another connection is always rebuilt')
+})
+
+test('random writes never leave a checked snapshot out of date', (t) => {
+  let seed = 7
+  const pick = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n
+  const x = answerPack(t, Infinity)
+  const writes = [
+    () => `insert into call(task,tool,outcome) values(${1 + pick(4)},'${['read', 'search', 'edit'][pick(3)]}','running')`,
+    () => `update call set outcome='${['ok', 'failed', 'running'][pick(3)]}' where id=(select id from call order by id desc limit 1 offset ${pick(4)})`,
+    () => `update call set outcome='ok' where outcome!='ok'`,
+    () => `insert into blocked values(${1 + pick(4)})`,
+    () => `delete from blocked where rowid=(select max(rowid) from blocked)`,
+    () => `update task set state='${['running', 'done'][pick(2)]}' where id=${1 + pick(3)}`,
+    () => `insert into noise(v) values('${['kept', 'x', 'y'][pick(3)]}')`,
+    () => `insert into task(state,title) select 'done','new' where (select count(*) from task)<6`,
+    () => `begin; insert into call(task,tool,outcome) values(1,'gone','running'); rollback`,
+  ]
+  for (let i = 0; i < 4000; i++) {
+    for (let n = pick(3); n >= 0; n--) x.db.exec(writes[pick(writes.length)]())
+    assert.deepEqual(x.shown(), x.truth(), `after step ${i}`)
+  }
+  assert.ok(x.cache.counts().checked > 200, String(x.cache.counts().checked))
 })

@@ -1,29 +1,9 @@
 import { createHash } from 'node:crypto'
-import { DatabaseSync, constants } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
+import { recordReads, sameAnswers, type Reads, type Recording } from './snapshot-reads.ts'
 
 type Watched = { id: string; db: DatabaseSync }
-type Mark = { rev: number; version: number; volatile: number; read: ReturnType<typeof observe>; foreign: number; touched: number; dirty?: boolean; sent?: number }
-
-// Table name to the columns read from it. A read that names no column, such as count(*), leaves the set empty.
-export type Reads = Map<string, Set<string>>
-
-// The columns a snapshot build reads, learned with SQLite's authorizer (views resolve to their tables).
-export function readsDuring<T>(db: DatabaseSync, fn: () => T): { value: T; reads: Reads } {
-  const reads: Reads = new Map()
-  db.setAuthorizer((code, table, column, schema) => {
-    if (code === constants.SQLITE_READ && schema !== 'temp' && table) {
-      let columns = reads.get(table)
-      if (!columns) reads.set(table, (columns = new Set()))
-      if (column) columns.add(column)
-    }
-    return constants.SQLITE_OK
-  })
-  try {
-    return { value: fn(), reads }
-  } finally {
-    db.setAuthorizer(null)
-  }
-}
+type Mark = { rev: number; version: number; volatile: number; read: ReturnType<typeof observe>; foreign: number; touched: number; outside: number; dirty?: boolean; sent?: number }
 
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/
 // Temp triggers on the server's own connection count writes that can change a snapshot: added and removed rows, and
@@ -112,7 +92,7 @@ export function packRevisions<P extends Watched>(o: {
     let m = state.get(p)
     if (!m) {
       const read = observe(p.db)
-      state.set(p, (m = { rev: 1, version: read(), volatile: o.volatile?.(p.id) ?? 0, read, foreign: foreignVersion(p.db), touched: -1 }))
+      state.set(p, (m = { rev: 1, version: read(), volatile: o.volatile?.(p.id) ?? 0, read, foreign: foreignVersion(p.db), touched: -1, outside: 0 }))
     }
     return m
   }
@@ -123,12 +103,16 @@ export function packRevisions<P extends Watched>(o: {
     const version = m.read()
     const volatile = o.volatile?.(p.id) ?? 0
     let moved = volatile !== m.volatile
-    if (moved) causes.memory++
+    if (moved) {
+      causes.memory++
+      m.outside++
+    }
     if (version !== m.version) {
       m.dirty = true
       const foreign = foreignVersion(p.db)
       const count = touched(p)
       const outside = foreign !== m.foreign
+      if (outside) m.outside++
       const relevant = count < 0 || count !== m.touched
       if (!moved && (outside || relevant)) {
         causes.commit++
@@ -220,6 +204,11 @@ export function packRevisions<P extends Watched>(o: {
     learn,
     poll,
     published: () => Object.fromEntries(counts),
+    // Moves with every change the write counters can't name: another connection, in-memory state or the workshop.
+    outside: (p: P) => {
+      const w = o.workshop()
+      return mark(p).outside + (w && w !== p ? (o.shared ? shared.rev : mark(w).rev) : 0)
+    },
     writes: (p: P) => new Map(!watched.has(p) ? [] : (p.db.prepare('select source,n from temp.wolfpack_snapshot_writes where n>0').all() as { source: string; n: number }[]).map(({ source, n }) => [source, n])),
     causes: () => ({ ...causes }),
     stop: () => {
@@ -239,15 +228,18 @@ export function snapshotStats() {
   return snapshotStatsOf?.() ?? null
 }
 
-export function snapshotCache<P extends Watched, S extends object>(revisions: { current: (p: P) => number; learn?: (p: P, reads: Reads) => boolean; writes?: (p: P) => Map<string, number> }, build: (p: P) => S) {
+export function snapshotCache<P extends Watched, S extends object>(revisions: { current: (p: P) => number; learn?: (p: P, reads: Reads) => boolean; writes?: (p: P) => Map<string, number>; outside?: (p: P) => number }, build: (p: P) => S, { trustMs = 10_000, now = Date.now } = {}) {
   type Entry = { internal: number | undefined; hash: string; served: number; value: S & { rev: number } }
   const cache = new WeakMap<P, Entry>()
-  const counts = { unchanged: 0, cache_hit: 0, built: 0, same: 0, warmed: 0, projection_hit: 0, projection_read: 0 }
+  const counts = { unchanged: 0, cache_hit: 0, built: 0, same: 0, warmed: 0, checked: 0, missed: 0, projection_hit: 0, projection_read: 0 }
   const changed = new Map<string, number>()
   const builds = new Map<string, { ms: number; bytes: number; at: number; count: number; totalMs: number }>()
   // What changed before each rebuild that produced the same snapshot: how often a source was involved, and how often it was the only one.
   const wasted = new Map<string, { rebuilds: number; alone: number; ms: number }>()
   const seen = new WeakMap<P, Map<string, number>>()
+  // The last full build's queries and answers, for checking whether a write could have changed the snapshot.
+  const recorded = new WeakMap<P, { recording: Recording; outside: number; at: number; ms: number }>()
+  const keep = new Set<string>()
   // The first cache holds the snapshots clients follow; later ones serve full history.
   snapshotStatsOf ??= () => ({ ...counts, builds: Object.fromEntries(builds) })
   // The last revision settle announced, kept apart from the cache: a read may rebuild first, and settle still owes the event.
@@ -258,26 +250,39 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
     const hit = cache.get(p)
     if (hit && hit.internal === internal) return { entry: hit, built: false }
     const writes = revisions.writes?.(p) ?? new Map<string, number>()
+    const outside = revisions.outside?.(p) ?? 0
     const before = seen.get(p)
     seen.set(p, writes)
+    const moved = [...writes].filter(([source, n]) => n !== (before?.get(source) ?? 0)).map(([source]) => source)
+    const last = recorded.get(p)
+    const same = !!hit && !!last && last.outside === outside && sameAnswers(p.db, last.recording, moved, Math.max(5, last.ms * 0.3)) === true
+    // Answers that depend on the clock can drift without a write, so a snapshot is built in full at least this often while it changes.
+    if (same && now() - last.at < trustMs) {
+      counts.checked++
+      hit.internal = internal
+      return { entry: hit, built: false }
+    }
     const written = totalChanges(p.db)
     const started = performance.now()
-    const read = revisions.learn ? readsDuring(p.db, () => build(p)) : { value: build(p), reads: new Map() as Reads }
+    const read = revisions.learn ? recordReads(p.db, () => build(p), keep) : { value: build(p), reads: new Map() as Reads, recording: undefined }
     // A build that wrote is not trusted under any revision, so the next request builds again.
     const clean = totalChanges(p.db) === written
     if (revisions.learn?.(p, read.reads) && clean) internal = revisions.current(p)
     const text = JSON.stringify(read.value)
     const hash = createHash('sha1').update(text).digest('hex')
-    const ms = Math.round(performance.now() - started), last = builds.get(p.id)
-    builds.set(p.id, { ms, bytes: text.length, at: Date.now(), count: (last?.count ?? 0) + 1, totalMs: (last?.totalMs ?? 0) + ms })
+    const ms = Math.round(performance.now() - started), total = builds.get(p.id)
+    builds.set(p.id, { ms, bytes: text.length, at: Date.now(), count: (total?.count ?? 0) + 1, totalMs: (total?.totalMs ?? 0) + ms })
+    if (clean && read.recording) recorded.set(p, { recording: read.recording, outside, at: now(), ms })
+    else recorded.delete(p)
     const served = !hit ? 1 : hit.hash === hash ? hit.served : hit.served + 1
     const entry: Entry = { internal: clean && revisions.current(p) === internal ? internal : undefined, hash, served, value: { ...read.value, rev: served } }
     cache.set(p, entry)
     counts.built++
+    if (same && hit.served !== served) counts.missed++
     if (hit && hit.served === served) {
       counts.same++
-      const moved = [...writes].filter(([source, n]) => n !== (before?.get(source) ?? 0)).map(([source]) => source)
       for (const source of moved.length ? moved : ['other']) {
+        if (source !== 'other') keep.add(source.split(/[ .]/)[0])
         const w = wasted.get(source) ?? { rebuilds: 0, alone: 0, ms: 0 }
         wasted.set(source, { rebuilds: w.rebuilds + 1, alone: w.alone + (moved.length > 1 ? 0 : 1), ms: w.ms + ms })
       }
