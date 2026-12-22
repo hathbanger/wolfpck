@@ -250,7 +250,7 @@ To exercise the project library on the current local build, run `npm run build`,
 
 ## Change the Pack schema
 
-The numbered `user_version` ladder in `runtime/store.ts` is frozen at 98. Do not add version 99.
+The numbered `user_version` ladder is frozen at 98 and lives in `runtime/legacy-schema.ts`. Do not add version 99. Opening a Pack runs that ladder, then the named migrations, then `runtime/pack-recovery.ts`, which settles work a restart interrupted.
 
 Add an entry to the `migrations` table in `runtime/migrations.ts` instead:
 
@@ -284,6 +284,7 @@ Run `node --test tests/command-center.test.ts tests/deck.test.ts` for cross-Pack
 ## Shared test and proof helpers
 
 - `tests/fixtures/pack.ts`: `tempDir(t, prefix)` makes a temporary folder and removes it when the test ends. `tempPack(t, { name, agents })` opens a disposable Pack in one, creates the named agents, closes the database and removes the folder afterwards, and offers `reopen()` for restart cases. Use these instead of a per-file `mkdtempSync` and cleanup.
+- `npm test` and `npm run test:server` build one empty Pack database per run (`tests/fixtures/pack-template-setup.ts`) and every new Pack in a test process starts from a copy, about 6 ms instead of 65 ms. Running `node --test` on a file directly climbs the whole schema ladder and gives the same result. `tests/pack-template.test.ts` compares the two. Only tests set a template; the runtime never does. The same setup turns on Node's compile cache in the system temp folder, so test files stop recompiling the runtime; set `NODE_COMPILE_CACHE` to put it elsewhere.
 - `tests/fixtures/wolfpackd.ts` starts a real daemon; `tests/fixtures/headless.ts` forks the runtime with a scripted broker.
 - `scripts/proof/desktop.ts`: `tempRoot(prefix)` and `launchDesktop(profile, env)` start the desktop app hidden in an isolated profile, from the checkout or from `WOLFPACK_APP`.
 - `npm run proof` lists every `scripts/*-proof.ts`. `npm run proof -- <name> [args]` runs one. A proof with a `proof:<name>` script keeps its own build steps; a new proof needs no `package.json` entry and builds first unless you pass `--no-build` (add `--peer` to build the peer first).
