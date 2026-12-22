@@ -1,3 +1,4 @@
+import { execGroup } from '../exec-group.ts'
 import { yieldToServer } from '../agent-priority.ts'
 import { enrollPublishedReview, policyForPublication } from '../apps/watch-review-ready.ts'
 import { checkReadOnlyAction } from './contracts.ts'
@@ -177,7 +178,7 @@ export async function runSelectedTests(
       const execute = () => {
         const running = runSandbox(policy, {
           argv: run.command,
-          launch: (command, args) => exec(command, args, {
+          launch: (command, args) => execGroup(command, args, {
             cwd: scratch,
             env: {
               HOME: writable,
@@ -189,9 +190,9 @@ export async function runSelectedTests(
             signal,
             timeout: 20000,
             maxBuffer: 160000,
-            killSignal: 'SIGKILL',
           }),
         })
+        yieldToServer(running.child)
         watchBuildOutput(running.child,output)
         return running
       }
