@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -72,30 +72,41 @@ if (files.length === 1 && files[0] === '--server') {
 }
 if (!files.every((file) => /^tests\/[a-zA-Z0-9._-]+\.test\.ts$/.test(file)))
   throw Error('Expected a list of test files in tests/.')
-const profile = loadTimings()
-const weight = (file) => profile?.values.get(file) ?? estimates.get(file) ?? 0
-files.sort((a, b) => weight(b) - weight(a))
-const samples = files.filter((file) => profile?.values.has(file)).length
-console.log(
-  'Running %d files with %d workers. %s',
-  files.length,
-  workers,
-  samples ? 'Fly timings for ' + samples + ' files from ' + profile.sha.slice(0, 12) : 'Built-in priorities',
-)
-console.log('Starting with', files.slice(0, workers).join(' '))
+if (
+  process.env.WOLFPACK_FLY_CI === '1' &&
+  process.env.GITHUB_ACTIONS === 'true' &&
+  existsSync(new URL('../private/fly-ci/check.mjs', import.meta.url)) &&
+  files.length >= 24
+) {
+  const { check } = await import('../private/fly-ci/check.mjs')
+  process.exitCode = 1
+  if (await check(workers, files)) process.exitCode = 0
+} else {
+  const profile = loadTimings()
+  const weight = (file) => profile?.values.get(file) ?? estimates.get(file) ?? 0
+  files.sort((a, b) => weight(b) - weight(a))
+  const samples = files.filter((file) => profile?.values.has(file)).length
+  console.log(
+    'Running %d files with %d workers. %s',
+    files.length,
+    workers,
+    samples ? 'Fly timings for ' + samples + ' files from ' + profile.sha.slice(0, 12) : 'Built-in priorities',
+  )
+  console.log('Starting with', files.slice(0, workers).join(' '))
 
-// The CLI sorts globs alphabetically. The programmatic runner preserves this
-// order, keeps process isolation and starts a new file as each slot frees up.
-process.exitCode = 1
-globalSetup()
-try {
-  const stream = run({ files, concurrency: workers, execArgv: ['--import', './tests/fixtures/use-pack-template.ts'] })
-  let passed = false
-  stream.on('test:summary', (summary) => {
-    if (summary.file === undefined) passed = summary.success && summary.counts.tests > 0
-  })
-  await pipeline(stream.compose(spec), process.stdout, { end: false })
-  if (passed) process.exitCode = 0
-} finally {
-  globalTeardown()
+  // The CLI sorts globs alphabetically. The programmatic runner preserves this
+  // order, keeps process isolation and starts a new file as each slot frees up.
+  process.exitCode = 1
+  globalSetup()
+  try {
+    const stream = run({ files, concurrency: workers, execArgv: ['--import', './tests/fixtures/use-pack-template.ts'] })
+    let passed = false
+    stream.on('test:summary', (summary) => {
+      if (summary.file === undefined) passed = summary.success && summary.counts.tests > 0
+    })
+    await pipeline(stream.compose(spec), process.stdout, { end: false })
+    if (passed) process.exitCode = 0
+  } finally {
+    globalTeardown()
+  }
 }
