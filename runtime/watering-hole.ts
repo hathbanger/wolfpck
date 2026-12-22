@@ -4,6 +4,8 @@ import type {Pack} from './store.ts'
 import {packAlphaContacts} from './command-center-home.ts'
 import {applyTaskAmendment,trackConversationWork} from './conversation-work.ts'
 import {scrub} from './credential-redaction.ts'
+import {pageRevision} from './page-work.ts'
+import {recordRoomJob,startablePost} from './watering-work.ts'
 import {pageAccessFor,pageLinks,publishPage,revokePage} from './pages.ts'
 
 export const wateringSchema=`
@@ -39,10 +41,13 @@ const operation=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('read'),task:z.uuid()}),
   z.strictObject({action:z.literal('send'),key:z.uuid(),task:z.uuid().optional(),
     as:z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/),text:z.string().trim().min(1).max(8000)}),
+  z.strictObject({action:z.literal('start'),key:z.uuid(),post:z.string().regex(/^[0-9a-f]{64}$/),
+    as:z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/),text:z.string().trim().min(1).max(2000)}),
 ])
 
 // This is the private assignment channel. Only the authenticated device command
-// can reach it. No participant, TAP payload or transcript becomes an instruction.
+// can reach it. No participant, TAP payload or transcript becomes an instruction:
+// work started from a post carries only the text this device sent.
 export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:string,expected?:string) {
   const op=operation.parse(input)
   if (typeof device!=='string' || !device) throw Error('Use an authenticated admin device')
@@ -87,7 +92,7 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       return {alpha:name,thread,...row}
     }
     if (scrub(op.text)!==op.text) throw Error('Remove sensitive material before sending')
-    const payload=createHash('sha256').update(JSON.stringify([op.as,op.text,op.task])).digest('hex')
+    const payload=createHash('sha256').update(JSON.stringify([op.as,op.text,op.action==='send' ? op.task : 'start:'+op.post])).digest('hex')
     const prior=p.rows('select * from watering_deliveries where request=?',op.key)[0]
     const receipt=(task:string,event:string,revision:number)=>({page,thread,alpha:name,request:op.key,task,event,revision})
     if (prior) {
@@ -95,7 +100,11 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       return receipt(prior.task,prior.event,prior.revision)
     }
     const operator='Watering Hole · '+op.as
-    let task=op.task,event:string,revision:number
+    let task=op.action==='send' ? op.task : undefined,event:string,revision:number
+    if (op.action==='start') {
+      const body=JSON.parse(p.one('select body from pages where token=?',page).body)
+      startablePost(p,page,member,pageRevision(body,member),op.post)
+    }
     if (task) {
       // Only resume this operator’s own submissions or a pre-existing, explicitly
       // named operator assignment in the same Alpha's personal chat.
@@ -121,6 +130,7 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       trackConversationWork(p,thread,task,op.text,event)
       revision=p.one('select revision from conversation_work where task=?',task).revision
     }
+    if (op.action==='start') recordRoomJob(p,{page,post:op.post,task,starter:'Operator · '+op.as,instruction:op.text})
     p.run('insert into watering_deliveries values(?,?,?,?,?,?,?,?)',op.key,page,sender,payload,task,event,revision,Date.now())
     return receipt(task,event,revision)
   })

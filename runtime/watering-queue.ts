@@ -6,6 +6,7 @@ import { pageAccessFor } from './pages.ts'
 import { resolveSeat } from './page-rooms.ts'
 import { activeParticipant, requirePlanGrant } from './page-work.ts'
 import { wateringHoleFor } from './watering-hole.ts'
+import { roomHasReaders, roomJobNote, roomJobs } from './watering-work.ts'
 
 export const roomReader = 'watering-hole'
 export type RoomAnswer = (request: PageQuestion) => Promise<string>
@@ -86,7 +87,8 @@ export function postToRoom(p: Pack, post: RoomPost, now = Date.now()) {
 }
 
 /** The room as its readers see it: every post, including those still waiting and those that got no reply. */
-export function roomMessages(p: Pack, page: string, member: string, revision: string) {
+export function roomMessages(p: Pack, page: string, member: string, revision: string, owner = false) {
+  const jobs = roomJobs(p, page, owner)
   return p
     .rows(
       `select d.question,d.answer,coalesce(v.author,a.name) author,d.request,t.speaker,
@@ -102,22 +104,11 @@ export function roomMessages(p: Pack, page: string, member: string, revision: st
       revision,
     )
     .reverse()
-    .map(({ state, ...row }) => (state ? { ...row, state } : row))
-}
-
-/** Only the owner reads this room, so a visiting Pack's facts reach nobody else. */
-const ownerOnly = (p: Pack, page: string) => {
-  const access = pageAccessFor(p, page)
-  return (
-    access.mode === 'signed-in' &&
-    !access.allow.length &&
-    !access.packReaders &&
-    !p.rows(
-      'select 1 from page_rooms where page=? and approved is not null and ended is null and expires>?',
-      page,
-      Date.now(),
-    ).length
-  )
+    .map(({ state, ...row }) => ({
+      ...row,
+      ...(state && { state }),
+      ...(jobs.has(row.request) && { work: jobs.get(row.request) }),
+    }))
 }
 
 function sponsored(p: Pack, page: string, member: string, revision: string, sponsor: RoomSponsor) {
@@ -163,7 +154,7 @@ async function answerNext(p: Pack, page: string, answer: RoomAnswer) {
     }
     const history = p
       .rows(
-        `select d.question,d.answer,coalesce(v.author,a.name) author,t.speaker from page_dialogue d
+        `select d.request,d.question,d.answer,coalesce(v.author,a.name) author,t.speaker from page_dialogue d
       join page_turns t using(page,reader,request) join agents a on a.id=d.member left join watering_visits v on v.page=d.page and v.request=d.request
       where d.page=? and d.reader=? and d.member=? and t.revision=? and d.answer is not null and d.rowid<? order by d.rowid desc limit 12`,
         page,
@@ -173,15 +164,16 @@ async function answerNext(p: Pack, page: string, answer: RoomAnswer) {
         row.position,
       )
       .reverse()
+    const jobNote = roomJobNote(p, page)
     const reply = await answer({
       member: row.visitorMember ?? row.member,
       page: row.body,
       text: row.speaker + ' — ' + row.question,
       shared: true,
-      ...(row.visitor && { visitor: { pack: row.visitor, facts: ownerOnly(p, page) } }),
+      ...(row.visitor && { visitor: { pack: row.visitor, facts: !roomHasReaders(p, page) } }),
       history: history.map((turn) => ({
         question: turn.speaker + ' — ' + turn.question,
-        answer: turn.author + ' — ' + turn.answer,
+        answer: turn.author + ' — ' + turn.answer + jobNote(turn.request),
       })),
     })
     if (!check()) {

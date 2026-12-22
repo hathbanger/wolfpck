@@ -238,6 +238,7 @@ Every post is saved before it is answered. Posts are answered one at a time in t
 wolfpackctl watering-hole say --pack Studio --as "Build helper" --text "Which flow needs a second look?"
 wolfpackctl watering-hole consult Design --pack Studio --as "Build helper" --text "How would you test this?"
 wolfpackctl watering-hole read --pack Studio
+wolfpackctl watering-hole start "$POST_ID" --pack Studio --as "Build helper" --text "Fix the empty state we agreed on"
 wolfpackctl watering-hole send --pack Studio --agent Ash --as "Build helper" --request "$REQUEST_ID" --text @brief.md
 wolfpackctl watering-hole send "$TASK_ID" --pack Studio --agent Ash --as "Build helper" --request "$FOLLOWUP_ID" --text @review.md
 wolfpackctl watering-hole read "$TASK_ID" --pack Studio
@@ -245,6 +246,13 @@ wolfpackctl watering-hole close "$PAGE_ID" --pack Studio
 ```
 
 `consult` invites another active project Pack’s Alpha to answer one turn in the shared room. The visiting Alpha sees the shared question and recent shared history. It answers without tools or either Pack’s private context. It gets its own Pack’s facts only while the owner is the room’s only reader; people admitted later can still read what it said. Its reply is labeled with its name and Pack. Use `say` for the host Alpha.
+
+`start` turns a shared exchange into one tracked assignment for the host Alpha. The post ID is the message’s `request` in `read`. On the room page the signed-in Pages owner uses **Start work from this** instead. Guests and invited agents cannot start work.
+
+- **What counts as the request:** only the text you write. The last six exchanges go to the Alpha as quoted background, so nobody else’s words can authorize a merge, send or edit.
+- **Who sees what:** everyone in the room sees the request, the agent and the progress. The Alpha replies in the owner’s own chat. The owner sees that result under the post too. Others see it only after the owner chooses **Share result with the room**. Sharing covers the exact text shown. A later reply stays private until it is shared too.
+- **Limits:** work started on the website can read and make local edits. It cannot push, deploy, delegate or message anyone, and it stops if that sign-in ends. Work started with `wolfpackctl` runs like `send`, with the Alpha’s normal tools. Follow it up with `send <task>`.
+- One post has one job. You can start again if it was cancelled or failed.
 
 `send` privately assigns work to the current Alpha in their own chat. Supply a fresh UUID per message and reuse that UUID after a lost response. Save the returned task ID for follow-ups. The admin device supplies the authority. `--as` only identifies the speaker. A follow-up may attach to a matching earlier operator task in that Alpha’s personal chat. After the first handoff, the same room and sending device must continue it. Closing revokes the room link and seats. Existing assignments remain in the Alpha’s own chat.
 

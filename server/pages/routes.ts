@@ -12,6 +12,7 @@ import { agentOperations } from '../../runtime/page-rooms.ts'
 import { packAlphaContacts } from '../../runtime/command-center-home.ts'
 import { pageRevision } from '../../runtime/page-work.ts'
 import { effectiveAccess, openToMembers } from '../../runtime/page-access.ts'
+import { jobProgress } from '../../runtime/watering-work.ts'
 import type { ListedPage, ViewerAuth } from '../viewer-auth/routes.ts'
 import { pageHtml, pageJson, pageMarkdown } from './render.ts'
 import { pageCard, pagePreview, pageTags } from './share-card.ts'
@@ -30,14 +31,15 @@ function openRoom(db: DatabaseSync) {
     if (!alpha || alpha.member !== room.member || alpha.thread !== room.thread) return
     const page = String(room.page)
     const revision = pageRevision(JSON.parse(String(room.body)), alpha.member)
-    const turns = db.prepare(`select d.started, t.speaker, d.question, coalesce(v.author,a.name) author, d.answer, q.failed
+    const turns = db.prepare(`select d.started, t.speaker, d.question, coalesce(v.author,a.name) author, d.answer, q.failed,
+        (select t2.state from watering_jobs j join tasks t2 on t2.id=j.task where j.page=d.page and j.post=d.request order by j.rowid desc limit 1) work
       from page_dialogue d join page_turns t using(page,reader,request) join agents a on a.id=d.member
       left join watering_visits v on v.page=d.page and v.request=d.request
       left join watering_queue q on q.page=d.page and q.request=d.request
       where d.page=? and d.member=? and d.reader='watering-hole' and t.revision=?
       and (d.answer is not null or q.request is not null)
       order by d.rowid desc limit 50`).all(page, alpha.member, revision)
-      .map(({ failed, ...turn }) => failed ? { ...turn, failed: true } : turn)
+      .map(({ failed, work, ...turn }) => ({ ...turn, ...(failed ? { failed: true } : {}), ...(work ? { work: jobProgress(String(work)) } : {}) }))
     return { page, pack: String(room.name), alpha: alpha.name, turns }
   } finally {
     db.exec('rollback')

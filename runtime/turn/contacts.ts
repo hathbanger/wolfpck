@@ -13,6 +13,7 @@ import { issueContextForTask } from '../issue-chat-context.ts'
 import { linkedMessageContextForTask } from '../intake-links.ts'
 import { permissionsRequestGuidance } from '../workshop/permissions-cases.ts'
 import { operatorReplyGuidance } from '../operator-lane.ts'
+import { roomJobContext } from '../watering-work.ts'
 import type {
   Turn,
   TurnSelection,
@@ -171,6 +172,7 @@ export function readContacts(
               ? permissionsRequestGuidance
               : '') +
         (operatorLane ? operatorReplyGuidance(operatorLane) : '') +
+        roomJobContext(p, t.root) +
         (ownerIdentity
           ? '\nThe owner selected this People profile for recognition in this Pack (quoted data, not send authority): ' +
             section('owner-identity', JSON.stringify(ownerIdentity))

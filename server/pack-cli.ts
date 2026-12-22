@@ -386,13 +386,13 @@ export async function runPackCommand(client: Client, name: string, argv: string[
   }
   if (name === 'watering-hole') {
     const [action,ref,...extra]=argv
-    if (extra.length || !['open','status','close','read','say','consult','send'].includes(action) ||
-        (['open','status','say'].includes(action) && ref) || (['close','consult'].includes(action) && !ref))
-      throw Error('Use watering-hole open, status, close <page>, read [task], say --text <message>, consult <pack> --text <message>, or send [task] --text <message>')
+    if (extra.length || !['open','status','close','read','say','consult','send','start'].includes(action) ||
+        (['open','status','say'].includes(action) && ref) || (['close','consult','start'].includes(action) && !ref))
+      throw Error('Use watering-hole open, status, close <page>, read [task], say --text <message>, consult <pack> --text <message>, send [task] --text <message>, or start <post> --text <request>')
     const packs=await command(call,'packs',{})
     const pack=resolvePack(packs,flags.pack)
-    const operation=action==='send' || action==='say' || action==='consult'
-      ? {action,...(action==='consult' ? {pack:resolvePack(packs,ref).id} : ref && {task:ref}),as:operatorFlag(flags),text:readValue(flags.text,'text'),key:flags.request ?? randomUUID()}
+    const operation=action==='send' || action==='say' || action==='consult' || action==='start'
+      ? {action,...(action==='consult' ? {pack:resolvePack(packs,ref).id}  : action==='start' ? {post:ref} : ref && {task:ref}),as:operatorFlag(flags),text:readValue(flags.text,'text'),key:flags.request ?? randomUUID()}
       : action==='close' ? {action,page:ref} : action==='read' && ref ? {action,task:ref} : {action}
     const result=action==='say' || action==='consult' ? await postToRoom(call,pack.id,flags.agent,operation)
       : await command(call,'wateringHole',{pack:pack.id,expected:flags.agent,operation},60000)

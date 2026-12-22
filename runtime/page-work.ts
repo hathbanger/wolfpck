@@ -8,6 +8,8 @@ import { allows, matchesRule, openToMembers, type Viewer } from './page-access.t
 import { pageAccessFor, pageBody, type PageBody } from './pages.ts'
 import { memberPacks, planProfile, type PlanGrant } from './people.ts'
 import { wateringHoleFor } from './watering-hole.ts'
+import { recordRoomJob, startablePost } from './watering-work.ts'
+import { trackConversationWork } from './conversation-work.ts'
 import { scrub } from './credential-redaction.ts'
 
 export { accountRule, digest, profiles }
@@ -104,7 +106,45 @@ export function verifyPlanWork(p:Pack,root:string) {
   const row=p.rows('select * from page_work where root=?',root)[0]
   if (!row) return
   const actor=activeParticipant(p,row.session)
-  requirePlanGrant(p,actor,row.page,row.revision,row.kind)
+  if (p.rows('select 1 from watering_holes where page=?',row.page).length) requireRoomOwner(p,actor,row.page,row.revision)
+  else requirePlanGrant(p,actor,row.page,row.revision,row.kind)
+}
+
+function requireRoomOwner(p:Pack,actor:Participant,page:string,revision:string) {
+  if (!actor.session) throw Error('Sign in again')
+  const current=activeParticipant(p,actor.session)
+  const doc=hostedDocument(p,page,current)
+  if (!current.owner || accountRule(current.viewer)!==accountRule(actor.viewer) || doc.revision!==revision || !wateringHoleFor(p,page,doc.member))
+    throw Error('Only the owner can start work here')
+  return doc
+}
+
+// A website sign-in is weaker than an owner device, so this work keeps the limits of
+// scheduled plan changes: read and edit locally, without pushing, deploying or messaging.
+export function startOwnerRoomWork(p:Pack,page:string,reader:string,actor:Participant,
+  op:{revision:string;key:string;post:string;text:string}) {
+  if (scrub(op.text)!==op.text) throw Error('Remove sensitive text')
+  p.tx(()=>{
+    const {member}=requireRoomOwner(p,actor,page,op.revision)
+    const prior=p.rows(`select w.brief,j.post from page_work w join watering_jobs j on j.task=w.task
+      where w.page=? and w.reader=? and w.request=?`,page,reader,op.key)[0]
+    if (prior) {
+      if (prior.brief!==op.text || prior.post!==op.post) throw Error('Request changed')
+      return
+    }
+    startablePost(p,page,member,op.revision,op.post)
+    if (p.rows('select 1 from page_work where reader=? and due>? and blocked is null limit 1 offset 19',reader,Date.now()-86400000).length)
+      throw Error('Too many requests')
+    const {thread}=p.one('select thread from watering_holes where page=?',page)
+    const root=randomUUID()
+    p.run('insert into roots(id,objective) values(?,?)',root,op.text)
+    const task=p.task(root,member,thread,op.text)
+    const event=p.event(thread,task,'owner','text',{text:op.text,wateringHole:true})
+    trackConversationWork(p,thread,task,op.text,event)
+    p.run(`insert into page_work(id,page,revision,member,reader,session,request,kind,due,brief,root,task)
+      values(?,?,?,?,?,?,?,'code',?,?,?,?)`,randomUUID(),page,op.revision,member,reader,actor.session!,op.key,Date.now(),op.text,root,task)
+    recordRoomJob(p,{page,post:op.post,task,starter:'Pack owner',instruction:op.text})
+  })
 }
 
 export function dispatchPlan(p:Pack,now=Date.now()) {

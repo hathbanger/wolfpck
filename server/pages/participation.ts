@@ -31,8 +31,15 @@ export function discussion(page: Page) {
     <section class="wp-panel" id="wp-water" hidden>
       <h2>Shared chat</h2>
       <a id="wp-watch" href="/watering-holes" hidden>Watch all Watering Holes</a>
-      <p class="wp-note">New arrivals and visiting Alphas can read the shared history. Your name appears with your messages. Chat never starts an assignment.</p>
+      <p class="wp-note">New arrivals and visiting Alphas can read the shared history. Your name appears with your messages. Only the Pack owner can start work from a message.</p>
       <div id="wp-stream" role="log" aria-live="polite"></div>
+      <form id="wp-job" hidden>
+        <h2>Start work</h2>
+        <p class="wp-note" id="wp-job-from"></p>
+        <label><span id="wp-job-label"></span><textarea rows="3" required maxlength="2000"></textarea></label>
+        <p class="wp-note">Everyone in the room can see this request and its progress. The result comes to you, and you choose whether to share it. Work started here can read and edit files locally. It can’t push, deploy or message anyone.</p>
+        <div><button class="wp-primary">Start work</button><button type="button" id="wp-job-cancel">Cancel</button></div>
+      </form>
       <form id="wp-post">
         <label>Message the Watering Hole<textarea rows="2" required maxlength="2000" placeholder="Share a question or idea…"></textarea></label>
         <button class="wp-primary">Send to room</button>
@@ -83,6 +90,7 @@ export const participationStyles = `
 #wp-stream p{padding:12px 16px;white-space:pre-wrap;background:var(--bg);border-radius:14px;margin:6px 0 12px}
 #wp-stream p.reply{margin-left:5%;background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
 #wp-stream strong{display:block;color:var(--muted);font-size:13px;margin-bottom:4px}
+#wp-stream .job{margin:0 0 14px 5%;padding:10px 14px;border-left:3px solid var(--accent);font-size:15px}#wp-stream .job p{background:none;padding:0;margin:4px 0}
 #wp-water-status:empty,#wp-start-status:empty{display:none}
 #wp-transcript{max-height:50vh;overflow:auto;overscroll-behavior:contain}
 #wp-transcript p{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 14px;margin:6px 0 16px;background:var(--bg);border-radius:12px;max-width:92%}
@@ -119,6 +127,33 @@ export const participationScript = `
   const planNotice=byId('start-status')
   const post=byId('post'), stream=byId('stream'), notice=byId('water-status')
   let sharedRequest, resends=0
+  const job=byId('job'), jobText=job.querySelector('textarea')
+  let jobRequest
+  byId('job-cancel').onclick=()=>{ job.hidden=true; jobRequest=null }
+  job.onsubmit=e=>{
+    e.preventDefault()
+    const text=jobText.value.trim()
+    if(!text || busy || !jobRequest || !state) return
+    if(jobRequest.text!==text) jobRequest={action:'work',revision:state.revision,post:jobRequest.post,key:crypto.randomUUID(),text}
+    send(jobRequest)
+  }
+  function offerWork(row,data){
+    jobRequest={post:row.request}
+    byId('job-from').textContent='From '+row.speaker+': “'+(row.question.length>160?row.question.slice(0,160)+'…':row.question)+'”'
+    byId('job-label').textContent='What should '+(data.lead || 'the Alpha')+' do?'
+    jobText.value=row.speaker==='Pack owner'?row.question:''
+    job.hidden=false
+    jobText.focus()
+  }
+  function jobView(row,data){
+    const work=row.work, view=make('div','')
+    view.className='job'
+    view.append(make('strong','Work · '+work.agent+' · '+work.status),make('p',work.instruction))
+    if(work.result) view.append(make('strong','Result'),make('p',work.result))
+    if(work.result && work.task && (data.hasReaders || work.shared))
+      view.append(button(work.shared?'Stop sharing result':'Share result with the room',()=>send({action:'share',task:work.task,version:work.shared?null:work.version})))
+    return view
+  }
   post.onsubmit=e=>{
     e.preventDefault()
     const text=post.querySelector('textarea').value.trim()
@@ -132,7 +167,7 @@ export const participationScript = `
     if(data.wateringHole){
       byId('invite-note').textContent='A registered agent you admit can read and post to the shared chat under your name. End access at any time.'
     }
-    if(JSON.stringify(data.wateringHole)!==JSON.stringify(state?.wateringHole)){
+    if(JSON.stringify([data.wateringHole,data.hasReaders])!==JSON.stringify([state?.wateringHole,state?.hasReaders])){
       const nearEnd=stream.scrollHeight-stream.scrollTop-stream.clientHeight<60
       stream.replaceChildren()
       for(const row of data.wateringHole || []){
@@ -142,6 +177,8 @@ export const participationScript = `
           line.append(make('strong',label),document.createTextNode(text ?? (row.state==='failed'?'No reply after three tries. Post it again to ask once more.':'Waiting for a reply…')))
           stream.append(line)
         }
+        if(row.work) stream.append(jobView(row,data))
+        if(data.canStart && row.answer && (!row.work || row.work.restart)) stream.append(button('Start work from this',()=>offerWork(row,data)))
       }
       if(nearEnd) stream.scrollTop=stream.scrollHeight
     }
@@ -331,12 +368,14 @@ export const participationScript = `
       draw(data)
       if(discussing){ post.reset(); sharedRequest=null; resends=0; stream.scrollTop=stream.scrollHeight; notice.textContent='' }
       if(operation.action==='code') schedule.reset()
+      if(operation.action==='work'){ job.reset(); job.hidden=true; jobRequest=null; notice.textContent='' }
       if(operation.action==='embed') embed.reset()
       if(operation.action==='say') say.reset()
       if(operation.action==='preview') location.reload()
       if(!quiet || recovering) status.textContent=data.lead?'':'The lead is unavailable.'
       if(asking){ input.value=''; pending=null }
     }catch(error){
+      if(operation.action==='work') notice.textContent='Couldn’t confirm the start. Press Start work again to check. It won’t start twice.'
       if(operation.action==='start') planNotice.textContent='Couldn’t confirm the start. Checking for the existing assignment…'
       if(discussing){
         const again=!error.refused && resends<20

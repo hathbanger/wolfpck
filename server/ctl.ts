@@ -66,7 +66,7 @@ const help = `wolfpackctl: operate a running wolfpackd
   agent archive --pack <id|name> --agent <name>
                       Archive an agent, stopping its work.
   pack list | pack create --name <n> [--homebase <dir>] [--request <uuid>]
-  watering-hole open|status|close <page>|read [task]|say|consult <pack>|send [task] --pack <id|name>
+  watering-hole open|status|close <page>|read [task]|say|consult <pack>|send [task]|start <post> --pack <id|name>
                       Use say for shared chat, consult for a visiting Alpha and send for a private assignment.
                       Use --text <text|@file> [--agent <expected Alpha>] [--as <label>] [--request <uuid>].
   chat --pack <id|name> (--agent <name> | --thread <id>) --text <text|@file> [--as <label>] [--wait] [--timeout <s>] [--request <uuid>]

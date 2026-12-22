@@ -60,6 +60,7 @@ function exchange(turn) {
   const reply = element('div', '', 'reply')
   reply.append(element('strong',turn.author), element('p',turn.answer ?? (turn.failed ? 'No reply after three tries.' : 'Waiting for a reply…')))
   item.append(speaker, element('p',turn.question), reply)
+  if (turn.work) item.append(element('p','Work started · ' + turn.work, 'quiet'))
   return item
 }
 const cards = new Map()

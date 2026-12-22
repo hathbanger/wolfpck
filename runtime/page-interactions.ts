@@ -7,8 +7,9 @@ import { pageAccessFor,publishPage, type PageBody } from './pages.ts'
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { planProfile,claimedIdentities } from './people.ts'
 import { roomSchema,roomActions,manageRoom,resolveSeat,agentOperations } from './page-rooms.ts'
-import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,requirePlanGrant,pageWorkSchema,type Participant } from './page-work.ts'
+import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,startOwnerRoomWork,requirePlanGrant,pageWorkSchema,type Participant } from './page-work.ts'
 import type { AgentIdentity } from './extensions/api.ts'
+import { roomHasReaders,shareRoomResult } from './watering-work.ts'
 import { awaitReply,postToRoom,roomMessages,type RoomSponsor } from './watering-queue.ts'
 
 export const pageInteractionSchema = pageWorkSchema + roomSchema + `
@@ -41,6 +42,8 @@ const tokenId=z.string().regex(/^[0-9a-f]{48}$/)
 export const pageOperation = z.discriminatedUnion('action', [
   ...roomActions,
   z.strictObject({action:z.literal('discuss'),key:z.uuid(),text:z.string().trim().min(1).max(2000)}),
+  z.strictObject({action:z.literal('work'),revision,key:z.uuid(),post:z.string().regex(/^[0-9a-f]{64}$/),text:z.string().trim().min(1).max(2000)}),
+  z.strictObject({action:z.literal('share'),task:z.uuid(),version:z.string().regex(/^[0-9a-f]{64}$/).nullable()}),
   z.strictObject({action:z.literal('preview'),confidential:z.boolean()}),
   z.strictObject({action:z.literal('start'),revision,key:z.uuid()}),
   z.strictObject({action:z.literal('code'),revision,key:z.uuid(),due:z.number().int().positive(),text:z.string().trim().min(1).max(2000)}),
@@ -248,6 +251,11 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   if (op.action==='embeddedVote' && !embeds.some(v=>v.id===op.poll)) throw Error('Poll unavailable')
   const shared=wateringHoleFor(p,page,doc.member)
   const canInvite=!!((identity.owner || profile.person) && profile.grants.includes('agents') && (body.plan || body.poll || shared))
+  if (op.action==='work' || op.action==='share') {
+    if (!shared || !identity.owner) throw Error('Only the owner can do this')
+    if (op.action==='work') startOwnerRoomWork(p,page,reader,identity,op)
+    else shareRoomResult(p,page,op.task,op.version)
+  }
   if (op.action==='discuss') {
     if (!shared) throw Error('No Watering Hole')
     const verify=()=>requirePlanGrant(p,identity,page,revision,'agents')
@@ -280,7 +288,8 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   const deliveries=body.plan ? p.rows(`select i.request,i.delivered from page_inbox i join pages g on g.token=i.delivered
     where i.page=? and i.reader=? and g.revoked is null order by i.rowid desc limit 50`,page,reader) : []
   const result={...state,revision,embeds,canPreview:identity.owner,
-    ...(shared && canInvite && {wateringHole:roomMessages(p,page,doc.member,revision)}),
+    ...(shared && canInvite && {wateringHole:roomMessages(p,page,doc.member,revision,identity.owner),
+      ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page)})}),
     confidential:body.confidential ?? (body.plan!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
     room:room && {...room,messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
     ...(body.plan && {grants:profile.grants,work:planWork(p,page,reader,revision,profile.grants.includes('start')),deliveries})}
@@ -319,9 +328,9 @@ export async function operatorRoom(p:Pack,page:string,member:string,device:strin
         author:'Alpha · '+roomName(visitor.name,'Visitor')+' · '+roomName(guest.one('select name from pack').name,'Visiting Pack')}})})
     if (wait) await awaitReply(p,page,key,answer)
     check()
-    return {shared:true,request:key,messages:roomMessages(p,page,member,doc.revision)}
+    return {shared:true,request:key,messages:roomMessages(p,page,member,doc.revision,true)}
   }
-  return {shared:true,messages:roomMessages(p,page,member,doc.revision)}
+  return {shared:true,messages:roomMessages(p,page,member,doc.revision,true)}
 }
 
 // Only the registered TAP route can supply this identity. The agent never
