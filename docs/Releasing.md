@@ -130,6 +130,12 @@ With one runner, the public sync, versioning and release wait behind every PR's 
 gh variable set CI_LIGHT_RUNNER --body wolfpack-light
 ```
 
+### Test scheduling
+
+The CI workflow runs the selected files through `scripts/ci-tests.mjs`, starting long tests early. Set the repository variable `CI_TEST_WORKERS` to a positive integer to bound simultaneous test files. The default on a self-hosted runner is three. To reproduce a full run with five slots after building the native guard, run `node scripts/ci-tests.mjs 5 tests/*.test.ts`. Use `node scripts/ci-tests.mjs 5 --server` for the file list registered by `test:server`. Keep that script's literal file list in sync with CI when changing its invocation.
+
+The runner can use optional local timing samples from `~/.wolfpack/ci-test-times.json` for up to seven days. The CI log shows the public revision and how many selected files had measurements, or reports built-in priorities. Timings only change the order of the files. A failed test fails the build.
+
 ### Pacing agent pull requests
 
 Agents can open pull requests faster than CI can test them. Set the repository variable `WOLFPACK_CI_QUEUE_LIMIT` to a number of queued workflow runs, and `github.pull_request` refuses an agent's `open` or `update` with outcome `limited` while that many runs are queued. Nothing is pushed, and the agent is told to tell the requester and try again once fewer runs are queued. The owner's own requests, `check` and `inspect` are never paced. Without the variable, or when the queue can't be read, there is no limit. `gh variable set WOLFPACK_CI_QUEUE_LIMIT --body 6` allows about 25 minutes of queue at 4 minutes a run.

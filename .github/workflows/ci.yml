@@ -65,8 +65,7 @@ jobs:
           CI_TEST_WORKERS: ${{ vars.CI_TEST_WORKERS || (vars.CI_RUNNER != '' && '3' || '') }}
         run: |
           set -euo pipefail
-          # Several self-hosted runners can share a computer with the live app.
-          # Give each a bounded pool; keep Node's default on hosted machines.
+          # Keep a bounded pool on the shared Mac. Start long files first.
           workers="${CI_TEST_WORKERS:-$(node -p 'Math.max(1, require("node:os").availableParallelism() - 1)')}"
           if [[ ! "$workers" =~ ^[1-9][0-9]*$ ]]; then
             printf 'CI_TEST_WORKERS must be a positive integer.\n' >&2
@@ -88,16 +87,15 @@ jobs:
               selected=$(node scripts/ci-selection.mjs tests "$CI_SCOPE")
               printf 'Selected tests: %s\n' "$selected"
               # shellcheck disable=SC2086
-              node --test-global-setup=./tests/fixtures/pack-template-setup.ts --import ./tests/fixtures/use-pack-template.ts \
-                --test --test-concurrency="$workers" $selected
+              node scripts/ci-tests.mjs "$workers" $selected
               ;;
             server)
-              npm run test:server -- --test-concurrency="$workers"
+              node scripts/ci-tests.mjs "$workers" --server
               npm run test:plugins
               ;;
             full)
               node scripts/build-codex-guard.mjs
-              npm test -- --test-concurrency="$workers"
+              node scripts/ci-tests.mjs "$workers" tests/*.test.ts
               npm run test:plugins
               ;;
             *)
