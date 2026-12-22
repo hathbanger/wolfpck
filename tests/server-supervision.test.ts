@@ -82,6 +82,7 @@ test('install configures and bootstraps a per-user KeepAlive job without replaci
   assert.equal(statSync(plist).mode & 0o777, 0o600)
   assert.match(config, /<key>RunAtLoad<\/key><true\/>/)
   assert.match(config, /<key>KeepAlive<\/key><true\/>/)
+  assert.match(config, /<key>ProcessType<\/key><string>Interactive<\/string>/)
   assert.ok(config.includes('<string>--root</string>'))
   assert.ok(config.includes('Pack &amp; &lt;server&gt;</string>'))
   assert.equal(stdout, join(root, 'server/wolfpackd.stdout.log'))
@@ -114,6 +115,24 @@ test('an unloaded legacy LaunchAgent can opt into an existing Codex account dire
   assert.doesNotThrow(() => installLaunchAgent(root, { ...options, codexAccountHome }))
   assert.throws(() => installLaunchAgent(join(home, 'unrelated'), { ...options, codexAccountHome }), /different Wolfpack LaunchAgent/)
   assert.equal(readFileSync(plist, 'utf8'), updated)
+})
+
+test('an unloaded LaunchAgent from before ProcessType is upgraded so macOS stops throttling the server', (t) => {
+  const home = tempDir(t, 'wolfpack-launch-agent-type-')
+  const root = join(home, 'root')
+  let loaded = false
+  const options = { home, uid: 501, platform: 'darwin', codexAccountHome: '/tmp/codex', run: (args: string[]) => ({ ok: args[0] === 'print' ? loaded : true, error: '' }) }
+  const { plist } = installLaunchAgent(root, options)
+  const current = readFileSync(plist, 'utf8')
+  const old = current.replace('\n  <key>ProcessType</key><string>Interactive</string>', '')
+  assert.notEqual(old, current)
+  writeFileSync(plist, old)
+  loaded = true
+  assert.throws(() => installLaunchAgent(root, options), /Unload the existing Wolfpack LaunchAgent/)
+  assert.equal(readFileSync(plist, 'utf8'), old)
+  loaded = false
+  installLaunchAgent(root, options)
+  assert.equal(readFileSync(plist, 'utf8'), current)
 })
 
 test('install surfaces bootstrap failures and can retry the same plist', (t) => {

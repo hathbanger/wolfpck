@@ -49,7 +49,7 @@ export function installLaunchAgent(root: string, {
   const stderr = join(logDir, 'wolfpackd.stderr.log')
   const node = [process.execPath, join(import.meta.dirname, 'main.ts'), '--root', root]
   const path = `${dirname(process.execPath)}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
-  const render = (withHelper: boolean, withCodex: boolean) => {
+  const render = (withHelper: boolean, withCodex: boolean, interactive = true) => {
     const args = withHelper && helper ? [helper, ...node] : node
     const env = `<key>PATH</key>${string(path)}${withCodex && codexAccountHome !== undefined ? `<key>WOLFPACK_CODEX_ACCOUNT_HOME</key>${string(codexAccountHome)}` : ''}`
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -60,7 +60,7 @@ export function installLaunchAgent(root: string, {
   <key>WorkingDirectory</key>${string(dirname(import.meta.dirname))}
   <key>EnvironmentVariables</key><dict>${env}</dict>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key><true/>${interactive ? '\n  <key>ProcessType</key><string>Interactive</string>' : ''}
   <key>Umask</key><integer>63</integer>
   <key>StandardOutPath</key>${string(stdout)}
   <key>StandardErrorPath</key>${string(stderr)}
@@ -68,7 +68,8 @@ export function installLaunchAgent(root: string, {
 `
   }
   const config = render(true, true)
-  const legacy = [...new Set([render(false, true), render(true, false), render(false, false)])].filter((c) => c !== config)
+  const legacy = [...new Set([true, false].flatMap((interactive) =>
+    [render(true, true, interactive), render(false, true, interactive), render(true, false, interactive), render(false, false, interactive)]))].filter((c) => c !== config)
   let existing: string | undefined
   try { existing = readFileSync(plist, 'utf8') }
   catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
