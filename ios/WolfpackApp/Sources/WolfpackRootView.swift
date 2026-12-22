@@ -1306,8 +1306,8 @@ struct WolfpackRootView: View {
                       let thread = snapshot?.threads.first(where: { $0.id == task.thread }) else { return }
                 openChat(member: thread.owner, thread: thread.id)
             },
-            handOffAssignment: !showingChatPreview && ["operator", "admin"].contains(session.device.role) ? { task, note in
-                try await model.client.handOffAssignment(pack: pack.id, task: task, note: note)
+            handOffAssignment: !showingChatPreview && ["operator", "admin"].contains(session.device.role) ? { attempt, note in
+                try await model.client.handOffAssignment(pack: pack.id, attempt: attempt, note: note)
                 try? await refresh(pack.id, force: true)
             } : nil,
             stopAssignment: session.device.role != "viewer" && !showingChatPreview ? { id, attempt in
@@ -2861,13 +2861,14 @@ private struct PackTimeline {
             let source = task.displayTitle ?? detail?["displayTitle"]?.string ?? detail?["title"]?.string ?? task.input
             let title = String(source.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
             let prompt = prompts[task.id]
-            let revision = prompt?.body["id"]?.string.flatMap { pending[$0]?["version"]?.number }.flatMap { Int(exactly: $0) }
+            let card = prompt?.body["id"]?.string.flatMap { pending[$0] }
+            let revision = card?["version"]?.number.flatMap { Int(exactly: $0) }
             let destination = prompt?.id ?? detail?["pendingInput"]?.string.flatMap { ids.contains($0) ? $0 : nil }
                 ?? detail?["origin"]?.string.flatMap { ids.contains($0) ? $0 : nil } ?? ownerRequests[task.id]
             return .init(id: task.id, title: title.isEmpty ? "Assignment" : title, taskID: task.id, progress: progress,
                          failure: failure, destination: destination,
                          stop: progress?.status == .stopping ? nil : AssignmentStop(task: task, tracked: detail != nil),
-                         allowsHandoff: task.parent == nil && ["waiting_for_input", "blocked", "interrupted"].contains(task.state),
+                         workshop: WorkshopAttempt(task: task, question: card),
                          revision: revision ?? task.epoch)
         }
         let eventByID = Dictionary(localEvents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

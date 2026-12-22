@@ -81,6 +81,12 @@ public actor WolfpackClient {
     private var windows: [String: SnapshotWindow] = [:]
     private var windowFetchedAt: [String: Date] = [:]
     static let windowRefreshInterval: TimeInterval = 10
+    private struct HandoffKey: Hashable {
+        let pack: String
+        let attempt: WorkshopAttempt
+        let note: String?
+    }
+    private var workshopRequests: [HandoffKey: UUID] = [:]
     private var olderByPack: [String: [String: OlderThread]] = [:]
 
     public init(config: ServerConfig = .production, store: TokenStore = KeychainTokenStore(), session: URLSession = .shared) {
@@ -103,6 +109,7 @@ public actor WolfpackClient {
         windows = [:]
         windowFetchedAt = [:]
         olderByPack = [:]
+        workshopRequests = [:]
         tokens = nil
         store.clear()
         forgetShareHandoff()
@@ -930,11 +937,17 @@ public actor WolfpackClient {
         ])
     }
 
-    public func handOffAssignment(pack: String, task: String, note: String?) async throws {
-        var args: [String: JSONValue] = ["pack": .string(pack), "task": .string(task)]
+    public func handOffAssignment(pack: String, attempt: WorkshopAttempt, note: String?) async throws {
+        // Keep the same request across ambiguous failures, even if Workshop has since finished.
+        let key = HandoffKey(pack: pack, attempt: attempt, note: note)
+        let request = workshopRequests[key] ?? UUID()
+        workshopRequests[key] = request
+        var args: [String: JSONValue] = ["pack": .string(pack), "task": .string(attempt.task),
+                                         "attempt": attempt.payload(request: request)]
         if let note { args["note"] = .string(note) }
         let receipt = try await command("handOffAssignment", args)
         guard receipt["handoff"]?.string?.isEmpty == false else { throw WolfpackError.invalidResponse }
+        if workshopRequests[key] == request { workshopRequests[key] = nil }
     }
 
     public func stopQuestion(pack: String, card: String, version: Int) async throws {

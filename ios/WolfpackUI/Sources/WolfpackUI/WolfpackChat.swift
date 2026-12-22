@@ -69,13 +69,13 @@ public struct WolfpackChatWorkItem: Identifiable, Sendable {
     let failure: WolfpackChatEntry?
     let destination: String?
     let stop: AssignmentStop?
-    let allowsHandoff: Bool
+    let workshop: WorkshopAttempt?
     let revision: Int?
 
     public init(id: String, title: String, taskID: String? = nil, progress: WolfpackProgress?, failure: WolfpackChatEntry?,
-                destination: String?, stop: AssignmentStop? = nil, allowsHandoff: Bool = true, revision: Int? = nil) {
+                destination: String?, stop: AssignmentStop? = nil, workshop: WorkshopAttempt? = nil, revision: Int? = nil) {
         self.stop = stop
-        self.allowsHandoff = allowsHandoff
+        self.workshop = workshop
         self.revision = revision
         self.id = id
         self.title = title
@@ -272,7 +272,7 @@ public struct WolfpackChat: View {
         let openAssignment: ((String) -> Void)?
         let viewTeammates: ((String) -> Void)?
         let stopAssignment: ((String, AssignmentStop) async throws -> Void)?
-        let handOffAssignment: ((String, String?) async throws -> Void)?
+        let handOffAssignment: ((WorkshopAttempt, String?) async throws -> Void)?
         let groupRoom: WolfpackGroupRoomActions?
 
         public init(
@@ -318,7 +318,7 @@ public struct WolfpackChat: View {
             decideAssignment: ((String, WolfpackAssignmentApproval.Decision) async throws -> Void)? = nil,
             openAssignment: ((String) -> Void)? = nil,
             viewTeammates: ((String) -> Void)? = nil,
-            handOffAssignment: ((String, String?) async throws -> Void)? = nil,
+            handOffAssignment: ((WorkshopAttempt, String?) async throws -> Void)? = nil,
             stopAssignment: ((String, AssignmentStop) async throws -> Void)? = nil,
             selectGroup: ((WolfpackChatGroup) -> Void)? = nil,
             createGroup: (([String], String, String) async throws -> Void)? = nil,

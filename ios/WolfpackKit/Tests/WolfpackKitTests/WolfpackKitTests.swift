@@ -252,28 +252,60 @@ final class WolfpackKitTests: XCTestCase {
         } catch { XCTAssertTrue(error.localizedDescription.contains("changed")) }
     }
 
+    private func workshopTask(_ state: String) -> WorkTask {
+        WorkTask(id: "task", root: "root", owner: "agent", thread: "thread", parent: nil,
+                 depth: 0, state: state, input: "Fixture", started: nil, epoch: 3)
+    }
+
     func testWorkshopHandoffOmitsTheNoteUnlessProvided() async throws {
         let (client, _) = client(SessionTokens(access: access("a"), refresh: "r1"))
         StubProtocol.handler = { _ in (200, self.json(["result": ["handoff": "receipt"]])) }
         _ = try await client.unlock()
-        try await client.handOffAssignment(pack: "p1", task: "blocked", note: nil)
-        try await client.handOffAssignment(pack: "p1", task: "waiting", note: "Check the log.")
+        let attempt = try XCTUnwrap(WorkshopAttempt(task: workshopTask("blocked"), question: nil))
+        try await client.handOffAssignment(pack: "p1", attempt: attempt, note: nil)
+        try await client.handOffAssignment(pack: "p1", attempt: attempt, note: "Check the log.")
         let requests = StubProtocol.requests.map(body)
         XCTAssertEqual(requests.compactMap { $0["action"] as? String }, ["handOffAssignment", "handOffAssignment"])
-        XCTAssertEqual(requests.compactMap { $0["args"] as? [String: String] }, [
-            ["pack": "p1", "task": "blocked"],
-            ["pack": "p1", "task": "waiting", "note": "Check the log."],
-        ])
+        let args = requests.compactMap { $0["args"] as? [String: Any] }
+        XCTAssertEqual(args.compactMap { $0["task"] as? String }, ["task", "task"])
+        XCTAssertNil(args[0]["note"])
+        XCTAssertEqual(args[1]["note"] as? String, "Check the log.")
+        let sent = try XCTUnwrap(args[0]["attempt"] as? [String: Any])
+        XCTAssertTrue(sent["question"] is NSNull)
+        XCTAssertEqual(sent["state"] as? String, "blocked")
     }
 
-    func testMissingWorkshopReceiptReturnsTheCardForRetry() async throws {
+    func testMissingWorkshopReceiptReusesTheRequestAndDisplayedQuestionOnRetry() async throws {
         let (client, _) = client(SessionTokens(access: access("a"), refresh: "r1"))
         StubProtocol.handler = { _ in (200, self.json(["result": [:]])) }
         _ = try await client.unlock()
+        let task = workshopTask("waiting_for_input")
+        let card = JSONValue.object(["task": .string(task.id), "state": .string("pending"), "kind": .string("input"),
+                                    "id": .string("q"), "version": .number(2)])
+        XCTAssertNil(WorkshopAttempt(task: task, question: nil))
+        XCTAssertNil(WorkshopAttempt(task: workshopTask("running"), question: card))
+        let attempt = try XCTUnwrap(WorkshopAttempt(task: task, question: card))
         do {
-            try await client.handOffAssignment(pack: "p1", task: "blocked", note: nil)
+            try await client.handOffAssignment(pack: "p1", attempt: attempt, note: nil)
             XCTFail("An empty response does not confirm the handoff")
         } catch { XCTAssertEqual(error as? WolfpackError, .invalidResponse) }
+        StubProtocol.handler = { _ in (200, self.json(["result": ["handoff": "receipt"]])) }
+        try await client.handOffAssignment(pack: "p1", attempt: attempt, note: nil)
+        try await client.handOffAssignment(pack: "p1", attempt: attempt, note: nil)
+        let sent = StubProtocol.requests.map(body).compactMap { ($0["args"] as? [String: Any])?["attempt"] as? [String: Any] }
+        XCTAssertEqual(sent.count, 3)
+        let requests = sent.compactMap { $0["request"] as? String }.compactMap(UUID.init(uuidString:))
+        XCTAssertEqual(requests.count, 3)
+        guard requests.count == 3 else { return }
+        XCTAssertEqual(requests[0], requests[1])
+        XCTAssertNotEqual(requests[1], requests[2])
+        for payload in sent {
+            XCTAssertEqual(payload["epoch"] as? Int, 3)
+            XCTAssertEqual(payload["state"] as? String, "waiting_for_input")
+            let question = try XCTUnwrap(payload["question"] as? [String: Any])
+            XCTAssertEqual(question["id"] as? String, "q")
+            XCTAssertEqual(question["version"] as? Int, 2)
+        }
     }
 
     func testHandoffSendsAReferenceToTheOriginalChatEvent() async throws {

@@ -235,7 +235,7 @@ struct AssignmentCard: View {
     let outbox: AssignmentOutbox
     let answer: ((WolfpackChatQuestion, String) async throws -> Void)?
     let recover: ((WolfpackChatFailure.Recovery) async throws -> Void)?
-    let handOff: ((String, String?) async throws -> Void)?
+    let handOff: ((WorkshopAttempt, String?) async throws -> Void)?
     let stop: ((String, AssignmentStop) async throws -> Void)?
     let stopQuestion: ((WolfpackChatQuestion) async throws -> Void)?
     let decide: ((String, WolfpackAssignmentApproval.Decision) async throws -> Void)?
@@ -251,7 +251,7 @@ struct AssignmentCard: View {
 
     private var tone: AssignmentTone { AssignmentTone(item) }
     private var canHandOff: Bool {
-        item.allowsHandoff && item.taskID != nil && handOff != nil && approval == nil &&
+        item.workshop != nil && handOff != nil && approval == nil &&
             (tone == .attention || tone == .input) && question?.recordedAnswer == nil
     }
     private var left: DeckAction? {
@@ -271,8 +271,8 @@ struct AssignmentCard: View {
         let key = item.version
         switch action {
         case .workshop:
-            guard canHandOff, let task = item.taskID, let handOff else { return }
-            outbox.submit(action, for: key) { try await handOff(task, nil) }
+            guard canHandOff, let attempt = item.workshop, let handOff else { return }
+            outbox.submit(action, for: key) { try await handOff(attempt, nil) }
         case .deny:
             guard left == action, let approval, let decide else { return }
             outbox.submit(action, for: key) { try await decide(approval.id, .deny) }
@@ -568,8 +568,8 @@ struct AssignmentCard: View {
     }
 
     private func sendToWorkshop(note: String?) async throws {
-        guard canHandOff, let task = item.taskID, let handOff else { return }
-        try await handOff(task, note)
+        guard canHandOff, let attempt = item.workshop, let handOff else { return }
+        try await handOff(attempt, note)
         outbox.confirm(item.version)
     }
 

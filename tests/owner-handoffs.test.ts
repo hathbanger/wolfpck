@@ -24,7 +24,7 @@ function fixture(t: TestContext) {
   const task = p.one('select * from tasks where id=?', id)
   const card = p.card(task, 'input', { question: 'Which Telegram account should I approve?' })
   p.run("update tasks set state='waiting_for_input' where id=?", id)
-  return { p, w, packs, task: id, card, thread }
+  return { p, w, packs, task: id, card, thread, base }
 }
 
 test('handing off a stuck assignment gives Workshop the question and note, flags therapy, and is idempotent', t => {
@@ -133,4 +133,148 @@ test('Workshop stays quiet when the agent it unblocked will send the resolved al
   const reply = w.event(identity.thread, receipt.task, identity.dexter, 'text', { text: 'Answered Rook.' })
   w.tx(() => w.finish(claim, 'completed'))
   assert.equal(directAnswer(w, identity.thread, reply), undefined)
+})
+
+test('a late swipe cannot hand off a newer attempt or a replacement question', (t) => {
+  const { p, w, packs, task, card } = fixture(t)
+  const { epoch } = p.one('select epoch from tasks where id=?', task)
+  const attempt = { request: uuid(), epoch, state: 'waiting_for_input', question: { id: card, version: 1 } }
+  const send = () => ownerHandoff(w, packs, { pack: p.id, task, attempt })
+  p.run('update tasks set epoch=epoch+1 where id=?', task)
+  assert.throws(send, /assignment changed/)
+  p.run('update tasks set epoch=? where id=?', epoch, task)
+  p.run('update cards set version=version+1 where id=?', card)
+  assert.throws(send, /assignment changed/)
+  assert.equal(w.one('select count(*) n from workshop_owner_handoffs').n, 0)
+})
+
+test('lost receipts survive the Workshop return, another handoff and a new source epoch', (t) => {
+  const { p, w, packs, task, card } = fixture(t)
+  const { epoch } = p.one('select epoch from tasks where id=?', task)
+  const attempt = { request: uuid(), epoch, state: 'waiting_for_input', question: { id: card, version: 1 } }
+  const send = () => ownerHandoff(w, packs, { pack: p.id, task, attempt })
+  const first = send()
+  const secondRequest = { ...attempt, request: uuid() }
+  assert.deepEqual(ownerHandoff(w, packs, { pack: p.id, task, attempt: secondRequest }), first)
+  w.run("update tasks set state='failed' where id=?", first.task)
+  syncOwnerHandoffs(w)
+  assert.deepEqual(send(), first)
+  assert.deepEqual(ownerHandoff(w, packs, { pack: p.id, task, attempt: secondRequest }), first)
+  assert.equal(w.one("select count(*) n from events where json_extract(body,'$.ownerHandoff')=?", first.handoff).n, 1)
+  assert.throws(() => ownerHandoff(w, packs, { pack: p.id, task, attempt, note: 'changed' }), /different details/)
+  const later = ownerHandoff(w, packs, { pack: p.id, task, attempt: { ...attempt, request: uuid() } })
+  assert.notEqual(later.task, first.task)
+  p.run('update tasks set epoch=epoch+1 where id=?', task)
+  assert.deepEqual(send(), first)
+  assert.equal(w.one('select task from workshop_owner_handoffs where id=?', first.handoff).task, later.task)
+})
+
+test('Workshop completion cannot retry a newer attempt', (t) => {
+  const { p, w, packs, task } = fixture(t)
+  p.run("update cards set state='cancelled' where task=?", task)
+  p.run("update tasks set state='blocked',epoch=3 where id=?", task)
+  const receipt = ownerHandoff(w, packs, {
+    pack: p.id,
+    task,
+    attempt: { request: uuid(), epoch: 3, state: 'blocked', question: null },
+  })
+  p.run('update tasks set epoch=4 where id=?', task)
+  const identity = workshopIdentity(w)!
+  const claim = w.claim()!
+  w.event(identity.thread, receipt.task, identity.dexter, 'text', { text: 'Done.' })
+  w.tx(() => w.finish(claim, 'completed'))
+  syncOwnerHandoffs(w)
+  assert.equal(p.one('select state from tasks where id=?', task).state, 'blocked')
+  assert.equal(w.one('select resumed from workshop_owner_handoffs where id=?', receipt.handoff).resumed, 0)
+})
+
+function interruptedHandoff(t: TestContext) {
+  const { p, w, packs, base, task, card } = fixture(t)
+  const { epoch } = p.one('select epoch from tasks where id=?', task)
+  const attempt = { request: uuid(), epoch, state: 'waiting_for_input', question: { id: card, version: 1 } }
+  const input = { pack: p.id, task, attempt, note: 'Check the log' }
+  p.run(`create temp trigger fail_handoff before insert on events when json_extract(new.body,'$.ownerHandoff') is not null
+    begin select raise(abort,'simulated lost confirmation'); end`)
+  assert.throws(() => ownerHandoff(w, packs, input), /simulated lost confirmation/)
+  const saved = w.one('select * from workshop_handoff_receipts where request=?', attempt.request)
+  assert.equal(p.one("select count(*) n from events where json_extract(body,'$.ownerHandoff')=?", saved.id).n, 0)
+  for (const pack of packs) pack.db.close()
+  packs.clear()
+  const source = new Pack(base, p.id, 'Widgets')
+  const workshop = new Pack(base, w.id, 'Workshop')
+  packs.add(source)
+  packs.add(workshop)
+  connectWorkshop(packs)
+  return { source, workshop, packs, input, saved }
+}
+
+test('replay after a restart repairs only the missing source confirmation', (t) => {
+  const { source, workshop, packs, input, saved } = interruptedHandoff(t)
+  const receipt = ownerHandoff(workshop, packs, input)
+  assert.equal(receipt.task, saved.task)
+  assert.deepEqual(ownerHandoff(workshop, packs, input), receipt)
+  assert.equal(workshop.one("select count(*) n from events where json_extract(body,'$.ownerHandoff')=?", saved.id).n, 1)
+  assert.equal(source.one("select count(*) n from events where json_extract(body,'$.ownerHandoff')=?", saved.id).n, 1)
+  assert.equal(source.one("select count(*) n from therapy_flags where trigger='owner_handoff'").n, 1)
+})
+
+test('a late result cannot restart an assignment whose state changed within the same epoch', (t) => {
+  const { p, w, packs, task } = fixture(t)
+  p.run("update cards set state='cancelled' where task=?", task)
+  p.run("update tasks set state='blocked' where id=?", task)
+  const receipt = ownerHandoff(w, packs, { pack: p.id, task })
+  p.run("update tasks set state='interrupted' where id=?", task)
+  w.run("update tasks set state='completed' where id=?", receipt.task)
+  syncOwnerHandoffs(w)
+  assert.equal(p.one('select state from tasks where id=?', task).state, 'interrupted')
+  assert.equal(w.one('select resumed from workshop_owner_handoffs where id=?', receipt.handoff).resumed, 0)
+})
+
+test('a replaced question stays pending when an old Workshop answer arrives', (t) => {
+  const { p, w, packs, task, card } = fixture(t)
+  const receipt = ownerHandoff(w, packs, { pack: p.id, task })
+  p.run('update cards set version=version+1 where id=?', card)
+  w.run("update tasks set state='completed' where id=?", receipt.task)
+  syncOwnerHandoffs(w)
+  assert.equal(p.one('select state from cards where id=?', card).state, 'pending')
+  assert.equal(p.one('select state from tasks where id=?', task).state, 'waiting_for_input')
+  assert.equal(w.one('select resumed from workshop_owner_handoffs where id=?', receipt.handoff).resumed, 0)
+})
+
+test('Workshop finishes after a restart and repairs the missing confirmation before the owner retries', t => {
+  const { source, workshop, packs, input, saved } = interruptedHandoff(t)
+  const identity = workshopIdentity(workshop)!
+  const claim = workshop.claim()!
+  assert.equal(claim.id, saved.task)
+  workshop.event(identity.thread, saved.task, identity.dexter, 'text', { text: 'Use the release account.' })
+  workshop.tx(() => workshop.finish(claim, 'completed'))
+  syncOwnerHandoffs(workshop)
+  const receipt = ownerHandoff(workshop, packs, input)
+  assert.equal(receipt.task, saved.task)
+  assert.equal(workshop.one('select count(*) n from workshop_handoff_receipts').n, 1)
+  assert.equal(workshop.one("select count(*) n from events where json_extract(body,'$.ownerHandoff')=?", saved.id).n, 1)
+  const events = source.rows("select json_extract(body,'$.text') text from events where json_extract(body,'$.ownerHandoff')=? order by rowid", saved.id)
+  assert.equal(events.length, 2)
+  assert.match(String(events[0].text), /^Handed to Workshop/)
+  assert.match(String(events[1].text), /^Workshop · Use the release account/)
+  assert.equal(source.one("select count(*) n from therapy_flags where trigger='owner_handoff'").n, 1)
+  assert.equal(source.one("select json_extract(evidence,'$.note') note from therapy_flags where trigger='owner_handoff'").note, input.note)
+  assert.equal(source.one('select state from tasks where id=?', input.task).state, 'queued')
+})
+
+test('retrying the return after a lost Workshop acknowledgement preserves the source result', t => {
+  const { p, w, packs, task } = fixture(t)
+  const receipt = ownerHandoff(w, packs, { pack: p.id, task })
+  const identity = workshopIdentity(w)!
+  const claim = w.claim()!
+  w.event(identity.thread, receipt.task, identity.dexter, 'text', { text: 'Use the release account.' })
+  w.tx(() => w.finish(claim, 'completed'))
+  w.run(`create temp trigger lose_ack before update of returned on workshop_owner_handoffs
+    begin select raise(abort,'simulated lost acknowledgement'); end`)
+  assert.throws(() => syncOwnerHandoffs(w), /simulated lost acknowledgement/)
+  assert.equal(p.one('select state from tasks where id=?', task).state, 'queued')
+  w.run('drop trigger lose_ack')
+  syncOwnerHandoffs(w)
+  assert.equal(w.one('select resumed from workshop_owner_handoffs where id=?', receipt.handoff).resumed, 1)
+  assert.equal(p.one("select count(*) n from events where json_extract(body,'$.ownerHandoff')=?", receipt.handoff).n, 2)
 })

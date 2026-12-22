@@ -24,6 +24,7 @@ enum DeckAction: Equatable {
 struct AssignmentVersion: Hashable {
     let id: String
     let attempt: AssignmentStop?
+    let workshop: WorkshopAttempt?
     let input: String?
     let revision: Int?
     let status: WolfpackProgress.Status?
@@ -32,7 +33,7 @@ struct AssignmentVersion: Hashable {
 
 extension WolfpackChatWorkItem {
     var version: AssignmentVersion {
-        .init(id: id, attempt: stop, input: destination, revision: revision,
+        .init(id: id, attempt: stop, workshop: workshop, input: destination, revision: revision,
               status: progress?.status, failed: failure != nil)
     }
 }

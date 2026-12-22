@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor final class AssignmentOutboxTests: XCTestCase {
     private func key(_ id: String, _ revision: Int = 1) -> AssignmentVersion {
-        .init(id: id, attempt: nil, input: nil, revision: revision, status: .needsInput, failed: false)
+        .init(id: id, attempt: nil, workshop: nil, input: nil, revision: revision, status: .needsInput, failed: false)
     }
 
     private struct Offline: LocalizedError {

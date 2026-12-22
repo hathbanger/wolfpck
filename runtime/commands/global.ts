@@ -72,7 +72,13 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
     return chiefIntakeRecovery(rt.commandCenter,a,action === 'chiefIntakeCancel')
   if (action === 'handOffAssignment') {
     if (!rt.workshop) throw Error('Workshop is unavailable.')
-    return ownerHandoff(rt.workshop, rt.packs, { pack: uid(a.pack), task: uid(a.task), note: a.note === undefined ? undefined : rt.str(a.note, 1200) })
+    const attempt = z.object({
+      request: z.uuid(), epoch: z.number().int().nonnegative(), state: z.enum(['waiting_for_input', 'blocked', 'failed', 'interrupted']),
+      question: z.object({ id: z.uuid(), version: z.number().int().nonnegative() }).nullable(),
+    }).optional().parse(a.attempt)
+    return ownerHandoff(rt.workshop, rt.packs, {
+      pack: uid(a.pack), task: uid(a.task), note: a.note === undefined ? undefined : rt.str(a.note, 1200), attempt,
+    })
   }
   if (action === 'chiefIntakeOptions' || action === 'chiefIntakeSend' || action === 'chiefIntakeSource') {
     const sources = [...rt.packs].filter(project => project.id !== commandCenterPack)
