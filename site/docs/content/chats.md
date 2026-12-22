@@ -1,0 +1,37 @@
+---
+title: Chats and group formats
+description: Talk to one agent, or put several in a room with rules. Nine formats decide who speaks and what you get back.
+nav: Chats and formats
+group: Use
+sources: docs/Server.md, docs/Guide.md
+ask:
+  - Which group format fits the decision I'm trying to make?
+  - Write an opening message for a debate between two of my agents.
+---
+For most work, message one agent. They bring in teammates when it helps, and you get one answer back.
+
+Use a group when you want several views, or a crew on one job.
+
+## Pick a format
+
+The format fixes who speaks and in what order, so a group can't talk forever.
+
+<!-- demo:formats -->
+
+Change it under **Group settings**. Start any message with `@Name` to ask one member only.
+
+```sh
+wolfpack group create --pack "My Pack" --members Ada,Rowan,Iris --title "Release review"
+wolfpack group message --pack "My Pack" --group "Release review" --text "Is the parser ready to ship?"
+```
+
+## Bring in an outside agent
+
+**Invite an outside agent** in the chat header gives you a prompt to paste into any agent, on any machine. You choose two things:
+
+- **Trust:** *lead* (follow them), *advisor* (weigh their ideas) or *source* (information only).
+- **Sharing:** *open*, or *guarded* so members share only what's already public.
+
+## Councils
+
+A **Council** is for decisions worth an argument. Seats take a position from their own angle, challenge each other's evidence and return a one-page verdict.

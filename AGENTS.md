@@ -20,6 +20,7 @@ Wolfpack is a server (wolfpackd) for persistent agent teams, with desktop, iPhon
 | What a tool can do | `runtime/toolkit/tools/` for the agent-facing interface, `runtime/toolkit/handlers/` for behaviour, `runtime/toolkit/session-policy.ts` for who may use it, `runtime/toolkit/adapters.ts` for provider exposure |
 | What a teammate receives | `runtime/goal-consultation.ts`, `runtime/work-handoffs.ts` and `tests/toolkit.test.ts` |
 | Agent Apps and Babysitting | `runtime/apps/` for app behavior, `runtime/github-watches.ts` for polling and care, `ui/agent-apps/` for the drawer |
+| The public docs at docs.wolfpck.app and docs.wolfpck.dev | `site/docs/content/` for the pages, and [site/docs/README.md](site/docs/README.md) for the build, checks and deploys |
 | The public landing page at wolfpck.app and wolfpck.dev | `site/`, and [site/README.md](site/README.md) for routes, the `wolfpck.dev` tunnel pass-through and deploys |
 
 ## Finish the work

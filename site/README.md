@@ -10,6 +10,8 @@ The Wolfpack homepage uses the desktop onboarding ink wolf, cool-white canvas, I
 | `wolfpck.dev` | Worker route on zone `wolfpck.dev` | Passed through to the origin: the `wolfpack` Cloudflare Tunnel, which sends it to wolfpackd's public port (4319) |
 | `www.wolfpck.dev` | Workers custom domain (owns its DNS record) | 404 from the Worker |
 
+The docs at `docs.wolfpck.app` and `docs.wolfpck.dev` are a separate Worker, `wolfpck-docs`: see [docs/README.md](docs/README.md).
+
 The server's own `wolfpck.dev` subdomains (pages, API and council) are not matched by any route here and keep going to the tunnel.
 
 **Do not break the `wolfpck.dev` pass-through.** The iPhone app's passkeys use the relying party `wolfpck.dev`, so iOS must be able to fetch `https://wolfpck.dev/.well-known/apple-app-site-association` from wolfpackd (see [docs/Server.md](../docs/Server.md), "Native iOS app"). Static assets win first; anything else on that host reaches the tunnel through `worker.js`.

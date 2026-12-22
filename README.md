@@ -97,6 +97,8 @@ npm run dev
 
 ## Docs
 
+Start at **[docs.wolfpck.app](https://docs.wolfpck.app/)**: short pages for people, Markdown and an MCP server for agents. The long versions live here:
+
 | | |
 | --- | --- |
 | [Guide](docs/Guide.md) | Using Wolfpack day to day: Packs, goals, watches, the library |
