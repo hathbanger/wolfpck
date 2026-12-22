@@ -62,8 +62,9 @@ jobs:
         shell: bash
         env:
           CI_SCOPE: ${{ needs.scope.outputs.scope }}
+          CI_BASE: ${{ github.event.pull_request.base.sha }}
           CI_TEST_WORKERS: ${{ vars.CI_TEST_WORKERS || (vars.CI_RUNNER != '' && '3' || '') }}
-          WOLFPACK_FLY_CI: ${{ vars.WOLFPACK_FLY_CI == '1' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'self-hosted' && '1' || '0' }}
+          WOLFPACK_FLY_CI_HOST: ${{ vars.WOLFPACK_FLY_CI_HOST == '1' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'self-hosted' && '1' || '0' }}
         run: |
           set -euo pipefail
           # Keep a bounded pool on the shared Mac. Start long files first.
@@ -82,13 +83,24 @@ jobs:
             node scripts/build-app-frame.mjs
           fi
 
+          # Only the operator-installed release can request a scanned upload.
+          run_tests() {
+            local host="$HOME/.wolfpack/fly-ci/active/private/fly-ci/run.mjs"
+            if [[ "$WOLFPACK_FLY_CI_HOST" == 1 && -f "$host" && "$#" -ge 24 ]]; then
+              /usr/bin/env -i HOME="$HOME" PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
+                CI=true GITHUB_ACTIONS=true CI_BASE="$CI_BASE" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+                GITHUB_SHA="$GITHUB_SHA" "$(command -v node)" "$host" "$workers" "$@"
+            else
+              node scripts/ci-tests.mjs "$workers" "$@"
+            fi
+          }
           case "$CI_SCOPE" in
             renderer|ios)
               node scripts/build-codex-guard.mjs
               selected=$(node scripts/ci-selection.mjs tests "$CI_SCOPE")
               printf 'Selected tests: %s\n' "$selected"
               # shellcheck disable=SC2086
-              node scripts/ci-tests.mjs "$workers" $selected
+              run_tests $selected
               ;;
             server)
               node scripts/ci-tests.mjs "$workers" --server
@@ -96,7 +108,7 @@ jobs:
               ;;
             full)
               node scripts/build-codex-guard.mjs
-              node scripts/ci-tests.mjs "$workers" tests/*.test.ts
+              run_tests tests/*.test.ts
               npm run test:plugins
               ;;
             *)
