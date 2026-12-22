@@ -92,6 +92,9 @@ export function consultationBrief(raw: string, agent: string) {
     .replace(/\bthen (?:check|review|verify) (?:it|the (?:plan|draft|proposal|result)) yourself\b/giu, '')
     // Independence belongs to the named recipient in this clause.
     .replace(/(\bask\s+@?[\p{L}][\p{L}\p{N}_-]*(?:\s+[\p{L}][\p{L}\p{N}_-]*){0,2}\s+to\s+)independently\b/giu, '$1')
+    // "Do not review it yourself" asks for a handoff. Only the word naming the agent is
+    // replaced, so any other restriction in the sentence still applies.
+    .replace(/((?:^|[.!?,;:\n]\s*|\b(?:and|but|please)\s+)(?:do not|don['’]t|never)\s+(?!mind\b|worry\b|bother\b)(?:(?!\b(?:and|but|then|just|instead|so|until|unless|if|when|because)\b)[^.!?,;:\n]){1,80}?)\b(?:yourself|alone|on your own|solo)\b/giu, '$1directly')
     // A numbered issue or pull request describes a work dependency, not who may participate.
     .replace(/\bindependently(\s+of\s+(?:(?:issue\s+|PR\s+)?#[1-9]\d{0,8}|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/[1-9]\d{0,8}\/?))(?=$|[\s.,;:!?)])/giu, '$1')
     // A negative constraint on operational execution governs that action.
