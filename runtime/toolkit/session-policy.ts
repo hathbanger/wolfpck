@@ -54,6 +54,7 @@ export type Principal = {
   chiefOfStaffHandoff?: { name: string; alpha: string; alphaMember: string }
   notifyAlpha?: boolean
   ownerExecution?: boolean
+  ownerMerge?: import('./owner-merge.ts').OwnerMerge['scope']
   pluginRead?: (resource: string) => string | undefined
   permissionsRole?: import('../workshop/permissions-cases.ts').PermissionsRole
   reviewApps?: boolean

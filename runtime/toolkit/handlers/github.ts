@@ -9,7 +9,7 @@ import { retryReviewRun } from '../../apps/watch-review-retry.ts'
 import { desktopPublication } from '../desktop-proof.ts'
 import { rememberReviewTarget } from '../../pr-review-handoff.ts'
 import { homeSource } from '../coding/local.ts'
-import { manageWatches } from '../../github-watches.ts'
+import { manageWatches, mergedWatches, requestDelegatedMerge } from '../../github-watches.ts'
 import { updateIssue } from '../issue-update.ts'
 import { connectSlackGithub } from '../../slack-github-app.ts'
 import { repository } from '../github-repository.ts'
@@ -36,13 +36,15 @@ export async function githubWatchTool(inv: InvokeState): Promise<void> {
         inv.result.provenance=[data.retry.url]
         inv.result.summary=data.confirmation
       } else {
-        const data = await manageWatches(inv.p,inv.c,inv.a,(number,expectedRepository) =>
+        const merge = inv.a.action === 'merge_when_ready' && inv.c.ownerMerge && !inv.c.readOnlyTask && !inv.c.externalConversation && !inv.c.telegramGuestLevel && inv.a.target
+          ? await requestDelegatedMerge(inv.p,inv.c,inv.a.target,inv.signal) : undefined
+        const data = merge ? {...mergedWatches(inv.p,merge.ids),confirmation:String(merge.text)} : await manageWatches(inv.p,inv.c,inv.a,(number,expectedRepository) =>
           projectLookup(inv.p,inv.c,'github.issues',{number,expectedRepository},inv.signal,undefined,inv.projectResources),guard,Date.now(),inv.projectResources)
         if (inv.a.action!=='stop') inv.projectResources.add('github.issues')
         inv.result.data=data
         inv.result.provenance=data.watches.map(w=>w.url)
         const watch = data.watches[0]
-        if (inv.a.action === 'merge_when_ready' && 'confirmation' in data) inv.result.summary = data.confirmation!
+        if (inv.a.action === 'merge_when_ready' && 'confirmation' in data) inv.result.summary = String(data.confirmation)
         else if (inv.a.action === 'list') inv.result.summary = data.watches.length + ' active watches'
         else if (!watch) inv.result.summary = 'No watch matched'
         else if (inv.a.action === 'report') inv.result.summary = 'Babysitting outcome recorded.'

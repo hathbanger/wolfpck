@@ -105,6 +105,7 @@ Five files sit in the path of almost every change: `ui/main.tsx`, `runtime/servi
 
 - Put the new behaviour in its own module and call it from the hub file. For the renderer that means a component or hook in its own file under `ui/app/`; `App` in `ui/main.tsx` mounts it and passes what it needs. `App` calls the hooks in order, and each one takes the state of earlier hooks as named arguments, so a hook can only use what comes before it. `ui/styles.ts` fixes the order the stylesheets load in, because later rules win; add a new shared stylesheet there.
 - If the change cannot fit, move something self-contained out of the hub file in the same pull request.
+- Four functions have their own limit under `functions`: `App`, `Engine.run`, `invoke` and the `Pack` constructor. Each used to hold the logic and now only calls it. If one is over, the change belongs in what it calls. Renaming or moving one fails the test until its budget moves too.
 - Do not raise a budget to make room. Lower it after a change that shrinks the file.
 - A turn runs in stages. `Engine.run` calls `selectBinding`, `runSpecialJob`, `buildContext`, `executeTurn` and `settleTurn`, with `failTurn` for errors. Each lives in `runtime/turn/`, and `runtime/turn/plan.ts` types what one stage hands to the next. `buildContext` never opens a model, so test prompt and permission changes the way `tests/turn-context.test.ts` does.
 - Each budget sits about 150 lines above the file's size when it was set, so a pull request that was already open is not the one that trips it.

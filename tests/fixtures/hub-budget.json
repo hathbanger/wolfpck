@@ -1,7 +1,7 @@
 {
-  "runtime/engine.ts": { "lines": 550, "instead": "the matching stage in runtime/turn/" },
+  "runtime/engine.ts": { "lines": 550, "instead": "the matching stage in runtime/turn/", "functions": { "Engine.run": 50 } },
   "runtime/service.ts": { "lines": 1100, "instead": "runtime/commands/ for a command handler, or a module in runtime/ for the logic it calls" },
-  "runtime/store.ts": { "lines": 3100, "instead": "runtime/migrations.ts for a schema change, or a module in runtime/ that takes the Pack" },
-  "runtime/toolkit/host.ts": { "lines": 3050, "instead": "runtime/toolkit/handlers/ for what a tool does" },
-  "ui/main.tsx": { "lines": 260, "instead": "a component or hook in its own file under ui/app/ that App only mounts" }
+  "runtime/store.ts": { "lines": 2350, "instead": "runtime/migrations.ts for a schema change, or a module in runtime/ that takes the Pack", "functions": { "Pack.constructor": 50 } },
+  "runtime/toolkit/host.ts": { "lines": 2150, "instead": "runtime/toolkit/handlers/ for what a tool does", "functions": { "invoke": 50 } },
+  "ui/main.tsx": { "lines": 260, "instead": "a component or hook in its own file under ui/app/ that App only mounts", "functions": { "App": 140 } }
 }

@@ -1,5 +1,6 @@
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
 import { ownerExecution, requestedPluginRead } from './owner-execution.ts'
+import { ownerMerge } from './owner-merge.ts'
 import { settleUnansweredQuestions } from '../unanswered-questions.ts'
 import { refreshMounts } from './mount-identity.ts'
 import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot } from './invocation.ts'
@@ -510,6 +511,7 @@ export function agentPrincipal(
     workshopAvailable: !!workshopOf(p),
     permissionsRole: execution?.delegated && workshopOf(p) ? 'observer' : permissionsRole(p,task),
     ownerExecution: !!execution,
+    ownerMerge: !telegram && !c.grouped && !schedule && !care && !issueBuild && !batchReview && !batchRepair ? ownerMerge(p,c)?.scope : undefined,
     pluginRead,
     reviewApps: workshopOf(p) === p && !!p.rows("select 1 from improvement_reviews r join dexter_review_access a on a.task=r.task where r.task=? and json_array_length(r.snapshot,'$.apps')>0",c.id).length,
     reviewId: workshopOf(p) === p ? reviewForTask(p,c.id) : undefined,
@@ -1014,7 +1016,7 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
       (githubItemLink(a.target)?.url!==c.batchRepair.url || !['inspect','check','update'].includes(a.action ?? 'inspect') ||
       (['check','update'].includes(a.action) && a.revision!==c.batchRepair.head)))
     throw new KitError('denied','Inspect, check or update the assigned pull request at its repair head.','context')
-  if (t === 'github.watch' && (!c.privateAccess || c.goalRecipient) && !(a.action === 'start' && a.watcher))
+  if (t === 'github.watch' && (!c.privateAccess || c.goalRecipient) && !(a.action === 'start' && a.watcher) && !(a.action === 'merge_when_ready' && c.ownerMerge))
     throw new KitError('denied','Start a watch with a named assignee from this shared assignment.','context')
   if (c.chiefOfStaffHandoff) {
     const {name,alpha,alphaMember} = c.chiefOfStaffHandoff

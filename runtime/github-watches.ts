@@ -17,6 +17,7 @@ import { watchPolicy, configureWatch, assistBlocker, pollDelay, watchMinutes } f
 import { createHash, randomUUID } from 'node:crypto'
 import { allowedSources } from './toolkit/sources.ts'
 import { agentPrincipal, invoke, access, ownerPrincipal } from './toolkit/host.ts'
+import { mergeTarget, ownerMerge } from './toolkit/owner-merge.ts'
 import type { Pack } from './store.ts'
 import { KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
 import { observeTaskInbox } from './task-inbox.ts'
@@ -528,8 +529,9 @@ function confirmWatchedChatMerge(p: Pack, task: Row, request: ChatMergeInstructi
 
 // The same owner instruction can register a missing watch and enable its merge policy.
 // The poller still owns all review, check and GitHub write decisions.
-export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSignal, lookupProject = projectLookup) {
-  const request = chatMergeInstruction(p,task)
+export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSignal, lookupProject = projectLookup,
+  read: () => ChatMergeInstruction | undefined = () => chatMergeInstruction(p,task), alive = () => p.guard(task)) {
+  const request = read()
   if (!request) return
   const watched = confirmWatchedChatMerge(p,task,request)
   if (watched) return watched
@@ -540,8 +542,8 @@ export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSi
   const c = ownerPrincipal(p,task.owner)
   const guard = () => {
     signal.throwIfAborted()
-    p.guard(task)
-    if (storedWorkspace(p).homebase !== homebase || chatMergeInstruction(p,task)?.ownerEvent !== request.ownerEvent)
+    alive()
+    if (storedWorkspace(p).homebase !== homebase || read()?.ownerEvent !== request.ownerEvent)
       throw new KitError('stale','The Pack or merge instruction changed while GitHub was checked.')
     access(p,c,'github.issues')
     access(p,c,'github.watch')
@@ -600,6 +602,29 @@ export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSi
   const confirmation = confirmWatchedChatMerge(p,task,request)
   if (!confirmation) throw new KitError('stale','The PR watch changed before merge when ready could be enabled.')
   return confirmation
+}
+
+export function mergedWatches(p: Pack, ids: string[]) {
+  return {watches:ids.map(id=>view(currentWatch(p,id))),truncated:false}
+}
+
+// A lead or any teammate down the handoff chain can land what the owner asked to land.
+// The merge is registered in the owner's original chat, where its receipts belong.
+export async function requestDelegatedMerge(p: Pack, c: Principal, wanted: string, signal: AbortSignal, lookupProject = projectLookup) {
+  const running = p.one('select t.* from segments s join tasks t on s.task=t.id where s.id=? and s.thread=? and t.owner=?',c.run,c.session,c.member)
+  const ref = target(wanted)
+  const covered = () => {
+    const approval = ownerMerge(p,running)
+    const url = approval && mergeTarget(approval.scope,{repo:ref.repository?.toLowerCase(),number:ref.number})
+    return approval && url ? {approval,url} : undefined
+  }
+  const first = covered()
+  if (!first) return
+  return requestOwnerWatchMerge(p,first.approval.lead,signal,lookupProject,() => {
+    const current = covered()
+    return current && {ownerEvent:current.approval.event as string,command:['merge '+current.url,current.url] as unknown as RegExpExecArray,
+      batch:false,explicit:false,names:[],head:undefined,selected:undefined,attached:undefined}
+  },() => p.guard(running))
 }
 
 function matchesWatch(w: Row, ref: ReturnType<typeof target>) {
@@ -737,7 +762,7 @@ export async function manageWatches(
     access(p,c,'github.pull_request')
     const task = p.one('select t.* from segments s join tasks t on s.task=t.id where s.id=? and s.thread=? and t.owner=?',c.run,c.session,c.member)
     const confirmation = requestChatWatchMerge(p,task,a.target)
-    if (!confirmation) throw new KitError('failed','Use the exact watched PR number or URL from the owner’s merge instruction. If the PR has no watch, start one for that target and retry.')
+    if (!confirmation) throw new KitError('failed','The owner’s request does not cover merging this PR. If they named other PRs, use one of those. If they did not ask for a merge, finish the rest and ask one question naming the PR. For a PR they did name, check its number or URL and retry.')
     return {watches:confirmation.ids.map(id=>view(currentWatch(p,id))),truncated:false,confirmation:confirmation.text,
       ...('expectedHead' in confirmation && confirmation.expectedHead ? {expectedHead:confirmation.expectedHead} : {})}
   }
