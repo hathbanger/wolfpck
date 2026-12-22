@@ -50,3 +50,8 @@ export function operatorReplyGuidance(lane: OperatorLane) {
     'Do not write an owner-facing summary, greeting or report, and do not restate the operator’s message. ' +
     'The owner reads this chat separately and is told only about work that lands or needs their decision.'
 }
+
+// Operator prompts describe the current sender. Never resume one as the owner.
+export function senderScope(personal: boolean, lane?: OperatorLane) {
+  return personal ? ['sender', lane?.operator ?? null] : []
+}

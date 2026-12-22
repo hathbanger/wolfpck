@@ -1,0 +1,200 @@
+import { recordTaskInbox, taskInboxAccess } from '../task-inbox.ts'
+import { workBrief, recordBriefAccess, handoffPrompt } from '../work-handoffs.ts'
+import { recordDirectorySources } from '../teammate-profile.ts'
+import { expiredOutsideDocument, vaultReadable } from '../document-proposals.ts'
+import { recordAccess, inheritAccess } from '../toolkit/access.ts'
+import { reconcileSources, contextExpired, sourcesFor, rememberSources, type Source } from '../source-context.ts'
+import type {
+  Turn,
+  TurnSelection,
+  TurnJob,
+  TurnWorkspace,
+  TurnConversation,
+  TurnRequest,
+  TurnAccess,
+  TurnSession,
+  TurnManifest,
+  TurnSections,
+  TurnContacts,
+  TurnPrompt,
+} from './plan.ts'
+
+export function trackSources(
+  turn: Turn,
+  plan: TurnSelection &
+    TurnJob &
+    TurnWorkspace &
+    TurnConversation &
+    TurnRequest &
+    TurnAccess &
+    TurnSession &
+    TurnManifest &
+    TurnSections &
+    TurnContacts &
+    TurnPrompt,
+) {
+  const { p, t } = turn
+  const {
+    selectedReply,
+    quotedHistory,
+    editing,
+    followup,
+    ops,
+    scope,
+    replies,
+    replyOptions,
+    principal,
+    chiefConnector,
+    selectedReview,
+    recipientContext,
+    workingRevision,
+    compatibleSession,
+    capacity,
+    last,
+    segment,
+    ch,
+    live,
+    manifest,
+    inputBudget,
+    codexSessionScope,
+    buildConsultation,
+    grouped,
+    briefForPeer,
+    taskUpdates,
+    availableTeammates,
+    document,
+    refreshed,
+    readSelectedReply,
+    workFollowup,
+    unavailable,
+    contextBudget,
+  } = plan
+  const { binding } = live
+  const historyForAccess = selectedReply ? [...quotedHistory, selectedReply] : quotedHistory
+  // Snapshot exactly the contexts eligible for this request before asynchronous native startup.
+  const inheritedTasks = editing
+    ? followup
+      ? [followup.answerTask]
+      : []
+    : [
+        ...historyForAccess
+          .filter((e) => !(e.author === 'owner' && e.kind === 'text') && !JSON.parse(e.body).segment)
+          .map((e) => e.task),
+        ...ops.filter((o) => o.args).map((o) => o.task),
+        ...scope.contributions.filter((c) => c.excerpt).map((c) => c.task),
+        ...scope.decisions.filter((c) => c.scope || c.answer).map((c) => c.task),
+        ...replies.map((r) => r.answerTask),
+      ].filter(Boolean)
+  // An agent can discuss a recipient-scoped message with the owner. Its words and
+  // later paraphrases are ineligible for automatic briefs addressed to other agents.
+  const historySegments = [
+    ...new Set([
+      ...historyForAccess.map((e) => JSON.parse(e.body).segment).filter(Boolean),
+      ...replyOptions.map((reply) => reply.segment),
+    ]),
+  ]
+  const inheritedDeckReview =
+    principal.chiefStaff &&
+    !chiefConnector &&
+    !!p.rows(
+      `select 1 from segments where json_extract(manifest,'$.chiefDeckReview')=1
+          and (id in (select value from json_each(?)) or task in (select value from json_each(?))) limit 1`,
+      JSON.stringify(historySegments),
+      JSON.stringify(inheritedTasks),
+    ).length
+  const privatePeerReply =
+    !!selectedReview ||
+    !!recipientContext ||
+    replies.some((r) => JSON.parse(r.response).verbatim) ||
+    historyForAccess.some((e) => JSON.parse(e.body).forwardedFrom) ||
+    p.rows(
+      `select 1 from segments where json_extract(manifest,'$.privatePeerReply')=1
+          and (id in (select value from json_each(?)) or task in (select value from json_each(?))) limit 1`,
+      JSON.stringify(historySegments),
+      JSON.stringify(inheritedTasks),
+    ).length > 0
+  const inherited = sourcesFor(p, {
+    tasks: inheritedTasks,
+    contexts: [t.id, ...(workingRevision ? [workingRevision] : []), ...historySegments],
+  })
+  const priorSources = compatibleSession && !capacity.recoveringContext ? sourcesFor(p, { contexts: [last!.id] }) : []
+  function recordSegment(native: string | null, file: string | null, resumed: boolean) {
+    p.guard(t)
+    p.tx(() => {
+      p.run(
+        'insert into segments values(?,?,?,?,?,?,NULL,?)',
+        segment,
+        ch.id,
+        t.id,
+        JSON.stringify(binding),
+        native,
+        file,
+        JSON.stringify({
+          ...manifest,
+          ...(inputBudget && { inputBudget }),
+          ...(native && codexSessionScope && { codexSessionScope }),
+          ...((inheritedDeckReview || (resumed && last?.chiefDeckReview)) && {
+            chiefDeckReview: true,
+            privatePeerReply: true,
+          }),
+          ...(buildConsultation ? { buildConsultation: true } : {}),
+          ...(privatePeerReply || (resumed && last?.privatePeerReply) ? { privatePeerReply: true } : {}),
+        }),
+      )
+      if (workingRevision) p.run('insert into working_exposures values(?,?)', segment, workingRevision)
+      inheritAccess(p, segment, inheritedTasks, [t.id, ...historySegments, ...(resumed && last ? [last.id] : [])])
+      if ((grouped || followup?.goalConsultation) && replies.length) {
+        const audience = [t.owner, ...replies.map((r) => r.member)]
+        recordAccess(p, { ...principal, audience }, new Set(['team.consult']))
+      }
+      if (briefForPeer) recordBriefAccess(p, principal, briefForPeer)
+      if (taskUpdates.length) {
+        recordTaskInbox(
+          p,
+          t.id,
+          taskUpdates.flatMap((update) => (update.headEvent ? [update.event, update.headEvent] : [update.event])),
+          'context',
+        )
+        recordAccess(p, principal, new Set(taskUpdates.flatMap((update) => [...update.resources])))
+      }
+      recordDirectorySources(p, principal, availableTeammates)
+      if (document || refreshed.length) recordAccess(p, principal, new Set(['vault', 'knowledge.search']))
+      rememberSources(p, segment, [
+        ...(document ? [document] : []),
+        ...inherited,
+        ...(resumed ? priorSources : []),
+        ...(refreshed as Source[]),
+      ])
+    })
+    checkSources()
+  }
+  function checkSources() {
+    reconcileSources(p)
+    if (selectedReply && readSelectedReply()?.body !== selectedReply.body)
+      throw Error('Access to the selected chat message changed during this turn. Retry using the available evidence.')
+    if (!taskInboxAccess(p, taskUpdates, principal.audience))
+      throw Error('Access to a GitHub watch changed. Retry to use the available evidence.')
+    if (briefForPeer) {
+      const current = workBrief(p, t.id)
+      if (!current || handoffPrompt(current) !== handoffPrompt(briefForPeer))
+        throw Error('Handoff evidence changed. Retry to use its current sources.')
+    }
+    if ((grouped || workFollowup) && replies.some((r) => unavailable(r)))
+      throw Error('Specialist evidence changed during this turn. Retry to use the available replies.')
+    if (
+      (document && !vaultReadable(p, principal.audience)) ||
+      (editing && document ? expiredOutsideDocument(p, segment, document.id) : contextExpired(p, segment))
+    )
+      throw Error(
+        'Access to shared knowledge or its evidence changed during this turn. Retry using the current sources.',
+      )
+  }
+
+  if (capacity.recoveringContext)
+    principal.contextSection = (name) => {
+      checkSources()
+      return contextBudget.sections.get(name)?.()
+    }
+
+  return { inherited, priorSources, recordSegment, checkSources }
+}
