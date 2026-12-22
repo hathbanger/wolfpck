@@ -1,3 +1,4 @@
+import type { PageQuestion } from '../page-interactions.ts'
 import type { PackHistoryPage, PackSnapshot, PackSyncDelta } from '../pack-snapshot.ts'
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { z } from 'zod'
@@ -48,6 +49,7 @@ export type RuntimeContext = {
   slackWorkspace: z.ZodString
   groupTitle: z.ZodType<string>
   draining: () => boolean
+  pageAnswer: (p: Pack) => (request: PageQuestion) => Promise<string>
   str: (v: unknown, max?: number) => string
   findPack: (id: string) => Pack
   releaseProjectPacks: () => Pack[]

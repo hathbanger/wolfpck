@@ -113,14 +113,14 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
       if (!room?.page || !('member' in room) || !room.member) throw Error('This Pack’s Watering Hole is closed')
       const guest=a.operation.action==='consult' ? rt.findPack(uid(a.operation.pack)) : undefined
       if (guest && (guest===rt.workshop || guest.id===commandCenterPack)) throw Error('Choose a project Pack')
-      return operatorRoom(p,room.page,room.member,a.wateringDevice,a.operation,request=>answerPage(guest ?? p,rt.broker,request),guest)
+      return operatorRoom(p,room.page,room.member,a.wateringDevice,a.operation,rt.pageAnswer(p),guest)
     }
     return wateringHoleCommand(p,a.operation,a.wateringDevice,a.wateringBase,a.expected)
   }
   if (action === 'pageLeadSet') return assignPageLead(p,z.string().regex(/^[\da-f]{48}$/u).parse(a.id),uid(a.member))
   // Deliberately absent from runtimeCommands. Only the server's signed-in viewer route calls this.
   if (action === 'hostedAgentInteract') {
-    return agentInteract(p,a.id,a.room,a.identity,a.operation,request=>answerPage(p,rt.broker,request))
+    return agentInteract(p,a.id,a.room,a.identity,a.operation,rt.pageAnswer(p))
   }
   if (action === 'pageEmbedPoll') {
     embedPoll(p,a.id,a.poll,a.remove===true)
@@ -128,7 +128,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   }
   if (action === 'hostedPageInteract') {
     return pageInteract(p,z.string().regex(/^[\da-f]{48}$/u).parse(a.id),
-      {ownerPage:false,viewer:a.viewer,owner:a.owner===true,session:a.session},a.operation,request=>answerPage(p,rt.broker,request))
+      {ownerPage:false,viewer:a.viewer,owner:a.owner===true,session:a.session},a.operation,rt.pageAnswer(p))
   }
   if (action === 'ownerPageRead' || action === 'ownerPageAsk') {
     const scope = a.ownerPageDeviceRead === true ? { thread: uid(a.thread) } : undefined

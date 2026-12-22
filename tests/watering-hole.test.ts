@@ -82,3 +82,33 @@ test('an iPhone owner follow-up quotes the shared post exactly once without send
   assert.equal(db.one('select count(*) n from tasks where thread=?',thread).n,0)
   assert.deepEqual(await room({action:'read'}),before)
 })
+
+test('a post made while the server drains for an update is accepted and survives the restart',{timeout:60000},async t=>{
+  const {root,url,token,command,server}=await wolfpackd(t)
+  const pack=await command('createPack',{name:'Testing'})
+  const cli=async (...args:string[])=>JSON.parse((await promisify(execFile)(process.execPath,
+    [join(import.meta.dirname,'../server/ctl.ts'),'--root',root,'--json',...args,'--pack',pack],{timeout:15000})).stdout)
+  const lead=await cli('agent','create','--name','Ash','--role','Fixture','--provider','ollama','--model','fixture')
+  const agent=(await cli('agent','list')).find((a:{thread:string})=>a.thread===lead.thread)
+  await command('packAlphaSet',{pack,member:agent.id})
+  await cli('watering-hole','open')
+  const drain=await fetch(url+'/v1/desktop/command',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify({action:'deploymentDrain',args:{mode:'begin'}})})
+  assert.equal(drain.status,200)
+  const send={action:'send',key:randomUUID(),as:'Dev',text:'New work'}
+  await assert.rejects(command('wateringHole',{pack,operation:send}),/finishing active work/)
+  const operation={action:'say',key:randomUUID(),as:'Dev',text:'Can you hear me during the update?'}
+  const posted=await command('wateringHole',{pack,operation})
+  assert.equal(posted.messages.at(-1).question,operation.text)
+  server.child.kill('SIGTERM')
+  await exited(server.child)
+  const restarted=launch(root)
+  try {
+    await restarted.listening
+    const {messages}=await cli('watering-hole','read')
+    assert.deepEqual(messages.map((m:{question:string;request:string})=>[m.question,m.request]),[[operation.text,posted.request]])
+  } finally {
+    restarted.child.kill('SIGTERM')
+    await exited(restarted.child)
+  }
+})

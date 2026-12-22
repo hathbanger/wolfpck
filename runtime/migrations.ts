@@ -17,6 +17,12 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('alter table kit_sources add column birth text')
     },
   },
+  'watering-queue': {
+    up(p) {
+      p.db.exec(`create table watering_queue(page text not null references watering_holes, request text not null, sponsor text not null,
+        tries integer not null default 0, next_at integer not null default 0, failed integer, error text, primary key(page,request))`)
+    },
+  },
 }
 
 export function migrationOrder(list: Record<string, Migration>): string[] {

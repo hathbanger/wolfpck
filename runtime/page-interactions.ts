@@ -9,6 +9,7 @@ import { planProfile,claimedIdentities } from './people.ts'
 import { roomSchema,roomActions,manageRoom,resolveSeat,agentOperations } from './page-rooms.ts'
 import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,requirePlanGrant,pageWorkSchema,type Participant } from './page-work.ts'
 import type { AgentIdentity } from './extensions/api.ts'
+import { awaitReply,postToRoom,roomMessages,type RoomSponsor } from './watering-queue.ts'
 
 export const pageInteractionSchema = pageWorkSchema + roomSchema + `
   create table if not exists page_turns(
@@ -56,7 +57,7 @@ export const pageOperation = z.discriminatedUnion('action', [
 type Identity = { ownerPage: true; scope?: { thread: string } } |
   Participant
 export type PageQuestion = {
-  member: string; page: string; text: string; shared?:boolean
+  member: string; page: string; text: string; shared?:boolean; visitor?:{pack:string;facts:boolean}
   history: { question: string; answer: string }[]
 }
 type Document = { member: string; text: string; body?: PageBody; revision:string }
@@ -133,9 +134,8 @@ function ballot(p:Pack,page:string,reader:string,poll:NonNullable<PageBody['poll
 type Answer=(request:PageQuestion)=>Promise<string>
 type Speaker='reader'|'agent'|'Pack owner'|`Agent · ${string}`|`Person · ${string}`|`Operator · ${string}`
 function history(p:Pack,page:string,reader:string,doc:Document) {
-  return p.rows(`select d.question,d.answer,coalesce(v.author,a.name) author,d.request,coalesce(t.speaker,'reader') speaker
+  return p.rows(`select d.question,d.answer,a.name author,d.request,coalesce(t.speaker,'reader') speaker
     from page_dialogue d join agents a on a.id=d.member left join page_turns t using(page,reader,request)
-    left join watering_visits v on d.reader='watering-hole' and v.request=d.request and v.page=d.page
     where d.page=? and d.reader=? and d.member=? and (t.revision=? or t.revision is null)
     and d.answer is not null order by d.rowid desc limit 50`,page,reader,doc.member,doc.revision).reverse()
 }
@@ -159,10 +159,8 @@ async function ask(p:Pack,page:string,reader:string,doc:Document,op:{text:string
         on conflict(page,reader,request) do update set started=excluded.started,member=excluded.member`,
         page,reader,op.key,doc.member,op.text,started)
       try {
-        const shared=reader==='watering-hole'
-        const reply = await answer({ member:doc.member, page:doc.text, text:shared ? speaker+' — '+op.text : op.text,shared,
-          history:history(p,page,reader,doc).slice(-8).map(({question,answer,speaker,author}) =>
-            ({question:shared ? speaker+' — '+question : question,answer:shared ? author+' — '+answer : answer})) })
+        const reply = await answer({ member:doc.member, page:doc.text, text:op.text,
+          history:history(p,page,reader,doc).slice(-8).map(({question,answer}) => ({question,answer})) })
         const current = check()
         if (current.member !== doc.member || current.text !== doc.text || !reply.trim() || scrub(reply)!==reply)
           throw Error('Page response unavailable')
@@ -252,11 +250,9 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   const canInvite=!!((identity.owner || profile.person) && profile.grants.includes('agents') && (body.plan || body.poll || shared))
   if (op.action==='discuss') {
     if (!shared) throw Error('No Watering Hole')
-    const verify=()=>{
-      requirePlanGrant(p,identity,page,revision,'agents')
-      return check()
-    }
+    const verify=()=>requirePlanGrant(p,identity,page,revision,'agents')
     verify()
+    if (!identity.session) throw Error('Sign in again')
     const key=digest(reader,op.key)
     const display=roomName(profile.display,'Member')
     // Keep the owner role distinct from every participant-controlled label.
@@ -265,7 +261,9 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
       and request=? and speaker='Person · Pack owner'`,page,key).length
     const speaker:Speaker=identity.owner ? (legacy ? 'Person · Pack owner' : 'Pack owner') :
       `Person · ${display.toLowerCase()==='pack owner' ? 'Member' : display}`
-    await ask(p,page,'watering-hole',doc,{...op,key},speaker,answer,verify)
+    postToRoom(p,{page,member:doc.member,revision,request:key,text:op.text,speaker,sponsor:{kind:'person',session:identity.session}})
+    await awaitReply(p,page,key,answer)
+    verify()
   }
   const roomOp=op.action==='invite'||op.action==='admit'||op.action==='end'||op.action==='say' ? op : undefined
   if (roomOp && !canInvite && roomOp.action!=='end') throw Error('Invite unavailable')
@@ -282,7 +280,7 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   const deliveries=body.plan ? p.rows(`select i.request,i.delivered from page_inbox i join pages g on g.token=i.delivered
     where i.page=? and i.reader=? and g.revoked is null order by i.rowid desc limit 50`,page,reader) : []
   const result={...state,revision,embeds,canPreview:identity.owner,
-    ...(shared && canInvite && {wateringHole:history(p,page,'watering-hole',doc)}),
+    ...(shared && canInvite && {wateringHole:roomMessages(p,page,doc.member,revision)}),
     confidential:body.confidential ?? (body.plan!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
     room:room && {...room,messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
     ...(body.plan && {grants:profile.grants,work:planWork(p,page,reader,revision,profile.grants.includes('start')),deliveries})}
@@ -297,7 +295,7 @@ function roomName(name:string|undefined,fallback:string) {
 
 // Shared CLI posts use the same transcript and tool-free Alpha as website
 // participants. Assignment requests are never read from this history.
-export async function operatorRoom(p:Pack,page:string,member:string,device:string,raw:unknown,answer:Answer,guest?:Pack) {
+export async function operatorRoom(p:Pack,page:string,member:string,device:string,raw:unknown,answer:Answer,guest?:Pack,wait=true) {
   const operation=z.discriminatedUnion('action',[
     z.strictObject({action:z.literal('read')}),
     z.strictObject({action:z.literal('consult'),pack:z.uuid(),as:z.string().trim().min(1).max(40),key:z.uuid(),text:z.string().trim().min(1).max(2000)}),
@@ -316,19 +314,14 @@ export async function operatorRoom(p:Pack,page:string,member:string,device:strin
   if (operation.action!=='read') {
     const key=digest('operator',device,operation.key)
     const speaker=roomName(operation.as,'Admin')
-    const prior=p.rows('select pack,member from watering_visits where page=? and request=?',page,key)[0]
-    const consult=operation.action==='consult'
-    if (prior && (!consult || prior.pack!==guest?.id || prior.member!==visitor?.member)) throw Error('Request changed')
-    if (consult && guest && visitor && !prior) {
-      if (p.rows("select 1 from page_turns where page=? and reader='watering-hole' and request=?",page,key).length)
-        throw Error('Request changed')
-      const author='Alpha · '+roomName(visitor.name,'Visitor')+' · '+roomName(guest.one('select name from pack').name,'Visiting Pack')
-      p.run('insert into watering_visits values(?,?,?,?,?)',page,key,guest.id,visitor.member,author)
-    }
-    await ask(p,page,'watering-hole',doc,{...operation,key},`Operator · ${speaker}`,
-      consult && visitor ? request=>answer({...request,member:visitor.member}) : answer,check)
+    postToRoom(p,{page,member,revision:doc.revision,request:key,text:operation.text,speaker:`Operator · ${speaker}`,sponsor:{kind:'operator'},
+      ...(operation.action==='consult' && guest && visitor && {visitor:{pack:guest.id,member:visitor.member,
+        author:'Alpha · '+roomName(visitor.name,'Visitor')+' · '+roomName(guest.one('select name from pack').name,'Visiting Pack')}})})
+    if (wait) await awaitReply(p,page,key,answer)
+    check()
+    return {shared:true,request:key,messages:roomMessages(p,page,member,doc.revision)}
   }
-  return {shared:true,messages:history(p,page,'watering-hole',doc)}
+  return {shared:true,messages:roomMessages(p,page,member,doc.revision)}
 }
 
 // Only the registered TAP route can supply this identity. The agent never
@@ -348,11 +341,13 @@ export async function agentInteract(p:Pack,page:string,id:string,agent:AgentIden
     const doc=resolve(p,page,actor)
     if (!wateringHoleFor(p,page,doc.member)) throw Error('No room')
     const label=roomName(agent.name,'Visitor')+' for '+(actor.owner ? 'Pack owner' : roomName(seat.display,'Member'))
-    if (op.action==='say') await ask(p,page,'watering-hole',doc,{...op,key:digest(fingerprint,op.key)},`Agent · ${label}`,answer,()=>{
+    if (op.action==='say') {
+      const request=digest(fingerprint,op.key), sponsor:RoomSponsor={kind:'agent',room:id,agent}
+      postToRoom(p,{page,member:doc.member,revision:doc.revision,request,text:op.text,speaker:`Agent · ${label}`,sponsor})
+      await awaitReply(p,page,request,answer)
       resolveSeat(p,page,id,agent,false)
-      return resolve(p,page,actor)
-    })
-    return {shared:true,messages:history(p,page,'watering-hole',doc)}
+    }
+    return {shared:true,messages:roomMessages(p,page,doc.member,doc.revision)}
   }
   const doc=resolve(p,page,actor)
   if (op.action==='say') await ask(p,page,'room/'+id,doc,op,'agent',answer,()=>{

@@ -30,12 +30,14 @@ function openRoom(db: DatabaseSync) {
     if (!alpha || alpha.member !== room.member || alpha.thread !== room.thread) return
     const page = String(room.page)
     const revision = pageRevision(JSON.parse(String(room.body)), alpha.member)
-    const turns = db.prepare(`select d.started, t.speaker, d.question, coalesce(v.author,a.name) author, d.answer
+    const turns = db.prepare(`select d.started, t.speaker, d.question, coalesce(v.author,a.name) author, d.answer, q.failed
       from page_dialogue d join page_turns t using(page,reader,request) join agents a on a.id=d.member
       left join watering_visits v on v.page=d.page and v.request=d.request
+      left join watering_queue q on q.page=d.page and q.request=d.request
       where d.page=? and d.member=? and d.reader='watering-hole' and t.revision=?
-      and (d.answer is not null or d.started>?)
-      order by d.rowid desc limit 50`).all(page, alpha.member, revision, Date.now() - 60_000)
+      and (d.answer is not null or q.request is not null)
+      order by d.rowid desc limit 50`).all(page, alpha.member, revision)
+      .map(({ failed, ...turn }) => failed ? { ...turn, failed: true } : turn)
     return { page, pack: String(room.name), alpha: alpha.name, turns }
   } finally {
     db.exec('rollback')

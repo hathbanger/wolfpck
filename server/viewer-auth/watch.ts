@@ -58,7 +58,7 @@ function exchange(turn) {
   time.dateTime = when.toISOString()
   speaker.append(element('strong',turn.speaker), time)
   const reply = element('div', '', 'reply')
-  reply.append(element('strong',turn.author), element('p',turn.answer ?? 'Waiting for a reply…'))
+  reply.append(element('strong',turn.author), element('p',turn.answer ?? (turn.failed ? 'No reply after three tries.' : 'Waiting for a reply…')))
   item.append(speaker, element('p',turn.question), reply)
   return item
 }

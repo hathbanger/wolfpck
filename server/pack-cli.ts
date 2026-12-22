@@ -47,6 +47,24 @@ function seconds(value: string | undefined, fallback: number) {
   return n
 }
 
+// The post is saved under its request ID, so asking again after a restart finds the same one.
+async function postToRoom(call: Call, pack: string, expected: string | undefined, operation: object) {
+  const deadline = Date.now() + 180_000
+  for (;;) {
+    let pause = 3000
+    try {
+      const result = await command(call, 'wateringHole', { pack, expected, operation }, 60_000)
+      const post = result.messages.find((m: { request: string }) => m.request === result.request)
+      if (post?.state !== 'waiting' || Date.now() > deadline) return result
+    } catch (error) {
+      const restarting = error instanceof Error && (['TypeError', 'TimeoutError'].includes(error.name) || error.message === 'wolfpackd is restarting')
+      if (!restarting || Date.now() > deadline) throw error
+      pause = 2000
+    }
+    await new Promise(done => setTimeout(done, pause))
+  }
+}
+
 export function parseArgPairs(pairs: string[] = []) {
   const args: Record<string, unknown> = {}
   for (const pair of pairs) {
@@ -376,7 +394,8 @@ export async function runPackCommand(client: Client, name: string, argv: string[
     const operation=action==='send' || action==='say' || action==='consult'
       ? {action,...(action==='consult' ? {pack:resolvePack(packs,ref).id} : ref && {task:ref}),as:operatorFlag(flags),text:readValue(flags.text,'text'),key:flags.request ?? randomUUID()}
       : action==='close' ? {action,page:ref} : action==='read' && ref ? {action,task:ref} : {action}
-    const result=await command(call,'wateringHole',{pack:pack.id,expected:flags.agent,operation},60000)
+    const result=action==='say' || action==='consult' ? await postToRoom(call,pack.id,flags.agent,operation)
+      : await command(call,'wateringHole',{pack:pack.id,expected:flags.agent,operation},60000)
     console.log(JSON.stringify(result,null,flags.json ? 0 : 2))
     return 0
   }

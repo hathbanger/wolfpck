@@ -747,14 +747,20 @@ test('only the current owner can watch open rooms across Packs without participa
   wateringHoleCommand(s.p, { action: 'send', key: randomUUID(), as: 'Operator', text: 'Private task' }, device)
   await operatorRoom(s.p, page, s.member, device, { action: 'say', key: randomUUID(), as: 'Builder', text: 'Shared question' }, async () => 'Shared reply')
   const pending = Promise.withResolvers<string>()
-  const inFlight = operatorRoom(s.p, page, s.member, device, { action: 'say', key: randomUUID(), as: 'Builder', text: 'In progress' },
+  const flight = randomUUID()
+  const inFlight = operatorRoom(s.p, page, s.member, device, { action: 'say', key: flight, as: 'Builder', text: 'In progress' },
     () => pending.promise)
   const [watching] = await feed()
   assert.equal(watching.turns[0].question, 'In progress')
   assert.equal(watching.turns[0].answer, null)
   pending.reject(Error('Interrupted'))
-  await assert.rejects(inFlight, /Interrupted/)
-  assert.equal((await feed())[0].turns.length, 1)
+  assert.equal((await inFlight).messages.at(-1)!.state, 'waiting')
+  assert.equal((await feed())[0].turns[0].answer, null)
+  s.p.run('update watering_queue set failed=1')
+  assert.equal((await feed())[0].turns[0].failed, true)
+  s.p.run('update watering_queue set failed=null,next_at=0')
+  await operatorRoom(s.p, page, s.member, device, { action: 'say', key: flight, as: 'Builder', text: 'In progress' }, async () => 'Recovered')
+  assert.equal((await feed())[0].turns[0].answer, 'Recovered')
   await operatorRoom(s.p, page, s.member, device, { action: 'consult', key: randomUUID(), as: 'Builder', pack: other.id, text: 'Any suggestions?' },
     async () => 'Visiting reply', other)
   const counts = () => ['page_dialogue', 'page_rooms', 'tasks', 'events'].map(table => s.p.one(`select count(*) n from ${table}`).n)
@@ -764,9 +770,9 @@ test('only the current owner can watch open rooms across Packs without participa
   const [first, next] = rooms
   assert.deepEqual(next, { page: second, pack: 'Studio', alpha: 'Ash', turns: [] })
   assert.equal(first.page, page)
-  assert.equal(first.turns.length, 2)
+  assert.equal(first.turns.length, 3)
   assert.equal(first.turns[0].author, 'Alpha · Ash · Studio')
-  assert.deepEqual(first.turns[1], { question: 'Shared question', answer: 'Shared reply', started: first.turns[1].started,
+  assert.deepEqual(first.turns[2], { question: 'Shared question', answer: 'Shared reply', started: first.turns[2].started,
     speaker: 'Operator · Builder', author: 'Bastion' })
   assert.doesNotMatch(JSON.stringify(rooms), /Private|request|guest|acme-owner/)
   assert.deepEqual(counts(), before)

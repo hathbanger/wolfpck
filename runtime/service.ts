@@ -1,3 +1,6 @@
+import { answerPage } from './fast-conversation.ts'
+import type { PageQuestion } from './page-interactions.ts'
+import { tickRooms } from './watering-queue.ts'
 import { recoveryPolicies } from './subscription-recovery.ts'
 import { modelPlacementPolicies, modelPlacementReceipts } from './model-placement.ts'
 import { CommandCenterCosts } from './command-center-cost.ts'
@@ -748,6 +751,12 @@ function buildPackSnapshot(p: Pack, full = false): PackSnapshot {
 const slackWorkspace = z.string().regex(/^T[A-Z0-9]+$/)
 
 const drainReads = commandNames(c => c.drainRead)
+const roomTraffic = (action: string, args: Record<string, any>) => {
+  const operation = args.operation?.action
+  return action === 'wateringHole' ? ['status', 'read', 'say', 'consult'].includes(operation)
+    : action === 'hostedPageInteract' ? ['read', 'discuss'].includes(operation)
+      : action === 'hostedAgentInteract' && ['read', 'say'].includes(operation)
+}
 let foreground = 0
 const commandCenterWork = new CommandCenterWork()
 const command = async (action: string, args: Record<string, any>, attachmentSession?: string) => {
@@ -770,7 +779,8 @@ const command = async (action: string, args: Record<string, any>, attachmentSess
     return engine.ownerTasks(p, thread, args.operation, draining(), engine.deploymentSteering,
       (id, text, operator): Promise<unknown> => command('conversationSteer', { pack: p.id, thread, id, text, operator }))
   }
-  if (drainReads.has(action)) return children.run(() => handleCommand(action, args, attachmentSession))
+  // A post in a Watering Hole is saved before it is answered, so an update can neither refuse nor lose it.
+  if (drainReads.has(action) || draining() && roomTraffic(action, args)) return children.run(() => handleCommand(action, args, attachmentSession))
   if (draining()) {
     // Reject before calling the command handler, including before any acceptance
     // or deduplication lookup. Only opt-in composers consume this receipt.
@@ -783,7 +793,12 @@ const command = async (action: string, args: Record<string, any>, attachmentSess
   finally { foreground-- }
 }
 
+const pageAnswer = (p: Pack) => (request: PageQuestion) => {
+  const visited = request.visitor ? findPack(uid(request.visitor.pack)) : p
+  return answerPage(visited, broker, request)
+}
 const rt: RuntimeContext = {
+  pageAnswer,
   findPack,
   get commandCenter() { return commandCenter },
   set commandCenter(value) { commandCenter = value },
@@ -853,6 +868,12 @@ for (const p of packs) {
 }
 const timer = setInterval(() => engine.tick(!draining()), 450)
 const conversationTimer = setInterval(() => conversation.tick(),150)
+const roomTimer = setInterval(() => {
+  for (const p of packs) {
+    try { tickRooms(p, pageAnswer(p)) }
+    catch (error) { console.error('Watering Hole queue:', error instanceof Error ? error.message : 'unexpected error') }
+  }
+}, 1000)
 let nextLeadershipReportSync = 0
 const indexTimer = setInterval(() => {
   if (draining()) return
@@ -929,6 +950,7 @@ async function shutdown() {
   clearInterval(indexTimer)
   clearInterval(timer)
   clearInterval(conversationTimer)
+  clearInterval(roomTimer)
   extensionWork.close()
   conversation.stop()
   for (const p of packs) {

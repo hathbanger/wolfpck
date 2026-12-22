@@ -118,7 +118,7 @@ export const participationScript = `
   const start=byId('start'), schedule=byId('schedule'), embed=byId('embed'), say=byId('say')
   const planNotice=byId('start-status')
   const post=byId('post'), stream=byId('stream'), notice=byId('water-status')
-  let sharedRequest
+  let sharedRequest, resends=0
   post.onsubmit=e=>{
     e.preventDefault()
     const text=post.querySelector('textarea').value.trim()
@@ -139,7 +139,7 @@ export const participationScript = `
         for(const [label,text,reply] of [[row.speaker,row.question,false],[row.author,row.answer,true]]){
           const line=make('p','')
           if(reply) line.className='reply'
-          line.append(make('strong',label),document.createTextNode(text))
+          line.append(make('strong',label),document.createTextNode(text ?? (row.state==='failed'?'No reply after three tries. Post it again to ask once more.':'Waiting for a reply…')))
           stream.append(line)
         }
       }
@@ -325,20 +325,24 @@ export const participationScript = `
         status.textContent=response.status===403?'':'This page is unavailable.'
         return
       }
-      if(!response.ok) throw Error()
+      if(!response.ok) throw Object.assign(Error(),{refused:response.status<500})
       const data=await response.json()
       const recovering=!!start && (!state || start.disabled)
       draw(data)
-      if(discussing){ post.reset(); sharedRequest=null; stream.scrollTop=stream.scrollHeight; notice.textContent='' }
+      if(discussing){ post.reset(); sharedRequest=null; resends=0; stream.scrollTop=stream.scrollHeight; notice.textContent='' }
       if(operation.action==='code') schedule.reset()
       if(operation.action==='embed') embed.reset()
       if(operation.action==='say') say.reset()
       if(operation.action==='preview') location.reload()
       if(!quiet || recovering) status.textContent=data.lead?'':'The lead is unavailable.'
       if(asking){ input.value=''; pending=null }
-    }catch{
+    }catch(error){
       if(operation.action==='start') planNotice.textContent='Couldn’t confirm the start. Checking for the existing assignment…'
-      if(discussing) notice.textContent='Couldn’t confirm delivery. Try again with the same message.'
+      if(discussing){
+        const again=!error.refused && resends<20
+        notice.textContent=again?'Reconnecting. Your message will send by itself.':'Couldn’t post. Wait a moment, then try again.'
+        if(again){ resends++; setTimeout(()=>send(operation),4000) } else resends=0
+      }
       status.textContent=asking?'Couldn’t load the reply. Try sending again.':'Couldn’t update. Refresh to check the latest result.'
     }finally{
       busy=false
