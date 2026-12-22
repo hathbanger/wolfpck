@@ -161,10 +161,51 @@ export const participationScript = `
     const work=row.work, view=make('div','')
     view.className='job'
     view.append(make('strong','Work · '+work.agent+' · '+work.status),make('p',work.instruction))
-    if(work.result) view.append(make('strong','Result'),make('p',work.result))
+    const next=data.experiments?.[work.task]
+    if(work.result){
+      const result=make('p',work.result)
+      if(next?.evidence) result.id='wp-evidence-'+work.task
+      view.append(make('strong','Result'),result)
+    }
+    if(next) view.append(experimentView(work,data,next))
     if(work.result && work.task && (data.hasReaders || work.shared))
       view.append(button(work.shared?'Stop sharing result':'Share result with the room',()=>send({action:'share',task:work.task,version:work.shared?null:work.version})))
     return view
+  }
+  function experimentView(work,data,next){
+    const fields=[['bottleneck','Remaining bottleneck',1000],['experiment','Proposed experiment',1000],['suggestedOwner','Suggested owner',120],['success','How we’ll measure success',1000]]
+    const panel=make('details',''), proposal=next.proposal
+    panel.open=!!proposal
+    panel.append(make('summary',proposal?'Next experiment · private':'Propose the next experiment · private'))
+    const ref={source:work.task,revision:data.revision,evidence:next.evidence}
+    if(next.evidence && !next.stale) panel.append(link('View completed assignment evidence','#wp-evidence-'+work.task))
+    else panel.append(make('p','The original assignment evidence is no longer current.'))
+    if(proposal){
+      for(const [key,label] of fields) panel.append(make('p',label+': '+proposal[key]))
+      if(proposal.task) panel.append(make('p','Follow-up started. See the Alpha’s private chat.'))
+      else if(!next.stale) panel.append(button('Start follow-up with '+data.lead,()=>{
+        if (!busy && confirm('Start a private local assignment with '+data.lead+'? The suggested owner does not change who receives it.'))
+          send({action:'startExperiment',...ref})
+      }))
+    }else{
+      const form=make('form',''), inputs={}
+      for(const [key,label,limit] of fields){
+        const field=make('label',label), input=make('input','')
+        input.required=true
+        input.maxLength=limit
+        field.append(input)
+        inputs[key]=input
+        form.append(field)
+      }
+      form.append(make('p','Saving does not start work or share this proposal.'),make('button','Save proposal'))
+      form.onsubmit=e=>{
+        e.preventDefault()
+        const text=Object.fromEntries(fields.map(([key])=>[key,inputs[key].value.trim()]))
+        if(!busy && Object.values(text).every(Boolean)) send({action:'saveExperiment',...ref,...text})
+      }
+      panel.append(form)
+    }
+    return panel
   }
   post.onsubmit=e=>{
     e.preventDefault()
@@ -232,7 +273,7 @@ export const participationScript = `
     if(data.wateringHole){
       byId('invite-note').textContent='A registered agent you admit can read and post to the shared chat under your name. End access at any time.'
     }
-    if(JSON.stringify([data.wateringHole,data.hasReaders])!==JSON.stringify([state?.wateringHole,state?.hasReaders])){
+    if(JSON.stringify([data.wateringHole,data.hasReaders,data.experiments])!==JSON.stringify([state?.wateringHole,state?.hasReaders,state?.experiments])){
       const nearEnd=stream.scrollHeight-stream.scrollTop-stream.clientHeight<60
       stream.replaceChildren()
       for(const row of data.wateringHole || []){

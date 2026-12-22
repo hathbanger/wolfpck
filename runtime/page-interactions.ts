@@ -8,9 +8,9 @@ import { readOwnerReportPage } from './owner-report-page.ts'
 import { planProfile,claimedIdentities } from './people.ts'
 import { roomSchema,roomActions,manageRoom,resolveSeat,agentOperations } from './page-rooms.ts'
 import { planExecution } from './plan-execution.ts'
-import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,startOwnerRoomWork,requirePlanGrant,pageWorkSchema,type Participant } from './page-work.ts'
+import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,startOwnerRoomWork,requirePlanGrant,pageWorkSchema,ownerRoomExperiment,type Participant } from './page-work.ts'
 import type { AgentIdentity } from './extensions/api.ts'
-import { currentRoomAssignment,roomHasReaders,roomOwnerUpdates,shareRoomResult } from './watering-work.ts'
+import { currentRoomAssignment,roomHasReaders,roomOwnerUpdates,roomExperiments,shareRoomResult } from './watering-work.ts'
 import { awaitReply,postToRoom,roomMessages,type RoomSponsor } from './watering-queue.ts'
 
 export const pageInteractionSchema = pageWorkSchema + roomSchema + `
@@ -40,11 +40,15 @@ export const pageInteractionSchema = pageWorkSchema + roomSchema + `
 
 const revision=z.string().regex(/^[0-9a-f]{64}$/)
 const tokenId=z.string().regex(/^[0-9a-f]{48}$/)
+const experimentRef={revision,source:z.uuid(),evidence:revision}
+const experimentText=z.string().trim().min(1).max(1000)
 export const pageOperation = z.discriminatedUnion('action', [
   ...roomActions,
   z.strictObject({action:z.literal('discuss'),key:z.uuid(),text:z.string().trim().min(1).max(2000)}),
   z.strictObject({action:z.literal('work'),revision,key:z.uuid(),post:z.string().regex(/^[0-9a-f]{64}$/),text:z.string().trim().min(1).max(2000)}),
   z.strictObject({action:z.literal('share'),task:z.uuid(),version:z.string().regex(/^[0-9a-f]{64}$/).nullable()}),
+  z.strictObject({action:z.literal('saveExperiment'),...experimentRef,bottleneck:experimentText,experiment:experimentText,suggestedOwner:experimentText.max(120),success:experimentText}),
+  z.strictObject({action:z.literal('startExperiment'),...experimentRef}),
   z.strictObject({action:z.literal('preview'),confidential:z.boolean()}),
   z.strictObject({action:z.literal('start'),revision,key:z.uuid()}),
   z.strictObject({action:z.literal('code'),revision,key:z.uuid(),due:z.number().int().positive(),text:z.string().trim().min(1).max(2000)}),
@@ -252,10 +256,11 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   if (op.action==='embeddedVote' && !embeds.some(v=>v.id===op.poll)) throw Error('Poll unavailable')
   const shared=wateringHoleFor(p,page,doc.member)
   const canInvite=!!((identity.owner || profile.person) && profile.grants.includes('agents') && (body.plan || body.poll || shared))
-  if (op.action==='work' || op.action==='share') {
+  if (op.action==='work' || op.action==='share' || op.action==='saveExperiment' || op.action==='startExperiment') {
     if (!shared || !identity.owner) throw Error('Only the owner can do this')
     if (op.action==='work') startOwnerRoomWork(p,page,reader,identity,op)
-    else shareRoomResult(p,page,op.task,op.version)
+    else if (op.action==='share') shareRoomResult(p,page,op.task,op.version)
+    else ownerRoomExperiment(p,page,reader,identity,op)
   }
   if (op.action==='discuss') {
     if (!shared) throw Error('No Watering Hole')
@@ -288,9 +293,11 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   }
   const deliveries=body.plan ? p.rows(`select i.request,i.delivered from page_inbox i join pages g on g.token=i.delivered
     where i.page=? and i.reader=? and g.revoked is null order by i.rowid desc limit 50`,page,reader) : []
+  const wateringHole=shared && canInvite ? roomMessages(p,page,doc.member,revision,identity.owner) : undefined
   const result={...state,revision,embeds,canPreview:identity.owner,
-    ...(shared && canInvite && {wateringHole:roomMessages(p,page,doc.member,revision,identity.owner),
-      ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page),assignmentStatus:currentRoomAssignment(p,page),wateringUpdates:roomOwnerUpdates(p,page)})}),
+    ...(wateringHole && {wateringHole,
+      ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page),assignmentStatus:currentRoomAssignment(p,page),wateringUpdates:roomOwnerUpdates(p,page),
+        experiments:roomExperiments(p,page,wateringHole.flatMap(row=>typeof row.work?.task==='string' ? [row.work.task] : []))})}),
     confidential:body.confidential ?? (body.plan!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
     room:room && {...room,messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
     ...(identity.owner && body.plan && {execution:planExecution(p,page,revision,body.plan.steps,reader)}),

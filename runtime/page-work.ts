@@ -8,7 +8,7 @@ import { allows, matchesRule, openToMembers, type Viewer } from './page-access.t
 import { pageAccessFor, pageBody } from './pages.ts'
 import { memberPacks, planProfile, type PlanGrant } from './people.ts'
 import { wateringHoleFor } from './watering-hole.ts'
-import { recordRoomJob, startablePost } from './watering-work.ts'
+import { experimentEvidence, recordRoomJob, startablePost } from './watering-work.ts'
 import { trackConversationWork } from './conversation-work.ts'
 import { scrub } from './credential-redaction.ts'
 
@@ -59,6 +59,10 @@ export const pageWorkSchema=`
     reader text not null, session text not null, request text not null, kind text not null, due integer not null,
     brief text not null, root text unique, task text unique, blocked integer, unique(page,reader,request)
   );
+  create table if not exists watering_experiments(
+    source text primary key references tasks(id) on delete cascade, page text not null references pages(token),
+    evidence text not null, proposal text not null, task text unique
+  );
   create unique index if not exists page_launch on page_work(page,revision) where kind='start' and blocked is null;
   create index if not exists page_due on page_work(due) where task is null and blocked is null;
   create table if not exists page_embeds(
@@ -106,8 +110,12 @@ export function verifyPlanWork(p:Pack,root:string) {
   const row=p.rows('select * from page_work where root=?',root)[0]
   if (!row) return
   const actor=activeParticipant(p,row.session)
-  if (p.rows('select 1 from watering_holes where page=?',row.page).length) requireRoomOwner(p,actor,row.page,row.revision)
-  else requirePlanGrant(p,actor,row.page,row.revision,row.kind)
+  if (p.rows('select 1 from watering_holes where page=?',row.page).length) {
+    requireRoomOwner(p,actor,row.page,row.revision)
+    const experiment=p.rows('select source,evidence from watering_experiments where page=? and task=?',row.page,row.task)[0]
+    if(experiment && experimentEvidence(p,row.page,experiment.source)?.version!==experiment.evidence)
+      throw Error('The assignment evidence changed')
+  } else requirePlanGrant(p,actor,row.page,row.revision,row.kind)
 }
 
 function requireRoomOwner(p:Pack,actor:Participant,page:string,revision:string) {
@@ -133,17 +141,55 @@ export function startOwnerRoomWork(p:Pack,page:string,reader:string,actor:Partic
       return
     }
     startablePost(p,page,member,op.revision,op.post)
-    if (p.rows('select 1 from page_work where reader=? and due>? and blocked is null limit 1 offset 19',reader,Date.now()-86400000).length)
-      throw Error('Too many requests')
-    const {thread}=p.one('select thread from watering_holes where page=?',page)
-    const root=randomUUID()
-    p.run('insert into roots(id,objective) values(?,?)',root,op.text)
-    const task=p.task(root,member,thread,op.text)
-    const event=p.event(thread,task,'owner','text',{text:op.text,wateringHole:true})
-    trackConversationWork(p,thread,task,op.text,event)
-    p.run(`insert into page_work(id,page,revision,member,reader,session,request,kind,due,brief,root,task)
-      values(?,?,?,?,?,?,?,'code',?,?,?,?)`,randomUUID(),page,op.revision,member,reader,actor.session!,op.key,Date.now(),op.text,root,task)
+    const task=createOwnerRoomTask(p,page,reader,actor.session!,member,op.revision,op.key,op.text)
     recordRoomJob(p,{page,post:op.post,task,starter:'Pack owner',instruction:op.text})
+  })
+}
+
+// Both hosted launches retain the same local-only task kind and session checks.
+function createOwnerRoomTask(p:Pack,page:string,reader:string,session:string,member:string,revision:string,key:string,text:string) {
+  if (p.rows('select 1 from page_work where reader=? and due>? and blocked is null limit 1 offset 19',reader,Date.now()-86400000).length)
+    throw Error('Too many requests')
+  const {thread}=p.one('select thread from watering_holes where page=?',page)
+  const root=randomUUID()
+  p.run('insert into roots(id,objective) values(?,?)',root,text)
+  const task=p.task(root,member,thread,text)
+  const event=p.event(thread,task,'owner','text',{text,wateringHole:true})
+  trackConversationWork(p,thread,task,text,event)
+  p.run(`insert into page_work(id,page,revision,member,reader,session,request,kind,due,brief,root,task)
+    values(?,?,?,?,?,?,?,'code',?,?,?,?)`,randomUUID(),page,revision,member,reader,session,key,Date.now(),text,root,task)
+  return task
+}
+
+type ExperimentProposal = {bottleneck:string;experiment:string;suggestedOwner:string;success:string}
+type ExperimentOperation = {revision:string;source:string;evidence:string} & (
+  {action:'saveExperiment'} & ExperimentProposal | {action:'startExperiment'}
+)
+export function ownerRoomExperiment(p:Pack,page:string,reader:string,actor:Participant,op:ExperimentOperation) {
+  p.tx(()=>{
+    const {member}=requireRoomOwner(p,actor,page,op.revision)
+    const prior=p.rows('select evidence,proposal,task from watering_experiments where page=? and source=?',page,op.source)[0]
+    const current=experimentEvidence(p,page,op.source)
+    if (op.action==='saveExperiment') {
+      const {bottleneck,experiment,suggestedOwner,success}=op
+      if ([bottleneck,experiment,suggestedOwner,success].some(text=>scrub(text)!==text)) throw Error('Remove sensitive text')
+      const proposal=JSON.stringify({bottleneck,experiment,suggestedOwner,success})
+      if (prior) {
+        if (prior.proposal!==proposal || prior.evidence!==op.evidence) throw Error('A proposal was already saved')
+        return
+      }
+      if (current?.version!==op.evidence) throw Error('The assignment evidence changed')
+      p.run('insert into watering_experiments(source,page,evidence,proposal) values(?,?,?,?)',op.source,page,op.evidence,proposal)
+      return
+    }
+    if (!prior) throw Error('Save a proposal before starting work')
+    if (prior.evidence!==op.evidence) throw Error('The assignment evidence changed')
+    if (prior.task) return
+    if (current?.version!==op.evidence) throw Error('The assignment evidence changed')
+    const {experiment}=JSON.parse(prior.proposal) as ExperimentProposal
+    // The suggestion is context, not routing authority. The current Alpha receives the reviewed request.
+    const task=createOwnerRoomTask(p,page,reader,actor.session!,member,op.revision,'experiment:'+op.source,experiment)
+    p.run('update watering_experiments set task=? where page=? and source=?',task,page,op.source)
   })
 }
 
