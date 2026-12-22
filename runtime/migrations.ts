@@ -6,6 +6,12 @@ export type Migration = {
 }
 
 export const migrations: Record<string, Migration> = {
+  'plan-step-reports': {
+    up(p) {
+      p.db.exec(`create table plan_step_reports(work text not null references page_work(id),step integer not null check(step between 1 and 24),
+        status text not null check(status in ('done','blocked','skipped')),detail text not null,segment text not null,at integer not null,primary key(work,step))`)
+    },
+  },
   'restart-interruptions': {
     up(p) {
       p.db.exec(`create table restart_interruptions(task text not null references tasks, epoch integer not null,

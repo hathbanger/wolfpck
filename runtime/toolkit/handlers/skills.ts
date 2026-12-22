@@ -5,6 +5,7 @@ import { nominateSkill } from '../../workshop/skill-nominations.ts'
 import { usageEvidence } from '../../workshop/activity.ts'
 import { draftScoutSkill } from '../../workshop/skill-scout.ts'
 import { searchBirdSkills } from '../integrations.ts'
+import { recordPlanStep } from '../../plan-execution.ts'
 import { reportRunbookStep } from '../../library-runs.ts'
 import { readSkill, recordOutcome, skillCatalog } from '../../workshop/skills.ts'
 import { scrub, deny, KitError } from '../contracts.ts'
@@ -85,6 +86,10 @@ export const skillsHandlers = {
   'sessions.inspect': sessionsInspectTool,
   'skills.propose': skillsProposeTool,
   'skills.nominate': skillsNominateTool,
+  'wolfplan.report': async ({ p, c, a, result }) => {
+    result.data = recordPlanStep(p, c.planReportTask!, c.run, a.step, a.status, a.detail)
+    result.summary = 'Recorded Wolfplan step ' + a.step + '.'
+  },
   'runbook.report': runbookReportTool,
   'skills.list': skillsListTool,
   'skills.discover_public': skillsDiscoverPublicTool,

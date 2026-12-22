@@ -11,7 +11,8 @@ import { createPersonInvite,claimPersonInvite,reviewPerson,peopleDirectory,selfD
 import { pageAccessFor,publishPage,setPageAccess } from '../runtime/pages.ts'
 import { allows,type Viewer } from '../runtime/page-access.ts'
 import { viewerAuthStore } from '../server/viewer-auth/store.ts'
-import { agentPrincipal } from '../runtime/toolkit/host.ts'
+import { mobileReports } from '../runtime/mobile-reports.ts'
+import { agentPrincipal,invoke } from '../runtime/toolkit/host.ts'
 import { sessionAllows } from '../runtime/toolkit/contracts.ts'
 import { wateringHoleCommand } from '../runtime/watering-hole.ts'
 import { operatorRoom } from '../runtime/page-interactions.ts'
@@ -157,11 +158,12 @@ test('Wolfplan reconciles a lost start across reload and storage reopen without 
       assert.ok(el,`Rendered control: ${name}`)
       return el
     }
-    return {start:element('start'),work:element('work'),status:element('start-status'),poll:()=>tick?.(),resume:()=>show?.({persisted:true})}
+    return {start:element('start'),work:element('work'),execution:element('execution-summary'),status:element('start-status'),poll:()=>tick?.(),resume:()=>show?.({persisted:true})}
   }
 
   const initial=await open({dropStart:true})
   assert.equal(initial.start.hidden,false)
+  assert.match(initial.execution.textContent,/No run recorded/)
   initial.start.onclick?.()
   await setImmediate()
   assert.ok(replay)
@@ -186,6 +188,7 @@ test('Wolfplan reconciles a lost start across reload and storage reopen without 
   assert.deepEqual(actions.slice(beforeReload),['read'])
   assert.match(restored.work.children[0].textContent,new RegExp(` · ${taskState} · .* Assignment ${task}$`))
   assert.equal(restored.start.hidden,true)
+  assert.match(restored.execution.textContent,/No step results yet/)
   const retry=await request(`${path}/interact`,owner,replay)
   assert.equal(retry.status,200)
   assert.equal(JSON.parse(retry.body).work[0].task,task)
@@ -226,6 +229,48 @@ test('Wolfplan reconciles a lost start across reload and storage reopen without 
   assert.equal((await request(`${path}/interact`,owner,replay)).status,403)
   assert.equal(pack.one("select count(*) n from page_work where kind='start'").n,1)
   assert.equal(pack.one('select count(*) n from tasks').n,1)
+})
+
+test('Wolfplan tracks explicit step evidence on the owner page and Work card only',async t=>{
+  const {p,owner,guest,plan,call,link}=fixture(t)
+  const before=await call(owner,{action:'read'})
+  assert.equal(before.execution.summary,'No run recorded')
+  await call(owner,{action:'start',key:uuid(),revision:before.revision})
+  const id=dispatchPlan(p)
+  assert.ok(id)
+  const task=p.claim()!
+  assert.equal(task.id,id)
+  const segment=uuid()
+  p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',segment,task.thread,task.id,'{}')
+  const principal=agentPrincipal(p,task,segment)
+  assert.ok(sessionAllows(principal,'wolfplan.report'))
+  const card=()=>mobileReports([p],true).find(row=>row.id===plan)!.execution!
+  assert.equal(card().steps[0].status,'unreported')
+  for(const status of ['blocked','done','done']){
+    const result=await invoke(p,principal,'wolfplan.report',{step:1,status,detail:'Checked the onboarding document.'})
+    assert.equal(result.outcome,'ok',JSON.stringify(result))
+  }
+  p.finish(task,'completed')
+  const update=p.event(task.thread,id,task.owner,'text',{text:'Verified the signed build on the test phone.'})
+  const execution=card()
+  assert.equal(execution.summary,'1 of 1 steps done')
+  assert.equal(execution.runs[0].state,'completed')
+  assert.equal(execution.steps[0].detail,'Checked the onboarding document.')
+  assert.equal(p.rows('select * from plan_step_reports').length,1)
+  assert.deepEqual((await call(owner,{action:'read'})).execution,execution)
+  link(guest)
+  assert.equal((await call(guest,{action:'read'})).execution,undefined)
+  p.run('delete from plan_step_reports')
+  assert.equal(card().summary,'View completed run')
+  assert.equal(card().runs[0].lastUpdate,'Verified the signed build on the test phone.')
+  p.run('insert into hidden_messages(event) values(?)',update)
+  assert.equal(card().summary,'No step results yet')
+  assert.equal(card().runs[0].lastUpdate,undefined)
+  assert.equal(card().runs[0].state,'completed')
+  await call(guest,{action:'code',due:Date.now()+10000,revision:before.revision,text:'A private scheduled request',key:uuid()})
+  assert.equal(card().runs.length,1)
+  assert.equal((await call(owner,{action:'read'})).execution.runs.length,1)
+
 })
 
 test('Start plan binds the reviewed lead, schedules one actual task, and restricts every tool session',async t=>{

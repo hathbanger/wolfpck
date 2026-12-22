@@ -21,10 +21,12 @@ export function discussion(page: Page) {
       <h2>Run this plan</h2><p id="wp-owner"></p>
       <button type="button" class="wp-primary" id="wp-start" hidden>Start plan</button>
       <div id="wp-work" role="status"></div>
+      <details id="wp-execution" hidden><summary id="wp-execution-summary">Step results</summary><div id="wp-run-updates"></div><ol id="wp-execution-steps"></ol></details>
       <p class="wp-note" id="wp-start-status" role="status"></p>
       <details hidden id="wp-code"><summary>Schedule code changes</summary>
         <form id="wp-schedule"><label>Local edits for review<textarea maxlength="2000" rows="3" required></textarea></label>
         <label>Start time on this device<input type="datetime-local" required></label>
+        <p class="wp-note">Step results reported by the assigned wolf are visible to the Pack owner.</p>
         <button>Schedule changes</button></form>
       </details>
     </section>`:''}
@@ -217,7 +219,23 @@ export const participationScript = `
       }
     }
     if(start){
-      byId('launch').hidden=!data.work?.length && !has(data,'start') && !has(data,'code')
+      byId('launch').hidden=!data.execution && !data.work?.length && !has(data,'start') && !has(data,'code')
+      const execution=byId('execution')
+      execution.hidden=!data.execution
+      if(data.execution){
+        byId('execution-summary').textContent=data.execution.summary==='View completed run'?'View completed run':'Step results · '+data.execution.summary
+        byId('run-updates').replaceChildren(...data.execution.runs.filter(run=>run.lastUpdate).map(run=>{
+          const section=make('div','')
+          section.append(make('strong','Completed run · '+run.lead),make('p',run.lastUpdate))
+          return section
+        }))
+        byId('execution-steps').replaceChildren(...data.execution.steps.map(step=>{
+          const item=make('li',step.label)
+          const status=step.status==='unreported'?'No result recorded':step.status[0].toUpperCase()+step.status.slice(1)
+          item.append(make('p',[status,step.lead,step.detail].filter(Boolean).join(' · ')))
+          return item
+        }))
+      }
       start.hidden=!has(data,'start') || !data.lead || data.work?.some(w=>w.kind==='start' && w.state!=='blocked')
       start.disabled=false
       planNotice.textContent=''
@@ -350,6 +368,9 @@ export const participationScript = `
         timer=undefined
         state=undefined
         byId('work')?.replaceChildren()
+        byId('execution-steps')?.replaceChildren()
+        byId('run-updates')?.replaceChildren()
+        if(byId('execution')) byId('execution').hidden=true
         if(planNotice) planNotice.textContent=''
         transcript.replaceChildren()
         stream.replaceChildren()

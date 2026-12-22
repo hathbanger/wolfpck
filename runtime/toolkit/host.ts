@@ -477,7 +477,8 @@ export function agentPrincipal(
   const chiefReadOnly = p.rows(`select json_extract(e.body,'$.chiefReadOnlyScope') scope from events e
     join tasks t on t.id=e.task where t.root=? and e.author='system' and e.kind='text'
       and json_extract(e.body,'$.chiefAssignment')=? and json_extract(e.body,'$.chiefReadOnly')=1 limit 1`,c.root,c.root)[0]
-  const planWork=p.rows('select kind from page_work where root=?',c.root)[0]?.kind
+  const planRow=p.rows(`select w.kind,w.task,w.member,json_type(g.body,'$.plan') plan from page_work w join pages g on g.token=w.page where w.root=?`,c.root)[0]
+  const planWork=planRow?.kind
   const workshopModelReview = !!c.parent && !!nativeModelReview(p, c.id)
   const scope = strictestReadOnlyScope(
     workshopModelReview ? 'task' : undefined,
@@ -490,6 +491,7 @@ export function agentPrincipal(
     !!p.rows("select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.groupCheckIn')=1",c.id).length ||
     !!p.rows('select 1 from consultation_steps where child=? and read_only=1',c.id).length
   return {
+    planReportTask: planRow?.plan === 'object' && planRow.task === c.id && planRow.member === c.owner ? c.id : undefined,
     planWork, xBrowserHandoff, explicitNativeX, nativeXLead, nativeXHandoff,
     windowPilot: !chiefFromConnector && requestsWindowPilot(String(task.input ?? '')),
     chiefStaff:chief,

@@ -48,6 +48,21 @@ public struct MobileReport: Decodable, Identifiable, Sendable {
     public let thread: String?
     public let url: URL?
     public let restricted: Bool?
+    public struct Execution: Decodable, Sendable {
+        public struct Step: Decodable, Sendable {
+            public let label, status: String
+            public let detail, lead: String?
+        }
+        public struct Run: Decodable, Sendable {
+            public let kind, lead, state: String
+            public let lastUpdate: String?
+            public let at: Double
+        }
+        public let summary: String
+        public let steps: [Step]
+        public let runs: [Run]
+    }
+    public let execution: Execution?
     public let viewCount: Int?
     public let category: String?
     public var librarySection: String { category ?? (kind == "page" ? "page" : "report") }

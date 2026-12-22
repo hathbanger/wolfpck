@@ -7,6 +7,7 @@ import { pageAccessFor,publishPage, type PageBody } from './pages.ts'
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { planProfile,claimedIdentities } from './people.ts'
 import { roomSchema,roomActions,manageRoom,resolveSeat,agentOperations } from './page-rooms.ts'
+import { planExecution } from './plan-execution.ts'
 import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,startOwnerRoomWork,requirePlanGrant,pageWorkSchema,type Participant } from './page-work.ts'
 import type { AgentIdentity } from './extensions/api.ts'
 import { roomHasReaders,shareRoomResult } from './watering-work.ts'
@@ -292,6 +293,7 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
       ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page)})}),
     confidential:body.confidential ?? (body.plan!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
     room:room && {...room,messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
+    ...(identity.owner && body.plan && {execution:planExecution(p,page,revision,body.plan.steps,reader)}),
     ...(body.plan && {grants:profile.grants,work:planWork(p,page,reader,revision,profile.grants.includes('start')),deliveries})}
   if (!body.poll) return result
   const vote=op.action==='vote'||op.action==='close' ? op : {action:'read' as const}

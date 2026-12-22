@@ -33,6 +33,7 @@ export type Principal = {
   guard: () => void
   contextSection?: (section: string) => string | undefined
   audience: string[]
+  planReportTask?: string
   runbookTask?: string
   appDraft?: string
   care?: { watch: string; url: string; task: string }
@@ -241,9 +242,15 @@ const modelReviewTools = new Set<ToolId>(['toolkit.list', 'toolkit.check'])
 export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (
     c.planWork &&
-    !['toolkit.list', 'toolkit.check', 'knowledge.guide', 'knowledge.search', 'source.read', 'code.inspect'].includes(
-      t,
-    ) &&
+    ![
+      'toolkit.list',
+      'toolkit.check',
+      'knowledge.guide',
+      'knowledge.search',
+      'source.read',
+      'code.inspect',
+      'wolfplan.report',
+    ].includes(t) &&
     !(c.planWork === 'code' && t === 'workspace.edit')
   )
     return false
@@ -643,6 +650,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     )
   if (t === 'builders.list')
     return c.actor === 'agent' && c.privateAccess && !c.reviewId && !c.care && !c.monitorAssist && !c.appDraft
+  if (t === 'wolfplan.report') return c.actor === 'agent' && !!c.planReportTask && !!c.planWork
   if (t === 'runbook.report') return c.actor === 'agent' && !!c.runbookTask && c.privateAccess
   if (t === 'skills.discover_public' || t === 'bird.search' || t === 'skills.scout_draft')
     return (

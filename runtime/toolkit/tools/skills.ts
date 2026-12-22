@@ -44,6 +44,20 @@ export const skillsTools = {
     ),
     z.object({ review: str, task: str }),
   ),
+  'wolfplan.report': defineTool(
+    tool(
+      'Library',
+      'Wolfpack',
+      'record',
+      'Record an observed outcome for one step on this assignment’s Wolfplan. The Pack owner can see the evidence.',
+      {
+        step: z.number().int().min(1).max(24),
+        status: z.enum(['done', 'blocked', 'skipped']),
+        detail: z.string().trim().min(1).max(700),
+      },
+    ),
+    object,
+  ),
   'runbook.report': defineTool(
     tool('Library', 'Wolfpack', 'record', 'Record the observed result of one numbered step in your assigned runbook.', {
       step: z.number().int().positive(),

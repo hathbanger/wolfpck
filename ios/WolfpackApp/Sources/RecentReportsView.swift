@@ -7,6 +7,7 @@ struct RecentReportsView: View {
     let client: WolfpackClient
     let palette: WolfpackPalette
     @State private var reader: MobileReport?
+    @State private var plan: MobileReport?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -14,11 +15,62 @@ struct RecentReportsView: View {
             shelf("Reports", systemImage: "chart.bar.doc.horizontal", category: "report")
             shelf("Plans", systemImage: "checklist", category: "plan")
         }
+        .sheet(item: $plan) { report in
+            if let execution = report.execution {
+                let showRunFirst = execution.runs.contains { $0.lastUpdate != nil } && execution.steps.allSatisfy { $0.status == "unreported" }
+                NavigationStack {
+                    List {
+                        Section {
+                            Text(report.title).font(.headline)
+                            Text(showRunFirst ? "No individual step results were recorded." : execution.summary)
+                            if let url = report.url {
+                                Link(destination: url) { Label("Open Wolfplan", systemImage: "arrow.up.right.square") }
+                            }
+                        }
+                        if showRunFirst { runHistory(execution.runs) }
+                        Section("Steps") {
+                            ForEach(execution.steps.indices, id: \.self) { i in
+                                let step = execution.steps[i]
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("\(i + 1). " + step.label)
+                                    Text(step.status == "unreported" ? "No result recorded" : step.status.capitalized)
+                                        .font(.caption.weight(.semibold))
+                                    if let detail = step.detail {
+                                        Text([step.lead, detail].compactMap { $0 }.joined(separator: " · ")).font(.subheadline)
+                                    }
+                                }
+                            }
+                        }
+                        if !showRunFirst { runHistory(execution.runs) }
+                    }
+                    .navigationTitle("Plan execution").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { plan = nil } } }
+                }.tint(palette.accent)
+            }
+        }
         .sheet(item: $reader) { report in
             NavigationStack {
                 WorkReportReader(report: report, client: client, palette: palette)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { reader = nil } } }
             }.tint(palette.accent)
+        }
+    }
+
+    @ViewBuilder private func runHistory(_ runs: [MobileReport.Execution.Run]) -> some View {
+        if !runs.isEmpty {
+            Section("Recent assignments") {
+                ForEach(runs.indices, id: \.self) { i in
+                    let run = runs[i]
+                    VStack(alignment: .leading) {
+                        Text((run.kind == "start" ? "Plan review" : "Code changes") + " · " + run.state.replacingOccurrences(of: "_", with: " ").capitalized)
+                        Text(run.lead + " · " + Date(timeIntervalSince1970: run.at / 1000).formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let update = run.lastUpdate {
+                            Text(update).font(.subheadline).textSelection(.enabled).padding(.top, 4)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -33,14 +85,29 @@ struct RecentReportsView: View {
         } else {
             WorkShelf(title: title, systemImage: systemImage, rows: items, id: \.scopedID, palette: palette) { report, _ in
                 if let url = report.url {
-                    HStack(alignment: .top, spacing: 4) {
-                        Link(destination: url) { label(report) }
-                        Menu {
-                            ShareLink(item: url) { Label("Share link", systemImage: "square.and.arrow.up") }
-                            Button("Copy link", systemImage: "link") { UIPasteboard.general.url = url }
-                        } label: {
-                            Image(systemName: "ellipsis").frame(width: 44, height: 44)
-                        }.accessibilityLabel("Options for " + report.title)
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .top, spacing: 4) {
+                            if report.execution != nil {
+                                Button { plan = report } label: { label(report) }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("open-plan-" + report.id)
+                            } else {
+                                Link(destination: url) { label(report) }
+                            }
+                            Menu {
+                                ShareLink(item: url) { Label("Share link", systemImage: "square.and.arrow.up") }
+                                Button("Copy link", systemImage: "link") { UIPasteboard.general.url = url }
+                            } label: {
+                                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                            }.accessibilityLabel("Options for " + report.title)
+                        }
+                        if let execution = report.execution {
+                            Button { plan = report } label: {
+                                Label(execution.summary, systemImage: "checklist")
+                                    .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                            }
+                            .accessibilityLabel("Plan execution: " + execution.summary)
+                        }
                     }
                     .contextMenu { ShareLink(item: url) { Label("Share link", systemImage: "square.and.arrow.up") } }
                 } else {

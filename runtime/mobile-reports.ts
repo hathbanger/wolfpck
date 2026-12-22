@@ -1,6 +1,9 @@
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { effectiveAccess } from './page-access.ts'
 import { packPageAccess, pageLinks } from './pages.ts'
+import { planExecution } from './plan-execution.ts'
+import { pageBody } from './page-schema.ts'
+import { pageRevision } from './page-identity.ts'
 import type { Pack } from './store.ts'
 
 type Report = {
@@ -14,6 +17,7 @@ type Report = {
   at: number
   thread?: string
   url?: string
+  execution?: ReturnType<typeof planExecution>
   restricted?: boolean
 }
 
@@ -43,9 +47,19 @@ export function mobileReports(packs: Iterable<Pack>, library = false): Report[] 
         from (${candidates})) where pos<=25`
         : `${candidates} order by published desc,ordinal desc limit 25`,
     )
-    for (const row of published)
+    for (const row of published) {
+      let execution: Report['execution']
+      if (library && row.category === 'plan') {
+        const doc = p.one(
+          'select g.body,coalesce(l.member,g.member) lead from pages g left join page_leads l on l.page=g.token where g.token=?',
+          row.token,
+        )
+        const body = pageBody.parse(JSON.parse(doc.body))
+        if (body.plan) execution = planExecution(p, row.token, pageRevision(body, doc.lead), body.plan.steps)
+      }
       reports.push({
         ...pack,
+        ...(execution && { execution }),
         id: row.token,
         kind: 'page',
         ...(library && { category: row.category }),
@@ -55,6 +69,7 @@ export function mobileReports(packs: Iterable<Pack>, library = false): Report[] 
         url: pageLinks(row.token).url,
         restricted: effectiveAccess(row.access, base).mode === 'signed-in',
       })
+    }
     const privatePages =
       p.rows(`select r.id,r.created,t.thread,a.name,e.body from owner_report_pages r join tasks t on t.id=r.task
       join active_agents a on a.id=t.owner join events e on e.id=r.source
