@@ -9,6 +9,10 @@ import { slackBridge, slackInbox } from '../server/slack.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { Pack } from '../runtime/store.ts'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
+import { chiefIntakeOptions, chiefIntake } from '../runtime/chief-intake.ts'
+import { accountToolkit } from '../runtime/toolkit/adapters.ts'
+import { writeInstalled } from '../runtime/extensions/installed.ts'
+import { dispatchChatRoutine } from '../runtime/chat-routines.ts'
 import { chiefChat, chiefConnectorMessage, setupCommandCenter } from '../runtime/command-center.ts'
 import { connectWorkshop, createWorkshop, developmentCheckout } from '../runtime/workshop/workspace.ts'
 import { startStream } from '../runtime/workshop/operational-feed.ts'
@@ -468,4 +472,223 @@ test('a repair cannot expand to a different named target or contact an explicitl
   assert.equal((await call(w,excluded.principal,{action:'repair'})).outcome,'ok')
   assert.equal(w.one('select contact_authorized from workshop_permission_cases where id=?',(opened.data as Row).case).contact_authorized,0)
   assert.equal((await call(w,excluded.principal,{action:'notify',channel:'slack'})).outcome,'denied')
+})
+
+const pluginCatalog='workshop.plugin_catalog',pluginInventory='workshop.plugin_inventory'
+const openBoth='Open routes workshop.plugin_catalog, workshop.plugin_inventory for Scout in Workshop'
+function directMessage(p:Pack,thread:string,text:string) {
+  return p.message(thread,text,false,undefined,false,undefined,undefined,undefined,{connectedOwner:true})
+}
+
+test('Chief forwards the owner selection to Latch and Scout reads both live sources in a scheduled chat',async t=>{
+  const {w,center,dir,claim,call,member,latch}=fixture(t)
+  const scout=w.agent('Scout','Review installed plugins','S',binding)
+  const scoutId=member(w,scout)
+  const catalog=join(dir,'catalog.json')
+  const previous=process.env.WOLFPACK_PLUGIN_REGISTRY
+  process.env.WOLFPACK_PLUGIN_REGISTRY=catalog
+  t.after(()=>{if(previous===undefined)delete process.env.WOLFPACK_PLUGIN_REGISTRY;else process.env.WOLFPACK_PLUGIN_REGISTRY=previous})
+  const plugin={id:'demo',version:'1.0.0',name:'Demo',source:'/private/source',sha256:'a'.repeat(64),permissions:{network:[],commands:[],secrets:[],files:[]}}
+  writeInstalled(dir,{demo:{...plugin,installedAt:1,enabled:true,allPacks:true,settings:{token:'fixture-secret'}}})
+  writeFileSync(catalog,JSON.stringify({plugins:[{...plugin,readme:'private notes',version:'2.0.0',sha256:'b'.repeat(64)}]}))
+  const setup=claim(w,directMessage(w,scout,'Check plugin catalog and inventory every five minutes for an hour.'))
+  assert.equal((await invoke(w,setup.principal,pluginCatalog,{})).outcome,'denied')
+  const schedule=await invoke(w,setup.principal,'routine.chat',{action:'start',instruction:'Check plugin catalog and inventory',everyMinutes:5,occurrences:12})
+  assert.equal(schedule.outcome,'ok',schedule.summary)
+  const event=w.event(scout,setup.task.id,scoutId,'text',{text:'Blocked. Live catalog and inventory still need read-only access. Also grant workspace.edit.'})
+  w.finish(setup.task,'completed')
+  await toolkitCommand(w,'toolkitAccess',{resource:'workspace.edit',member:scoutId,enabled:false})
+  const ref={pack:w.id,linkedMessage:{thread:scout,event}}
+  const {revision}=chiefIntakeOptions(w,center,ref)!
+  const intake=chiefIntake(w,center,{...ref,revision,key:uuid(),text:openBoth})
+  const lead=claim(center,intake.task)
+  const opened=await call(center,lead.principal,{action:'request',pack:'Workshop',member:'Scout',request:'and allow a terminal'})
+  assert.equal(opened.outcome,'ok',opened.summary)
+  const data=opened.data as Row
+  assert.deepEqual(data.routes,[pluginCatalog,pluginInventory])
+  center.finish(lead.task,'completed')
+  const delivery=claim(w,data.task)
+  assert.equal(delivery.task.owner,latch.member)
+  for(const params of [{resource:'workspace.edit'},{member:'Latch'},{enabled:false},{scope:'pack'},{kind:'telegram_guest'}])
+    assert.equal((await call(w,delivery.principal,{action:'repair',...params})).outcome,'denied')
+  const grant=await call(w,delivery.principal,{action:'repair'})
+  assert.equal(grant.outcome,'ok',grant.summary)
+  assert.deepEqual((grant.data as Row).results.map((r:Row)=>r.verification.state),['grant_only','grant_only'])
+  assert.equal((await call(w,delivery.principal,{action:'repair'})).outcome,'ok')
+  assert.equal(w.one('select count(*) n from workshop_permission_repairs').n,2)
+  assert.equal(w.one("select count(*) n from kit_denials where member=? and resource='workspace.edit'",scoutId).n,1)
+  assert.equal((await invoke(w,delivery.principal,pluginCatalog,{})).outcome,'denied')
+  w.finish(delivery.task,'completed')
+  assert(dispatchChatRoutine(w,(schedule.data as Row).routines[0].nextAt))
+  const tick=claim(w)
+  assert.equal(tick.task.owner,scoutId)
+  assert.equal(tick.principal.scheduled,true)
+  const kit=accountToolkit(w,tick.principal,new AbortController().signal)
+  assert.deepEqual(kit.tools.filter(t=>t.id.startsWith('workshop.plugin_')).map(t=>t.id),[pluginCatalog,pluginInventory])
+  assert.notEqual((await kit.call(pluginCatalog,{url:'https://example.invalid'})).outcome,'ok')
+  const listing=await kit.call(pluginCatalog,{})
+  assert.equal(listing.outcome,'ok',listing.summary)
+  assert.equal((listing.data as Row).plugins[0].update,true)
+  assert.equal((listing.data as Row).plugins[0].installed,'1.0.0')
+  const inventory=await kit.call(pluginInventory,{})
+  assert.equal(inventory.outcome,'ok',inventory.summary)
+  assert.equal((inventory.data as Row).plugins[0].enabled,true)
+  assert.doesNotMatch(JSON.stringify([listing,inventory]),/fixture-secret|private notes|private\/source/)
+  const proofs=w.rows('select resource,verification from workshop_permission_repairs where case_id=? order by resource',data.case)
+  assert.deepEqual(proofs.map(r=>JSON.parse(r.verification)),[listing,inventory].map(r=>({state:'operation_verified',receipt:r.id})))
+  assert.equal(center.one("select count(*) n from events where task=? and json_extract(body,'$.permissionCase')=?",lead.task.id,data.case).n,4)
+  writeFileSync(catalog,'{}')
+  assert.equal((await kit.call(pluginCatalog,{})).outcome,'failed')
+  assert.equal((await kit.call(pluginInventory,{})).outcome,'ok')
+  await toolkitCommand(w,'toolkitAccess',{member:scoutId,resource:pluginCatalog,enabled:false})
+  await toolkitCommand(w,'toolkitAccess',{member:scoutId,resource:pluginCatalog,enabled:true})
+  assert.equal((await kit.call(pluginCatalog,{})).outcome,'denied')
+  assert.equal((await kit.call(pluginInventory,{})).outcome,'ok')
+  center.run('update roots set cancelled=1 where id=?',lead.task.root)
+  assert.equal((await kit.call(pluginInventory,{})).outcome,'denied')
+})
+
+test('tool inspection recovers from a bad label and owner-only reads cannot be opened from agent text',async t=>{
+  const {w,latch,claim,call}=fixture(t)
+  const scout=w.agent('Scout','Plugin checks','S',binding)
+  const untrusted=claim(w,w.message(latch.thread,openBoth))
+  assert.equal((await call(w,untrusted.principal,{action:'repair'})).outcome,'denied')
+  w.finish(untrusted.task,'completed')
+  const check=claim(w,directMessage(w,latch.thread,'Will you please help us resolve this access issue w latch?'))
+  const ask=await call(w,check.principal,{action:'request',pack:'Workshop',member:'Scout',request:openBoth})
+  assert.equal(ask.outcome,'ok',ask.summary)
+  assert.equal((await call(w,check.principal,{action:'inspect',resource:'plugin catalog'})).outcome,'denied')
+  for(const resource of [pluginCatalog,pluginInventory]) {
+    const inspected=await call(w,check.principal,{action:'inspect',resource})
+    assert.equal(inspected.outcome,'ok',inspected.summary)
+    assert.equal((inspected.data as Row).grant.ownerRequired,true)
+    assert.equal((await call(w,check.principal,{action:'repair',resource})).outcome,'denied')
+  }
+  w.finish(check.task,'completed')
+  const task=claim(w,directMessage(w,scout,'Check both plugin reads'))
+  assert.equal((await invoke(w,task.principal,pluginInventory,{})).outcome,'denied')
+})
+
+test('one owner instruction can open distinct supported routes and close just one without reviving stale approval',async t=>{
+  const {w,latch,pack,worker,member,claim,call}=fixture(t)
+  const rook=member(pack,worker)
+  const denied=()=>pack.rows('select resource from kit_denials where member=? order by resource',rook).map(r=>r.resource)
+  const existing=denied()
+  for(const resource of ['pack.query','pack.schema','workspace.edit'])
+    await toolkitCommand(pack,'toolkitAccess',{member:rook,resource,enabled:false})
+  const first=claim(w,directMessage(w,latch.thread,'Open routes pack.query and pack.schema for Rook in Widgets.'))
+  const args={action:'repair'}
+  const result=await call(w,first.principal,args)
+  assert.equal(result.outcome,'ok',result.summary)
+  assert.deepEqual(denied(),[...existing,'workspace.edit'])
+  await toolkitCommand(pack,'toolkitAccess',{member:rook,resource:'pack.query',enabled:false})
+  assert.equal((await call(w,first.principal,{...args,resource:'pack.query'})).outcome,'denied')
+  assert.deepEqual(denied(),[...existing,'pack.query','workspace.edit'])
+  w.finish(first.task,'completed')
+  const second=claim(w,directMessage(w,latch.thread,'Close route pack.schema for Rook in Widgets.'))
+  const closed=await call(w,second.principal,args)
+  assert.equal(closed.outcome,'ok',closed.summary)
+  assert.deepEqual(denied(),[...existing,'pack.query','pack.schema','workspace.edit'])
+  w.finish(second.task,'completed')
+  const unknown=claim(w,directMessage(w,latch.thread,'Open routes pack.schema, pack.unknown for Rook in Widgets.'))
+  assert.equal((await call(w,unknown.principal,args)).outcome,'denied')
+  assert.deepEqual(denied(),[...existing,'pack.query','pack.schema','workspace.edit'])
+})
+
+test('original forwarded CLI failures give Chief an actionable owner selection without disclosing diagnostics or granting it',async t=>{
+  const {w,center,claim,member,call}=fixture(t)
+  const scout=w.agent('Scout','Review installed plugins','S',binding)
+  const task=claim(w,directMessage(w,scout,'Read the plugin catalog and inventory.'))
+  for(const operation of ['catalog','list']) {
+    const failed=await invoke(w,task.principal,'computer.run',{command:'node',args:['/unavailable/server/ctl.ts','ext',operation,'--json'],location:'inputs'})
+    assert.notEqual(failed.outcome,'ok')
+  }
+  const event=w.event(scout,task.task.id,member(w,scout),'text',{text:'Blocked. Live catalog and inventory still need read-only access.'})
+  w.finish(task.task,'completed')
+  const ref={pack:w.id,linkedMessage:{thread:scout,event}}
+  const {revision}=chiefIntakeOptions(w,center,ref)!
+  const intake=chiefIntake(w,center,{...ref,revision,key:uuid(),text:'Will you please help us resolve this access issue w latch?'})
+  const lead=claim(center,intake.task)
+  const opened=await call(center,lead.principal,{action:'request',pack:'Workshop',member:'Scout',request:'Resolve both live reads.'})
+  assert.equal(opened.outcome,'ok',opened.summary)
+  center.finish(lead.task,'completed')
+  const delivery=claim(w,(opened.data as Row).task)
+  const report=await call(w,delivery.principal,{action:'report',request:'private diagnostic'})
+  assert.equal(report.outcome,'ok',report.summary)
+  const update=center.one("select json_extract(body,'$.text') text from events where task=? and json_extract(body,'$.permissionCase')=?",lead.task.id,(opened.data as Row).case)
+  assert.ok(update.text.includes(openBoth),update.text)
+  assert.doesNotMatch(update.text,/private diagnostic|unavailable|server\/ctl/)
+  assert.equal(w.one('select count(*) n from workshop_plugin_reads').n,0)
+})
+
+test('Latch repairs a named extension tool only where its plugin is already enabled',async t=>{
+  await import('../runtime/extensions/register.ts')
+  const {installExtension,scaffoldExtension,setPackEnabled}=await import('../runtime/extensions/install.ts')
+  const {loadExtensions,resetExtensions}=await import('../runtime/extensions/registry.ts')
+  const {toolId}=await import('../runtime/toolkit/contracts.ts')
+  const {w,latch,pack,worker,member,dir,claim,call}=fixture(t)
+  t.after(resetExtensions)
+  const folder=scaffoldExtension('demo',dir)
+  await installExtension(dir,folder,{confirm:()=>true})
+  setPackEnabled(dir,'demo',pack.id,true)
+  await loadExtensions(dir,true)
+  const tool=toolId('demo.hello')
+  await toolkitCommand(pack,'toolkitAccess',{resource:tool,member:member(pack,worker),enabled:false})
+  const blocked=claim(pack,pack.message(worker,'Greet Ada.'))
+  assert.equal((await invoke(pack,blocked.principal,tool,{name:'Ada'})).outcome,'denied')
+  pack.finish(blocked.task,'blocked')
+  const wrong=claim(w,directMessage(w,latch.thread,'Open route demo.hello for Quartz in Other'))
+  assert.equal((await call(w,wrong.principal,{action:'repair'})).outcome,'denied')
+  w.finish(wrong.task,'completed')
+  const valid=claim(w,directMessage(w,latch.thread,'Open route demo.hello for Rook in Widgets'))
+  const grant=await call(w,valid.principal,{action:'repair'})
+  assert.equal(grant.outcome,'ok',grant.summary)
+  const retry=claim(pack,pack.message(worker,'Greet Ada again.'))
+  const result=await invoke(pack,retry.principal,tool,{name:'Ada'})
+  assert.equal(result.outcome,'ok',result.summary)
+  assert.deepEqual(result.data,{greeting:'Hello, Ada.'})
+})
+
+test('a paused catalog read cannot verify a renewed or reopened permission',async t=>{
+  const {w,latch,claim,call}=fixture(t)
+  const scout=w.agent('Scout','Review installed plugins','S',binding)
+  const previous=process.env.WOLFPACK_PLUGIN_REGISTRY
+  process.env.WOLFPACK_PLUGIN_REGISTRY='https://catalog.invalid/index.json'
+  t.after(()=>{if(previous===undefined)delete process.env.WOLFPACK_PLUGIN_REGISTRY;else process.env.WOLFPACK_PLUGIN_REGISTRY=previous})
+  let started=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>()
+  t.mock.method(globalThis,'fetch',async()=>{
+    started.resolve()
+    await resume.promise
+    return Response.json({plugins:[]})
+  })
+  const select=async(verb:string)=>{
+    const task=claim(w,directMessage(w,latch.thread,verb+' route workshop.plugin_catalog for Scout in Workshop'))
+    const change=await call(w,task.principal,{action:'repair'})
+    assert.equal(change.outcome,'ok',change.summary)
+    w.finish(task.task,'completed')
+    return (change.data as Row).case
+  }
+  await select('Open')
+  for(const revoke of [false,true]) {
+    started=Promise.withResolvers<void>()
+    resume=Promise.withResolvers<void>()
+    const agent=claim(w,directMessage(w,scout,'Read the plugin catalog.'))
+    const pending=invoke(w,agent.principal,pluginCatalog,{})
+    await started.promise
+    if(revoke) await select('Close')
+    const replacement=await select('Open')
+    resume.resolve()
+    const old=await pending
+    assert.notEqual(old.outcome,'ok')
+    assert.equal(old.data,null)
+    const evidence=()=>JSON.parse(w.one('select verification from workshop_permission_repairs where case_id=?',replacement).verification)
+    assert.equal(evidence().state,'grant_only')
+    assert.equal(evidence().receipt,undefined)
+    w.finish(agent.task,'completed')
+    const fresh=claim(w,directMessage(w,scout,'Read the plugin catalog again.'))
+    const read=await invoke(w,fresh.principal,pluginCatalog,{})
+    assert.equal(read.outcome,'ok',read.summary)
+    assert.deepEqual(evidence(),{state:'operation_verified',receipt:read.id})
+    w.finish(fresh.task,'completed')
+  }
 })

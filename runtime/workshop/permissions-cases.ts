@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import type { Pack } from '../store.ts'
+import { chiefIntakeSource } from '../chief-intake.ts'
 import { chiefPrincipal } from '../command-center.ts'
 import { packAlphaContacts } from '../command-center-home.ts'
 import { storedIntakeFiles } from '../chat-uploads.ts'
@@ -12,7 +13,8 @@ import { telegramTaskScope } from '../telegram-owner.ts'
 import { currentSlackOwnerDM } from '../slack-dm.ts'
 import { slackChannelTask, slackPairedOwner } from '../slack-channel.ts'
 import { connectionRequest, connectionTarget, connectionResolution, connectedMessageResult, type ConnectionRequest } from '../connected-message-contract.ts'
-import { KitError, catalog, scrub, readOnlyEffects, type Principal, type Row } from '../toolkit/contracts.ts'
+import { isPluginRead, ownerRoutes, requestsRoutes, routeEpoch, selectedRoutes, pluginReads } from './permission-routes.ts'
+import { KitError, packTools, scrub, readOnlyEffects, type Principal, type Row } from '../toolkit/contracts.ts'
 import { permissionsResident } from './permissions-resident.ts'
 import { workshopOf, workshopPack, workshopPacks } from './workspace.ts'
 import { workshopEngineer } from './watch-engineering.ts'
@@ -64,26 +66,31 @@ export function permissionWorkIntent(p:Pack,thread:string,text:string) {
   const resident=w && permissionsResident(w)
   if (!resident) return false
   if (p===w && thread===resident.thread) return true
+  if (requestsRoutes(text)) return true
   if (packAlphaContacts(p).alpha?.thread!==thread) return false
   return /\b(?:permission|permissions|access|grant|grants|authorization|authorisation)\b/i.test(text) &&
     /\b(?:blocked|denied|fix|restore|repair|enable|disable|revoke|remove|investigate|debug|check|retry|friction|can['’]t|cannot)\b/i.test(text) ||
     /\bLatch\b/i.test(text) && /\b(?:ask|tell|have|send|route|contact|consult)\b/i.test(text)
 }
 
-export const permissionsRequestGuidance = '\nWhen permission or access friction blocks work, use workshop.permissions request to bring in the Workshop permissions specialist. Pass the affected Pack, subject and relevant evidence from the owner’s request when known. Latch can inspect actual grants, repair authorized access and verify follow-up without asking the owner to repeat the request. Use status for the tracked case. A request receipt confirms intake by Latch. Describe engineering work as assigned only when status includes an escalation receipt. An inspection-only case cannot assign engineering work. Ordinary work stays with this Pack.'
+export const permissionsRequestGuidance = '\nWhen permission or access friction blocks work, use workshop.permissions request to bring in the Workshop permissions specialist. Pass the affected Pack, subject and relevant evidence from the owner’s request when known. Latch can inspect actual grants, repair authorized access and verify follow-up without asking the owner to repeat the request. Use status for the tracked case. A request receipt confirms intake by Latch. Describe engineering work as assigned only when status includes an escalation receipt. An inspection-only case cannot assign engineering work. For Open routes or Close routes, use workshop.permissions request without resource, recipient or scope. The server binds the exact owner selection. For a live plugin catalog or installed inventory blocker, the owner can send Open routes workshop.plugin_catalog, workshop.plugin_inventory for <agent> in Workshop. Ordinary work stays with this Pack.'
 
 function install(w:Pack) {
   w.db.exec(`create table if not exists workshop_permission_cases(
     id text primary key, source_pack text not null, source_task text not null, source_thread text not null,
     source_member text not null, source_root text not null, source_event text, authority text not null,
     mode text not null, original text not null, request text not null, target_pack text,
-    recipient text, task text not null references tasks, created integer not null, target_member text, blocker text, target_resource text, target_kind text, target_change text, target_invocation text, target_scope text, target_guest_user text, target_guest_scope text, contact_authorized integer not null default 0,
+    recipient text, task text not null references tasks, created integer not null, target_member text, blocker text, target_resource text, target_routes text, target_kind text, target_change text, target_invocation text, target_scope text, target_guest_user text, target_guest_scope text, contact_authorized integer not null default 0,
     unique(source_pack,source_task));
   create table if not exists workshop_permission_repairs(
     id text primary key, case_id text not null references workshop_permission_cases,
     kind text not null, pack text not null, subject text not null, resource text not null,
     desired text not null, before_state text not null, after_state text, state text not null,
     summary text, guest_user text, guest_scope text, created integer not null, verification text);
+  create table if not exists workshop_plugin_reads(
+    member text not null references agents, resource text not null, case_id text not null references workshop_permission_cases,
+    epoch integer not null, primary key(member,resource)
+  );
   create table if not exists workshop_permission_escalations(
     case_id text primary key references workshop_permission_cases, task text not null references tasks, reason text not null
   );
@@ -95,7 +102,7 @@ function install(w:Pack) {
   );`)
   // The resident and first case schema may already have been deployed. Preserve existing receipts.
   const columns=new Set(w.rows('pragma table_info(workshop_permission_cases)').map(column=>column.name))
-  const additions:Record<string,string>={target_resource:'text',target_kind:'text',target_change:'text',target_invocation:'text',target_scope:'text',target_guest_user:'text',target_guest_scope:'text',contact_authorized:'integer not null default 0'}
+  const additions:Record<string,string>={target_resource:'text',target_routes:'text',target_kind:'text',target_change:'text',target_invocation:'text',target_scope:'text',target_guest_user:'text',target_guest_scope:'text',contact_authorized:'integer not null default 0'}
   for (const [name,definition] of Object.entries(additions)) {
     if (!columns.has(name)) w.db.exec(`alter table workshop_permission_cases add column ${name} ${definition}`)
   }
@@ -141,9 +148,32 @@ function sourceCaseValid(w:Pack,row:Row) {
   if (!source) return false
   if (row.authority==='alpha' && permissionsRole(p,source)!=='alpha') return false
   if (row.authority==='owner' && !['owner','resident'].includes(permissionsRole(p,source)??'')) return false
+  if (row.target_routes && !p.rows(`select 1 from events where id=? and author='owner' and json_extract(body,'$.text')=?
+    and (json_extract(body,'$.ownerReportAuthorized')=1 or json_extract(body,'$.nativeOwnerAnswer')=1 or json_type(body,'$.chiefIntake')='object')`,row.source_event,row.original).length) return false
   if (row.source_event && !p.rows(`select 1 from events e where e.id=? and e.task=? and e.thread=? and (e.author='owner' or e.author='system' and json_type(e.body,'$.slackRequester')='object') and e.kind='text'
     and not exists(select 1 from hidden_messages h where h.event=e.id)`,row.source_event,row.source_task,row.source_thread).length) return false
   return true
+}
+
+// A deny-list alone cannot represent an owner opt-in. A later revocation
+// increments kit_epoch, so re-enabling a general Toolkit switch cannot revive it.
+export function pluginReadGrant(w:Pack,member:string,resource:string):string|undefined {
+  if (!isPluginRead(resource) || workshopOf(w)!==w || !w.rows("select 1 from sqlite_schema where type='table' and name='workshop_plugin_reads'").length) return
+  const row=w.rows(`select c.* from workshop_plugin_reads g join workshop_permission_cases c on c.id=g.case_id
+    where g.member=? and g.resource=? and g.epoch=? and c.target_member=g.member and c.target_pack=?
+      and c.mode='repair' and c.authority='owner' and c.target_routes is not null`,member,resource,routeEpoch(w,member,resource),w.id)[0]
+  if (row && sourceCaseValid(w,row)) return row.id
+}
+
+export function recordPluginRead(w:Pack,member:string,resource:string,grant:string,receipt:string,ok:boolean) {
+  if (pluginReadGrant(w,member,resource)!==grant) return
+  const row=w.rows(`select c.*,r.id repair,r.subject from workshop_plugin_reads g join workshop_permission_cases c on c.id=g.case_id
+    join workshop_permission_repairs r on r.case_id=c.id and r.resource=g.resource
+    where g.member=? and g.resource=? and g.case_id=? and r.state='verified' and json_extract(r.verification,'$.state') in ('grant_only','blocked')`,member,resource,grant)[0]
+  if (!row) return
+  const summary=ok ? `Verified ${resource} with a live read by ${row.subject}.` : `${row.subject} has the ${resource} grant, but the live read failed. Check the plugin service before retrying.`
+  w.run('update workshop_permission_repairs set verification=?,summary=? where id=?',JSON.stringify({state:ok?'operation_verified':'blocked',receipt}),summary,row.repair)
+  sourceUpdate(w,row,'read/'+row.repair+'/'+ok,summary)
 }
 
 function sourceUpdate(w:Pack,row:Row,key:string,text:string) {
@@ -200,21 +230,36 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
   if (prior) return caseReceipt(w,prior,role==='resident')
   const resident=permissionsResident(w)
   if (!resident) return fail('Latch is not currently available in the Workshop.')
-  const event=p.rows(`select e.id,json_extract(e.body,'$.text') text from events e where e.task=? and e.thread=? and (e.author='owner' or e.author='system' and json_type(e.body,'$.slackRequester')='object') and e.kind='text'
+  const event=p.rows(`select e.id,json_extract(e.body,'$.text') text,
+      (e.author='owner' and (json_extract(e.body,'$.ownerReportAuthorized')=1 or json_extract(e.body,'$.nativeOwnerAnswer')=1 or json_type(e.body,'$.chiefIntake')='object')) authenticated
+    from events e where e.task=? and e.thread=? and (e.author='owner' or e.author='system' and json_type(e.body,'$.slackRequester')='object') and e.kind='text'
     and not exists(select 1 from hidden_messages h where h.event=e.id) order by e.rowid limit 1`,task.id,task.thread)[0]
   if (role!=='alpha' && !event) return fail('A permission request needs the original authenticated owner message.')
   const original=String(event?.text ?? task.input ?? '')
   if (!original.trim()) return fail('Supply the permission problem or the affected task.')
-  const instruction=String(a.request ?? original).trim().slice(0,4000)
+  const selection=ownerRoutes(original,role!=='alpha' && !!event?.authenticated,workshopPacks(w),w)
+  if (selection) {
+    if (a.pack && exactPack(w,a.pack)!==selection.target || a.member && memberOf(selection.target,a.member)?.id!==selection.member.id ||
+        a.resource && !selection.routes.some(route=>route.resource===a.resource) || a.scope || a.kind==='telegram_guest' || a.invocation || a.recipient ||
+        a.enabled!==undefined && a.enabled!==selection.enabled)
+      return fail('Use only the member, operations and direction selected by the owner.')
+    a={...a,pack:selection.target.id,member:selection.member.id,resource:undefined,kind:'tool',notify:false}
+  }
+  const instruction=selection ? original : String(a.request ?? original).trim().slice(0,4000)
   const hasUpload=!!event && !!p.rows(`select 1 from events where task=? and thread=? and kind='upload' and author='owner'
     and json_extract(body,'$.captionEvent')=? and not exists(select 1 from hidden_messages h where h.event=events.id) limit 1`,task.id,task.thread,event.id).length
-  const intent=permissionIntent(original,instruction,role,a,hasUpload)
+  const intent=selection ? {mayRepair:true,mayContact:false,enabled:selection.enabled,level:undefined} : permissionIntent(original,instruction,role,a,hasUpload)
   const mode=a.mode==='inspect' || readOnlyEffects(c) || !intent.mayRepair ? 'inspect' : 'repair'
   const target=a.pack ? exactPack(w,a.pack) : role==='alpha' ? p : undefined
   if (role==='alpha' && target!==p) return fail('An Alpha can request permission repairs only for its own Pack. The instance owner can route a cross-Pack case through Chief or Latch.')
   const affectedMember=a.member && target ? memberOf(target,a.member)?.id : null
   const targetKind=a.kind??(a.resource?'tool':undefined)
   const targetResource=targetKind==='telegram_guest'?'telegram.guest_access':a.resource
+  if (targetResource && targetKind==='tool') {
+    if (!target && !workshopPacks(w).some(pack=>packTools(pack).some(([id])=>id===targetResource) || pack.rows('select 1 from kit_sources where id=?',targetResource).length))
+      return fail('Choose an exact Toolkit tool or source ID, or omit resource to inspect first.')
+    if (target) toolGrant(target,affectedMember??undefined,targetResource)
+  }
   const targetChange=mode==='repair'?JSON.stringify({enabled:intent.enabled,level:intent.level??null}):null
   const contactAuthorized=mode==='repair' && intent.mayContact
   const targetScope=affectedMember?'member':a.scope==='pack'?'pack':null
@@ -232,7 +277,7 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
     let assigned=task.id
     if (role!=='resident') {
       const brief=['Permission case '+id,'Request from '+p.one('select name from pack').name+(role==='alpha'?' Alpha':' owner'),scrub(original),
-        'Specific request: '+scrub(instruction),'Inspect the actual affected Pack and permission. '+(mode==='repair'?'Repair authorized access, verify and contact the affected person when requested.':'Inspect only and report the blocker.')].join('\n\n')
+        'Specific request: '+scrub(instruction),selection && mode==='repair' ? 'The signed-in owner selected these exact routes. Call workshop.permissions repair once without resource to apply the entire selection. A local grant still needs a successful member invocation for proof.' : '', 'Inspect the actual affected Pack and permission. '+(mode==='repair'?'Repair authorized access, verify and contact the affected person when requested.':'Inspect only and report the blocker.')].filter(Boolean).join('\n\n')
       w.run('insert into roots(id,objective,read_only_scope) values(?,?,?)',id,brief,mode==='inspect'?'task':null)
       assigned=w.task(id,resident.member,resident.thread,brief)
       const origin=w.event(resident.thread,assigned,'system','text',{text:brief,permissionCase:id})
@@ -244,6 +289,7 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
     }
     w.run(`insert into workshop_permission_cases(id,source_pack,source_task,source_thread,source_member,source_root,source_event,authority,mode,original,request,target_pack,recipient,task,created,target_member,target_resource,target_kind,target_change,target_invocation,target_scope,contact_authorized) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,p.id,task.id,task.thread,task.owner,task.root,event?.id??null,
       role==='alpha'?'alpha':'owner',mode,scrub(original),scrub(instruction),target?.id??null,a.recipient??null,assigned,Date.now(),affectedMember??null,targetResource??null,targetKind??null,targetChange,a.invocation??null,targetScope,Number(contactAuthorized))
+    if (selection) w.run('update workshop_permission_cases set target_routes=? where id=?',JSON.stringify(selection.routes),id)
     return caseReceipt(w,w.one('select * from workshop_permission_cases where id=?',id),role==='resident')
   })
 }
@@ -289,7 +335,37 @@ function retryReceipt(w:Pack,row:Row,sent:Row) {
 }
 
 // Only verified case fields belong in a requester update. The blocker itself is a private diagnostic.
-function blockerStatus(mode:unknown,assigned:boolean,notification?:Row) {
+function suggestedPluginRoutes(w:Pack,row:Row) {
+  // A forwarded failure identifies what the owner can approve. Neither the
+  // quoted prose nor a failed command grants a tool.
+  if (row.authority!=='owner' || row.target_routes || row.target_pack!==w.id || !row.target_member || !row.source_event) return
+  const p=workshopPack(w,row.source_pack)
+  if (!p || p===w) return
+  let source
+  try {source=chiefIntakeSource(p,[w],{event:row.source_event})} catch {return}
+  const failures=w.rows(`select a.name,i.input from events e join active_agents a on a.id=e.author
+    join segments s on s.task=e.task and s.thread=e.thread join kit_activity k on k.run=s.id and k.member=e.author
+    join toolkit_failure_inputs i on i.invocation=k.id where e.id=? and e.thread=? and e.author=?
+    and k.tool='computer.run' and k.outcome in ('denied','failed')`,source.event,source.thread,row.target_member)
+  const commands=new Set(failures.flatMap(({input})=>{
+    try {
+      const {command,args}=JSON.parse(input)
+      if (command==='node' && Array.isArray(args) && args.length===4 && /(?:^|\/)server\/ctl\.ts$/.test(args[0]) &&
+        args[1]==='ext' && args[3]==='--json') return [args[2]]
+    } catch { /* Truncated evidence cannot identify the command. */ }
+    return []
+  }))
+  const routes=pluginReads.filter((_,index)=>commands.has(index===0?'catalog':'list'))
+  if (!routes.length) return
+  const name=failures[0].name
+  const member=/^[a-z][a-z0-9_-]*$/i.test(name)?name:row.target_member
+  return 'The plugin CLI read failed. To authorize the read-only tools, send Chief or Latch this message.\n\nOpen routes '+routes.join(', ')+' for '+member+' in Workshop'
+}
+
+function blockerStatus(w:Pack,row:Row,assigned:boolean,notification?:Row) {
+  const suggestion=!assigned && row.mode==='repair' && !notification && suggestedPluginRoutes(w,row)
+  if (suggestion) return suggestion
+  const mode=row.mode
   const next=assigned ? 'Workshop engineering has an assignment for this blocker.'
     : mode==='inspect' ? 'Inspection only. If a fix is needed, ask the Workshop Alpha to assign it.'
     : 'The permission case is blocked. Ask Latch to review the next step.'
@@ -307,7 +383,7 @@ function caseReceipt(w:Pack,row:Row,internal=true) {
   const escalation=w.rows('select e.task,e.reason,t.state from workshop_permission_escalations e join tasks t on t.id=e.task where e.case_id=?',row.id)[0]
   const sent=w.rows('select * from workshop_permission_notifications where case_id=?',row.id)[0]
   const retry=sent && retryReceipt(w,row,sent)
-  return {case:row.id,task:row.task,state:task?.state??'unavailable',pack:row.target_pack,mode:row.mode,authority:row.authority,request:row.request,repairs,blocker:row.blocker ? (internal ? row.blocker : blockerStatus(row.mode,!!escalation,sent)) : undefined,
+  return {case:row.id,task:row.task,state:task?.state??'unavailable',pack:row.target_pack,mode:row.mode,authority:row.authority,request:row.request,...(row.target_routes && {routes:selectedRoutes(row).map(route=>route.resource),member:row.target_member}),repairs,blocker:row.blocker ? (internal ? row.blocker : blockerStatus(w,row,!!escalation,sent)) : undefined,
     ...(escalation && {escalation:internal ? escalation : {task:escalation.task,state:escalation.state}}),
     ...(sent && {notification:{recipient:sent.recipient,state:sent.state,receipt:sent.receipt,reference:sent.reference,reason:sent.reason,retryObserved:!!retry,retry}})}
 }
@@ -343,7 +419,7 @@ function corroborateTool(w:Pack,row:Row,target:Pack,resource:string,member:Row|u
   const exactResource=namedRecipient(directive,resource)||typeof before.label==='string' && namedRecipient(directive,before.label)
   const uniqueMember=member&&exactMember&&workshopPacks(w).reduce((count,pack)=>count+pack.rows('select id from active_agents where name=? collate nocase',member.name).length,0)===1
   const packNamed=row.authority==='alpha' || uniqueMember || namedRecipient(directive,target.id)||namedRecipient(directive,String(target.one('select name from pack').name))
-  const namedResources=Object.keys(catalog).filter(id=>namedRecipient(directive,id))
+  const namedResources:string[]=packTools(target).map(([id])=>id).filter(id=>namedRecipient(directive,id))
   if (namedResources.length && !namedResources.includes(resource) || excludedName(directive,resource)) return fail('The authenticated request names a different permission operation.')
   if (exactMember && exactResource && packNamed) return
   const failure=grantFailures(target,resource,member?.id).find(f=>f.kind==='grant'&&(!row.target_invocation||f.id===row.target_invocation))
@@ -396,7 +472,7 @@ function failureEvidence(w:Pack,row:Row,target:Pack,resource:string,member:strin
   const failures=grantFailures(target,resource,member)
   const selected=row.target_invocation ? failures.find(f=>f.id===row.target_invocation) : failures[0]
   if (!selected) return {state:'grant_only',reason:'No matching blocked invocation was recorded. The original operation is awaiting a retry.'}
-  if (!row.target_invocation) w.run('update workshop_permission_cases set target_invocation=? where id=? and target_invocation is null',selected.id,row.id)
+  if (!row.target_invocation && !row.target_routes) w.run('update workshop_permission_cases set target_invocation=? where id=? and target_invocation is null',selected.id,row.id)
   if (selected.kind!=='grant') return {state:'blocked',invocation:selected.id,kind:selected.kind,reason:selected.detail??'The recorded failure is outside the local grant.'}
   return verify(target,resource,member,selected.id,repairAt)
 }
@@ -408,13 +484,14 @@ function bindGuest(w:Pack,row:Row,guest:ReturnType<typeof inspectPermissionGuest
 }
 
 function toolGrant(p:Pack,member:string|undefined,resource:string) {
-  const tool=Object.hasOwn(catalog,resource)
+  const tool=packTools(p).some(([id])=>id===resource)
   const source=!tool && p.rows('select id,label,owner,state from kit_sources where id=?',resource)[0]
   if (!tool && !source) return fail('Choose a supported Toolkit tool or the exact mounted source ID.')
   if (source && (!member || source.owner && source.owner!==member)) return fail('That private source does not belong to the requested member. Share an authorized source instead.')
   const packDisabled=tool && !!p.rows('select 1 from kit_disabled where tool=?',resource).length
   const memberDenied=!!member && !!p.rows('select 1 from kit_denials where member=? and resource=?',member,resource).length
-  return {packDisabled,memberDenied,enabled:!packDisabled&&!memberDenied, ...(source && {sourceState:source.state,label:source.label})}
+  const ownerRequired=isPluginRead(resource) && (!member || !pluginReadGrant(p,member,resource))
+  return {packDisabled,memberDenied,enabled:!packDisabled&&!memberDenied&&!ownerRequired,...(ownerRequired && {ownerRequired}), ...(source && {sourceState:source.state,label:source.label})}
 }
 
 function grantFailures(p:Pack,resource:string,member?:string):Row[] {
@@ -432,6 +509,7 @@ async function repairCase(w:Pack,row:Row,c:Principal,a:Row,target:Pack,change:Re
   a={...a,enabled}
   const kind=a.kind??'tool'
   let subject:string,resource:string,before:Row,after:Row,guestUser:string|undefined,guestScope:string|undefined,summary:string
+  if (row.target_routes && kind!=='tool') return fail('Only the selected tool routes are authorized.')
   if (kind==='telegram_guest') {
     a={...a,recipient:a.recipient??row.recipient}
     if (!a.recipient) return fail('Choose the affected verified Telegram person or account.')
@@ -470,26 +548,37 @@ async function repairCase(w:Pack,row:Row,c:Principal,a:Row,target:Pack,change:Re
   resource=a.resource??row.target_resource
   if (!resource) return fail('Choose the blocked Toolkit tool or source.')
   const member=bindMember(w,row,target,a.member)
-  pinOperation(w,row,a,kind,resource,member?.id)
-  if (!member && !Object.hasOwn(catalog,resource)) return fail('Choose the affected member for a source permission.')
+  const selected=selectedRoutes(row).find(route=>route.resource===resource)
+  if (row.target_routes && (!selected || !member || a.scope || a.invocation || enabled!==authorized.enabled))
+    return fail('This change is outside the owner’s route selection.')
+  if (isPluginRead(resource) && !selected) return fail('The owner must select the exact read routes. Send Open routes workshop.plugin_catalog, workshop.plugin_inventory for <agent> in Workshop.')
+  if (!member && !packTools(target).some(([id])=>id===resource)) return fail('Choose the affected member for a source permission.')
   if (target===w && member?.id===c.member && !row.original.toLowerCase().includes(resource.toLowerCase())) return fail('A change to Latch’s own access must name that operation in the owner request.')
   subject=member?.name??'Pack';before=toolGrant(target,member?.id,resource)
   if (enabled && member && before.packDisabled) return {verified:false,blocker:'The operation is disabled for this Pack. A separate Pack-wide request is required before changing other agents’ effective access.',before}
   const desired=JSON.stringify({enabled,member:member?.id??null})
   const id=stableId(['permission-repair',row.id,kind,target.id,member?.id??null,resource,enabled])
   const prior=w.rows('select * from workshop_permission_repairs where id=?',id)[0]
-  const matches=(state:Row)=>member ? state.memberDenied!==enabled : state.packDisabled!==enabled
-  if (!matches(before)) corroborateTool(w,row,target,resource,member,before)
+  const matches=(state:Row)=>member ? state.memberDenied!==enabled && (!enabled || !state.ownerRequired) : state.packDisabled!==enabled
+  if (selected && (enabled || !matches(before)) && selected.epoch!==routeEpoch(target,member!.id,resource)) return fail('Access changed after this request. Ask the owner for a fresh route selection.')
+  if (!selected && !matches(before)) corroborateTool(w,row,target,resource,member,before)
+  if (!selected) pinOperation(w,row,a,kind,resource,member?.id)
   if (prior?.state==='verified' && matches(before)) return {repair:id,verified:true,summary:prior.summary,before:JSON.parse(prior.before_state),after:before,verification:prior.verification&&JSON.parse(prior.verification)}
   w.run('insert or ignore into workshop_permission_repairs(id,case_id,kind,pack,subject,resource,desired,before_state,after_state,state,summary,guest_user,guest_scope,created) values(?,?,?,?,?,?,?,?,null,\'pending\',null,null,null,?)',id,row.id,kind,target.id,subject,resource,desired,JSON.stringify(before),Date.now())
   c.guard()
   if (!sourceCaseValid(w,row)) return fail('The requesting owner or Alpha is no longer authorized.')
   if (!matches(before)) await change(target,{resource,member:member?.id,enabled})
+  if (selected && isPluginRead(resource) && enabled) {
+    c.guard()
+    if (!sourceCaseValid(w,row) || selected.epoch!==routeEpoch(target,member!.id,resource)) return fail('The route selection is no longer current.')
+    w.run('insert or replace into workshop_plugin_reads values(?,?,?,?)',member!.id,resource,row.id,selected.epoch)
+  }
   after=toolGrant(target,member?.id,resource)
   if (!matches(after)) return fail('The permission change did not verify. Read the current grant before retrying.')
   const initial=JSON.parse(w.one('select before_state from workshop_permission_repairs where id=?',id).before_state)
   summary=matches(initial) ? `${subject} already had the requested ${resource} permission state. Investigate the original blocked operation.` : `Verified ${subject} ${enabled ? 'has' : 'does not have'} the ${resource} ${member?'member':'Pack'} grant in ${target.one('select name from pack').name}. ${enabled?'The affected work should retry through its normal entry point.':''}`.trim()
-  const verification=enabled ? failureEvidence(w,w.one('select * from workshop_permission_cases where id=?',row.id),target,resource,member?.id,verify,w.one('select created from workshop_permission_repairs where id=?',id).created) : {state:'revoked'}
+  const verification=!enabled ? {state:'revoked'} : isPluginRead(resource) ? {state:'grant_only',reason:'Awaiting a live read by the selected member.'}
+    : failureEvidence(w,w.one('select * from workshop_permission_cases where id=?',row.id),target,resource,member?.id,verify,w.one('select created from workshop_permission_repairs where id=?',id).created)
   if (verification.state==='blocked') summary+=' Remaining blocker: '+verification.reason
   w.run("update workshop_permission_repairs set state='verified',after_state=?,summary=?,verification=? where id=?",JSON.stringify(after),summary,JSON.stringify(verification),id)
   sourceUpdate(w,row,id,summary)
@@ -652,7 +741,7 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
     w.run('update workshop_permission_cases set blocker=? where id=?',reason,row.id)
     const assigned=w.rows('select 1 from workshop_permission_escalations where case_id=?',row.id).length>0
     const notification=w.rows('select state from workshop_permission_notifications where case_id=?',row.id)[0]
-    const status=blockerStatus(row.mode,assigned,notification)
+    const status=blockerStatus(w,row,assigned,notification)
     sourceUpdate(w,row,'blocker/'+status,status)
     return caseReceipt(w,w.one('select * from workshop_permission_cases where id=?',row.id))
   }
@@ -667,10 +756,21 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
       w.run('update workshop_permission_cases set recipient=? where id=? and recipient is null',recipient,row.id)
       return {case:row.id,person:guest.recipient,agent:guest.agent,permission:guest.after}
     }
-    if (!a.resource) return {case:row.id,pack:target.one('select name from pack').name,agents:target.rows('select id,name from active_agents order by name'),sources:target.rows('select id,label,state from kit_sources where owner is null')}
+    if (!a.resource) return {case:row.id,routes:packTools(target).map(([id])=>id).filter(id=>!isPluginRead(id)||target===w),pack:target.one('select name from pack').name,agents:target.rows('select id,name from active_agents order by name'),sources:target.rows('select id,label,state from kit_sources where owner is null')}
     const member=bindMember(w,row,target,a.member)
-    pinOperation(w,row,a,'tool',a.resource,member?.id)
-    return {case:row.id,agent:member?.name,resource:a.resource,grant:toolGrant(target,member?.id,a.resource),failures:grantFailures(target,a.resource,member?.id)}
+    const grant=toolGrant(target,member?.id,a.resource)
+    if (row.target_routes && !selectedRoutes(row).some(route=>route.resource===a.resource)) return fail('Inspect only the selected routes.')
+    if (!row.target_routes && (row.target_resource || row.target_kind==='telegram_guest' || a.invocation)) pinOperation(w,row,a,'tool',a.resource,member?.id)
+    return {case:row.id,agent:member?.name,resource:a.resource,grant,failures:grantFailures(target,a.resource,member?.id)}
+  }
+  if (a.action==='repair' && row.target_routes && !a.resource) {
+    if (a.kind==='telegram_guest') return fail('Only the selected tool routes are authorized.')
+    const results=[]
+    for (const {resource} of selectedRoutes(row)) {
+      signal.throwIfAborted()
+      results.push({resource,...await repairCase(w,row,c,{...a,resource},target,change,verify)})
+    }
+    return {case:row.id,results}
   }
   if (a.action==='repair') return repairCase(w,row,c,a,target,change,verify)
   if (a.action==='notify') return notifyCase(w,row,c,a,target,broker,signal,verify)

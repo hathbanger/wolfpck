@@ -4,6 +4,14 @@ For symbol navigation, structural edits, library documentation, browser tests an
 
 Open **Workspace tools → Toolkit**. Tools shows a live overview. Expand a capability to inspect or test it. Choosing a homebase starts shared search and repository graph indexing in the background. Removing its source turns off automatic enrollment for that homebase. **Index homebase** enables it again. Wolfpack keeps approved sources current. The agent selector sets the membership used for tests and memory browsing. **Settings** has independent Pack enablement and agent permissions. The agent’s right sidebar shows inherited operations, effective access, the active chat backend and recent activity. A new member receives the current Pack configuration on its first turn.
 
+## Open and close routes with Latch
+
+From a signed-in owner chat with Chief or Latch, send a standalone instruction using the exact Toolkit IDs, agent and Pack. For example, send `Open routes pack.query, pack.schema for Rook in Widgets`. To remove one, send `Close route pack.query for Rook in Widgets`. You can use IDs for members and Packs with ambiguous names. Enabled extension tools and mounted source IDs also work.
+
+Latch checks the selection against the original owner message. An attachment or forwarded message can help identify a failure. Only the instruction selects routes. Each change stays with that member. Pack restrictions, assignment rules, provider access and operating system permissions still apply. A grant receipt confirms the local setting. Check the original operation for proof that it worked.
+
+To give Scout live plugin reads, send `Open routes workshop.plugin_catalog, workshop.plugin_inventory for Scout in Workshop`. The two Workshop tools use the server’s catalog and installed plugin inventory from a private owner chat or an owner-created scheduled run. They omit settings and source locations and cannot modify plugins. Latch records each successful read separately. After revocation, opening a read again requires a new owner request.
+
 ## Set up a Pack
 
 1. Open **Sources → Add source** and select a project folder or text document in the native picker. Choose the project directory containing its package manifest for code and documentation queries. The Knowledge Vault is included automatically. **Include shared memory** adds active Pack decisions and procedures to hybrid search using each member’s effective memory permissions. Personal chat history is opt-in and remains private to its membership. Image artifacts can contribute their labels to search.
