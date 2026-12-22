@@ -2,7 +2,9 @@ import { z } from 'zod'
 import { conversationHasUnconfirmedEffects, settleClearedConversationWork } from './conversation-work.ts'
 import { taskExpired } from './source-context.ts'
 import { githubLinkStates } from './github-link-states.ts'
+import { alreadyRechecked, pullSources, startMergeRecheck } from './merge-rechecks.ts'
 import { accountReadUnavailable, accountSignInExpired, accountSignInNeeded, accountTurnBusy } from './account-errors.ts'
+import { jobToolAllowance, jobToolkitCalls } from './job-budget-renewals.ts'
 import { limits, type Pack } from './store.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { scrub } from './toolkit/contracts.ts'
@@ -217,7 +219,7 @@ function ambiguousDispatch(stop: Stop) {
     (eventBody(stop.body).codexRpcTimeout === 'turn/start' || plain(text(stop.body)) === 'turn/start timed out')
 }
 
-function missingPrerequisite(p: Pack, root: string, stop: Stop) {
+function missingPrerequisite(p: Pack, root: string, stop: Stop, pastDenials = true) {
   const reason = plain(text(stop?.body ?? null))
   const data = eventBody(stop?.body ?? null)
   if (/accepted[- ]push evidence/i.test(reason) && /\b(missing|required|409)\b/i.test(reason))
@@ -228,7 +230,7 @@ function missingPrerequisite(p: Pack, root: string, stop: Stop) {
   if (stop?.task && taskExpired(p, stop.task)) return 'A referenced source changed or lost access. Obtain fresh authorized evidence before retrying.'
   if (p.rows('select 1 from task_pauses a join tasks t on t.id=a.task where t.root=? limit 1', root).length)
     return 'Work is paused. Resume it explicitly before any automatic recovery.'
-  if (p.rows("select 1 from kit_activity where root=? and outcome in ('denied','setup_required','waiting_for_authorization') limit 1", root).length)
+  if (pastDenials && p.rows("select 1 from kit_activity where root=? and outcome in ('denied','setup_required','waiting_for_authorization') limit 1", root).length)
     return 'An access or setup prerequisite was not met. If sharing is needed, ask the owner privately which exact recipients may receive which exact material; do not include private material in the request or send anything without approval and a current grant.'
 }
 
@@ -244,6 +246,10 @@ function noPriorEffects(p: Pack, root: string) {
 function retryBudgetAvailable(p: Pack, root: string) {
   return p.rows(`select 1 from roots where id=? and ms<budget_windows*?
     and (request_limit is null or requests<budget_windows*request_limit)`, root, limits.computeMs).length > 0
+}
+
+function toolCallsLeft(p: Pack, root: string) {
+  return jobToolkitCalls(p, root, jobToolAllowance(p, root)) < p.one('select budget from kit_settings').budget
 }
 
 function hasPendingDecision(p: Pack, root: string) {
@@ -408,7 +414,50 @@ export async function sweepDeck(p: Pack, retry: (task: string) => void, linkStat
       }
     }
   }
-  return { cleared, retried }
+  return { cleared, retried, rechecked: await recheckMerged(p, retry, linkStates) }
+}
+
+const rechecksPerSweep = 2
+const settleFor = 10 * 60_000
+
+/**
+ * Resumes stopped jobs whose pull requests have all finished, so the agent can close them or
+ * carry on. An earlier denied tool call does not hold one back: the agent sees the same
+ * grants as before. Unconfirmed actions, open questions, pauses and spent budgets do.
+ */
+async function recheckMerged(p: Pack, retry: (task: string) => void, linkStates: LinkStates) {
+  const ready = (root: string, job = candidates(p).find((r) => r.root === root)) => {
+    const stop = latestStop(p, root)
+    return job && job.depth === 0 && job.state !== 'waiting_for_input' && !automationBlocked(p, root) && !ambiguousDispatch(stop) &&
+      !missingPrerequisite(p, root, stop, false) && !eventBody(stop?.body ?? null).budgetLimit && retryBudgetAvailable(p, root) && toolCallsLeft(p, root) &&
+      !p.rows("select 1 from deck_actions where root=? and action='restored'", root).length &&
+      !p.rows('select 1 from events e join tasks t on t.id=e.task where t.root=? and e.at>? limit 1', root, Date.now() - settleFor).length
+      ? { root, task: String(job.id), thread: String(job.thread) } : undefined
+  }
+  const jobs = candidates(p).flatMap((r) => {
+    if (!ready(r.root, r)) return []
+    const pulls = refsIn(pullSources(p, r.root)).filter((ref) => ref.label.startsWith('PR '))
+    if (!pulls.length || alreadyRechecked(p, r.root, pulls)) return []
+    return [{ root: String(r.root), pulls, at: p.one('select max(e.at) at from events e join tasks t on t.id=e.task where t.root=?', r.root).at ?? 0 }]
+  }).sort((a, b) => b.at - a.at)
+  const urls = [...new Set(jobs.flatMap((job) => job.pulls.map((pull) => pull.url)))]
+  const states: Awaited<ReturnType<LinkStates>> = {}
+  for (let i = 0; i < urls.length; i += 32) Object.assign(states, await linkStates(p, urls.slice(i, i + 32)).catch(() => ({})))
+  let rechecked = 0
+  for (const { root, pulls } of jobs) {
+    if (rechecked >= rechecksPerSweep) break
+    const finished = pulls.map((pull) => states[pull.url]?.state)
+    if (!finished.includes('Merged') || !finished.every((state) => state === 'Merged' || state === 'Closed')) continue
+    const job = ready(root)
+    if (!job) continue
+    try {
+      startMergeRecheck(p, job, pulls, retry)
+      rechecked++
+    } catch (error) {
+      console.error('Merged work recheck:', error instanceof Error ? error.message : 'unexpected error')
+    }
+  }
+  return rechecked
 }
 
 function reconcileObservations(p: Pack, items: DeckItem[]) {

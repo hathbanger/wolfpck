@@ -6,6 +6,13 @@ export type Migration = {
 }
 
 export const migrations: Record<string, Migration> = {
+  'merge-rechecks': {
+    up(p) {
+      p.db.exec(`create table merge_rechecks(root text not null references roots, pulls text not null, task text not null references tasks,
+        at integer not null, primary key(root,pulls))`)
+      p.db.exec('create index merge_rechecks_task on merge_rechecks(task)')
+    },
+  },
   'plan-step-reports': {
     up(p) {
       p.db.exec(`create table plan_step_reports(work text not null references page_work(id),step integer not null check(step between 1 and 24),

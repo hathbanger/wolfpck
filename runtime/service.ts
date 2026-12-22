@@ -206,7 +206,7 @@ async function sweepDecks() {
       if (p.one('select paused from pack').paused) continue
       try {
         const swept = await sweepDeck(p, (task) => p.retry(task))
-        if (swept.cleared || swept.retried) console.error('Deck sweep:', JSON.stringify({ pack: p.id, ...swept }))
+        if (swept.cleared || swept.retried || swept.rechecked) console.error('Deck sweep:', JSON.stringify({ pack: p.id, ...swept }))
       } catch (e) {
         console.error('Deck sweep failed:', e instanceof Error ? e.message : e)
       }
