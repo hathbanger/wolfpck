@@ -10,6 +10,7 @@ import { commandCenterPack } from './command-center-id.ts'
 import { commandNames } from './command-surface.ts'
 import { commandHandler, type RuntimeContext } from './commands/index.ts'
 import { deploymentDrainMessage } from './deployment-maintenance.ts'
+import { isPublicIssueAnswer } from './public-issue-handoff.ts'
 import { chiefNotifications } from './chief-notifications.ts'
 import { reportNotifications } from './report-notifications.ts'
 import { answerNotifications } from './answer-notifications.ts'
@@ -757,6 +758,12 @@ const roomTraffic = (action: string, args: Record<string, any>) => {
     : action === 'hostedPageInteract' ? ['read', 'discuss'].includes(operation)
       : action === 'hostedAgentInteract' && ['read', 'say'].includes(operation)
 }
+// Answering only saves the reply and queues its task, which starts after the update.
+// An issue handoff runs at once, so it still waits.
+const savedAnswer = (action: string, args: Record<string, any>) =>
+  action === 'choice' || action === 'cancelCard' ||
+  action === 'answerInput' && !(typeof args.answer === 'string' && isPublicIssueAnswer(args.answer)) ||
+  action === 'personalChat' && args.operation?.action === 'answer'
 let foreground = 0
 const commandCenterWork = new CommandCenterWork()
 const command = async (action: string, args: Record<string, any>, attachmentSession?: string) => {
@@ -781,7 +788,7 @@ const command = async (action: string, args: Record<string, any>, attachmentSess
   }
   // A post in a Watering Hole is saved before it is answered, so an update can neither refuse nor lose it.
   if (drainReads.has(action) || draining() && roomTraffic(action, args)) return children.run(() => handleCommand(action, args, attachmentSession))
-  if (draining()) {
+  if (draining() && !savedAnswer(action, args)) {
     // Reject before calling the command handler, including before any acceptance
     // or deduplication lookup. Only opt-in composers consume this receipt.
     if (args.composerSendReceipt === true && (action === 'message' || action === 'chiefMessage' || action === 'attachFiles' && args.send === true))
