@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { areaTests, selectChecks, usesAreaTests, verifyChecks } from '../scripts/ci-selection.mjs'
+import { areaTests, selectChecks, usesAreaTests, verifyChecks, verifyFlyReceipts } from '../scripts/ci-selection.mjs'
 
 test('CI selects the smallest applicable suite and defaults to full coverage', () => {
   assert.equal(selectChecks(['README.md', 'docs/ops/backups.md'], true), 'docs')
@@ -97,4 +97,33 @@ test('in this checkout the renderer area still covers the tests CI used to list 
   for (const name of ['appearance', 'builders-list', 'other-pack-activity', 'pack-home', 'pack-inbox', 'pasted-message',
     'reply-format', 'sidebar-file-drop', 'stop-reply-icon', 'transcript-scroll', 'visit-history', 'operator-lane-quiet'])
     assert.ok(selected.has(`tests/${name}.test.ts`), name)
+})
+
+test('requires independent matching Fly receipts or a successful local fallback', () => {
+  const digest = '2'.repeat(64)
+  verifyFlyReceipts('0', 'skipped', '', '')
+  verifyFlyReceipts('1', 'success', digest, digest)
+  verifyFlyReceipts('1', 'success', digest, 'local')
+  verifyFlyReceipts('1', 'success', 'local', 'local')
+  for (const result of ['failure', 'cancelled', 'skipped'])
+    assert.throws(() => verifyFlyReceipts('1', result, digest, 'local'))
+  assert.throws(() => verifyFlyReceipts('0', 'success', '', ''))
+  assert.throws(() => verifyFlyReceipts('1', 'success', digest, '3'.repeat(64)))
+  assert.throws(() => verifyFlyReceipts('1', 'success', 'local', digest))
+  assert.throws(() => verifyFlyReceipts('1', 'success', '', ''))
+  assert.throws(() => verifyFlyReceipts('1', 'success', '', 'local'))
+  assert.throws(() => verifyFlyReceipts('1', 'success', digest, ''))
+})
+
+test('only a recorded failure before Fly dispatch permits a complete Mac fallback', () => {
+  const digest = '2'.repeat(64)
+  verifyFlyReceipts('1', 'failure', '', 'local', '1')
+  for (const result of ['cancelled', 'skipped'])
+    assert.throws(() => verifyFlyReceipts('1', result, '', 'local', '1'))
+  for (const evidence of [undefined, '', '0'])
+    assert.throws(() => verifyFlyReceipts('1', 'failure', '', 'local', evidence))
+  for (const coverage of ['', digest])
+    assert.throws(() => verifyFlyReceipts('1', 'failure', '', coverage, '1'))
+  for (const produced of [digest, 'local'])
+    assert.throws(() => verifyFlyReceipts('1', 'failure', produced, 'local', '1'))
 })

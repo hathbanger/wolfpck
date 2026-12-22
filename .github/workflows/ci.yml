@@ -14,15 +14,25 @@ jobs:
     timeout-minutes: 5
     outputs:
       scope: ${{ steps.select.outputs.scope }}
+      early_fly: ${{ steps.select.outputs.early_fly }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
           persist-credentials: false
       - id: select
+        env:
+          FLY_ELIGIBLE: ${{ vars.WOLFPACK_FLY_CI_HOST == '1' && vars.CI_LIGHT_RUNNER != '' && vars.CI_RUNNER != '' && vars.CI_LIGHT_RUNNER != vars.CI_RUNNER && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'self-hosted' && '1' || '0' }}
         run: |
           scope=$(node scripts/ci-selection.mjs select)
           printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
+          early_fly=0
+          release="$HOME/.wolfpack/fly-ci/active"
+          if [ "$FLY_ELIGIBLE" = 1 ] && { [ "$scope" = full ] || [ "$scope" = server ]; } &&
+             [ -f "$release/private/fly-ci/queue.mjs" ] && [ -f "$release/scripts/ci-run.sh" ]; then
+            early_fly=1
+          fi
+          printf 'early_fly=%s\n' "$early_fly" >> "$GITHUB_OUTPUT"
           printf 'Selected CI checks: %s\n' "$scope"
       - name: Check the public export
         if: ${{ hashFiles('private/export/export.mjs') != '' }}
@@ -40,11 +50,59 @@ jobs:
           rm -rf "$out"
         env:
           GITLEAKS_VERSION: ${{ vars.GITLEAKS_VERSION || '8.30.1' }}
+  fly:
+    needs: scope
+    if: ${{ needs.scope.outputs.early_fly == '1' }}
+    runs-on: ${{ vars.CI_LIGHT_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    outputs:
+      receipt: ${{ steps.dispatch.outputs.fly_receipt || steps.prepare.outputs.fly_receipt }}
+      # An absent dispatch receipt can also mean the runner died mid-run.
+      # Only GitHub's recorded step outcomes prove dispatch never started.
+      failed_before_dispatch: ${{ steps.dispatch.outcome == 'skipped' && (steps.checkout.outcome == 'failure' || steps.node.outcome == 'failure' || steps.prepare.outcome == 'failure') && '1' || '0' }}
+    steps:
+      - id: checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check the paired launcher
+        id: prepare
+        shell: bash
+        env:
+          WOLFPACK_FLY_CI_HOST: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: |
+          launcher="$HOME/.wolfpack/fly-ci/active/scripts/ci-run.sh"
+          if [[ "$WOLFPACK_FLY_CI_HOST" != 1 || ! -f "$launcher" || ! -f "$HOME/.wolfpack/fly-ci/active/private/fly-ci/merge.mjs" ]]; then
+            printf 'fly_receipt=local\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf 'ready=1\n' >> "$GITHUB_OUTPUT"
+      - name: Run eligible checks on Fly
+        if: ${{ steps.prepare.outputs.ready == '1' }}
+        id: dispatch
+        shell: bash
+        env:
+          CI_SCOPE: ${{ needs.scope.outputs.scope }}
+          CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          CI_TEST_WORKERS: ${{ vars.CI_TEST_WORKERS || '3' }}
+        run: |
+          launcher="$HOME/.wolfpack/fly-ci/active/scripts/ci-run.sh"
+          /usr/bin/env -i HOME="$HOME" PATH="$(dirname "$(command -v node)"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
+            CI_SCOPE="$CI_SCOPE" CI_PR_HEAD="$CI_PR_HEAD" CI_TEST_WORKERS="$CI_TEST_WORKERS" WOLFPACK_FLY_CI_HOST=1 \
+            GITHUB_SHA="$GITHUB_SHA" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" GITHUB_OUTPUT="$GITHUB_OUTPUT" /bin/bash "$launcher" produce
   checks:
     needs: scope
     if: ${{ needs.scope.outputs.scope != 'docs' }}
     runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     timeout-minutes: 30
+    outputs:
+      receipt: ${{ steps.verify.outputs.fly_receipt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,117 +117,18 @@ jobs:
       - if: ${{ needs.scope.outputs.scope == 'server' }}
         run: npm ci --ignore-scripts
       - name: Run applicable checks
+        id: verify
         shell: bash
         env:
           CI_SCOPE: ${{ needs.scope.outputs.scope }}
           CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          CI_FLY_EARLY: ${{ needs.scope.outputs.early_fly }}
           CI_TEST_WORKERS: ${{ vars.CI_TEST_WORKERS || (vars.CI_RUNNER != '' && '3' || '') }}
           WOLFPACK_FLY_CI_HOST: ${{ vars.WOLFPACK_FLY_CI_HOST == '1' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'self-hosted' && '1' || '0' }}
-        run: |
-          set -euo pipefail
-          # Keep a bounded pool on the shared Mac. Start long files first.
-          workers="${CI_TEST_WORKERS:-$(node -p 'Math.max(1, require("node:os").availableParallelism() - 1)')}"
-          if [[ ! "$workers" =~ ^[1-9][0-9]*$ ]]; then
-            printf 'CI_TEST_WORKERS must be a positive integer.\n' >&2
-            exit 1
-          fi
-          printf 'Node test workers: %s\n' "$workers"
-          tests=()
-          plugins=()
-          case "$CI_SCOPE" in
-            renderer|ios)
-              selected=$(node scripts/ci-selection.mjs tests "$CI_SCOPE")
-              printf 'Selected tests: %s\n' "$selected"
-              read -r -a tests <<< "$selected"
-              ;;
-            server)
-              selected=$(node scripts/server-test-files.ts)
-              read -r -a tests <<< "$selected"
-              plugins=(plugins/*/)
-              ;;
-            full)
-              tests=(tests/*.test.ts)
-              plugins=(plugins/*/)
-              ;;
-            *)
-              printf 'Invalid CI scope.\n' >&2
-              exit 1
-              ;;
-          esac
-
-          # Use only the operator-installed release. Resolve its active path
-          # once to keep capability detection and execution on the same release.
-          host_dir="$HOME/.wolfpack/fly-ci/active/private/fly-ci"
-          host_ready=false
-          if [[ "$WOLFPACK_FLY_CI_HOST" == 1 && -f "$host_dir/run.mjs" && "${#tests[@]}" -ge 24 ]]; then
-            host_dir=$(cd "$host_dir" && pwd -P)
-            host_ready=true
-          fi
-          run_host() {
-            local frontend=0
-            if [[ "$CI_SCOPE" == full ]]; then frontend=1; fi
-            /usr/bin/env -i HOME="$HOME" PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
-              CI=true GITHUB_ACTIONS=true CI_BASE="$CI_BASE" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
-              GITHUB_SHA="$GITHUB_SHA" WP_CI_WAIT_FOR_MAC="$1" WP_CI_FRONTEND="$frontend" "$(command -v node)" "$host_dir/run.mjs" "$workers" "${@:2}"
-          }
-          fly_pid=''
-          gate_open=false
-          plugin_contract=true
-          if [[ "$CI_SCOPE" == full || "$CI_SCOPE" == server ]]; then
-            plugin_script=$(node -p 'require("./package.json").scripts["test:plugins"]')
-            if [[ "$plugin_script" != 'for d in plugins/*/; do node server/ctl.ts ext test "$d" || exit 1; done' ]]; then
-              plugin_contract=false
-            fi
-          fi
-          if $host_ready && $plugin_contract && [[ -f "$host_dir/plan.mjs" ]]; then
-            gate_dir=$(mktemp -d "${RUNNER_TEMP}/wp-ci-gate.XXXXXX")
-            mkfifo "$gate_dir/ready"
-            # The child can export and dispatch immediately. Only Mac tests
-            # wait for the acknowledgement after their build prerequisites.
-            (run_host 1 "${tests[@]}" ${plugins[@]+"${plugins[@]}"} < "$gate_dir/ready") &
-            fly_pid=$!
-            exec 3>"$gate_dir/ready"
-            gate_open=true
-            finish_fly() {
-              if $gate_open; then
-                printf 'stop\n' >&3 || true
-                exec 3>&-
-              fi
-              if [[ -n "$fly_pid" ]]; then wait "$fly_pid" || true; fi
-              rm -rf "$gate_dir"
-            }
-            trap finish_fly EXIT
-          fi
-
-          npm run check
-          npm run format:check:changed
-
-          if [[ "$CI_SCOPE" != server ]]; then
-            npm exec --offline -- vite build
-            npm exec --offline -- vite build --config vite.council-watch.config.ts
-            node scripts/build-app-frame.mjs
-            node scripts/build-codex-guard.mjs
-          fi
-
-          if [[ -n "$fly_pid" ]]; then
-            printf 'ready\n' >&3
-            exec 3>&-
-            gate_open=false
-            wait "$fly_pid"
-            fly_pid=''
-          elif [[ "$CI_SCOPE" == server ]]; then
-            node scripts/ci-tests.mjs "$workers" --server
-            npm run test:plugins
-          else
-            if $host_ready; then
-              run_host 0 "${tests[@]}"
-            else
-              node scripts/ci-tests.mjs "$workers" "${tests[@]}"
-            fi
-            if [[ "$CI_SCOPE" == full ]]; then npm run test:plugins; fi
-          fi
+        run: bash scripts/ci-run.sh checks
   test:
-    needs: [scope, checks]
+    needs: [scope, fly, checks]
     if: ${{ always() }}
     runs-on: ${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 3
@@ -182,4 +141,12 @@ jobs:
           CI_SCOPE: ${{ needs.scope.outputs.scope }}
           CI_SELECTION_RESULT: ${{ needs.scope.result }}
           CI_CHECKS_RESULT: ${{ needs.checks.result }}
-        run: node scripts/ci-selection.mjs verify
+          CI_FLY_EARLY: ${{ needs.scope.outputs.early_fly }}
+          CI_FLY_RESULT: ${{ needs.fly.result }}
+          CI_FLY_PRODUCED: ${{ needs.fly.outputs.receipt }}
+          CI_FLY_SETUP_FAILED: ${{ needs.fly.outputs.failed_before_dispatch }}
+          CI_FLY_CONSUMED: ${{ needs.checks.outputs.receipt }}
+        run: |
+          verifier=scripts/ci-selection.mjs
+          if [ "$CI_FLY_EARLY" = 1 ]; then verifier="$HOME/.wolfpack/fly-ci/active/scripts/ci-selection.mjs"; fi
+          node "$verifier" verify

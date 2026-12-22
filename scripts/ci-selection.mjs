@@ -37,6 +37,16 @@ export function verifyChecks(scope, selection, checks) {
   throw new Error('The checks required for ' + (scope || 'this change') + ' finished with ' + checks + '.')
 }
 
+// The producer and consumer report independently through GitHub job outputs.
+// A local fallback still requires any definitive Linux failure to fail CI.
+export function verifyFlyReceipts(early, result, produced, consumed, failedBeforeDispatch) {
+  if (early === '0' && result === 'skipped' && !produced && !consumed) return
+  if (early === '1' && result === 'failure' && failedBeforeDispatch === '1' && !produced && consumed === 'local') return
+  if (early !== '1' || result !== 'success') throw Error('Early Fly checks finished with ' + result + '.')
+  if (produced !== 'local' && !(typeof produced === 'string' && produced.length === 64 && /^[a-f0-9]+$/.test(produced))) throw Error('Missing or invalid Fly producer receipt.')
+  if (consumed !== 'local' && consumed !== produced) throw Error('Mac and Fly receipt digests do not match.')
+}
+
 const importSpecifier = /(?:from\s+|import\(\s*|require\(\s*|import\s+)['"](\.{1,2}\/[^'"]+)['"]/g
 
 function imports(repo, file) {
@@ -96,6 +106,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   } else if (process.argv[2] === 'verify') {
     const { CI_SCOPE, CI_SELECTION_RESULT, CI_CHECKS_RESULT } = process.env
     verifyChecks(CI_SCOPE, CI_SELECTION_RESULT, CI_CHECKS_RESULT)
+    const { CI_FLY_EARLY, CI_FLY_RESULT, CI_FLY_PRODUCED, CI_FLY_CONSUMED } = process.env
+    if (CI_FLY_RESULT !== undefined) verifyFlyReceipts(CI_FLY_EARLY, CI_FLY_RESULT, CI_FLY_PRODUCED, CI_FLY_CONSUMED, process.env.CI_FLY_SETUP_FAILED)
     console.log(CI_SCOPE === 'docs' ? 'Documentation only. Code checks were skipped.' : 'Applicable checks passed.')
   } else throw new Error('Choose select, tests or verify.')
 }
