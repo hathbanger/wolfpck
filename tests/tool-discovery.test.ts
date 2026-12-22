@@ -168,7 +168,7 @@ test('PR review discovery, arguments and preflight share the assigned action, PR
   const list = () => kit.call('toolkit.list',{operation:tool})
   const listed = (await list()).data as Row
   assert.deepEqual(listed.tools.find((entry:Row)=>entry.id===tool).input,input)
-  assert.deepEqual(kit.tools.find(entry=>entry.id===tool)?.fields,modelSchema(input).properties)
+  assert.deepEqual(kit.tools.find(entry=>entry.id===tool)?.fields,modelSchema(input,true).properties)
   assert.deepEqual(input.properties.action.enum, ['diff','review'])
   assert.deepEqual(input.properties.target.enum, [url])
   assert.deepEqual(input.properties.revision.enum, [head])
@@ -247,9 +247,9 @@ test('teammate identity inputs agree across direct tools, exact and ranked disco
     const list = ((await kit.call('toolkit.list',{operation:id})).data as Row).tools.find((entry:Row)=>entry.id===id).input
     assert.deepEqual(exact,list)
     const fields = kit.tools.find(tool=>tool.id===id)?.fields
-    assert.deepEqual(fields,modelSchema(exact).properties)
+    assert.deepEqual(fields,modelSchema(exact,true).properties)
     assert.deepEqual(validate(exact,input),input)
-    assert.deepEqual(validate({...modelSchema(exact),properties:fields},input),input)
+    assert.deepEqual(validate({...modelSchema(exact,true),properties:fields},input),input)
     if (direct) assert.deepEqual(validate(direct.parameters,input),input)
     if (id==='team.consult') {
       assert(direct)

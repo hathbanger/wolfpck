@@ -2,20 +2,23 @@ import { randomUUID } from 'node:crypto'
 import { catalog, toolId, type ToolId } from './contracts.ts'
 import { allExtensionToolIds, extensionTool } from '../extensions/registry.ts'
 import { z } from 'zod'
+import { formatMeaning } from './field-format.ts'
 // Validate a complete local Responses result before exposing any native app-server event.
 // Generate only text and exact registered dynamic function calls. Unknown items fail closed.
 // The dispatcher validates full argument contracts, including extra keys.
 const hostChecked = new Set(['$schema', 'pattern', 'minLength', 'minItems', 'exclusiveMinimum'])
 const schemaMaps = new Set(['properties', '$defs', 'definitions', 'patternProperties'])
 const schemaLists = new Set(['anyOf', 'oneOf', 'allOf', 'prefixItems'])
-export function modelSchema<T>(schema: T): T {
+export function modelSchema<T>(schema: T, describeFormats = false): T {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return schema
-  return Object.fromEntries(Object.entries(schema).flatMap(([key, value]) =>
+  const meaning = describeFormats && formatMeaning(schema as { format?: string; pattern?: string })
+  const described = meaning && !meaning.startsWith('text ') && !('description' in schema) ? { ...schema, description: meaning } : schema
+  return Object.fromEntries(Object.entries(described).flatMap(([key, value]) =>
     hostChecked.has(key) || (key === 'format' && value === 'uuid') || (key === 'additionalProperties' && value === false) ? []
       : schemaMaps.has(key) && value && typeof value === 'object'
-        ? [[key, Object.fromEntries(Object.entries(value).map(([name, child]) => [name, modelSchema(child)]))]]
-        : schemaLists.has(key) && Array.isArray(value) ? [[key, value.map(modelSchema)]]
-        : ['items', 'additionalProperties', 'not', 'contains'].includes(key) ? [[key, modelSchema(value)]]
+        ? [[key, Object.fromEntries(Object.entries(value).map(([name, child]) => [name, modelSchema(child, describeFormats)]))]]
+        : schemaLists.has(key) && Array.isArray(value) ? [[key, value.map(child => modelSchema(child, describeFormats))]]
+        : ['items', 'additionalProperties', 'not', 'contains'].includes(key) ? [[key, modelSchema(value, describeFormats)]]
         : [[key, value]])) as T
 }
 const specs = Object.entries(catalog).map(([id, tool]) => ({
@@ -24,6 +27,9 @@ const specs = Object.entries(catalog).map(([id, tool]) => ({
   description: tool.description,
   inputSchema: modelSchema(z.toJSONSchema(tool.input)),
 }))
+const describedInputs = new Map(Object.entries(catalog).map(([id, tool]) =>
+  ['pack_' + id.replaceAll('.', '_'), modelSchema(z.toJSONSchema(tool.input), true)]))
+const withFormats = (spec: (typeof specs)[number]) => ({ ...spec, inputSchema: describedInputs.get(spec.name) ?? spec.inputSchema })
 const scopedSpecs = new Map(
   ['wolfplan.report', 'workshop.onboard', 'workshop.permissions', 'workshop.plugin_catalog', 'workshop.plugin_inventory', 'workshop.model_metrics', 'workshop.model_evaluation', 'chief.staff', 'connections.send', 'slack.channel', 'slack.alert_watch', 'slack.dm', 'owner.notify', 'computer.chrome', 'computer.window', 'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'team.therapy_list', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit'].map(id => [id, specs.find(tool => tool.name === 'pack_' + id.replaceAll('.', '_'))!] as const),
 )
@@ -58,7 +64,7 @@ const contextTools = new Set<string>(['telegram.guest_access', 'runbook.report',
 const extensionDirect = (id: string) => { const e = extensionTool(id)?.spec; return !!(e?.direct || e?.context) }
 const extensionSpecs = () => allExtensionToolIds().map(id => {
   const e = extensionTool(id)!
-  return { type: 'function', name: 'pack_' + id.replaceAll('.', '_'), description: e.spec.description, inputSchema: modelSchema(z.toJSONSchema(e.input)) }
+  return { type: 'function', name: 'pack_' + id.replaceAll('.', '_'), description: e.spec.description, inputSchema: modelSchema(z.toJSONSchema(e.input), true) }
 })
 const directLimit = 20
 export function directTools(ids: readonly string[]) {
@@ -67,7 +73,7 @@ export function directTools(ids: readonly string[]) {
 }
 const discoveryOnly = new Set(['pack_team_den', 'pack_team_hire', 'pack_people_lookup', 'pack_people_suggest', 'pack_people_remember', 'pack_people_invite', 'pack_work_artifact_publish', 'pack_work_artifact_read'])
 export const catalogTools = specs.filter(tool => ![...scopedSpecs.values()].includes(tool) && !discoveryOnly.has(tool.name))
-export const dynamicTools = [...catalogTools.filter(tool => directTools(Object.keys(catalog)).has(registered(tool.name))), ...metaSpecs]
+export const dynamicTools = [...catalogTools.filter(tool => directTools(Object.keys(catalog)).has(registered(tool.name))).map(withFormats), ...metaSpecs]
 type SessionTool = {
   id: string
   description?: string
@@ -80,7 +86,7 @@ export function sessionDynamicTools(toolkit?: {tools: readonly SessionTool[]}, r
   const direct = registeredNames ? allowed : directTools([...allowed].filter(id => id !== toolFind && id !== toolCall))
   const watch = toolkit.tools.find(tool => tool.id === 'work.watch' && tool.required)
   return [
-    ...[...specs, ...extensionSpecs()].filter(spec => direct.has(registered(spec.name))),
+    ...[...specs.map(withFormats), ...extensionSpecs()].filter(spec => direct.has(registered(spec.name))),
     ...metaSpecs.filter(spec => allowed.has(registered(spec.name))),
   ].filter(spec => !registeredNames || registeredNames.has(spec.name)).map(spec =>
     spec.name === 'pack_work_watch' && watch ? {

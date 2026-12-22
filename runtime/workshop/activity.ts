@@ -19,13 +19,29 @@ export function usageEvidence(w: Pack) {
   usageCache.set(w, { key: databaseVersion(w), value })
   return value
 }
-function readUsageEvidence(w: Pack): Row[] {
+const usagePage = 10, usageTotals = 80
+/** Totals by maintained skill, or by version for one skill, with one page of the newest uses. */
+export function usageReport(w: Pack, name?: string, offset = 0) {
+  const dexter = workshopIdentity(w)!.dexter
+  const totals = w.rows(
+    `select u.name,${name ? 'u.scope,u.owner,u.version' : 'count(distinct u.version) versions'},count(*) uses,sum(u.outcome='applied') applied,
+    sum(u.outcome is null) unreported,count(distinct u.agent) agents,max(u.at) lastAt
+    from skill_uses u join skill_versions v using(scope,owner,name,version)
+    where v.author in (?,'Wolfpack') and (? is null or u.name=?)
+    group by ${name ? 'u.scope,u.owner,u.version' : 'u.name'} order by lastAt desc`,
+    dexter, name ?? null, name ?? null,
+  )
+  const total = totals.reduce((sum, row) => sum + Number(row.uses), 0)
+  const next = offset + usagePage
+  return { totals: totals.slice(0, usageTotals), ...(totals.length > usageTotals ? { olderSkills: totals.length - usageTotals } : {}), records: readUsageEvidence(w, { name, offset, limit: usagePage }), ...(next < total ? { nextOffset: next } : {}) }
+}
+function readUsageEvidence(w: Pack, page: { name?: string; offset?: number; limit?: number } = {}): Row[] {
   const dexter = workshopIdentity(w)!.dexter
   const uses = w.rows(
     `select u.id,u.scope,u.owner,u.name,u.version,u.at,u.outcome,u.detail,u.task,u.pack,u.agent,u.session
     from skill_uses u join skill_versions v using(scope,owner,name,version)
-    where v.author in (?,'Wolfpack') order by u.at desc`,
-    dexter,
+    where v.author in (?,'Wolfpack') and (? is null or u.name=?) order by u.at desc,u.id limit ? offset ?`,
+    dexter, page.name ?? null, page.name ?? null, page.limit ?? -1, page.offset ?? 0,
   )
   return uses.map((u) => {
     const feedback = w.rows(

@@ -2,6 +2,7 @@ import { githubItemLink } from './evidence-url.ts'
 import { failedStepExcerpts } from './github-job-log.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { githubLimitError, spentGithubLimit } from './github-limit.ts'
 import { promises as fs } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -378,8 +379,8 @@ export async function supersededDraftEvidence(repo: string, draft: number, repla
   throw new KitError('failed', 'GitHub did not confirm the draft and its replacement.')
 }
 
-export async function githubRepositoryApi(repo: string, signal: AbortSignal) {
-  const gh = await ghBin()
+export async function githubRepositoryApi(repo: string, signal: AbortSignal, program?: string) {
+  const gh = program ?? await ghBin()
   return async (
     endpoint: string,
     method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'GET',
@@ -429,6 +430,7 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal) {
           'GitHub did not confirm the write. Inspect the conversation before retrying.',
         )
       }
+      if (spentGithubLimit(err)) throw await githubLimitError(gh, environment())
       if (endpoint.startsWith('environments') && ['401', '403', '404'].includes(status ?? ''))
         throw new KitError(
           status === '404' ? 'failed' : 'denied',

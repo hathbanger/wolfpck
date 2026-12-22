@@ -1,0 +1,123 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { z } from 'zod'
+import { catalog } from '../runtime/toolkit/contracts.ts'
+import { describeInputError } from '../runtime/toolkit/input-errors.ts'
+import { githubLimitError, spentGithubLimit } from '../runtime/toolkit/github-limit.ts'
+import { githubRepositoryApi } from '../runtime/toolkit/github-repository.ts'
+import { dynamicTools } from '../runtime/toolkit/native-wire.ts'
+import { describeFault } from '../runtime/toolkit/tool-fault.ts'
+
+function rejection(tool: keyof typeof catalog, input: Record<string, unknown>) {
+  const parsed = catalog[tool].input.safeParse(input)
+  assert.equal(parsed.success, false)
+  return describeInputError(catalog[tool].input, parsed.error!, input)
+}
+
+test('a rejected input states the rule it broke without repeating the value', () => {
+  assert.match(rejection('github.repository', { revision: 'main-private' }), /revision expects 40-character commit SHA/)
+  assert.doesNotMatch(rejection('github.repository', { revision: 'main-private' }), /main-private/)
+  assert.match(rejection('github.repository', { directory: '/abs' }), /directory expects repo-relative path/)
+  assert.match(
+    rejection('github.watch', { action: 'work', dependency: 'x'.repeat(500) }),
+    /dependency exceeds the limit of 420 characters \(sent 500\)/,
+  )
+  assert.match(rejection('github.repository', { nonsense_private: 1 }), /unexpected fields/)
+  assert.doesNotMatch(rejection('github.repository', { nonsense_private: 1 }), /nonsense/)
+  const small = z.strictObject({ id: z.uuid(), tags: z.array(z.string()).max(1).optional() })
+  const parsed = small.safeParse({ id: 'nope', tags: ['a', 'b'], extra: 1 })
+  assert.equal(
+    describeInputError(small, parsed.error!, { id: 'nope', tags: ['a', 'b'], extra: 1 }),
+    'id expects UUID. tags exceeds the limit of 1 items. input contains unexpected fields; it accepts id, tags',
+  )
+})
+
+test('models see a plain description of formats the host enforces', () => {
+  const tool = dynamicTools.find((tool) => tool.name === 'pack_github_repository')!
+  const properties = tool.inputSchema.properties as Record<string, { description?: string; pattern?: string }>
+  assert.equal(properties.revision.description, '40-character commit SHA')
+  assert.equal(properties.revision.pattern, undefined)
+})
+
+test('an unexpected failure names its kind and keeps private details out', async () => {
+  const command = await promisify(execFile)('sh', ['-c', 'echo sk-private-token >&2; exit 3']).catch((error) => error)
+  assert.equal(
+    describeFault('computer.run', command),
+    'computer.run could not finish because sh failed with code 3. Check the target and inputs before retrying.',
+  )
+  const slow = await promisify(execFile)('sleep', ['5'], { timeout: 50 }).catch((error) => error)
+  assert.match(describeFault('github.issues', slow), /timed out/)
+  assert.match(
+    describeFault('docs.lookup', Object.assign(Error('fetch failed'), { cause: { code: 'ECONNRESET' } })),
+    /lost its connection \(ECONNRESET\)/,
+  )
+  assert.match(
+    describeFault('source.read', await readFile('/nowhere/private-name').catch((error) => error)),
+    /could not find a file/,
+  )
+  let parse: unknown
+  try {
+    JSON.parse('private text')
+  } catch (error) {
+    parse = error
+  }
+  assert.equal(
+    describeFault('council.ask', parse),
+    'council.ask hit an internal Wolfpack error (SyntaxError). Repeating the same call is unlikely to help. Continue another way and mention this in your report.',
+  )
+  assert.match(
+    describeFault('skills.read', Error('No such row in /Users/someone/secret/place.sqlite')),
+    /internal Wolfpack error: No such row in place\.sqlite\./,
+  )
+})
+
+test('a spent GitHub allowance is reported with its reset time, not as missing permission', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wp-gh-limit-'))
+  try {
+    const gh = join(dir, 'gh')
+    const reset = Math.floor(Date.now() / 1000) + 600
+    await writeFile(
+      gh,
+      `#!/bin/sh\necho '{"resources":{"core":{"remaining":0,"reset":${reset}},"graphql":{"remaining":10,"reset":${reset + 9000}}}}'\n`,
+      { mode: 0o755 },
+    )
+    assert.equal(spentGithubLimit({ stderr: 'gh: API rate limit exceeded for user ID 1. (HTTP 403)' }), true)
+    assert.equal(spentGithubLimit({ stderr: 'gh: You have exceeded a secondary rate limit. (HTTP 403)' }), true)
+    assert.equal(spentGithubLimit({ stderr: 'gh: Resource not accessible by integration (HTTP 403)' }), false)
+    const error = await githubLimitError(gh, { ...process.env, GH_CONFIG_DIR: dir })
+    assert.equal(error.outcome, 'limited')
+    assert.match(error.message, /resets in about 10 minutes\. This is not a permission problem/)
+    const unknown = await githubLimitError(join(dir, 'missing'), { ...process.env, GH_CONFIG_DIR: dir + '-other' })
+    assert.match(unknown.message, /Wait a few minutes/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a repository read reports a spent allowance as limited and missing access as denied', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wp-gh-read-'))
+  try {
+    await writeFile(
+      join(dir, 'gh'),
+      `#!/bin/sh
+case "$*" in
+  *rate_limit*) echo '{"resources":{"core":{"remaining":10},"graphql":{"remaining":10}}}'; exit 0;;
+  *spent*) echo 'gh: API rate limit exceeded for user ID 1. (HTTP 403)' >&2;;
+  *) echo 'gh: Must have admin rights (HTTP 403)' >&2;;
+esac
+exit 1
+`,
+      { mode: 0o755 },
+    )
+    const api = await githubRepositoryApi('example/repo', AbortSignal.timeout(20_000), join(dir, 'gh'))
+    await assert.rejects(api('spent'), { outcome: 'limited' })
+    await assert.rejects(api('private'), { outcome: 'denied' })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

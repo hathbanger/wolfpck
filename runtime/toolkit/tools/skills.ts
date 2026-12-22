@@ -67,13 +67,11 @@ export const skillsTools = {
     object,
   ),
   'skills.list': defineTool(
-    tool(
-      'Skills',
-      'Workshop',
-      'read',
-      'List active procedures available to this assignment with versions, scopes and overrides. Dexter can request usage evidence for maintained procedures.',
-      { usage: z.boolean().optional() },
-    ),
+    tool('Skills', 'Workshop', 'read', 'List active procedures and versions. Dexter can read usage.', {
+      usage: z.boolean().optional(),
+      skill: z.string().max(80).optional(),
+      offset: z.number().int().min(0).max(99999).optional(),
+    }),
     object,
   ),
   'skills.discover_public': defineTool(

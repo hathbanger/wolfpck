@@ -2,7 +2,7 @@ import type { ToolHandler } from './index.ts'
 import { discoverPublicPackSkills } from '../../public-pack-skills.ts'
 import { inspectReview, propose } from '../../workshop/reviews.ts'
 import { nominateSkill } from '../../workshop/skill-nominations.ts'
-import { usageEvidence } from '../../workshop/activity.ts'
+import { usageReport } from '../../workshop/activity.ts'
 import { draftScoutSkill } from '../../workshop/skill-scout.ts'
 import { searchBirdSkills } from '../integrations.ts'
 import { recordPlanStep } from '../../plan-execution.ts'
@@ -37,10 +37,10 @@ async function runbookReportTool(inv: InvokeState) {
 
 async function skillsListTool(inv: InvokeState) {
   const { p, c, a, result } = inv
-  if (a.usage && (!c.dexter || !c.privateAccess)) deny()
+  if ((a.usage || a.skill || a.offset) && (!c.dexter || !c.privateAccess)) deny()
   result.data = {
     skills: skillCatalog(p, c.member, c.audience, !c.privateAccess),
-    ...(a.usage ? { usage: usageEvidence(p) } : {}),
+    ...(a.usage ? { usage: usageReport(p, a.skill, a.offset) } : {}),
   }
   result.summary = 'Read the effective skill catalog.'
 }

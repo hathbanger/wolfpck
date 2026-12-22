@@ -44,6 +44,8 @@ Review the Pack builder’s proposed roles and first assignments. **Start their 
 
 On a Linux host with Bubblewrap, `computer.run` accepts `location=inputs` with stdin or permitted revision-pinned files. It runs installed system commands offline with a fresh temporary directory. Output can be returned to the conversation. Persistent homebase commands and `workspace.edit` continue to require the macOS workspace sandbox.
 
+When a call fails, its `outcome` and `summary` say why. `limited` includes a spent GitHub request allowance and when it resets. Rejected inputs name the field and the rule it broke, never the value. Unexpected failures name their kind, such as a timeout, a lost connection or an internal error, and the server log records where they came from as `tool.fault`.
+
 | Category | Operations and provider | Boundaries |
 | --- | --- | --- |
 | Discovery and search | `toolkit.list`, `knowledge.search`, `source.read`. The host fuses lexical and local embedding ranks over permitted chunks. | Filter by source, extension or modification time. Disk sources index supported text files up to 256 KiB each. Current results are rechecked against disk. A disk source indexes its working tree. When the indexed branch has an upstream and is behind it, results add `freshness` with the commit count and last fetch time. The agent’s instructions and the Toolkit overview show the same lag. Wolfpack never fetches or pulls. Hidden paths (except the root `.github` directory), dependency/build outputs, credential files, symlinks and hardlinks are excluded. Images contribute metadata. There is no OCR or external reranker. |

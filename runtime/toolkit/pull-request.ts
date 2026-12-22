@@ -7,6 +7,7 @@ import { runPackageSuites } from './pr-package-tests.ts'
 import { stageNpmTestDependencies, type TrustedPackageLock } from './pr-npm-tests.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { githubLimitError, spentGithubLimit } from './github-limit.ts'
 import type { desktopPublication } from './desktop-proof.ts'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -310,7 +311,10 @@ export async function pullRequest(
       maxBuffer: 4 * 1024 * 1024,
     })
     yieldToServer(running.child)
-    return running.then((r) => r.stdout.trimEnd())
+    return running.then((r) => r.stdout.trimEnd(), async (error) => {
+      if (file===gh && !signal.aborted && spentGithubLimit(error)) throw await githubLimitError(gh,env)
+      throw error
+    })
   }
   const run = async (file: string, args: string[], cwd = userInfo().homedir) => {
     const write = file===gitBin ? args.includes('push') && 'push' as const :
@@ -455,8 +459,9 @@ export async function pullRequest(
     if (!branchPattern.test(base)) throw Error()
     sha = (await api('branches/' + encodeURIComponent(base))).commit.sha
     if (!oid.test(sha)) throw Error()
-  } catch {
+  } catch (error) {
     signal.throwIfAborted()
+    if (error instanceof KitError && error.outcome === 'limited') throw error
     throw new KitError(
       'failed',
       'GitHub could not read the requested base branch. Verify its name and gh repository access.',

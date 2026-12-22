@@ -10,6 +10,7 @@ import { isCoding, config as codingConfig } from './coding/settings.ts'
 import { recordCareRead } from '../github-watches.ts'
 import { type RepositoryProvider } from './github-repository.ts'
 import { describeInputError } from './input-errors.ts'
+import { describeFault, logFault } from './tool-fault.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
 import { projectLookup } from './project.ts'
 import { rememberSources } from '../source-context.ts'
@@ -238,7 +239,7 @@ export function parseToolInput(inv: InvokeState) {
           : ''
     throw new KitError(
       'failed',
-      'Correct ' + t + ' input (' + describeInputError(d.input, parsed.error) + ').' + hint,
+      'Correct ' + t + ' input (' + describeInputError(d.input, parsed.error, input) + ').' + hint,
       undefined,
       t === 'team.consult' ? 'invalid-input' : undefined,
     )
@@ -403,6 +404,7 @@ export function explainFailure(inv: InvokeState, e: unknown) {
       : undefined
   if (e instanceof KitError) inv.deniedReason = e.reason
   inv.runtimeFault = !signal.aborted && !(e instanceof KitError) && !ended
+  if (inv.runtimeFault) logFault(t, e)
   if (t === 'team.consult' && !signal.aborted) {
     inv.handoffReason = e instanceof KitError ? e.handoffReason : inv.inConsultation ? 'runtime-fault' : undefined
   }
@@ -439,7 +441,7 @@ export function explainFailure(inv: InvokeState, e: unknown) {
           : (t.startsWith('skills.') || t === 'sessions.inspect' || t === 'apps.improve' || t === 'workshop.onboard') &&
               e instanceof Error
             ? scrub(e.message)
-            : 'Provider unavailable. Inspect the source, runtime, or provider settings and retry.'
+            : describeFault(t, e)
   if (
     t === 'github.issue_update' &&
     result.outcome === 'stale' &&

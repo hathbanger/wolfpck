@@ -59,6 +59,7 @@ import {
 import {
   improvementsState,
   usageEvidence,
+  usageReport,
 } from '../runtime/workshop/activity.ts'
 import type { ToolId } from '../runtime/toolkit/contracts.ts'
 
@@ -458,6 +459,28 @@ test('approved skills resolve by scope, preserve immutable history, and honor sh
     'ok',
   )
   assert.equal(usageEvidence(w)[0].outcome, 'applied')
+  assert.deepEqual(usageReport(w).totals.map((row) => [row.name, row.uses, row.applied, row.versions]), [[local.name, 1, 1, 1]])
+  const [use] = w.rows('select * from skill_uses')
+  for (let i = 0; i < 400; i++)
+    w.run(
+      `insert into skill_uses(${Object.keys(use)}) values(${Object.keys(use).map(() => '?')})`,
+      ...Object.values({ ...use, id: randomUUID(), run: randomUUID(), at: Number(use.at) + i + 1 }),
+    )
+  const report = usageReport(w)
+  assert.equal(report.totals[0].uses, 401)
+  assert.equal(report.nextOffset, report.records.length)
+  assert.ok(JSON.stringify(report).length < 20_000)
+  const seen = new Set<string>()
+  for (let offset: number | undefined = 0; offset !== undefined; ) {
+    const page = usageReport(w, local.name, offset)
+    assert.equal(page.totals[0].version, read.version)
+    for (const row of page.records) seen.add(row.id)
+    offset = page.nextOffset
+  }
+  assert.equal(seen.size, 401)
+  assert.deepEqual(usageReport(w, 'no-such-skill'), { totals: [], records: [] })
+  w.run('delete from skill_uses where id!=?', use.id)
+  assert.equal((await call('skills.list', { skill: local.name })).outcome, 'denied')
   assert.equal(
     (await call('sessions.inspect', { review: randomUUID() })).outcome,
     'denied',

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Row } from './contracts.ts'
+import { formatMeaning } from './field-format.ts'
 
 function fieldPath(schema: Row, path: PropertyKey[]) {
   let label = ''
@@ -17,7 +18,7 @@ function fieldPath(schema: Row, path: PropertyKey[]) {
 }
 
 // Zod messages and unknown key names can contain rejected input. Describe only schema facts.
-export function describeInputError(schema: z.ZodType, error: z.ZodError) {
+export function describeInputError(schema: z.ZodType, error: z.ZodError, input?: unknown) {
   const shape = z.toJSONSchema(schema,{unrepresentable:'any'})
   const issues = error.issues.slice(0,5).map(issue => {
     const field = fieldPath(shape,issue.path)
@@ -29,10 +30,17 @@ export function describeInputError(schema: z.ZodType, error: z.ZodError) {
           ? field + ' accepts ' + choices.join(', ')
           : field + ' has an unsupported value'
       }
-      case 'too_big': return field + ' exceeds the limit of ' + issue.maximum
+      case 'too_big': {
+        const value = issue.path.reduce<any>((at, part) => at?.[part], input)
+        return field + ' exceeds the limit of ' + issue.maximum + (issue.origin === 'string'
+          ? ' characters' + (typeof value === 'string' ? ' (sent ' + value.length + ')' : '') : issue.origin === 'array' ? ' items' : '')
+      }
       case 'too_small': return field + ' requires at least ' + issue.minimum
-      case 'invalid_format': return field + ' expects ' + (issue.format === 'regex' ? 'the documented format' : issue.format + ' format')
-      case 'unrecognized_keys': return field + ' contains unexpected fields'
+      case 'invalid_format': return field + ' expects ' + (formatMeaning(issue) ?? (issue.format === 'regex' ? 'the documented format' : issue.format + ' format'))
+      case 'unrecognized_keys': {
+        const known = issue.path.length ? [] : Object.keys(shape.properties ?? {})
+        return field + ' contains unexpected fields' + (known.length && known.length <= 14 ? '; it accepts ' + known.join(', ') : '')
+      }
       default: return field + ' does not match the documented input'
     }
   })

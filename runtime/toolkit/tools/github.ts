@@ -175,7 +175,7 @@ export const githubTools = {
         watcher: text.optional(),
         care: z.boolean().optional(),
         disposition: z.enum(['handled', 'waiting', 'critical', 'needs_decision']).optional(),
-        dependency: z.string().trim().min(1).max(180).optional(),
+        dependency: z.string().trim().min(1).max(420).optional(),
         impact: z.enum(['production_outage', 'data_loss', 'confirmed_compromise']).optional(),
         evidence: z.string().url().max(500).optional(),
         note: z.string().trim().min(1).max(420).optional(),

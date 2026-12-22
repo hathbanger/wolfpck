@@ -122,7 +122,7 @@ function findTools(p: Pack, c: Principal, direct: Set<string>, input: unknown, o
   })
   const results = [...exact.map(tool => full(tool)), ...ranked.map((candidate, rank) => {
     if (rank >= 3) return matchSummary(candidate)
-    const spec = full(candidate, modelSchema(candidate.schema))
+    const spec = full(candidate, modelSchema(candidate.schema, true))
     const bytes = Buffer.byteLength(JSON.stringify(spec))
     if (bytes > schemaBytes) return matchSummary(candidate)
     schemaBytes -= bytes
@@ -228,7 +228,7 @@ export function accountToolkit(
   const tools = [...entries.map(({ id, d, schema }) => ({
     id: id as string,
     description: d.description,
-    fields: modelSchema({ properties: schema.properties }).properties,
+    fields: modelSchema({ properties: schema.properties }, true).properties,
     ...(id === 'work.watch' && c.workWatch && {required:schema.required}),
   }))]
   // Native Codex keeps this registration if the next turn has a different scope.
