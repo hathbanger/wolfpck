@@ -119,7 +119,11 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
                           binding.provider,
                         ).ref
                   p.reserve(t)
-                  return engine.broker('provider', { pack: p.id, member: t.owner, binding, ref, body })
+                  return engine.broker(
+                    'provider',
+                    { pack: p.id, member: t.owner, binding, ref, body, beforeRetry: () => p.reserve(t) },
+                    controller.signal,
+                  )
                 },
               })
     if (reflection) finishMemoryReview(p, t, reflection, result.text)

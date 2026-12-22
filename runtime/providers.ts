@@ -1,5 +1,6 @@
 import { isTokenPassModel } from './token-pass.ts'
 import { providerError } from './provider-errors.ts'
+import { lostConnection, rejectedReply } from './provider-retry.ts'
 import type { IncomingMessage } from 'node:http'
 import { uploadLimits } from './upload-types.ts'
 import { ollamaOrigin } from './ollama-url.ts'
@@ -148,11 +149,9 @@ export async function providerRequest(
     headers,
     body: JSON.stringify(data),
     signal: signal ?? AbortSignal.timeout(providerRequestTimeout(binding.provider)),
-  })
-  if (!response.ok) {
-    throw Error(providerError(await response.text(), response.status, binding.provider))
-  }
-  const content = await response.text()
+  }).catch(error => { throw lostConnection(error) })
+  const content = await response.text().catch(error => { throw lostConnection(error) })
+  if (!response.ok) throw rejectedReply(content, response.status, response.headers, binding.provider)
   if (
     key &&
     [key, Buffer.from(key).toString('base64')].some((value) =>

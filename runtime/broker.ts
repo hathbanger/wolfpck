@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { launcherFacts } from './project-environment.ts'
+import { withRetries } from './provider-retry.ts'
 import { checkBinding, providerRequest, providerRequestTimeout } from './providers.ts'
 import { safeProviderErrors } from './provider-errors.ts'
 import { context7Remote } from './toolkit/coding/context7.ts'
@@ -86,7 +87,9 @@ export function brokerOps(credential: Credential): Record<string, BrokerOp> {
         AbortSignal.any([signal, AbortSignal.timeout(10000)]))
     },
     checkBinding: async (a) => checkBinding(a.binding, key(a)),
-    provider: async (a, signal) => providerRequest(a.binding, a.body, key(a), AbortSignal.any([signal, AbortSignal.timeout(providerRequestTimeout(a.binding.provider))])),
+    provider: async (a, signal) => withRetries(
+      () => providerRequest(a.binding, a.body, key(a), AbortSignal.any([signal, AbortSignal.timeout(providerRequestTimeout(a.binding.provider))])),
+      a.beforeRetry, signal),
   }
 }
 

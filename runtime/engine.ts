@@ -33,7 +33,7 @@ import { ReviewHeadChanged } from './turn/review-head.ts'
 import { selectBinding } from './turn/select-binding.ts'
 import { settleTurn } from './turn/settle.ts'
 import { runSpecialJob } from './turn/special-job.ts'
-export type Broker = (op: string, args: Record<string, any>) => Promise<any>
+export type Broker = (op: string, args: Record<string, any>, signal?: AbortSignal) => Promise<any>
 type Row = Record<string, any>
 export class Engine {
   readonly deploymentSteering = new DeploymentSteering()

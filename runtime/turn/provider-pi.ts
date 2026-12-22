@@ -98,13 +98,21 @@ export async function runPiModel(turn: Turn, plan: TurnReady) {
               binding.provider,
             ).ref
       p.reserve(t)
-      return engine.broker('provider', {
-        pack: p.id,
-        member: t.owner,
-        ref,
-        binding,
-        body,
-      })
+      return engine.broker(
+        'provider',
+        {
+          pack: p.id,
+          member: t.owner,
+          ref,
+          binding,
+          body,
+          beforeRetry: () => {
+            checkSources()
+            p.reserve(t)
+          },
+        },
+        controller.signal,
+      )
     },
   })
 }

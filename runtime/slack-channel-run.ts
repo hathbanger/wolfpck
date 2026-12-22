@@ -108,7 +108,7 @@ export async function runSlackChannelTask(p: Pack, task: Row, binding: {provider
           'select ref from grants where member=? and scope=? and enabled=1 order by rowid desc limit 1',
           member,binding.provider).ref
         p.reserve(task)
-        return broker('provider',{pack:p.id,member,ref,binding,body})
+        return broker('provider',{pack:p.id,member,ref,binding,body,beforeRetry:()=>{ guard(); p.reserve(task) }},signal)
       },
     }))
   p.tx(()=>{
