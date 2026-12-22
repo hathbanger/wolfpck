@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -29,6 +29,7 @@ type Options = {
   home?: string
   source?: string
   identity?: string
+  signer?: (app: string) => string | undefined
   version?: string
   run?: (file: string, args: string[]) => void
 }
@@ -37,12 +38,18 @@ export function serverHelperApp(home = homedir()) {
   return join(home, 'Library', 'Application Support', 'Wolfpack', 'Wolfpack Server.app')
 }
 
+export function signedBy(app: string) {
+  if (!existsSync(app)) return undefined
+  return spawnSync('/usr/bin/codesign', ['-dvv', app], { encoding: 'utf8' }).stderr?.match(/^Authority=(.+)$/m)?.[1]
+}
+
 // Builds Wolfpack Server.app outside the checkout so macOS keeps its permissions across Wolfpack updates.
 // It is rebuilt only when the Swift source, Info.plist or signing identity changes.
 export function installServerHelper({
   home = homedir(),
   source = join(import.meta.dirname, '..', 'native', 'wolfpack-server.swift'),
-  identity = process.env.WOLFPACK_MAC_SIGN_IDENTITY?.trim() || '-',
+  signer = signedBy,
+  identity = process.env.WOLFPACK_MAC_SIGN_IDENTITY?.trim() || signer(serverHelperApp(home)) || '-',
   version = '1',
   run = (file, args) => { execFileSync(file, args, { stdio: ['ignore', 'ignore', 'inherit'] }) },
 }: Options = {}) {

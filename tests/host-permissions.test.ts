@@ -168,6 +168,13 @@ test('Wolfpack Server is built outside the checkout and rebuilt only when its so
   assert.equal(runs.length, 2)
   assert.equal(installServerHelper({ home, run, identity: 'Apple Development: Example' }).built, true)
   assert.equal(runs.at(-1)![3], 'Apple Development: Example')
+
+  const signer = () => 'Apple Development: Example'
+  assert.equal(installServerHelper({ home, run, signer }).built, false)
+  assert.equal(installServerHelper({ home, run, signer, version: '2' }).built, true)
+  assert.equal(runs.at(-1)![3], 'Apple Development: Example')
+  assert.equal(installServerHelper({ home, run, signer, version: '2', identity: '-' }).built, true)
+  assert.equal(runs.at(-1)![3], '-')
 })
 
 test('the Wolfpack Server launcher passes exit codes, signals and its own path to wolfpackd', { skip: process.platform !== 'darwin' || spawnSync('/usr/bin/xcrun', ['--find', 'swiftc']).status !== 0 }, (t) => {
