@@ -10,7 +10,7 @@ import { roomSchema,roomActions,manageRoom,resolveSeat,agentOperations } from '.
 import { planExecution } from './plan-execution.ts'
 import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,startOwnerRoomWork,requirePlanGrant,pageWorkSchema,type Participant } from './page-work.ts'
 import type { AgentIdentity } from './extensions/api.ts'
-import { roomHasReaders,roomOwnerUpdates,shareRoomResult } from './watering-work.ts'
+import { currentRoomAssignment,roomHasReaders,roomOwnerUpdates,shareRoomResult } from './watering-work.ts'
 import { awaitReply,postToRoom,roomMessages,type RoomSponsor } from './watering-queue.ts'
 
 export const pageInteractionSchema = pageWorkSchema + roomSchema + `
@@ -290,7 +290,7 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
     where i.page=? and i.reader=? and g.revoked is null order by i.rowid desc limit 50`,page,reader) : []
   const result={...state,revision,embeds,canPreview:identity.owner,
     ...(shared && canInvite && {wateringHole:roomMessages(p,page,doc.member,revision,identity.owner),
-      ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page),wateringUpdates:roomOwnerUpdates(p,page)})}),
+      ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page),assignmentStatus:currentRoomAssignment(p,page),wateringUpdates:roomOwnerUpdates(p,page)})}),
     confidential:body.confidential ?? (body.plan!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
     room:room && {...room,messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
     ...(identity.owner && body.plan && {execution:planExecution(p,page,revision,body.plan.steps,reader)}),

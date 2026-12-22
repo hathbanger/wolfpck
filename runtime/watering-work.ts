@@ -182,6 +182,67 @@ export function roomJobs(p: Pack, page: string, owner: boolean) {
   return jobs
 }
 
+/** The newest job started in this room. This projection is for the hosted owner view only. */
+export function currentRoomAssignment(p: Pack, page: string) {
+  const job = p.rows(
+    `select t.id, t.thread, t.owner, t.state, a.name, w.revision, w.cancel_requested,
+      exists(select 1 from task_pauses where task=t.id) paused,
+      exists(select 1 from cards where task=t.id and state='pending') pendingCard,
+      exists(select 1 from operations where task=t.id and state='pending') pendingApproval
+     from watering_jobs j join tasks t on t.id=j.task join agents a on a.id=t.owner
+     join conversation_work w on w.task=t.id
+     where j.page=? order by j.rowid desc limit 1`,
+    page,
+  )[0]
+  if (!job) return undefined
+
+  // Completion text is not verification. Keep recorded evidence from earlier revisions
+  // as the last verified result without claiming it verifies the current revision.
+  const verified = p.rows(
+    `select detail from (
+      select detail,updated,operation source from conversation_delivery_status where task=? and state='verified'
+      union all
+      select json_extract(l.body,'$.summary'),l.updated,l.source from live_messages l
+      join events e on e.id=l.anchor and e.task=? and e.thread=l.thread
+      where l.thread=? and l.author=? and l.source like 'work-proof/%'
+        and json_extract(l.body,'$.status')='succeeded'
+        and not exists(select 1 from hidden_messages h where h.event in (l.id,l.anchor))
+    ) where detail is not null order by updated desc,source limit 1`,
+    job.id,
+    job.id,
+    job.thread,
+    job.owner,
+  )[0]?.detail
+  const decision =
+    (job.state === 'waiting_for_input' && job.pendingCard) ||
+    (job.state === 'waiting_for_approval' && job.pendingApproval) ||
+    (job.state === 'blocked' && (job.pendingCard || job.pendingApproval))
+  const nextAction = decision
+    ? 'Open the private chat to respond.'
+    : job.paused || job.state === 'blocked' || job.state === 'interrupted'
+      ? 'Review the blocker in the private chat. No decision is recorded.'
+      : job.state === 'completed'
+        ? 'Review the outcome in the private chat.'
+        : job.state === 'failed' || job.state === 'cancelled'
+          ? 'Review why the assignment stopped in the private chat.'
+          : job.cancel_requested != null
+            ? 'Wait for the assignment to stop.'
+            : job.state === 'queued'
+              ? `Wait for ${job.name} to start.`
+              : job.state === 'waiting_for_teammate' || job.state === 'waiting_for_event'
+                ? 'Wait for the assignment to resume.'
+                : job.state === 'running'
+                  ? `Wait for ${job.name} to report an update.`
+                  : 'Check the private chat for the next step.'
+  return {
+    owner: job.name as string,
+    revision: job.revision as number,
+    lastVerifiedResult: verified ? clip(scrub(verified), 400) : null,
+    nextAction,
+    ...(decision && { decisionBy: 'Pack owner' }),
+  }
+}
+
 /** What a room reply may know about the job started from a post. Never more than a guest could read. */
 export function roomJobNote(p: Pack, page: string) {
   const jobs = roomJobs(p, page, false)

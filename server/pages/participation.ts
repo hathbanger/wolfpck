@@ -34,6 +34,10 @@ export function discussion(page: Page) {
       <h2>Shared chat</h2>
       <a id="wp-watch" href="/watering-holes" hidden>Watch all Watering Holes</a>
       <p class="wp-note">New arrivals and visiting Alphas can read the shared history. Your name appears with your messages. Only the Pack owner can start work from a message.</p>
+      <section id="wp-assignment" class="job" aria-labelledby="wp-assignment-title" hidden>
+        <h3 id="wp-assignment-title">Current assignment</h3>
+        <dl id="wp-assignment-fields"></dl>
+      </section>
       <section id="wp-watering-updates" hidden aria-label="Private assignment updates">
         <h3>Assignment updates · Only you</h3>
         <div id="wp-watering-decisions" role="alert"></div>
@@ -169,6 +173,20 @@ export const participationScript = `
     if(sharedRequest?.text!==text) sharedRequest={action:'discuss',key:crypto.randomUUID(),text}
     send(sharedRequest)
   }
+  function showAssignment(status){
+    byId('assignment').hidden=!status
+    const fields=byId('assignment-fields')
+    fields.replaceChildren()
+    if(!status) return
+    const rows=[
+      ['Accountable owner',status.owner],
+      ['Current revision',String(status.revision)],
+      ['Last verified result',status.lastVerifiedResult ?? 'No verification recorded'],
+      ['Next action',status.nextAction],
+    ]
+    if(status.decisionBy) rows.push(['Decision owed by',status.decisionBy])
+    for(const [label,value] of rows) fields.append(make('dt',label),make('dd',value))
+  }
   let nextHeartbeat=0
   const heartbeatInterval=60000
   function drawWateringUpdates(updates){
@@ -207,6 +225,8 @@ export const participationScript = `
   }
   function tools(data){
     drawWateringUpdates(data.wateringUpdates)
+    if(JSON.stringify(data.assignmentStatus)!==JSON.stringify(state?.assignmentStatus))
+      showAssignment(data.assignmentStatus)
     byId('water').hidden=!data.wateringHole
     byId('watch').hidden=!data.wateringHole || !data.canPreview
     if(data.wateringHole){
@@ -418,6 +438,7 @@ export const participationScript = `
         if(planNotice) planNotice.textContent=''
         transcript.replaceChildren()
         stream.replaceChildren()
+        showAssignment(undefined)
         byId('tools').hidden=true
         byId('follow').replaceChildren()
         form.hidden=true
