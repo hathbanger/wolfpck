@@ -2264,7 +2264,7 @@ public struct WolfpackChat: View {
 
     private func bubble(_ entry: WolfpackChatEntry, text: String, by author: WolfpackMember?,
                         palette: WolfpackPalette, received: Bool = false, selectable: Bool = true,
-                        replyGesture: ReplyGesture? = nil) -> some View {
+                        replyGesture: ReplyGesture? = nil, photos: [WolfpackChatAttachment] = []) -> some View {
         let mine = author == nil
         let instruction = mine && entry.isAddedInstruction
         let shell = UnevenRoundedRectangle(
@@ -2305,6 +2305,15 @@ public struct WolfpackChat: View {
                         .accessibilityLabel("Open original message from " + quote.sender)
                     } else {
                         quotePreview(quote, palette: palette)
+                    }
+                }
+                if !photos.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        attachmentPhotos(photos, event: entry.id, palette: palette, columns: 3)
+                            .fixedSize(horizontal: true, vertical: false)
+                        attachmentPhotos(photos, event: entry.id, palette: palette, columns: 2)
+                            .fixedSize(horizontal: true, vertical: false)
+                        attachmentPhotos(photos, event: entry.id, palette: palette, columns: 1)
                     }
                 }
                 ChatMessageText(text: text, markdown: !mine, selectable: selectable, palette: palette,
@@ -2554,6 +2563,19 @@ public struct WolfpackChat: View {
         .accessibilityIdentifier("chat-attachment-staging")
     }
 
+    private func attachmentPhotos(_ photos: [WolfpackChatAttachment], event: String, palette: WolfpackPalette,
+                                  columns: Int) -> some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            ForEach(0..<((photos.count + columns - 1) / columns), id: \.self) { row in
+                HStack(spacing: 6) {
+                    ForEach(photos.dropFirst(row * columns).prefix(columns)) { photo in
+                        attachmentTile(photo, event: event, palette: palette, photos: photos)
+                    }
+                }
+            }
+        }
+    }
+
     private func attachmentMessage(_ entry: WolfpackChatEntry, attachments: [WolfpackChatAttachment], caption: String?,
                                    delivery: WolfpackChatEntry.Delivery?, palette: WolfpackPalette) -> some View {
         let photos = attachments.filter(\.isImage)
@@ -2561,15 +2583,13 @@ public struct WolfpackChat: View {
             let received = entry.received || delivery == .accepted
             if let caption, !caption.isEmpty {
                 bubble(entry, text: caption, by: nil, palette: palette,
-                       received: received)
-            } else if received {
-                byline(nil, timestamp: entry.timestamp, palette: palette, received: true)
-            }
-            ForEach(0..<((photos.count + 2) / 3), id: \.self) { row in
-                HStack(spacing: 6) {
-                    ForEach(photos.dropFirst(row * 3).prefix(3)) { photo in
-                        attachmentTile(photo, event: entry.id, palette: palette, photos: photos)
-                    }
+                       received: received, photos: photos)
+            } else {
+                if received {
+                    byline(nil, timestamp: entry.timestamp, palette: palette, received: true)
+                }
+                if !photos.isEmpty {
+                    attachmentPhotos(photos, event: entry.id, palette: palette, columns: 3)
                 }
             }
             ForEach(attachments.filter { !$0.isImage }) { file in
