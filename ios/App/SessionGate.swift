@@ -11,14 +11,36 @@ struct SessionGate: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var entered = false
+
     var body: some View {
+        let unlocking = model.phase == .locked && !model.unlockCancelled
+        let showLaunch = !entered || unlocking
+        let animate = scenePhase == .active && !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        ZStack {
+            destination
+            if showLaunch {
+                WolfpackLaunchScreen(status: unlocking ? "Unlocking…" : nil)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(!unlocking)
+                    .transition(.opacity)
+            }
+        }
+        .animation(animate ? .easeOut(duration: 0.26) : nil, value: showLaunch)
+        .onAppear { entered = true }
+    }
+
+    @ViewBuilder private var destination: some View {
         let palette = WolfpackPalette.resolve(theme, scheme: colorScheme)
         switch model.phase {
         case .locked:
-            WolfpackLoading(palette: palette, status: model.unlockCancelled ? "Session locked" : "Unlocking…",
-                            server: model.client.config.api,
-                            actionTitle: model.unlockCancelled ? "Unlock with Face ID" : nil,
-                            action: { Task { await model.unlock() } })
+            if model.unlockCancelled {
+                WolfpackLoading(palette: palette, status: "Session locked", server: model.client.config.api,
+                                actionTitle: "Unlock with Face ID", action: { Task { await model.unlock() } })
+            } else {
+                Color("LaunchCanvas").ignoresSafeArea()
+            }
         case .reconnecting:
             WolfpackLoading(palette: palette, status: model.error ?? "Reconnecting to Wolfpack…",
                             server: model.client.config.api,

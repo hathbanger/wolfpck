@@ -34,13 +34,8 @@
 	</array>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
-	<key>UILaunchScreen</key>
-	<dict>
-		<key>UIColorName</key>
-		<string>LaunchCanvas</string>
-		<key>UIImageName</key>
-		<string>LaunchMark</string>
-	</dict>
+	<key>UILaunchStoryboardName</key>
+	<string>WolfpackCrestLaunch</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

@@ -245,7 +245,7 @@ struct MobileHomeView: View {
                         if directory.packs.isEmpty {
                             if navigation == nil && error == nil {
                                 VStack(spacing: 12) {
-                                    WolfpackBrandMark(color: palette.ink).frame(width: 62, height: 62)
+                                    WolfpackLaunchEmblem(size: 112)
                                     WolfpackLoadingLine("Loading Packs", palette: palette)
                                 }
                                 .frame(maxWidth: .infinity)

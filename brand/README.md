@@ -13,3 +13,5 @@ node --test tests/product-brand.test.ts tests/site-landing.test.ts tests/den-gat
 ```
 
 A regeneration from a clean checkout should leave no changes. The individual agent portraits and Pack emblems have separate artwork and are not generated here.
+
+The iPhone launch crest is a relief of the Predator silhouette. Its mesh, orthographic camera, and studio lights live in `launch-crest.blend`. The app uses transparent renders at 192, 384, and 576 pixels in the LaunchMark asset catalog. The system launch screen and SwiftUI share that catalog entry.
