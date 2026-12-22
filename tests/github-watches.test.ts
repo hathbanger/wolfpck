@@ -1073,6 +1073,9 @@ test('matching completed CI repair reports switch evidence sources and then veri
     const t = job()
     const decision = {action:'report',target:url,disposition:'needs_decision',note:'Should an empty title use the default or be rejected?'}
     const c = {...owner,root:t.root,care:{task:t.id,watch:w.id,url}}
+    const chore = 'No fix pushed: reads return stale. The app contract needs owner run of pnpm agent-apps, see '+url+'?tab=checks.'
+    await assert.rejects(manageWatches(p,c,{...decision,note:chore},lookup,owner.guard),/Never hand the owner a command/)
+    assert.equal(p.one('select disposition from watch_care where watch=?',w.id).disposition,null)
     await manageWatches(p,c,decision,lookup,owner.guard)
     // An interrupted provider can still deliver a decision and polling never duplicates it.
     p.run("update tasks set state='interrupted' where id=?",t.id)
@@ -1083,6 +1086,16 @@ test('matching completed CI repair reports switch evidence sources and then veri
     assert.equal(cards.length,1)
     assert.ok(finishBehaviorDecision(p,job()))
     assert.match(JSON.parse(cards[0].scope).question,/PR #8/)
+    // A chore posted as a decision by an earlier version is withdrawn, and the agent goes back to work.
+    p.db.exec('savepoint chore')
+    p.run('update watch_care set note=? where watch=?',chore,w.id)
+    observe()
+    assert.equal(p.one('select r.cancelled from tasks t join roots r on r.id=t.root where t.id=?',t.id).cancelled,1)
+    assert.equal(p.one('select disposition from watch_care where watch=?',w.id).disposition,null)
+    observe()
+    assert.notEqual(job().id,t.id)
+    assert.equal(job().state,'queued')
+    p.db.exec('rollback to chore; release chore')
     const answer='Use the default for an empty title.'
     p.run('update roots set requests=request_limit,ms=? where id=?',limits.computeMs,t.root)
     const input=resumeBehaviorDecision(p,cards[0],answer)

@@ -5,7 +5,7 @@ import { storedWorkspace } from './pack-config.ts'
 import { pendingCheck, requiredAtObservation, requiredEntries, requirementMet, type RequiredChecks } from './apps/required-checks.ts'
 import { failedCheck, summarizeChecks } from './apps/pr-observation.ts'
 import { externalEvidenceUrl, githubItemLink } from './toolkit/evidence-url.ts'
-import { carePresentation, careRecord, observeCare, setCare, suspendCare } from './apps/watch-care.ts'
+import { asksDecision, carePresentation, careRecord, observeCare, setCare, suspendCare } from './apps/watch-care.ts'
 import { checkWatchMerge, enableWatchMerge, recordMergeRequest, mergeBlockers, readMergeEvidence, recurringReviewFiles, rememberReportFindings, reviewersForHead, type ReportFinding, type WatchReviewers } from './apps/watch-merge.ts'
 import { archiveIssueBatchReviews,authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueBatchHasOtherWork,issueReviewsRequired,repositoryReviewBots } from './issue-autonomy.ts'
 import { temporaryGithubRead } from './apps/github-read.ts'
@@ -783,6 +783,8 @@ export async function manageWatches(
     }
     if (a.disposition === 'needs_decision' && !['scope_review','behavior_review'].includes(careRecord(p,w.id)?.strategy))
       throw new KitError('failed','Owner behavior decisions are available for recurring review findings.')
+    if (a.disposition === 'needs_decision' && !asksDecision(note))
+      throw new KitError('failed','The owner can only answer a question about intended behavior. Ask one, or use waiting and name the dependency. Never hand the owner a command to run, a failed read or missing access.')
     if (a.disposition === 'critical') {
       const verified = ['production_outage','data_loss','confirmed_compromise'].includes(a.impact)
         && externalEvidenceUrl(a.evidence)

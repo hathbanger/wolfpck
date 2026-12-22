@@ -12,6 +12,10 @@ export function careRecord(p: Pack, watch: string) {
   return p.rows('select c.*,t.state,t.root,r.strategy,r.dependency,exists(select 1 from watch_merge m where m.watch=c.watch) merge_enabled from watch_care c left join tasks t on t.id=c.task left join watch_repair_rounds r on r.task=c.task where c.watch=?',watch)[0]
 }
 
+// A decision is something only the owner can choose. Commands to run, failed reads
+// and missing access are the babysitter's own work or a dependency to wait for.
+export const asksDecision = (note: unknown) => typeof note === 'string' && /\?(?=\s|$|[)"’”])/.test(note)
+
 // A question belongs to the watch and survives a provider interruption. End the
 // worker turn before making the card answerable, so one answer resumes one task.
 export function finishBehaviorDecision(p: Pack, task: Row) {
@@ -136,7 +140,7 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
   if (care.disposition === 'needs_decision' && care.state === 'waiting_for_input') {
     const savedScope = p.rows(`select json_extract(scope,'$.watchScope') scope from cards
       where task=? and kind='input' and state='pending'`,care.task)[0]?.scope
-    if (savedScope && savedScope !== managedPRScope(p,w,s)) {
+    if (savedScope && savedScope !== managedPRScope(p,w,s) || !asksDecision(care.note)) {
       p.cancel(care.root)
       p.run('update watch_care set disposition=null,note=null,next_work=0 where watch=?',w.id)
       care.state = 'cancelled'
