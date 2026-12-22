@@ -114,7 +114,7 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
   if (action.startsWith('hostPermissions')) return hostPermissionCommand(action, a)
   if ((action==='packs' || action==='commandCenter') && a.navigationOnly===true) {
     const chief = action==='commandCenter' ? chiefChat(rt.commandCenter) : undefined
-    return {...mobileNavigation(rt.releaseProjectPacks(), action === 'commandCenter' ? rt.workshop ?? undefined : undefined),...(chief && {chief:{pack:commandCenterPack,thread:chief.thread}})}
+    return {...mobileNavigation(rt.releaseProjectPacks(), action === 'commandCenter' ? rt.workshop ?? undefined : undefined, a.conversationInbox === true),...(chief && {chief:{pack:commandCenterPack,thread:chief.thread}})}
   }
   if (action==='commandCenterCostEvidence') {
     if (!rt.workshop) throw Error('Workshop is unavailable.')

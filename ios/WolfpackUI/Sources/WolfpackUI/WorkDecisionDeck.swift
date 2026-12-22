@@ -12,6 +12,12 @@ private extension MobileWork.Decision {
     }
 }
 
+extension AssignmentOutbox {
+    public func visibleDecisions(_ cards: [MobileWork.Decision]) -> [MobileWork.Decision] {
+        cards.filter { visible($0.version) }
+    }
+}
+
 public struct WorkDecisionDeck: View {
     private let cards: [MobileWork.Decision]
     private let moving: Int
@@ -33,7 +39,7 @@ public struct WorkDecisionDeck: View {
     }
 
     public var body: some View {
-        let visible = cards.filter { outbox.visible($0.version) }
+        let visible = outbox.visibleDecisions(cards)
         VStack(alignment: .leading, spacing: 8) {
             if let position = AssignmentDeckPosition(visible.map { $0.version.id }, selected: selected) {
                 HStack {

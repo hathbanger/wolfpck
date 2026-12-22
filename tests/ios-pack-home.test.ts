@@ -20,26 +20,21 @@ test('the chat options open Pack Home without replacing the draft-backed chat', 
   assert.match(root, /homePack = nil\s+snapshot = initialSnapshot/)
 })
 
-test('Pack Home opens a pinned Librarian and moves operational pages under Pack Settings', () => {
+test('Pack details keeps Pack settings, work and the Library reader reachable', () => {
   const home = read('WolfpackApp/Sources/PackHomeView.swift')
   const root = read('WolfpackApp/Sources/WolfpackRootView.swift')
   const library = read('WolfpackApp/Sources/PackLibraryView.swift')
   assert.match(home, /PackHeaderIcon\(url: PackHome\.iconURL\(icon: pack\.icon, server: client\.config\.api\)\)/)
   assert.match(home, /header\s+switch page \{\s*case \.overview: overview\s*case \.settings: settings/)
   assert.match(home, /iconButton\("Pack Settings", symbol: "gearshape"\) \{ page = \.settings \}/)
-  assert.match(home, /destinations: \[Self\] = \[\.work, \.inbox, \.team, \.babysitting, \.issues, \.network, \.routines, \.runbooks, \.councils\]/)
   assert.match(home, /case \.work:[\s\S]*?PackWorkView\(items: PackWorkItem\.grouped\(snapshot: snapshot, members: members\)/)
-  assert.match(home, /private var settings:[\s\S]*?settingRow\("External conversations"[\s\S]*?private var overview:[\s\S]*?chatRow\(title: "Librarian"[\s\S]*?ForEach\(wolves\)/)
   assert.match(root, /PackLibraryView\(pack: pack,[^\n]*initialSection: librarySection/)
   assert.match(library, /selectedSection \?\? initialSection/)
 })
 
-test('Pack Home reads the selected Pack’s personal threads and scopes the Pack network to its own page', () => {
+test('Pack details scopes the Pack network to its own page', () => {
   const home = read('WolfpackApp/Sources/PackHomeView.swift')
   const network = read('WolfpackApp/Sources/PackNetworkView.swift')
-  assert.match(home, /let threads = personalThreads\(in: snapshot\)[\s\S]*?RecentChatMessage\.latest\(in: snapshot, threads: activeThreads, ownerOnly: true\)/)
-  assert.match(home, /snapshot == nil \? "Couldn’t load Pack Home" : "Reconnecting"/)
-  assert.match(home, /wolves\.isEmpty[\s\S]*?"No recent chats"/)
   assert.match(home, /case \.network:\s*PackNetworkView\(pack: pack\.id/)
   assert.match(network, /guard scenePhase == \.active else \{ return \}\s*await watch\(\)/)
   assert.match(network, /client\.packNetwork\(pack: pack\)/)

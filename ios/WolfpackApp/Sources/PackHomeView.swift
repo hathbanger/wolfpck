@@ -4,7 +4,7 @@ import WolfpackUI
 
 struct PackHomeView: View {
     enum Page: String, CaseIterable {
-        case overview = "Pack Home"
+        case overview = "Pack details"
         case settings = "Pack Settings"
         case work = "Work"
         case inbox = "Inbox"
@@ -34,19 +34,17 @@ struct PackHomeView: View {
         var parent: Self? {
             switch self {
             case .overview: nil
-            case .settings: .overview
-            default: .settings
+            default: .overview
             }
         }
 
-        static let destinations: [Self] = [.work, .inbox, .team, .babysitting, .issues, .network, .routines, .runbooks, .councils]
+        static let moreTools: [Self] = [.inbox, .babysitting, .issues, .network, .routines, .runbooks, .councils]
     }
 
     let pack: WolfpackKit.Pack
     let client: WolfpackClient
     let snapshot: PackSnapshot?
     let members: [WolfpackMember]
-    let unread: [String: Int]
     let palette: WolfpackPalette
     let reconnecting: Bool
     let retrying: Bool
@@ -190,14 +188,12 @@ struct PackHomeView: View {
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line) }
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(page == .overview ? pack.name : page.rawValue)
+                Text(page.rawValue)
                     .font(WolfpackType.font(21, relativeTo: .title2, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                if page != .overview || paused {
-                    Text(paused ? (page == .overview ? "Pack paused" : pack.name + " · Paused") : pack.name)
-                        .font(WolfpackType.font(12, relativeTo: .caption))
-                        .foregroundStyle(palette.quiet)
-                }
+                Text(paused ? pack.name + " · Paused" : pack.name)
+                    .font(WolfpackType.font(12, relativeTo: .caption))
+                    .foregroundStyle(palette.quiet)
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -289,18 +285,6 @@ struct PackHomeView: View {
                     }
                 }
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
-                VStack(spacing: 0) {
-                    ForEach(Page.destinations, id: \.self) { item in
-                        if item != Page.destinations.first { divider }
-                        settingRow(item.rawValue, icon: item.symbol) { page = item }
-                    }
-                    if let openExternalConversations {
-                        divider
-                        settingRow("External conversations", icon: "bubble.left.and.bubble.right",
-                                   action: openExternalConversations)
-                    }
-                }
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
             }
             .padding(16)
             .frame(maxWidth: 552)
@@ -377,147 +361,47 @@ struct PackHomeView: View {
         .buttonStyle(.plain)
     }
 
-    private struct RecentWolf: Identifiable {
-        let member: WolfpackMember
-        let thread: String
-        let message: RecentChatMessage
-
-        var id: String { thread }
-    }
-
-    private func recentWolves(in snapshot: PackSnapshot) -> [RecentWolf] {
-        let threads = personalThreads(in: snapshot)
-        let activeThreads = Set(members.compactMap { threads[$0.id]?.id })
-        let messages = RecentChatMessage.latest(in: snapshot, threads: activeThreads, ownerOnly: true)
-        return members.compactMap { member -> RecentWolf? in
-            guard let thread = threads[member.id]?.id, let message = messages[thread] else { return nil }
-            return RecentWolf(member: member, thread: thread, message: message)
-        }.sorted { first, second in
-            if first.message.date != second.message.date { return first.message.date > second.message.date }
-            return first.thread < second.thread
-        }
-    }
-
     private var overview: some View {
         ScrollView {
-            VStack(spacing: 0) {
-                chatRow(title: "Librarian", preview: "Ask about this Pack", action: openLibrarian) {
-                    Image(systemName: "books.vertical.fill")
-                        .foregroundStyle(palette.accent)
-                } trailing: {
-                    Image(systemName: "pin.fill")
-                        .font(.caption)
-                        .foregroundStyle(palette.quiet)
-                        .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(spacing: 0) {
+                    settingRow("Team", icon: Page.team.symbol) { page = .team }
+                    divider
+                    settingRow("Pack work", icon: Page.work.symbol) { page = .work }
+                    divider
+                    settingRow("Ask Librarian", icon: "books.vertical", action: openLibrarian)
+                        .accessibilityIdentifier("pack-home-librarian")
                 }
-                .accessibilityIdentifier("pack-home-librarian")
-                if reconnecting {
-                    HStack(spacing: 8) {
-                        Label(snapshot == nil ? "Couldn’t load Pack Home" : "Reconnecting", systemImage: "arrow.clockwise")
-                            .foregroundStyle(palette.quiet)
-                        Spacer(minLength: 0)
-                        Button(retrying ? "Retrying…" : "Retry", action: retry)
-                            .foregroundStyle(palette.accent)
-                            .buttonStyle(.plain)
-                            .disabled(retrying)
-                            .frame(minHeight: 44)
-                    }
-                    .font(WolfpackType.font(14, relativeTo: .subheadline, weight: .semibold))
-                    .padding(.horizontal, 16)
-                }
-                if let snapshot {
-                    let wolves = recentWolves(in: snapshot)
-                    LazyVStack(spacing: 0) {
-                        ForEach(wolves) { wolf in
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
+                DisclosureGroup {
+                    VStack(spacing: 0) {
+                        ForEach(Page.moreTools, id: \.self) { item in
                             divider
-                            recentWolfRow(wolf)
+                            settingRow(item.rawValue, icon: item.symbol) { page = item }
+                        }
+                        if let openExternalConversations {
+                            divider
+                            settingRow("External conversations", icon: "bubble.left.and.bubble.right",
+                                       action: openExternalConversations)
                         }
                     }
-                    if wolves.isEmpty {
-                        VStack(spacing: 8) {
-                            Text("No recent chats")
-                                .font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
-                                .accessibilityAddTraits(.isHeader)
-                            Button("Browse wolves") { page = .team }
-                                .font(WolfpackType.font(15, relativeTo: .body, weight: .medium))
-                                .foregroundStyle(palette.accent)
-                                .frame(minHeight: 44)
-                        }
-                        .padding(.top, 24)
-                        .frame(maxWidth: .infinity)
-                    }
-                } else if !reconnecting {
-                    WolfpackLoadingLine("Opening Pack Home", palette: palette).padding(16)
+                } label: {
+                    Text("More pack tools")
+                        .font(WolfpackType.font(16, relativeTo: .headline, weight: .semibold))
+                        .frame(minHeight: 44)
                 }
+                .padding(.horizontal, 14)
+                .tint(palette.quiet)
             }
-            .frame(maxWidth: 680)
+            .padding(16)
+            .frame(maxWidth: 552)
             .frame(maxWidth: .infinity)
         }
         .refreshable { await refreshPack() }
     }
 
     private var divider: some View {
-        Rectangle().fill(palette.line).frame(height: 1).padding(.leading, 70)
+        Rectangle().fill(palette.line).frame(height: 1).padding(.leading, 50)
             .accessibilityHidden(true)
-    }
-
-    private func recentWolfRow(_ wolf: RecentWolf) -> some View {
-        let count = unread[wolf.thread] ?? 0
-        let date = wolf.message.date
-        let timestamp = Calendar.current.isDateInToday(date)
-            ? date.formatted(.dateTime.hour().minute())
-            : date.formatted(.dateTime.month(.abbreviated).day())
-        return chatRow(title: wolf.member.name, preview: "You: " + wolf.message.text,
-                       action: { openTeamChat(wolf.thread, nil) }) {
-            WolfpackFace(color: wolf.member.color, glasses: wolf.member.glasses)
-                .frame(width: 33, height: 33)
-                .frame(width: 44, height: 44)
-                .background(palette.packAvatar(pack.colorTheme), in: Circle())
-        } trailing: {
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(timestamp)
-                    .foregroundStyle(palette.quiet)
-                if count > 0 {
-                    Text(count.formatted())
-                        .fontWeight(.semibold)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .foregroundStyle(palette.accent)
-                        .background(palette.accent.opacity(0.13), in: Capsule())
-                        .accessibilityLabel("\(count) unread")
-                }
-            }
-            .font(WolfpackType.font(12, relativeTo: .caption))
-        }
-        .accessibilityIdentifier("pack-home-chat-" + wolf.thread)
-    }
-
-    private func chatRow<Avatar: View, Trailing: View>(title: String, preview: String, action: @escaping () -> Void,
-                                                    @ViewBuilder avatar: () -> Avatar,
-                                                    @ViewBuilder trailing: () -> Trailing) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                avatar()
-                    .frame(width: 44, height: 44)
-                    .background(palette.accent.opacity(0.09), in: Circle())
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
-                    Text(preview)
-                        .font(WolfpackType.font(14, relativeTo: .subheadline))
-                        .foregroundStyle(palette.quiet)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                trailing()
-            }
-            .multilineTextAlignment(.leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(minHeight: 64)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }

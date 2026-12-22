@@ -262,7 +262,7 @@ struct WolfpackRootView: View {
                 chatAgentProfile(pack)
             } else if let pack = homePack, selectedPack?.id == pack.id {
                 PackHomeView(pack: pack, client: model.client, snapshot: snapshot, members: members,
-                             unread: unreadLedger?.counts(pack: pack.id) ?? [:], palette: palette,
+                             palette: palette,
                              reconnecting: streamUnavailable || reconnecting,
                              retrying: retryingConnection, retry: retryWatch, close: closePackHome,
                              closeLabel: packDetailsReturnToHome ? "Back to Chats" : "Back to chat",
@@ -871,7 +871,7 @@ struct WolfpackRootView: View {
         } else if let pack = selectedPack {
             PackSetupWelcome(palette: palette, actionTitle: canAddAgent ? "Add an agent" : nil,
                              title: pack.name, detail: "This Pack has no agents yet.",
-                             action: { setup = .agent(pack.id) }, secondaryTitle: "Open Pack Home", secondary: { openPackHome(pack) })
+                             action: { setup = .agent(pack.id) }, secondaryTitle: "Pack details", secondary: { openPackHome(pack) })
         }
     }
 

@@ -5,7 +5,7 @@ import WolfpackUI
 
 /// The iPhone's conversation index. Work is one distinct destination, and
 /// opening any conversation always leaves the index rather than stacking it.
-enum MobileHomeTab: String { case chats = "Chats", work = "Work" }
+enum MobileHomeTab: String { case chats = "Chats", work = "Activity" }
 
 struct MobileHomeView: View {
     let client: WolfpackClient
@@ -38,6 +38,7 @@ struct MobileHomeView: View {
     @State private var picker: ContactPicker?
     @State private var opening: Task<Void, Never>?
     @State private var chatOpening: ChatOpening?
+    @State private var browsingPacks = false
     @State private var choosingAlpha = false
     @Environment(\.scenePhase) private var scene
     @ScaledMetric(relativeTo: .caption2) private var tabIconSize: CGFloat = 19
@@ -166,6 +167,21 @@ struct MobileHomeView: View {
                 .font(WolfpackType.font(32, relativeTo: .largeTitle, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
+            if tab == .chats {
+                Button {
+                    guard canNavigate() else { return }
+                    cancelOpening()
+                    searchFocused = false
+                    picker = .init(project: nil, assign: false)
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 21, weight: .medium))
+                        .frame(width: 44, height: 44)
+                }
+                .foregroundStyle(palette.accent)
+                .accessibilityLabel("New chat")
+                .accessibilityIdentifier("mobile-all-chats")
+            }
             Button {
                 guard canNavigate() else { return }
                 cancelOpening()
@@ -211,26 +227,21 @@ struct MobileHomeView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(palette.accent)
                     }
-                    if admin {
-                        chiefRow
+                    Picker("Chat list", selection: $browsingPacks) {
+                        Text("Recent").tag(false)
+                        Text("Packs").tag(true)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .center, spacing: 10) {
-                            sectionTitle("Pack Alphas")
-                            Spacer(minLength: 0)
-                            Button {
-                                cancelOpening()
-                                searchFocused = false
-                                picker = .init(project: nil, assign: false)
-                            } label: {
-                                Text("All chats")
-                                    .font(WolfpackType.font(15, relativeTo: .body, weight: .semibold))
-                                    .foregroundStyle(palette.accent)
-                                    .frame(minHeight: 44)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("mobile-all-chats")
+                    .pickerStyle(.segmented)
+                    .onChange(of: browsingPacks) { cancelOpening() }
+                    let recents = recentChats
+                    if browsingPacks || recents.isEmpty {
+                        if !browsingPacks && navigation != nil {
+                            Text("No recent conversations")
+                                .font(WolfpackType.font(16, relativeTo: .body))
+                                .foregroundStyle(palette.quiet)
                         }
+                        if admin { chiefRow }
+                        sectionTitle("Pack Alphas")
                         if directory.packs.isEmpty {
                             if navigation == nil && error == nil {
                                 VStack(spacing: 12) {
@@ -249,16 +260,11 @@ struct MobileHomeView: View {
                                 }
                             }
                         }
-                    }
-                    let recents = recentChats
-                    if !recents.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            sectionTitle("Recent chats")
-                            VStack(spacing: 0) {
-                                ForEach(recents) { chat in
-                                    recentRow(chat)
-                                    if chat.id != recents.last?.id { divider }
-                                }
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(recents) { chat in
+                                recentRow(chat)
+                                if chat.id != recents.last?.id { divider }
                             }
                         }
                     }
@@ -411,8 +417,7 @@ struct MobileHomeView: View {
     }
 
     private var recentChats: [CommandCenterHome.RecentChat] {
-        let leads = Set(directory.packs.compactMap { pack in pack.alpha.map { pack.id + "/" + $0.thread } })
-        return (directory.recentChats ?? []).filter { !leads.contains($0.id) }
+        directory.recentChats ?? []
     }
 
     private func recentRow(_ chat: CommandCenterHome.RecentChat) -> some View {
@@ -613,7 +618,7 @@ struct MobileHomeView: View {
     private var tabBar: some View {
         HStack(spacing: 0) {
             tabButton(.chats, icon: "bubble.left.and.bubble.right")
-            tabButton(.work, icon: "tray.full")
+            tabButton(.work, icon: "waveform.path.ecg")
         }
         .padding(.top, 8)
         .background(palette.surface, ignoresSafeAreaEdges: [])
@@ -866,7 +871,7 @@ private struct MobileContactPicker: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(assign ? "Choose Alpha" : "All chats")
+                    Text(assign ? "Choose Alpha" : "New chat")
                         .font(WolfpackType.font(24, relativeTo: .title2, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
                     if scoped, let project = projects.first {

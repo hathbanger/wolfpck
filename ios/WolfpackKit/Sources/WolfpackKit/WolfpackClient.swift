@@ -956,7 +956,7 @@ public actor WolfpackClient {
 
     public func mobileNavigation(admin: Bool) async throws -> MobileNavigation {
         let response = try await command(admin ? "commandCenter" : "packs", [
-            "navigationOnly": .bool(true), "home": .bool(true), "recentChats": .bool(true),
+            "navigationOnly": .bool(true), "home": .bool(true), "recentChats": .bool(true), "conversationInbox": .bool(true),
         ])
         if let navigation = try? decode(MobileNavigation.self, from: response) {
             return navigation

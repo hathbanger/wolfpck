@@ -124,7 +124,8 @@ export function mobileGroupChats(p: Pack) {
 }
 
 /** Small, read-only navigation response. Opening a chat does not have to build the work dashboard. */
-export function mobileNavigation(projects: readonly Pack[], workshop?: Pack) {
+export function mobileNavigation(projects: readonly Pack[], workshop?: Pack, conversationInbox = false) {
+  const limit = conversationInbox ? 24 : 8
   const destinations = workshop ? [...projects, workshop] : projects
   const rows = destinations.map(p=>{
     const {name,icon,paused,colorTheme} = p.one('select name,icon,paused,colorTheme from pack')
@@ -136,13 +137,13 @@ export function mobileNavigation(projects: readonly Pack[], workshop?: Pack) {
     }
     return {
       card:{id:p.id,name,icon,colorTheme,paused:!!paused,...directory,second:packSecondContacts(p).second,groups:mobileGroupChats(p)},
-      chats:recentChats(p,destination,directory.alpha?.thread ?? null,8),
+      chats:recentChats(p,destination,conversationInbox ? null : directory.alpha?.thread ?? null,limit),
     }
   })
   return {
     packs:rows.map(row=>row.card).sort((a,b)=>a.name.localeCompare(b.name)),
     recentChats:rows.flatMap(row=>row.chats)
-      .sort((a,b)=>b.at-a.at||a.pack.localeCompare(b.pack)||a.thread.localeCompare(b.thread)).slice(0,8),
+      .sort((a,b)=>b.at-a.at||a.pack.localeCompare(b.pack)||a.thread.localeCompare(b.thread)).slice(0,limit),
   }
 }
 

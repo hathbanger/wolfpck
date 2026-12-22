@@ -37,6 +37,7 @@ struct CommandCenterHomeView: View {
             VStack(alignment: .leading, spacing: 16) {
                 status
                 if let data {
+                    activityCounts(data)
                     if let feed = data.mobileWork {
                         WorkDecisionDeck(cards: feed.decisions, moving: data.packs.reduce(0) { $0 + $1.running + $1.queued },
                                          client: client, palette: palette, outbox: outbox) { card in
@@ -119,6 +120,22 @@ struct CommandCenterHomeView: View {
                 .presentationDragIndicator(.visible)
             }
         }
+    }
+
+    private func activityCounts(_ data: CommandCenterHome) -> some View {
+        let awaiting = data.mobileWork.map { outbox.visibleDecisions($0.decisions).count } ?? data.deck.needsOwner.count
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { counts(data.packs, awaiting: awaiting) }
+            VStack(alignment: .leading, spacing: 6) { counts(data.packs, awaiting: awaiting) }
+        }
+        .font(WolfpackType.font(15, relativeTo: .subheadline))
+        .foregroundStyle(palette.quiet)
+    }
+
+    @ViewBuilder private func counts(_ packs: [CommandCenterHome.PackCard], awaiting: Int) -> some View {
+        Text("\(packs.reduce(0) { $0 + $1.running }) running")
+        Text("\(packs.reduce(0) { $0 + $1.queued }) queued")
+        Text("\(awaiting) awaiting you")
     }
 
     private var status: some View {

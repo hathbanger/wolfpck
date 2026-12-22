@@ -81,12 +81,18 @@ test('Alpha messages cannot consume recent specialist slots and older active gro
   const navigation=mobileNavigation(packs)
   assert.equal(navigation.recentChats.length,8)
   assert.ok(navigation.recentChats.every(row=>!row.title.startsWith('Alpha ') && row.thread!==lead))
+  const inbox=mobileNavigation(packs,undefined,true).recentChats
+  assert.deepEqual(inbox.slice(0,8).map(row=>row.at),[207,206,205,204,203,202,201,200])
+  assert.equal(inbox[8].thread,lead)
+  assert.ok(inbox.some(row=>row.thread===specialist))
+  assert.equal(inbox.at(-1)?.thread,group)
   const card=navigation.packs.find(row=>row.id===first.id)!
   assert.deepEqual(card.groups,[{thread:group,name:'Long-running review'}])
   assert.ok(!navigation.recentChats.some(row=>row.thread===group))
   assert.ok(!card.contacts.some(row=>row.thread===group))
   first.run('insert into group_archive(thread,at) values(?,?)',group,Date.now())
   assert.deepEqual(mobileNavigation(packs).packs.find(row=>row.id===first.id)?.groups,[])
+  assert.ok(!mobileNavigation(packs,undefined,true).recentChats.some(row=>row.thread===group))
 })
 
 test('verified Pack outcomes appear in the mobile feed with their source and reporter', t=>{

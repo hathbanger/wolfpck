@@ -15,7 +15,7 @@
   "ios-delivery-receipt.test.ts": 31,
   "ios-foreground-message.test.ts": 23,
   "ios-jump-to-latest.test.ts": 11,
-  "ios-pack-home.test.ts": 30,
+  "ios-pack-home.test.ts": 25,
   "ios-pack-switcher.test.ts": 56,
   "ios-question-card.test.ts": 16,
   "ios-recent-chat-opening.test.ts": 78,
