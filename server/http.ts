@@ -18,7 +18,7 @@ export class HttpError extends Error {
 }
 
 type LogEvent =
-  | [event: 'start' | 'ready' | 'runtime.failed' | 'broker.failed' | 'resume' | 'interview.seat' | 'interview.turn' | 'interview.error' | 'page.preview.unavailable' | 'stopping' | 'tunnel.unavailable' | 'funnel.unavailable' | 'console.page.revoked' | 'console.light_model' | 'console.prices' | 'error']
+  | [event: 'start' | 'ready' | 'runtime.failed' | 'broker.failed' | 'resume' | 'interview.seat' | 'interview.turn' | 'interview.error' | 'page.preview.unavailable' | 'page.open.unrecorded' | 'stopping' | 'tunnel.unavailable' | 'funnel.unavailable' | 'console.page.revoked' | 'console.light_model' | 'console.prices' | 'error']
   | [event: 'listening', fields: { port: number; publicPort: number }]
   | [event: 'public_port.unavailable', fields: { port: number }]
   | [event: 'command.failed' | 'auth.failed', fields: { status: number }]

@@ -181,9 +181,19 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
       return res.end(JSON.stringify(pageJson(page, links), null, 2))
     }
     const nonce = randomBytes(16).toString('base64')
+    // Count document navigations. A preview or prefetch only reads the total.
+    const navigation = req.method === 'GET' && req.headers['sec-fetch-dest'] === 'document' &&
+      req.headers['sec-fetch-mode'] === 'navigate' && ![req.headers.purpose,req.headers['sec-purpose'],req.headers['x-purpose']]
+        .some(value => /prefetch|prerender|preview/i.test(String(value ?? '')))
+    const opens = auth ? (auth.pageOpens([token])[token] ?? 0) + Number(navigation) : undefined
+    const html = pageHtml(page, links, nonce, !!(auth && command), opens).replace('</body>', () =>
+      (granted.badge?.(nonce) ?? '') + (insights?.frame('pages') ?? '') + '</body>')
     headers(res, nonce, insights?.frameSrc(), !!granted.badge)
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    res.end(pageHtml(page, links, nonce, !!(auth && command)).replace('</body>', () => (granted.badge?.(nonce) ?? '') + (insights?.frame('pages') ?? '') + '</body>'))
+    if (navigation && auth) res.once('finish', () => {
+      try { auth.recordPageOpen(token) } catch { log('page.open.unrecorded') }
+    })
+    res.end(html)
   }
   const interact: Route = ['POST', /^\/p\/([a-f0-9]{48})\/interact$/, async (req,res,[token]) => {
     res.setHeader('cache-control','private, no-store')

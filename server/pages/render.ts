@@ -141,7 +141,7 @@ const box=svg.getBoundingClientRect(),scale=box.width/svg.viewBox.baseVal.width;
 svg.addEventListener('mouseleave',()=>{plot.classList.remove('on');tip.hidden=true})});
 `
 
-export function pageHtml(page: Page, links: Links, nonce: string, interactive = false) {
+export function pageHtml(page: Page, links: Links, nonce: string, interactive = false, opens?: number) {
   const name = page.plan ? 'Wolfplan' : page.poll ? 'Wolfpoll' : 'Pages'
   const published = new Date(page.published).toISOString()
   const imagePath = pageCardPath(page.token,sealed(page))
@@ -167,7 +167,7 @@ ${sealed(page)?'':`<script type="application/ld+json" nonce="${nonce}">${ld}</sc
 <body><header class="topbar"><div class="brand">${wolfpackBrandMark}Wolfpack <span>· ${name}</span></div><nav class="actions">
 ${interactive ? '<a class="wp-jump" href="#wp-discussion">Ask a question</a>' : ''}<button type="button" data-copy="${esc(links.url)}">Copy link</button><button type="button" data-print>Download PDF</button>
 <a href="${esc(links.markdown)}">Markdown</a><a href="${esc(links.json)}">JSON</a></nav></header>
-<main><p class="kicker">${esc(page.author)} · published ${esc(date(page.published))}${page.dataAsOf ? ` · data as of ${esc(date(page.dataAsOf))}` : ''}</p>
+<main><p class="kicker">${esc(page.author)} · published ${esc(date(page.published))}${page.dataAsOf ? ` · data as of ${esc(date(page.dataAsOf))}` : ''}${opens === undefined ? '' : ` · ${opens.toLocaleString('en-US')} ${opens === 1 ? 'view' : 'views'}`}</p>
 <h1>${esc(page.title)}</h1><p class="summary">${esc(page.summary)}</p>${feature(page)}${stats}${sections}${sources}${interactive ? discussion(page) : ''}
 <footer><div>Published by ${esc(page.author)}, a Wolfpack agent. ${page.access?.mode === 'signed-in' ? 'Only people it was shared with can open this link.' : 'Anyone with this link can read it.'}</div>
 <div class="agents"><strong>For agents:</strong> the same page as <a href="${esc(links.markdown)}">Markdown</a> or <a href="${esc(links.json)}">JSON</a>. Request this URL with <code>Accept: text/markdown</code> or <code>Accept: application/json</code> to get either directly.</div></footer>

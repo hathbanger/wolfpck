@@ -360,7 +360,7 @@ export async function startServer(o: ServerOptions) {
   }
   const viewers = viewerAuth(viewerAuthStore(dir, (o.masterKey ?? masterKey)), { publicUrl: () => publicUrl })
   handleApi = router([...consoleAssets(join(import.meta.dirname, '..', 'dist')), ...apiRoutes(
-    { frames, push, version, started, backup, health: () => runtime, devices, controlDeviceId, browseRoots: () => approvedRoots(root), events, relay, interviews, planInterview: planner(), command: host.command, resume: host.resume, publicUrl: () => publicUrl, telemetry: t, audit: auditLog, passkeys: passkeyStore, passkeyDomains: () => passkeyDomains(dir), limits, update },
+    { pageOpens: viewers.pageOpens, frames, push, version, started, backup, health: () => runtime, devices, controlDeviceId, browseRoots: () => approvedRoots(root), events, relay, interviews, planInterview: planner(), command: host.command, resume: host.resume, publicUrl: () => publicUrl, telemetry: t, audit: auditLog, passkeys: passkeyStore, passkeyDomains: () => passkeyDomains(dir), limits, update },
     secretRoutes(secrets, host.command, join(root, 'packs'), controlDeviceId),
     consoleApi.routes,
     viewers.ownerRoutes(host.command),

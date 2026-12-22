@@ -28,6 +28,7 @@ type AuthedHandler = (...args: [...Parameters<Handler>, Device]) => ReturnType<H
 export type SecuredRoute = [method: string, path: RegExp, handle: AuthedHandler]
 type Command = (action: string, args: Record<string, unknown>, attachmentSession?: string) => Promise<unknown>
 type Deps = {
+  pageOpens?: (tokens: string[]) => Record<string, number>
   frames?: ReturnType<typeof appFrames>
   push?: ReturnType<typeof iosPush>
   version: string
@@ -229,6 +230,13 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
           const full = input.transcriptVersion === undefined && !!result && typeof result === 'object' && !('unchanged' in result)
           const body = () => ({ result: transcripts.project(messageReactionSnapshot(result, device.id), input.transcriptVersion) })
           return await compressedJson(req, res, 200, full ? body : body(), full ? { owner: result, variant: device.id } : undefined)
+        }
+        if (action === 'commandCenter' && input.workLibrary === true && d.pageOpens &&
+            result && typeof result === 'object' && 'recentReports' in result && Array.isArray(result.recentReports)) {
+          const reports = result.recentReports
+          const opens = d.pageOpens(reports.filter(row => row.kind === 'page').map(row => row.id))
+          return json(res, 200, { result: { ...result, recentReports: reports.map(row =>
+            row.kind === 'page' ? { ...row, viewCount: opens[row.id] ?? 0 } : row) } })
         }
         json(res, 200, { result })
       } catch (e) {

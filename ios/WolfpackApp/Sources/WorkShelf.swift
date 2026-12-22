@@ -15,8 +15,8 @@ struct WorkShelf<Row, ID: Hashable, Card: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title).font(WolfpackType.font(18, relativeTo: .headline, weight: .semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
-                Spacer()
                 if rows.count > 1 {
                     Text("\(current + 1) / \(rows.count)").monospacedDigit()
                         .font(.caption).foregroundStyle(palette.quiet)

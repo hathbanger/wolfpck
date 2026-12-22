@@ -134,6 +134,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     html(res, 200, (n) => homeScreen(n, {
       viewer: v, owner, pages, now: Date.now(),
       counts: owner ? store.viewCounts() : {},
+      opens: store.pageOpens(pages.map(page => page.token)),
       requests: owner ? store.requests().map((r) => ({ ...r, title: titles.get(r.page) })) : [],
       sessions: owner ? store.sessions().length : 0,
       dossier: !!dossierRoot && !!(personForViewer(dossierRoot, v) || owner && planProfile(dossierRoot,'',v,true).person),
@@ -466,7 +467,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     const v=session?.viewer
     if (v && canOpen(page,v)) return { viewer:v, owner:isOwner(v), session:session.id }
   }
-  return { viewer, gate, participant, attach, watchRoutes, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
+  return { pageOpens: store.pageOpens, recordPageOpen: store.recordPageOpen, viewer, gate, participant, attach, watchRoutes, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
 }
 
 export type ViewerAuth = ReturnType<typeof viewerAuth>

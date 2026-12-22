@@ -48,6 +48,7 @@ public struct MobileReport: Decodable, Identifiable, Sendable {
     public let thread: String?
     public let url: URL?
     public let restricted: Bool?
+    public let viewCount: Int?
     public let category: String?
     public var librarySection: String { category ?? (kind == "page" ? "page" : "report") }
 }

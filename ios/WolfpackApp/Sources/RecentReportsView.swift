@@ -57,10 +57,13 @@ struct RecentReportsView: View {
             Text(report.author + " · " + report.packName).font(.subheadline).foregroundStyle(palette.quiet)
             HStack {
                 Text(Date(timeIntervalSince1970: report.at / 1000), style: .date)
+                if let views = report.viewCount {
+                    Text(views.formatted() + (views == 1 ? " view" : " views")).monospacedDigit()
+                }
                 if report.kind == "owner" { Text("Owner only") }
                 else if report.restricted == true { Text("Sign-in required") }
             }.font(.caption).foregroundStyle(palette.quiet)
-        }.padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
+        }.multilineTextAlignment(.leading).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

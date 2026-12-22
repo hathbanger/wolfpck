@@ -39,6 +39,7 @@ export function viewerAuthStore(dir: string, masterKey: () => Buffer, now = () =
     create index if not exists sessions_subject on sessions(provider, subject);
     create table if not exists views(id integer primary key, page text not null, provider text not null, subject text not null,
       email text, name text, at integer not null);
+    create table if not exists page_opens(page text primary key, total integer not null);
     create index if not exists views_page on views(page, at);
     create table if not exists requests(id text primary key, page text not null, pack text not null, provider text not null,
       subject text not null, viewer text not null, note text, at integer not null, decided integer, decision text,
@@ -147,6 +148,14 @@ export function viewerAuthStore(dir: string, masterKey: () => Buffer, now = () =
       if (match.provider && match.subject)
         return Number(db.prepare('update sessions set revoked=? where revoked is null and provider=? and subject=?').run(t, match.provider, match.subject).changes)
       return 0
+    },
+    recordPageOpen(page: string) {
+      db.prepare(`insert into page_opens(page,total) values(?,1)
+        on conflict(page) do update set total=total+1`).run(page)
+    },
+    pageOpens(pages: string[]): Record<string, number> {
+      const rows = db.prepare('select page,total from page_opens where page in (select value from json_each(?))').all(JSON.stringify(pages))
+      return Object.fromEntries(rows.map(row => [String(row.page), Number(row.total)]))
     },
     recordView(page: string, viewer: Viewer) {
       const recent = db.prepare('select 1 from views where page=? and provider=? and subject=? and at>?')

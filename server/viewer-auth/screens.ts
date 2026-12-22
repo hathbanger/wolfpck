@@ -263,6 +263,7 @@ function accessChip(page: ListedPage) {
 
 export function homeScreen(nonce: string, o: {
   viewer: Viewer; owner: boolean; pages: ListedPage[]; now: number; sessions: number
+  opens: Record<string, number>
   counts: Record<string, { viewers: number; last: number }>
   requests: { id: string; page: string; viewer: Viewer; note?: string; at: number; title?: string }[]
   dossier?: boolean
@@ -276,9 +277,10 @@ export function homeScreen(nonce: string, o: {
   const viewers = o.owner ? Object.values(o.counts).reduce((n, c) => n + c.viewers, 0) : 0
   const row = (page: ListedPage) => {
     const c = o.counts[page.token]
+    const opens = o.opens[page.token] ?? 0
     return `<li><a class="row" href="/p/${page.token}"><span class="t">${esc(page.title)}</span><span class="go" aria-hidden="true">→</span>
 ${page.summary ? `<span class="s">${esc(page.summary)}</span>` : ''}
-<span class="m"><span>${esc(page.author)} · ${ago(page.published, o.now)}</span>${o.owner ? accessChip(page) : ''}${o.owner && c ? `<span>${c.viewers} ${c.viewers === 1 ? 'viewer' : 'viewers'}</span>` : ''}</span></a></li>`
+<span class="m"><span>${esc(page.author)} · ${ago(page.published, o.now)}</span><span>${opens.toLocaleString("en-US")} ${opens === 1 ? "view" : "views"}</span>${o.owner ? accessChip(page) : ''}${o.owner && c ? `<span>${c.viewers} ${c.viewers === 1 ? 'viewer' : 'viewers'}</span>` : ''}</span></a></li>`
   }
   const requests = o.requests.length ? `<section id="requests"><h2>Access requests <span class="count">${o.requests.length}</span></h2><ul class="list">${o.requests.map((r) => `<li class="req">
 <div class="avatar">${initials(r.viewer)}</div><div class="who2"><div class="n">${esc(r.viewer.name ?? handle(r.viewer))}</div>

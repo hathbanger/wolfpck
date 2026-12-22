@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, get } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -786,4 +786,37 @@ test('only the current owner can watch open rooms across Packs without participa
   s.auth.saveConfig(config)
   s.auth.revokeSessions({ all: true })
   assert.equal((await get(owner.session)).status, 401)
+})
+
+test('Wolfpage opens count document navigation after access checks and leave previews and exports uncounted', async t => {
+  const s = await serve(t)
+  const publicPage = publishPage(s.p, s.member, null, report, {mode:'link'})
+  const privatePage = publishPage(s.p, s.member, null, report, {mode:'signed-in', allow:[]})
+  const navigation = {'sec-fetch-dest':'document','sec-fetch-mode':'navigate'}
+  const open = (url: string, extra: Record<string,string> = {}) => new Promise<string>((resolve,reject) => {
+    get(url, {headers:{...navigation,...extra}}, response => {
+      let html = ''
+      response.setEncoding('utf8').on('data', chunk => { html += chunk }).on('end', () => resolve(html)).on('error', reject)
+    }).on('error',reject)
+  })
+  const page = s.base+'/p/'+publicPage.token
+  assert.match(await (await fetch(page)).text(), / · 0 views<\/p>/)
+  await open(page+'.md')
+  await open(page+'.json')
+  await open(page, {'sec-purpose':'prefetch;prerender'})
+  await open(s.base+'/p/'+privatePage.token)
+  assert.deepEqual(s.auth.pageOpens([publicPage.token,privatePage.token]), {})
+  const opens = await Promise.all([open(page), open(page)])
+  assert.ok(opens.some(html=>html.includes(' · 1 view</p>')))
+  assert.ok(opens.some(html=>html.includes(' · 2 views</p>')))
+  assert.deepEqual(s.auth.pageOpens([publicPage.token,privatePage.token]), {[publicPage.token]:2})
+  assert.deepEqual(s.auth.views(publicPage.token), [])
+  s.auth.saveConfig({owner:['github:reader']})
+  const session=s.auth.createSession({provider:'github',subject:'1',login:'reader'})
+  const cookie='wolfpack_viewer='+session.secret
+  assert.match(await open(s.base+'/p/'+privatePage.token,{cookie}), / · 1 view<\/p>/)
+  const directory=await (await fetch(s.base+'/',{headers:{cookie}})).text()
+  assert.match(directory, /<span>2 views<\/span>/)
+  assert.match(directory, /<span>1 view<\/span>/)
+  assert.deepEqual(s.auth.pageOpens([publicPage.token,privatePage.token]),{[publicPage.token]:2,[privatePage.token]:1})
 })
