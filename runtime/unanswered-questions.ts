@@ -1,0 +1,88 @@
+import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
+import { limits, type Pack } from './store.ts'
+import type { Row } from './toolkit/contracts.ts'
+
+const day = 86400000
+export const answerWindows = { owner: 2 * day, agent: day }
+
+export const unansweredContinuation =
+  'The owner did not answer your question, and it has been withdrawn. Silence is not approval: do not take the action you asked about, and do not ask again. ' +
+  'First check whether the blocker has already cleared. If it has, finish the work. Otherwise use the evidence you can read yourself, complete every part that does not need the answer, ' +
+  'and close with what you found and what is still open. Verify the destination before repeating any external effect.'
+
+export const evidenceIsNotTheirs =
+  'The owner did not start this work and does not hold its records, so this question was not posted. Find the evidence with your own tools or ask the teammate who assigned it. ' +
+  'If it cannot be found, finish with what you verified and name the gap. If only the owner can decide or approve something, ask again with two or three answers to choose from.'
+
+export const alreadyUnanswered =
+  'The owner already left your question on this assignment unanswered, so another one was not posted. Finish with what you can verify and say what is still open.'
+
+// Work one agent handed to another, with nothing from the owner in it.
+export function startedByAgent(p: Pack, root: string) {
+  return !!p.one(
+    `select exists(select 1 from events e join tasks t on t.id=e.task join agents a on a.id=e.author
+      where t.root=? and e.kind='text' and e.rowid=(select min(x.rowid) from events x join tasks y on y.id=x.task where y.root=t.root and x.kind='text'))
+    and not exists(select 1 from events e join tasks t on t.id=e.task where t.root=? and e.kind='text' and e.author='owner') yes`,
+    root,
+    root,
+  ).yes
+}
+
+export function wentUnanswered(p: Pack, task: string) {
+  return (
+    p.rows(
+      `select 1 from events e where e.task=? and e.kind='task_continuation' and e.author='system'
+      and json_extract(e.body,'$.text')=? and not exists(select 1 from events n where n.task=e.task and n.rowid>e.rowid
+        and n.author='owner' and n.kind='text')`,
+      task,
+      unansweredContinuation,
+    ).length > 0
+  )
+}
+
+// A question must not hold work forever. Once its window passes, withdraw it and
+// let the agent finish without the answer. This never counts as consent.
+export function settleUnansweredQuestions(p: Pack, now = Date.now()) {
+  const asked = p.rows(
+    `select c.id,c.version,c.task,t.root,max(e.at) at from cards c
+    join tasks t on t.id=c.task join roots r on r.id=t.root join active_threads h on h.id=t.thread
+    join events e on e.task=t.id and e.kind='card' and json_extract(e.body,'$.id')=c.id
+    where c.state='pending' and c.kind='input' and t.state='waiting_for_input' and r.cancelled=0
+      and json_extract(c.scope,'$.assignmentQuestion')=1 and json_extract(c.scope,'$.sourceBlocker') is null
+      and not exists(select 1 from cards x where x.task=t.id and x.id!=c.id and x.state='pending')
+      and not exists(select 1 from task_event_waits w where w.task=t.id and w.event is null)
+      and not exists(select 1 from task_pauses where task=t.id)
+      and not exists(select 1 from team_message_batches where task=t.id)
+      and not exists(select 1 from durable_goal_tasks where task=t.id)
+      and not exists(select 1 from issue_batch_items where worker=t.id)
+    group by c.id having max(e.at)<?`,
+    now - answerWindows.agent,
+  )
+  let settled = 0
+  for (const card of asked) {
+    if (card.at >= now - answerWindows.owner && !startedByAgent(p, card.root)) continue
+    if (conversationHasUnconfirmedEffects(p, card.root)) continue
+    settled += p.tx(() => settle(p, card))
+  }
+  return settled
+}
+
+function settle(p: Pack, card: Row) {
+  if (
+    !p.run("update cards set state='cancelled' where id=? and version=? and state='pending'", card.id, card.version)
+      .changes
+  )
+    return 0
+  // Asking may have used the last of the budget. One window pays for the closing answer.
+  p.run(
+    `update roots set ms=min(ms,budget_windows*?),budget_windows=budget_windows+1 where id=?
+      and (requests>=budget_windows*request_limit-1 or ms>=budget_windows*?)`,
+    limits.computeMs,
+    card.root,
+    limits.computeMs,
+  )
+  p.run("update tasks set state='queued' where id=? and state='waiting_for_input'", card.task)
+  p.waitForTaskEvent(card.task, card.id)
+  p.continueTaskFromEvent(card.task, card.id, unansweredContinuation, 'system')
+  return 1
+}

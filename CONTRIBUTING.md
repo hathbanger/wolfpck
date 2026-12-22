@@ -269,8 +269,9 @@ A restart must not create work for the owner.
 - `runtime/restart-recovery.ts` records what was running at a crash or clean shutdown and continues it at the next start. Work with an action that may already have landed stays stopped for reconciliation, as does work that stops with the server more than three times in an hour.
 - `runtime/toolkit/source-recovery.ts` lets one question stand for every task blocked by the same homebase. They all continue when it returns.
 - `runtime/workshop/problem-reports.ts` investigates a runtime fault after three failures of the same operation in a day, and at most once a day. Recovery closes an unfinished investigation with its question.
+- `runtime/unanswered-questions.ts` withdraws a question the owner has not answered, after one day on work another agent assigned and two days otherwise. The agent then finishes without the answer, which never counts as approval. Agent-assigned work can ask the owner to choose between answers, but not to supply evidence.
 
-Run `node --test tests/restart-recovery.test.ts tests/toolkit-source-remount.test.ts tests/toolkit-source-recovery.test.ts tests/workshop.test.ts`.
+Run `node --test tests/restart-recovery.test.ts tests/unanswered-questions.test.ts tests/toolkit-source-remount.test.ts tests/toolkit-source-recovery.test.ts tests/workshop.test.ts`.
 
 ## Command Center
 

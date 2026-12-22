@@ -122,6 +122,7 @@ import {
 } from './sources.ts'
 import { checkCodeSource, checkDocsSource, inspectCode, lookupDocs } from './workspace.ts'
 import { refreshMounts } from './mount-identity.ts'
+import { alreadyUnanswered, evidenceIsNotTheirs, settleUnansweredQuestions, startedByAgent, wentUnanswered } from '../unanswered-questions.ts'
 import { holdForSource, legacySourceCards, sharedSourceBlocker, tagSourceCard, recordSourceFailure, recoverLegacySourceCards, recoverSourceWaits } from './source-recovery.ts'
 import { knowledgeGraph } from './graph.ts'
 import { listPages, pageLinks } from '../pages.ts'
@@ -1587,11 +1588,13 @@ export async function invoke(
         const matches = recordedQuestionAnswers(p,{ id:task.id,thread:task.thread },a)
         const answered = matches.length === 1 ? matches[0] : undefined
         if (answered) return { card: answered.id, alreadyAnswered: true }
+        const blocker = sharedSourceBlocker(p,task,c,a.question)
+        if (!blocker && wentUnanswered(p,task.id)) throw new KitError('limited', alreadyUnanswered)
+        if (!blocker && !a.answers && startedByAgent(p,task.root)) throw new KitError('limited', evidenceIsNotTheirs)
         if (a.answer) {
           const target = p.ownerQuestionTarget(task)
           p.event(target.thread,task.id,target.author,'text',{text:scrub(a.answer),...(target.routedBuildQuestion && {routedBuildQuestion:true})})
         }
-        const blocker = sharedSourceBlocker(p,task,c,a.question)
         if (blocker?.asked) return holdForSource(p,task,c,blocker.token)
         const card=p.askOwner(task,a.question,a.answers,a.nextStep,a.context,a.answerLabels)
         if (blocker) tagSourceCard(p,card,blocker.token)
@@ -2868,6 +2871,7 @@ export function maintain(p: Pack) {
   if (now - (lastPoll.get(p) ?? 0) > 30000) {
     lastPoll.set(p, now)
     refreshMounts(p)
+    settleUnansweredQuestions(p, now)
     void syncHomebase(p).catch(() => {})
     void updateAutomaticSearch(p, now).catch(() => {})
     p.run('delete from kit_evidence where expires<=?', now)
