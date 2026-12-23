@@ -260,7 +260,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
       res.end(JSON.stringify(data))
     } catch {throw new HttpError(403,'Room or action unavailable')}
   }]
-  const cardRoute = /^\/p\/([a-f0-9]{48})\/card-v(?:[2345]|6(?:-sealed)?)\.jpg$/
+  const cardRoute = /^\/p\/([a-f0-9]{48})\/card-v(?:[2345]|6(?:-sealed)?|7-sealed)\.jpg$/
   const pageFor = (token: string) => {
     const page = store.get(token)
     return page?.pack && page.access ? { token, pack: page.pack, access: page.access, members: !!page.members } : undefined

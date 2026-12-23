@@ -215,7 +215,7 @@ In **Page settings → Link preview**, the signed-in owner can change the previe
 | Earlier signed-in Page without a saved choice | Confidential |
 | Private follow-up delivered to your Wolfpack inbox | Confidential |
 
-**Standard** shows the short preview headline and description, or a shortened title and summary, on the share card and in social tags. Anyone with the link can see that information, including people who haven’t signed in or received access. Keep secrets out of the preview. **Confidential** uses a sealed card with no document details. Set the audience to signed-in readers to restrict the content itself. A link-readable Page still opens for anyone with its link.
+**Standard** shows the short preview headline and description, or a shortened title and summary, on the share card and in social tags. Anyone with the link can see that information, including people who haven’t signed in or received access. Keep secrets out of the preview. **Confidential** shows a plain “Private page” card with no document details. Set the audience to signed-in readers to restrict the content itself. A link-readable Page still opens for anyone with its link.
 
 The current preview controls all card versions, including previous URLs. Revoking a Page also revokes its card. Other apps can retain previews they already fetched.
 

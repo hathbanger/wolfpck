@@ -685,7 +685,7 @@ test('preview visibility is independent of every document audience, including di
         const html=await response.text()
         const head=html.split('</head>')[0]
         if (sealed) {
-          assert.match(head,/og:title" content="CONFIDENTIAL/)
+          assert.match(head,/og:title" content="Private page"/)
           // Random CSP nonces can contain the fixture title's short prefix "Q4".
           const content = head.replace(/\bnonce="[A-Za-z0-9+/]+=*"/g, '')
           assert.doesNotMatch(content,/Q4|launch readiness|Review |Only the short|Billing|private step|Special decision|application\/ld\+json/i)
@@ -702,7 +702,8 @@ test('preview visibility is independent of every document audience, including di
       const bytes=async (suffix:string)=>Buffer.from(await (await fetch(url+suffix)).arrayBuffer())
       const card=await bytes('/card-v6.jpg')
       assert.deepEqual(card,await bytes('/card-v5.jpg'))
-      assert.deepEqual(card,await bytes('/card-v6-sealed.jpg'))
+      for (const name of ['/card-v6-sealed.jpg','/card-v7-sealed.jpg']) assert.deepEqual(card,await bytes(name))
+      if (sealed) assert.match(await (await fetch(url)).text(),/card-v7-sealed\.jpg/)
       cards.add(createHash('sha256').update(card).digest('hex'))
       const flip=(cookie:string)=>fetch(url+'/interact',{method:'POST',headers:{cookie,origin:s.base,'content-type':'application/json'},
         body:JSON.stringify({action:'preview',confidential:!sealed})})
@@ -710,7 +711,7 @@ test('preview visibility is independent of every document audience, including di
       assert.equal((await flip(owner)).status,200)
     }
     s.p.run("update pages set body=json_remove(body,'$.confidential') where token=?",token)
-    assert.match(await (await fetch(url)).text(),/og:title" content="CONFIDENTIAL/)
+    assert.match(await (await fetch(url)).text(),/og:title" content="Private page"/)
     s.p.run('update pages set revoked=? where token=?',Date.now(),token)
     assert.equal((await fetch(url+'/card-v6-sealed.jpg')).status,404)
   }

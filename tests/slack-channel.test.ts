@@ -1076,7 +1076,7 @@ test('the paired Slack mention delivers one clickable Wolfpage to its thread and
     await new Promise<void>(resolve=>http.listen(0,'127.0.0.1',resolve))
     const page='http://127.0.0.1:'+(http.address() as AddressInfo).port+path
     const preview=await (await localFetch(page)).text()
-    assert.match(preview,/CONFIDENTIAL/)
+    assert.match(preview,/og:title" content="Private page"/)
     assert.doesNotMatch(preview,/Weekend brief|Private builds/)
     assert.equal((await localFetch(page+'.json')).status,401)
     for (const name of ['Outsider','Unclaimed','Denied','Domain','Reader']) {
