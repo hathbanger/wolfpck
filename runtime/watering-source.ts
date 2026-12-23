@@ -1,0 +1,93 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { scrub } from './credential-redaction.ts'
+import { storedWorkspace } from './pack-config.ts'
+import type { Pack } from './store.ts'
+import { editablePath } from './toolkit/github-repository.ts'
+
+const run = promisify(execFile)
+const branch = 'refs/remotes/origin/HEAD'
+const named = /(?<![\w./-])(?:[\w@-]+\/)*[\w@.-]+\.(?:[cm]?[jt]sx?|py|rs|go|swift|sql|css|sh|md)(?![\w/])/g
+const reach = 28
+const fileLimit = 9000
+const parts = (text: string) =>
+  text
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .match(/[a-z0-9]{3,}/g) ?? []
+
+function excerpts(text: string, question: string) {
+  const lines = text.split('\n')
+  if (text.length <= fileLimit) return [{ from: 1, text }]
+  const asked = new Set(parts(question.replace(named, ' ')))
+  const found = lines.map((line) => new Set(parts(line).filter((word) => asked.has(word))))
+  const seen = new Map<string, number>()
+  for (const words of found) for (const word of words) seen.set(word, (seen.get(word) ?? 0) + 1)
+  const worth = found.map((words) =>
+    [...words].reduce((sum, word) => sum + Math.log(1 + lines.length / seen.get(word)!), 0),
+  )
+  const windows = lines
+    .map((_, at) => ({
+      at,
+      score: worth.slice(Math.max(0, at - 6), at + 7).reduce((sum, score) => sum + score, 0),
+    }))
+    .sort((a, b) => b.score - a.score || a.at - b.at)
+  const chosen: { from: number; text: string }[] = []
+  let left = fileLimit
+  for (const { at, score } of windows) {
+    if (!score || chosen.length === 3 || left < 400) break
+    const start = Math.max(0, at - reach)
+    if (chosen.some((other) => Math.abs(other.from - 1 - start) <= reach * 2)) continue
+    const body = lines
+      .slice(start, at + reach + 1)
+      .map((line) => line.slice(0, 260))
+      .join('\n')
+      .slice(0, left)
+    left -= body.length
+    chosen.push({ from: start + 1, text: body })
+  }
+  return chosen.sort((a, b) => a.from - b.from)
+}
+
+/** Parts of the files a room question names, from the homebase's default branch. */
+export async function wateringSource(p: Pack, question: string) {
+  const homebase = storedWorkspace(p).homebase
+  const names = [...new Set(question.match(named) ?? [])].slice(0, 6)
+  if (!homebase || !names.length) return
+  const git = async (...args: string[]) =>
+    (
+      await run('git', ['-C', homebase, ...args], {
+        timeout: 5000,
+        maxBuffer: 16 * 1024 * 1024,
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
+      })
+    ).stdout
+  try {
+    const commit = (await git('rev-parse', '--short', branch)).trim()
+    const tree = (await git('ls-tree', '-r', '--name-only', commit)).split('\n')
+    const files = []
+    for (const name of names) {
+      const matches = tree.filter((path) => path === name || path.endsWith('/' + name))
+      const path = matches.find((match) => match === name) ?? (matches.length === 1 ? matches[0] : undefined)
+      if (!path) {
+        files.push({ name, problem: matches.length ? `${matches.length} files have this name` : 'not on this branch' })
+        continue
+      }
+      if (files.filter((file) => 'path' in file).length === 3) {
+        files.push({ name, problem: 'not included; three files is the limit' })
+        continue
+      }
+      try {
+        editablePath(path)
+      } catch {
+        files.push({ name, problem: 'not available in a room' })
+        continue
+      }
+      const text = await git('show', `${commit}:${path}`)
+      files.push({ path, lines: text.split('\n').length, excerpts: excerpts(text, question) })
+    }
+    return scrub(JSON.stringify({ commit, files }))
+  } catch {
+    return
+  }
+}

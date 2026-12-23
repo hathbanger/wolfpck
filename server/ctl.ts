@@ -345,9 +345,12 @@ if (!existsSync(infoFile)) {
 }
 const info = JSON.parse(readFileSync(infoFile, 'utf8'))
 const token = readFileSync(join(dir, 'control.token'), 'utf8').trim()
+const currentPort = () => {
+  try { return JSON.parse(readFileSync(infoFile, 'utf8')).port } catch { return info.port }
+}
 
 async function call(method: string, path: string, body?: unknown, timeout = 10_000) {
-  const res = await fetch(`http://127.0.0.1:${info.port}${path}`, {
+  const res = await fetch(`http://127.0.0.1:${currentPort()}${path}`, {
     method,
     headers: { authorization: 'Bearer ' + token, ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,

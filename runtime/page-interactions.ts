@@ -69,7 +69,7 @@ export const pageOperation = z.discriminatedUnion('action', [
 type Identity = { ownerPage: true; scope?: { thread: string } } |
   Participant
 export type PageQuestion = {
-  member: string; page: string; text: string; shared?:boolean; visitor?:{pack:string;facts:boolean}
+  member: string; page: string; text: string; shared?:boolean; code?:boolean; visitor?:{pack:string;facts:boolean}
   history: { question: string; answer: string }[]
 }
 type Document = { member: string; text: string; body?: PageBody; revision:string }

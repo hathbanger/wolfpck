@@ -205,6 +205,7 @@ async function answerNext(p: Pack, page: string, answer: RoomAnswer) {
         page: row.body,
         text: row.speaker + ' — ' + row.question,
         shared: true,
+        code: !roomHasReaders(p, page),
         ...(row.visitor && { visitor: { pack: row.visitor, facts: !roomHasReaders(p, page) } }),
         history: history.map((turn) => ({
           question: turn.speaker + ' — ' + turn.question,

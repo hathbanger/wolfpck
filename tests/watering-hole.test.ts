@@ -99,6 +99,16 @@ test('a post made while the server drains for an update is accepted and survives
   assert.equal(drain.status,200)
   const send={action:'send',key:randomUUID(),as:'Dev',text:'New work'}
   await assert.rejects(command('wateringHole',{pack,operation:send}),/finishing active work/)
+  const request=randomUUID()
+  let heard=()=>{}
+  const waiting=new Promise<void>(done=>{heard=done})
+  const held=new Promise<any>((done,fail)=>{
+    const child=execFile(process.execPath,[join(import.meta.dirname,'../server/ctl.ts'),'--root',root,'--json','watering-hole','send',
+      '--as','Dev','--request',request,'--text','Start after the update','--pack',pack],{timeout:40000},
+      (error,stdout)=>error ? fail(error) : done(JSON.parse(stdout)))
+    child.stderr!.on('data',data=>{if (String(data).includes('Waiting for the server update')) heard()})
+  })
+  await Promise.race([waiting,held.then(()=>assert.fail('The assignment did not wait for the update'))])
   const operation={action:'say',key:randomUUID(),as:'Dev',text:'Can you hear me during the update?'}
   const posted=await command('wateringHole',{pack,operation})
   assert.equal(posted.messages.at(-1).question,operation.text)
@@ -109,6 +119,9 @@ test('a post made while the server drains for an update is accepted and survives
     await restarted.listening
     const {messages}=await cli('watering-hole','read')
     assert.deepEqual(messages.map((m:{question:string;request:string})=>[m.question,m.request]),[[operation.text,posted.request]])
+    const started=await held
+    assert.equal(started.request,request)
+    assert.deepEqual(await cli('watering-hole','send','--as','Dev','--request',request,'--text','Start after the update'),started)
   } finally {
     restarted.child.kill('SIGTERM')
     await exited(restarted.child)

@@ -59,12 +59,32 @@ async function postToRoom(call: Call, pack: string, expected: string | undefined
     try {
       const result = await command(call, 'wateringHole', { pack, expected, operation }, 60_000)
       const post = result.messages.find((m: { request: string }) => m.request === result.request)
-      if (post?.state !== 'waiting' || Date.now() > deadline) return result
+      if (post?.state !== 'waiting' || Date.now() > deadline)
+        return { ...result, messages: post ? [post] : [], earlier: result.messages.length - (post ? 1 : 0) }
     } catch (error) {
       if (!restarting(error) || Date.now() > deadline) throw error
       pause = 2000
     }
     await new Promise(done => setTimeout(done, pause))
+  }
+}
+
+const updating = (error: unknown) =>
+  restarting(error) || (error instanceof Error && error.message.startsWith('The server is finishing active work for an update'))
+
+// A repeated request ID returns the first receipt, so waiting out an update cannot start the work twice.
+async function deliverAssignment(call: Call, pack: string, expected: string | undefined, operation: object) {
+  const deadline = Date.now() + 900_000
+  let told = false
+  for (;;) {
+    try {
+      return await command(call, 'wateringHole', { pack, expected, operation }, 60_000)
+    } catch (error) {
+      if (!updating(error) || Date.now() > deadline) throw error
+      if (!told) console.error('Waiting for the server update to finish. Your message will be sent then.')
+      told = true
+    }
+    await new Promise(done => setTimeout(done, 3000))
   }
 }
 
@@ -447,6 +467,7 @@ export async function runPackCommand(client: Client, name: string, argv: string[
       ? {action,...(action==='consult' ? {pack:resolvePack(packs,ref).id}  : action==='start' ? {post:ref} : {...(ref && {task:ref}),...(flags.now && {now:true})}),as:operatorFlag(flags),text:readValue(flags.text,'text'),key:flags.request ?? randomUUID()}
       : action==='close' ? {action,page:ref} : action==='read' && ref ? {action,task:ref} : {action}
     const result=action==='say' || action==='consult' ? await postToRoom(call,pack.id,flags.agent,operation)
+      : action==='send' || action==='start' ? await deliverAssignment(call,pack.id,flags.agent,operation)
       : await command(call,'wateringHole',{pack:pack.id,expected:flags.agent,operation},60000)
     const assignment=['send','start','read'].includes(action) ? result.task as string|undefined : undefined
     if (flags.wait && assignment) return waitForAssignment(call,pack.id,flags,assignment,action==='read' ? undefined : result.request)
