@@ -58,7 +58,7 @@ test('snapshot and history validation can clear an invalid saved anchor and fall
 })
 
 test('Chats lists all Packs, opens their current Alpha directly and retains the secondary controls', () => {
-  assert.match(home, /ForEach\(directory\.packs\) \{ pack in\s*alphaRow\(pack\)/)
+  assert.match(home, /let dens = PackDen\.dens\(in: directory, home: live\)/)
   assert.match(home, /if let alpha = pack\.alpha \{\s*selectChat\(row, name: alpha\.name, target: pack\.target\(for: alpha\)\)/)
   assert.match(home, /PackHeaderIcon\(url: PackHome\.iconURL\(icon: pack\.icon, server: client\.config\.api\)/)
   assert.match(home, /let count = pack\.alpha\.map \{ unread\(pack\.id, \$0\.thread\) \} \?\? 0/)

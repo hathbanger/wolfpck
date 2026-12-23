@@ -623,6 +623,12 @@ struct WolfpackRootView: View {
                        resumeCachedChat: showingChatPreview && member != nil ? { navigate(to: .chat) } : nil,
                        backToConversation: navigationRoute == .home ? nil : { pushMenuRequest = .init(destination: .close) },
                        unread: { pack, thread in unreadLedger?.count(pack: pack, thread: thread) ?? 0 },
+                       pins: homePins,
+                       setPin: { chat, pinned in
+                           let pins = pinnedChatsBinding(pack: chat.pack)
+                           if pinned { pins.wrappedValue.insert(chat.pinID) }
+                           else { pins.wrappedValue.remove(chat.pinID) }
+                       },
                        openChat: { try await openCenterChat($0, animateMenuSelection: true) },
                        openPack: { if showsHome && !pushMenuInMotion { requestPackSwitch($0) } },
                        updatePacks: { updated in
@@ -972,9 +978,19 @@ struct WolfpackRootView: View {
         return model.drafts.binding(server: model.client.config.api, device: session.device.id, pack: pack, thread: thread)
     }
 
+    private var pinScope: String {
+        startupScope.file.deletingPathExtension().lastPathComponent + "/" + startupScope.role + "/"
+    }
+
+    private var homePins: [String: Set<String>] {
+        let prefix = pinScope
+        return Dictionary(chatPins.compactMap { key, pins in
+            key.hasPrefix(prefix) ? (String(key.dropFirst(prefix.count)), pins) : nil
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     private func pinnedChatsBinding(pack: String) -> Binding<Set<String>> {
-        let scope = startupScope
-        let key = scope.file.deletingPathExtension().lastPathComponent + "/" + scope.role + "/" + pack
+        let key = pinScope + pack
         return Binding {
             chatPins[key] ?? []
         } set: { pins in

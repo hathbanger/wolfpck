@@ -64,7 +64,9 @@ struct PushMenuWorkspace<Menu: View, Chat: View>: View {
                         .accessibilityHidden(true)
                 }
             }
-            .modifier(WolfpackNavigationPan(enabled: allowsDrag && !home && width > 0,
+            // Once Chats is open, sideways swipes belong to its lists. Only a tap opens a chat;
+            // a finger can still catch the surfaces while they settle.
+            .modifier(WolfpackNavigationPan(enabled: allowsDrag && !home && width > 0 && (route == .chat || motion.isMoving),
                                             opening: motion.isSettling ? nil : route == .chat) { value in
                 motion.begin(translation: value, width: width)
                 inMotion = true

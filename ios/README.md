@@ -137,7 +137,13 @@ The server cases run with `node --test tests/ios-widgets.test.ts`.
 
 ## Active work
 
-**Chats** is the iPhone's conversation index. Administrators can open Chief in one tap, followed by the Alphas of each Pack and recent conversations. Choose or change an Alpha from a Pack row's options menu. The selection is saved on the server and used by paired iPhones. A Pack with one working agent automatically offers that agent, excluding its background resident from the default choice. An Alpha designation controls navigation and does not change the agent's tool or access permissions. Search the index for a wolf, group or Pack. **All chats** opens an unfiltered directory grouped by Pack; a Pack row also offers a scoped **All chats** and **Pack details**.
+**Chats** is the iPhone's conversation index. Swipe left or right, or use the **Recent** and **Packs** control, to move between its two lists. A swipe never opens a chat; tap one to open it.
+
+**Recent** lists your latest conversations. Touch and hold a chat to pin it above the rest or unpin it. Pins stay on this iPhone, are shared with the chat switcher inside each Pack, and remain listed after a chat drops out of the recent window.
+
+**Packs** shows what every Pack is doing. Wolves that need you or are working stand up on their Pack's ridge, and resting wolves only peek over it. Packs that need you come first, then busy ones, and quiet Packs sit under **Resting**. Tap a wolf to open its chat, a question or task to open that message, or a resting Pack to open its Alpha. The page refreshes every 30 seconds while it is open and needs an operator or administrator device for live status. When some work isn't listed, a wolf is shown without a state rather than as resting.
+
+Administrators can open Chief from **Packs** in one tap. Choose or change an Alpha from a Pack's options menu. The selection is saved on the server and used by paired iPhones. A Pack with one working agent automatically offers that agent, excluding its background resident from the default choice. An Alpha designation controls navigation and does not change the agent's tool or access permissions. Search the index for a wolf, group or Pack. **All chats** opens an unfiltered directory grouped by Pack; a Pack's options menu also offers a scoped **All chats** and **Pack details**.
 
 The **Activity** tab for operators and administrators shows Clear the deck, current work, verified Pack outcomes such as Sentry resolutions, and recent routine outcomes. It refreshes while visible and supports pull-to-refresh. Tap a work or routine item to open its source conversation, or a verified outcome to open its provider link. Returning from a conversation takes you back to the originating tab. The chat title opens the current Pack's local chat switcher, and the chat options menu opens Pack details, Library, Models, Saved messages, and Settings.
 

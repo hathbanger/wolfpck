@@ -7,6 +7,8 @@ import WolfpackUI
 /// opening any conversation always leaves the index rather than stacking it.
 enum MobileHomeTab: String { case chats = "Chats", work = "Activity" }
 
+enum MobileChatsPage: Hashable { case recent, packs }
+
 struct MobileHomeView: View {
     let client: WolfpackClient
     let palette: WolfpackPalette
@@ -22,6 +24,8 @@ struct MobileHomeView: View {
     let resumeCachedChat: (() -> Void)?
     let backToConversation: (() -> Void)?
     let unread: (String, String) -> Int
+    let pins: [String: Set<String>]
+    let setPin: (CommandCenterHome.RecentChat, Bool) -> Void
     let openChat: (CommandCenterHome.Target) async throws -> Void
     let openPack: (String) -> Void
     let updatePacks: ([WolfpackKit.Pack]) -> Void
@@ -38,9 +42,14 @@ struct MobileHomeView: View {
     @State private var picker: ContactPicker?
     @State private var opening: Task<Void, Never>?
     @State private var chatOpening: ChatOpening?
-    @State private var browsingPacks = false
+    @State private var page: MobileChatsPage? = .recent
+    @State private var live: CommandCenterHome?
+    @State private var liveChecked: Date?
+    @State private var liveFailed = false
     @State private var choosingAlpha = false
     @Environment(\.scenePhase) private var scene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .caption2) private var tabIconSize: CGFloat = 19
 
     private struct ChatOpening {
@@ -63,6 +72,7 @@ struct MobileHomeView: View {
     }
 
     private var directory: MobileNavigation { navigation ?? .init(legacyPacks: cachedPacks) }
+    private var browsingPacks: Bool { page == .packs }
     private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -106,6 +116,15 @@ struct MobileHomeView: View {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
             }
         }
+        .task(id: liveWatch) {
+            guard let liveWatch, liveWatch == .packs || live == nil else { return }
+            repeat {
+                await reloadLive()
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            } while liveWatch == .packs && !Task.isCancelled
+        }
+        .onChange(of: page) { cancelOpening() }
+        .sensoryFeedback(.selection, trigger: page)
         .onChange(of: visible) { _, isVisible in
             if !isVisible {
                 searchFocused = false
@@ -201,9 +220,14 @@ struct MobileHomeView: View {
         .background(palette.canvas)
     }
 
+    /// Loaded once ahead of the first swipe, then kept fresh only while Packs is on screen.
+    private var liveWatch: MobileChatsPage? {
+        scene == .active && visible && tab == .chats ? page ?? .recent : nil
+    }
+
     private var chats: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
                 searchField
                 if let error {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -227,59 +251,209 @@ struct MobileHomeView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(palette.accent)
                     }
-                    Picker("Chat list", selection: $browsingPacks) {
-                        Text("Recent").tag(false)
-                        Text("Packs").tag(true)
+                    Picker("Chat list", selection: Binding { page ?? .recent } set: { show($0) }) {
+                        Text("Recent").tag(MobileChatsPage.recent)
+                        Text("Packs").tag(MobileChatsPage.packs)
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: browsingPacks) { cancelOpening() }
-                    let recents = recentChats
-                    if browsingPacks || recents.isEmpty {
-                        if !browsingPacks && navigation != nil {
-                            Text("No recent conversations")
-                                .font(WolfpackType.font(16, relativeTo: .body))
-                                .foregroundStyle(palette.quiet)
-                        }
-                        if admin { chiefRow }
-                        sectionTitle("Pack Alphas")
-                        if directory.packs.isEmpty {
-                            if navigation == nil && error == nil {
-                                VStack(spacing: 12) {
-                                    WolfpackLaunchEmblem(size: 112)
-                                    WolfpackLoadingLine("Loading Packs", palette: palette)
-                                }
-                                .frame(maxWidth: .infinity)
-                            } else {
-                                Text("No Packs yet").foregroundStyle(palette.quiet)
-                            }
-                        } else {
-                            VStack(spacing: 0) {
-                                ForEach(directory.packs) { pack in
-                                    alphaRow(pack)
-                                    if pack.id != directory.packs.last?.id { divider }
-                                }
-                            }
-                        }
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(recents) { chat in
-                                recentRow(chat)
-                                if chat.id != recents.last?.id { divider }
-                            }
-                        }
-                    }
-                } else {
-                    searchResults
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.bottom, 12)
+            .padding(.bottom, 10)
             .frame(maxWidth: 620)
-            .frame(maxWidth: .infinity)
+            if search.isEmpty {
+                pages
+            } else {
+                column { searchResults }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("mobile-chats-home")
+    }
+
+    private func show(_ next: MobileChatsPage) {
+        withAnimation(reduceMotion ? nil : .snappy) { page = next }
+    }
+
+    /// A horizontal swipe only ever moves between these two lists. Opening a chat takes a tap.
+    private var pages: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                column { recentPage }
+                    .refreshable { await reload() }
+                    .containerRelativeFrame(.horizontal)
+                    .accessibilityHidden(browsingPacks)
+                    .id(MobileChatsPage.recent)
+                column { packsPage }
+                    .refreshable {
+                        await reload()
+                        await reloadLive()
+                    }
+                    .containerRelativeFrame(.horizontal)
+                    .accessibilityHidden(!browsingPacks)
+                    .id(MobileChatsPage.packs)
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $page)
+        .scrollIndicators(.hidden)
+    }
+
+    private func column<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView(.vertical) {
+            content()
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 16)
+                .frame(maxWidth: 620)
+                .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await reload() }
-        .accessibilityIdentifier("mobile-chats-home")
+    }
+
+    @ViewBuilder private var recentPage: some View {
+        let list = directory.chatList(pins: pins)
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if list.pinned.isEmpty && list.recent.isEmpty {
+                if navigation == nil && error == nil {
+                    loadingPacks
+                } else {
+                    Text("No recent conversations")
+                        .font(WolfpackType.font(16, relativeTo: .body))
+                        .foregroundStyle(palette.quiet)
+                    Button("See your Packs") { show(.packs) }
+                        .foregroundStyle(palette.accent)
+                        .frame(minHeight: 44)
+                }
+            }
+            if !list.pinned.isEmpty {
+                listLabel("Pinned", icon: "pin.fill")
+                chatRows(list.pinned, pinned: true)
+                if !list.recent.isEmpty { listLabel("Recent", icon: nil).padding(.top, 18) }
+            }
+            chatRows(list.recent, pinned: false)
+            if list.pinned.isEmpty && !list.recent.isEmpty {
+                Text("Touch and hold a chat to pin it.")
+                    .font(WolfpackType.font(13, relativeTo: .footnote))
+                    .foregroundStyle(palette.quiet)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 18)
+            }
+        }
+    }
+
+    private func listLabel(_ title: String, icon: String?) -> some View {
+        HStack(spacing: 6) {
+            if let icon { Image(systemName: icon).font(.system(size: 11)).accessibilityHidden(true) }
+            Text(title).font(WolfpackType.font(13, relativeTo: .caption, weight: .semibold))
+        }
+        .foregroundStyle(palette.quiet)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .padding(.bottom, 4)
+    }
+
+    private func chatRows(_ chats: [CommandCenterHome.RecentChat], pinned: Bool) -> some View {
+        ForEach(chats) { chat in
+            let title = pinned ? "Unpin chat" : "Pin chat"
+            let toggle = {
+                withAnimation(reduceMotion ? nil : .snappy) { setPin(chat, !pinned) }
+            }
+            recentRow(chat)
+                .contextMenu { Button(title, systemImage: pinned ? "pin.slash" : "pin", action: toggle) }
+                .accessibilityAction(named: Text(title), toggle)
+                // A row that keeps its identity across sections also keeps its old menu.
+                .id((pinned ? "pinned/" : "recent/") + chat.id)
+            if chat.id != chats.last?.id { divider }
+        }
+    }
+
+    private var loadingPacks: some View {
+        VStack(spacing: 12) {
+            WolfpackLaunchEmblem(size: 112)
+            WolfpackLoadingLine("Loading Packs", palette: palette)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var packsPage: some View {
+        let dens = PackDen.dens(in: directory, home: live)
+        let lively = dens.filter(\.isLively)
+        let resting = dens.filter { !$0.isLively }
+        return LazyVStack(alignment: .leading, spacing: 14) {
+            if !dens.isEmpty { briefing(dens) }
+            if admin { chiefRow }
+            if dens.isEmpty {
+                if navigation == nil && error == nil { loadingPacks }
+                else { Text("No Packs yet").foregroundStyle(palette.quiet) }
+            }
+            ForEach(lively) { den in
+                PackDenCard(den: den, palette: palette, iconURL: iconURL(den.project), moving: visible && browsingPacks,
+                            unread: { unread(den.id, $0) }, openingPhase: openingPhase(for:),
+                            openWolf: { wolf in
+                                selectChat(.wolf(den.id, wolf.id), name: wolf.contact.name, target: den.project.target(for: wolf.contact))
+                            }, openLine: { line in
+                                selectChat(.packLine(den.id, line.id), name: line.agent, target: line.target)
+                            }, showAll: {
+                                cancelOpening()
+                                picker = .init(project: den.project, assign: false)
+                            }) { packOptions(den.project) }
+            }
+            if !resting.isEmpty {
+                if !lively.isEmpty { sectionTitle(live == nil ? "Packs" : "Resting").padding(.top, 6) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+                                         count: textSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
+                    ForEach(resting) { den in
+                        let row = ChatOpeningRow.alpha(den.id, den.project.alpha?.thread)
+                        PackDenTile(den: den, palette: palette, iconURL: iconURL(den.project), caption: caption(den),
+                                    unread: packUnread(den.project), phase: openingPhase(for: row),
+                                    open: { openAlpha(den.project) }) { packOptions(den.project) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func briefing(_ dens: [PackDen]) -> some View {
+        let words = PackDen.briefing(dens)
+        return VStack(alignment: .leading, spacing: 3) {
+            if live != nil {
+                Text(words.title)
+                    .font(WolfpackType.font(24, relativeTo: .title2, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(words.detail)
+                    .font(WolfpackType.font(15, relativeTo: .subheadline))
+                    .foregroundStyle(palette.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if liveFailed {
+                Text(liveChecked.map { "Couldn’t refresh. Last checked \(WolfpackDate.label($0, inSentence: true))." }
+                     ?? "Couldn’t check who’s working. Pull down to try again.")
+                    .font(WolfpackType.font(13, relativeTo: .footnote))
+                    .foregroundStyle(palette.quiet)
+            } else if live == nil {
+                WolfpackLoadingLine("Checking who’s working", palette: palette)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
+    }
+
+    private func caption(_ den: PackDen) -> String {
+        guard let alpha = den.project.alpha else {
+            return den.project.contacts?.isEmpty == false && canManage ? "Choose an Alpha" : "Open Pack"
+        }
+        return alpha.name + (den.project.paused == true ? " · Paused" : "")
+    }
+
+    private func iconURL(_ pack: MobileNavigation.Project) -> URL? {
+        PackHome.iconURL(icon: pack.icon, server: client.config.api)
+    }
+
+    private func packUnread(_ pack: MobileNavigation.Project) -> Int {
+        Set((pack.contacts ?? []).map(\.thread) + (pack.groups ?? []).map(\.thread) + (pack.alpha.map { [$0.thread] } ?? []))
+            .reduce(0) { $0 + unread(pack.id, $1) }
     }
 
     private var searchField: some View {
@@ -353,16 +527,7 @@ struct MobileHomeView: View {
         let phase = openingPhase(for: row)
         return HStack(spacing: 4) {
             Button {
-                if let alpha = pack.alpha {
-                    selectChat(row, name: alpha.name, target: pack.target(for: alpha))
-                } else {
-                    cancelOpening()
-                    if pack.contacts?.isEmpty == false {
-                        picker = .init(project: pack, assign: canManage)
-                    } else {
-                        openPack(pack.id)
-                    }
-                }
+                openAlpha(pack)
             } label: {
                 HStack(spacing: 13) {
                     if let alpha = pack.alpha { face(alpha.color, glasses: alpha.glasses, packColor: pack.colorTheme) }
@@ -387,37 +552,51 @@ struct MobileHomeView: View {
             .buttonStyle(.plain)
             .chatOpeningAccessibility(phase, unread: count)
             .accessibilityIdentifier("mobile-alpha-" + pack.id)
-            Menu {
-                if let contacts = pack.contacts, !contacts.isEmpty {
-                    Button("All chats", systemImage: "bubble.left.and.bubble.right") {
-                        cancelOpening()
-                        picker = .init(project: pack, assign: false)
-                    }
-                    if canManage {
-                        Button(pack.alpha == nil ? "Choose Alpha" : "Change Alpha", systemImage: "person.crop.circle.badge.checkmark") {
-                            cancelOpening()
-                            picker = .init(project: pack, assign: true)
-                        }
-                    }
-                }
-                Button("Pack details", systemImage: "square.stack.3d.up") {
-                    cancelOpening()
-                    openPack(pack.id)
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(palette.quiet)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Options for " + pack.name)
-            .accessibilityIdentifier("mobile-pack-options-" + pack.id)
+            packOptions(pack)
         }
     }
 
-    private var recentChats: [CommandCenterHome.RecentChat] {
-        directory.recentChats ?? []
+    private func openAlpha(_ pack: MobileNavigation.Project) {
+        let row = ChatOpeningRow.alpha(pack.id, pack.alpha?.thread)
+        if let alpha = pack.alpha {
+            selectChat(row, name: alpha.name, target: pack.target(for: alpha))
+        } else {
+            cancelOpening()
+            if pack.contacts?.isEmpty == false {
+                picker = .init(project: pack, assign: canManage)
+            } else {
+                openPack(pack.id)
+            }
+        }
+    }
+
+    private func packOptions(_ pack: MobileNavigation.Project) -> some View {
+        Menu {
+            if let contacts = pack.contacts, !contacts.isEmpty {
+                Button("All chats", systemImage: "bubble.left.and.bubble.right") {
+                    cancelOpening()
+                    picker = .init(project: pack, assign: false)
+                }
+                if canManage {
+                    Button(pack.alpha == nil ? "Choose Alpha" : "Change Alpha", systemImage: "person.crop.circle.badge.checkmark") {
+                        cancelOpening()
+                        picker = .init(project: pack, assign: true)
+                    }
+                }
+            }
+            Button("Pack details", systemImage: "square.stack.3d.up") {
+                cancelOpening()
+                openPack(pack.id)
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(palette.quiet)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Options for " + pack.name)
+        .accessibilityIdentifier("mobile-pack-options-" + pack.id)
     }
 
     private func recentRow(_ chat: CommandCenterHome.RecentChat) -> some View {
@@ -655,6 +834,26 @@ struct MobileHomeView: View {
         .accessibilityIdentifier("mobile-tab-" + choice.rawValue.lowercased())
     }
 
+    private func reloadLive() async {
+        do {
+            let result = try await client.commandCenterHome(admin: admin, activityFeed: true, workFeed: true)
+            // Cards must not reorder under a pending selection.
+            guard !Task.isCancelled, opening == nil else { return }
+            withAnimation(reduceMotion || live == nil ? nil : .snappy) { live = result }
+            liveChecked = Date()
+            liveFailed = false
+        } catch WolfpackError.signedOut {
+            if !Task.isCancelled { await signedOut() }
+        } catch WolfpackError.server(403, _) {
+            guard !Task.isCancelled else { return }
+            live = nil
+            liveChecked = nil
+            liveFailed = true
+        } catch {
+            if !Task.isCancelled { liveFailed = true }
+        }
+    }
+
     private func reload() async {
         do {
             let result = try await client.mobileNavigation(admin: admin)
@@ -773,6 +972,7 @@ struct MobileHomeView: View {
 
 enum ChatOpeningRow: Equatable {
     case chief, alpha(String, String?), recent(String)
+    case wolf(String, String), packLine(String, String)
     case searchContact(String, String), searchGroup(String, String)
     case pickerContact(String, String), pickerGroup(String, String)
     case activityWork(String), activityOutcome(String), activityDeck
