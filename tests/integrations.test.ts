@@ -381,6 +381,7 @@ test('isolated PR edits accept visible CLI text beside a generated Authorization
     ]) {
       assert.doesNotMatch(scrub(text), /synthetic_fixture_value/)
     }
+    await writeFile(join(work, path), "const headers = { authorization: 'Bearer synthetic_fixture_value' }")
     await assert.rejects(
       applyEdits(work, [{ path, before: 'authorization:', after: 'label:' }]),
       /changes how protected text is displayed/,

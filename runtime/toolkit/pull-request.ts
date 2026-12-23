@@ -105,7 +105,7 @@ export async function applyEdits(repo: string, edits: Row[], reviewed?: Readonly
             '. Read the base version and select visible source text.',
         )
       const updated = body.slice(0,first) + edit.after + body.slice(first+edit.before.length)
-      if (visible !== body && scrub(updated) !== scrub(visible.replace(edit.before,()=>edit.after)))
+      if (visible !== body && scrub(scrub(updated)) !== scrub(visible.replace(edit.before,()=>edit.after)))
         throw new KitError('conflict','This edit changes how protected text is displayed in '+path+'. Select a different source snippet.')
       await fs.writeFile(file,updated)
     }
