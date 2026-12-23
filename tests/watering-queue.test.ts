@@ -5,10 +5,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { answerPage } from '../runtime/fast-conversation.ts'
+import { answerPage, answerTelegramDM } from '../runtime/fast-conversation.ts'
 import { operatorRoom, type PageQuestion } from '../runtime/page-interactions.ts'
 import { setPageAccess } from '../runtime/pages.ts'
 import { Pack } from '../runtime/store.ts'
+import { setRecoveryPolicy } from '../runtime/subscription-recovery.ts'
 import { wateringFacts } from '../runtime/watering-facts.ts'
 import { wateringHoleCommand } from '../runtime/watering-hole.ts'
 import { settleRoom, tickRooms } from '../runtime/watering-queue.ts'
@@ -203,4 +204,37 @@ test('a visiting Pack shares its facts only while the owner is the room’s only
     { pack: guest.id, facts: true },
     { pack: guest.id, facts: false },
   ])
+})
+
+test('room, Page and Telegram replies move to the backup model when the plan runs out', async (t) => {
+  const s = room(t)
+  const primary = { provider: 'vercel-token-pass', model: 'moonshotai/kimi-k3.1-pro' } as const
+  s.p.run('update agents set binding=? where id=?', JSON.stringify(primary), s.member)
+  s.p.run('insert into grants values(?,?,?,1)', uuid(), s.member, primary.provider)
+  let tried: string[] = []
+  const broker = async (_op: string, args: Record<string, any>) => {
+    tried.push(args.binding.provider)
+    if (args.binding.provider === primary.provider)
+      throw Error('Vercel Token Pass subscription allowance is exhausted.')
+    return {
+      content: JSON.stringify({ choices: [{ message: { content: '{"action":"reply","text":"still here"}' } }] }),
+    }
+  }
+  const page = (shared: boolean) =>
+    answerPage(s.p, broker, { member: s.member, page: '{}', text: 'Anyone home?', shared, history: [] })
+  const telegram = () =>
+    answerTelegramDM(s.p, broker, { member: s.member, chat: '42', text: 'Anyone home?', brief: '', history: [] })
+
+  await assert.rejects(page(true), /allowance is exhausted/)
+  s.p.run('delete from subscription_quota_cooldowns')
+  setRecoveryPolicy(s.p, s.member, { primary, chat: [binding], work: [] })
+  for (const ask of [() => page(true), () => page(false), telegram]) {
+    s.p.run('delete from subscription_quota_cooldowns')
+    tried = []
+    assert.equal(await ask(), 'still here')
+    assert.deepEqual(tried, [primary.provider, 'ollama'])
+    tried = []
+    assert.equal(await ask(), 'still here')
+    assert.deepEqual(tried, ['ollama'])
+  }
 })
