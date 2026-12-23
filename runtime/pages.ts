@@ -1,3 +1,5 @@
+import { packAlphaContacts } from './command-center-home.ts'
+import { notificationAlphaChat } from './notification-policy.ts'
 import { randomBytes } from 'node:crypto'
 import { pageBody, type PageBody } from './page-schema.ts'
 import type { Pack } from './store.ts'
@@ -54,6 +56,20 @@ export function grantPageAccess(p: Pack, token: string, rule: string) {
   const current = pageAccessFor(p, token)
   if (current.mode === 'link') return current
   return setPageAccess(p, token, { ...current, allow: [...current.allow, rule] })
+}
+
+/** Tells the owner through the Pack's Alpha. The requester's own words stay on the approval screen, out of agent context. */
+export function announceAccessRequest(p: Pack, token: string, who: string) {
+  const page = p.rows('select title,member from pages where token=? and revoked is null', token)[0]
+  if (!page) return false
+  const from = notificationAlphaChat(p) ?? packAlphaContacts(p).contacts.find((contact) => contact.member === page.member)
+  if (!from) return false
+  const account = who.replace(/[^\p{L}\p{N}@._+:-]/gu, '').slice(0, 120)
+  p.event(from.thread, null, from.member, 'text', {
+    text: `${account} asked to open “${page.title}”. [Approve or decline](${publicBase()}/#requests)`,
+    pageAccessRequest: token,
+  })
+  return true
 }
 
 export function agentPageAccess(p: Pack, requested: unknown): PageAccess | null {

@@ -266,7 +266,11 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
       const page = next === '/' ? undefined : resolve(next.slice(3))
       if (!page) throw new HttpError(404, 'Not found')
       const form = await readForm(req)
+      const before = store.pendingRequest(page.token, v)
       store.requestAccess(page.token, page.pack, v, form.get('note')?.trim() || undefined)
+      if (before !== 'pending' && before !== 'denied')
+        void run?.('pageAccessRequested', { pack: page.pack, token: page.token, who: v.email ?? v.login ?? 'Someone' })
+          .catch(() => console.error('Could not tell the owner about a page access request.'))
       html(res, 200, (n) => requestedScreen(n, v))
     }]
   }

@@ -19,7 +19,7 @@ export function desktopMessages() {
       `select e.id event,e.thread,e.task,e.author,h.peer,a.name agent,a.portrait_index,a.color,a.pattern,a.glasses,a.avatar,(select name from pack) packName,
               json_extract(e.body,'$.text') text, json_extract(e.body,'$.acknowledgment') acknowledgment,
               json_extract(e.body,'$.pageReportNotification') pageReport, json_extract(e.body,'$.routinePageReport.token') routineReport,
-              json_extract(e.body,'$.ownerPage') ownerPage
+              json_extract(e.body,'$.ownerPage') ownerPage, json_extract(e.body,'$.pageAccessRequest') accessRequest
        from events e join app_threads h on h.id=e.thread
        join active_agents a on a.id=e.author
        where e.rowid>? and e.rowid<=? and (
@@ -48,7 +48,7 @@ export function desktopMessages() {
         .replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
       if (!preview) return []
       const chars = Array.from(preview)
-      const needsAttention = attention.delete(r.event)
+      const needsAttention = attention.delete(r.event) || !!r.accessRequest
       const containsPublication = reportReceipts && [...r.text.matchAll(/\/p\/([a-f0-9]{48})(?![a-f0-9])/g)].some(([,token]) =>
         p.rows('select 1 from pages join report_push_notified using(token) where token=? and member=? and task is ? and revoked is null',token,r.author,r.task).length>0)
       const ownerPage = reportReceipts && r.ownerPage && p.rows('select 1 from report_push_notified where token=?',r.ownerPage).length>0

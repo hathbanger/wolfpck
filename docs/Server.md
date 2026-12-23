@@ -316,6 +316,8 @@ Signing in needs an HTTPS [public address](#public-address) (Funnel, a tunnel or
 4. Tell Wolfpack which accounts are you: `wolfpackctl auth owner you@company.com github:you`.
 5. Choose who opens a Pack's pages: `wolfpackctl auth pack <pack> @company.com github-org:acme`, or one page with `wolfpackctl auth page <pack> <token> ada@company.com`. `link` makes a page public again and `inherit` returns it to the Pack default.
 
+When someone requests access, the Pack’s Alpha (or the Page’s author, if no Alpha is set) messages you with a link to approve or decline. Repeat requests stay quiet while one is waiting. The person’s note appears only on the approval screen.
+
 The server console's **Access** view has the same setup (provider cards with copyable redirect URIs, owner identities, access requests, signed-in viewers and recent views). **Packs & data → Published pages** shows each page's audience and viewer count and edits it in place.
 
 ### What readers see

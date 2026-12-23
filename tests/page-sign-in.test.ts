@@ -8,8 +8,10 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { wateringHoleCommand } from '../runtime/watering-hole.ts'
 import { operatorRoom, pageInteract } from '../runtime/page-interactions.ts'
+import { desktopMessages } from '../runtime/desktop-messages.ts'
+import { ownerNotificationAllowed } from '../runtime/notification-policy.ts'
 import { Pack } from '../runtime/store.ts'
-import { agentPageAccess, grantPageAccess, listPages, publishPage, setPackPageAccess, setPageAccess } from '../runtime/pages.ts'
+import { agentPageAccess, announceAccessRequest, grantPageAccess, listPages, publishPage, setPackPageAccess, setPageAccess } from '../runtime/pages.ts'
 import { allows, matchesRule, narrows, pageAccess, type Viewer } from '../runtime/page-access.ts'
 import { router } from '../server/http.ts'
 import { pageRoutes, pageStore } from '../server/pages/routes.ts'
@@ -84,6 +86,7 @@ async function serve(t: TestContext, interviewClient?: () => InterviewClient) {
         async r=>{assert.equal(r.member,member);assert.match(r.page,/Q4 launch/);return 'A private reply'})
     }
     if (action === 'grantPageAccess') return grantPageAccess(p, String(args.token), String(args.rule))
+    if (action === 'pageAccessRequested') return announceAccessRequest(p, String(args.token), String(args.who))
     if (action === 'setPageAccess') return setPageAccess(p, String(args.token), args.access)
     throw Error('unexpected ' + action)
   }
@@ -205,6 +208,8 @@ test('a GitHub viewer outside the audience can request access and the owner appr
   assert.equal(denied.status, 403)
   assert.match(await denied.text(), /Request access/)
 
+  const feed = desktopMessages()
+  feed.watch(s.p)
   const sent = await fetch(`${s.base}/auth/request?next=${encodeURIComponent(page)}`, {
     method: 'POST', headers: { cookie: guest.session!, origin: s.base, 'content-type': 'application/x-www-form-urlencoded' }, body: 'note=Reviewing+for+launch',
   })
@@ -212,6 +217,18 @@ test('a GitHub viewer outside the audience can request access and the owner appr
   const requests = await (await fetch(`${s.base}/v1/viewer-auth/requests`)).json()
   assert.equal(requests.length, 1)
   assert.equal(requests[0].note, 'Reviewing for launch')
+  await fetch(`${s.base}/auth/request?next=${encodeURIComponent(page)}`, {
+    method: 'POST', headers: { cookie: guest.session!, origin: s.base, 'content-type': 'application/x-www-form-urlencoded' }, body: 'note=Again',
+  })
+  const alerts = feed.collect(s.p)
+  assert.equal(alerts.length, 1)
+  assert.match(alerts[0].body, /^guest@other\.dev asked to open “Q4 launch readiness”\. \[?Approve or decline/)
+  assert.equal(alerts[0].attention, true)
+  assert.notEqual(alerts[0].push, false)
+  assert.ok(ownerNotificationAllowed(s.p, alerts[0]))
+  const [saved] = s.p.rows("select body from events where json_extract(body,'$.pageAccessRequest') is not null")
+  assert.doesNotMatch(saved.body, /Reviewing|Again/)
+  assert.match(saved.body, /#requests/)
   const pending = await fetch(s.base + page, { headers: { cookie: guest.session! } })
   assert.match(await pending.text(), /waiting for the owner/)
 
