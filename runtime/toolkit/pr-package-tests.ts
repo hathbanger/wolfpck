@@ -1,6 +1,7 @@
-import { packageTestPolicy, run as runSandbox } from '../sandbox.ts'
+import { packageFetchPolicy, packageTestPolicy, run as runSandbox } from '../sandbox.ts'
+import { hostFetchBlocker, installLockedPackages, MissingLockedPackage, missingPackageCode } from './pr-package-store.ts'
 // Package tests use the same staged tree as the single-file runner. Only the package manager's
-// offline installation step can read its cache. Repository build scripts and tests run separately.
+// installation steps can read a package cache. Repository build scripts and tests run separately.
 import { run as runIsolatedProcess } from './coding/local.ts'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -134,10 +135,12 @@ export async function runPackageSuites(
     const store = await fs
       .realpath(join(userInfo().homedir, 'Library/pnpm/store/v3'))
       .catch(() => null)
-    if (!manager || !store)
-      throw unavailable(
-        'The pinned pnpm version or its local offline store is missing on this Mac.',
-      )
+    if (!manager)
+      throw unavailable('The pinned pnpm version is missing on this Mac.')
+    // Only the host's download step writes here. Builds and tests cannot read or write it.
+    const cache = join(userInfo().homedir, 'Library/Caches/wolfpack/pnpm-store/v3')
+    await fs.mkdir(cache, { recursive: true, mode: 0o700 })
+    const fetchedStore = await fs.realpath(cache)
     const installer = join(stage, 'install'),
       home = join(stage, 'home'),
       bin = join(home, 'bin')
@@ -196,7 +199,8 @@ export async function runPackageSuites(
       join(installer, 'pnpm-workspace.yaml'),
       'packages: ' + JSON.stringify(importers.filter((id) => id !== '.')),
     )
-    const run = async (args: string[], dir: string, install = false) => {
+    const run = async (args: string[], dir: string, packages?: string, download = false) => {
+      const install = !!packages
       const readable = [
         manager,
         home,
@@ -206,10 +210,12 @@ export async function runPackageSuites(
         '/usr/share',
         '/bin',
         '/usr/bin',
-        ...(install ? [store] : []),
+        ...(packages ? [packages] : []),
       ]
-      const writable = [home, install ? installer : root]
-      const policy = packageTestPolicy(node, root, readable, writable, install)
+      const writable = [home, install ? installer : root, ...(download ? [fetchedStore] : [])]
+      const policy = download
+        ? packageFetchPolicy(node, readable, writable)
+        : packageTestPolicy(node, root, readable, writable, install)
       try {
         const result = await runSandbox(policy, {
           argv: [node, managerCli, ...args],
@@ -232,13 +238,16 @@ export async function runPackageSuites(
         if (result.code) {
           if (install && result.code === 71 && result.stderr.includes('sandbox_apply: Operation not permitted'))
             throw unavailable('macOS could not start the test sandbox. The offline dependency install did not run.')
-          if (install)
-            throw unavailable(
-              'Frozen offline pnpm install failed (' +
-                (result.stdout.match(/ERR_PNPM_[A-Z_]+/)?.[0] ??
-                  'cache or setup unavailable') +
-                ').',
-            )
+          if (install) {
+            const code = result.stdout.match(/ERR_PNPM_[A-Z0-9_]+/)?.[0]
+            if (download)
+              throw unavailable(
+                'The host could not download the locked packages (' + (code ?? 'network or setup unavailable') +
+                  '). Private packages need registry access that the host does not have.',
+              )
+            if (code && missingPackageCode.test(code)) throw new MissingLockedPackage(code)
+            throw unavailable('Frozen offline pnpm install failed (' + (code ?? 'cache or setup unavailable') + ').')
+          }
           throw new KitError(
             'failed',
             preparing
@@ -250,25 +259,55 @@ export async function runPackageSuites(
         signal.throwIfAborted()
         if (err instanceof KitError) throw err
         throw unavailable(
-          'The isolated package process could not finish. Check the runtime and the package build duration.',
+          download
+            ? 'Downloading the locked packages did not finish in time. Finished downloads are kept; retry.'
+            : 'The isolated package process could not finish. Check the runtime and the package build duration.',
         )
       }
     }
     const filters = [...new Set(cases.map((c) => c.name))]
-    await run(
-      [
-        '--offline',
-        '--frozen-lockfile',
-        '--ignore-scripts',
-        '--ignore-pnpmfile',
-        '--store-dir',
-        dirname(store),
-        '--config.package-import-method=copy',
-        'install',
-      ],
-      installer,
-      true,
-    )
+    const npmrc = (await fs.lstat(join(root, '.npmrc')).catch(() => null))
+      ? (await confinedBytes(root, join(root, '.npmrc'), 64 * 1024)).bytes.toString()
+      : ''
+    await installLockedPackages({
+      ownerStore: store,
+      fetchedStore,
+      blocker: hostFetchBlocker(lock, npmrc),
+      reset: async () => {
+        for (const id of importers)
+          await fs.rm(join(installer, id, 'node_modules'), { recursive: true, force: true })
+      },
+      install: (packages) =>
+        run(
+          [
+            '--offline',
+            '--frozen-lockfile',
+            '--ignore-scripts',
+            '--ignore-pnpmfile',
+            '--store-dir',
+            dirname(packages),
+            '--config.package-import-method=copy',
+            'install',
+          ],
+          installer,
+          packages,
+        ),
+      fetch: () => {
+        output?.('status', 'Downloading the locked packages without install scripts')
+        return run(
+          [
+            '--config.store-dir=' + dirname(fetchedStore),
+            '--config.ignore-scripts=true',
+            '--config.ignore-pnpmfile=true',
+            '--config.registry=https://registry.npmjs.org/',
+            'fetch',
+          ],
+          installer,
+          fetchedStore,
+          true,
+        )
+      },
+    })
     for (const id of importers) {
       const modules = join(installer, id, 'node_modules')
       if (!(await fs.lstat(modules).catch(() => null))) continue

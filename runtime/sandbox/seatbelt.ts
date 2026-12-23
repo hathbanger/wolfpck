@@ -141,6 +141,14 @@ export function packageTestPolicy(node: string, root: string, readable: string[]
         ')'
 }
 
+// The host's lockfile-only download: the package manager may reach HTTPS and DNS, and run nothing else.
+export function packageFetchPolicy(node: string, readable: string[], writable: string[]) {
+  return packageTestPolicy(node, '', readable, writable, true) +
+    '(allow system-socket)' +
+    '(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration")(global-name "com.apple.SystemConfiguration.configd"))' +
+    '(allow network-outbound (remote tcp "*:443")(literal "/private/var/run/mDNSResponder"))'
+}
+
 export function codexPolicy(profile: string, account?: string) {
   return '(version 1)(allow default)(deny process-fork)(deny file-read-data file-write* (subpath '+JSON.stringify(profile)+'))' +
     (account ? '(allow file-read-data file-write* (subpath '+JSON.stringify(account)+'))' : '')

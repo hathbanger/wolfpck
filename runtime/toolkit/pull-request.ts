@@ -17,6 +17,7 @@ import { dirname, join, relative, sep } from 'node:path'
 import { isScalar, isSeq, parseDocument } from 'yaml'
 import { stagedReviewSuite, verifyRepairContract, verifyReviewCases, type BehaviorFix } from './review-suite.ts'
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
+import { gitFailure } from './pr-git-failure.ts'
 import { confinedText, safeFile } from './sources.ts'
 import { branchPattern, editablePath, environment, ghBin, inspectPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
 import { recordThreadDecision, type WatchThread } from '../apps/watch-threads.ts'
@@ -633,7 +634,7 @@ export async function pullRequest(
       work,
     ) } catch (error) {
       signal.throwIfAborted()
-      throw new KitError('failed','Isolated git '+args[0]+((error as {killed?: boolean}).killed?' timed out.':' failed.')+' Re-read the current PR before retrying.')
+      throw gitFailure(args[0],error,[work,userInfo().homedir])
     }
   }
   try {
@@ -667,7 +668,7 @@ export async function pullRequest(
         await git('fetch','--no-tags','--deepen=128',...filters,'origin',...refs)
         await verifyRefs()
         if (!await git('merge-base',sha,input.baseRevision).catch(() => ''))
-          throw new KitError('conflict','The isolated checkout could not find a common ancestor for these revisions.')
+          throw new KitError('limited','This is not a merge conflict: the isolated checkout found no common ancestor in the history it fetched. Update the branch from its target.')
       }
       await git('checkout','--detach','-q',sha)
       const problem = await git('merge','--no-ff','--no-commit','--no-edit',input.baseRevision).then(() => undefined,error => error)
@@ -700,15 +701,18 @@ export async function pullRequest(
       }
       conflicts = conflicts.filter(path => !resolvedTriggers.has(path))
       if (conflicts.length && action==='check' && !input.edits?.length) {
-        const path = input.path ?? conflicts[0]
+        const locked = conflicts.filter(file => { try { editablePath(file,reviewed); return false } catch { return true } })
+        const path = input.path ?? conflicts.find(file => !locked.includes(file)) ?? conflicts[0]
         if (!conflicts.includes(path)) throw new KitError('failed','Choose an unresolved path from this merge.')
-        editablePath(path,reviewed)
+        const blocked = locked.length ? 'Cannot be edited here, so resolve on the branch: '+scrub(JSON.stringify(locked))+'\n' : ''
+        if (locked.includes(path))
+          throw new ReviewFileDenied(path,'Merge conflict. Unresolved files: '+scrub(JSON.stringify(conflicts))+'. '+blocked.trim())
         const {body} = await confinedText(work,join(work,path)).catch(handoff)
         const offset = input.offset ?? 0
         const text = scrub(body)
         const end = Math.min(offset+7000,text.length)
         if (offset>text.length) throw new KitError('failed','The offset exceeds the conflict file.')
-        result.text = 'Unresolved files: '+JSON.stringify(conflicts)+'\n'+path+' at offset '+offset+
+        result.text = 'Unresolved files: '+JSON.stringify(conflicts)+'\n'+blocked+path+' at offset '+offset+
           (end<text.length ? ' · next offset '+end : '')+'\n'+text.slice(offset,end)
         await verifyCurrentPull()
         return result

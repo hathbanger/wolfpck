@@ -3,7 +3,7 @@ import { bubblewrapArgs, type LinuxPolicy } from './sandbox/bubblewrap.ts'
 
 export {
   browserCache, commandPolicy, offlinePolicy, serenaPolicy, formatterPolicy, testPolicy,
-  packageTestPolicy, codexPolicy, codexGuardProofPolicy,
+  packageTestPolicy, packageFetchPolicy, codexPolicy, codexGuardProofPolicy,
 } from './sandbox/seatbelt.ts'
 export type { LinuxPolicy } from './sandbox/bubblewrap.ts'
 

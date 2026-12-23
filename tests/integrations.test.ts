@@ -600,6 +600,7 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
     let defaultBranch = 'staging'
     let advanceWhileChecking: 'head' | 'base' | undefined
     const lockLookups: string[] = []
+    let mergeFault: 'merge' | 'lock' | undefined
     let threadResolved = false
     let postedBody = ''
     const evidenceId = randomUUID()
@@ -613,6 +614,10 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
         else observedBase = revision
         advanceWhileChecking = undefined
       }
+      if (file === '/usr/bin/git' && mergeFault === 'merge' && args.includes('merge'))
+        throw Object.assign(new Error('git'), {code:128,stderr:'fatal: could not fetch abc from promisor remote\n'})
+      if (file === '/usr/bin/git' && mergeFault === 'lock' && args.includes('--diff-filter=U'))
+        return '.npmrc\0sum.mjs\0'
       if (file === '/usr/bin/git')
         return git(
           args.map((s) =>
@@ -963,6 +968,13 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       await assert.rejects(call({...integration,action:'check',baseRevision:revision}),/target branch changed/)
       const conflicts = await call(args)
       assert.match(conflicts.text,/Unresolved files: \["sum.mjs"\]/)
+      mergeFault = 'merge'
+      await assert.rejects(call(args), /Isolated git merge failed\. This is not a merge conflict\. GitHub did not supply/)
+      mergeFault = 'lock'
+      const mixed = await call(args)
+      assert.match(mixed.text, /Unresolved files: \[".npmrc","sum.mjs"\]\nCannot be edited here, so resolve on the branch: \[".npmrc"\]\nsum.mjs at offset 0/)
+      await assert.rejects(call({...args, path:'.npmrc'}), /Merge conflict\. Unresolved files: .*\.npmrc/)
+      mergeFault = undefined
       const before = conflicts.text.match(/<<<<<<< HEAD[\s\S]+?>>>>>>> [^\n]+/)?.[0]
       assert.ok(before)
       const resolution = {path:'sum.mjs',before,after:'export const sum=(a,b)=>Number(a)+Number(b)'}
@@ -1022,7 +1034,7 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       await git(['push',remote,rejectedHead+':refs/heads/workflow-fixture'])
       pr!.head.ref = 'workflow-fixture'
       const rejected = {target:result.url,revision:rejectedHead,baseRevision:observedBase}
-      await assert.rejects(call({...rejected,action:'check'}),/Workflows and actions cannot be edited here/)
+      await assert.rejects(call({...rejected,action:'check'}),/Merge conflict.*Cannot be edited here, so resolve on the branch: .*ci\.yml/)
       assert.equal(await git(['--git-dir',remote,'rev-parse','workflow-fixture']),rejectedHead)
 
       const narrowedHead = await commitWorkflow(workflowSource('staging'))
