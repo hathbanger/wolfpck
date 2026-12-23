@@ -16,16 +16,31 @@ const parts = (text: string) =>
     .toLowerCase()
     .match(/[a-z0-9]{3,}/g) ?? []
 
+const flat = (text: string) => text.replace(/\s+/g, ' ').toLowerCase()
+const quotes = (text: string) =>
+  [...text.matchAll(/"([^"\n]{6,200})"|“([^”\n]{6,200})”|`([^`\n]{3,200})`/g)].map((match) =>
+    flat(match[1] ?? match[2] ?? match[3]).trim(),
+  )
+const symbols = (text: string) => new Set(text.match(/\b(?:[a-z][a-z0-9]*[A-Z]\w*|[a-z]+_\w+)\b/g) ?? [])
+const numbered = (lines: string[], from: number) => lines.map((line, i) => `${from + i}| ${line}`).join('\n')
+
 function excerpts(text: string, question: string) {
   const lines = text.split('\n')
-  if (text.length <= fileLimit) return [{ from: 1, text }]
+  if (text.length <= fileLimit) return [{ from: 1, text: numbered(lines, 1) }]
+  const quoted = quotes(question)
+  const names = symbols(question.replace(named, ' '))
   const asked = new Set(parts(question.replace(named, ' ')))
   const found = lines.map((line) => new Set(parts(line).filter((word) => asked.has(word))))
   const seen = new Map<string, number>()
   for (const words of found) for (const word of words) seen.set(word, (seen.get(word) ?? 0) + 1)
-  const worth = found.map((words) =>
-    [...words].reduce((sum, word) => sum + Math.log(1 + lines.length / seen.get(word)!), 0),
-  )
+  const worth = found.map((words, at) => {
+    const line = flat(lines[at])
+    return (
+      [...words].reduce((sum, word) => sum + Math.log(1 + lines.length / seen.get(word)!), 0) +
+      quoted.filter((phrase) => line.includes(phrase)).length * 1000 +
+      [...symbols(lines[at])].filter((name) => names.has(name)).length * 8
+    )
+  })
   const windows = lines
     .map((_, at) => ({
       at,
@@ -38,11 +53,10 @@ function excerpts(text: string, question: string) {
     if (!score || chosen.length === 3 || left < 400) break
     const start = Math.max(0, at - reach)
     if (chosen.some((other) => Math.abs(other.from - 1 - start) <= reach * 2)) continue
-    const body = lines
-      .slice(start, at + reach + 1)
-      .map((line) => line.slice(0, 260))
-      .join('\n')
-      .slice(0, left)
+    const body = numbered(
+      lines.slice(start, at + reach + 1).map((line) => line.slice(0, 260)),
+      start + 1,
+    ).slice(0, left)
     left -= body.length
     chosen.push({ from: start + 1, text: body })
   }

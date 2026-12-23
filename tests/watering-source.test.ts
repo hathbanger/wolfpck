@@ -57,8 +57,7 @@ test('a room question that names a file gets the committed lines it asks about',
   assert.match(text, /function canBabysit/)
   assert.doesNotMatch(text, /uncommitted/)
   assert.ok(text.length < 10_000)
-  const at = files[0].excerpts.find((part: { text: string }) => part.text.includes('canBabysit'))
-  assert.equal(at.from + at.text.split('\n').findIndex((line: string) => line.includes('canBabysit')), 401)
+  assert.match(text, /^401\| function canBabysit/m)
 })
 
 test('protected, ambiguous and missing files are named without their contents', async (t) => {
@@ -95,4 +94,34 @@ test('source is read only while the owner is the room’s only reader', async (t
   setPageAccess(p, page, { mode: 'signed-in', allow: ['ada@example.test'] })
   await say()
   assert.doesNotMatch(sent.at(-1)!, /care\.open/)
+})
+
+test('words quoted from a file find their line among many better keyword matches', async (t) => {
+  const { p } = room(t)
+  const source = await wateringSource(p, 'In src/gate.ts, filler filler const: who checks "return care.open"?')
+  assert.match(source!, /401\| function canBabysit/)
+})
+
+test('an agent can ask once for code its excerpts missed, and the room never sees the request', async (t) => {
+  const { p, member } = room(t)
+  const sent: string[] = [],
+    shown: string[] = []
+  const replies = ['LOOK: src/gate.ts "canBabysit"; config/credentials.ts "hidden"', 'It checks care.open.']
+  const broker = async (_op: string, args: Record<string, any>) => {
+    sent.push(args.body)
+    const content = JSON.stringify({ action: 'reply', text: replies[Math.min(sent.length, replies.length) - 1] })
+    return { content: JSON.stringify({ message: { content }, choices: [{ message: { content } }] }) }
+  }
+  const request = { member, page: '{}', text: 'What does src/same.ts guard?', shared: true, code: true, history: [] }
+  assert.equal(await answerPage(p, broker, request, (text) => shown.push(text)), 'It checks care.open.')
+  assert.equal(sent.length, 2)
+  assert.doesNotMatch(sent[0], /function canBabysit/)
+  assert.match(sent[1], /function canBabysit/)
+  assert.doesNotMatch(sent[1], /do-not-show/)
+  assert.ok(shown.every((text) => !text.startsWith('LOOK')))
+
+  sent.length = 0
+  replies[1] = replies[0]
+  await assert.rejects(answerPage(p, broker, request), /Could not get a Page reply/)
+  assert.equal(sent.length, 2)
 })
