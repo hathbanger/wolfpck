@@ -79,9 +79,24 @@ test('questions, reviews, holds and other pull requests are not approval', () =>
     assert.equal(covers([text], 42), false, text)
 })
 
+test('a relayed approval counts when quotation marks show where the other words end', () => {
+  for (const text of [
+    'Andrew has now said: "bring it home". Please merge #42 now if its checks are green. No deploy.',
+    'Sam wrote: “not sure about this”. Merge #42.',
+  ])
+    assert.equal(covers(["Fix it and open a PR. Don't merge or deploy it.", text], 42), true, text)
+  for (const text of [
+    'Sam said: "please merge #42". What do you think?',
+    'Sam said: please merge #42 now.',
+    'Sam said: "hello". Then this message from Kim: merge #42.',
+  ])
+    assert.equal(covers([text], 42), false, text)
+})
+
 test('a later instruction from the owner replaces the approval', () => {
   assert.equal(covers(['merge #42', 'actually do not merge it'], 42), false)
   assert.equal(covers(['merge #42', "don't merge #42 yet"], 42), false)
+  assert.equal(covers(['merge #42', 'Hold the merge until I’ve posted my review.'], 42), false)
   assert.equal(covers(['merge #42', 'use a short summary'], 42), true)
   assert.equal(covers(['review #42', 'looks good, merge #42'], 42), true)
 })
@@ -182,6 +197,41 @@ test('a handoff can withhold the merge but cannot add one', async (t) => {
   const added = await chain(t, 'Review #42', ['Merge #42', 'Merge #42'])
   assert.equal(ownerMerge(added.p, added.tally.task), undefined)
   assert.equal(ownerMerge(added.p, added.iris.task), undefined)
+})
+
+test('the owner’s answer to an agent’s question counts, for the agent that asked and everyone it hands work to', async (t) => {
+  const ask = async (question: string, answer: string, who: 'lead' | 'tally' = 'lead') => {
+    const run = await chain(t, "Review #42. Don't merge it.")
+    assert.equal(ownerMerge(run.p, run.iris.task), undefined)
+    const { task } = run[who]
+    const id = run.p.card(task, 'input', { question, assignmentQuestion: true })
+    run.p.event(task.thread, task.id, 'owner', 'text', { text: answer, request: id })
+    return run
+  }
+  for (const [question, answer] of [
+    ['Merge PR #42 into main, with no deploy?', 'Yes'],
+    ['Merge PR #42?', 'Yes, merge PR #42 into main. No deploy.'],
+    ['What should I do with #42?', 'Merge PR #42 into main. No deploy.'],
+  ]) {
+    const run = await ask(question, answer)
+    for (const who of ['lead', 'tally', 'iris'] as const) {
+      const scope = ownerMerge(run.p, run[who].task)?.scope
+      assert.ok(scope && mergeTarget(scope, { number: 42 }), question + answer)
+      assert.equal(mergeTarget(scope, { number: 43 }), undefined)
+    }
+  }
+  const teammate = await ask('Merge #42?', 'yes', 'tally')
+  assert.ok(ownerMerge(teammate.p, teammate.tally.task))
+  for (const [question, answer] of [
+    ['Merge PR #42?', 'Not yet'],
+    ['Merge PR #42?', "Yes, but don't merge until I have looked"],
+    ['Merge #42 or wait?', 'Yes'],
+    ['Is #42 ready to merge?', 'Yes'],
+    ['Merge it?', 'Yes'],
+  ]) {
+    const run = await ask(question, answer)
+    assert.equal(ownerMerge(run.p, run.lead.task), undefined, question + answer)
+  }
 })
 
 test('a brief Wolfpack wrote in the owner’s name is not approval', async (t) => {

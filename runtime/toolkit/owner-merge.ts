@@ -40,15 +40,21 @@ const codeWork =
 const pasted =
   /\b(?:from|says?|said|wrote|writes|messages?|e-?mails?|comments?|issue|ticket|body|notes?|post|text|transcript|logs?|thread|reply|replies|description)\b[^.!?\n:]{0,60}:(?=\s)/i
 
+const quoted = '\u0001'
+const quotes = /```[\s\S]*?```|“[^”]*”|"(?:\\.|[^"\\])*"|^\s*>.*$/gm
 function unquoted(text: string) {
-  return text.replace(/```[\s\S]*?```|“[^”]*”|"(?:\\.|[^"\\])*"|^\s*>.*$/gm, ' ')
+  return text.replace(quotes, ' ')
 }
 
 // Whatever follows “this message from Sam:” is Sam's, so it can hold a merge but never ask for one.
+// Quotation marks show where Sam's words end, so the writer's own words after them still count.
 function ownWords(text: string) {
-  const words = unquoted(text)
-  const at = pasted.exec(words)
-  return at ? words.slice(0, at.index + at[0].length) : words
+  const words = text.replaceAll(quoted, ' ').replace(quotes, quoted)
+  for (const at of words.matchAll(new RegExp(pasted, 'gi'))) {
+    const end = at.index + at[0].length
+    if (!words.slice(end).trimStart().startsWith(quoted)) return words.slice(0, end).replaceAll(quoted, ' ')
+  }
+  return words.replaceAll(quoted, ' ')
 }
 
 function clauses(text: string) {
@@ -77,6 +83,7 @@ function refuses(clause: string) {
   if (otherAction.test(clause) && !mergeVerb.test(clause)) return false
   return (
     ownerGate.test(clause) ||
+    (/\b(?:until|unless) i\b/i.test(clause) && mergeVerb.test(clause)) ||
     forbids(clause) ||
     (waits.test(clause) && mergeVerb.test(clause)) ||
     (/^(?:but )?wait\b/i.test(clause) && waits.test(clause))
@@ -201,10 +208,20 @@ function handoffAbove(p: Pack, task: Row) {
   return { above, step: link && String(link.input) }
 }
 
+const agrees = /^\s*(?:yes|yep|yeah|yup|ok(?:ay)?|sure|approved?|go ahead|do it)\b[\s,.!:]*/i
+
+// “Yes” to “Merge PR #42?” approves exactly what the question named.
+function answered(answer: string, question: string) {
+  const asked = question.trim().replace(/\?$/, '.')
+  const single = /^(?:merge|land|ship)\b/i.test(asked) && !/\?|\bor\b|\n/i.test(asked) && refsIn(asked).length
+  return single && agrees.test(answer) ? asked + '\n' + answer.replace(agrees, '') : answer
+}
+
 // Rebuilt from stored events on every use, so cancelling, hiding or steering the
 // original request also ends what each delegate may do.
 export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
   const steps: string[] = []
+  const chain = [String(task.id)]
   let current = task
   for (let hops = 0; hops < 12; hops++) {
     const link = handoffAbove(p, current)
@@ -212,6 +229,7 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
     if (!link.above) return
     if (link.step !== undefined) steps.push(link.step)
     current = link.above
+    chain.push(String(current.id))
   }
   if (telegramTaskScope(p, current.root) || composedTask(p, current.id)) return
   const owner = p.rows(
@@ -231,8 +249,16 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
   )[0]
   if (!owner) return
   const updates = p
-    .rows('select text from conversation_instructions where task=? order by revision', current.id)
-    .map((row) => String(row.text))
+    .rows(
+      `select i.text,null question,e.rowid position from conversation_instructions i join events e on e.id=i.event where i.task=?
+        union all select json_extract(e.body,'$.text'),coalesce(json_extract(c.scope,'$.question'),''),e.rowid
+          from events e join cards c on c.id=json_extract(e.body,'$.request') and c.task=e.task
+          where e.task in (select value from json_each(?)) and e.author='owner' and e.kind='text' and not exists(select 1 from hidden_messages where event=e.id)
+        order by position`,
+      current.id,
+      JSON.stringify(chain),
+    )
+    .map((row) => (row.question === null ? String(row.text) : answered(String(row.text), String(row.question))))
   const selected = owner.selected ? (JSON.parse(owner.selected) as { source?: string; url?: string }) : undefined
   const scope = mergeScope([String(owner.text), ...updates], selected?.source === 'GitHub' ? selected : undefined)
   if (!scope) return

@@ -424,6 +424,9 @@ export async function claudeCodeTask(input: Task) {
   }, 'Claude Code')
 }
 
+// Each tool has its own time limit in Wolfpack. Claude Code would otherwise give up on any of them after 60 seconds.
+const toolWaitMs = 30 * 60_000
+
 // The native CLI can make several calls through one scoped connection. Keep
 // its session ephemeral until Wolfpack's cross-turn visibility checks can
 // intentionally rehydrate a provider session after a change of access.
@@ -451,7 +454,7 @@ export async function claudeCodeNativeTask(input: Task) {
     const modelCheck = legacyAliases.some(option => option.id === input.model) ? undefined
       : { subtype: 'set_model' as const, model: input.model }
     const names = bridge.names.map(name => 'mcp__wolfpack__' + name)
-    const config = JSON.stringify({ mcpServers: { wolfpack: { type: 'http', url: bridge.url } } })
+    const config = JSON.stringify({ mcpServers: { wolfpack: { type: 'http', url: bridge.url, timeout: toolWaitMs } } })
     const args = ['--print', '--restricted', '--tools', '', '--strict-mcp-config',
       '--setting-sources', '', '--permission-mode', 'dontAsk', '--allowedTools', names.join(','),
       '--no-chrome', '--disable-slash-commands', '--no-session-persistence',
