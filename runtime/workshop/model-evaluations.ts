@@ -1,3 +1,6 @@
+import { z } from 'zod'
+import { KitError } from '../toolkit/contracts.ts'
+import { describeInputError } from '../toolkit/input-errors.ts'
 import type { Pack } from '../store.ts'
 import { scrub } from '../credential-redaction.ts'
 import { readOwnerReportPage } from '../owner-report-page.ts'
@@ -24,23 +27,26 @@ export function installModelEvaluations(w: Pack) {
 export function recordModelEvaluation(w: Pack, task:string, raw:unknown, report?:string, segment?:string, now=Date.now()) {
   const evaluator=registeredModelEvaluator(w)
   const source=w.rows('select owner,thread,state from tasks where id=?',task)[0]
-  if(!evaluator||!source||source.owner!==evaluator.member||source.thread!==evaluator.thread) throw Error('A registered Gauge personal evaluation task is required.')
+  if(!evaluator||!source||source.owner!==evaluator.member||source.thread!==evaluator.thread) throw new KitError('failed','A registered Gauge personal evaluation task is required.')
   const provenance=report?'owner_transcribed':'gauge_recorded'
   let sourceEvent:string|undefined
   if(report){
     const saved=readOwnerReportPage(w,report)
-    if(!saved||saved.task!==task) throw Error('The saved Gauge report does not match the evaluation task or is unavailable.')
+    if(!saved||saved.task!==task) throw new KitError('failed','The saved Gauge report does not match the evaluation task or is unavailable.')
     segment=String(saved.segment)
     sourceEvent=w.rows(`select e.id from events e where e.task=? and e.thread=? and e.author=? and json_extract(e.body,'$.ownerPage')=?
       and not exists(select 1 from hidden_messages h where h.event=e.id) order by e.rowid desc limit 1`,task,source.thread,evaluator.member,report)[0]?.id
-    if(!sourceEvent) throw Error('The saved report has no visible Gauge receipt.')
+    if(!sourceEvent) throw new KitError('failed','The saved report has no visible Gauge receipt.')
   } else {
-    if(!segment||!w.rows('select 1 from segments where id=? and task=? and thread=?',segment,task,source.thread).length) throw Error('The Gauge evaluation segment is unavailable.')
+    if(!segment||!w.rows('select 1 from segments where id=? and task=? and thread=?',segment,task,source.thread).length) throw new KitError('failed','The Gauge evaluation segment is unavailable.')
     sourceEvent=w.rows(`select e.id from events e where e.task=? and e.thread=? and e.author='owner' and e.kind='text'
       and not exists(select 1 from hidden_messages h where h.event=e.id) order by e.rowid limit 1`,task,source.thread)[0]?.id
   }
-  const input=modelEvaluationInput.parse(raw)
-  if(scrub(JSON.stringify(input))!==JSON.stringify(input)) throw Error('Remove credential material from the evaluation.')
+  const parsed=modelEvaluationInput.safeParse(raw)
+  if(!parsed.success) throw new KitError('failed','Correct the comparison ('+[...new Set(parsed.error.issues.map(issue=>
+    issue.code==='custom' ? [...issue.path,issue.message].join(': ') : describeInputError(modelEvaluationInput,new z.ZodError([issue]),raw)))].join(' ').slice(0,600)+').')
+  const input=parsed.data
+  if(scrub(JSON.stringify(input))!==JSON.stringify(input)) throw new KitError('failed','Remove credential material from the evaluation.')
   installModelEvaluations(w)
   verifyScheduledComparison(w,task,input)
   w.run(`insert into model_evaluation_records values(?,?,?,?,?,?,?,?,?) on conflict(task,key,provenance) do update set report=excluded.report,segment=excluded.segment,source_event=excluded.source_event,body=excluded.body,updated=excluded.updated`,task,input.key,evaluator.member,report??null,segment!,sourceEvent??null,provenance,JSON.stringify(input),now)
@@ -58,22 +64,22 @@ function verifyScheduledComparison(w:Pack,task:string,input:Evaluation) {
   const workers=w.rows(`select t.id,t.state,b.binding,c.answer from model_evaluation_workers b
     join tasks t on t.id=b.task join consultations c on c.child=t.id where t.parent=?`,task)
   if(workers.length!==2 || input.cases!==1 || input.cohort?.pack)
-    throw Error('Record this occurrence as one shared matched comparison with both worker receipts.')
+    throw new KitError('failed','Record this occurrence as one shared matched comparison with both worker receipts.')
   if(w.rows("select 1 from model_evaluation_records where task=? and provenance='gauge_recorded' and key<>?",task,input.key).length)
-    throw Error('Use the existing comparison key to update this occurrence’s grade.')
+    throw new KitError('failed','Use the existing comparison key to update this occurrence’s grade.')
   const selected=new Set<string>()
   for(const sample of [input.baseline,input.candidate]) {
     const same=(binding:{provider:string;model:string;effort?:string|null})=>
       binding.provider===sample.provider && binding.model===sample.model && (binding.effort??'')===(sample.effort??'')
     const worker=workers.find(row=>same(JSON.parse(row.binding)))
-    if(!worker || selected.has(worker.id)) throw Error('The comparison must identify both distinct pinned models.')
+    if(!worker || selected.has(worker.id)) throw new KitError('failed','The comparison must identify both distinct pinned models.')
     selected.add(worker.id)
     const usage=w.rows('select provider,model,effort,tier,ms,total,measured,cost,outcome from model_usage where task=?',worker.id)
     if(usage.some(row=>!same(row as Parameters<typeof same>[0]) || row.tier!=='standard'))
-      throw Error('A comparison worker ran another model or tier. Do not qualify this comparison.')
+      throw new KitError('failed','A comparison worker ran another model or tier. Do not qualify this comparison.')
     if(sample.attempted!==Number(usage.length>0) || sample.accepted &&
       (worker.state!=='completed' || !worker.answer || !usage.some(row=>row.outcome==='ok')))
-      throw Error('The claimed attempts or acceptance do not match the receiving reply and execution receipts.')
+      throw new KitError('failed','The claimed attempts or acceptance do not match the receiving reply and execution receipts.')
     const duration=usage.length && usage.every(row=>typeof row.ms==='number') ? usage.reduce((sum,row)=>sum+row.ms,0) : undefined
     sample.p50Ms=duration
     sample.p90Ms=duration

@@ -384,7 +384,7 @@ test('an owner-enabled Gauge routine sends one matched read-only comparison and 
   assert.notEqual((await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,cohort:{...grade.cohort,pack:f.first.id}})).outcome,'ok')
   const graded=await invoke(w,gradePrincipal,'workshop.model_evaluation',grade)
   assert.equal(graded.outcome,'ok',graded.summary)
-  assert.notEqual((await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,key:'duplicate-pair'})).outcome,'ok')
+  assert.match((await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,key:'duplicate-pair'})).summary,/Use the existing comparison key/)
   const saved=JSON.parse(w.one('select body from model_evaluation_records where task=?',lead).body)
   assert.equal(saved.candidate.p50Ms,w.one('select ms from model_usage where task=?',questions[1].task).ms)
   assert.equal(saved.baseline.referenceUsd,undefined)
