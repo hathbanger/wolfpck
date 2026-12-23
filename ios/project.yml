@@ -29,6 +29,7 @@ targets:
       - package: WolfpackUI
       - target: WolfpackShare
       - target: WolfpackNotificationService
+      - target: WolfpackWidgets
     entitlements:
       path: App/Wolfpack.entitlements
       properties:
@@ -39,6 +40,7 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix)dev.wolfpck.app
           - $(AppIdentifierPrefix)dev.wolfpck.app.share
+          - $(AppIdentifierPrefix)dev.wolfpck.app.widgets
     info:
       path: App/Info.plist
       properties:
@@ -47,6 +49,7 @@ targets:
         WolfpackServerHost: $(WOLFPACK_SERVER_HOST)
         WolfpackPasskeyDomain: $(WOLFPACK_PASSKEY_DOMAIN)
         WolfpackShareKeychainGroup: $(AppIdentifierPrefix)dev.wolfpck.app.share
+        WolfpackWidgetKeychainGroup: $(AppIdentifierPrefix)dev.wolfpck.app.widgets
         NSUserActivityTypes: [INSendMessageIntent]
         UILaunchStoryboardName: WolfpackCrestLaunch
         NSFaceIDUsageDescription: Wolfpack uses Face ID to unlock your session and sign in with your passkey.
@@ -121,6 +124,35 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.wolfpck.app.notifications
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1"
+  WolfpackWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+    dependencies:
+      - package: WolfpackKit
+      - package: WolfpackUI
+    entitlements:
+      path: Widgets/Widgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.dev.wolfpck.app
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.wolfpck.app.widgets
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Wolfpack
+        WolfpackWidgetKeychainGroup: $(AppIdentifierPrefix)dev.wolfpck.app.widgets
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.wolfpck.app.widgets
         APPLICATION_EXTENSION_API_ONLY: YES
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES

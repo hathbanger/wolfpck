@@ -9,6 +9,7 @@ A native SwiftUI client for wolfpackd. Bundle ID `dev.wolfpck.app`.
 | `WolfpackApp/Sources/` | The root view that adapts snapshots into `WolfpackUI` screens. |
 | `App/` | The app target: entry point, `AppModel` (session phases and sign-in actions), Info.plist and entitlements. |
 | `ShareExtension/` | The system share sheet entry point, destination picker and explicit send/queue controls. |
+| `Widgets/` | The Home Screen widgets. |
 | `project.yml` | XcodeGen spec. `Wolfpack.xcodeproj` is generated and not committed. |
 
 ## Configure your server
@@ -118,6 +119,21 @@ If direct delivery cannot be confirmed, **Retry** uses the original send key. **
 To verify sharing, pair a disposable simulator with a disposable daemon and open Wolfpack once to prepare the recipient catalog. Use the actual share sheet in another app. Check the recipient and content before Send, then check the receiving conversation. Include Chief, an unopened Pack, an image and a document; simulate a lost acknowledgement and verify exactly one received message after retry. The server cases run with `node --test tests/ios-sharing.test.ts`.
 
 In the chat switcher, press and hold a direct or group chat and choose **Pin chat**. Pinned chats appear first in the switcher on this iPhone, without bypassing search or the Unread filter. Press and hold again to unpin.
+
+## Home Screen widgets
+
+| Widget | Sizes | Tap |
+| --- | --- | --- |
+| **Needs you** | Small, medium, large | An item opens its chat. Anywhere else opens **Activity**. |
+| **Working now** | Small, medium, large | An item opens its chat. Anywhere else opens **Activity**. |
+| **Quick chats** | Medium | A face opens that conversation. |
+| **Pack status** | Small | Opens the Pack’s Alpha. Hold the widget and choose **Edit Widget** to pick a Pack. |
+
+Widgets need an operator or admin device and a server with `/v1/widget`. Open Wolfpack once after installing so it can set them up. They ask iOS to refresh about every 15 minutes, when you leave the app and when a Wolfpack alert arrives; iOS decides the exact timing. Ages keep counting between refreshes, and a reading older than 45 minutes shows its age.
+
+The app gives widgets a separate credential in the `dev.wolfpck.app.widgets` Keychain group. It can read only the widget summary: counts, names, work titles and times, never message text. It expires within seven days, renews when you open the app, and ends when you sign out, the device is revoked or its role changes. The last summary is kept in `group.dev.wolfpck.app` until sign-out.
+
+The server cases run with `node --test tests/ios-widgets.test.ts`.
 
 ## Active work
 

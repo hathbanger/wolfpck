@@ -113,6 +113,29 @@ public actor WolfpackClient {
         tokens = nil
         store.clear()
         forgetShareHandoff()
+        WidgetFeed.clear()
+    }
+
+    /// Gives the Home Screen widgets their own read-only credential. Returns true when they should reload.
+    public func prepareWidgets(_ device: DeviceSession.Device) async -> Bool {
+        guard tokens != nil else { return false }
+        guard ["operator", "admin"].contains(device.role), !device.control else {
+            WidgetFeed.clear()
+            return true
+        }
+        if let grant = WidgetFeed.Grant.load(), grant.device == device.id, grant.server == config.api,
+           grant.expires.timeIntervalSinceNow > 3 * 24 * 3600 { return true }
+        guard let result = try? await post("/v1/device/widget", [:], timeout: 10), tokens != nil, !Task.isCancelled,
+              let token = result["token"]?.string, let expires = result["expires"]?.number else { return false }
+        return (try? WidgetFeed.Grant.store(.init(server: config.api, device: device.id, token: token,
+                                                  expires: Date(timeIntervalSince1970: expires / 1000)))) != nil
+    }
+
+    public func disableWidgets() async {
+        WidgetFeed.clear()
+        if tokens != nil {
+            _ = try? await send("/v1/device/widget", method: "DELETE", body: nil, auth: true, origin: false, timeout: 5)
+        }
     }
 
     public func prepareShareHandoff(_ device: DeviceSession.Device) async {

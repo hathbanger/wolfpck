@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 import WolfpackKit
 import WolfpackUI
 
@@ -217,6 +218,15 @@ struct WolfpackRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in photos.releaseUnused() }
         .onChange(of: session) { _, _ in photos.clear() }
         .onDisappear { photos.clear() }
+        .task(id: scenePhase == .active ? session : nil) {
+            if scenePhase == .active, await model.client.prepareWidgets(session.device) { WidgetCenter.shared.reloadAllTimelines() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { WidgetCenter.shared.reloadAllTimelines() }
+        }
+        .task(id: loadedPacks ? model.opensActivity : nil) {
+            if loadedPacks, model.opensActivity != nil { openActivityFromWidget() }
+        }
         .task(id: scenePhase == .active ? session : nil) {
             if scenePhase == .active {
                 heldShares.removeAll()
@@ -652,6 +662,17 @@ struct WolfpackRootView: View {
         } else if showsChatDirectory {
             showsChatDirectory = false
         }
+    }
+
+    private func openActivityFromWidget() {
+        model.opensActivity = nil
+        cancelNotificationOpening()
+        showsChatDirectory = false
+        showsSettings = false
+        showsLibrary = false
+        homePack = nil
+        homeTab = .work
+        openGlobalMenu()
     }
 
     private func openGlobalMenu() {
@@ -1927,7 +1948,7 @@ struct WolfpackRootView: View {
         navigate(to: .chat)
         notificationReveal = destination.id
         openChat(member: thread.owner, thread: thread.id, entry: entry, catchUp: true)
-        if entry == nil { notificationError = "This message is no longer visible. Its conversation is open." }
+        if destination.event != nil, entry == nil { notificationError = "This message is no longer visible. Its conversation is open." }
     }
 
     private func cancelNotificationOpening() {

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WidgetKit
 import WolfpackKit
 
 /// The app's session state. Screens read `phase` and call these actions; they never touch tokens directly.
@@ -24,6 +25,8 @@ final class AppModel {
         didSet { UserDefaults.standard.set(agentMessageBanners, forKey: Self.agentMessageBannersKey) }
     }
     var error: String?
+    /// Set by a widget tap and consumed once the Packs are on screen.
+    var opensActivity: UUID?
     let notifications = RemoteNotifications.shared
     let client: WolfpackClient
     let drafts = ChatDraftStore()
@@ -119,14 +122,25 @@ final class AppModel {
         let previous = phase
         showSignIn()
         await client.disableShareHandoff()
+        await client.disableWidgets()
+        WidgetCenter.shared.reloadAllTimelines()
         await notifications.setEnabled(false, client: client)
         await notifications.setAnswerPreviews(false, client: client)
         notifications.destination = nil
+        opensActivity = nil
         await client.signOut()
         if case .signedIn(let session) = previous {
             drafts.clear(server: client.config.api, device: session.device.id)
             await outbox.clear(.init(server: client.config.api, device: session.device.id))
             await startupCache.clear(.init(server: client.config.api, session: session), signingOut: true)
+        }
+    }
+
+    func open(_ url: URL) {
+        switch WidgetLink(url) {
+        case .activity: opensActivity = UUID()
+        case let .chat(pack, thread, event): notifications.destination = .init(pack: pack, thread: thread, event: event)
+        case nil: break
         }
     }
 

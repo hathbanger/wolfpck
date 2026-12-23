@@ -63,6 +63,8 @@ export function devices(file: string, now = Date.now, o: DeviceOptions = {}) {
     create index if not exists refresh_tokens_device on refresh_tokens(device);
     create table if not exists share_tokens (
       device text primary key, token_hash text not null unique, expires integer not null);
+    create table if not exists widget_tokens (
+      device text primary key, token_hash text not null unique, expires integer not null);
     create table if not exists access_settings (key text primary key, value text not null);
   `)
   const columns = (table: string) => new Set((db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).map((c) => c.name))
@@ -96,12 +98,47 @@ export function devices(file: string, now = Date.now, o: DeviceOptions = {}) {
     return { access, refresh, expiresIn: Math.round(accessTtl / 1000) }
   }
 
+  // Narrow, non-rotating credentials for app extensions. Each table backs one capability,
+  // so a share token can never read the widget summary and a widget token can never send.
+  function grant(table: 'share_tokens' | 'widget_tokens', need: Role) {
+    return {
+      issue(device: string) {
+        const current = db.prepare('select * from devices where id = ? and revoked is null').get(device)
+        if (!current || !atLeast(row(current).role, need)) return null
+        const t = now()
+        const family = db.prepare(`select max(min(created + ?, family_created + ?)) expiry
+          from refresh_tokens where device = ? and used is null`).get(refreshIdle, refreshAbsolute, device)
+        const expires = Math.min(t + shareTtl, Number(family?.expiry ?? 0))
+        if (expires <= t) return null
+        const token = secret()
+        db.prepare(`insert into ${table} values (?, ?, ?) on conflict(device) do update
+          set token_hash = excluded.token_hash, expires = excluded.expires`).run(device, hash(token), expires)
+        return { token, expires }
+      },
+      check(token: string | undefined) {
+        if (!token || token.length > 200) return null
+        const current = db.prepare(`select d.* from ${table} s join devices d on d.id = s.device
+          where s.token_hash = ? and s.expires > ? and d.revoked is null`).get(hash(token), now())
+        return current && atLeast(row(current).role, need) ? row(current) : null
+      },
+      revoke(device: string) {
+        db.prepare(`delete from ${table} where device = ?`).run(device)
+      },
+    }
+  }
+  const share = grant('share_tokens', 'member')
+  const widget = grant('widget_tokens', 'operator')
+  const dropGrants = (device: string) => {
+    share.revoke(device)
+    widget.revoke(device)
+  }
+
   // Callers that audit the change themselves (the HTTP routes, which know the actor) pass quiet.
   function revoke(id: string, quiet = false) {
     const changed = db.prepare('update devices set revoked = ? where id = ? and revoked is null').run(now(), id).changes > 0
     db.prepare('delete from access_tokens where device = ?').run(id)
     db.prepare('delete from refresh_tokens where device = ?').run(id)
-    db.prepare('delete from share_tokens where device = ?').run(id)
+    dropGrants(id)
     if (changed && !quiet) emit({ type: 'revoked', device: id })
     return changed
   }
@@ -129,28 +166,12 @@ export function devices(file: string, now = Date.now, o: DeviceOptions = {}) {
   return {
     add,
     check,
-    issueShare(device: string) {
-      const current = db.prepare('select * from devices where id = ? and revoked is null').get(device)
-      if (!current || !atLeast(row(current).role, 'member')) return null
-      const t = now()
-      const family = db.prepare(`select max(min(created + ?, family_created + ?)) expiry
-        from refresh_tokens where device = ? and used is null`).get(refreshIdle, refreshAbsolute, device)
-      const expires = Math.min(t + shareTtl, Number(family?.expiry ?? 0))
-      if (expires <= t) return null
-      const token = secret()
-      db.prepare(`insert into share_tokens values (?, ?, ?) on conflict(device) do update
-        set token_hash = excluded.token_hash, expires = excluded.expires`).run(device, hash(token), expires)
-      return { token, expires }
-    },
-    checkShare(token: string | undefined) {
-      if (!token || token.length > 200) return null
-      const current = db.prepare(`select d.* from share_tokens s join devices d on d.id = s.device
-        where s.token_hash = ? and s.expires > ? and d.revoked is null`).get(hash(token), now())
-      return current && atLeast(row(current).role, 'member') ? row(current) : null
-    },
-    revokeShare(device: string) {
-      db.prepare('delete from share_tokens where device = ?').run(device)
-    },
+    issueShare: share.issue,
+    checkShare: share.check,
+    revokeShare: share.revoke,
+    issueWidget: widget.issue,
+    checkWidget: widget.check,
+    revokeWidget: widget.revoke,
     // Called at startup with the secret read from the local control.token file.
     // HTTP authorization continues to check the resolved control device ID.
     localControlDevice: (token: string) => {
@@ -238,7 +259,7 @@ export function devices(file: string, now = Date.now, o: DeviceOptions = {}) {
     },
     setRole(id: string, role: Role, quiet = false) {
       const changed = db.prepare('update devices set role = ? where id = ? and revoked is null and role <> ?').run(role, id, role).changes > 0
-      if (changed) db.prepare('delete from share_tokens where device = ?').run(id)
+      if (changed) dropGrants(id)
       if (changed && !quiet) emit({ type: 'role', device: id, role })
       return changed || !!db.prepare('select 1 from devices where id = ? and revoked is null').get(id)
     },

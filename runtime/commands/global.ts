@@ -48,6 +48,7 @@ import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { Pack, uid, digest } from '../store.ts'
 import { iosShareCatalog, parseIOSShare } from '../ios-sharing.ts'
+import { iosWidgetSummary } from '../ios-widgets.ts'
 import { commandError } from '../host.ts'
 import { ownerIntent } from '../extensions/registry.ts'
 import { extensionServiceCommand } from '../extensions/commands.ts'
@@ -55,6 +56,7 @@ import { unhandled, type RuntimeContext } from './context.ts'
 
 export async function globalCommands(rt: RuntimeContext, action: string, a: Record<string, any>): Promise<any> {
   if (action==='connectedMessageGuard') return connectedDeliveryAuthorized(rt.findPack(uid(a.authorization?.pack)),a)
+  if (action === 'iosWidgetSummary') return iosWidgetSummary([...rt.packs].filter((p) => p !== rt.workshop && p.id !== commandCenterPack))
   if (action === 'iosShareCatalog' || action === 'iosShareDelivery') {
     const center = a.chief === true ? rt.commandCenter : undefined
     const catalog = iosShareCatalog(rt.releaseProjectPacks(), center)

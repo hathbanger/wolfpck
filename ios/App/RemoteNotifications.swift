@@ -12,7 +12,7 @@ final class RemoteNotifications {
         let id = UUID()
         let pack: String
         let thread: String
-        let event: String
+        let event: String?
     }
 
     private static let preferenceKey = "wolfpack.remoteNotifications"

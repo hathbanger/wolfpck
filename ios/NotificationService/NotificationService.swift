@@ -1,6 +1,7 @@
 import Intents
 import OSLog
 import UserNotifications
+import WidgetKit
 import WolfpackUI
 
 final class NotificationService: UNNotificationServiceExtension {
@@ -9,6 +10,8 @@ final class NotificationService: UNNotificationServiceExtension {
     private let log = Logger(subsystem: "dev.wolfpck.app", category: "NotificationService")
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler handler: @escaping (UNNotificationContent) -> Void) {
+        // An alert means something changed, so refresh the Home Screen now instead of at the next scheduled read.
+        WidgetCenter.shared.reloadAllTimelines()
         let original = request.content
         guard let route = original.userInfo["wolfpack"] as? [String: String], route["kind"].map({ ["answer", "report"].contains($0) }) ?? true,
               ["pack", "thread", "event"].allSatisfy({ !(route[$0] ?? "").isEmpty }),

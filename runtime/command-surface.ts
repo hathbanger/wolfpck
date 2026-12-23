@@ -149,6 +149,7 @@ export const commands = {
   interviewCreate: { surface: 'runtime', role: 'member' },
   interviewList: { surface: 'runtime', role: 'viewer', read: true },
   iosShareCatalog: { surface: 'internal', drainRead: true },
+  iosWidgetSummary: { surface: 'internal', drainRead: true },
   issueBatchParallel: { surface: 'runtime', role: 'operator' },
   issueBatchRecover: { surface: 'runtime', role: 'member' },
   issueBatchReviewBots: { surface: 'runtime', role: 'operator' },

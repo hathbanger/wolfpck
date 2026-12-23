@@ -48,5 +48,7 @@
 	<string>$(WOLFPACK_SERVER_HOST)</string>
 	<key>WolfpackShareKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)dev.wolfpck.app.share</string>
+	<key>WolfpackWidgetKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)dev.wolfpck.app.widgets</string>
 </dict>
 </plist>

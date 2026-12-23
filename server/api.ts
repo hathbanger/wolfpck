@@ -112,6 +112,14 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
     if (device.id === d.controlDeviceId || !atLeast(device.role, 'member')) return deny(403, 'share_session_unavailable')
     return device
   }
+  const widgetAuth = (req: Req) => {
+    const header = req.headers.authorization ?? ''
+    const device = d.devices.checkWidget(header.startsWith('Bearer ') ? header.slice(7) : undefined)
+    if (!device) return deny(401, 'widget_session_unavailable')
+    gate(req, device)
+    if (device.id === d.controlDeviceId) return deny(403, 'widget_session_unavailable')
+    return device
+  }
   const currentOwner = (id: string) => {
     const current = d.devices.get(id)
     return id === d.controlDeviceId && current?.role === 'admin' && current.revoked === null
@@ -301,6 +309,22 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       d.devices.revokeShare(device.id)
       json(res, 200, { revoked: true })
     })],
+    ['POST', /^\/v1\/device\/widget$/, authed((_req, res, _params, _url, device) => {
+      const widget = device.id === d.controlDeviceId ? null : d.devices.issueWidget(device.id)
+      if (!widget) return deny(403, 'widget_session_unavailable')
+      json(res, 200, widget)
+    }, 'operator')],
+    ['DELETE', /^\/v1\/device\/widget$/, authed((_req, res, _params, _url, device) => {
+      d.devices.revokeWidget(device.id)
+      json(res, 200, { revoked: true })
+    })],
+    ['GET', /^\/v1\/widget$/, async (req, res) => {
+      const device = widgetAuth(req)
+      limit(res, 'device:' + device.id)
+      const summary = await d.command('iosWidgetSummary', {})
+      if (widgetAuth(req).id !== device.id) return deny(401, 'widget_session_unavailable')
+      json(res, 200, summary)
+    }],
     ['GET', /^\/v1\/share$/, async (req, res) => {
       const device = shareAuth(req)
       limit(res, 'device:' + device.id)

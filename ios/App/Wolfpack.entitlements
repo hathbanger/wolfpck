@@ -14,6 +14,7 @@
 	<array>
 		<string>$(AppIdentifierPrefix)dev.wolfpck.app</string>
 		<string>$(AppIdentifierPrefix)dev.wolfpck.app.share</string>
+		<string>$(AppIdentifierPrefix)dev.wolfpck.app.widgets</string>
 	</array>
 </dict>
 </plist>

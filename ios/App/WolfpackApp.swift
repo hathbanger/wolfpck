@@ -22,6 +22,7 @@ struct WolfpackApp: App {
         WindowGroup {
             SessionGate(model: model)
                 .task { await model.prepareSession() }
+                .onOpenURL { model.open($0) }
         }
     }
 }
