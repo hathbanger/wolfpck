@@ -86,3 +86,15 @@ test('room agents see a result only after it is shared', async (t) => {
   assert.match(roomJobNote(f.p, f.page)(post), /legend is fixed/)
   assert.throws(() => f.ctl({ action: 'share', task: uuid() }), /no finished result/)
 })
+
+test('room work gets the same allowance as work asked for in chat', async (t) => {
+  const f = fixture(t)
+  const post = await f.say()
+  const limit = (task: string) =>
+    f.p.one('select r.request_limit n from roots r join tasks t on t.root=r.id where t.id=?', task).n
+  f.p.message(f.threads.Ash, 'Fix the legend.')
+  const chat = f.p.one("select id from tasks where input='Fix the legend.' and thread=?", f.threads.Ash).id
+  assert.equal(limit(f.send('Fix the axis.').task), limit(chat))
+  const started = f.ctl({ action: 'start', key: uuid(), post, as: 'Helper', text: 'Fix the title.', to: 'Brook' })
+  assert.equal(limit(started.task), limit(chat))
+})

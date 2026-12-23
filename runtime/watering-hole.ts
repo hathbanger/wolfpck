@@ -159,7 +159,7 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       if (named.length!==1) throw Error(`Choose one agent from this Pack: ${contacts.map(agent=>agent.name).join(', ')}`)
       const worker=named[0]
       const root=randomUUID()
-      p.run('insert into roots(id,objective) values(?,?)',root,op.text)
+      p.run('insert into roots(id,objective,request_limit) values(?,?,null)',root,op.text)
       const task=p.task(root,worker.member,worker.thread,op.text)
       const event=p.event(worker.thread,task,'owner','text',{text:op.text,lane:'operator',operator,wateringHole:true})
       trackConversationWork(p,worker.thread,task,op.text,event)
