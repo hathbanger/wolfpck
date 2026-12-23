@@ -1,4 +1,5 @@
 import type { Pack } from './store.ts'
+import { catalog } from './toolkit/contracts.ts'
 
 // A shared room reads these counts. Stored failure detail can quote paths, arguments
 // and owner words, so it is only compared whole with this list, and the list's own
@@ -104,10 +105,19 @@ const reasons = new Set(refusalReasons)
 // These refusals name a repository or field, so only the fixed text beside each pattern is printed.
 const shapes: [RegExp, string][] = [
   [/^GitHub denied this read for /, 'GitHub denied this read to the signed-in account.'],
-  [/^Correct [\w.]+ input \(/, 'The tool input did not match its schema.'],
 ]
-const fixedReason = (detail: string) =>
-  reasons.has(detail) ? detail : (shapes.find(([shape]) => shape.test(detail))?.[1] ?? 'other')
+const fixedReason = (detail: string, tool: string) => {
+  if (reasons.has(detail)) return detail
+  const input = detail.match(/^Correct [\w.]+ input \((\w*)/)
+  if (!input) return shapes.find(([shape]) => shape.test(detail))?.[1] ?? 'other'
+  // Print a field only when the listed tool's own schema has it.
+  const field = tools.includes(tool) && knownFields(tool).find((name) => name === input[1])
+  return field ? `The tool input did not match its schema at ${field}.` : 'The tool input did not match its schema.'
+}
+const knownFields = (tool: string) => {
+  const input = (catalog as Record<string, { input: { shape?: object } } | undefined>)[tool]?.input
+  return Object.keys(input?.shape ?? {})
+}
 const days = 7
 // The turn ended before the call ran. Nothing was refused.
 const ended = [
@@ -130,7 +140,7 @@ export function toolRefusals(p: Pack, now = Date.now()) {
   >()
   for (const row of rows) {
     if (ended.includes(String(row.detail))) continue
-    const reason = fixedReason(String(row.detail))
+    const reason = fixedReason(String(row.detail), String(row.tool))
     // A timeout or an internal fault is a failure, not a rule someone could loosen.
     if (reason === 'other' && (row.kind === 'transient' || row.kind === 'runtime')) continue
     const tool = tools.includes(String(row.tool)) ? String(row.tool) : 'other'
@@ -143,8 +153,14 @@ export function toolRefusals(p: Pack, now = Date.now()) {
   }
   const items = [...counts.values()]
     .map(({ roots, ...count }) => ({ ...count, jobs: roots.size }))
-    // Named reasons come first: "other" says nothing about what to loosen.
-    .sort((a, b) => Number(a.reason === 'other') - Number(b.reason === 'other') || b.times - a.times || b.jobs - a.jobs)
+    // Named reasons come first: "other" says nothing about what to loosen. Then what still happens today.
+    .sort(
+      (a, b) =>
+        Number(a.reason === 'other') - Number(b.reason === 'other') ||
+        b.lastDay - a.lastDay ||
+        b.times - a.times ||
+        b.jobs - a.jobs,
+    )
     .slice(0, 10)
   return { days, note: 'A lastDay of 0 usually means the cause is already fixed.', items }
 }

@@ -133,9 +133,28 @@ test('a refusal that names a repository or field is shown without it', async (t)
   const s = pack(t)
   s.record('GitHub denied this read for MARK/private. Check the gh account.', { outcome: 'denied' })
   s.record('Correct github.watch input (MARK exceeds the limit of 180).', { tool: 'github.watch' })
+  s.record('Correct github.watch input (dependency exceeds the limit of 180 characters (sent 212)).', {
+    tool: 'github.watch',
+  })
+  s.record('Correct MARK.tool input (dependency expects string).', { tool: 'MARK.tool' })
   assert.doesNotMatch(await wateringFacts(s.p), /MARK/)
   assert.deepEqual((await items(s.p)).map((i: { reason: string }) => i.reason).sort(), [
     'GitHub denied this read to the signed-in account.',
+    'The tool input did not match its schema at dependency.',
+    'The tool input did not match its schema.',
     'The tool input did not match its schema.',
   ])
+})
+
+test('what was refused today ranks above a larger count that has stopped', async (t) => {
+  const s = pack(t)
+  for (let i = 0; i < 4; i++) s.record(known, { at: Date.now() - 3 * day })
+  s.record('Could not read the selected path.')
+  assert.deepEqual(
+    (await items(s.p)).map((i: { reason: string; lastDay: number }) => [i.reason, i.lastDay]),
+    [
+      ['Could not read the selected path.', 1],
+      [known, 0],
+    ],
+  )
 })
