@@ -102,13 +102,7 @@ export const teammateMember = z.string().trim().min(1).max(160).describe('Eligib
 export const specialist = z.strictObject({
   member: teammateMember,
   background: z.boolean().optional().describe('Work independently and report back.'),
-  topic: z
-    .string()
-    .trim()
-    .min(2)
-    .max(8000)
-    .optional()
-    .describe('Exact excerpt from the request or brief. Attach reports by reply ID.'),
+  topic: z.string().trim().min(2).max(8000).optional().describe('Excerpt of the request or brief.'),
   useOwnerRequest: z.literal(true).optional().describe('Whole personal chat request. Omit topic.'),
   focus: z.enum(['recommendation', 'constraint', 'fact', 'review', 'implement', 'revision', 'plan', 'closeout']),
   replyId: z.uuid().optional().describe('Attach an offered reply or handoff result by ID.'),
@@ -147,15 +141,14 @@ export const specialist = z.strictObject({
     .describe(
       'Use light (Pack’s faster low-effort model) for lookups, status, summaries, triage, formatting and short drafts. Use standard for code, reviews, debugging, design and careful judgment. Defaults to light for fact, constraint and closeout if available.',
     ),
+  note: z.string().trim().min(1).max(2000).optional(),
   success: z
     .string()
     .trim()
     .min(2)
     .max(1200)
     .optional()
-    .describe(
-      'Owner’s exact deliverable wording (max 1200 characters). Omit for an assigned issue: the host supplies filed acceptance criteria.',
-    ),
+    .describe('Owner’s deliverable wording. Omit for an assigned issue: filed criteria apply.'),
 })
 export const assessmentInput = {
   stance: z.enum(['pursue', 'revise', 'reject', 'need-info']),

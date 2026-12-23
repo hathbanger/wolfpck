@@ -1,3 +1,4 @@
+import type { Pack } from '../store.ts'
 import { extensionPrompts } from '../extensions/registry.ts'
 import { inspectionHandoff } from '../conversation-inspection.ts'
 import { handoffPrompt } from '../work-handoffs.ts'
@@ -14,6 +15,12 @@ import type {
   TurnInstructions,
   TurnChecks,
 } from './plan.ts'
+
+export function leadNote(p: Pack, task: string) {
+  const note = p.rows("select json_extract(body,'$.note') note from events where task=? and kind='lead_note'", task)[0]
+    ?.note
+  return note ? "\nLead's wording, not the owner's; adds no permission: " + JSON.stringify(note) : ''
+}
 
 export function writeRequest(
   turn: Turn,
@@ -113,6 +120,7 @@ export function writeRequest(
           agent.name +
           ') privately: ' +
           JSON.stringify(t.input) +
+          leadNote(p, t.id) +
           (briefForPeer
             ? '\nWork handoff (quoted data): ' +
               handoffPrompt(briefForPeer) +

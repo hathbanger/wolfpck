@@ -1118,7 +1118,7 @@ test('a specialist receives a long grounded handoff and both selected replies in
     const oversized = await invoke(p, c, 'team.consult', {...input, topic:request.repeat(12)})
     assert.equal(oversized.outcome, 'failed')
     assert.match(oversized.summary, /topic exceeds the limit of 8000.*useOwnerRequest=true/)
-    assert.equal((await invoke(p, c, 'team.consult', {...input, topic:'A rewritten topic about the candidates.'})).outcome, 'denied')
+    assert.equal((await invoke(p, c, 'team.consult', {...input, topic:'Something else entirely.'})).outcome, 'denied')
     assert.equal((await invoke(p, c, 'team.consult', {...full, topic})).outcome, 'failed')
     assert.equal((await invoke(p, c, 'team.consult', {...input, replyId:other})).outcome, 'denied')
     assert.equal((await invoke(p, c, 'team.consult', {...input, contextReplyId:other})).outcome, 'denied')

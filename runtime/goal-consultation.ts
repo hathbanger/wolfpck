@@ -468,6 +468,21 @@ type CapacityRoute = {
   existing?: { child: string; thread: string; lead: string }
 }
 
+const fillerWords = new Set('about also anyone anything before does from have into just make need please should some something that their them then there these they this those what when where which will with work would your'.split(' '))
+const contentWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
+  .filter(word => !fillerWords.has(word)).map(word => word.replace(/s$/u, '')))
+
+// The one passage a paraphrase refers to. The rest of the owner's message stays with the lead.
+export function matchingPassage(brief: string, wording: string) {
+  const wanted = contentWords(wording)
+  let best = '', most = 0
+  for (const passage of brief.split(/(?<=[.!?])\s+|\n+/u).map(part => part.trim()).filter(Boolean)) {
+    const shared = [...contentWords(passage)].filter(word => wanted.has(word)).length
+    if (shared > most) [best, most] = [passage, shared]
+  }
+  return best || undefined
+}
+
 export function prepareConsultation(
   p: Pack,
   c: Principal,
@@ -637,7 +652,17 @@ export function prepareConsultation(
       ))
     }
     const replyId = issue && lookup ? undefined : spec.replyId
-    const quoted = topic && /[\p{L}\p{N}]/u.test(topic) && (task.scheduledModelEvaluation || allowedText.some(text=>text?.includes(topic)))
+    let quoted = topic && /[\p{L}\p{N}]/u.test(topic) && (task.scheduledModelEvaluation || allowedText.some(text=>text?.includes(topic)))
+    // The lead's own wording never becomes the topic: the owner's matching passage does, and the wording travels as a note.
+    let movedTopic: string | undefined
+    const passage = !quoted && !issueWork && !dependency && !build && !delivery && !spec.sentryIssue && !spec.reviewTarget
+      ? matchingPassage(String(brief), topic || spec.note || '') : undefined
+    const replaced = !!passage
+    if (replaced) {
+      movedTopic = topic
+      topic = passage
+      quoted = true
+    }
     if ((!quoted && !issueWork) || dependency && (member.id===dependency.sender || !consultationBrief(topic, task.name)))
       throw new KitError('denied', 'Quote an exact passage from the assignment this teammate can access.' +
         (ownerChat && !groupMembers && !delivery && !spec.sentryIssue && !spec.reviewTarget
@@ -650,6 +675,20 @@ export function prepareConsultation(
           !mayPublishCoordination(p,c,[task.owner,member.id]))
         throw new KitError('denied','Supply a concrete shareable worker deliverable in success, within the original swarm objective.')
       success = spec.success
+    }
+    const movedSuccess = !success && !swarmLead && /[\p{L}\p{N}]/u.test(spec.success ?? '') ? String(spec.success) : undefined
+    let note: string | undefined = [spec.note, movedTopic && 'Task: ' + movedTopic, movedSuccess && 'Success criteria: ' + movedSuccess]
+      .filter(Boolean).join('\n') || undefined
+    if (note && scrub(note) !== note)
+      throw new KitError('failed', 'Remove credentials from your note or wording and retry.', undefined, 'invalid-input')
+    const notices = [
+      movedTopic && 'topic was not an exact quote, so the owner’s closest passage is the topic and your wording is in note: “'+topic+'”',
+      movedSuccess && 'success was not an exact quote, so it moved to note.',
+    ].filter(Boolean) as string[]
+    // A note is lead-written text, so it follows the same sharing rule as other coordination.
+    if (note && !mayPublishCoordination(p, c, [task.owner, member.id])) {
+      note = undefined
+      notices.push('note was not shared: this run holds material that teammate may not receive.')
     }
     if (spec.contextReplyId && (!replyId || spec.contextReplyId === spec.replyId))
       throw new KitError('denied', 'Choose the work to share and a separate reply for its context.')
@@ -667,6 +706,8 @@ export function prepareConsultation(
       sharedReplies.length !== ids.length)
       throw new KitError('denied', 'Use an offered chat reply ID for replyId. To hand off a GitHub issue, look it up with github.issues and use its URL as issueTarget.', undefined, 'reply-not-shared')
     const review = !dependency && !build && !appDraft && publishedReviewTarget(p, task, member.name, spec.reviewTarget)
+    if (replaced && review)
+      throw new KitError('denied', 'Quote an exact passage from the assignment this teammate can access.', undefined, 'topic-not-shared')
     if (review && c.readOnlyScope === 'task')
       throw new KitError('denied','The owner made this task read-only. Return review findings without publishing a GitHub review.', 'context', 'request-context')
     if (review && p.rows(`select 1 from kit_disabled where tool='github.issue_update'
@@ -748,7 +789,7 @@ export function prepareConsultation(
     // Keep the original delegated limits visible even when the lead selects one step.
     if (chief && !spec.useOwnerRequest) question += '\n\nKeep this step within the authorized Chief assignment:\n'+chief.brief
     const workerScope=chief && (readOnly || c.readOnlyScope==='task'
-      ? {directReport:false,hostedReport:false} : chiefWorkerScope(chief,topic ?? '',spec.useOwnerRequest===true))
+      ? {directReport:false,hostedReport:false} : chiefWorkerScope(chief,replaced ? '' : topic ?? '',spec.useOwnerRequest===true))
     if (workerScope?.directReport)
       question += '\n\nDeliver the requested direct owner report in your final answer, with the verified hosted page link if requested. Wolfpack copies the completed report once into your own personal Wolfpack chat.'
     if (question.length > envelopeTextLimit)
@@ -781,7 +822,7 @@ export function prepareConsultation(
       issueNumber: issueUrl ? githubItemLink(issueUrl)?.number : undefined,
       observationKey: task.scheduledOrigin
         ? undefined
-        : handoffKey(p, c.root, member.id, spec, issueUrl, args),
+        : handoffKey(p, c.root, member.id, {...spec, topic: replaced ? topic : spec.topic, success}, issueUrl, args),
       member: member.id,
       replyId: delivery ? undefined : replyId,
       contextReplyId: spec.contextReplyId,
@@ -791,6 +832,8 @@ export function prepareConsultation(
       question,
       workerScope,
       route,
+      note,
+      notice: notices.join(' ') || undefined,
     }
   }
   const capacityRequest = () => {
@@ -807,7 +850,7 @@ export function prepareConsultation(
     const target = githubItemLink(args.issueTarget)?.url ?? args.issueTarget
     const success = args.success && brief.includes(args.success) && /[\p{L}\p{N}]/u.test(args.success) ? args.success : undefined
     const fingerprint = createHash('sha256').update(JSON.stringify([
-      brief, args.focus, target ?? (args.useOwnerRequest ? brief : args.topic), success, args.replyId, args.contextReplyId,
+      brief, args.focus, target ?? (args.useOwnerRequest || !args.topic ? brief : String(brief).includes(args.topic.trim()) ? args.topic : matchingPassage(String(brief), args.topic) ?? args.topic), success, args.replyId, args.contextReplyId,
     ])).digest('hex')
     const existing = p.rows(`select r.child,r.reason,r.availability,t.thread,t.owner,b.lead
       from consultation_capacity_routes r join tasks t on t.id=r.child
@@ -963,6 +1006,8 @@ export function consultTeammate(
     const [primary, ...additional] = requests.map(
       ({
         member,
+        note,
+        notice,
         question,
         criteria,
         replyId,
@@ -1078,11 +1123,13 @@ export function consultTeammate(
             contextReplyId ?? null,
           )
         p.run('insert into goal_consultations values(?,?)', child, invocation)
+        // Stored apart from the child's input, which scope, intent and quoting checks read.
+        if (note) p.event(p.one('select thread from tasks where id=?', child).thread, child, 'system', 'lead_note', { note })
         p.run('insert into swarm_workers(root,task,member) select root,?,? from swarm_sessions where lead=?',child,member,task.id)
         if (workerScope) p.event(p.one('select thread from tasks where id=?',child).thread,child,'system','chief_worker_scope',
           {assignment:task.root,...workerScope})
         if (!independent || readOnly) p.run('insert into consultation_steps values(?,?,?,?)',child,task.id,assignmentKey,Number(readOnly))
-        return receipt(child, p.one('select thread from tasks where id=?', child).thread, false)
+        return { ...receipt(child, p.one('select thread from tasks where id=?', child).thread, false), ...(notice && { notice }) }
       },
     )
     if (!background) p.finish(task, 'waiting_for_teammate')

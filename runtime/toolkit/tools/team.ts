@@ -148,7 +148,7 @@ export const teamTools = {
       'Team',
       'Pack',
       'consult',
-      'Delegate to Pack specialists. Quote owner text as topic or useOwnerRequest. Attach results via replyId, context via contextReplyId. mode=ask: shared or ordered work; mode=assign or background=true: separate deliverables; additional: up to seven specialists. Do your own steps. Plan cycles: plan, review, closeout. Filed implementation: issueTarget. Sentry review: read live evidence, then sentryIssue with focus=review. PR review: focus=review and returned PR URL as topic.',
+      'Delegate to Pack specialists. Topic: owner text, or useOwnerRequest. Results: replyId; context: contextReplyId. mode=ask: shared/ordered work; assign or background=true: separate deliverables; additional: up to seven. Plans: plan, review, closeout. Filed implementation: issueTarget. Sentry: read live evidence, then sentryIssue, focus=review. PR review: focus=review, topic=returned PR URL.',
       {
         ...specialist.shape,
         member: teammateMember.optional(),
@@ -192,8 +192,9 @@ export const teamTools = {
     z.object({
       child: str,
       thread: str,
+      notice: str.optional(),
       mode: z.literal('assign').optional(),
-      additional: z.array(z.object({ child: str, thread: str })).optional(),
+      additional: z.array(z.object({ child: str, thread: str, notice: str.optional() })).optional(),
     }),
   ),
 }
