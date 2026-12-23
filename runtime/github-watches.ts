@@ -991,15 +991,20 @@ export async function manageWatches(
 export function dispatchWatch(p: Pack, now = Date.now(), id?: string) {
   if (p.one('select paused from pack').paused) return
   p.run("update github_watches set status='paused',generation=generation+1 where status='watching' and member not in(select id from active_agents)")
-  if(p.one('select count(*) n from watch_attempts where at>?',now-3600000).n>=hourlyPollBudget)return
   const w = p.rows(
     `select w.*,h.root from github_watches w join active_threads h on h.id=w.thread,pack
     where pack.paused=0 and w.status='watching' and ${id ? 'w.id=?' : 'w.next_at<=?'} and not exists
     (select 1 from github_watch_checks x join tasks t on t.id=x.task where x.watch=w.id and x.generation=w.generation and t.state in ('queued','running'))
-    order by w.next_at limit 1`,
+    order by w.next_at, w.checked, w.id limit 1`,
     id ?? now,
   )[0]
   if (!w) return
+  // The Nth most recent dispatch leaves the rolling window exactly one hour later.
+  const [cutoff] = p.rows('select at from watch_attempts where at>? order by at desc limit 1 offset ?', now-3600000, hourlyPollBudget-1)
+  if (cutoff) {
+    if (w.next_at <= now) p.run('update github_watches set next_at=? where id=?', cutoff.at+3600000, w.id)
+    return
+  }
   return p.tx(() => {
     const root = randomUUID(),
       label = 'Check GitHub #' + w.number
