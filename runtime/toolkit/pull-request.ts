@@ -507,7 +507,7 @@ export async function pullRequest(
     ])
     result.text = file.text
     result.baseRevision = currentTarget
-    if (scopeReview && currentPR && c.care && input.path===round.path && !input.offset) {
+    if (scopeReview && assigned && currentPR && c.care && input.path===round.path && !input.offset) {
       const files = await api('pulls/'+target!.number+'/files?per_page=100')
       if (!Array.isArray(files)) throw new KitError('failed','GitHub could not read the accumulated PR changes.')
       const overview = {title:currentPR.title,description:currentPR.body?.slice(0,4000),base:currentPR.base.sha,

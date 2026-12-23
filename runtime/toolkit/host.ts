@@ -1028,18 +1028,26 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
   }
   if (c.care) {
     const pr = githubItemLink(c.care.url)!
+    // A watch may read any item in its repository. Writes stay on its own pull request.
+    const action = a.action ?? 'inspect'
+    const read = t === 'github.issue_update' && ['inspect','diff'].includes(action) || t === 'github.pull_request' && action === 'inspect'
     if (t === 'github.issues') {
-      if (a.number && a.number !== pr.number) throw new KitError('denied','Read the issue number assigned to this watch.','context')
-      a.number = pr.number
+      a.number ??= pr.number
       a.expectedRepository = pr.repo
     }
+    // Delegated work on another item would write to it through a teammate.
+    if (t === 'team.consult' && [a, ...(a.additional ?? [])].some((handoff: Row) => [handoff.issueTarget, handoff.reviewTarget]
+      .some(item => item && githubItemLink(item)?.url !== pr.url)))
+      throw new KitError('denied','Hand off work only for the pull request assigned to this watch.','context')
     if (['github.pull_request','github.issue_update','github.watch'].includes(t)) {
+      if (read) a.target ??= c.care.url
       const target = githubItemLink(a.target)
       const listAssignment = t === 'github.watch' && a.action === 'list'
-      if (!listAssignment && target?.url !== pr.url) throw new KitError('denied','Use the exact pull request assigned to this watch.','context')
+      if (read ? target?.repo !== pr.repo : !listAssignment && target?.url !== pr.url)
+        throw new KitError('denied',read ? 'Read issues and pull requests in the watched repository, using their full URL.' : 'Use the exact pull request assigned to this watch.','context')
       if (t === 'github.watch' && !['list','report','rerun_failed'].includes(a.action)) throw new KitError('denied','List, report or retry a verified failed run on the assigned watch.','context')
       if (t === 'github.pull_request' && !['inspect','check','update'].includes(a.action ?? 'inspect')) throw new KitError('denied','Inspect, check or update the assigned pull request.','context')
-      if (t === 'github.issue_update' && !['inspect','comment','resolve_thread'].includes(a.action ?? 'inspect')) throw new KitError('denied','Inspect, comment or resolve a thread on the assigned pull request.','context')
+      if (t === 'github.issue_update' && !['inspect','diff','comment','resolve_thread'].includes(action)) throw new KitError('denied','Inspect, diff, comment or resolve a thread on the assigned pull request.','context')
     }
   }
   if(isCoding(t) && scrub(JSON.stringify(a))!==JSON.stringify(a))throw new KitError('denied','Remove protected credential material from the tool input.')

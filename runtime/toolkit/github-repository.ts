@@ -510,9 +510,8 @@ function authorizeCareJob(p: Pack, c: Principal, repo: string, revision: string,
   const snapshot = JSON.parse(watch.snapshot)
   if (snapshot.head !== revision) throw new KitError('stale','Read the current assigned PR before requesting its CI evidence.')
   const checks = [...(snapshot.checks ?? []), ...(snapshot.requiredChecks?.head === revision ? snapshot.requiredChecks.checks ?? [] : [])]
-  if (!checks.some((check: Row) => typeof check.url === 'string' && check.url.toLowerCase() === url.toLowerCase() &&
-      ['FAILURE','ERROR','TIMED_OUT','CANCELLED','STARTUP_FAILURE'].includes(check.state)))
-    throw new KitError('denied','Choose a failed job recorded on the assigned pull request watch.')
+  if (!checks.some((check: Row) => typeof check.url === 'string' && check.url.toLowerCase() === url.toLowerCase()))
+    throw new KitError('denied','Choose a job recorded on the assigned pull request watch at its current head.')
   return { target, snapshot }
 }
 
@@ -577,7 +576,7 @@ export async function inspectRepository(
     url = root + '/settings/environments'
   } else if (action === 'job_diagnostics') {
     if (!Number.isSafeInteger(a.job) || a.job < 1 || !oid.test(a.revision ?? ''))
-      throw new KitError('failed','Choose the failed GitHub job ID and its observed PR head revision.')
+      throw new KitError('failed','Choose a GitHub job ID and its observed PR head revision.')
     const endpoint = 'actions/jobs/'+a.job
     const job = await api(endpoint)
     url = root+'/actions/runs/'+job.run_id+'/job/'+a.job
@@ -598,7 +597,9 @@ export async function inspectRepository(
     revision = job.head_sha
     const steps: Row[] = Array.isArray(job.steps) ? job.steps : []
     const failed = steps.filter(step => step.conclusion === 'failure')
-    items = failed.slice(0,12).map((step: Row) => ({step:step.number,name:scrub(String(step.name)).slice(0,180)}))
+    items = (failed.length ? failed.slice(0,12) : steps.slice(0,50)).map((step: Row) => ({step:step.number,name:scrub(String(step.name)).slice(0,180),
+      ...(failed.length ? {} : {conclusion:step.conclusion})}))
+    if (!failed.length) text = 'No failed step. Job status: '+job.status+', conclusion: '+(job.conclusion ?? 'none')+'.'
     const annotations = await api('check-runs/'+a.job+'/annotations?per_page=30').catch(() => undefined)
     signal.throwIfAborted()
     for (const entry of Array.isArray(annotations) ? annotations : []) {

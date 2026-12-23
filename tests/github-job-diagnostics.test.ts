@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { managedHomebase, resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
 import { Pack } from '../runtime/store.ts'
-import { agentPrincipal, invoke, ownerPrincipal } from '../runtime/toolkit/host.ts'
+import { agentPrincipal, checkHostAction, invoke, ownerPrincipal } from '../runtime/toolkit/host.ts'
+import { updateIssue } from '../runtime/toolkit/issue-update.ts'
+import { rememberReviewTarget } from '../runtime/pr-review-handoff.ts'
 import { nativeToolReply } from '../runtime/toolkit/native-wire.ts'
 
 const repo = 'example/console'
@@ -88,7 +90,7 @@ function fixture(t: TestContext) {
   }
   const read = (input = {}, principal = c) => invoke(p,principal,'github.repository',
     {action:'job_diagnostics',job:job.id,revision:head,...input},undefined,undefined,false,undefined,provider)
-  return {p,member,read,state}
+  return {p,member,read,state,c,watch,checkout}
 }
 
 test('assigned care host and native agent receive bounded failed Console evidence, not raw output', async t => {
@@ -168,4 +170,80 @@ test('unassigned reads keep annotations without excerpts; unavailable, changed a
   const revoked = await read()
   assert.equal(revoked.outcome,'denied',revoked.summary)
   assert.equal(revoked.data,null)
+})
+
+const other = `https://github.com/${repo}/pull/7`
+const issue = `https://github.com/${repo}/issues/9`
+const foreign = 'https://github.com/different/repo/pull/42'
+
+test('a watch reads its repository and defaults to its pull request only for reads', t => {
+  const {c} = fixture(t)
+  const run = (tool: Parameters<typeof checkHostAction>[1], input: Record<string,unknown>) => { checkHostAction(c,tool,input); return input }
+  for (const [tool,action] of [['github.issue_update','inspect'],['github.issue_update','diff'],['github.pull_request','inspect']] as const) {
+    for (const url of [other,issue,target]) assert.equal(run(tool,{action,target:url}).target,url)
+    assert.equal(run(tool,{action}).target,target)
+    assert.throws(() => run(tool,{action,target:foreign}),/watched repository/)
+  }
+  assert.equal(run('github.pull_request',{}).target,target)
+  assert.equal(run('github.issues',{number:9}).number,9)
+  assert.deepEqual(run('github.issues',{expectedRepository:'different/repo'}),{number:42,expectedRepository:repo})
+  const writes = [
+    ...['comment','resolve_thread','review','line_comment','close','edit_pr_description','retire_draft','unknown'].map(action => ['github.issue_update',action] as const),
+    ...['check','update','open','unknown'].map(action => ['github.pull_request',action] as const),
+    ...['rerun_failed','report','start','stop','merge_when_ready','unknown'].map(action => ['github.watch',action] as const),
+  ]
+  for (const [tool,action] of writes) for (const url of [other,issue,foreign,undefined]) {
+    const input: Record<string,unknown> = {action,target:url}
+    assert.throws(() => run(tool,input),{outcome:'denied'},`${tool} ${action} ${url}`)
+    assert.equal(input.target,url)
+  }
+  for (const field of ['issueTarget','reviewTarget']) {
+    assert.throws(() => run('team.consult',{[field]:issue}),/assigned to this watch/)
+    assert.throws(() => run('team.consult',{additional:[{[field]:other}]}),/assigned to this watch/)
+  }
+})
+
+test('another pull request can be inspected and diffed without gaining review hand-off', async t => {
+  const {p,c} = fixture(t)
+  const api = async (endpoint: string, method?: string) => {
+    assert.ok(!method || method === 'GET')
+    if (endpoint.startsWith('issues/7/comments')) return []
+    if (endpoint === 'issues/7') return {number:7,title:'Other',body:'',state:'open',html_url:other,updated_at:'2026-12-23T00:00:00Z',comments:0,pull_request:{},user:{login:'x',type:'User'}}
+    if (endpoint === 'pulls/7') return {number:7,state:'open',html_url:other,changed_files:1,head:{sha:head},base:{sha:'a'.repeat(40),repo:{full_name:repo}}}
+    if (endpoint.startsWith('pulls/7/files')) return [{filename:'a.ts',status:'modified',additions:1,deletions:0,patch:'@@ -0,0 +1 @@\n+x'}]
+    return []
+  }
+  for (const action of ['inspect','diff']) {
+    const input = {action,target:other}
+    checkHostAction(c,'github.issue_update',input)
+    const data = await updateIssue(p,c,input,new AbortController().signal,new Set(),() => {},async () => api)
+    assert.ok(data.url.startsWith(other))
+  }
+  const reader = {...c,privateAccess:true}
+  const remembered = () => p.rows('select url from consultation_pr_targets').map(row => row.url)
+  rememberReviewTarget(p,reader,other,head,false,true)
+  assert.deepEqual(remembered(),[])
+  rememberReviewTarget(p,reader,target,head,false,true)
+  assert.deepEqual(remembered(),[target])
+})
+
+test('any recorded check at the current head is readable; a passing job returns its steps', async t => {
+  for (const state of ['SUCCESS','SKIPPED','IN_PROGRESS']) {
+    const f = fixture(t)
+    f.p.run('update github_watches set snapshot=? where id=?',JSON.stringify({head,providerId:'PR_fixture',checks:[{url,state}]}),f.watch)
+    const saved = job.steps[1]!.conclusion
+    job.steps[1]!.conclusion = 'success'
+    try {
+      const result = await f.read()
+      assert.equal(result.outcome,'ok',result.summary)
+      const data = result.data as {items:Record<string,unknown>[],text:string}
+      assert.deepEqual(data.items[0],{step:3,name:'Set up browser',conclusion:'success'})
+      assert.match(data.text,/No failed step/)
+      assert.equal(f.state.logs,0)
+      assert.equal((await f.read({job:job.id+1})).outcome,'denied')
+      assert.equal((await f.read({revision:'b'.repeat(40)})).outcome,'stale')
+      f.state.prHead = 'c'.repeat(40)
+      assert.equal((await f.read()).outcome,'stale')
+    } finally { job.steps[1]!.conclusion = saved }
+  }
 })

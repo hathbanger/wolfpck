@@ -14,6 +14,8 @@ export function requestsPublishedReview(input: string, member: string) {
 
 export function rememberReviewTarget(p: Pack, c: Principal, url: string, head: unknown, opened: boolean, homeRepo: boolean) {
   const target = githubItemLink(url)
+  // A watch reading another pull request must not become able to hand off its review.
+  if (c.care && target?.url !== githubItemLink(c.care.url)?.url) return
   if ((!c.privateAccess && !(c.workHandoff && opened && homeRepo)) || c.actor !== 'agent' || target?.kind !== 'PR' || typeof head !== 'string' || !/^[a-f0-9]{40}$/.test(head)) return
   p.run(`insert into consultation_pr_targets(task,url,head,opened,home_repo)
     select task,?,?,?,? from segments where id=? and thread=? and task is not null
