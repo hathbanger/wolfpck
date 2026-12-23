@@ -918,11 +918,13 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       p.run("update github_watches set snapshot=json_set(snapshot,'$.head',?,'$.providerId','fixture-pr','$.openThreads',json(?)) where id=?",
         verified.revision,JSON.stringify([{id:'thread-17',path:script,activity:'last-reply',url:url+'#discussion_r17',reviewer:false}]),assigned.watch)
       const inspectScript={action:'inspect',target:url,path:script}
-      await assert.rejects(call(inspectScript),/regular project source/)
-      assert.match((await scoped(inspectScript)).text,/label="before"/)
-      await assert.rejects(scoped({...inspectScript,path:script.replace('flight-controls','other')}),/regular project source/)
+      for (const read of [call,scoped]) {
+        assert.match((await read(inspectScript)).text,/label="before"/)
+        await assert.rejects(read({...inspectScript,path:script.replace('flight-controls','other')}),/is absent on/)
+      }
       const fixScript={action:'check',target:url,revision:verified.revision,title:'Address HUD thread',
         edits:[{path:script,before:'"before"',after:'"after"'}],tests:input.tests}
+      await assert.rejects(call(fixScript),/regular project source/)
       assert.match((await scoped(fixScript)).checks.join(' '),/Prettier/)
       threadResolved=true
       await assert.rejects(scoped({...fixScript,action:'update'}),/review thread or PR changed/)
@@ -1020,7 +1022,7 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       await git(['push',remote,rejectedHead+':refs/heads/workflow-fixture'])
       pr!.head.ref = 'workflow-fixture'
       const rejected = {target:result.url,revision:rejectedHead,baseRevision:observedBase}
-      await assert.rejects(call({...rejected,action:'check'}),/regular project source/)
+      await assert.rejects(call({...rejected,action:'check'}),/Workflows and actions cannot be edited here/)
       assert.equal(await git(['--git-dir',remote,'rev-parse','workflow-fixture']),rejectedHead)
 
       const narrowedHead = await commitWorkflow(workflowSource('staging'))

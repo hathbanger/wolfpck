@@ -29,7 +29,13 @@ export function reviewScriptPath(path: string) {
 export function changesetPath(path: string) {
   return /^\.changeset\/[a-z0-9][a-z0-9-]{0,80}\.md$/.test(path)
 }
+// The write rule. Reading has its own, wider rule in readablePath.
 export function editablePath(path: string, reviewed?: ReadonlySet<string>) {
+  if (/^\.github\/(?:workflows|actions)(?:\/|$)/i.test(path))
+    throw new ReviewFileDenied(
+      path,
+      'Workflows and actions cannot be edited here, because a branch push can run them with secrets before review. Put the patch in your reply instead.',
+    )
   const relative = changesetPath(path) ? path.slice(1) : reviewed?.has(path) && reviewScriptPath(path) ? path.slice('.claude/'.length) : path
   if (
     !path ||
@@ -145,19 +151,38 @@ export async function repository(
   return repo
 }
 
-// Read ordinary source plus versioned project metadata. Writes keep their own path policy.
-function readablePath(path: string, reviewed?: ReadonlySet<string>) {
-  if (
-    path === '.github' ||
-    ['.gitignore', '.gitattributes', '.editorconfig'].includes(path)
-  )
-    return path
-  editablePath(
-    path.startsWith('.github/') ? path.slice('.github/'.length) : path,
-    path.startsWith('.github/') ? undefined : reviewed,
-  )
+// The read rule. Dot names are refused unless listed here.
+const projectConfig = new Set([
+  '.gitignore', '.gitattributes', '.editorconfig', '.dockerignore',
+  '.prettierignore', '.prettierrc', '.nvmrc', '.node-version',
+])
+const codeFile = /\.(?:[cm]?[jt]sx?|swift|py|rb|go|rs|java|kt|c|h|cpp|m|mm|cs|php)$/i
+const sensitiveName = /^(?:credentials?|secrets?|keychains?)$|(?:^|[._-])(?:access-token|credentials?|secrets?)(?:[._-]|$)/i
+const refusedName = /^(?:node_modules|vendor|auth\.json|id_(?:rsa|dsa|ecdsa|ed25519))$|(?:^|[._-])private-key(?:[._-]|$)|\.(?:pem|key|p12|pfx|p8|crt|cer|der|jks|keystore|ppk|asc|gpg|mobileprovision)$/i
+
+// 'any' is for a path whose Git type is not known yet. The walk checks it again as a file or folder.
+function readablePath(path: string, kind: 'file' | 'tree' | 'any') {
+  const parts = path.split('/')
+  const last = parts.length - 1
+  const listedDot = (part: string, index: number) =>
+    (index === last && kind !== 'tree' && projectConfig.has(part)) ||
+    (index === 0 && (index < last || kind !== 'file') &&
+      (part === '.github' || part === '.changeset' ||
+        (part === '.claude' && (last === 0 || parts[1] === 'skills'))))
+  const refused = !path || path.length > 360 ||
+    parts.some((part, index) =>
+      !part || refusedName.test(part) ||
+      (part.startsWith('.')
+        ? !listedDot(part, index)
+        : !/^[a-zA-Z0-9_@+()\[\] -][a-zA-Z0-9_@+().\[\] -]*$/.test(part))) ||
+    // A credential or secret name, on the file or a folder above it, is readable only as source code.
+    (kind === 'file' && parts.some(part => sensitiveName.test(part)) && !codeFile.test(parts[last]))
+  if (refused)
+    throw new ReviewFileDenied(path, 'Choose a regular project source, test, or documentation path.')
   return path
 }
+const textLimit = 256 * 1024
+export const pagedReadLimit = 2 * 1024 * 1024
 type ReadApi = (endpoint: string) => Promise<any>
 
 export async function inspectRelease(api: ReadApi, repo: string, tag: string | undefined) {
@@ -258,8 +283,9 @@ export async function inspectPath(
   offset: number,
   signal: AbortSignal,
   reviewed?: ReadonlySet<string>,
+  pinned?: string,
 ) {
-  if (path) readablePath(path,reviewed)
+  if (path) readablePath(path, 'any')
   let sha = revision
   // Walk Git objects so symlinks and submodules are never dereferenced as regular files.
   const components = path ? path.split('/') : []
@@ -272,13 +298,14 @@ export async function inspectPath(
         'GitHub did not return the complete directory listing.',
       )
     if (index === components.length) {
+      if (path) readablePath(path, 'tree')
       if (reviewed?.has(path)) throw new ReviewFileDenied(path,'The reviewed path must be a regular source file.')
       const names: string[] = []
       for (const entry of tree.tree) {
         if (!['040000', '100644', '100755'].includes(entry.mode)) continue
         const name = (path ? path + '/' : '') + entry.path
         try {
-          readablePath(name)
+          readablePath(name, entry.type === 'tree' ? 'tree' : 'file')
         } catch {
           continue
         }
@@ -304,23 +331,30 @@ export async function inspectPath(
       entry.type !== 'blob'
     )
       throw new ReviewFileDenied(path,'The reviewed path must be a regular file in the checkout.')
-    if (entry.size > 262144)
-      throw new KitError('limited', 'File exceeds the 256 KB text limit.')
+    readablePath(path, 'file')
+    if (entry.size > pagedReadLimit)
+      throw new KitError('limited', 'File exceeds the 2 MB paged read limit.')
+    // A large file is read across several calls, so every later page must name the first page's commit.
+    if (entry.size > textLimit && offset && pinned !== revision)
+      throw new KitError('stale', 'For later pages of a file over 256 KB, pass the revision returned with the first page. If the branch moved, start again at offset zero.')
     const blob = await api('git/blobs/' + sha)
     if (
       blob.encoding !== 'base64' ||
       typeof blob.content !== 'string' ||
-      blob.size > 262144
+      blob.size > pagedReadLimit
     )
       deny()
     const contents = Buffer.from(blob.content, 'base64').toString('utf8')
     if (contents.includes('\0'))
       throw new KitError('failed', 'Choose a text file.')
     const redacted = scrub(contents)
+    let end = offset + 6000
+    // Never split a surrogate pair across two pages.
+    if (end < redacted.length && /[\ud800-\udbff]/.test(redacted[end - 1])) end--
     return {
       kind: 'blob' as const,
-      text: redacted.slice(offset, offset + 6000),
-      next: redacted.length > offset + 6000 ? offset + 6000 : null,
+      text: redacted.slice(offset, end),
+      next: redacted.length > end ? end : null,
     }
   }
   throw new KitError('failed', 'Could not read the selected path.')
@@ -552,6 +586,8 @@ export async function inspectRepository(
       a.path ?? '',
       a.offset ?? 0,
       signal,
+      undefined,
+      a.revision,
     )
     text = file.text
     next = file.next

@@ -498,7 +498,7 @@ export async function pullRequest(
   const scopeReview = round?.strategy === 'scope_review'
   if (action === 'inspect') {
     const [file, currentTarget] = await Promise.all([
-      inspectPath(api, sha, input.path ?? '', input.offset ?? 0, signal,reviewed).catch(error=>{
+      inspectPath(api, sha, input.path ?? '', input.offset ?? 0, signal,reviewed,input.revision).catch(error=>{
         if (error instanceof KitError && error.message==='This path does not exist at the selected revision.')
           throw new KitError('failed',`File ${input.path} is absent on ${base} at ${sha.slice(0,12)}. Verify its prerequisite or correct the path.`)
         return handoff(error)

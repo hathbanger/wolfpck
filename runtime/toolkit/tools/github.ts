@@ -36,7 +36,7 @@ export const githubTools = {
           .regex(/^[0-9a-f]{40}$/)
           .optional(),
         path: z.string().min(1).max(360).optional(),
-        offset: z.number().int().min(0).max(262144).optional(),
+        offset: z.number().int().min(0).max(2097152).optional(),
         workflow: version.optional(),
         run: version.optional(),
         job: version.optional(),
@@ -270,7 +270,7 @@ export const githubTools = {
             .regex(/^[0-9a-f]{40}$/)
             .optional(),
           path: z.string().min(1).max(360).optional(),
-          offset: z.number().int().min(0).max(262144).optional(),
+          offset: z.number().int().min(0).max(2097152).optional(),
           formatPaths: z.array(z.string().min(1).max(360)).max(32).optional(),
           edits: z
             .array(
