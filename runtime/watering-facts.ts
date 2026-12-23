@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { scrub } from './credential-redaction.ts'
 import { storedWorkspace } from './pack-config.ts'
 import type { Pack } from './store.ts'
+import { toolRefusals } from './watering-refusals.ts'
 
 const run = promisify(execFile)
 const recent = 3 * 86_400_000
@@ -156,6 +157,7 @@ export async function wateringFacts(p: Pack, question = '', now = Date.now()) {
     asOf: iso(now),
     agents: p.rows('select name from active_agents order by name').map((row) => row.name as string),
     jobs: { note: 'About is empty when the subject is private to the owner.', items: jobs },
+    toolRefusals: toolRefusals(p, now),
     recentlyMerged: git ? { repository: git.repository, checked: git.checked, items: merges } : 'unavailable',
     ...(related.length && {
       olderRelatedMerges: {
