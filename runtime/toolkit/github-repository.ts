@@ -568,18 +568,20 @@ export async function inspectRepository(
     next: number | null = null
   let items: Row[] = []
   if (action === 'files') {
-    const base = a.base ?? (await api('')).default_branch
-    if (!branchPattern.test(base))
-      throw new KitError('failed', 'Choose a valid Git branch.')
-    const branch = await api('branches/' + encodeURIComponent(base))
-    revision = String(branch.commit.sha)
-    if (!oid.test(revision))
-      throw new KitError('failed', 'GitHub did not return a commit revision.')
-    if (a.revision && revision !== a.revision)
-      throw new KitError(
-        'stale',
-        'Branch changed since the last read. Start again at offset zero.',
-      )
+    if (a.revision) {
+      // A commit never changes, so a named one stays readable after its branch moves.
+      const commit = await api('git/commits/' + a.revision)
+      revision = String(commit.sha)
+      if (revision !== a.revision) throw new KitError('failed', 'GitHub did not return that commit.')
+    } else {
+      const base = a.base ?? (await api('')).default_branch
+      if (!branchPattern.test(base))
+        throw new KitError('failed', 'Choose a valid Git branch.')
+      const branch = await api('branches/' + encodeURIComponent(base))
+      revision = String(branch.commit.sha)
+      if (!oid.test(revision))
+        throw new KitError('failed', 'GitHub did not return a commit revision.')
+    }
     const file = await inspectPath(
       api,
       revision,

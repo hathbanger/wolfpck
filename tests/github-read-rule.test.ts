@@ -3,8 +3,16 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { editablePath, inspectPath } from '../runtime/toolkit/github-repository.ts'
+import { KitError } from '../runtime/toolkit/contracts.ts'
+import {
+  editablePath,
+  inspectPath,
+  inspectRepository,
+  type RepositoryProvider,
+} from '../runtime/toolkit/github-repository.ts'
+import { ownerPrincipal } from '../runtime/toolkit/host.ts'
 import { applyEdits } from '../runtime/toolkit/pull-request.ts'
+import { tempPack } from './fixtures/pack.ts'
 
 const head = 'a'.repeat(40)
 const moved = 'b'.repeat(40)
@@ -41,21 +49,14 @@ function repository(files: Record<string, string>, links: string[] = []) {
   }
   objects['git/trees/' + head] = objects['git/trees/' + moved] = { tree: trees.get('') }
   const fetched: string[] = []
+  const api = async (route: string) => {
+    fetched.push(route)
+    assert(Object.hasOwn(objects, route), 'unrecognized Git object ' + route)
+    return objects[route]
+  }
   const read = (path: string, offset = 0, revision = head, pinned?: string) =>
-    inspectPath(
-      async (route) => {
-        fetched.push(route)
-        assert(Object.hasOwn(objects, route), 'unrecognized Git object ' + route)
-        return objects[route]
-      },
-      revision,
-      path,
-      offset,
-      new AbortController().signal,
-      undefined,
-      pinned,
-    )
-  return { read, fetched }
+    inspectPath(api, revision, path, offset, new AbortController().signal, undefined, pinned)
+  return { api, read, fetched }
 }
 
 const newlyReadable = [
@@ -194,4 +195,45 @@ test('an edit cannot save a page over a file larger than 256 KB', async (t) => {
   for (const before of ['first line', ''])
     await assert.rejects(applyEdits(root, [{ path: 'big.md', before, after: source.slice(0, 6000) }]))
   assert.equal(await fs.readFile(join(root, 'big.md'), 'utf8'), source)
+})
+
+test('a named commit is read after its branch has moved, under the same read rule', async (t) => {
+  const { p } = tempPack(t, { agents: ['Ash'] })
+  const packs = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'named-commit-')))
+  t.after(() => fs.rm(packs, { recursive: true, force: true }))
+  p.run('update pack_workspace set homebase=? where id=1', packs)
+  const older = repository({ 'src/a.ts': 'older text', '.env': 'hidden' })
+  const calls: string[] = []
+  const api = async (route: string) => {
+    calls.push(route)
+    if (route === '') return { default_branch: 'main' }
+    if (route === 'branches/main') return { commit: { sha: moved } }
+    if (route === 'git/commits/' + head) return { sha: head }
+    if (route.startsWith('git/commits/')) throw new KitError('failed', 'missing')
+    return older.api(route)
+  }
+  const provider = {
+    connect: async () => api,
+    readJobLog: async () => '',
+    resolveRemotes: async () => [
+      { name: 'origin', github: 'example/console', url: 'https://github.com/example/console' },
+    ],
+  } as unknown as RepositoryProvider
+  const member = p.one('select id from active_agents limit 1').id
+  const read = (input: object) =>
+    inspectRepository(
+      p,
+      ownerPrincipal(p, member),
+      { action: 'files', path: 'src/a.ts', ...input },
+      new AbortController().signal,
+      new Set(),
+      provider,
+    )
+  const page = await read({ revision: head })
+  assert.equal(page.text, 'older text')
+  assert.equal(page.revision, head)
+  assert.ok(!calls.includes('branches/main'))
+  assert.equal((await read({})).revision, moved)
+  await assert.rejects(read({ revision: head, path: '.env' }), { outcome: 'denied' })
+  await assert.rejects(read({ revision: 'c'.repeat(40) }), /missing/)
 })
