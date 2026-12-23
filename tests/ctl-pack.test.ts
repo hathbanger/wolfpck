@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -115,4 +116,47 @@ test('wolfpackctl drives a Pack end to end: chat --wait, tasks, trace, groups, p
   const missing = await cli('chat', '--pack', 'Harness', '--agent', 'Nobody', '--text', 'hi')
   assert.equal(missing.code, 1)
   assert.match(missing.stderr, /No agent "Nobody"/)
+})
+
+test('wolfpackctl chat finds the Workshop by name or id, while other commands keep the project Pack list', { timeout: 120_000 }, async t => {
+  const ollama = await scriptedOllama(t)
+  const root = mkdtempSync(join(tmpdir(), 'wolfpack-ctl-workshop-'))
+  const projects = mkdtempSync(join(tmpdir(), 'wolfpack-ctl-projects-'))
+  const server = launch(root, { ...serverEnv, WOLFPACK_OLLAMA_URL: ollama, WOLFPACK_OWNER_PROJECTS: projects })
+  t.after(async () => {
+    server.child.kill('SIGTERM')
+    await exited(server.child)
+    rmSync(root, { recursive: true, force: true })
+    rmSync(projects, { recursive: true, force: true })
+  })
+  await server.listening
+  const cli = (...args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>(resolve =>
+    execFile(process.execPath, [ctl, '--root', root, ...args], { encoding: 'utf8', timeout: 100_000 }, (error, stdout, stderr) =>
+      resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout, stderr })))
+  const ok = async (...args: string[]) => {
+    const r = await cli(...args)
+    assert.equal(r.code, 0, `${args.join(' ')}: ${r.stderr}`)
+    return r.stdout
+  }
+  const json = async (...args: string[]) => JSON.parse(await ok('--json', ...args))
+
+  await ok('pack', 'create', '--name', 'Harness')
+  // Creating a Workshop saves it before installing Babysitting, which needs a browser that not every test machine has.
+  await cli('workshop', 'create')
+  const workshop = (await json('workshop', 'info')).id
+  assert.ok(workshop)
+  await ok('run', 'agent', '--json-args', JSON.stringify({ pack: workshop, request: randomUUID(), name: 'Ada', role: 'Answers pings.', avatar: 'A', binding: { provider: 'ollama', model: 'fixture' } }))
+
+  for (const ref of ['workshop', workshop]) {
+    const sent = await json('chat', '--pack', ref, '--agent', 'Ada', '--text', 'ping', '--wait', '--timeout', '60')
+    assert.deepEqual([sent.pack, sent.code, sent.reply], [workshop, 0, 'Pong from the fixture.'])
+  }
+
+  const unknown = await cli('chat', '--pack', 'Nowhere', '--agent', 'Ada', '--text', 'hi')
+  assert.equal(unknown.code, 1)
+  assert.match(unknown.stderr, /No Pack "Nowhere"\. Packs: Harness .*, Workshop /)
+  assert.deepEqual((await json('pack', 'list')).map((p: { name: string }) => p.name), ['Harness'])
+  const listed = await cli('agent', 'list', '--pack', 'Workshop')
+  assert.equal(listed.code, 1)
+  assert.match(listed.stderr, /No Pack "Workshop"/)
 })

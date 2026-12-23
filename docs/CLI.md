@@ -25,7 +25,7 @@ It is a client of wolfpackd (`server/tui/`): it reads `snapshot` and `history`, 
 ## Conventions
 
 - `--root <dir>` selects the server. Without it, `wolfpackctl` uses the root the loaded LaunchAgent serves, or `~/.wolfpack/server-root`. In tests, always pass a disposable root.
-- `--pack` and `--agent` accept a name (case-insensitive) or an id. An ambiguous name fails and lists the matching ids.
+- `--pack` and `--agent` accept a name (case-insensitive) or an id. An ambiguous name fails and lists the matching ids. The Workshop is not in `pack list`; `chat` finds it anyway.
 - A value of `@path` is read from that file and `@-` from stdin. `@@text` passes text that starts with `@`.
 - `--json` prints one JSON value per command, except `tasks --watch --json`, which prints one task per line. `run`, `snapshot` and `trace` always print JSON; `--json` makes it compact.
 - Write commands send a request id. If the connection fails, wolfpackctl resends the same id, so the server applies the write once. Pass `--request <uuid>` to make rerunning the whole command idempotent too.
@@ -42,7 +42,7 @@ It is a client of wolfpackd (`server/tui/`): it reads `snapshot` and `history`, 
 | `agent edit --pack <p> --agent <a> [--name] [--role] [--specialties] [--ownership] [--day-to-day] [--description]` | Change the profile. Fails if someone else changed the same field first. |
 | `agent archive --pack <p> --agent <a>` | Archive the agent and stop its work. |
 | `agent message --pack <p> --agent <a> --text <t> [--as <label>]` | Send as an operator without waiting. |
-| `chat --pack <p> --agent <a> --text <t> [--as <label>] [--wait] [--timeout <s>]` | Send to the agent's personal chat as an operator. With `--wait`, follow the reply and any work it starts, then print the result. |
+| `chat --pack <p> --agent <a> --text <t> [--as <label>] [--wait] [--timeout <s>]` | Send to the agent's personal chat as an operator. With `--wait`, follow the reply and any work it starts, then print the result. `--pack` also takes the Workshop's name or id. |
 | `answer [<question id>] --pack <p> --agent <a> [--text <t>]` | List the questions waiting in that chat, or answer one. |
 | `tasks --pack <p> --agent <a> [--watch] [--timeout <s>]` | List the chat's tasks, or print each change until every task settles (exit 124 if `--timeout`, default 900 s, runs out first). |
 | `tasks cancel <id> …`, `tasks steer <id> … --text <t> [--as <label>]` | Cancel a task, or give it a new instruction as an operator. Task ids can be prefixes. |

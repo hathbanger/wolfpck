@@ -190,9 +190,22 @@ async function chatRead(call: Call, pack: string, thread: string, after?: number
 const taskLine = (t: Task) => `${t.id}  ${t.state.replaceAll('_', ' ').padEnd(20)}  ${t.agent ?? ''}${t.agent ? '  ' : ''}${excerpt(t.displayTitle ?? t.title, 70)}` +
   (t.revision > t.appliedRevision ? '  (instruction pending)' : '') + (t.updatePayload?.detail ? '  ' + excerpt(t.updatePayload.detail, 60) : '')
 
+// The Workshop is left out of the Pack list, but the server takes personal chats for it.
+async function resolveChatPack(call: Call, ref: string | undefined) {
+  const packs = await command(call, 'packs', {})
+  try {
+    return resolvePack(packs, ref)
+  } catch (error) {
+    const { id } = await command(call, 'workshopInfo', {})
+    if (!id) throw error
+    return resolvePack([...packs, { id, name: 'Workshop' }], ref)
+  }
+}
+
 async function runChat(client: Client, flags: PackFlags) {
   const { call } = client
-  const { pack, agents } = await packContext(call, flags)
+  const pack = await resolveChatPack(call, flags.pack)
+  const agents = summarizeAgents(await packView(call, pack.id))
   const thread = resolveThread(agents, flags)
   const text = readValue(flags.text, 'text')
   if (!text?.trim()) throw Error('chat needs --text.')
