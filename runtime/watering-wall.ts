@@ -25,7 +25,7 @@ export function roomPulls(p: Reader): RoomPull[] {
 }
 
 const histories = new Map<string, { at: number; work: ReturnType<typeof mergedWork> }>()
-function history(homebase: string) {
+export function mergeHistory(homebase: string) {
   const known = histories.get(homebase)
   if (known && Date.now() - known.at < 60_000) return known.work
   const work = mergedWork(homebase)
@@ -39,7 +39,7 @@ function history(homebase: string) {
  */
 export async function roomMedals(pulls: RoomPull[], homebase: string): Promise<Medal[]> {
   if (!pulls.length || !homebase) return []
-  const { repository, merges } = await history(homebase)
+  const { repository, merges } = await mergeHistory(homebase)
   const landed = new Map(merges.flatMap((merge) => (merge.number ? [[merge.number, merge] as const] : [])))
   return pulls
     .flatMap((pull) => {

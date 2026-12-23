@@ -11,6 +11,7 @@ import { planExecution } from './plan-execution.ts'
 import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,startOwnerRoomWork,requirePlanGrant,pageWorkSchema,ownerRoomExperiment,type Participant } from './page-work.ts'
 import type { AgentIdentity } from './extensions/api.ts'
 import { currentRoomAssignment,roomHasReaders,roomOwnerUpdates,roomExperiments,shareRoomResult } from './watering-work.ts'
+import { listRoomChanges,readRoomChange } from './watering-code.ts'
 import { awaitReply,postToRoom,roomDraft,roomMessages,type RoomSponsor } from './watering-queue.ts'
 
 export const pageInteractionSchema = pageWorkSchema + roomSchema + `
@@ -45,6 +46,8 @@ const experimentText=z.string().trim().min(1).max(1000)
 export const pageOperation = z.discriminatedUnion('action', [
   ...roomActions,
   z.strictObject({action:z.literal('draft')}),
+  z.strictObject({action:z.literal('changes')}),
+  z.strictObject({action:z.literal('change'),number:z.number().int().positive(),path:z.string().min(1).max(1000).optional()}),
   z.strictObject({action:z.literal('discuss'),key:z.uuid(),text:z.string().trim().min(1).max(2000)}),
   z.strictObject({action:z.literal('work'),revision,key:z.uuid(),post:z.string().regex(/^[0-9a-f]{64}$/),text:z.string().trim().min(1).max(2000)}),
   z.strictObject({action:z.literal('share'),task:z.uuid(),version:z.string().regex(/^[0-9a-f]{64}$/).nullable()}),
@@ -261,6 +264,12 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   if (op.action==='draft') {
     if (!shared || !canInvite) throw Error('No Watering Hole')
     return {lead,messages:[],pending,draft:roomDraft(p,page)}
+  }
+  if (op.action==='changes' || op.action==='change') {
+    if (!shared || !identity.owner) throw Error('Only the owner can read code here')
+    const code=op.action==='changes' ? {changes:await listRoomChanges(p,page)} : {change:await readRoomChange(p,page,op.number,op.path)}
+    check()
+    return {lead,messages:[],pending,...code}
   }
   if (op.action==='work' || op.action==='share' || op.action==='saveExperiment' || op.action==='startExperiment') {
     if (!shared || !identity.owner) throw Error('Only the owner can do this')

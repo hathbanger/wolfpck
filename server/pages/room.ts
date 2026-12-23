@@ -22,8 +22,8 @@ textarea,input{font:inherit;color:inherit;background:var(--ground);border:1px so
 #live:before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:var(--coral)}#live.off:before{background:transparent;border:2px solid currentColor}
 #toggle{display:none;margin-left:auto;background:var(--ground);color:var(--ink);border:0}
 #talk{position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
-.lanes{display:flex;gap:6px;padding:12px clamp(16px,4vw,48px);border-bottom:1px solid var(--rule)}
-.lanes button{border-color:transparent}.lanes [aria-selected=true]{background:var(--ink);color:var(--ground)}
+.lanes{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:12px clamp(16px,4vw,48px);border-bottom:1px solid var(--rule)}
+.lanes button{flex:none;border-color:transparent}.lanes [aria-selected=true],.lanes [aria-selected=true]:hover:enabled{background:var(--ink);color:var(--ground)}
 .lane{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--rule) transparent;padding:26px clamp(16px,4vw,48px) 30px}
 .lane>div{max-width:780px;margin-inline:auto}
 .day,.fresh-line{display:flex;align-items:center;gap:14px;margin:26px 0 18px;font-size:14px;font-weight:600;color:var(--quiet)}
@@ -58,8 +58,20 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:600;font-size:15px;mi
 details form{display:grid;gap:12px;margin-top:10px}label{display:grid;gap:5px;font-size:15px}
 .arrive{animation:arrive .5s cubic-bezier(.16,1,.3,1)}.arrive .reply .prose>*{animation:arrive .6s cubic-bezier(.16,1,.3,1) both}.arrive .prose>:nth-child(2){animation-delay:.12s}.arrive .prose>:nth-child(3){animation-delay:.24s}.arrive .prose>:nth-child(n+4){animation-delay:.36s}
 .blank{padding:7vh 0;max-width:540px}.blank h2{font-size:34px;line-height:1.05;letter-spacing:-.035em}.blank p{margin-top:12px;color:var(--quiet)}
+#code>div{max-width:1080px}
+.changes{list-style:none;margin:0;padding:0}.changes li{border-bottom:1px solid var(--rule)}
+.changes button{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:4px 16px;width:100%;padding:17px 8px;border:0;border-radius:0;text-align:left;justify-content:stretch;font-size:17px;line-height:1.35}
+.changes .num{color:var(--link);font-weight:700}.changes .when,.counts{font-size:14px;font-weight:500;color:var(--quiet)}
+.change h2{font-size:clamp(24px,3vw,34px);line-height:1.1;letter-spacing:-.035em;margin:16px 0 8px;overflow-wrap:anywhere}
+.change .note{margin-bottom:16px}.file{margin:0;border-top:1px solid var(--rule)}.file>summary{display:flex;align-items:center;gap:12px;padding:12px 4px;font-size:15px;overflow-wrap:anywhere}.file>summary span:first-child{flex:1}
+.plus{color:var(--link);font-weight:700}.minus{color:var(--ink);font-weight:700}
+.patch{margin:0 0 16px;border-radius:14px;background:var(--tile);overflow-x:auto;font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:normal;padding:8px 0}
+.patch>div{display:grid;grid-template-columns:58px 20px max-content;min-width:max-content;white-space:pre;tab-size:2}
+.patch button{min-height:0;padding:0 10px 0 0;border:0;border-radius:0;font:inherit;justify-content:end;color:var(--quiet)}.patch button:hover:enabled{background:var(--coral);color:var(--coral-ink)}
+.patch .add{background:color-mix(in srgb,var(--teal) 17%,transparent)}.patch .del{background:color-mix(in srgb,var(--coral) 19%,transparent)}.patch .hunk{color:var(--quiet);padding:9px 14px 3px;display:block}
+@media (max-width:640px){.changes button{grid-template-columns:58px minmax(0,1fr)}.changes .when{grid-column:2}.patch>div{grid-template-columns:46px 16px max-content}}
 #jump{position:absolute;left:50%;bottom:calc(100% + 12px);transform:translateX(-50%);background:var(--ink);color:var(--ground);border:0;box-shadow:0 8px 24px rgb(5 35 42/.3);white-space:nowrap}
-.dock{position:relative;padding:0 clamp(16px,4vw,48px) max(16px,env(safe-area-inset-bottom,0px))}
+.dock{position:relative;padding:10px clamp(16px,4vw,48px) max(16px,env(safe-area-inset-bottom,0px))}
 #composer{max-width:780px;margin:auto;padding:12px 12px 10px 17px;border-radius:26px;background:var(--tile);border:2px solid var(--rule);transition:border-color .18s,background .18s}
 #composer:focus-within{border-color:var(--teal)}#composer[data-mode=private]{border-style:dashed;border-color:var(--link)}#composer[data-mode=work]{border-color:var(--sand-edge)}
 #context{font-size:14px;color:var(--quiet);padding-bottom:6px;display:flex;gap:10px;align-items:start;justify-content:space-between}#context button{min-height:32px;padding:0 10px;font-size:14px}
@@ -131,11 +143,11 @@ const script = String.raw`
 const byId = id => document.getElementById(id)
 const token = location.pathname.split('/')[2], pack = document.body.dataset.pack
 const composer = byId('composer'), text = byId('text'), context = byId('context'), notice = byId('notice'), jump = byId('jump')
-const lanes = { room:byId('room'), private:byId('private') }
+const lanes = { room:byId('room'), private:byId('private'), code:byId('code') }
 const drawUpdates = wateringUpdates(id => byId('wp-' + id), make)
 const mark = document.querySelector('template').content
 let state, mode = 'room', quoted, stopped = false, timer, reading = false, unseen = 0, readError = false
-const pinned = { room:true, private:true }, drafts = { room:'', private:'', work:'' }
+const pinned = { room:true, private:true }, drafts = { room:'', private:'', work:'', code:'' }
 const outbox = [], nodes = new Map(), expanded = new Set(), seen = new Set()
 const readKey = 'watering-hole-read:' + token, lastRead = Number(localStorage.getItem(readKey) || 0)
 let askRequest, workRequest, marked = false
@@ -285,6 +297,8 @@ function workCard(row) {
   }
   if (work.result && work.task && (state.hasReaders || work.shared))
     card.append(button(work.shared ? 'Stop sharing result' : 'Share result with the room', () => act({ action:'share', task:work.task, version:work.shared ? null : work.version })))
+  for (const change of changes.filter(item => item.tasks.includes(work.task)).slice(0, 3))
+    card.append(button('See the code in #' + change.number, () => openChange(change)))
   if (next) card.append(experiment(work, next))
   return card
 }
@@ -381,7 +395,7 @@ function drawRoom() {
     if (label !== day) wanted.push(fixed('day' + (day = label), () => make('div', label, 'day')))
     if (lastRead && row.started > lastRead && !freshLine && rows[0].started <= lastRead) wanted.push(freshLine = fixed('new', () => make('div', 'New since your last visit', 'fresh-line')))
     const open = !row.answer && row.state !== 'failed'
-    const signature = JSON.stringify([row, open && ahead, state.canStart, state.hasReaders, state.lead, row.work && state.experiments?.[row.work.task]])
+    const signature = JSON.stringify([row, open && ahead, state.canStart, state.hasReaders, state.lead, row.work && state.experiments?.[row.work.task], row.work && changes.filter(item => item.tasks.includes(row.work.task)).map(item => item.number)])
     let entry = nodes.get(row.request)
     if (entry?.signature !== signature) {
       const old = entry?.node, node = exchange(row, ahead)
@@ -411,7 +425,7 @@ function drawRoom() {
     else stick('room')
   } else if (arrived) {
     ripple()
-    if (!pinned.room || document.hidden || mode === 'private') unseen += arrived
+    if (!pinned.room || document.hidden || laneOf() !== 'room') unseen += arrived
   }
   follow()
 }
@@ -439,7 +453,7 @@ function drawPrivate() {
   place(list, items)
   follow()
 }
-const laneOf = () => mode === 'private' ? 'private' : 'room'
+const laneOf = () => mode === 'private' || mode === 'code' ? mode : 'room'
 function stick(lane) { lanes[lane].scrollTop = lanes[lane].scrollHeight; pinned[lane] = true }
 function follow() {
   const lane = laneOf()
@@ -449,11 +463,12 @@ function follow() {
     const last = state?.wateringHole?.at(-1)?.started
     if (last) localStorage.setItem(readKey, String(last))
   }
-  jump.hidden = pinned[lane]
+  jump.hidden = lane === 'code' || pinned[lane]
   jump.textContent = lane === 'room' && unseen ? plural(unseen, 'new message') + ' ↓' : 'Jump to latest ↓'
   document.title = (unseen ? '(' + unseen + ') ' : '') + pack + ' Watering Hole'
 }
 for (const [name, lane] of Object.entries(lanes)) {
+  if (name === 'code') continue
   lane.addEventListener('scroll', () => {
     if (lane.hidden) return
     pinned[name] = lane.scrollHeight - lane.scrollTop - lane.clientHeight < 60
@@ -485,7 +500,7 @@ function setMode(next) {
     byId('tab-' + name).setAttribute('aria-selected', String(name === lane))
     byId('tab-' + name).tabIndex = name === lane ? 0 : -1
   }
-  text.placeholder = mode === 'work' ? 'What should ' + host + ' do?' : mode === 'private' ? 'Ask ' + host + ' privately' : 'Message the room'
+  text.placeholder = mode === 'work' ? 'What should ' + host + ' do?' : mode === 'private' ? 'Ask ' + host + ' privately' : mode === 'code' ? 'Ask the room about this code' : 'Message the room'
   text.setAttribute('aria-label', text.placeholder)
   byId('go').textContent = mode === 'work' ? 'Start work' : mode === 'private' ? 'Ask privately' : 'Post'
   byId('audience').textContent = mode === 'private' ? 'Only you see this' : 'Everyone in the room sees this'
@@ -506,10 +521,13 @@ function beginWork(row) {
 function endWork() { quoted = workRequest = undefined; text.value = ''; drafts.work = ''; setMode('room'); text.focus() }
 byId('tab-room').onclick = () => setMode('room')
 byId('tab-private').onclick = () => setMode('private')
+byId('tab-code').onclick = () => { setMode('code'); if (!change) loadChanges() }
 document.querySelector('.lanes').onkeydown = event => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-  setMode(laneOf() === 'room' ? 'private' : 'room')
-  byId('tab-' + laneOf()).focus()
+  const open = Object.keys(lanes).filter(name => !byId('tab-' + name).hidden)
+  const next = open[(open.indexOf(laneOf()) + (event.key === 'ArrowRight' ? 1 : open.length - 1)) % open.length]
+  byId('tab-' + next).click()
+  byId('tab-' + next).focus()
 }
 for (const starter of byId('starters').children) starter.onclick = () => { text.value = starter.dataset.text; grow(); text.focus() }
 text.oninput = grow
@@ -539,8 +557,10 @@ function stop(status) {
   const closed = blank(status === 403 ? 'Your access ended' : 'This room is closed', status === 403 ? 'Sign in again, or ask the Pack owner for access.' : 'The Pack owner closed it.')
   closed.append(again)
   lanes.room.hidden = false
-  lanes.private.hidden = true
+  lanes.private.hidden = lanes.code.hidden = true
   lanes.private.firstElementChild.replaceChildren()
+  lanes.code.firstElementChild.replaceChildren()
+  changes = []
   lanes.room.firstElementChild.replaceChildren(closed)
   text.value = ''
   document.querySelector('.dock').hidden = document.querySelector('.lanes').hidden = true
@@ -557,6 +577,7 @@ function draw(next) {
   drawPrivate()
   drawRail()
   listen()
+  if (state.canStart && Date.now() - changesRead > 60000) loadChanges()
   setMode(mode)
 }
 async function act(operation) {
@@ -612,6 +633,7 @@ composer.onsubmit = async event => {
     grow()
     return ask(askRequest)
   }
+  if (mode === 'code') { setMode('room'); text.value = drafts.room; }
   const post = { key:crypto.randomUUID(), text:value, at:Date.now(), tries:0, known:new Set(state.wateringHole.map(row => row.request)) }
   outbox.push(post)
   pinned.room = true
@@ -706,6 +728,103 @@ byId('toggle').onclick = () => rail(!document.body.classList.contains('show-rail
 byId('shade').onclick = () => rail(false)
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && document.body.classList.contains('show-rail')) rail(false) })
 
+// Code that came out of this room. The page only draws text; it never runs or fetches it.
+let changes = [], changesRead = 0, change
+async function loadChanges() {
+  changesRead = Date.now()
+  try {
+    const next = (await request({ action:'changes' })).changes
+    const moved = JSON.stringify(next) !== JSON.stringify(changes)
+    changes = next
+    byId('tab-code').hidden = false
+    if (moved && state) drawRoom()
+    if (!change) drawChanges()
+  } catch (error) {
+    if (!error.closed && !change) lanes.code.firstElementChild.replaceChildren(blank('Couldn’t read the code', 'The Pack’s checkout isn’t answering. Open this tab again to retry.'))
+  }
+}
+function drawChanges() {
+  const holder = lanes.code.firstElementChild
+  if (!changes.length) return holder.replaceChildren(blank('No code from this room yet', 'Start work under a reply. When an agent opens or checks a pull request for it, the change shows up here.'))
+  const list = make('ul', '', 'changes')
+  list.append(...changes.map(item => {
+    const row = make('li'), open = button('', () => openChange(item))
+    open.append(make('span', '#' + item.number, 'num'), make('span', item.title || 'Pull request ' + item.number), make('span', item.merged ? 'Merged ' + ago(Date.parse(item.at)) : 'Not merged', 'when'))
+    row.append(open)
+    return row
+  }))
+  holder.replaceChildren(list)
+}
+async function openChange(item) {
+  change = item
+  setMode('code')
+  const holder = lanes.code.firstElementChild, page = make('div', '', 'change'), files = make('div'), github = make('a', 'Open on GitHub')
+  github.href = item.url
+  github.target = '_blank'
+  github.rel = 'noopener noreferrer'
+  const back = button('← All changes', () => { change = undefined; drawChanges(); lanes.code.focus() }), note = make('p', 'Reading the files…', 'note')
+  page.append(back, make('h2', item.title || 'Pull request ' + item.number), note, files)
+  holder.replaceChildren(page)
+  lanes.code.scrollTop = 0
+  back.focus()
+  try {
+    const found = (await request({ action:'change', number:item.number })).change
+    if (change !== item) return
+    if (found.unavailable) { note.replaceChildren('This checkout doesn’t have the commit yet. ', github); return }
+    note.replaceChildren('#' + item.number + (item.merged ? ', merged' : ', not merged. Showing the last version the agent worked from') + ' (' + found.commit + '). ' + plural(found.total, 'file') + '. ', github)
+    files.append(...found.files.map(file => fileView(item, file)))
+    if (found.files.length === 1) files.firstElementChild.open = true
+  } catch (error) { if (!error.closed && change === item) note.textContent = 'Couldn’t read this change. Go back and open it again.' }
+}
+function fileView(item, file) {
+  const panel = make('details', '', 'file'), head = make('summary'), counts = make('span', '', 'counts')
+  counts.append(make('span', '+' + file.added, 'plus'), ' ', make('span', '−' + file.removed, 'minus'))
+  head.append(make('span', file.path), file.binary ? make('span', 'Not text', 'counts') : counts)
+  panel.append(head)
+  let loaded = false
+  panel.ontoggle = async () => {
+    if (!panel.open || loaded) return
+    loaded = true
+    const wait = make('p', 'Reading…', 'note')
+    panel.append(wait)
+    try { wait.replaceWith(patchView(item, file, (await request({ action:'change', number:item.number, path:file.path })).change)) }
+    catch (error) { if (!error.closed) { wait.remove(); loaded = false; panel.open = false; notice.textContent = 'Couldn’t read that file. Open it again to retry.' } }
+  }
+  return panel
+}
+function patchView(item, file, found) {
+  if (!found.patch) return make('p', found.binary ? 'This file isn’t text.' : 'Only the file’s mode changed.', 'note')
+  const lines = found.patch.replace(/\n$/, '').split('\n'), shown = lines.slice(0, 2000), view = make('div', '', 'patch')
+  view.tabIndex = 0
+  view.setAttribute('role', 'region')
+  view.setAttribute('aria-label', 'Changes in ' + file.path)
+  let before = 0, after = 0
+  for (const line of shown) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)/.exec(line)
+    if (hunk) {
+      before = Number(hunk[1]); after = Number(hunk[2])
+      view.append(make('div', hunk[3].trim() || 'Line ' + after, 'hunk'))
+      continue
+    }
+    const sign = line[0], code = line.slice(1)
+    if (sign === '\\') continue
+    const at = sign === '-' ? before : after, row = make('div', '', sign === '+' ? 'add' : sign === '-' ? 'del' : '')
+    const ask = button(String(at), () => {
+      text.value = '#' + item.number + ' ' + file.path + ':' + at + (sign === '-' ? ' (removed)' : '') + '\n> ' + code.trim().slice(0, 300) + '\n\n' + text.value
+      text.value = text.value.slice(0, 2000)
+      grow()
+      text.focus()
+    })
+    ask.setAttribute('aria-label', 'Ask the room about line ' + at + (sign === '-' ? ', removed' : sign === '+' ? ', added' : ''))
+    row.append(ask, make('span', sign === ' ' ? '' : sign), make('span', code))
+    view.append(row)
+    if (sign !== '+') before++
+    if (sign !== '-') after++
+  }
+  if (found.cut || lines.length > shown.length) view.append(make('div', 'The rest of this file is on GitHub.', 'hunk'))
+  return view
+}
+
 async function shipped() {
   const response = await fetch('/watering-holes/feed', { cache:'no-store' }).catch(() => undefined)
   if (!response?.ok || stopped) return
@@ -752,8 +871,8 @@ export function roomHtml(page: Page & { room: string }, nonce: string, viewer: s
 <link rel="icon" href="/share-assets/wolfpack-mark-v5.png" type="image/png"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 ${tags}<style nonce="${nonce}">${style}</style></head><body data-pack="${pack}">
 <header class="masthead">${wateringScene}<a class="back" href="/watering-holes" aria-label="All Watering Holes">←</a><div><h1>${pack}</h1><p><span id="live" class="off" role="status">Connecting</span> <span>· Watering Hole hosted by ${esc(page.author)}</span></p></div><button id="toggle" type="button" aria-controls="rail" aria-expanded="false">Work</button></header>
-<main id="talk"><div class="lanes" role="tablist" aria-label="Conversation"><button id="tab-room" type="button" role="tab" aria-controls="room" aria-selected="true">The room</button><button id="tab-private" type="button" role="tab" aria-controls="private" aria-selected="false" tabindex="-1">Just the host and you</button></div>
-<div class="talk-lanes lane" id="room" role="tabpanel" aria-labelledby="tab-room" tabindex="0"><div role="log" aria-live="polite"></div></div><div class="lane" id="private" role="tabpanel" aria-labelledby="tab-private" tabindex="0" hidden><div role="log" aria-live="polite"></div></div>
+<main id="talk"><div class="lanes" role="tablist" aria-label="Conversation"><button id="tab-room" type="button" role="tab" aria-controls="room" aria-selected="true">The room</button><button id="tab-private" type="button" role="tab" aria-controls="private" aria-selected="false" tabindex="-1">Just the host and you</button><button id="tab-code" type="button" role="tab" aria-controls="code" aria-selected="false" tabindex="-1" hidden>Code</button></div>
+<div class="talk-lanes lane" id="room" role="tabpanel" aria-labelledby="tab-room" tabindex="0"><div role="log" aria-live="polite"></div></div><div class="lane" id="private" role="tabpanel" aria-labelledby="tab-private" tabindex="0" hidden><div role="log" aria-live="polite"></div></div><div class="lane" id="code" role="tabpanel" aria-labelledby="tab-code" tabindex="0" hidden><div></div></div>
 <div class="dock"><button id="jump" type="button" hidden></button><div id="starters" hidden><button type="button" data-text="Catch me up on this room: what was decided, what’s still open, and what needs someone?">Catch me up</button><button type="button" data-text="What merged most recently, and what does it change?">What shipped?</button><button type="button" data-text="Which open pull requests are ready to merge, and what is blocking the rest?">What’s blocked?</button></div>
 <form id="composer" data-mode="room"><div id="context" hidden></div><textarea id="text" rows="1" maxlength="2000" placeholder="Message the room" aria-label="Message the room"></textarea><div class="under"><span><span id="audience">Everyone in the room sees this</span><span class="hint"> · Shift+Enter for a new line</span></span><span id="count" role="status"></span><button class="send" id="go" disabled>Post</button></div></form><p id="notice" role="status"></p></div></main>
 <button id="shade" type="button" aria-label="Close work panel"></button>

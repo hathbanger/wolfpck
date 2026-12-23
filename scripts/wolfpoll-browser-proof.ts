@@ -1,7 +1,7 @@
 import { chromium,expect } from '@playwright/test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {mkdtempSync, rmSync} from 'node:fs'
+import {mkdtempSync, rmSync,writeFileSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
@@ -119,7 +119,10 @@ try{
     {env:{...process.env,GIT_COMMITTER_DATE:'2030-01-01T00:00:00Z'}})
   execFileSync('git',['init','-q',homebase])
   git('remote','add','origin','https://github.com/acme/studio.git')
-  git('commit','-q','--allow-empty','-m','Ship the first flow (#7)')
+  git('commit','-q','--allow-empty','-m','Start')
+  writeFileSync(join(homebase,'flow.txt'),'Welcome in\n')
+  git('add','flow.txt')
+  git('commit','-q','-m','Ship the first flow (#7)')
   git('update-ref','refs/remotes/origin/HEAD','HEAD')
   p.run('update pack_workspace set homebase=? where id=1',homebase)
   for(const number of [7,8]) p.run('insert into consultation_pr_targets values(?,?,?,1,1)',assignment.task,'https://github.com/acme/studio/pull/'+number,'a'.repeat(40))
@@ -198,6 +201,15 @@ try{
   await expect(rail.locator('#assignment')).toContainText('Briar')
   assert.ok(await owner.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))
   if(process.env.WOLFPACK_WATCH_PROOF) await owner.screenshot({path:join(process.env.WOLFPACK_WATCH_PROOF,'room-work.png')})
+  await owner.getByRole('tab',{name:'Code'}).click()
+  await owner.locator('#code').getByRole('button',{name:/Ship the first flow/}).click()
+  await expect(owner.locator('#code .patch')).toContainText('Welcome in')
+  await owner.locator('#code').getByRole('button',{name:'Ask the room about line 1, added'}).click()
+  await expect(owner.locator('#text')).toHaveValue('#7 flow.txt:1\n> Welcome in\n\n')
+  await owner.locator('#text').fill('')
+  await owner.getByRole('button',{name:'← All changes'}).click()
+  await expect(owner.locator('#code li')).toHaveCount(2)
+  await owner.getByRole('tab',{name:'The room'}).click()
   await watch.bringToFront()
   if(process.env.WOLFPACK_WATCH_PROOF) await watch.screenshot({path:join(process.env.WOLFPACK_WATCH_PROOF,'mobile.png'),fullPage:true})
   await watch.setViewportSize({width:1200,height:840})
@@ -248,7 +260,7 @@ try{
   await expect(watch.getByRole('heading',{name:'Sign in to watch Watering Holes'})).toBeVisible({timeout:15000})
   console.log('Verified owner watch across two Packs, mobile filters, medals, sending an agent in, updates, closure and session revocation.')
   assert.equal((await fetch(base+'/p/'+shared.page)).status,404)
-  console.log('Verified room chat on phone and desktop, queued posts, private separation, starting work, invite controls and revocation.')
+  console.log('Verified room chat on phone and desktop, live replies, queued posts, private separation, starting work, reading code, invite controls and revocation.')
   console.log('Verified mobile voting, vote change, agent reply, reload, private history, plan dispatch, inbox delivery, embedded poll, desktop close and live refresh.')
 }finally{
   await browser.close()
