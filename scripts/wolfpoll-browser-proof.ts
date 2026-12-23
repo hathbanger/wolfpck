@@ -37,10 +37,13 @@ const store=pageStore(join(root,'packs'))
 const server=createServer(router(pageRoutes(store,()=>base,undefined,viewerAuth(auth,{publicUrl:()=>base}),
   async (action,a)=>{
     assert.equal(action,'hostedPageInteract')
-    return pageInteract(p,String(a.id),{ownerPage:false,viewer:a.viewer as any,owner:a.owner===true,session:a.session as string},a.operation,async req=>{
+    return pageInteract(p,String(a.id),{ownerPage:false,viewer:a.viewer as any,owner:a.owner===true,session:a.session as string},a.operation,async (req,live)=>{
       assert.equal(req.member,member)
       assert.match(req.page,req.shared ? /Watering Hole/ : /Watering Hole|Daily UX/)
-      if (req.shared && req.text.includes('Review <img> markup')) await held.promise
+      if (req.shared && req.text.includes('Review <img> markup')) {
+        live?.('**Start with a fresh** project, then check the invite and api_key: abc')
+        await held.promise
+      }
       return 'Use a fresh project.'
     })
   })))
@@ -164,7 +167,10 @@ try{
   await owner.locator('#text').fill('Review <img> markup')
   await owner.getByRole('button',{name:'Post',exact:true}).click()
   await expect(talk).toContainText('Review <img> markup')
-  await expect(talk).toContainText('is working on a reply')
+  await expect(talk.locator('.writing')).toContainText('Start with a fresh project, then check the invite and api_key:')
+  await expect(talk.locator('.writing strong')).toHaveText(['Start','with','a','fresh'])
+  await expect(talk).not.toContainText('abc')
+  await expect(talk.locator('.writing .wet')).toHaveCount(0)
   await owner.locator('#text').fill('Post again while the first one waits')
   await owner.getByRole('button',{name:'Post',exact:true}).click()
   await expect(talk).toContainText('Up next after 1 other message',{timeout:15000})
@@ -179,7 +185,7 @@ try{
   await expect(rooms.locator('article').first()).toContainText('Use a fresh project')
   await owner.bringToFront()
   await expect(talk.locator('.exchange')).toHaveCount(3,{timeout:15000})
-  await expect(talk).not.toContainText('is working on a reply',{timeout:15000})
+  await expect(talk.locator('.writing, .waiting')).toHaveCount(0,{timeout:15000})
   await talk.locator('.exchange').first().getByRole('button',{name:'Start work'}).click()
   await expect(owner.locator('#context')).toContainText('can’t push, deploy or message anyone')
   await owner.locator('#text').fill('Fix the invite empty state')

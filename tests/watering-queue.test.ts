@@ -5,14 +5,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { answerPage, answerTelegramDM } from '../runtime/fast-conversation.ts'
+import { answerPage, answerTelegramDM, writtenReply } from '../runtime/fast-conversation.ts'
 import { operatorRoom, type PageQuestion } from '../runtime/page-interactions.ts'
 import { setPageAccess } from '../runtime/pages.ts'
 import { Pack } from '../runtime/store.ts'
 import { setRecoveryPolicy } from '../runtime/subscription-recovery.ts'
 import { wateringFacts } from '../runtime/watering-facts.ts'
 import { wateringHoleCommand } from '../runtime/watering-hole.ts'
-import { settleRoom, tickRooms } from '../runtime/watering-queue.ts'
+import { roomDraft, settleRoom, tickRooms } from '../runtime/watering-queue.ts'
 
 const binding = { provider: 'ollama', model: 'fixture' } as const
 function room(t: TestContext) {
@@ -282,4 +282,62 @@ test('the Alpha can look up older merges that match the question', async (t) => 
   const history = [{ question: 'How did Fly go?', answer: 'Two merges.' }]
   await answerPage(s.p, broker, { member: s.member, page: '{}', text: 'And when was that?', shared: true, history })
   assert.match(sent[0], /Show Fly costs/)
+})
+
+test('a reply can be read while it is written, and stops before it shows a credential', async (t) => {
+  const s = room(t)
+  const seen: (string | undefined)[] = []
+  const look = () => seen.push(roomDraft(s.p, s.page)?.text)
+  await operatorRoom(
+    s.p,
+    s.page,
+    s.member,
+    s.device,
+    { action: 'say', as: 'Dev', key: uuid(), text: 'How?' },
+    async (_r, live) => {
+      look()
+      live!('Use a fresh pro')
+      look()
+      live!('Use a fresh project. Set api_key: hunter')
+      look()
+      live!('Use a fresh project. Set api_key: hunter22 and')
+      look()
+      live!('Use a fresh project. Set api_key: hunter22 and carry on now')
+      look()
+      return 'Use a fresh project.'
+    },
+  )
+  assert.deepEqual(seen, [undefined, 'Use a fresh ', 'Use a fresh project. Set api_key: ', undefined, undefined])
+  assert.equal(roomDraft(s.p, s.page), null)
+  assert.equal((await s.read()).at(-1)!.answer, 'Use a fresh project.')
+})
+
+test('a closed room shows no more of a reply that is still being written', async (t) => {
+  const s = room(t)
+  await assert.rejects(
+    operatorRoom(
+      s.p,
+      s.page,
+      s.member,
+      s.device,
+      { action: 'say', as: 'Dev', key: uuid(), text: 'How?' },
+      async (_r, live) => {
+        live!('Use a fresh project')
+        assert.ok(roomDraft(s.p, s.page))
+        s.p.run('update pages set revoked=1 where token=?', s.page)
+        assert.equal(roomDraft(s.p, s.page), null)
+        return 'Use a fresh project.'
+      },
+    ),
+  )
+})
+
+test('only the text of an unfinished reply is read from its JSON', () => {
+  const start = '{"action":"reply","text":"'
+  assert.equal(writtenReply(start + 'One\\n\\"two\\" caf\\u00e9'), 'One\n"two" café')
+  assert.equal(writtenReply(start + 'half an escape \\u00'), 'half an escape ')
+  assert.equal(writtenReply(start + 'done","task":""}'), 'done')
+  assert.equal(writtenReply('```json\n' + start + 'fenced'), 'fenced')
+  assert.equal(writtenReply('{"action":"work","text":"no'), '')
+  assert.equal(writtenReply('{"acti'), '')
 })

@@ -44,6 +44,8 @@ textarea,input{font:inherit;color:inherit;background:var(--ground);border:1px so
 .long:not(.open){max-height:320px;overflow:hidden;-webkit-mask:linear-gradient(#000 75%,transparent);mask:linear-gradient(#000 75%,transparent)}
 .waiting{display:flex;align-items:center;gap:13px;color:var(--quiet)}.waiting [data-since]{white-space:nowrap}
 .pond{position:relative;flex:none;width:26px;height:26px}.pond i{position:absolute;inset:0;border-radius:50%;border:2px solid var(--link);animation:pond 2.4s cubic-bezier(.16,1,.3,1) infinite}.pond i+i{animation-delay:.8s}.pond i+i+i{animation-delay:1.6s}
+.writing .last:after{content:"";display:inline-block;width:9px;height:9px;margin-left:5px;border-radius:50% 50% 50% 0;transform:rotate(135deg);background:var(--coral);animation:breathe 1.2s ease-in-out infinite}
+.wet{opacity:.72}.wet.b{opacity:.46}.wet.c{opacity:.22}
 .tools{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0 0 45px}
 .tools button{min-height:36px;padding:0 11px;border-color:transparent;font-size:14px;color:var(--quiet)}.tools button:hover:enabled{color:var(--ink)}
 @media (hover:hover){.exchange .tools .quiet{opacity:0}.exchange:is(:hover,:focus-within) .tools .quiet{opacity:1}}
@@ -198,6 +200,74 @@ function waiting(label, at) {
   item.append(pond, make('span', label), clock)
   return item
 }
+const calm = matchMedia('(prefers-reduced-motion:reduce)')
+// Draws the words written so far. The newest few are still coming up through the surface.
+function surface(words, total) {
+  const blocks = [], wet = calm.matches ? 0 : 6
+  let list, line, bold = false, last
+  const open = (tag, parent) => { line = make(tag); (parent ?? { append:node => blocks.push(node) }).append(line) }
+  words.forEach((word, index) => {
+    const breaks = (word.match(/\n/g) ?? []).length
+    if (breaks > 1) line = list = undefined
+    let shown = word.trim()
+    const starts = !line || breaks
+    if (starts && /^(?:[-*]|\d+\.)$/.test(shown)) {
+      if (!list || list.tagName !== (/\d/.test(shown) ? 'OL' : 'UL')) blocks.push(list = make(/\d/.test(shown) ? 'ol' : 'ul'))
+      open('li', list)
+      return
+    }
+    if (starts && /^#{1,6}$/.test(shown)) { list = undefined; open('h3'); return }
+    if (!line || breaks && !list && line.tagName === 'H3') open('p')
+    const strong = bold || shown.includes('**')
+    if ((shown.match(/\*\*/g) ?? []).length % 2) bold = !bold
+    shown = shown.replaceAll('**', '').replaceAll('\x60', '')
+    const depth = total - index
+    const node = make(strong ? 'strong' : 'span', shown, depth <= wet ? 'wet ' + (depth <= 2 ? 'c' : depth <= 4 ? 'b' : 'a') : '')
+    line.append(line.childNodes.length ? ' ' : '', node)
+    last = line
+  })
+  last?.classList.add('last')
+  return blocks
+}
+let writing, pen
+function drawDraft(draft) {
+  if (!draft) return
+  if (writing?.request !== draft.request) writing = { request:draft.request, shown:0 }
+  writing.words = draft.text.match(/\s*\S+/g) ?? []
+  if (!pen) pen = setInterval(dip, 60)
+}
+function dip() {
+  const holder = nodes.get(writing?.request)?.node.querySelector('.reply .body')
+  if (!holder || stopped || nodes.get(writing.request).answered) { clearInterval(pen); pen = undefined; return }
+  const left = writing.words.length - writing.shown
+  const drawn = holder.firstChild?.classList.contains('writing')
+  if (left) writing.moved = Date.now()
+  else if (drawn && (writing.dry || Date.now() - writing.moved < 500)) return
+  writing.dry = !left && drawn
+  writing.shown = calm.matches ? writing.words.length : writing.shown + Math.ceil(left / 14)
+  if (!writing.shown) return
+  const page = make('div', '', 'prose writing')
+  page.setAttribute('aria-hidden', 'true')
+  page.append(...surface(writing.words.slice(0, writing.shown), writing.shown + (writing.dry ? 6 : 0)))
+  holder.replaceChildren(page)
+}
+const awaiting = () => state?.wateringHole?.some(row => !row.answer && row.state !== 'failed')
+let listening = false
+async function listen() {
+  if (listening) return
+  listening = true
+  let heard
+  while (awaiting() && !stopped && !document.hidden) {
+    try {
+      const { draft } = await request({ action:'draft' }, 10000)
+      drawDraft(draft)
+      if (heard && draft?.request !== heard) schedule(0)
+      heard = draft?.request
+    } catch { if (stopped) break; heard = undefined }
+    await new Promise(done => setTimeout(done, heard ? 350 : 800))
+  }
+  listening = false
+}
 function workCard(row) {
   const { work } = row, card = make('section', '', 'work'), line = make('div', '', 'state'), track = make('div', '', 'track')
   const step = work.status === 'waiting to start' ? 0 : work.status === 'done' ? 3 : 1
@@ -321,7 +391,7 @@ function drawRoom() {
           const next = node.querySelector('[data-keep="' + panel.dataset.keep + '"]')
           if (next) next.open = panel.open
         }
-        if (!first && entry?.answered !== !!row.answer) node.classList.add('arrive')
+        if (!first && entry?.answered !== !!row.answer && !(row.answer && writing?.request === row.request && writing.shown)) node.classList.add('arrive')
         if (!first && (!entry || !entry.answered && row.answer)) arrived++
         nodes.set(row.request, entry = { node, signature, answered:!!row.answer })
       }
@@ -486,6 +556,7 @@ function draw(next) {
   drawRoom()
   drawPrivate()
   drawRail()
+  listen()
   setMode(mode)
 }
 async function act(operation) {
@@ -666,7 +737,7 @@ async function read() {
       if (!state) lanes.room.firstElementChild.replaceChildren(blank('This room isn’t answering', 'It may need its host back. This page keeps trying.'))
     }
   } finally { reading = false }
-  schedule(!readError && (outbox.length || state?.wateringHole?.some(row => !row.answer && row.state !== 'failed')) ? 2000 : 5000)
+  schedule(!readError && (outbox.length || awaiting()) ? 2000 : 5000)
 }
 setInterval(() => { for (const clock of document.querySelectorAll('[data-since]')) clock.textContent = elapsed(Number(clock.dataset.since)) }, 1000)
 document.addEventListener('visibilitychange', () => document.hidden ? clearTimeout(timer) : read())

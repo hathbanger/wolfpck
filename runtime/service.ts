@@ -802,9 +802,9 @@ const command = async (action: string, args: Record<string, any>, attachmentSess
   finally { foreground-- }
 }
 
-const pageAnswer = (p: Pack) => (request: PageQuestion) => {
+const pageAnswer = (p: Pack) => (request: PageQuestion, live?: (text: string) => void) => {
   const visited = request.visitor ? findPack(uid(request.visitor.pack)) : p
-  return answerPage(visited, broker, request)
+  return answerPage(visited, broker, request, live)
 }
 const rt: RuntimeContext = {
   pageAnswer,

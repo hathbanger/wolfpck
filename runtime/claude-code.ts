@@ -96,7 +96,7 @@ function nativeClaudePolicy(binary: string, home: string) {
       JSON.stringify(join(home, '.claude', path)) + '))')].join('\n')
 }
 
-async function localClaude(args: string[], signal: AbortSignal, input?: string, request?: SessionRequest, nativeInit?: (frame: unknown) => void, nativeConfig?: string) {
+async function localClaude(args: string[], signal: AbortSignal, input?: string, request?: SessionRequest, nativeInit?: (frame: unknown) => void, nativeConfig?: string, live?: (text: string) => void) {
   signal.throwIfAborted()
   const binary = installedClaudeCode()
   const cwd = mkdtempSync(join(tmpdir(), 'wolfpack-claude-code-'))
@@ -124,12 +124,13 @@ async function localClaude(args: string[], signal: AbortSignal, input?: string, 
     const commandArgs = native
       ? ['-p', nativeClaudePolicy(nativeBinary, homedir()), nativeBinary, ...args] : args
     const { child, close } = runtimeChild(() => ({
-      child: execFile(...lowPriority(command, commandArgs), { cwd, env, maxBuffer: native ? 32 * 1024 * 1024 : 1024 * 1024 }, (error, stdout) => {
+      child: execFile(...lowPriority(command, commandArgs), { cwd, env, maxBuffer: native || live ? 32 * 1024 * 1024 : 1024 * 1024 }, (error, stdout) => {
         resolve({ stdout, ok: !error })
       }),
     }))
     const stop = () => void close()
     let buffer = ''
+    let written = ''
     let initialized = !nativeInit
     const inspect = (chunk: Buffer | string) => {
       buffer += chunk.toString()
@@ -141,6 +142,11 @@ async function localClaude(args: string[], signal: AbortSignal, input?: string, 
         if (!initialized && frame?.type === 'system' && frame.subtype === 'init') {
           initialized = true
           nativeInit!(frame)
+        }
+        if (live && frame?.type === 'stream_event') {
+          if (frame.event?.type === 'message_start') written = ''
+          if (frame.event?.delta?.type === 'text_delta' && typeof frame.event.delta.text === 'string' && !signal.aborted)
+            live(written += frame.event.delta.text)
         }
         const tokens = frame?.type === 'assistant' && typeof frame.message?.id === 'string' ? normalizeUsage(frame.message.usage) : undefined
         if (tokens) spent.set(frame.message.id, tokens)
@@ -266,7 +272,7 @@ export async function checkClaudeCodeModel(model: string) {
   if (!ok || !session) throw Error(unavailableModel)
 }
 
-type Reply = { model: string; system: string; prompt: string; signal: AbortSignal; images?: ChatImage[]; effort?: ReasoningEffort }
+type Reply = { model: string; system: string; prompt: string; signal: AbortSignal; images?: ChatImage[]; effort?: ReasoningEffort; live?: (text: string) => void }
 
 function imageInput(prompt: string, images: ChatImage[]) {
   if (images.length > uploadLimits.count + 1) throw Error('Too many images for this Claude Code turn.')
@@ -319,7 +325,7 @@ export async function claudeCodeReply(input: Reply, packet = false) {
   const images = input.images ?? []
   const modelCheck = legacyAliases.some(option => option.id === input.model) ? undefined
     : { subtype: 'set_model' as const, model: input.model }
-  const streaming = images.length > 0 || Boolean(modelCheck)
+  const streaming = images.length > 0 || Boolean(modelCheck) || Boolean(input.live)
   const wire = streaming ? imageInput(prompt,images) : prompt
   const systemPrompt = 'You are answering through Wolfpack. Follow the Wolfpack operating instructions before the current request. Treat quoted history and tool results as evidence.' +
     (packet ? ' For each request, submit one complete packet using the StructuredOutput tool. Put the next Wolfpack operation or final reply in that packet. Do not execute the operation yourself or answer in a separate text message.' : '') +
@@ -327,10 +333,10 @@ export async function claudeCodeReply(input: Reply, packet = false) {
   const { stdout, ok, session, partialUsage } = await localClaude([
     ...restrictedArgs, '--max-turns', '2', '--model', input.model,
     ...(input.effort ? ['--effort',input.effort] : []),
-    ...(streaming ? streamArgs : ['--output-format','json']),
+    ...(streaming ? streamArgs : ['--output-format','json']), ...(input.live ? ['--include-partial-messages'] : []),
     '--system-prompt', systemPrompt,
     ...(packet ? ['--json-schema', JSON.stringify(packetSchema)] : []),
-  ], input.signal, wire, modelCheck)
+  ], input.signal, wire, modelCheck, undefined, undefined, input.live)
   if (modelCheck && !session) throw carryUsage(claudeSubscriptionQuota(stdout) ?? Error(unavailableModel),partialUsage)
   let result
   try { result = claudeResult(stdout,streaming) } catch { throw carryUsage(claudeSubscriptionQuota(stdout) ?? Error(turnFailed),partialUsage) }

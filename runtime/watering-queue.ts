@@ -9,7 +9,32 @@ import { wateringHoleFor } from './watering-hole.ts'
 import { roomHasReaders, roomJobNote, roomJobs } from './watering-work.ts'
 
 export const roomReader = 'watering-hole'
-export type RoomAnswer = (request: PageQuestion) => Promise<string>
+export type RoomAnswer = (request: PageQuestion, live?: (text: string) => void) => Promise<string>
+
+type Draft = { request: string; text: string; shown: () => boolean }
+const drafts = new WeakMap<Pack, Map<string, Draft>>()
+
+/** The reply being written in this room, as far as it can be shown. It is never saved. */
+export function roomDraft(p: Pack, page: string) {
+  const draft = drafts.get(p)?.get(page)
+  return draft?.text && draft.shown() ? { request: draft.request, text: draft.text } : null
+}
+
+// A credential can only be recognised once it is whole, so hold back the last
+// word. If anything would be redacted, show no more of this reply.
+function writeDraft(p: Pack, page: string, request: string, shown: () => boolean) {
+  const rooms = drafts.get(p) ?? new Map<string, Draft>()
+  drafts.set(p, rooms)
+  const draft: Draft = { request, text: '', shown }
+  rooms.set(page, draft)
+  let withheld = false
+  return (written: string) => {
+    if (withheld || rooms.get(page) !== draft) return
+    const text = written.slice(0, 4000).replace(/\S+$/, '')
+    withheld = scrub(text) !== text
+    draft.text = withheld ? '' : text
+  }
+}
 export type RoomSponsor =
   { kind: 'operator' } | { kind: 'person'; session: string } | { kind: 'agent'; room: string; agent: AgentIdentity }
 export type RoomPost = {
@@ -165,17 +190,29 @@ async function answerNext(p: Pack, page: string, answer: RoomAnswer) {
       )
       .reverse()
     const jobNote = roomJobNote(p, page)
-    const reply = await answer({
-      member: row.visitorMember ?? row.member,
-      page: row.body,
-      text: row.speaker + ' — ' + row.question,
-      shared: true,
-      ...(row.visitor && { visitor: { pack: row.visitor, facts: !roomHasReaders(p, page) } }),
-      history: history.map((turn) => ({
-        question: turn.speaker + ' — ' + turn.question,
-        answer: turn.author + ' — ' + turn.answer + jobNote(turn.request),
-      })),
-    })
+    const live = row.tries
+      ? undefined
+      : writeDraft(p, page, row.request, () => {
+          try {
+            return check()
+          } catch {
+            return false
+          }
+        })
+    const reply = await answer(
+      {
+        member: row.visitorMember ?? row.member,
+        page: row.body,
+        text: row.speaker + ' — ' + row.question,
+        shared: true,
+        ...(row.visitor && { visitor: { pack: row.visitor, facts: !roomHasReaders(p, page) } }),
+        history: history.map((turn) => ({
+          question: turn.speaker + ' — ' + turn.question,
+          answer: turn.author + ' — ' + turn.answer + jobNote(turn.request),
+        })),
+      },
+      live,
+    )
     if (!check()) {
       withdraw()
       return true
@@ -205,6 +242,8 @@ async function answerNext(p: Pack, page: string, answer: RoomAnswer) {
       page,
       row.request,
     )
+  } finally {
+    drafts.get(p)?.delete(page)
   }
   return true
 }

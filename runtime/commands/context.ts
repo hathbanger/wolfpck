@@ -49,7 +49,7 @@ export type RuntimeContext = {
   slackWorkspace: z.ZodString
   groupTitle: z.ZodType<string>
   draining: () => boolean
-  pageAnswer: (p: Pack) => (request: PageQuestion) => Promise<string>
+  pageAnswer: (p: Pack) => (request: PageQuestion, live?: (text: string) => void) => Promise<string>
   str: (v: unknown, max?: number) => string
   findPack: (id: string) => Pack
   releaseProjectPacks: () => Pack[]

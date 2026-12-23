@@ -24,7 +24,7 @@ import {
   statSync,
   lstatSync,
   symlinkSync,
-  readlinkSync,
+  readFileSync, readlinkSync,
   readdirSync,
 } from 'node:fs'
 import {
@@ -402,13 +402,43 @@ export async function accountAppServerTurn(input: AccountInput) {
         const child = spawnAccount(input,bin,profile,lock,home,home,args)
         return {child,stop:()=>child.stdio[3]!.destroy()}
       }),
-    verify:async rpc=>{
-      const {account} = await rpc('account/read',{refreshToken:false})
-      if (account?.type !== 'chatgpt' || !account.email || account.email !== session.account.email ||
-          account.planType !== session.account.planType)
-        throw Error('The file-backed ChatGPT login differs from the active Codex account.')
-    },
+    verify:rpc=>sameAccount(rpc,session),
   })
+}
+
+// The same text-only conversation as ceremonyTurn, through the app server so the
+// reply can be read while it is written. It has no tools and keeps no session.
+export async function liveConversationTurn(input: AccountInput & { whisper: NonNullable<AccountInput['whisper']> }) {
+  const bin = installedBinary()
+  const [session, models] = await Promise.all([accountSession(), conversationAccountModels()])
+  if (!models.some(m=>m.id===input.model)) throw Error('This model is unavailable for your Codex account.')
+  const {profile, lock, dir} = accountStorage(input)
+  const home = conversationHome(profile, true)
+  const catalog = join(dir,'chat-model.json')
+  writeFileSync(catalog,JSON.stringify(textOnlyCatalog(input.model,true)),{mode:0o600})
+  const unexpected = new AbortController()
+  return appServerTaskTurn({...input,signal:AbortSignal.any([input.signal,unexpected.signal]),
+    toolkit:{tools:[],direct:[]} as unknown as NonNullable<AccountInput['toolkit']>},{
+    opts:{cwd:dir,model:input.model,modelProvider:'openai',approvalPolicy:'never',sandbox:'read-only',ephemeral:true,baseInstructions:input.system},
+    turn:{outputSchema:JSON.parse(readFileSync(new URL('./ceremony-conversation.json',import.meta.url),'utf8'))},
+    open:(notify,dynamic)=>codexServer(bin,home,dir,[...accountConfig(catalog,dir,accountState(profile,home)),'-c','cli_auth_credentials_store="file"'],
+      (method,params)=>{
+        if (method==='item/started' && !['userMessage','agentMessage','reasoning'].includes(params?.item?.type))
+          unexpected.abort(Error('Codex exceeded the text-only profile'))
+        notify(method,params)
+      },home,dynamic,args=>{
+        const child = spawnAccount(input,bin,profile,lock,dir,home,args)
+        return {child,stop:()=>child.stdio[3]!.destroy()}
+      }),
+    verify:rpc=>sameAccount(rpc,session),
+  })
+}
+
+async function sameAccount(rpc: AppServer['rpc'], session: Awaited<ReturnType<typeof accountSession>>) {
+  const {account} = await rpc('account/read',{refreshToken:false})
+  if (account?.type !== 'chatgpt' || !account.email || account.email !== session.account.email ||
+      account.planType !== session.account.planType)
+    throw Error('The file-backed ChatGPT login differs from the active Codex account.')
 }
 
 type AppServer = Pick<ReturnType<typeof codexServer>, 'rpc' | 'init' | 'close' | 'exited'>
@@ -458,6 +488,7 @@ async function readRateLimits(rpc: AppServer['rpc']) {
 export async function appServerTaskTurn(input: AccountInput, setup: {
   opts: Record<string, unknown>
   open: (notify: (method: string, params: any) => void, dynamic: (call: any) => Promise<unknown>) => AppServer
+  turn?: Record<string, unknown>
   verify?: (rpc: AppServer['rpc']) => Promise<void>
 }) {
   const toolkit = input.toolkit
@@ -574,7 +605,7 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
       ended = Promise.withResolvers<string>()
       text = ''
       awaitingTaskTurn = true
-      await race(app.rpc('turn/start',{threadId:thread,...(input.effort && {effort:input.effort}),...(input.thought && {summary:'concise'}),input:prompt}))
+      await race(app.rpc('turn/start',{...setup.turn,threadId:thread,...(input.effort && {effort:input.effort}),...(input.thought && {summary:'concise'}),input:prompt}))
       const status = await race(ended.promise)
       // Settle the receiving RPC before the engine advances to another turn.
       await steering?.catch(() => {})

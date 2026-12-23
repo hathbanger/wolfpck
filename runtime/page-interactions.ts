@@ -11,7 +11,7 @@ import { planExecution } from './plan-execution.ts'
 import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,startOwnerRoomWork,requirePlanGrant,pageWorkSchema,ownerRoomExperiment,type Participant } from './page-work.ts'
 import type { AgentIdentity } from './extensions/api.ts'
 import { currentRoomAssignment,roomHasReaders,roomOwnerUpdates,roomExperiments,shareRoomResult } from './watering-work.ts'
-import { awaitReply,postToRoom,roomMessages,type RoomSponsor } from './watering-queue.ts'
+import { awaitReply,postToRoom,roomDraft,roomMessages,type RoomSponsor } from './watering-queue.ts'
 
 export const pageInteractionSchema = pageWorkSchema + roomSchema + `
   create table if not exists page_turns(
@@ -44,6 +44,7 @@ const experimentRef={revision,source:z.uuid(),evidence:revision}
 const experimentText=z.string().trim().min(1).max(1000)
 export const pageOperation = z.discriminatedUnion('action', [
   ...roomActions,
+  z.strictObject({action:z.literal('draft')}),
   z.strictObject({action:z.literal('discuss'),key:z.uuid(),text:z.string().trim().min(1).max(2000)}),
   z.strictObject({action:z.literal('work'),revision,key:z.uuid(),post:z.string().regex(/^[0-9a-f]{64}$/),text:z.string().trim().min(1).max(2000)}),
   z.strictObject({action:z.literal('share'),task:z.uuid(),version:z.string().regex(/^[0-9a-f]{64}$/).nullable()}),
@@ -139,7 +140,7 @@ function ballot(p:Pack,page:string,reader:string,poll:NonNullable<PageBody['poll
   return { counts,choice,closed:closed(),canClose }
 }
 
-type Answer=(request:PageQuestion)=>Promise<string>
+type Answer=(request:PageQuestion,live?:(text:string)=>void)=>Promise<string>
 type Speaker='reader'|'agent'|'Pack owner'|`Agent · ${string}`|`Person · ${string}`|`Operator · ${string}`
 function history(p:Pack,page:string,reader:string,doc:Document) {
   return p.rows(`select d.question,d.answer,a.name author,d.request,coalesce(t.speaker,'reader') speaker
@@ -257,6 +258,10 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   if (op.action==='embeddedVote' && !embeds.some(v=>v.id===op.poll)) throw Error('Poll unavailable')
   const shared=wateringHoleFor(p,page,doc.member)
   const canInvite=!!((identity.owner || profile.person) && profile.grants.includes('agents') && (body.plan || body.poll || shared))
+  if (op.action==='draft') {
+    if (!shared || !canInvite) throw Error('No Watering Hole')
+    return {lead,messages:[],pending,draft:roomDraft(p,page)}
+  }
   if (op.action==='work' || op.action==='share' || op.action==='saveExperiment' || op.action==='startExperiment') {
     if (!shared || !identity.owner) throw Error('Only the owner can do this')
     if (op.action==='work') startOwnerRoomWork(p,page,reader,identity,op)
