@@ -103,10 +103,8 @@ export function VersionTag() {
           <p><strong>Server is {update.behind} commit{update.behind === 1 ? '' : 's'} behind main</strong></p>
           <ul>{update.commits.slice(0, 8).map(c => <li key={c.sha}><code>{c.sha}</code> {c.subject}</li>)}</ul>
           {update.behind > 8 && <p className="quiet">and {update.behind - 8} more</p>}
-          {update.dependencies
-            ? <p className="quiet">This update changes dependencies, so it needs <code>npm ci</code> in the server checkout first.</p>
-            : <button type="button" className="primary" disabled={busy} onClick={() => void run()}>Update server</button>}
-          <p className="quiet">Waits for running work to finish, builds, then restarts the server.</p>
+          <button type="button" className="primary" disabled={busy} onClick={() => void run()}>Update server</button>
+          <p className="quiet">Waits for running work to finish, {update.dependencies ? 'installs changed packages, ' : ''}builds, then restarts the server.</p>
         </section>}
         {diverged && <section><p>The server runs {short(update.commit)}, which isn&apos;t on main. Merge it into main before updating.</p></section>}
         {failed && !update?.running && <section><p><strong>The last update failed.</strong></p><pre>{failed.error}</pre></section>}

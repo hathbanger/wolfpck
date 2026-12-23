@@ -35,6 +35,7 @@ type Options = {
   remote?: string
   branch?: string
   build?: [string, string[]]
+  install?: [string, string[]]
   drainTimeout?: number
   poll?: number
 }
@@ -184,7 +185,12 @@ export function serverUpdates(o: Options) {
     throw Error(`Work did not finish in time${busy.length ? ': ' + busy.join(', ') : ''}. Nothing was changed; try again when the Pack is quiet.`)
   }
 
-  async function apply(from: string, to: string) {
+  async function install() {
+    const [cmd, args] = o.install ?? ['npm', ['ci', '--include=dev', '--no-audit', '--no-fund']]
+    return run(cmd, args, 15 * 60_000, 6_000, o.repo, env)
+  }
+
+  async function apply(from: string, to: string, dependencies: boolean) {
     const step = (s: string) => {
       if (state.running) state.running.step = s
     }
@@ -198,6 +204,11 @@ export function serverUpdates(o: Options) {
       if (await git(['status', '--porcelain', '--untracked-files=no'])) throw Error('The live checkout has uncommitted changes.')
       await git(['merge', '--ff-only', to])
       moved = true
+      if (dependencies) {
+        step('Installing packages')
+        const installed = await install()
+        if (installed.code !== 0) throw Error('Installing packages failed:\n' + installed.output.slice(-2000))
+      }
       step('Building')
       const [cmd, args] = o.build ?? ['npm', ['run', 'build']]
       const built = await run(cmd, args, 15 * 60_000, 6_000, o.repo, env)
@@ -221,6 +232,8 @@ export function serverUpdates(o: Options) {
       if (moved) {
         try {
           await git(['reset', '--hard', from])
+          const restored = dependencies ? await install() : undefined
+          if (restored && restored.code !== 0) error += '\nReinstalling the previous packages failed:\n' + restored.output.slice(-1000)
           const [cmd, args] = o.build ?? ['npm', ['run', 'build']]
           const rebuilt = await run(cmd, args, 15 * 60_000, 2_000, o.repo, env)
           error += rebuilt.code === 0 ? `\nThe live checkout is back on ${from.slice(0, 7)}.` : `\nThe checkout is back on ${from.slice(0, 7)}, but rebuilding it failed too.`
@@ -242,11 +255,10 @@ export function serverUpdates(o: Options) {
     if (!s.contained) throw Error(`The live server runs ${s.commit!.slice(0, 7)}, which is not on ${upstream}. Merge it into ${branch} first so nothing deployed is lost.`)
     if (s.dirty) throw Error('The live checkout has uncommitted changes.')
     if (!s.behind) throw Error(`The live server already runs the latest ${branch}.`)
-    if (s.dependencies) throw Error(`This update changes dependencies. Run \`npm ci\` in ${o.repo}, then update again.`)
     const from = s.commit!, to = s.latest!
     state.running = { from, to, started: Date.now(), step: 'Starting' }
     log('update.start', { from: from.slice(0, 7), to: to.slice(0, 7) })
-    const done = apply(from, to)
+    const done = apply(from, to, s.dependencies)
     return { status: status(), done }
   }
 

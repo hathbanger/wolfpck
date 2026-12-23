@@ -28,8 +28,8 @@ function fixture(t: test.TestContext) {
   const drains: string[] = []
   let restarts = 0
   const colds: boolean[] = []
-  const make = (build: [string, string[]] = ['true', []], ready = true, replace?: () => Promise<void>) => serverUpdates({
-    repo: live, root, supervised: () => true, restart: ({ cold }) => { restarts++; colds.push(cold); return replace?.() }, poll: 5, drainTimeout: 200, build,
+  const make = (build: [string, string[]] = ['true', []], ready = true, replace?: () => Promise<void>, install: [string, string[]] = ['false', []]) => serverUpdates({
+    repo: live, root, supervised: () => true, restart: ({ cold }) => { restarts++; colds.push(cold); return replace?.() }, poll: 5, drainTimeout: 200, build, install,
     command: async (_action, args) => { drains.push(String(args.mode)); return { ready, active: ready ? 0 : 1, expires: 1 } },
   })
   return { live, root, commit, make, drains, colds, restarts: () => restarts }
@@ -125,7 +125,7 @@ test('runs private/deploy.mjs after the build with the server root, and a failin
   assert.equal(f.drains.at(-1), 'cancel')
 })
 
-test('refuses when live has commits main lacks, is dirty, changes dependencies or work does not finish', async (t) => {
+test('refuses when live has commits main lacks, is dirty or work does not finish', async (t) => {
   const f = fixture(t)
   writeFileSync(join(f.live, 'local.txt'), 'x')
   git(f.live, 'add', '.'); git(f.live, '-c', 'user.name=t', 'commit', '-qm', 'live only')
@@ -135,8 +135,6 @@ test('refuses when live has commits main lacks, is dirty, changes dependencies o
   writeFileSync(join(f.live, 'a.txt'), 'dirty')
   await assert.rejects(f.make().start(), /uncommitted/)
   git(f.live, 'checkout', '-q', '--', 'a.txt')
-  f.commit('package-lock.json', '{}', 'Bump deps')
-  await assert.rejects(f.make().start(), /npm ci/)
   git(f.live, 'fetch', '-q', 'origin')
   git(f.live, 'checkout', '-q', '--detach', 'origin/main')
   f.commit('c.txt', '3', 'Add c')
@@ -180,7 +178,7 @@ test('the installation hook runs once per private tree at startup, skips without
   assert.equal(lines.length, 2)
 })
 
-test('a root version-only release can update through the drain while other package edits remain blocked', async t => {
+test('a root version-only release skips the package install while other package edits need it', async t => {
   const f = fixture(t)
   const manifest = (version: string, dependency = '1.0.0') => JSON.stringify({
     name: 'wolfpack', version, dependencies: { example: dependency }, scripts: { build: 'true' },
@@ -206,10 +204,41 @@ test('a root version-only release can update through the drain while other packa
   f.commit('package.json', manifest('0.2.1', '2.0.0'), 'Change dependency')
   f.commit('package-lock.json', lock('0.2.1', '2.0.0'), 'Change locked dependency')
   assert.equal((await u.check()).dependencies, true)
-  await assert.rejects(u.start(), /npm ci/)
 })
 
-test('inconsistent release metadata and other manifest or lock changes remain blocked', async t => {
+test('changed packages are installed before the build, and a failure puts the previous ones back', async t => {
+  const f = fixture(t)
+  f.commit('package-lock.json', '{"packages":"old"}', 'Initial lock')
+  git(f.live, 'fetch', '-q', 'origin')
+  git(f.live, 'checkout', '-q', '--detach', 'origin/main')
+  const from = git(f.live, 'rev-parse', 'HEAD')
+  const installed = join(f.live, '..', 'installed'), log = join(f.live, '..', 'log')
+  const install: [string, string[]] = ['sh', ['-c', `cp package-lock.json "${installed}" && echo install >> "${log}"`]]
+  const build: [string, string[]] = ['sh', ['-c', `cmp package-lock.json "${installed}" && echo build >> "${log}"`]]
+  const to = f.commit('package-lock.json', '{"packages":"new"}', 'Bump packages')
+
+  const broken = f.make(['sh', ['-c', 'grep -q old package-lock.json']], true, undefined, install)
+  await (await broken.start()).done
+  assert.match(broken.status().last!.error!, /build failed[\s\S]*back on/)
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), from)
+  assert.match(readFileSync(installed, 'utf8'), /old/)
+  assert.equal(f.restarts(), 0)
+
+  const offline = f.make(build, true, undefined, ['sh', ['-c', 'grep -q old package-lock.json']])
+  await (await offline.start()).done
+  assert.match(offline.status().last!.error!, /Installing packages failed/)
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), from)
+
+  writeFileSync(log, '')
+  const u = f.make(build, true, undefined, install)
+  await (await u.start()).done
+  assert.equal(u.status().last?.ok, true)
+  assert.equal(git(f.live, 'rev-parse', 'HEAD'), to)
+  assert.equal(readFileSync(log, 'utf8'), 'install\nbuild\n')
+  assert.equal(f.restarts(), 1)
+})
+
+test('inconsistent release metadata and other manifest or lock changes need a package install', async t => {
   const f = fixture(t)
   const originalManifest = { name: 'wolfpack', version: '0.1.1', scripts: { build: 'true' } }
   const originalLock = {
