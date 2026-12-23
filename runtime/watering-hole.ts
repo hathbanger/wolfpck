@@ -6,7 +6,7 @@ import {trackConversationWork} from './conversation-work.ts'
 import {scrub} from './credential-redaction.ts'
 import {pageRevision} from './page-work.ts'
 import {deliverFollowUp,holdFollowUp,openWork,waitingFollowUps,type FollowUp} from './watering-followups.ts'
-import {recordRoomJob,startablePost} from './watering-work.ts'
+import {recordRoomJob,roomJobs,shareRoomResult,startablePost,workAhead} from './watering-work.ts'
 import {pageAccessFor,pageLinks,publishPage,revokePage} from './pages.ts'
 
 export const wateringSchema=`
@@ -35,14 +35,17 @@ export function wateringHoleFor(p:Pack,page:string,member:string) {
   return true
 }
 
+const agentName=z.string().trim().min(1).max(80)
+
 const operation=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('open')}),
   z.strictObject({action:z.literal('status')}),
   z.strictObject({action:z.literal('close'),page:z.string().regex(/^[0-9a-f]{48}$/)}),
   z.strictObject({action:z.literal('read'),task:z.uuid()}),
-  z.strictObject({action:z.literal('send'),key:z.uuid(),task:z.uuid().optional(),now:z.boolean().optional(),
+  z.strictObject({action:z.literal('share'),task:z.uuid()}),
+  z.strictObject({action:z.literal('send'),key:z.uuid(),task:z.uuid().optional(),now:z.boolean().optional(),to:agentName.optional(),
     as:z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/),text:z.string().trim().min(1).max(8000)}),
-  z.strictObject({action:z.literal('start'),key:z.uuid(),post:z.string().regex(/^[0-9a-f]{64}$/),
+  z.strictObject({action:z.literal('start'),key:z.uuid(),post:z.string().regex(/^[0-9a-f]{64}$/),to:agentName.optional(),
     as:z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/),text:z.string().trim().min(1).max(2000)}),
 ])
 
@@ -64,7 +67,7 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
     }
     if (!current && op.action==='status') return {open:false}
     if (!current && op.action!=='open') throw Error('This Pack’s Watering Hole is closed')
-    const alpha=packAlphaContacts(p).alpha
+    const {alpha,contacts}=packAlphaContacts(p)
     if (!alpha || expected && expected.toLowerCase()!==alpha.name.toLowerCase())
       throw Error('Check the current Pack Alpha')
     const {member,thread,name}=alpha
@@ -83,30 +86,41 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       return {open:true,page,url:pageLinks(page,base).url,alpha:name,member,thread,currentAlpha}
     }
     wateringHoleFor(p,page,member)
+    if (op.action==='share') {
+      const job=[...roomJobs(p,page,true).values()].find(job=>job.task===op.task)
+      if (!job?.version) throw Error('This room has no finished result for that assignment')
+      shareRoomResult(p,page,op.task,String(job.version))
+      return {page,task:op.task,shared:true}
+    }
     if (op.action==='read') {
-      const delivered=p.rows(`select d.task,d.event,d.revision,t.state,w.applied,w.revision currentRevision,
-          (select json_extract(e.body,'$.text') from events e where e.task=d.task and e.thread=? and e.author=?
+      const delivered=p.rows(`select d.task,d.event,d.revision,t.state,t.thread,t.owner,a.name agent,w.applied,w.revision currentRevision,
+          (select json_extract(e.body,'$.text') from events e where e.task=d.task and e.thread=t.thread and e.author=t.owner
             and e.kind='text' and e.rowid>(select rowid from events where id=d.event)
             and not exists(select 1 from hidden_messages m where m.event=e.id) order by rowid desc limit 1) reply
-        from watering_deliveries d join tasks t on t.id=d.task join conversation_work w on w.task=d.task
-        where d.page=? and d.sender=? and d.task=? order by d.rowid desc limit 1`,thread,member,page,sender,op.task)[0]
+        from watering_deliveries d join tasks t on t.id=d.task join agents a on a.id=t.owner join conversation_work w on w.task=d.task
+        where d.page=? and d.sender=? and d.task=? order by d.rowid desc limit 1`,page,sender,op.task)[0]
       const held=p.rows(`select request,case when failed is null then 'waiting' else 'failed' end state,failed error
         from watering_followups where task=? and page=? and sender=? order by rowid`,op.task,page,sender)
         .map(({error,...item})=>({...item,...(error && {error})}))
       if (!delivered && !held.length) throw Error('Assignment unavailable')
-      const row=delivered ?? {...p.one('select id task,state from tasks where id=?',op.task),reply:null}
-      return {alpha:name,thread,...row,openWork:openWork(p,op.task),...(held.length && {followUps:held})}
+      const {owner,...row}=delivered ?? {...p.one('select t.id task,t.state,t.thread,t.owner,a.name agent from tasks t join agents a on a.id=t.owner where t.id=?',op.task),reply:null}
+      const ahead=workAhead(p,op.task)
+      return {alpha:name,...row,openWork:openWork(p,op.task),...(ahead && {ahead}),...(held.length && {followUps:held})}
     }
     if (scrub(op.text)!==op.text) throw Error('Remove sensitive material before sending')
-    const payload=createHash('sha256').update(JSON.stringify([op.as,op.text,op.action==='send' ? op.task : 'start:'+op.post])).digest('hex')
+    const payload=createHash('sha256').update(JSON.stringify([op.as,op.text,op.action==='send' ? op.task : 'start:'+op.post,...(op.to ? [op.to.toLowerCase()] : [])])).digest('hex')
     const prior=p.rows('select * from watering_deliveries where request=?',op.key)[0]
-    const receipt=(task:string,event:string,revision:number)=>({page,thread,alpha:name,request:op.key,task,event,revision})
+    const doer=(task:string)=>p.one('select t.thread,a.name agent from tasks t join agents a on a.id=t.owner where t.id=?',task) as {thread:string;agent:string}
+    const receipt=(task:string,event:string,revision:number)=>{
+      const ahead=workAhead(p,task)
+      return {page,alpha:name,...doer(task),request:op.key,task,event,revision,...(ahead && {ahead})}
+    }
     if (prior) {
       if (prior.sender!==sender || prior.page!==page || prior.payload!==payload) throw Error('Request changed')
       return receipt(prior.task,prior.event,prior.revision)
     }
     const held=p.rows('select * from watering_followups where request=?',op.key)[0] as (FollowUp & {failed:string|null}) | undefined
-    const waitingReceipt=(task:string)=>({page,thread,alpha:name,request:op.key,task,waiting:true})
+    const waitingReceipt=(task:string)=>({page,alpha:name,...doer(task),request:op.key,task,waiting:true})
     const deliverNow=(task:string)=>{
       for (const row of waitingFollowUps(p,task)) deliverFollowUp(p,row)
       const row=p.one('select event,revision from watering_deliveries where request=?',op.key)
@@ -124,25 +138,31 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       startablePost(p,page,member,pageRevision(body,member),op.post)
     }
     if (task) {
+      if (op.to) throw Error('A follow-up goes to the agent already doing the work')
+      const own=p.rows(`select t.thread,t.owner member from tasks t where t.id=? and exists(
+        select 1 from watering_deliveries d where d.task=t.id and d.page=? and d.sender=?)`,task,page,sender)[0] ?? {thread,member}
       // Only resume this operator’s own submissions or a pre-existing, explicitly
       // named operator assignment in the same Alpha's personal chat.
       const work=p.one(`select t.state,w.revision,json_extract(e.body,'$.operator') label
         from conversation_work w join tasks t on t.id=w.task join events e on e.id=w.origin
         where t.id=? and t.thread=? and t.owner=? and t.parent is null and e.author='owner'
           and json_extract(e.body,'$.lane')='operator' and not exists(select 1 from hidden_messages where event=e.id)`,
-        task,thread,member)
+        task,own.thread,own.member)
       const first=p.rows('select sender,page from watering_deliveries where task=? order by rowid limit 1',task)[0] ??
         p.rows('select sender,page from watering_followups where task=? order by rowid limit 1',task)[0]
       if (first ? first.sender!==sender || first.page!==page : work.label!==op.as)
         throw Error('Use the original assignment and operator')
-      holdFollowUp(p,{request:op.key,page,sender,payload,task,thread,member,operator,text:op.text})
+      holdFollowUp(p,{request:op.key,page,sender,payload,task,thread:own.thread,member:own.member,operator,text:op.text})
       return op.action==='send' && op.now || !openWork(p,task) ? deliverNow(task) : waitingReceipt(task)
     } else {
+      const named=op.to ? contacts.filter(agent=>agent.member===op.to || agent.name.toLowerCase()===op.to!.toLowerCase()) : [alpha]
+      if (named.length!==1) throw Error(`Choose one agent from this Pack: ${contacts.map(agent=>agent.name).join(', ')}`)
+      const worker=named[0]
       const root=randomUUID()
       p.run('insert into roots(id,objective) values(?,?)',root,op.text)
-      const task=p.task(root,member,thread,op.text)
-      const event=p.event(thread,task,'owner','text',{text:op.text,lane:'operator',operator,wateringHole:true})
-      trackConversationWork(p,thread,task,op.text,event)
+      const task=p.task(root,worker.member,worker.thread,op.text)
+      const event=p.event(worker.thread,task,'owner','text',{text:op.text,lane:'operator',operator,wateringHole:true})
+      trackConversationWork(p,worker.thread,task,op.text,event)
       const {revision}=p.one('select revision from conversation_work where task=?',task)
       if (op.action==='start') recordRoomJob(p,{page,post:op.post,task,starter:'Operator · '+op.as,instruction:op.text})
       p.run('insert into watering_deliveries values(?,?,?,?,?,?,?,?)',op.key,page,sender,payload,task,event,revision,Date.now())

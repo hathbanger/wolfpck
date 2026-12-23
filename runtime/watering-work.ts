@@ -103,6 +103,16 @@ export function shareRoomResult(p: Pack, page: string, task: string, version: st
   )
 }
 
+/** Jobs the same agent must finish before this one starts. Agents work on one assignment at a time. */
+export function workAhead(p: Pack, task: string): number {
+  return p.one(
+    `select count(*) n from tasks mine join tasks other on other.owner=mine.owner and other.root!=mine.root
+      where mine.id=? and mine.state='queued'
+        and (other.state='running' or other.state='queued' and other.rowid<mine.rowid)`,
+    task,
+  ).n
+}
+
 /** Whether anyone besides the owner can open this room. */
 export function roomHasReaders(p: Pack, page: string) {
   const access = pageAccessFor(p, page)
@@ -130,11 +140,11 @@ export function roomOwnerUpdates(p: Pack, page: string) {
      ), transitions as (
        select e.seq, e.id, e.at, j.instruction, case e.kind
          when 'started' then 'Started work'
-         when 'failed' then 'Work blocked. Review the assignment in the Alpha’s chat.'
+         when 'failed' then 'Work blocked. Review the assignment in the agent’s chat.'
          when 'interrupted' then coalesce(json_extract(e.payload,'$.detail'), 'Work interrupted')
          when 'cancelled' then 'Work stopped'
          when 'completed' then 'Work finished'
-         else 'Work failed. Review the assignment in the Alpha’s chat.' end text
+         else 'Work failed. Review the assignment in the agent’s chat.' end text
        from jobs j join conversation_work_events e using(task)
        where (e.kind in ('started','failed','interrupted','cancelled','completed')
            or e.kind='progress' and json_extract(e.payload,'$.state')='failed')

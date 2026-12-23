@@ -18,6 +18,7 @@ export type PackFlags = AgentFlags & {
   group?: string
   wait?: boolean
   now?: boolean
+  to?: string
   watch?: boolean
   timeout?: string
   kind?: string
@@ -458,18 +459,19 @@ export async function runPackCommand(client: Client, name: string, argv: string[
   }
   if (name === 'watering-hole') {
     const [action,ref,...extra]=argv
-    if (extra.length || !['open','status','close','read','say','consult','send','start'].includes(action) ||
-        (['open','status','say'].includes(action) && ref) || (['close','consult','start'].includes(action) && !ref))
-      throw Error('Use watering-hole open, status, close <page>, read [task], say --text <message>, consult <pack> --text <message>, send [task] --text <message>, or start <post> --text <request>')
+    if (extra.length || !['open','status','close','read','say','consult','send','start','share'].includes(action) ||
+        (['open','status','say'].includes(action) && ref) || (['close','consult','start','share'].includes(action) && !ref) || (flags.to && !(action==='start' || action==='send' && !ref)))
+      throw Error('Use watering-hole open, status, close <page>, read [task], say --text <message>, consult <pack> --text <message>, send [task] --text <message>, start <post> --text <request>, or share <task>. Use --to <agent> with a new send or start')
     const packs=await command(call,'packs',{})
     const pack=resolvePack(packs,flags.pack)
     const operation=action==='send' || action==='say' || action==='consult' || action==='start'
-      ? {action,...(action==='consult' ? {pack:resolvePack(packs,ref).id}  : action==='start' ? {post:ref} : {...(ref && {task:ref}),...(flags.now && {now:true})}),as:operatorFlag(flags),text:readValue(flags.text,'text'),key:flags.request ?? randomUUID()}
-      : action==='close' ? {action,page:ref} : action==='read' && ref ? {action,task:ref} : {action}
+      ? {action,...(action==='consult' ? {pack:resolvePack(packs,ref).id}  : action==='start' ? {post:ref} : {...(ref && {task:ref}),...(flags.now && {now:true})}),...(flags.to && {to:flags.to}),as:operatorFlag(flags),text:readValue(flags.text,'text'),key:flags.request ?? randomUUID()}
+      : action==='close' ? {action,page:ref} : (action==='read' || action==='share') && ref ? {action,task:ref} : {action}
     const result=action==='say' || action==='consult' ? await postToRoom(call,pack.id,flags.agent,operation)
       : action==='send' || action==='start' ? await deliverAssignment(call,pack.id,flags.agent,operation)
       : await command(call,'wateringHole',{pack:pack.id,expected:flags.agent,operation},60000)
     const assignment=['send','start','read'].includes(action) ? result.task as string|undefined : undefined
+    if (assignment && result.ahead) console.error(`${result.agent} has ${result.ahead} ${result.ahead===1 ? 'job' : 'jobs'} to finish first.${action==='read' ? '' : ' To start sooner, cancel this one and send it to a teammate with --to <agent>.'}`)
     if (flags.wait && assignment) return waitForAssignment(call,pack.id,flags,assignment,action==='read' ? undefined : result.request)
     console.log(JSON.stringify(result,null,flags.json ? 0 : 2))
     return 0
