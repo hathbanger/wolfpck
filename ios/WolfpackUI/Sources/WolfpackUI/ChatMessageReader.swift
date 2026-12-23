@@ -139,7 +139,7 @@ struct ChatMessageReader: View {
                     if message.author?.isOutsideAgent == true { OutsideAgentBadge(palette: palette) }
                 }
                 if let date = message.timestamp {
-                    Text(date.formatted(date: .abbreviated, time: .shortened))
+                    Text(WolfpackDate.label(date))
                         .font(WolfpackType.font(12, relativeTo: .caption))
                         .foregroundStyle(palette.quiet)
                         .lineLimit(2)

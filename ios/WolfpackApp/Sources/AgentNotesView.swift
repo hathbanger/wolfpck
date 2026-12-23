@@ -326,7 +326,7 @@ struct AgentNotesView: View {
     }
 
     private func date(_ milliseconds: Double) -> String {
-        Date(timeIntervalSince1970: milliseconds / 1000).formatted(date: .abbreviated, time: .shortened)
+        WolfpackDate.label(Date(timeIntervalSince1970: milliseconds / 1000))
     }
 
     private func back() {

@@ -156,7 +156,7 @@ struct PackNetworkView: View {
                     .foregroundStyle(item.isMoving && !unavailable ? palette.accent : palette.quiet)
                 if item.tries > 1 { Text("· \(item.tries) attempts") }
                 Spacer(minLength: 0)
-                if let date = item.date { Text(date, style: .time).monospacedDigit() }
+                if let date = item.date { Text(WolfpackDate.label(date, .message)).monospacedDigit() }
             }
             .font(WolfpackType.font(12, relativeTo: .caption))
             .foregroundStyle(palette.quiet)

@@ -44,7 +44,7 @@ struct RunningWorkCard: View {
                         .symbolEffect(.variableColor.iterative, isActive: active && !reduceMotion && item.state == "running")
                         .foregroundStyle(accent).accessibilityHidden(true)
                     Text(queued ? "Queued" : (item.state == "claimed" ? "Starting" : "Working"))
-                    if item.at > 0 { Text("·"); Text(item.date.formatted(.relative(presentation: .named))) }
+                    if item.at > 0 { Text("·"); Text(WolfpackDate.label(item.date)) }
                 }.font(.caption).foregroundStyle(palette.quiet)
             }
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())

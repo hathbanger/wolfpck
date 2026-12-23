@@ -209,7 +209,7 @@ struct PackInboxView: View {
     }
 
     private func metadata(_ item: PackInbox.Item, member: WolfpackMember?) -> String {
-        [member?.name, item.source.rawValue, item.date.formatted(date: .abbreviated, time: .omitted)]
+        [member?.name, item.source.rawValue, WolfpackDate.label(item.date, .day)]
             .compactMap { $0 }.joined(separator: " · ")
     }
 

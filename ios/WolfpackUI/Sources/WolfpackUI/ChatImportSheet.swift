@@ -204,7 +204,7 @@ struct ChatImportSheet<More: View>: View {
                         else { problem = WolfpackChatAttachment.ImportError.tooMany.localizedDescription }
                     } label: { MediaThumbnail(asset: asset, index: index, tint: tint) }
                     .accessibilityLabel(asset.mediaType == .video ? "Video" : "Photo")
-                    .accessibilityValue(index.map { "Selected \($0 + 1)" } ?? asset.creationDate?.formatted() ?? "")
+                    .accessibilityValue(index.map { "Selected \($0 + 1)" } ?? asset.creationDate.map { WolfpackDate.label($0) } ?? "")
                     .accessibilityAddTraits(index == nil ? [] : .isSelected)
                 }
                 if permission == .notDetermined || permission == .limited {

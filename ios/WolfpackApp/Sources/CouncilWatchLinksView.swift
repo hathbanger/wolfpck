@@ -56,9 +56,9 @@ struct CouncilWatchLinksView: View {
                     if links.isEmpty { style.caption("No active watch links.") }
                     ForEach(links) { link in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(link.createdAt.formatted(date: .abbreviated, time: .shortened))
+                            Text(WolfpackDate.label(link.createdAt))
                             if let expiry = link.expiresAt {
-                                style.caption("Expires " + expiry.formatted(date: .abbreviated, time: .shortened))
+                                style.caption("Expires " + WolfpackDate.label(expiry, inSentence: true))
                             } else {
                                 style.caption("No expiry")
                             }

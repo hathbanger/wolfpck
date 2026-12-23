@@ -191,7 +191,7 @@ private struct ExternalTranscriptView: View {
                     Text("Delivery unverified").font(.caption).foregroundStyle(palette.quiet)
                 }
                 if let at = message.at {
-                    Text(Date(timeIntervalSince1970: at / 1000).formatted(date: .abbreviated, time: .shortened))
+                    Text(WolfpackDate.label(Date(timeIntervalSince1970: at / 1000)))
                         .font(.caption).foregroundStyle(palette.quiet)
                 }
             }

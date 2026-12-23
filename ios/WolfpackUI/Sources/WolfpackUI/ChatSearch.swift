@@ -1,3 +1,4 @@
+import WolfpackKit
 import SwiftUI
 
 public struct WolfpackPackChatSearch {
@@ -309,11 +310,7 @@ struct ChatSearch: View {
             Text("in " + chat.name)
         }
         if let date = match.date {
-            if Calendar.current.isDateInToday(date) {
-                Text(date, style: .time)
-            } else {
-                Text(date.formatted(date: .abbreviated, time: .omitted))
-            }
+            Text(WolfpackDate.label(date, .compact))
         }
     }
 

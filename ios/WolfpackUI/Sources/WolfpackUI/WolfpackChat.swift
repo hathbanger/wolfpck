@@ -2170,7 +2170,7 @@ public struct WolfpackChat: View {
             if let author { face(author, size: 19) }
             Text(author?.name ?? "You").fontWeight(.semibold)
             if author?.isOutsideAgent == true { OutsideAgentBadge(palette: palette) }
-            if let timestamp { Text(timestamp, style: .time) }
+            if let timestamp { Text(WolfpackDate.label(timestamp, .message)) }
             if saved {
                 Image(systemName: "bookmark.fill")
                     .foregroundStyle(palette.accent)

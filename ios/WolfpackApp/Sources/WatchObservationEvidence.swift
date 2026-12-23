@@ -146,7 +146,7 @@ struct WatchObservationEvidence: View {
                             let date = (try? Date.ISO8601FormatStyle().parse(entry.at)) ??
                                 (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(entry.at))
                             let author = entry.author.isEmpty ? nil : "@" + entry.author
-                            let detail = [author, date?.formatted(.relative(presentation: .named))].compactMap { $0 }
+                            let detail = [author, date.map { WolfpackDate.label($0) }].compactMap { $0 }
                             if !detail.isEmpty { Text(detail.joined(separator: " · ")) }
                         }
                         Spacer(minLength: 0)

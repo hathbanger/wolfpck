@@ -269,7 +269,7 @@ struct CommandCenterHomeView: View {
                     Text(row.packName + " · " + row.reporter)
                         .font(WolfpackType.font(14, relativeTo: .subheadline))
                         .foregroundStyle(palette.quiet)
-                    Text((row.kind == "sentry.resolved" ? "Sentry resolved" : "Verified") + " · " + row.date.formatted(.relative(presentation: .named)))
+                    Text((row.kind == "sentry.resolved" ? "Sentry resolved" : "Verified") + " · " + WolfpackDate.label(row.date))
                         .font(WolfpackType.font(12, relativeTo: .caption, weight: .medium))
                         .foregroundStyle(palette.quiet)
                 }
@@ -303,7 +303,7 @@ struct CommandCenterHomeView: View {
                         Text(detail).font(WolfpackType.font(14, relativeTo: .subheadline))
                             .foregroundStyle(palette.quiet)
                     }
-                    Text(date.map { state + " · " + $0.formatted(.relative(presentation: .named)) } ?? state)
+                    Text(date.map { state + " · " + WolfpackDate.label($0) } ?? state)
                         .font(WolfpackType.font(12, relativeTo: .caption, weight: .medium))
                         .foregroundStyle(palette.quiet)
                 }
@@ -354,13 +354,13 @@ struct CommandCenterHomeView: View {
                     Text(usd(costs.pool.runRateDaily) + " / day · " + usd(costs.pool.cashFundingMonthly) + " funding / mo")
                         .font(.caption).foregroundStyle(palette.quiet)
                     HStack(alignment: .top) {
-                        costMetric("Paid · 30d", usd(costs.pool.cash30))
-                        costMetric("Prepaid · 30d", usd(costs.pool.prepaid30))
+                        costMetric("Paid · 30 days", usd(costs.pool.cash30))
+                        costMetric("Prepaid · 30 days", usd(costs.pool.prepaid30))
                     }
                 } else { empty("Add cost entries in the desktop console.") }
                 if let usage = costs.cloudUsage {
                     Divider()
-                    Text("Fly · \(usage.month) UTC")
+                    Text(WolfpackDate.billingMonth(usage.month).map { "Fly · " + $0 + " (UTC)" } ?? "Fly usage")
                         .font(.subheadline.weight(.semibold))
                     ForEach(usage.rows, id: \.scope) { row in
                         let label = row.scope == "organization" ? "Wolfpack org" : "Personal trial app"
@@ -371,7 +371,7 @@ struct CommandCenterHomeView: View {
                             Text(amount).monospacedDigit()
                         }.font(.subheadline)
                         if let checked = row.checked {
-                            Text("Before credits · " + Date(timeIntervalSince1970: checked / 1000).formatted())
+                            Text("Before credits · " + WolfpackDate.label(Date(timeIntervalSince1970: checked / 1000)))
                                 .font(.caption).foregroundStyle(palette.quiet)
                         }
                     }
@@ -385,8 +385,8 @@ struct CommandCenterHomeView: View {
                 }
                 if let evidence = costs.evidence {
                     HStack(alignment: .top) {
-                        costMetric("API reference · 7d", usd(evidence.coverage.current.apiReferenceUsd))
-                        costMetric("Previous 7d", usd(evidence.coverage.previous.apiReferenceUsd))
+                        costMetric("API reference · 7 days", usd(evidence.coverage.current.apiReferenceUsd))
+                        costMetric("Previous 7 days", usd(evidence.coverage.previous.apiReferenceUsd))
                     }
                     if let cohort = evidence.cohorts?.first, let sample = cohort.current {
                         Text("\(cohort.member) · p50 \(latency(sample.p50Ms)) · p90 \(latency(sample.p90Ms)) · \(sample.failed) failed · \(sample.measured)/\(sample.calls) measured")
@@ -417,11 +417,11 @@ struct CommandCenterHomeView: View {
                 if let error = costs.evidenceError { empty(error) }
                 DisclosureGroup("Cost details", isExpanded: $costDetails) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Operating rate 7d ago: " + usd(costs.priorPool.runRateMonthly))
+                        Text("Operating rate 7 days ago: " + usd(costs.priorPool.runRateMonthly))
                         Text("Attributed to Wolfpack: " + usd(costs.attributed.runRateMonthly) + " / mo")
                         Text("Unallocated: " + usd(costs.unallocated.runRateMonthly) + " / mo")
                         Text("Monthly estimates: " + usd(costs.pool.estimateMonthly))
-                        Text("Reported model charges · 7d: " + usd(costs.evidence?.coverage.current.reportedUsd))
+                        Text("Reported model charges · 7 days: " + usd(costs.evidence?.coverage.current.reportedUsd))
                         ForEach(Array(costs.missing.enumerated()), id: \.offset) { _, item in Text(item) }
                     }.font(.caption).foregroundStyle(palette.quiet).frame(maxWidth: .infinity, alignment: .leading)
                 }.font(.subheadline)

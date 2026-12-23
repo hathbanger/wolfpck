@@ -63,7 +63,7 @@ struct RecentReportsView: View {
                     let run = runs[i]
                     VStack(alignment: .leading) {
                         Text((run.kind == "start" ? "Plan review" : "Code changes") + " · " + run.state.replacingOccurrences(of: "_", with: " ").capitalized)
-                        Text(run.lead + " · " + Date(timeIntervalSince1970: run.at / 1000).formatted(date: .abbreviated, time: .shortened))
+                        Text(run.lead + " · " + WolfpackDate.label(Date(timeIntervalSince1970: run.at / 1000)))
                             .font(.caption).foregroundStyle(.secondary)
                         if let update = run.lastUpdate {
                             Text(update).font(.subheadline).textSelection(.enabled).padding(.top, 4)
@@ -123,7 +123,7 @@ struct RecentReportsView: View {
             Text(report.title).lineLimit(3).font(.headline).foregroundStyle(palette.ink)
             Text(report.author + " · " + report.packName).font(.subheadline).foregroundStyle(palette.quiet)
             HStack {
-                Text(Date(timeIntervalSince1970: report.at / 1000), style: .date)
+                Text(WolfpackDate.label(Date(timeIntervalSince1970: report.at / 1000), .day))
                 if let views = report.viewCount {
                     Text(views.formatted() + (views == 1 ? " view" : " views")).monospacedDigit()
                 }

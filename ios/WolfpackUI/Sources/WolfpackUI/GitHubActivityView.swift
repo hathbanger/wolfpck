@@ -1,3 +1,4 @@
+import WolfpackKit
 import SwiftUI
 
 public struct GitHubActivityCard: Equatable, Sendable {
@@ -174,7 +175,7 @@ private struct GitHubActivityRow: View {
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: row.state)
                 }
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                Text(row.date.formatted(date: showsDetail ? .abbreviated : .omitted, time: .shortened))
+                Text(WolfpackDate.label(row.date, showsDetail ? .timestamp : .message))
                     .font(WolfpackType.font(12, relativeTo: .caption))
                     .foregroundStyle(palette.quiet)
                     .monospacedDigit()

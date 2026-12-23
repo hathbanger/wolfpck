@@ -118,7 +118,7 @@ struct IssueReader: View {
                 .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
                 style.heading(issue.title, size: 23)
                 if let author = issue.author { style.caption("Opened by " + author.login) }
-                if let updated = issue.updated { style.caption("Updated " + updated.formatted(.dateTime.month(.abbreviated).day().hour().minute())) }
+                if let updated = issue.updated { style.caption("Updated " + WolfpackDate.label(updated, inSentence: true)) }
                 if !issue.labels.nodes.isEmpty { style.caption("Labels · " + issue.labels.nodes.map(\.name).joined(separator: ", ")) }
                 if !issue.assignees.nodes.isEmpty { style.caption("Assigned · " + issue.assignees.nodes.map(\.login).joined(separator: ", ")) }
                 if let milestone = issue.milestone { style.caption("Milestone · " + milestone.title) }
@@ -150,7 +150,7 @@ struct IssueReader: View {
                     ForEach(comments) { comment in
                         VStack(alignment: .leading, spacing: 7) {
                             let name = comment.author?.login ?? "GitHub user"
-                            style.caption(name + (comment.date.map { " · " + $0.formatted(.dateTime.month(.abbreviated).day()) } ?? ""))
+                            style.caption(name + (comment.date.map { " · " + WolfpackDate.label($0, .day) } ?? ""))
                             LibraryText(source: RepositoryIssueDetail.displayBody(comment.body), palette: style.palette,
                                         baseURL: issue.url(in: repository))
                                 .textSelection(.enabled)

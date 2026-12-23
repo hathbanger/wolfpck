@@ -289,7 +289,7 @@ struct LibraryGardenView: View {
         case "degraded": "Partially indexed"
         case "stale": "Index needs refreshing"
         case _ where index.updated > 0:
-            "Last indexed " + Date(timeIntervalSince1970: index.updated / 1000).formatted(date: .abbreviated, time: .shortened)
+            "Last indexed " + WolfpackDate.label(Date(timeIntervalSince1970: index.updated / 1000), inSentence: true)
         default: "Awaiting first index"
         }
     }

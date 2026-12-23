@@ -1,3 +1,4 @@
+import WolfpackKit
 import SwiftUI
 
 public struct WolfpackChatDirectorySource: Sendable {
@@ -326,8 +327,7 @@ struct WolfpackChatDirectory: View {
                             .foregroundStyle(palette.accent).accessibilityHidden(true)
                     }
                     if let date = preview?.date {
-                        Text(date, format: Calendar.current.isDateInToday(date)
-                             ? .dateTime.hour().minute() : .dateTime.month(.abbreviated).day())
+                        Text(WolfpackDate.label(date, .compact))
                             .font(WolfpackType.font(11, relativeTo: .caption2).monospacedDigit())
                             .foregroundStyle(palette.quiet)
                     }

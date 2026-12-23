@@ -342,7 +342,7 @@ struct RunbookDetailView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Label(run.agent + " · " + RunbookStatus.title(run.state), systemImage: "arrow.up.right")
                             .foregroundStyle(palette.accent)
-                        Text(run.date.formatted(date: .abbreviated, time: .shortened) +
+                        Text(WolfpackDate.label(run.date) +
                              " · \(run.finishedSteps)/\(run.steps.count) steps done")
                             .font(.footnote).foregroundStyle(palette.quiet)
                     }

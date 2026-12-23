@@ -518,7 +518,7 @@ struct PackRoutinesView: View {
     }
 
     private func time(_ milliseconds: Double) -> String {
-        Date(timeIntervalSince1970: milliseconds / 1000).formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        WolfpackDate.label(Date(timeIntervalSince1970: milliseconds / 1000))
     }
 
     private func interval(_ minutes: Int) -> String {

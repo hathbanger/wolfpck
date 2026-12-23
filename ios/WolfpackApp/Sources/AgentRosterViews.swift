@@ -219,7 +219,7 @@ struct ArchivedAgentsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(agent.profile.name)
                     .font(WolfpackType.font(16, relativeTo: .headline, weight: .semibold))
-                Text(Date(timeIntervalSince1970: agent.removedAt / 1000).formatted(date: .abbreviated, time: .omitted))
+                Text(WolfpackDate.label(Date(timeIntervalSince1970: agent.removedAt / 1000), .day))
                     .font(WolfpackType.font(13, relativeTo: .footnote)).foregroundStyle(palette.quiet)
                 if let role = agent.profile.role, !role.isEmpty {
                     Text(role).lineLimit(2)

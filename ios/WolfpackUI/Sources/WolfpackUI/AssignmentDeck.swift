@@ -429,7 +429,7 @@ struct AssignmentCard: View {
                             status
                             Spacer()
                             if let started = item.progress?.startedAt {
-                                Text(started, style: .relative).foregroundStyle(palette.quiet)
+                                Text(WolfpackDate.label(started)).foregroundStyle(palette.quiet)
                             }
                         }
                         Text(item.title).font(WolfpackType.font(19, relativeTo: .title3, weight: .semibold))

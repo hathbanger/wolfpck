@@ -427,9 +427,7 @@ struct MobileHomeView: View {
             chat.sender.map { $0 + ": " + preview } ?? preview
         }
         let timestamp = chat.date.map { date in
-            Calendar.current.isDateInToday(date)
-                ? date.formatted(date: .omitted, time: .shortened)
-                : date.formatted(date: .abbreviated, time: .omitted)
+            WolfpackDate.label(date, .compact)
         }
         let spokenLabel = [chat.title, chat.packName, timestamp, preview].compactMap { $0 }.joined(separator: ", ")
         let row = ChatOpeningRow.recent(chat.id)

@@ -308,7 +308,7 @@ struct ClearTheDeckView: View {
                 HStack(spacing: 4) {
                     Text(item.fromOwner ? "Your request" : "Team request")
                     Text("·")
-                    Text(item.date, format: .relative(presentation: .named))
+                    Text(WolfpackDate.label(item.date))
                 }
                 .font(WolfpackType.font(12, relativeTo: .caption))
                 .foregroundStyle(palette.quiet)
@@ -666,7 +666,7 @@ struct ClearTheDeckView: View {
                     Text("·")
                     Text(entry.automatic ? "Cleared automatically" : "Dropped")
                     Text("·")
-                    Text(entry.date, format: .relative(presentation: .named))
+                    Text(WolfpackDate.label(entry.date))
                 }
                 .font(WolfpackType.font(12, relativeTo: .caption))
                 .foregroundStyle(palette.quiet)

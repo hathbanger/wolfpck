@@ -92,7 +92,7 @@ public struct WorkDecisionDeck: View {
             .onTapGesture(count: 2) { open(card) }
             HStack {
                 if card.at > 0 {
-                    Label(Date(timeIntervalSince1970: card.at / 1000).formatted(date: .abbreviated, time: .omitted),
+                    Label(WolfpackDate.label(Date(timeIntervalSince1970: card.at / 1000), .day),
                           systemImage: "calendar").font(.caption).foregroundStyle(palette.quiet)
                 }
                 Spacer(minLength: 0)

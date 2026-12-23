@@ -334,8 +334,8 @@ struct PackBabysittingView: View {
                 .compactMap { $0 }.joined(separator: " · ")
             if !evidence.isEmpty { Text(evidence) }
             Text("Watcher · \(watch.watcher)")
-            if watch.checked > 0 { Text("Observed \(date(watch.checked), style: .relative) ago") }
-            if let next = watch.next { Text("Next check \(date(next), style: .time)") }
+            if watch.checked > 0 { Text("Observed \(WolfpackDate.label(date(watch.checked), inSentence: true))") }
+            if let next = watch.next { Text("Next check \(WolfpackDate.label(date(next), inSentence: true))") }
             if let error = watch.error { Text(error).foregroundStyle(palette.accent) }
             if let feedback, feedback.watch == watch.id {
                 Text(feedback.text).foregroundStyle(feedback.failed ? palette.accent : palette.quiet)
