@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { slackPreviews } from './slack-format.ts'
 import { slackChannelId, slackTimestamp } from '../runtime/slack-channel.ts'
 import type { SlackReportDestination, SlackReportJob } from '../runtime/slack-report-routines.ts'
 
@@ -118,7 +119,7 @@ export function slackReportBridge({pack,reportOrigin,api,command,savedReceipt,sa
           let ts: string
           try {
             const receipt = await api('chat.postMessage',{
-              channel:destination.channel,text:'Scheduled report: '+claimed.url,unfurl_links:false,unfurl_media:false,
+              channel:destination.channel,text:'Scheduled report: '+claimed.url,...slackPreviews({text:claimed.url}),
               parse:'none',mrkdwn:false,metadata:{event_type:reportMetadata,event_payload:{slot:claimed.key}},
             })
             if (receipt.channel!==destination.channel || !receipt.ts || !slackTimestamp.safeParse(receipt.ts).success)

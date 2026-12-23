@@ -1,5 +1,6 @@
 import type { List, PhrasingContent, RootContent } from 'mdast'
 import { connectorMarkdown } from '../runtime/connector-markdown.ts'
+import { publicBase } from '../runtime/pages.ts'
 
 type Style = Partial<Record<'bold' | 'italic' | 'code' | 'strike', true>>
 type Inline = { type: 'text'; text: string; style?: Style } | { type: 'link'; text: string; url: string; style?: Style }
@@ -21,6 +22,33 @@ const section = (elements: Inline[]): Section => ({ type: 'rich_text_section', e
 const richText = (...elements: RichElement[]): RichText => ({ type: 'rich_text', elements })
 const plain = (elements: Inline[]) => elements.map(element => element.text).join('')
 const escapeSlackText = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+
+function linkUrls(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(linkUrls)
+  if (!value || typeof value !== 'object') return []
+  const node = value as Record<string, unknown>
+  return node.type === 'link' ? [String(node.url)] : Object.values(node).flatMap(linkUrls)
+}
+
+// Slack fetches every link it previews, so a preview could send private text to
+// an outside site. Only preview a message whose links are all Wolfpack Pages.
+// The Page itself decides what a signed-out reader's preview may show.
+export function slackPreviews(message: { text: string; blocks?: Block[] }) {
+  const base = publicBase()
+  const isPage = (url: string) => url.startsWith(base + '/p/') && /^[a-f0-9]{48}$/.test(url.slice(base.length + 3))
+  let preview = false
+  if (base.startsWith('https://')) {
+    if (message.blocks) {
+      const urls = linkUrls(message.blocks)
+      preview = urls.length > 0 && urls.every(isPage)
+    } else {
+      // Slack also links bare domains in plain text, so any other dotted name keeps previews off.
+      const words = message.text.split(/[\s()[\]]+/).map((word) => word.replace(/[.,;:!?]+$/, ''))
+      preview = words.some(isPage) && words.every((word) => isPage(word) || !/:\/\/|[^\s.]\.[^\s.]/.test(word))
+    }
+  }
+  return { unfurl_links: preview, unfurl_media: preview }
+}
 
 function* splitInline(elements: Inline[]) {
   let chunk: Inline[] = [], length = 0

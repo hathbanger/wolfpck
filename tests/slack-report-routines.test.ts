@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
 import { Pack } from '../runtime/store.ts'
 import { dispatchChatRoutine, routineHandoffOrigin, stopChatRoutine } from '../runtime/chat-routines.ts'
@@ -42,7 +42,7 @@ function fixture(t: TestContext) {
   return {get p() {return p}, grant, target, reset,
     reopen() {p.db.close();p=new Pack(base,id)},
     page(tick:string,at:number) {
-      const token = randomUUID().replaceAll('-','')
+      const token = randomBytes(24).toString('hex')
       const claimed = p.claim()!
       assert.equal(claimed.id,tick)
       p.run('insert into pages(token,member,task,title,body,published,revoked) values(?,?,?,?,?,?,null)',token,task.owner,tick,'Daily report','{}',at)
@@ -160,7 +160,7 @@ test('native report bridge verifies membership and reads the receiving side afte
         case 'chat.postMessage':
           assert.equal(args.thread_ts,undefined)
           assert.equal(args.text,'Scheduled report: https://reports.example/p/'+token)
-          assert.equal(args.unfurl_links,false)
+          assert.equal(args.unfurl_links,true)
           posted.push({...args,user:f.target.bot,ts:'1797692400.123456'})
           throw Error('Slack stored the report but the response was lost.')
         case 'conversations.history':

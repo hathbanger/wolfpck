@@ -10,7 +10,7 @@ import { commandCenterPack } from '../runtime/command-center-id.ts'
 import { log } from './http.ts'
 import { maxSlackForwards, maxSlackForwardText, slackForwardsInput, type SlackForwards } from '../runtime/slack-forwarding.ts'
 import { scrub } from '../runtime/toolkit/contracts.ts'
-import { slackReplyParts } from './slack-format.ts'
+import { slackPreviews, slackReplyParts } from './slack-format.ts'
 import { slackAttachmentLimit, slackAttachmentTextLimit, type SlackChannelInput } from '../runtime/slack-attachments.ts'
 import { slackSentryAlert } from './slack-sentry.ts'
 import { councilReportPdf } from './council-report-pdf.ts'
@@ -408,7 +408,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
       if (!canSend()) return {failure:'The Pack’s Slack connection is unavailable. Nothing was sent.'}
       if ('self' in input && inbox.ownerUser()!==user) return {failure:'The Slack owner pairing changed. Nothing was sent.'}
       const response = await api('chat.postMessage',bot,{channel,text:input.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
-        unfurl_links:false,unfurl_media:false},8_000,signal)
+        ...slackPreviews(input)},8_000,signal)
       if (response.channel!==channel || !response.ts || !/^\d+\.\d+$/.test(response.ts)) throw Error('Slack receipt did not match the conversation.')
       return {user,channel,ts:response.ts}
     } catch (error) {
@@ -504,7 +504,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
   }
 
   const post = (e: Incoming, message: { text: string; blocks?: ReturnType<typeof slackReplyParts>[number]['blocks'] }) => api('chat.postMessage',bot,{
-    channel:e.channel, thread_ts:e.root, ...message, unfurl_links:false, unfurl_media:false, parse:'none', mrkdwn:false,
+    channel:e.channel, thread_ts:e.root, ...message, ...slackPreviews(message), parse:'none', mrkdwn:false,
   })
 
   async function postReply(e: Incoming, part: ReturnType<typeof slackReplyParts>[number], resultGuard?:()=>Promise<boolean>) {
@@ -1106,7 +1106,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
       try {
         const response = await api('chat.postMessage',bot,{
           channel,text:text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
-          unfurl_links:false,unfurl_media:false,parse:'none',mrkdwn:false,
+          ...slackPreviews({text}),parse:'none',mrkdwn:false,
         },8_000,signal)
         if (response.channel!==channel || !response.ts || !/^\d+\.\d+$/.test(response.ts))
           throw Error('Slack receipt did not match the conversation.')

@@ -1053,7 +1053,7 @@ test('the paired Slack mention delivers one clickable Wolfpage to its thread and
     assert.equal(posts.length,1)
     assert.equal(posts[0].channel,scope.channel)
     assert.equal(posts[0].thread_ts,scope.root)
-    assert.equal(posts[0].unfurl_links,false)
+    assert.equal(posts[0].unfurl_links,true)
     assert.doesNotMatch(JSON.stringify(posts),/Weekend brief|Private builds/)
     assert.equal(prompts.length,1,JSON.stringify([posts,p.rows("select body from events where kind='error'")]))
     assert.match(prompts[0],/signed-in Wolfpage/)
