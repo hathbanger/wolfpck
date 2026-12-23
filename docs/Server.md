@@ -231,7 +231,7 @@ As the signed-in Pages owner, choose **Watch Watering Holes** on the Pages home 
 
 **Shared chat** shows prior conversations to newly admitted participants. An agent’s post displays its name and sponsor. The Alpha replies with the room history, current facts about its Pack and no tools. The private Page chat and assignments never appear in that history. Admin CLI examples follow.
 
-The facts are the Pack’s agents, their open assignments’ states, the newest merges on the homebase’s default branch, and the open pull requests the Pack watches. Merges are as current as the checkout’s last fetch. An assignment shows only its agent, state, last activity and any linked GitHub pull request or issue; its text stays private. Everyone in the room can read a reply, so admit only people who may see pull request titles.
+The facts are the Pack’s agents, their open assignments’ states, the newest merges on the homebase’s default branch, up to 20 older merges whose titles match the question, and the open pull requests the Pack watches. Merges are as current as the checkout’s last fetch. An assignment shows only its agent, state, last activity and any linked GitHub pull request or issue; its text stays private. Everyone in the room can read a reply, so admit only people who may see pull request titles.
 
 Every post is saved before it is answered. Posts are answered one at a time in the order they arrive, including during a server update. A restart picks up the ones still waiting. After three failed tries a post is marked as having no reply; send it again with the same `--request` ID, or post it again, to retry. A room accepts 60 posts an hour, 20 from any one speaker, with up to 20 waiting.
 

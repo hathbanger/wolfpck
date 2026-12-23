@@ -238,3 +238,48 @@ test('room, Page and Telegram replies move to the backup model when the plan run
     assert.deepEqual(tried, ['ollama'])
   }
 })
+
+test('the Alpha can look up older merges that match the question', async (t) => {
+  const s = room(t),
+    home = join(s.root, 'home')
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=T', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args],
+      { cwd: args[0] === 'init' ? s.root : home },
+    )
+  const merge = (title: string) => git('commit', '-q', '--allow-empty', '-m', title)
+  git('init', '-q', '-b', 'main', home)
+  git('remote', 'add', 'origin', 'https://github.com/acme/studio.git')
+  merge('Run Linux checks on Fly (#1)')
+  merge('Keep running replies above the composer (#2)')
+  merge('Show Fly costs (#3)')
+  merge('Name the queue (#4)')
+  for (let i = 5; i < 17; i++) merge(`Tidy screen ${i} (#${i})`)
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+  s.p.run('update pack_workspace set homebase=? where id=1', home)
+  const older = async (question: string) =>
+    (JSON.parse(await wateringFacts(s.p, question)).olderRelatedMerges?.items ?? [])
+      .map((m: { number: number }) => m.number)
+      .sort()
+
+  assert.deepEqual(await older('How did fly go?'), [1, 3])
+  assert.deepEqual(await older('How has running our work on Fly gone, and is Fly still running well?'), [1, 3])
+  assert.deepEqual(await older('What was #4?'), [4])
+  assert.deepEqual(await older('How are you?'), [])
+
+  const sent: string[] = []
+  const broker = async (_op: string, args: Record<string, any>) => {
+    sent.push(args.body)
+    return {
+      content: JSON.stringify({
+        message: { content: '{"action":"reply","text":"ok"}' },
+        choices: [{ message: { content: '{"action":"reply","text":"ok"}' } }],
+      }),
+    }
+  }
+  const history = [{ question: 'How did Fly go?', answer: 'Two merges.' }]
+  await answerPage(s.p, broker, { member: s.member, page: '{}', text: 'And when was that?', shared: true, history })
+  assert.match(sent[0], /Show Fly costs/)
+})
