@@ -33,7 +33,7 @@ extension ChatEvent {
 
     /// The fields the chat transcript needs when displaying a saved preview.
     public func transcriptPreview() -> Self {
-        let keys = ["text", "groupRecipient", "files", "requestKey", "lane", "operator"]
+        let keys = ["text", "mentions", "groupRecipient", "files", "requestKey", "lane", "operator"]
         var fields = Dictionary(uniqueKeysWithValues: keys.compactMap { key in body[key].map { (key, $0) } })
         if case .object(var quote) = body["quote"] {
             if quote["issue"] != nil { quote["issue"] = .bool(true) }

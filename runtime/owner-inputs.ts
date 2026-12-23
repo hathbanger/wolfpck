@@ -3,7 +3,7 @@ import type { Pack } from './store.ts'
 
 const entry = z.object({ key: z.string().max(180), value: z.string().nullable() })
 const uuid = '[a-f0-9-]{36}'
-const draftKey = new RegExp('^draft:(' + uuid + ')$')
+const draftKey = new RegExp('^(?:draft|draft-tags):(' + uuid + ')$')
 const builderKey = new RegExp('^pack-builder-brief:(' + uuid + ')$')
 const reactionKey = new RegExp('^message-reaction/(' + uuid + ')/(' + uuid + ')/(' + uuid + ')$')
 const intentKey = new RegExp('^model\\.intent:(' + uuid + '):(' + uuid + ')$')

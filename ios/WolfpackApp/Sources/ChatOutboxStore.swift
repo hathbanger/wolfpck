@@ -15,6 +15,8 @@ struct OutgoingMessage: Codable, Sendable {
     let issue: RepositoryIssueDetail.Context?
     let previousOwner: String?
     let groupRecipient: WolfpackMember?
+    // Saved with the send key, so a retry after a relaunch carries the same tags.
+    var mentions: [AgentMention]?
     var created = Date()
     var delivery: WolfpackChatEntry.Delivery = .sending
     var receipt: String?

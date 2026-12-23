@@ -7,6 +7,8 @@ import { api, type Row } from './cards'
 import { linkMemoryReferences, replyPreview } from './reply-preview'
 import { useCouncilReadOnly } from './council-read-only'
 import { useExtensionLink } from './extension-links'
+import { markMentions } from './mention-markdown'
+import type { AgentMention } from '../runtime/mention-text'
 
 function ExtensionLink({ url, onError, children }: { url: string; onError: () => void; children: ReactNode }) {
   const allowed = useExtensionLink(url, false)
@@ -58,6 +60,7 @@ function PageDiscussion({pack, initial}: {pack: string; initial: OwnerPage}) {
 
 export function ChatReply({
   text,
+  mentions,
   before,
   children,
   agentReply,
@@ -69,6 +72,7 @@ export function ChatReply({
   onError,
 }: {
   text: string
+  mentions?: AgentMention[]
   before: ReactNode
   children?: ReactNode
   agentReply: boolean
@@ -164,11 +168,17 @@ export function ChatReply({
     }),
     [agentReply, member, pack, readOnly, sharedOnly],
   )
+  // Snapshots replace event objects, so compare tags by value.
+  const tagKey = JSON.stringify(mentions ?? [])
   const visibleText = preview && !expanded ? preview : text
   const markdown = useMemo(() => (
     <Markdown
       remarkPlugins={
-        agentReply ? [remarkGfm, linkMemoryReferences] : [remarkGfm]
+        agentReply
+          ? [remarkGfm, linkMemoryReferences]
+          : mentions?.length
+            ? [remarkGfm, markMentions(mentions)]
+            : [remarkGfm]
       }
       skipHtml
       disallowedElements={['img', 'input']}
@@ -177,7 +187,7 @@ export function ChatReply({
     >
       {visibleText}
     </Markdown>
-  ), [agentReply, components, visibleText])
+  ), [agentReply, components, tagKey, visibleText])
   return (
     <div className="markdown" data-detailed={preview ? true : undefined}>
       {before}

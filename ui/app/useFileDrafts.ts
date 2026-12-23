@@ -7,8 +7,15 @@ import type { ShellState } from './useShell'
 import type { OverlaysState } from './useOverlays'
 import type { TranscriptViewState } from './useTranscriptView'
 import type { NavigationState } from './useNavigation'
+import type { AgentMention } from '../../runtime/mention-text'
 
-export type AttachmentIntent = { caption: string; fresh: boolean; selection: string[] | null; rejected?: boolean }
+export type AttachmentIntent = {
+  caption: string
+  fresh: boolean
+  selection: string[] | null
+  mentions?: AgentMention[]
+  rejected?: boolean
+}
 
 export type FileBatch = { key: string; files: File[]; pending?: AttachmentIntent | null }
 

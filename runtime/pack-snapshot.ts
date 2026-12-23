@@ -209,6 +209,7 @@ export const packSnapshot = row({
   syncSeq: int,
   githubActivityVersion: int,
   groupRecipients: z.boolean(),
+  agentMentions: z.boolean(),
   designReviewImports: z.boolean(),
   groupNames: z.boolean(),
   hiddenEvents: z.array(id),

@@ -1198,6 +1198,15 @@ struct WolfpackRootView: View {
         let source = timeline.thread
         let chatReturn = quoteReturnAction(pack: pack.id, snapshot: timeline.snapshot)
         let chiefHandoff = prepareChiefHandoff(pack: pack.id, thread: source?.id)
+        let tagging: WolfpackChat.Actions.Tagging?
+        if maySend, !showingChatPreview, timeline.snapshot.raw[.agentMentions]?.bool == true {
+            let taggable = members.filter { isGroup || $0.id != source?.owner }
+            tagging = .init(members: taggable) { text, mentions, attachments, quote, recipient in
+                guard let thread = timeline.thread else { throw WolfpackError.invalidResponse }
+                try await queueMessage(pack: pack.id, thread: thread.id, text: text, quote: quote,
+                                       attachments: attachments, groupRecipient: recipient, mentions: mentions)
+            }
+        } else { tagging = nil }
         let askPage: WolfpackChat.Actions.AskPage?
         let ownerPage: (@MainActor (String) async throws -> WolfpackOwnerPage)?
         if session.device.role == "admin", !isGroup, let source, source.peer == nil, source.surface == nil {
@@ -1380,7 +1389,8 @@ struct WolfpackRootView: View {
                     try await queueMessage(pack: pack.id, thread: thread.id, text: text,
                                            quote: quote, attachments: attachments, groupRecipient: recipient)
                 } : nil,
-            groupRoom: isGroup && !showingChatPreview ? groupRoomActions(pack: pack.id, thread: timeline.thread?.id) : nil
+            groupRoom: isGroup && !showingChatPreview ? groupRoomActions(pack: pack.id, thread: timeline.thread?.id) : nil,
+            tagging: tagging
         )
     }
 
@@ -2144,7 +2154,8 @@ struct WolfpackRootView: View {
                          timestamp: message.created, quote: message.quote ?? message.issue.map {
                              .init(id: message.id, sender: $0.sender, text: $0.title)
                          }, addressedTo: message.groupRecipient,
-                         canEditQueuedSend: message.canEdit && !changingDelivery.contains(message.id))
+                         canEditQueuedSend: message.canEdit && !changingDelivery.contains(message.id),
+                         mentions: message.recipient == nil ? message.mentions ?? [] : [])
         }
     }
 
@@ -2202,14 +2213,15 @@ struct WolfpackRootView: View {
 
     private func queueMessage(pack: String, thread: String, text: String, recipient: WolfpackMember? = nil,
                               quote: WolfpackChatEntry.Quote? = nil, attachments: [WolfpackChatAttachment] = [],
-                              issue: RepositoryIssueDetail.Context? = nil, groupRecipient: WolfpackMember? = nil) async throws {
+                              issue: RepositoryIssueDetail.Context? = nil, groupRecipient: WolfpackMember? = nil,
+                              mentions: [AgentMention] = []) async throws {
         guard !loadingOutbox, model.phase == .signedIn(session),
               savingThreads.insert(thread).inserted else { throw ChatOutboxError() }
         defer { savingThreads.remove(thread) }
         let previousOwner = snapshot?.events.last { $0.thread == thread && $0.isOwner }?.id
         var message = OutgoingMessage(pack: pack, thread: thread, text: text, recipient: recipient, quote: quote,
                                       attachments: attachments, issue: issue, previousOwner: previousOwner,
-                                      groupRecipient: groupRecipient)
+                                      groupRecipient: groupRecipient, mentions: mentions.isEmpty ? nil : mentions)
         // The normal online send records its first attempt in the initial outbox write.
         // An offline send has to record it before it can enter the network.
         message.transmissionStarted = connectionReadyForSends
@@ -2313,6 +2325,7 @@ struct WolfpackRootView: View {
               !trimmed.isEmpty || !message.attachments.isEmpty, reserveQueuedChange(message) else {
             throw QueuedEditUnavailable()
         }
+        message.mentions = message.mentions.map { AgentMentions.moved($0, from: message.text, to: trimmed) }
         message.text = trimmed
         guard try await persistQueuedChange(message) else { throw QueuedEditUnavailable() }
     }
@@ -2407,14 +2420,16 @@ struct WolfpackRootView: View {
                     receipt = try await model.client.sendMessage(pack: pack, thread: thread, text: message.text,
                                                                  recipient: message.recipient?.id, replyTo: linked == nil ? message.quote?.id : nil,
                                                                  issue: message.issue, linkedMessage: linked, key: message.id,
-                                                                 groupRecipient: message.groupRecipient?.id, chief: pack == chiefPack?.id)
+                                                                 groupRecipient: message.groupRecipient?.id, chief: pack == chiefPack?.id,
+                                                                 mentions: message.mentions ?? [])
                 } else {
                     let uploads = message.attachments.compactMap { file in
                         file.data.map { WolfpackClient.Upload(name: file.name, data: $0) }
                     }
                     receipt = try await model.client.sendAttachments(pack: pack, thread: thread, key: message.id,
                                                                       caption: message.text, replyTo: message.quote?.id, files: uploads,
-                                                                      groupRecipient: message.groupRecipient?.id)
+                                                                      groupRecipient: message.groupRecipient?.id,
+                                                                      mentions: message.mentions ?? [])
                 }
                 guard model.phase == .signedIn(session) else { return }
                 if let index = outgoing.firstIndex(where: { $0.id == message.id }) {
@@ -3229,7 +3244,8 @@ private struct PackTimeline {
                                   addressedTo: (event.body["groupRecipient"]?.string).flatMap { agents[$0] },
                                   isAddedInstruction: event.body["addedInstruction"]?.bool == true,
                                   operatorLane: event.operatorLane,
-                                  quietWork: personal && PersonalChatProvenance.isOperational(event)))
+                                  quietWork: personal && PersonalChatProvenance.isOperational(event),
+                                  mentions: AgentMentions.saved(in: event.body, text: text)))
             } else if let author = agents[event.author] {
                 rows.append(.init(id: event.id, content: .reply(author, text), timestamp: event.date, quote: quote, reactions: reactions,
                                   operatorLane: event.operatorLane,

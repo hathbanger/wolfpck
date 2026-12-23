@@ -589,7 +589,8 @@ public actor WolfpackClient {
     }
 
     public func sendAttachments(pack: String, thread: String, key: String, caption: String,
-                                replyTo: String?, files: [Upload], groupRecipient: String? = nil) async throws -> String {
+                                replyTo: String?, files: [Upload], groupRecipient: String? = nil,
+                                mentions: [AgentMention] = []) async throws -> String {
         var args: [String: JSONValue] = [
             "pack": .string(pack), "thread": .string(thread), "key": .string(key),
             "caption": .string(caption), "send": .bool(true),
@@ -599,6 +600,7 @@ public actor WolfpackClient {
             args["linkedMessage"] = .object(["thread": .string(thread), "event": .string(replyTo)])
         }
         if let groupRecipient { args["groupRecipient"] = .string(groupRecipient) }
+        if !mentions.isEmpty { args["mentions"] = AgentMentions.json(mentions) }
         return try decode(String.self, from: try await command("attachFiles", args, timeout: 90))
     }
 
@@ -933,13 +935,15 @@ public actor WolfpackClient {
     @discardableResult
     public func sendMessage(pack: String, thread: String, text: String, recipient: String? = nil, replyTo: String? = nil,
                             issue: RepositoryIssueDetail.Context? = nil, linkedMessage: LinkedChatMessage? = nil,
-                            key: String = UUID().uuidString, groupRecipient: String? = nil, chief: Bool = false) async throws -> String {
+                            key: String = UUID().uuidString, groupRecipient: String? = nil, chief: Bool = false,
+                            mentions: [AgentMention] = []) async throws -> String {
         var args: [String: JSONValue] = [
             "pack": .string(pack), "thread": .string(thread), "text": .string(text),
             "key": .string(key), "client": .string("ios"),
         ]
         if let recipient { args["recipient"] = .string(recipient) }
         if let groupRecipient { args["groupRecipient"] = .string(groupRecipient) }
+        if !mentions.isEmpty { args["mentions"] = AgentMentions.json(mentions) }
         if let replyTo { args["replyTo"] = .string(replyTo) }
         if let issue { args["copiedQuote"] = issue.quote }
         if let linkedMessage {

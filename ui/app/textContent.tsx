@@ -54,6 +54,7 @@ export function textContent({
   return (
     <ChatReply
       text={e.body.text}
+      mentions={e.author === 'owner' ? e.body.mentions : undefined}
       full={!!council}
       initiallyExpanded={!liveTask && e.body.defaultView === 'full'}
       agentReply={e.author !== 'owner'}

@@ -13,6 +13,7 @@ import { assertCouncilActive } from './council-settings.ts'
 import type { CopiedChatQuote } from './issue-chat-context.ts'
 import { pruneSyncLog } from './sync-feed.ts'
 import { councilRecipients,isCouncil } from './council.ts'
+import { withoutTagMarks, type AgentMention } from './mention-text.ts'
 import { assertGroupActive,directMention,groupFormat,startRound,startsRound } from './group-room.ts'
 import { assignmentDisplayTitle } from './assignment-title.ts'
 import { claimConversationWork,conversationHasUnconfirmedEffects,finishConversationWork,obsoleteConversationAttempt,switchWaitingConversationWork } from './conversation-work.ts'
@@ -937,7 +938,7 @@ export class Pack {
     attachment?: 'caption' | 'only',
     replyTo?: string,
     copiedQuote?: CopiedChatQuote,
-    foreground?: { accept?: (member: string, body: Record<string, unknown>) => never; source?: string; requestKey?: string; teamMessages?: boolean; connectedOwner?: boolean; peopleOwner?: boolean },
+    foreground?: { accept?: (member: string, body: Record<string, unknown>) => never; source?: string; requestKey?: string; mentions?: AgentMention[]; teamMessages?: boolean; connectedOwner?: boolean; peopleOwner?: boolean },
     groupRecipient?: string,
   ) {
     const sourceMessage = replyTo && this.rows(`select author,body from events where thread=? and id=? and kind='text'
@@ -1025,7 +1026,8 @@ export class Pack {
       throw Error('Ask a teammate from a personal conversation.')
     if (group || attachment) {
       const council = group ? councilRecipients(this, thread, text) : undefined
-      const target = group && !council && !groupRecipient && directMention(this, thread, text)
+      const addressed = withoutTagMarks(text, foreground?.mentions)
+      const target = group && !council && !groupRecipient && directMention(this, thread, addressed)
       const matches = council
         ? council.map((id) => ({ id }))
         : target
@@ -1038,7 +1040,7 @@ export class Pack {
         throw Error('Choose a unique member of this group')
       if (group && !council && !attachment && !target && !groupRecipient && startsRound(groupFormat(this, thread))) {
         const body = { quote, text }
-        const task = startRound(this, thread, text, ownerJob())!
+        const task = startRound(this, thread, addressed, ownerJob())!
         ownerEvent(task, body)
         return task
       }

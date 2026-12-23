@@ -154,11 +154,12 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
     public let isAddedInstruction: Bool
     public let operatorLane: String?
     public let quietWork: Bool
+    public let mentions: [AgentMention]
 
     public init(id: String, content: Content, timestamp: Date? = nil, quote: Quote? = nil,
                 reactions: [Reaction] = [], received: Bool = false, addressedTo: WolfpackMember? = nil,
                 canEditQueuedSend: Bool = false, isAddedInstruction: Bool = false, operatorLane: String? = nil,
-                quietWork: Bool = false) {
+                quietWork: Bool = false, mentions: [AgentMention] = []) {
         self.id = id
         self.content = content
         self.timestamp = timestamp
@@ -170,6 +171,7 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
         self.isAddedInstruction = isAddedInstruction
         self.operatorLane = operatorLane
         self.quietWork = quietWork
+        self.mentions = mentions
     }
 }
 
@@ -189,19 +191,31 @@ public struct WolfpackChatLocation: Equatable, Sendable {
 }
 
 public struct WolfpackChatDraft: Sendable, Equatable {
-    public var text: String
+    // Every edit goes through this property, so tags follow the text or fall back to plain text.
+    public var text: String {
+        didSet { mentions = AgentMentions.moved(mentions, from: oldValue, to: text) }
+    }
+    public private(set) var mentions: [AgentMention]
     public var quote: WolfpackChatEntry.Quote?
     public var groupRecipient: String?
     public internal(set) var attachments: [WolfpackChatAttachment]
     public internal(set) var nextPhotoNumber: Int
 
     public init(text: String = "", quote: WolfpackChatEntry.Quote? = nil, groupRecipient: String? = nil,
-                attachments: [WolfpackChatAttachment] = [], nextPhotoNumber: Int = 1) {
+                attachments: [WolfpackChatAttachment] = [], nextPhotoNumber: Int = 1,
+                mentions: [AgentMention] = []) {
         self.text = text
+        self.mentions = AgentMentions.valid(mentions, in: text)
         self.quote = quote
         self.groupRecipient = groupRecipient
         self.attachments = attachments
         self.nextPhotoNumber = nextPhotoNumber
+    }
+
+    mutating func tag(_ member: WolfpackMember, at query: AgentMentions.Query) {
+        let next = AgentMentions.insert(member: member.id, name: member.name, at: query, in: text, mentions: mentions)
+        text = next.text
+        mentions = next.mentions
     }
 }
 
@@ -274,6 +288,18 @@ public struct WolfpackChat: View {
         let stopAssignment: ((String, AssignmentStop) async throws -> Void)?
         let handOffAssignment: ((WorkshopAttempt, String?) async throws -> Void)?
         let groupRoom: WolfpackGroupRoomActions?
+        public struct Tagging {
+            public typealias Send = (String, [AgentMention], [WolfpackChatAttachment], WolfpackChatEntry.Quote?,
+                                     WolfpackMember?) async throws -> Void
+            let members: [WolfpackMember]
+            let send: Send
+
+            public init(members: [WolfpackMember], send: @escaping Send) {
+                self.members = members
+                self.send = send
+            }
+        }
+        let tagging: Tagging?
 
         public init(
             selectMember: @escaping (WolfpackMember) -> Void,
@@ -325,9 +351,11 @@ public struct WolfpackChat: View {
             nameGroups: Bool = false,
             renameGroup: ((WolfpackChatGroup, String) async throws -> Void)? = nil,
             sendToGroupMember: ((String, [WolfpackChatAttachment], WolfpackChatEntry.Quote?, WolfpackMember) async throws -> Void)? = nil,
-            groupRoom: WolfpackGroupRoomActions? = nil
+            groupRoom: WolfpackGroupRoomActions? = nil,
+            tagging: Tagging? = nil
         ) {
             self.groupRoom = groupRoom
+            self.tagging = tagging
             self.selectMember = selectMember
             self.markRead = markRead
             self.rememberReading = rememberReading
@@ -444,6 +472,8 @@ public struct WolfpackChat: View {
     @State private var pendingImport: ChatImport?
     @State private var loadingAttachments = false
     @State private var attachmentError: String?
+    @State private var mentionCaret = 0
+    @State private var closedMention: Int?
     @State private var openContent: ChatContentPreview?
 
     private var ownerPageOpener: (@MainActor @Sendable (String) -> Void)? {
@@ -2316,7 +2346,7 @@ public struct WolfpackChat: View {
                         attachmentPhotos(photos, event: entry.id, palette: palette, columns: 1)
                     }
                 }
-                ChatMessageText(text: text, markdown: !mine, selectable: selectable, palette: palette,
+                ChatMessageText(text: text, mentions: mine ? entry.mentions : [], markdown: !mine, selectable: selectable, palette: palette,
                                 openOwnerPage: mine ? nil : ownerPageOpener) {
                     composerFocused = false
                     openContent = .message(.init(entry: entry, text: text, author: author, canReply: replyGesture != nil))
@@ -2659,6 +2689,11 @@ public struct WolfpackChat: View {
             if composerDraft.quote != nil || composerDraft.groupRecipient != nil || sendError != nil {
                 composerContext(palette)
             }
+            if let query = mentionQuery {
+                AgentMentionPicker(members: taggable(query), palette: palette) { member in
+                    composerDraft.tag(member, at: query)
+                } close: { closedMention = query.start }
+            }
             composer(palette)
         }
         .padding(4)
@@ -2671,6 +2706,17 @@ public struct WolfpackChat: View {
         // The chat stack already ends at the home-indicator or keyboard safe area.
         .padding(.bottom, UIDevice.current.userInterfaceIdiom == .phone ? 0 : 7)
         .frame(maxWidth: 846)
+    }
+
+    private func taggable(_ query: AgentMentions.Query) -> [WolfpackMember] {
+        (actions.tagging?.members ?? []).filter { AgentMentions.matches($0.name, query.text) }
+    }
+
+    private var mentionQuery: AgentMentions.Query? {
+        guard canSend, composerFocused, !savingDraft, composerDraft.mentions.count < AgentMentions.limit,
+              let query = AgentMentions.query(in: composerDraft.text, caret: mentionCaret, mentions: composerDraft.mentions),
+              query.start != closedMention, !taggable(query).isEmpty else { return nil }
+        return query
     }
 
     private func composerContext(_ palette: WolfpackPalette) -> some View {
@@ -2763,6 +2809,11 @@ public struct WolfpackChat: View {
                 .padding(.leading, actions.attach == nil && !canAskTeammate && !canAddAttachments ? 10 : 0)
                 .accessibilityLabel("Message " + destination)
                 .focused($composerFocused)
+                .onChange(of: composerDraft.text) { before, after in
+                    // SwiftUI on iOS 17 has no caret binding. Typing leaves the caret at the end of the edit.
+                    mentionCaret = AgentMentions.editEnd(from: before, to: after)
+                    if let closed = closedMention, mentionCaret <= closed { closedMention = nil }
+                }
             if canSend && !savingDraft && (text.count >= (typeSize.isAccessibilitySize ? 35 : 80)
                 || composerDraft.text.contains(where: \.isNewline)
                 || (!canAskTeammate && !canAddAttachments && !text.isEmpty)) {
@@ -2779,7 +2830,11 @@ public struct WolfpackChat: View {
                 Task {
                     defer { savingDraft = false }
                     do {
-                        if let recipient, let sendToGroupMember = actions.sendToGroupMember {
+                        if !outgoing.mentions.isEmpty {
+                            guard let tagging = actions.tagging else { throw AgentTagsUnavailable() }
+                            try await tagging.send(text, AgentMentions.trimmed(outgoing.mentions, in: outgoing.text),
+                                                   outgoing.attachments, outgoing.quote, recipient)
+                        } else if let recipient, let sendToGroupMember = actions.sendToGroupMember {
                             try await sendToGroupMember(text, outgoing.attachments, outgoing.quote, recipient)
                         } else if outgoing.attachments.isEmpty {
                             try await actions.send(text, outgoing.quote)

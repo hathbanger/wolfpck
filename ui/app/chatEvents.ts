@@ -54,7 +54,7 @@ export function chatEvents({ shell, compose }: { shell: ShellState; compose: Com
         author: 'owner',
         kind: 'text',
         at: optimistic.at,
-        body: { text: optimistic.text, sending: true },
+        body: { text: optimistic.text, mentions: optimistic.mentions, sending: true },
       })
   const conversationWork = new Map<string, Row>(
     (data?.conversationWork ?? [])

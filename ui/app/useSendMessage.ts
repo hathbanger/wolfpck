@@ -39,6 +39,7 @@ export function useSendMessage({
   const {
     fresh,
     draft,
+    mentions,
     sending,
     draftScope,
     loadedDraftScope,
@@ -85,6 +86,7 @@ export function useSendMessage({
       return
     const caption = pendingFile?.caption ?? draft
     const submittedFresh = pendingFile?.fresh ?? newTask
+    const submittedMentions = pendingFile ? pendingFile.mentions : mentions.length ? mentions : undefined
     let completedFiles = false
     const draftKey = 'draft:' + thread
     const edit = ownerInputRevision(pack, draftKey)
@@ -144,7 +146,12 @@ export function useSendMessage({
             // Commit the exact caption, bytes and task mode before the first dispatch.
             const saved: SavedFiles & { created: boolean } = await fileStorage('begin', thread, {
               key,
-              pending: { caption, fresh: submittedFresh, selection },
+              pending: {
+                caption,
+                fresh: submittedFresh,
+                selection,
+                ...(submittedMentions && { mentions: submittedMentions }),
+              },
             })
             restoreFiles(draftScope, saved)
             const intent = saved.pending!
@@ -158,6 +165,7 @@ export function useSendMessage({
                 files: saved.files,
                 send: true,
                 caption: intent.caption,
+                mentions: intent.mentions,
                 fresh: intent.fresh,
                 appSelection: attachment.selector,
                 attachmentRetry: !saved.created,
@@ -190,7 +198,16 @@ export function useSendMessage({
             if (
               !(await act(
                 'attachFiles',
-                { thread, key, files, send: true, caption: draft, fresh: newTask, appSelection: attachment.selector },
+                {
+                  thread,
+                  key,
+                  files,
+                  send: true,
+                  caption: draft,
+                  mentions: submittedMentions,
+                  fresh: newTask,
+                  appSelection: attachment.selector,
+                },
                 true,
               ))
             )
@@ -200,6 +217,7 @@ export function useSendMessage({
             const payload = {
               thread,
               text: draft,
+              mentions: submittedMentions,
               replyTo: replyDraft?.id,
               copiedQuote: replyDraft?.copiedQuote,
               fresh: newTask,
@@ -223,7 +241,10 @@ export function useSendMessage({
               setSendingMessages((messages) => ({ ...messages, [draftScope]: key }))
             }
             const sent = key
-            setSendingTexts((texts) => ({ ...texts, [sent]: { thread, text: draft, at: Date.now() } }))
+            setSendingTexts((texts) => ({
+              ...texts,
+              [sent]: { thread, text: draft, at: Date.now(), mentions: submittedMentions },
+            }))
             if (!(await act('message', { ...payload, key }, true, reservation?.rejectBeforeAcceptance))) {
               setSendingTexts((texts) => {
                 const next = { ...texts }

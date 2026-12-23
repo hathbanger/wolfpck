@@ -1,7 +1,6 @@
 import { AppLauncher } from '../agent-apps/AppsWorkspace'
 import { DropHint } from '../FileUploads'
 import { pastedMessage } from '../pasted-message'
-import { setOwnerInput } from '../owner-inputs'
 import { Button } from '../Button'
 import { ArrowUp } from 'lucide-react'
 import type { ShellState } from './useShell'
@@ -24,6 +23,8 @@ import type { IssueSourceState } from './useIssueSource'
 import { ComposerStatus } from './ComposerStatus'
 import { DraftTray } from './DraftTray'
 import { AttachMenu } from './AttachMenu'
+import { MentionPicker } from './MentionPicker'
+import { useMentionPicker } from './useMentionPicker'
 
 export function ComposerDock({
   shell,
@@ -66,9 +67,9 @@ export function ComposerDock({
   ch: NonNullable<ShellState['ch']>
   agent: NonNullable<ShellState['agent']>
 }) {
-  const { group, council, thread, pack } = shell
+  const { group, council, thread } = shell
   const { composer } = view
-  const { draftScope, setReplyDraft, S, replyDraft, draft } = compose
+  const { draftScope, setReplyDraft, setDraft, replyDraft, draft } = compose
   const { filesLoading, fileReadError, fileStageErrors, setFileStageErrors, pendingFile, fileChanging, fileBatch } =
     attachments
   const { groupRoom, groupSetting } = room
@@ -77,6 +78,7 @@ export function ComposerDock({
   const { messageActions } = forwarding
   const { droppingToChat, editRejectedAttachment, composerValue } = drafting
   const { submit } = sender
+  const picker = useMentionPicker({ shell, view, compose, readOnly: !!pendingFile })
   return (
     <div className="chat-composer-dock">
       <ComposerStatus
@@ -141,6 +143,7 @@ export function ComposerDock({
             lineup={lineup}
             agentApps={agentApps}
           />
+          <MentionPicker picker={picker} />
           <AttachMenu
             shell={shell}
             issues={issues}
@@ -164,6 +167,10 @@ export function ComposerDock({
             data-thread={thread}
             onFocus={messageActions.clear}
             aria-label="Message"
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            aria-controls={picker.open ? picker.list : undefined}
+            aria-activedescendant={picker.open ? picker.list + '-' + picker.index : undefined}
             value={composerValue}
             readOnly={!!pendingFile}
             placeholder={
@@ -174,10 +181,13 @@ export function ComposerDock({
                   : 'Message ' + agent.name + '…'
             }
             onChange={(e) => {
-              S(e.target.value)
-              setOwnerInput(pack, 'draft:' + thread, e.target.value)
+              setDraft(e.target.value)
+              picker.track(e.target)
             }}
+            onSelect={(e) => picker.track(e.currentTarget)}
+            onBlur={picker.close}
             onKeyDown={(e) => {
+              if (picker.keyDown(e)) return
               if (e.key === 'Escape' && replyDraft && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 setReplyDraft()

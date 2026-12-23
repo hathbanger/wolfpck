@@ -56,3 +56,11 @@
 @container workspace (max-width: 22rem) {
   .composer > .attachments > summary > svg, .composer > .send > .button > svg { display: none; }
 }
+.composer > .mention-picker { grid-column: 1 / -1; min-width: 0; border-radius: 10px; background: var(--bubble); padding: 4px; }
+.mention-picker > [role='listbox'] { max-block-size: min(30dvh, 14rem); overflow: auto; overscroll-behavior: contain; }
+.mention-picker [role='option'] { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.mention-picker [role='option'] > strong { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.mention-picker [role='option'] > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); }
+.mention-picker [role='option']:hover, .mention-picker [role='option'][aria-selected='true'] { background: var(--hover); }
+.mention-picker > p { margin: 0; padding: 4px 8px; color: var(--quiet); font-size: 12px; }
+.agent-tag { border-radius: 5px; padding: 0 3px; font-weight: 600; background: color-mix(in srgb, currentColor 12%, transparent); }

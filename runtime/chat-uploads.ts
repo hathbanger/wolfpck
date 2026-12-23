@@ -5,6 +5,7 @@ import { digest, uid, type Pack } from './store.ts'
 import { attachmentType, imageExtension, uploadLimits } from './upload-types.ts'
 import { validateChatFiles } from './chat-file-format.ts'
 import { scrub } from './toolkit/contracts.ts'
+import { assertSameMentions, checkMentions, readMentions } from './agent-mentions.ts'
 
 const reviewRequest = 'Inspect the attached files in the context of this conversation and reply to the owner about what they show.'
 
@@ -52,6 +53,7 @@ export function attachFiles(p: Pack, input: Record<string, unknown>, onAccept?: 
     z.string().trim().max(16000).optional().parse(input.caption) ?? ''
   const fresh = input.fresh === true
   const groupRecipient = input.groupRecipient === undefined ? undefined : uid(input.groupRecipient as string)
+  const mentions = readMentions(input.caption, input.mentions)
   p.one('select id from active_threads where id=?', thread)
   const batch = parseChatFiles(input.files)
   return p.tx(() => {
@@ -70,7 +72,7 @@ export function attachFiles(p: Pack, input: Record<string, unknown>, onAccept?: 
     if (groupRecipient && !send) throw Error('Send the attachment to choose a group member.')
     const captionRef = quote ? [caption, fresh, quote.thread, quote.event] : [caption, fresh]
     const captionHash = send ? digest(JSON.stringify(captionRef)) : undefined
-    const body = { files, captionHash, groupRecipient }
+    const body = { files, captionHash, groupRecipient, ...(mentions.length && { mentions }) }
     if (prior) {
       const saved = JSON.parse(prior.body)
       if (
@@ -81,8 +83,10 @@ export function attachFiles(p: Pack, input: Record<string, unknown>, onAccept?: 
         saved.groupRecipient !== groupRecipient
       )
         throw Error('Upload reference already used.')
+      assertSameMentions(saved.mentions ?? [], mentions)
       return key
     }
+    checkMentions(p, thread, mentions)
     for (const file of batch)
       p.run(
         'insert or ignore into chat_file_bytes values(?,?)',
@@ -90,8 +94,10 @@ export function attachFiles(p: Pack, input: Record<string, unknown>, onAccept?: 
         file.raw,
       )
     if (!send) return p.event(thread, null, 'owner', 'upload', body, key)
-    const task = p.message(thread, caption || reviewRequest, fresh, undefined, false, caption ? 'caption' : 'only', undefined, quote, {peopleOwner:input.peopleOwner===true}, groupRecipient)
+    const task = p.message(thread, caption || reviewRequest, fresh, undefined, false, caption ? 'caption' : 'only', undefined, quote, {peopleOwner:input.peopleOwner===true,mentions}, groupRecipient)
     const owner = caption && p.one("select id from events where task=? and thread=? and author='owner' and kind='text'", task, thread)
+    if (owner && mentions.length)
+      p.run("update events set body=json_set(body,'$.mentions',json(?)) where id=?", JSON.stringify(mentions), owner.id)
     const event = p.event(thread, task, 'owner', 'upload', owner ? { ...body, captionEvent: owner.id } : body, key)
     onAccept?.(task)
     if (process.env.WOLFPACK_FAST_CONVERSATION !== '0') trackConversationWork(p,thread,task,caption || reviewRequest,event)

@@ -27,6 +27,7 @@ import { isReleaseGoalCommand, releaseGoalCommand } from '../release-goals.ts'
 import { wateringRecall } from '../watering-recall.ts'
 import { acceptSlackReportRequest } from '../slack-report-ingress.ts'
 import { markOperatorSend } from '../operator-lane.ts'
+import { sendWithMentions } from '../agent-mentions.ts'
 import { formats as groupFormats, createGroupThread } from '../group-room.ts'
 import { finishWithReplies } from '../parallel-consultations.ts'
 import { patchAgentProfile, saveTeammateProfile } from '../teammate-profile.ts'
@@ -47,7 +48,7 @@ import { ownerIntent, startOwnerIntent } from '../extensions/registry.ts'
 import { type RuntimeContext } from './context.ts'
 
 export async function transactionCommands(rt: RuntimeContext, p: Pack, action: string, a: Record<string, any>): Promise<any> {
-  return p.tx(() => markOperatorSend(p, action, a, () => {
+  return p.tx(() => sendWithMentions(p, action, a, mentions => markOperatorSend(p, action, a, () => {
     switch (action) {
       case 'register': {
         const path = rt.registrationPath(a.path)
@@ -349,6 +350,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
           fresh:swarmCommand || a.fresh===true,
           recipient:a.recipient===undefined ? undefined : uid(a.recipient),
           groupRecipient:a.groupRecipient===undefined ? undefined : uid(a.groupRecipient),
+          ...(mentions.length && {mentions}),
           draft:!!a.draft,
           teamMessages:a.incomingShare !== true && !slack && !selected && !a.draft,
           connectedOwner:(slack || a.connectedOwner===true) && !selected && !a.draft,
@@ -651,5 +653,5 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
       default:
         throw Error('Unknown action')
     }
-  }))
+  })))
 }

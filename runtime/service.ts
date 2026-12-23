@@ -713,6 +713,7 @@ function buildPackSnapshot(p: Pack, full = false): PackSnapshot {
       syncSeq: syncSeq(p),
       conversationWork: conversationTasks(p).filter(task=>!archivedThreads.has(task.thread)),
       groupRecipients: true,
+      agentMentions: true,
       designReviewImports: true,
       groupNames: true,
       conversationModels: conversationModelSettings(p),

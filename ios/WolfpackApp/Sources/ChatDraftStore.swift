@@ -1,6 +1,7 @@
 import CryptoKit
 import OSLog
 import SwiftUI
+import WolfpackKit
 import WolfpackUI
 
 /// The composer follows the conversation, independent of the lifetime of a chat view.
@@ -22,6 +23,7 @@ final class ChatDraftStore {
         let groupRecipient: String?
         let attachmentRevision: UUID?
         let nextPhotoNumber: Int?
+        let mentions: [AgentMention]?
 
         init(_ draft: WolfpackChatDraft, attachmentRevision: UUID?) {
             text = draft.text
@@ -29,6 +31,7 @@ final class ChatDraftStore {
             groupRecipient = draft.groupRecipient
             self.attachmentRevision = attachmentRevision
             nextPhotoNumber = attachmentRevision.map { _ in draft.nextPhotoNumber }
+            mentions = draft.mentions.isEmpty ? nil : draft.mentions
         }
 
         var isEmpty: Bool { text.isEmpty && quote == nil && groupRecipient == nil && attachmentRevision == nil }
@@ -56,7 +59,8 @@ final class ChatDraftStore {
             let saved = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(SavedDraft.self, from: $0) }
             let attachments = saved?.attachmentRevision.map { Self.readAttachments(of: url, revision: $0) } ?? []
             slot = Slot(.init(text: saved?.text ?? "", quote: saved?.quote, groupRecipient: saved?.groupRecipient,
-                              attachments: attachments, nextPhotoNumber: saved?.nextPhotoNumber ?? 1),
+                              attachments: attachments, nextPhotoNumber: saved?.nextPhotoNumber ?? 1,
+                              mentions: saved?.mentions ?? []),
                         attachmentRevision: attachments.isEmpty ? nil : saved?.attachmentRevision)
             slots[url] = slot
         }

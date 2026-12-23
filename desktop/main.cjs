@@ -685,11 +685,15 @@ handle('wolfpack:command', async (e, action, args) => {
       })
     }
     if (args.action === 'begin') {
-      const { caption, fresh, selection: item } = args.pending ?? {}
+      const { caption, fresh, selection: item, mentions = [] } = args.pending ?? {}
       if (typeof caption !== 'string' || caption.trim().length > 16000 || caption.length > 64000 || typeof fresh !== 'boolean' ||
         (item !== null && (!Array.isArray(item) || item.length !== 4 || item.some(value => typeof value !== 'string' || value.length > 500))))
         throw Error('Invalid attachment caption or selected item.')
-      args.pending = { caption, fresh, selection: item }
+      if (!Array.isArray(mentions) || mentions.length > 20 || mentions.some(tag => typeof tag?.member !== 'string' || tag.member.length > 36 ||
+        typeof tag.name !== 'string' || tag.name.length > 200 || !Number.isInteger(tag.start)))
+        throw Error('Invalid agent tags.')
+      args.pending = { caption, fresh, selection: item,
+        ...(mentions.length && { mentions: mentions.map(({ member, name, start }) => ({ member, name, start })) }) }
     }
     return preferences.fileDraft(connection, args)
   }

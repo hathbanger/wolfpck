@@ -1,3 +1,4 @@
+import { sendWithMentions } from '../agent-mentions.ts'
 import { mobileReports } from '../mobile-reports.ts'
 import { mobileWork } from '../mobile-work.ts'
 import { slackDMFilesInput } from '../slack-attachments.ts'
@@ -220,7 +221,7 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
       return { composerSend: 'rejected-before-acceptance', message: commandError(error) }
     }
     const { replyTo, selected } = validated
-    return center.tx(()=>{
+    return center.tx(()=>sendWithMentions(center,'message',a,()=>{
       const task = chiefMessage(center,thread,uid(a.key),text,{
         replyTo,fresh:a.fresh===true,ownerComposer:a.incomingShare !== true && !selected && !a.copiedQuote && !a.linkedMessage && !a.draft,
         reportAuthorized:a.connectedOwner === true,
@@ -230,7 +231,7 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
       })
       if (selected) saveMessageSelection(center,thread,task,selected)
       return task
-    })
+    }))
   }
   if (action === 'workshopInfo') return {id:rt.workshop?.id,thread:rt.workshop && workshopIdentity(rt.workshop)?.thread,checkout:sourceCheckout(developmentCheckout) ? developmentCheckout : ''}
   if (action === 'workshopLatestBuild') return rt.workshop ? latestWorkshopBuild(rt.workshop) : null

@@ -3,6 +3,7 @@ import WolfpackKit
 
 struct ChatMessageText: View, Equatable {
     let text: String
+    let mentions: [AgentMention]
     let markdown: Bool
     let selectable: Bool
     let palette: WolfpackPalette
@@ -11,10 +12,11 @@ struct ChatMessageText: View, Equatable {
 
     @Environment(\.openURL) private var openURL
 
-    init(text: String, markdown: Bool, selectable: Bool, palette: WolfpackPalette,
+    init(text: String, mentions: [AgentMention] = [], markdown: Bool, selectable: Bool, palette: WolfpackPalette,
          openOwnerPage: (@MainActor @Sendable (String) -> Void)? = nil,
          readFull: (@MainActor @Sendable () -> Void)? = nil) {
         self.text = text
+        self.mentions = mentions
         self.markdown = markdown
         self.selectable = selectable
         self.palette = palette
@@ -23,7 +25,7 @@ struct ChatMessageText: View, Equatable {
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.text == rhs.text && lhs.markdown == rhs.markdown && lhs.selectable == rhs.selectable &&
+        lhs.text == rhs.text && lhs.mentions == rhs.mentions && lhs.markdown == rhs.markdown && lhs.selectable == rhs.selectable &&
             lhs.palette.id == rhs.palette.id && (lhs.readFull == nil) == (rhs.readFull == nil) &&
             (lhs.openOwnerPage == nil) == (rhs.openOwnerPage == nil)
     }
@@ -47,7 +49,7 @@ struct ChatMessageText: View, Equatable {
                         return .handled
                     })
             } else {
-                prose(AttributedString(text), lines: compact ? 7 : nil)
+                prose(taggedText, lines: compact ? 7 : nil)
             }
             if compact, let readFull {
                 Button(action: readFull) {
@@ -60,6 +62,18 @@ struct ChatMessageText: View, Equatable {
                 .buttonStyle(.plain)
             }
         }
+    }
+
+    private var taggedText: AttributedString {
+        var result = AttributedString(text)
+        for mention in AgentMentions.valid(mentions, in: text) {
+            let start = text.utf16.index(text.utf16.startIndex, offsetBy: mention.start)
+            let end = text.utf16.index(start, offsetBy: mention.end - mention.start)
+            guard let range = Range(start..<end, in: result) else { continue }
+            result[range].inlinePresentationIntent = .stronglyEmphasized
+            result[range].backgroundColor = palette.accent.opacity(0.18)
+        }
+        return result
     }
 
     @ViewBuilder private var markdownContent: some View {

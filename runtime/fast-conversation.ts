@@ -35,6 +35,7 @@ import {
 } from './conversation-work.ts'
 import type { Row } from './toolkit/contracts.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
+import { withoutTagMarks, type AgentMention } from './mention-text.ts'
 import { requestsCurrentBrowserPage, requestsWindowPilot } from './browser-intent.ts'
 import { ownerReportIntent, saveOwnerReportPreference } from './report-intent.ts'
 import { captureOwnerReportReply, ownerReportDirective, replaySelectedOwnerPage, substantialOwnerOutput } from './owner-report-page.ts'
@@ -47,6 +48,7 @@ export type MessageOptions = {
   fresh?: boolean
   recipient?: string
   groupRecipient?: string
+  mentions?: AgentMention[]
   draft?: boolean
   replyTo?: string
   copiedQuote?: CopiedChatQuote
@@ -159,7 +161,7 @@ export function acceptConversationMessage(
     options.recipient ||
     options.draft ||
     forceWork ||
-    asksGroupTeammate(p, thread, text, options.groupRecipient) ||
+    asksGroupTeammate(p, thread, withoutTagMarks(text, options.mentions), options.groupRecipient) ||
     ((parseChatMergeIntent(text) || (!options.replyTo && !options.copiedQuote && wantsAgentCoordination(text))) &&
       isPersonalAgentChat(p,thread)) ||
     isAccountTeammateDraft(p, thread, text)
@@ -173,7 +175,7 @@ export function acceptConversationMessage(
       undefined,
       options.replyTo,
       options.copiedQuote,
-      { requestKey: key, teamMessages: options.teamMessages, connectedOwner: options.connectedOwner, peopleOwner: options.peopleOwner },
+      { requestKey: key, mentions: options.mentions, teamMessages: options.teamMessages, connectedOwner: options.connectedOwner, peopleOwner: options.peopleOwner },
       options.groupRecipient,
     )
     if (report === 'preference' && options.connectedOwner && !forceWork && !options.draft && !options.recipient && !options.groupRecipient)
@@ -193,6 +195,7 @@ export function acceptConversationMessage(
       options.copiedQuote,
       {
         requestKey: key,
+        mentions: options.mentions,
         teamMessages: options.teamMessages,
         connectedOwner: options.connectedOwner,
         peopleOwner: options.peopleOwner,
@@ -846,7 +849,7 @@ export class FastConversation {
       turn.id, started,
     ).length > 0
     const startWork = (checks: Row[] = [], title?: unknown) => {
-      const work = p.message(turn.thread,text,false,undefined,false,undefined,options.replyTo,options.copiedQuote,{source:turn.id},options.groupRecipient)
+      const work = p.message(turn.thread,text,false,undefined,false,undefined,options.replyTo,options.copiedQuote,{source:turn.id,mentions:options.mentions},options.groupRecipient)
       trackConversationWork(p,turn.thread,work,text,turn.id,title)
       if (checks.length) p.run(
         "update events set body=json_set(body,'$.conversationInspections',json(?)) where id=?",
