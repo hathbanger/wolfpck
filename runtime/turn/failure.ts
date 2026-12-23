@@ -1,4 +1,4 @@
-import { cleanRecoveryTask, nextRecoveryBinding, noteSubscriptionQuota } from '../subscription-recovery.ts'
+import { movableRecoveryTask, nextRecoveryBinding, noteSubscriptionQuota } from '../subscription-recovery.ts'
 import { rollbackModelPlacement } from '../model-placement.ts'
 import { finishInterruptedSwarmWait } from '../swarm-state.ts'
 import { failWorkWatchDelivery } from '../work-watches.ts'
@@ -91,7 +91,7 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
       if (
         next &&
         (next.provider !== live.binding.provider || next.model !== live.binding.model) &&
-        cleanRecoveryTask(p, { id: t.id, root: t.root }) &&
+        movableRecoveryTask(p, { id: t.id, root: t.root }) &&
         !reflection &&
         !investigation &&
         !automaticReview

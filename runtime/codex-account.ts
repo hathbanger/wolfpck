@@ -450,6 +450,11 @@ function operationNote(call: {tool?: unknown; arguments?: unknown}, reply: unkno
   }
 }
 
+async function readRateLimits(rpc: AppServer['rpc']) {
+  const read = Promise.resolve(rpc('account/rateLimits/read',{})).then(result=>rateLimitSummary(result?.rateLimits),()=>undefined)
+  return Promise.race([read,new Promise<undefined>(ok=>setTimeout(ok,5_000,undefined).unref())])
+}
+
 export async function appServerTaskTurn(input: AccountInput, setup: {
   opts: Record<string, unknown>
   open: (notify: (method: string, params: any) => void, dynamic: (call: any) => Promise<unknown>) => AppServer
@@ -468,6 +473,7 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
   let unbind: (() => void) | undefined
   let steering: Promise<string> | undefined
   let rateLimits: RateLimits | undefined
+  let limitReached = false
   const usage = turnUsageTracker()
   const calls = new Map<string,Promise<unknown>>()
   const operations: CheckpointOperation[] = []
@@ -519,6 +525,7 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
       input.whisper?.('\n\n','say')
     }
     if (method==='turn/completed' && params.turn?.id===turn) {
+      limitReached = params.turn.error?.codexErrorInfo==='usageLimitExceeded'
       stopSteering()
       ended.resolve(String(params.turn.status))
       compacted?.resolve()
@@ -573,8 +580,11 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
       await steering?.catch(() => {})
       steering = undefined
       if (text && status==='completed') return {id:thread,text,draft:undefined,usage:usage.usage(),context:usage.context(),rateLimits}
+      // Codex can blank its usage windows just before it reports the limit, so
+      // read them again for the reset time instead of inferring from them.
+      if (status==='failed' && limitReached) rateLimits = await race(readRateLimits(app.rpc)) ?? rateLimits
       const exhausted = rateLimits?.windows.filter(window=>window.usedPercent>=100 && (!window.resetsAt || window.resetsAt*1000>Date.now())) ?? []
-      if (status==='failed' && exhausted.length) throw carryUsage(new NativeSubscriptionQuotaError('codex-account',Math.max(0,...exhausted.map(window=>window.resetsAt??0))||undefined),usage.usage())
+      if (status==='failed' && (limitReached || exhausted.length)) throw carryUsage(new NativeSubscriptionQuotaError('codex-account',Math.max(0,...exhausted.map(window=>window.resetsAt??0))||undefined),usage.usage())
       if (status!=='interrupted' || !interrupting) throw new IncompleteAccountTurn('Codex stopped before returning a complete reply. Retry the task.')
       await Promise.allSettled(calls.values())
       const read = usage.usage()?.input ?? 0

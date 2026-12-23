@@ -83,21 +83,52 @@ test('tracked work resumes its same root through a qualified local fallback afte
   assert.deepEqual(p.rows('select provider,outcome from model_usage where task=? order by rowid',task).map(row=>row.provider),['vercel-token-pass','ollama'])
 })
 
-test('a previously committed operation fences a new provider session and keeps the original receipt',async t=>{
-  const {p,thread,member}=packFixture(t)
+test('started work moves to the next plan with its receipts, and stays put while an action is unconfirmed',async t=>{
+  for(const [state,expected] of [['completed','queued'],['unknown','blocked'],['pending','blocked']] as const){
+    const {p,thread,member}=packFixture(t)
+    t.after(()=>p.db.close())
+    setRecoveryPolicy(p,member,policy)
+    const task=p.message(thread,'Complete remaining work after the synthetic operation.',true)
+    const receipt=uuid()
+    p.run("insert into operations values(?,?,'note.create','{}',?)",receipt,task,state)
+    const prompts:string[]=[]
+    const engine=()=>new Engine(new Set([p]),async(_op,args)=>{
+      if(args.binding.provider===primary.provider) throw quota
+      prompts.push(JSON.stringify(args.body))
+      return fixture(args.binding.model)
+    })
+    await engine().run(p,p.claim()!,new AbortController())
+    assert.equal(p.one('select state from tasks where id=?',task).state,expected,state)
+    assert.equal(p.one('select state from operations where id=?',receipt).state,state)
+    if(state!=='completed') continue
+    const {id:run}=p.one('select id from segments where task=? order by rowid desc limit 1',task)
+    const root=p.one('select root from tasks where id=?',task).root
+    p.run("insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome) values('fixture-receipt','agent',?,'','',?,?,'github.issue_update','github',1,1,2,'ok')",member,run,root)
+    await engine().run(p,p.claim()!,new AbortController())
+    assert.equal(p.one('select state from tasks where id=?',task).state,'completed')
+    assert.equal(prompts.length,1)
+    assert.match(prompts[0],/fixture-receipt/)
+    assert.match(prompts[0],/do not repeat a completed write/)
+    assert.match(prompts[0],/note\.create/)
+    assert.equal(p.rows('select 1 from operations').length,1)
+  }
+})
+
+test('a Codex limit one wolf reaches covers every wolf and Codex model on the host, including new hires',t=>{
+  const {p,member}=packFixture(t)
   t.after(()=>p.db.close())
-  setRecoveryPolicy(p,member,policy)
-  const task=p.message(thread,'Complete remaining work after the synthetic operation.',true)
-  const receipt=uuid()
-  p.run("insert into operations values(?,?,'note.create','{}','completed')",receipt,task)
-  const engine=new Engine(new Set([p]),async(_op,args)=>{
-    assert.equal(args.binding.provider,primary.provider)
-    throw quota
-  })
-  await engine.run(p,p.claim()!,new AbortController())
-  assert.equal(p.one('select state from tasks where id=?',task).state,'blocked')
-  assert.equal(p.one('select state from operations where id=?',receipt).state,'completed')
-  assert.equal(p.rows('select * from subscription_recovery_tasks').length,0)
+  const hire=(name:string)=>p.one('select owner from threads where id=?',p.agent(name,'Synthetic','S',other)).owner
+  const [first,second,hired]=['One','Two','Three'].map(hire)
+  const claude={provider:'claude-code',model:'claude-sonnet-5-6'} as const
+  setRecoveryPolicy(p,first,{primary:other,chat:[claude],work:[claude]})
+  setRecoveryPolicy(p,second,{primary:other,chat:[],work:[]})
+  assert.equal(nextRecoveryBinding(p,hired,other,'work'),undefined)
+  assert.equal(noteSubscriptionQuota(p,first,other,new NativeSubscriptionQuotaError('codex-account')),true)
+  assert.deepEqual(nextRecoveryBinding(p,first,other,'work'),claude)
+  assert.deepEqual(nextRecoveryBinding(p,first,{...other,model:'gpt-6-luna'},'work'),claude)
+  assert.deepEqual(nextRecoveryBinding(p,hired,other,'work'),claude)
+  assert.equal(nextRecoveryBinding(p,second,other,'work'),undefined)
+  assert.equal(nextRecoveryBinding(p,member,primary,'work'),undefined)
 })
 
 test('revoking a fallback after an effect holds the same task without replaying its receipt',async t=>{

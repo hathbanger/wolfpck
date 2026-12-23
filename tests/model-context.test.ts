@@ -1,3 +1,4 @@
+import { NativeSubscriptionQuotaError } from '../runtime/provider-errors.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -258,4 +259,38 @@ test('large scoped pages preserve exact unicode and reduce read calls', () => {
   assert.equal(recover(1000), 18)
   assert.equal(recover(8000), 3)
   assert.deepEqual(contextPage('😀x', 0, 1), {text:'😀', next:2})
+})
+
+test('a Codex limit is recognized from its error code when the usage windows arrive blank', async () => {
+  const reset = Math.floor(Date.now() / 1000) + 86_400
+  const attempt = (codexErrorInfo: string) => {
+    const stdin = new PassThrough(), stdout = new PassThrough()
+    const child = Object.assign(new EventEmitter(), { stdin, stdout }) as unknown as ChildProcess
+    const threadId = randomUUID()
+    const send = (value: unknown) => stdout.write(JSON.stringify(value) + '\n')
+    createInterface({ input: stdin }).on('line', line => {
+      const msg = JSON.parse(line)
+      if (msg.id === undefined || !msg.method) return
+      const reply = (result: unknown) => send({ id: msg.id, result })
+      if (msg.method === 'thread/start') reply({ thread: { id: threadId } })
+      else if (msg.method === 'account/rateLimits/read') reply({ rateLimits: { primary: { usedPercent: 100, windowDurationMins: 10_080, resetsAt: reset }, secondary: null } })
+      else if (msg.method === 'turn/start') {
+        reply({ turn: { id: 'turn-1' } })
+        send({ method: 'turn/started', params: { threadId, turn: { id: 'turn-1' } } })
+        send({ method: 'account/rateLimits/updated', params: { rateLimits: { limitId: 'premium', primary: null, secondary: null } } })
+        send({ method: 'turn/completed', params: { threadId, turn: { id: 'turn-1', status: 'failed', error: { message: 'fixture', codexErrorInfo } } } })
+      } else reply({})
+    })
+    return appServerTaskTurn({
+      packDir: '.', owner: 'o', thread: 't', model: 'fixture', system: 's', deadline: Infinity, prompt: 'Fixture.',
+      signal: new AbortController().signal, reserve: () => {}, opened: () => {},
+      toolkit: { tools: [], nonce: 'n', call: async () => { throw Error('unused') } } as any,
+    }, { opts: {}, open: (notify, dynamic) => codexServer('unused', '.', '.', [], notify, '.', dynamic, () => ({
+      child, stop: () => { stdout.end(); child.emit('exit', 0); child.emit('close', 0) },
+    })) })
+  }
+  await assert.rejects(attempt('usageLimitExceeded'), (error: unknown) =>
+    error instanceof NativeSubscriptionQuotaError && error.provider === 'codex-account' && error.resetsAt === reset)
+  await assert.rejects(attempt('serverOverloaded'), (error: unknown) =>
+    error instanceof IncompleteAccountTurn && !(error instanceof NativeSubscriptionQuotaError))
 })

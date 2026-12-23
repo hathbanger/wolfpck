@@ -23,7 +23,7 @@ function parse(body: string | undefined): unknown {
 function same(a: Selection, b: Selection) {
   return a.provider === b.provider && a.model === b.model && a.effort === b.effort
 }
-export function recoveryPolicies(p: Pack) {
+export function recoveryPolicies(p: Pack): Record<string, Policy> {
   return Object.fromEntries(p.rows("select member,body from subscription_recovery_policies").flatMap(row => {
     try {
       const policy = policySchema.parse(JSON.parse(row.body))
@@ -49,12 +49,23 @@ export function setRecoveryPolicy(p: Pack, member: string, input: unknown) {
   p.run('insert or replace into subscription_recovery_policies values(?,?)',member,JSON.stringify(policy))
   return policy
 }
+// Codex and Claude Code each use one sign-in for the whole host, so a limit
+// one wolf reaches applies to every wolf and every model on that plan.
+const hostPlans = new Set(['codex-account', 'claude-code'])
 function policyFor(p: Pack, member: string, preferred: Selection): Policy | undefined {
-  const result = policySchema.safeParse(parse(p.rows('select body from subscription_recovery_policies where member=?', member)[0]?.body))
-  return result.success && same(result.data.primary, preferred) ? result.data : undefined
+  const policies = recoveryPolicies(p)
+  const own = policies[member]
+  if (own && same(own.primary, preferred)) return own
+  if (!hostPlans.has(preferred.provider)) return
+  if (own) return own.primary.provider === preferred.provider ? own : undefined
+  // A wolf without its own order, such as a new hire, uses its Pack's.
+  const shared = Object.values(policies)
+  return shared.find(policy => same(policy.primary, preferred)) ??
+    shared.find(policy => policy.primary.provider === preferred.provider)
 }
 function coolingDown(p: Pack, member: string, provider: string, now = Date.now()) {
-  const until = p.rows('select until from subscription_quota_cooldowns where member=? and provider=?',member,provider)[0]?.until
+  const until = p.one('select max(until) until from subscription_quota_cooldowns where provider=? and (member=? or ?)',
+    provider,member,Number(hostPlans.has(provider))).until
   return typeof until === 'number' && until > now
 }
 function enabled(p: Pack, member: string, binding: Selection) {
@@ -101,6 +112,25 @@ export function cleanRecoveryTask(p: Pack, task: { id: string; root: string }) {
     union all select 1 from segments s join tasks t on t.id=s.task where t.root=? and json_extract(s.binding,'$.provider') in ('antigravity','codex-local')
     limit 1`, task.root, task.root, task.root, task.id, task.root, task.root, task.root, task.root).length
 }
+// Started work may continue on the next plan once every recorded action has a
+// known result: the new session receives those results. An action that may
+// still be landing, an open decision or a host-tool session keeps it in place.
+export function movableRecoveryTask(p: Pack, task: { id: string; root: string }) {
+  if (conversationHasUnconfirmedEffects(p, task.root)) return false
+  return !p.rows(`select 1 from operations o join tasks t on t.id=o.task where t.root=? and o.state='pending'
+    union all select 1 from cards c join tasks t on t.id=c.task where t.root=? and c.state='pending'
+    union all select 1 from segments s where s.task=? and json_extract(s.binding,'$.provider') in ('antigravity','codex-local')
+    limit 1`, task.root, task.root, task.id).length
+}
+export function recoveryHandoff(p: Pack, task: string) {
+  if (!p.rows('select 1 from subscription_recovery_tasks where task=?',task).length) return ''
+  const done = p.rows(`select k.id receipt,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
+    where s.task=? order by k.at desc,k.rowid desc limit 40`,task).reverse()
+  return done.length
+    ? '\nThis assignment moved to you because the previous model reached its plan limit. These tool calls already ran. Check what they changed, continue from there and do not repeat a completed write: ' +
+      JSON.stringify(done)
+    : ''
+}
 export function recoveryForTask(p: Pack, task: {id:string; root:string; owner:string}, preferred: Selection, excludedProvider?: string) {
   const row = p.rows('select body from subscription_recovery_tasks where task=?',task.id)[0]
   const policy = policyFor(p,task.owner,preferred)
@@ -108,17 +138,15 @@ export function recoveryForTask(p: Pack, task: {id:string; root:string; owner:st
   const pinned = subscriptionAlternative.safeParse(parse(row?.body))
   const authorized = pinned.success && pinned.data.provider !== excludedProvider && policy?.work.some(option=>same(option,pinned.data)) && enabled(p,task.owner,pinned.data)
   if (authorized && !coolingDown(p,task.owner,pinned.data.provider)) return {kind:'use',binding:pinned.data} as const
-  if (!cleanRecoveryTask(p,task)) {
-    // Revocation cannot silently open a different harness over already-started
-    // work. Retain the pin so future claims see the same fence after restart.
-    if (authorized) return {kind:'use',binding:pinned.data} as const
-    if (row) return {kind:'held',binding:pinned.success ? pinned.data : undefined} as const
-    return
-  }
+  // Revocation cannot silently open a different harness over already-started
+  // work. Retain the pin so future claims see the same fence after restart.
+  if (row && !authorized && !cleanRecoveryTask(p,task)) return {kind:'held',binding:pinned.success ? pinned.data : undefined} as const
+  if (!movableRecoveryTask(p,task)) return authorized ? {kind:'use',binding:pinned.data} as const : undefined
   const next = nextRecoveryBinding(p,task.owner,preferred,'work',excludedProvider)
   if (next) {
     p.run('insert or replace into subscription_recovery_tasks values(?,?)',task.id,JSON.stringify(next))
     return {kind:'use',binding:next} as const
   }
+  if (authorized && !cleanRecoveryTask(p,task)) return {kind:'use',binding:pinned.data} as const
   if (row) p.run('delete from subscription_recovery_tasks where task=?',task.id)
 }

@@ -1,5 +1,6 @@
 import { goalForTask, ownerGoalContinuations } from '../durable-goals.ts'
 import { workForTask } from '../conversation-work.ts'
+import { recoveryHandoff } from '../subscription-recovery.ts'
 import { sessionAllows } from '../toolkit/contracts.ts'
 import { taskInboxForTurn } from '../task-inbox.ts'
 import { chiefWorkerAssignment } from '../goal-consultation.ts'
@@ -149,9 +150,10 @@ export function fitPrompt(
     section('librarian-evidence', librarianContext) +
     section('attachment-previews', attachments.context) +
     (continuation.length ? section('recorded-task-continuation', JSON.stringify(continuation)) : '')
-  const operationGuidance = ops.some((op) => op.state === 'unknown' || op.state === 'executing')
-    ? '\nAn operation on this task may already have reached its destination. Verify the destination before retrying it.'
-    : ''
+  const operationGuidance =
+    (ops.some((op) => op.state === 'unknown' || op.state === 'executing')
+      ? '\nAn operation on this task may already have reached its destination. Verify the destination before retrying it.'
+      : '') + recoveryHandoff(p, t.id)
   const renderPrompt = (history: typeof historyCandidates, shortened = false) => {
     if (selectedReview) return t.input + extraContext()
     if (careJob) return contextPrompt(history) + extraContext()
