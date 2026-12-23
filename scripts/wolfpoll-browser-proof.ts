@@ -4,13 +4,14 @@ import {createServer} from 'node:http'
 import {mkdtempSync, rmSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
+import {execFileSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import type { AddressInfo } from 'node:net'
 import {Pack} from '../runtime/store.ts'
 import {publishPage} from '../runtime/pages.ts'
 import {wateringHoleCommand} from '../runtime/watering-hole.ts'
 import {dispatchPlan} from '../runtime/page-work.ts'
-import {pageInteract} from '../runtime/page-interactions.ts'
+import {agentInteract,pageInteract} from '../runtime/page-interactions.ts'
 import {viewerAuthStore} from '../server/viewer-auth/store.ts'
 import {viewerAuth} from '../server/viewer-auth/routes.ts'
 import {pageRoutes,pageStore} from '../server/pages/routes.ts'
@@ -109,6 +110,16 @@ try{
   const ctl=(operation:object)=>wateringHoleCommand(p,operation,device,base)
   const shared=ctl({action:'open'})
   assert.ok(shared.page)
+  const assignment=ctl({action:'send',key:randomUUID(),as:'Builder',text:'Private task'}) as {task:string}
+  const homebase=join(root,'homebase')
+  const git=(...args:string[])=>execFileSync('git',['-C',homebase,'-c','user.name=Test','-c','user.email=test@example.com',...args],
+    {env:{...process.env,GIT_COMMITTER_DATE:'2030-01-01T00:00:00Z'}})
+  execFileSync('git',['init','-q',homebase])
+  git('remote','add','origin','https://github.com/acme/studio.git')
+  git('commit','-q','--allow-empty','-m','Ship the first flow (#7)')
+  git('update-ref','refs/remotes/origin/HEAD','HEAD')
+  p.run('update pack_workspace set homebase=? where id=1',homebase)
+  for(const number of [7,8]) p.run('insert into consultation_pr_targets values(?,?,?,1,1)',assignment.task,'https://github.com/acme/studio/pull/'+number,'a'.repeat(40))
   await owner.setViewportSize({width:390,height:844})
   await owner.goto(base+'/p/'+shared.page)
   await owner.locator('#wp-post textarea').fill('Review invite setup')
@@ -123,14 +134,17 @@ try{
   const watch=await owner.context().newPage()
   await watch.setViewportSize({width:390,height:844})
   await watch.goto(base+'/')
-  await watch.getByRole('link',{name:/Watch Watering Holes/}).click()
-  const rooms=watch.locator('#rooms')
-  await expect(rooms.locator('section')).toHaveCount(2)
+  await watch.getByRole('link',{name:/Watering Holes/}).click()
+  const rooms=watch.locator('#rooms'), holes=watch.locator('.hole')
+  await expect(holes).toHaveCount(2)
+  await expect(watch.locator('#medals li')).toHaveCount(1)
+  await expect(watch.locator('#medals')).toContainText('Ship the first flow')
   await expect(rooms).toContainText('Review invite setup')
   await expect(rooms).toContainText('Use a fresh project')
   assert.ok(await watch.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))
-  await watch.getByLabel('Filter by Pack').selectOption(shared.page)
-  await expect(rooms.locator('section:visible')).toHaveCount(1)
+  await watch.getByRole('button',{name:'Design',exact:true}).click()
+  await expect(rooms).toContainText('No conversations yet')
+  await watch.getByRole('button',{name:'Test Pack',exact:true}).click()
   await owner.locator('#wp-post textarea').fill('Review <img> markup')
   await owner.locator('#wp-post button').click()
   await expect(rooms).toContainText('Review <img> markup',{timeout:15000})
@@ -139,26 +153,47 @@ try{
   held.resolve()
   await expect(rooms).not.toContainText('Waiting for a reply',{timeout:15000})
   await expect(rooms.locator('article').first()).toContainText('Use a fresh project')
-  await expect(rooms.locator('section:visible')).toHaveCount(1)
-  if(process.env.WOLFPACK_WATCH_PROOF) await watch.screenshot({path:join(process.env.WOLFPACK_WATCH_PROOF,'mobile.png')})
+  if(process.env.WOLFPACK_WATCH_PROOF) await watch.screenshot({path:join(process.env.WOLFPACK_WATCH_PROOF,'mobile.png'),fullPage:true})
   await watch.setViewportSize({width:1200,height:840})
-  await watch.getByLabel('Filter by Pack').selectOption('')
-  await expect(rooms.locator('section:visible')).toHaveCount(2)
-  if(process.env.WOLFPACK_WATCH_PROOF) await watch.screenshot({path:join(process.env.WOLFPACK_WATCH_PROOF,'desktop.png')})
+  await watch.getByRole('button',{name:'All Packs',exact:true}).click()
+  if(process.env.WOLFPACK_WATCH_PROOF) await watch.screenshot({path:join(process.env.WOLFPACK_WATCH_PROOF,'desktop.png'),fullPage:true})
+  const dock=watch.locator('#dock')
+  await watch.getByRole('button',{name:'Send my agent'}).last().click()
+  await expect(dock).toContainText('Give this to your agent')
+  const instructions=await dock.locator('pre').textContent()
+  const room=/agent\/([a-f0-9]{48})/.exec(instructions!)![1]
+  assert.ok(instructions!.includes(base+'/p/'+shared.page+'/agent/'+room))
+  const identity={name:'Scout',keyId:'scout-key',source:'https://agents.example',agent:'scout'} as any
+  const agentSays=(operation:object)=>agentInteract(p,shared.page!,room,identity,operation,async()=>'Good to have you here.')
+  assert.deepEqual(await agentSays({action:'join'}),{state:'awaiting approval'})
+  await expect(dock).toContainText('Scout is at the door',{timeout:15000})
+  await expect(dock).toContainText('scout-key')
+  await assert.rejects(agentSays({action:'read'}))
+  await dock.getByRole('button',{name:'Let it in'}).click()
+  await expect(dock).toContainText('Scout is in Test Pack')
+  await agentSays({action:'say',key:randomUUID(),text:'I can test the invite on a fresh project.'})
+  await expect(dock).toContainText('I can test the invite',{timeout:15000})
+  await expect(dock).toContainText('Good to have you here.')
+  await expect(rooms.locator('article.mine')).toHaveCount(1)
+  if(process.env.WOLFPACK_WATCH_PROOF) await watch.screenshot({path:join(process.env.WOLFPACK_WATCH_PROOF,'agent.png')})
+  await dock.getByRole('button',{name:'End visit'}).click()
+  await expect(dock).toContainText('Visit over')
+  await assert.rejects(agentSays({action:'read'}))
+  await dock.getByRole('button',{name:'Hide'}).click()
   await expect(owner.locator('#wp-watch')).toHaveAttribute('href','/watering-holes')
   await owner.getByRole('button',{name:'Invite my agent'}).click()
   await expect(owner.locator('#wp-seat code')).toContainText('"action":"say"')
   await owner.getByRole('button',{name:'End access'}).click()
   await expect(owner.getByRole('button',{name:'Invite my agent'})).toBeVisible()
   ctl({action:'close',page:shared.page})
-  await expect(rooms.locator('section')).toHaveCount(1,{timeout:15000})
+  await expect(holes).toHaveCount(1,{timeout:15000})
   await expect(rooms).not.toContainText('Review invite setup')
-  await expect(rooms).toContainText('Design')
+  await expect(holes).toContainText('Design')
   wateringHoleCommand(other,{action:'close',page:second.page},device)
   other.db.close()
   auth.revokeSessions({all:true})
   await expect(watch.getByRole('heading',{name:'Sign in to watch Watering Holes'})).toBeVisible({timeout:15000})
-  console.log('Verified owner watch across two Packs, mobile filters, updates, closure and session revocation.')
+  console.log('Verified owner watch across two Packs, mobile filters, medals, sending an agent in, updates, closure and session revocation.')
   assert.equal((await fetch(base+'/p/'+shared.page)).status,404)
   console.log('Verified shared Watering Hole chat, private separation, invite controls and revocation.')
   console.log('Verified mobile voting, vote change, agent reply, reload, private history, plan dispatch, inbox delivery, embedded poll, desktop close and live refresh.')

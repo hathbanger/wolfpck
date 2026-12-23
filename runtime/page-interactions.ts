@@ -299,13 +299,16 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
       ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page),assignmentStatus:currentRoomAssignment(p,page),wateringUpdates:roomOwnerUpdates(p,page),
         experiments:roomExperiments(p,page,wateringHole.flatMap(row=>typeof row.work?.task==='string' ? [row.work.task] : []))})}),
     confidential:body.confidential ?? (body.plan!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
-    room:room && {...room,messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
+    room:room && {...room,...(shared && 'name' in room && room.name && {speaker:agentSpeaker(room.name,identity.owner,profile.display)}),messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
     ...(identity.owner && body.plan && {execution:planExecution(p,page,revision,body.plan.steps,reader)}),
     ...(body.plan && {grants:profile.grants,work:planWork(p,page,reader,revision,profile.grants.includes('start')),deliveries})}
   if (!body.poll) return result
   const vote=op.action==='vote'||op.action==='close' ? op : {action:'read' as const}
   return {...result,poll:ballot(p,page,voter(page),body.poll,identity.owner,vote)}
 }
+
+const agentSpeaker=(name:string|undefined,owner:boolean,display?:string)=>
+  `Agent · ${roomName(name,'Visitor')} for ${owner ? 'Pack owner' : roomName(display,'Member')}` as const
 
 function roomName(name:string|undefined,fallback:string) {
   return name && !name.includes('@') && scrub(name)===name ? name.replace(/[\p{C}\s]+/gu,' ').trim().slice(0,50) || fallback : fallback
@@ -358,10 +361,9 @@ export async function agentInteract(p:Pack,page:string,id:string,agent:AgentIden
   if (!body.plan) {
     const doc=resolve(p,page,actor)
     if (!wateringHoleFor(p,page,doc.member)) throw Error('No room')
-    const label=roomName(agent.name,'Visitor')+' for '+(actor.owner ? 'Pack owner' : roomName(seat.display,'Member'))
     if (op.action==='say') {
       const request=digest(fingerprint,op.key), sponsor:RoomSponsor={kind:'agent',room:id,agent}
-      postToRoom(p,{page,member:doc.member,revision:doc.revision,request,text:op.text,speaker:`Agent · ${label}`,sponsor})
+      postToRoom(p,{page,member:doc.member,revision:doc.revision,request,text:op.text,speaker:agentSpeaker(agent.name,actor.owner,seat.display),sponsor})
       await awaitReply(p,page,request,answer)
       resolveSeat(p,page,id,agent,false)
     }

@@ -7,10 +7,13 @@ import { authorizeUrl, completeSignIn, defaultEndpoints, jwksCache, SignInError,
 import { watchScreen } from './watch.ts'
 import { decisionScreen, deniedScreen, dossierScreen, errorScreen, interviewScreen, type Nudge, homeScreen, requestedScreen, signedOutScreen, signInScreen, viewerBadge } from './screens.ts'
 import { memberPacks, planProfile, adoptViewer, claimPersonInvite, dossierInterview, DossierError, profileNudge, saveDossierInterview, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
+import type { Medal } from '../../runtime/watering-wall.ts'
 import { authConfig, providers, type Provider, type ViewerAuthStore } from './store.ts'
 
 type Command = (action: string, args: Record<string, unknown>) => Promise<any>
 export type GatedPage = { token: string; pack: string; access: PageAccess; members: boolean }
+export type WatchedRoom = { page: string; pack: string; packId: string; alpha: string; turns: unknown[]; access: PageAccess; members: boolean }
+type WallMedal = Medal & { pack: string }
 export type ListedPage = GatedPage & { title: string; summary?: string; author: string; published: number; packName: string }
 
 const pagePath = /^\/(?:p\/[a-f0-9]{48}|invite\/[A-Za-z0-9_-]{43}|me\/(?:dossier|start)|watering-holes)$/
@@ -58,6 +61,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
   let listPages: () => ListedPage[] = () => []
   let run: Command | undefined
   let dossierRoot: string | undefined
+  let listRooms: () => WatchedRoom[] = () => []
   const attach = (resolve: typeof pageFor, list?: typeof listPages) => {
     if (list) listPages = list
     return (pageFor = resolve)
@@ -132,7 +136,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     const pages = listPages().filter((p) => owner || (p.access.mode === 'signed-in' && canOpen(p, v, packs)))
     const titles = new Map(pages.map((p) => [p.token, p.title]))
     html(res, 200, (n) => homeScreen(n, {
-      viewer: v, owner, pages, now: Date.now(),
+      viewer: v, owner, pages, now: Date.now(), watch: owner || visibleRooms(v).length > 0,
       counts: owner ? store.viewCounts() : {},
       opens: store.pageOpens(pages.map(page => page.token)),
       requests: owner ? store.requests().map((r) => ({ ...r, title: titles.get(r.page) })) : [],
@@ -181,29 +185,54 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     }
   }
 
-  const watchRoutes = (rooms: () => unknown[]): Route[] => [
-    ['GET', /^\/watering-holes$/, (req, res) => {
-      const v = viewer(req)
-      res.setHeader('vary', 'Cookie')
-      if (!v) return html(res, 200, n => signInScreen(n, { next: '/watering-holes', providers: enabled() }))
-      if (!isOwner(v)) return html(res, 403, n => errorScreen(n, 'Only the Wolfpack owner can watch rooms.', '/watering-holes'))
-      html(res, 200, watchScreen, [], true)
-    }],
-    ['GET', /^\/watering-holes\/feed$/, (req, res) => {
-      const v = viewer(req)
-      res.setHeader('vary', 'Cookie')
-      res.setHeader('cache-control', 'private, no-store')
-      res.setHeader('x-content-type-options', 'nosniff')
-      res.setHeader('x-robots-tag', 'noindex, nofollow')
-      res.setHeader('content-type', 'application/json; charset=utf-8')
-      if (!v || !isOwner(v)) {
-        res.statusCode = v ? 403 : 401
-        res.end(JSON.stringify({ error: 'Owner sign-in required' }))
-        return
-      }
-      res.end(JSON.stringify({ rooms: rooms() }))
-    }],
-  ]
+  const visibleRooms = (v: Viewer) => {
+    const packs = packsOf(v)
+    return listRooms().filter(room => canOpen({ pack: room.packId, access: room.access, members: room.members }, v, packs))
+  }
+  // The room's own page checks this again before it issues an invitation.
+  const canSend = (v: Viewer, pack: string) => {
+    if (isOwner(v)) return true
+    if (!dossierRoot) return false
+    const profile = planProfile(dossierRoot, pack, v, false)
+    return !!profile.person && profile.grants.includes('agents')
+  }
+
+  const watchRoutes = (rooms: () => WatchedRoom[], wall: () => Promise<WallMedal[]>): Route[] => {
+    listRooms = rooms
+    return [
+      ['GET', /^\/watering-holes$/, (req, res) => {
+        const v = viewer(req)
+        res.setHeader('vary', 'Cookie')
+        if (!v) return html(res, 200, n => signInScreen(n, { next: '/watering-holes', providers: enabled() }))
+        const owner = isOwner(v)
+        if (!owner && !visibleRooms(v).length)
+          return html(res, 403, n => errorScreen(n, 'No Watering Hole is shared with this account. Ask the Wolfpack owner to add you to one.', '/watering-holes'))
+        html(res, 200, n => watchScreen(n, { owner, name: v.name ?? v.login ?? v.email ?? 'Signed in' }), [], true)
+      }],
+      ['GET', /^\/watering-holes\/feed$/, async (req, res) => {
+        res.setHeader('vary', 'Cookie')
+        res.setHeader('cache-control', 'private, no-store')
+        res.setHeader('x-content-type-options', 'nosniff')
+        res.setHeader('x-robots-tag', 'noindex, nofollow')
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        const medals = viewer(req) ? await wall() : []
+        // Decide access after the wait, so a session or room that just ended is not served.
+        const v = viewer(req)
+        const owner = !!v && isOwner(v)
+        const open = v ? visibleRooms(v) : []
+        if (!v || !owner && !open.length) {
+          res.statusCode = v ? 403 : 401
+          res.end(JSON.stringify({ error: v ? 'No shared rooms' : 'Sign-in required' }))
+          return
+        }
+        const pages = new Set(open.map(room => room.page))
+        res.end(JSON.stringify({
+          rooms: open.map(({ packId, access: _access, members: _members, ...room }) => ({ ...room, canSend: canSend(v, packId) })),
+          medals: owner ? medals : medals.filter(medal => pages.has(medal.page)),
+        }))
+      }],
+    ]
+  }
 
   const publicRoutes: Route[] = [
     ['GET', /^\/(?:me)?$/, home],

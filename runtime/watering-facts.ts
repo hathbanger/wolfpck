@@ -20,7 +20,7 @@ const words = (text: string) =>
   new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => word.length > 2 && !common.has(word)))
 const iso = (time: number) => new Date(time).toISOString()
 
-async function mergedWork(homebase: string) {
+export async function mergedWork(homebase: string) {
   const git = async (...args: string[]) =>
     (
       await run('git', ['-C', homebase, ...args], {

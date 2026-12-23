@@ -718,7 +718,7 @@ test('preview visibility is independent of every document audience, including di
   assert.equal(cards.size,2)
 })
 
-test('only the current owner can watch open rooms across Packs without participating', async t => {
+test('the owner watches every open room and members only the rooms they can open', async t => {
   const s = await serve(t)
   const device = randomUUID()
   const path = '/watering-holes'
@@ -733,9 +733,9 @@ test('only the current owner can watch open rooms across Packs without participa
   const owner = await s.signIn('github', 'owner', path)
   assert.equal(owner.back.headers.get('location'), path)
   const guest = (await s.signIn('github', 'guest', path)).session!
-  assert.doesNotMatch(await (await get(guest, '/')).text(), /Watch Watering Holes/)
+  assert.doesNotMatch(await (await get(guest, '/')).text(), /href="\/watering-holes"/)
   assert.equal((await get(guest, path)).status, 403)
-  assert.match(await (await get(owner.session, '/')).text(), /Watch Watering Holes/)
+  assert.match(await (await get(owner.session, '/')).text(), /href="\/watering-holes"/)
   assert.equal((await get(owner.session, path)).status, 200)
   const feed = async () => {
     const res = await get(owner.session)
@@ -757,9 +757,16 @@ test('only the current owner can watch open rooms across Packs without participa
   const page = open(s.p)
   const second = open(other)
   setPageAccess(s.p, page, { mode: 'signed-in', allow: ['github:guest'] })
+  const shared = await (await get(guest)).json()
+  assert.deepEqual(shared.rooms.map((room: any) => [room.page, room.canSend]), [[page, false]])
+  assert.ok(!JSON.stringify(shared).includes(second))
+  assert.equal((await get(guest, path)).status, 200)
+  assert.match(await (await get(guest, '/')).text(), /href="\/watering-holes"/)
+  setPageAccess(s.p, page, { mode: 'signed-in', allow: [] })
   const denied = await get(guest)
   assert.equal(denied.status, 403)
   assert.ok(!(await denied.text()).includes(page))
+  setPageAccess(s.p, page, { mode: 'signed-in', allow: ['github:guest'] })
   const reader = { ownerPage: false as const, owner: true, session: 'fixture', viewer: { provider: 'github' as const, login: 'acme-owner', subject: '1' } }
   await pageInteract(s.p, page, reader, { action: 'ask', key: randomUUID(), text: 'Private question' }, async () => 'Private reply')
   wateringHoleCommand(s.p, { action: 'send', key: randomUUID(), as: 'Operator', text: 'Private task' }, device)
@@ -786,11 +793,11 @@ test('only the current owner can watch open rooms across Packs without participa
   const rooms = await feed()
   assert.equal(rooms.length, 2)
   const [first, next] = rooms
-  assert.deepEqual(next, { page: second, pack: 'Studio', alpha: 'Ash', turns: [] })
+  assert.deepEqual(next, { page: second, pack: 'Studio', alpha: 'Ash', turns: [], canSend: true })
   assert.equal(first.page, page)
   assert.equal(first.turns.length, 3)
   assert.equal(first.turns[0].author, 'Alpha · Ash · Studio')
-  assert.deepEqual(first.turns[2], { question: 'Shared question', answer: 'Shared reply', started: first.turns[2].started,
+  assert.deepEqual(first.turns[2], { question: 'Shared question', answer: 'Shared reply', answerHtml: '<p>Shared reply</p>', started: first.turns[2].started,
     speaker: 'Operator · Builder', author: 'Bastion' })
   assert.doesNotMatch(JSON.stringify(rooms), /Private|request|guest|acme-owner/)
   assert.deepEqual(counts(), before)

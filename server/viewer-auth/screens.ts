@@ -267,6 +267,7 @@ export function homeScreen(nonce: string, o: {
   counts: Record<string, { viewers: number; last: number }>
   requests: { id: string; page: string; viewer: Viewer; note?: string; at: number; title?: string }[]
   dossier?: boolean
+  watch?: boolean
 }) {
   const v = o.viewer
   const inbox=o.pages.filter(p=>p.access.mode==='signed-in' && v.account &&
@@ -303,8 +304,8 @@ ${o.requests.length ? `<a class="stat" href="#requests"><b>${o.requests.length}<
 <form method="post" action="/auth/signout"><button type="submit">Sign out</button></form></div></header>
 <div class="hero"><h1>Welcome back, ${firstName(v)}</h1>
 <p>${o.owner ? 'You own this Wolfpack, so every page your agents publish opens for you. Restricted pages ask everyone else to sign in.' : 'These are the pages shared with your account. Each one opens with this sign-in.'}</p></div>
-${stats}${o.owner ? `<section><a class="stat row" href="/watering-holes"><span class="t">Watch Watering Holes</span><span class="go">→</span>
-<span class="s">Follow shared chat across Packs without joining a room.</span></a></section>` : ''}${requests}${inbox.length ? `<section id="inbox"><h2>Direct messages</h2><ul class="list">${inbox.map(row).join('')}</ul></section>` : ''}<section id="pages"><h2>${o.owner ? 'All pages' : 'Shared with you'} <span class="count">${o.pages.length}</span></h2>${list}</section>
+${stats}${o.watch ? `<section><a class="stat row" href="/watering-holes"><span class="t">Watering Holes</span><span class="go">→</span>
+<span class="s">Follow the conversations, see what shipped from them and send your agent in.</span></a></section>` : ''}${requests}${inbox.length ? `<section id="inbox"><h2>Direct messages</h2><ul class="list">${inbox.map(row).join('')}</ul></section>` : ''}<section id="pages"><h2>${o.owner ? 'All pages' : 'Shared with you'} <span class="count">${o.pages.length}</span></h2>${list}</section>
 <div class="bottom"><span>Signed in with ${v.provider === 'google' ? 'Google' : 'GitHub'} as ${esc(handle(v))}</span><span>${lock.replace('<svg', '<svg width="12" height="12"')} Private to you · <a href="/auth/signin">Switch account</a></span></div>`, true)
 }
 

@@ -13,6 +13,7 @@ import { packAlphaContacts } from '../../runtime/command-center-home.ts'
 import { pageRevision } from '../../runtime/page-work.ts'
 import { effectiveAccess, openToMembers } from '../../runtime/page-access.ts'
 import { jobProgress } from '../../runtime/watering-work.ts'
+import { roomMedals, roomPulls, type Medal } from '../../runtime/watering-wall.ts'
 import type { ListedPage, ViewerAuth } from '../viewer-auth/routes.ts'
 import { md, pageHtml, pageJson, pageMarkdown } from './render.ts'
 import { pageCard, pagePreview, pageTags } from './share-card.ts'
@@ -24,6 +25,17 @@ function withReportHtml(state: any) {
   const runs = state.execution.runs.map((run: { lastUpdate?: string }) =>
     run.lastUpdate ? { ...run, lastUpdateHtml: md(run.lastUpdate) } : run)
   return { ...state, execution: { ...state.execution, runs } }
+}
+
+const rendered = new Map<string, string>()
+function answerHtml(answer: unknown) {
+  const text = String(answer)
+  let html = rendered.get(text)
+  if (html === undefined) {
+    if (rendered.size >= 1000) rendered.clear()
+    rendered.set(text, html = md(text))
+  }
+  return html
 }
 
 // This connection is read-only. Take one snapshot of the host, access and
@@ -47,8 +59,10 @@ function openRoom(db: DatabaseSync) {
       where d.page=? and d.member=? and d.reader='watering-hole' and t.revision=?
       and (d.answer is not null or q.request is not null)
       order by d.rowid desc limit 50`).all(page, alpha.member, revision)
-      .map(({ failed, work, ...turn }) => ({ ...turn, ...(failed ? { failed: true } : {}), ...(work ? { work: jobProgress(String(work)) } : {}) }))
-    return { page, pack: String(room.name), alpha: alpha.name, turns }
+      .map(({ failed, work, ...turn }) => ({ ...turn, ...(turn.answer ? { answerHtml: answerHtml(turn.answer) } : {}), ...(failed ? { failed: true } : {}), ...(work ? { work: jobProgress(String(work)) } : {}) }))
+    const access = effectiveAccess(room.access, room.page_access)
+    const members = openToMembers(access, JSON.parse(String(room.body)).confidential)
+    return { page, pack: String(room.name), alpha: alpha.name, turns, access, members }
   } finally {
     db.exec('rollback')
   }
@@ -95,13 +109,31 @@ export function pageStore(packsDir: string) {
         if (!existsSync(join(packsDir, id, 'state.sqlite'))) continue
         try {
           const room = openRoom(open(id))
-          if (room) rooms.push(room)
+          if (room) rooms.push({ ...room, packId: id })
         } catch {
           // A Pack that has not upgraded or is unavailable must fail closed.
           continue
         }
       }
       return rooms.sort((a, b) => a.pack.localeCompare(b.pack))
+    },
+    async wateringWall() {
+      if (!existsSync(packsDir)) return []
+      const wall: (Medal & { pack: string })[] = []
+      for (const id of readdirSync(packsDir)) {
+        if (!existsSync(join(packsDir, id, 'state.sqlite'))) continue
+        try {
+          const db = open(id)
+          const pulls = roomPulls({ rows: (sql, ...args) => db.prepare(sql).all(...args) })
+          const pack = db.prepare('select p.name,w.homebase from pack p cross join pack_workspace w where w.id=1').get()
+          const medals = await roomMedals(pulls, String(pack?.homebase ?? ''))
+          wall.push(...medals.map(medal => ({ ...medal, pack: String(pack?.name) })))
+        } catch {
+          // Without a readable Pack and git history there is no proof to hang.
+          continue
+        }
+      }
+      return wall.sort((a, b) => b.merged - a.merged)
     },
     list(): ListedPage[] {
       if (!existsSync(packsDir)) return []
@@ -266,5 +298,5 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
     return page?.pack && page.access ? { token, pack: page.pack, access: page.access, members: !!page.members } : undefined
   }
   return [agent,interact,['GET',cardRoute,card],['HEAD',cardRoute,card],['GET', /^\/p\/([a-f0-9]{48})(?:\.(md|json))?$/, serve],
-    ...(auth ? [...auth.watchRoutes(store.wateringHoles), ...auth.publicRoutes, auth.requestRoute(auth.attach(pageFor, () => store.list())), ...auth.helloRoutes(auth.attach(pageFor, () => store.list()))] : [])]
+    ...(auth ? [...auth.watchRoutes(store.wateringHoles, store.wateringWall), ...auth.publicRoutes, auth.requestRoute(auth.attach(pageFor, () => store.list())), ...auth.helloRoutes(auth.attach(pageFor, () => store.list()))] : [])]
 }
