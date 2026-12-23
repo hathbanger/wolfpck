@@ -41,6 +41,8 @@ export function describeInputError(schema: z.ZodType, error: z.ZodError, input?:
         const known = issue.path.length ? [] : Object.keys(shape.properties ?? {})
         return field + ' contains unexpected fields' + (known.length && known.length <= 14 ? '; it accepts ' + known.join(', ') : '')
       }
+      // Only the schema author's fixed wording is repeated. A custom message could contain input.
+      case 'custom': return field + (typeof issue.params?.expects === 'string' ? ' expects ' + issue.params.expects : ' does not match the documented input')
       default: return field + ' does not match the documented input'
     }
   })

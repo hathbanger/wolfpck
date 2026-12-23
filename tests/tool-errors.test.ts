@@ -37,6 +37,21 @@ test('a rejected input states the rule it broke without repeating the value', ()
   )
 })
 
+test('a field with its own check says what it expects', () => {
+  const change = { key: 'a', change: 'Changed.', impact: 'None.' }
+  const brief = (evidence: string) => ({ stream: 'a', title: 'A', changes: [{ ...change, evidence }] })
+  const text = rejection('work.brief', brief('private metrics note'))
+  assert.match(
+    text,
+    /changes\[0\]\.evidence expects a GitHub, Sentry or other supported evidence link\. Without one, omit evidence/,
+  )
+  assert.doesNotMatch(text, /private metrics/)
+  assert.equal(catalog['work.brief'].input.safeParse(brief('https://github.com/a/b/pull/1')).success, true)
+  const unlabelled = z.object({ id: z.string().refine(() => false, { message: 'private message' }) })
+  const parsed = unlabelled.safeParse({ id: 'x' })
+  assert.equal(describeInputError(unlabelled, parsed.error!), 'id does not match the documented input')
+})
+
 test('models see a plain description of formats the host enforces', () => {
   const tool = dynamicTools.find((tool) => tool.name === 'pack_github_repository')!
   const properties = tool.inputSchema.properties as Record<string, { description?: string; pattern?: string }>
