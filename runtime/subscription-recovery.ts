@@ -114,12 +114,13 @@ export function cleanRecoveryTask(p: Pack, task: { id: string; root: string }) {
 }
 // Started work may continue on the next plan once every recorded action has a
 // known result: the new session receives those results. An action that may
-// still be landing, an open decision or a host-tool session keeps it in place.
+// still be landing, an open decision or an untracked host-tool session keeps it
+// in place. Gemini sessions only have Wolfpack's own tools, so they are tracked.
 export function movableRecoveryTask(p: Pack, task: { id: string; root: string }) {
   if (conversationHasUnconfirmedEffects(p, task.root)) return false
   return !p.rows(`select 1 from operations o join tasks t on t.id=o.task where t.root=? and o.state='pending'
     union all select 1 from cards c join tasks t on t.id=c.task where t.root=? and c.state='pending'
-    union all select 1 from segments s where s.task=? and json_extract(s.binding,'$.provider') in ('antigravity','codex-local')
+    union all select 1 from segments s where s.task=? and json_extract(s.binding,'$.provider')='codex-local'
     limit 1`, task.root, task.root, task.id).length
 }
 export function recoveryHandoff(p: Pack, task: string) {

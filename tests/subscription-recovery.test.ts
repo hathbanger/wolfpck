@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Pack } from '../runtime/store.ts'
 import { Engine } from '../runtime/engine.ts'
 import { FastConversation, acceptConversationMessage } from '../runtime/fast-conversation.ts'
-import { setRecoveryPolicy, recoveryPolicies, nextRecoveryBinding, noteSubscriptionQuota } from '../runtime/subscription-recovery.ts'
+import { setRecoveryPolicy, recoveryPolicies, nextRecoveryBinding, noteSubscriptionQuota, recoveryForTask } from '../runtime/subscription-recovery.ts'
 import { NativeSubscriptionQuotaError } from '../runtime/provider-errors.ts'
 import { claudeSubscriptionQuota } from '../runtime/claude-code.ts'
 import { AntigravityQuotaError } from '../runtime/antigravity.ts'
@@ -201,4 +201,23 @@ test('Claude quota parsing uses a rejected plan-window event and ignores ordinar
   assert.equal(claudeSubscriptionQuota(rejected)?.resetsAt,reset)
   assert.equal(claudeSubscriptionQuota(rejected+'\n'+allowed),undefined)
   assert.equal(claudeSubscriptionQuota(JSON.stringify({type:'result',result:'API rate limit reached'})),undefined)
+})
+
+test('started work passes down the whole line, including on from Gemini',t=>{
+  const {p,member,thread}=packFixture(t)
+  t.after(()=>p.db.close())
+  const claude={provider:'claude-code',model:'claude-sonnet-5-6'} as const
+  const gemini={provider:'antigravity',model:'gemini-4-neon-medium'} as const
+  setRecoveryPolicy(p,member,{primary:other,chat:[],work:[claude,gemini,primary]})
+  const id=p.message(thread,'Complete the synthetic task.',true)
+  const task=p.one('select id,root,owner from tasks where id=?',id) as {id:string;root:string;owner:string}
+  p.run("insert into operations values(?,?,'note.create','{}','completed')",uuid(),id)
+  const now=()=>recoveryForTask(p,task,other)?.binding
+  noteSubscriptionQuota(p,member,other,new NativeSubscriptionQuotaError('codex-account'))
+  assert.deepEqual(now(),claude)
+  noteSubscriptionQuota(p,member,claude,new NativeSubscriptionQuotaError('claude-code'))
+  assert.deepEqual(now(),gemini)
+  p.run('insert into segments(id,thread,task,binding,manifest) values(?,?,?,?,?)',uuid(),thread,id,JSON.stringify(gemini),'{}')
+  noteSubscriptionQuota(p,member,gemini,new AntigravityQuotaError())
+  assert.deepEqual(now(),primary)
 })

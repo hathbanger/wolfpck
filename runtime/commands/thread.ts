@@ -279,6 +279,32 @@ export async function threadCommands(rt: RuntimeContext, p: Pack, action: string
       uid(a.id),
     )
   }
+  // Only the included Token Pass can be shared. Pay-per-call keys stay with
+  // the wolf the owner approved them for.
+  if (action === 'tokenPassSharePlan') {
+    const grant = p.rows(
+      "select ref,member,scope from grants where enabled=1 and scope='vercel-token-pass' and member in (select id from active_agents) order by rowid limit 1",
+    )[0]
+    if (!grant) throw Error('Connect Vercel Token Pass for one wolf in this Pack first.')
+    const members = p.rows(
+      `select a.id from active_agents a where not exists(
+        select 1 from grants g where g.member=a.id and g.scope=? and g.enabled=1)`,
+      grant.scope,
+    )
+    return { grant, members: members.map((row) => row.id) }
+  }
+  if (action === 'tokenPassShared') {
+    const from = uid(a.from)
+    const shares = z.array(z.strictObject({ ref: z.uuid(), member: z.uuid() })).max(500).parse(a.shares)
+    return p.tx(() => {
+      p.one("select ref from grants where ref=? and enabled=1 and scope='vercel-token-pass'", from)
+      for (const { ref, member } of shares) {
+        p.one('select id from active_agents where id=?', member)
+        p.run("insert into grants values(?,?,'vercel-token-pass',1)", ref, member)
+      }
+      return shares.length
+    })
+  }
   if (action === 'secretMetadata' || action === 'secretStored') {
     const c = p.one(
       "select c.*,t.owner,t.thread,r.cancelled from cards c join tasks t on t.id=c.task join roots r on r.id=t.root where c.id=? and c.kind='secret' and t.thread in (select id from active_threads)",

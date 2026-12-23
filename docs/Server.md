@@ -72,6 +72,7 @@ Except for pairing, refresh and the frame resource URLs listed below, `/v1` rout
 | `POST /v1/secrets` | Seal a value for a pending credential request: `{ pack, id, value }`. |
 | `POST /v1/secrets/verify` | Check a provider key before saving: `{ pack, id, value }`. |
 | `POST /v1/secrets/check` | Check a saved provider key: `{ pack, id }`. |
+| `POST /v1/secrets/share-token-pass` | Give every wolf in a Pack its own sealed copy of the Vercel Token Pass one of them already uses: `{ pack }`. Requires the control credential. Returns only a count. |
 | `POST /v1/secrets/env` | Scan, check or save supported provider keys from a Pack’s `.env` file. The `list` operation for a selected path requires the control credential. Candidate results omit the key values. |
 | `POST /v1/pairing-codes` | `{ role? }` → `{ code, expires, role }`. A single-use code valid for 10 minutes; `role` defaults to `operator`. Admin, and no device can grant a role above its own. |
 | `POST /v1/pair` | `{ code, name }` → `{ id, name, role, access, refresh, expiresIn, token? }`. No auth. `token` (a non-expiring legacy credential) is present only while `legacyTokens` is on. |

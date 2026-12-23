@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { isAbsolute, join } from 'node:path'
 import { commandError } from '../runtime/host.ts'
@@ -118,6 +119,21 @@ export function secretRoutes(store: () => SecretStore, runtime: Command, packs: 
       if (!providerScopes.includes(metadata.scope) || typeof a.value !== 'string' || !keyPattern.test(a.value))
         throw new HttpError(400, 'Enter a provider API key.')
       json(res, 200, { result: await verifyKey(metadata.scope, a.value) })
+    }],
+    ['POST', /^\/v1\/secrets\/share-token-pass$/, async (req, res, _params, _url, device) => {
+      const a = await readJson(req)
+      if (device.id !== controlDeviceId) throw new HttpError(403, 'The desktop control credential is required')
+      const { grant, members } = await command('tokenPassSharePlan', { pack: a.pack })
+      const shares = (members as string[]).map((member) => ({ ref: randomUUID(), member }))
+      try {
+        const { value } = store().open({ pack: a.pack, ref: grant.ref, member: grant.member }, grant.scope)
+        for (const share of shares)
+          if (!store().seal({ pack: a.pack, ...share, scope: grant.scope }, value)) throw Error('Secret reference already used')
+      } catch {
+        throw new HttpError(400, 'Protected storage unavailable')
+      }
+      if (shares.length) await command('tokenPassShared', { pack: a.pack, from: grant.ref, shares })
+      json(res, 200, { result: { added: shares.length } })
     }],
     ['POST', /^\/v1\/secrets\/check$/, async (req, res) => {
       const a = await readJson(req)

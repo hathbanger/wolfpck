@@ -17,6 +17,8 @@ const help = `wolfpackctl: operate a running wolfpackd
   status              Show daemon health and the last usable backup.
   perf                Show event-loop lag, memory, slowest commands and snapshot build cost.
   backup              Run a backup now using this root’s backup.json.
+  share-token-pass <pack UUID>
+                      Let every wolf in a Pack use the Vercel Token Pass one of them already has.
   review-proof <file> Record the outcome of an exact-head native PR check.
   sentry-review-receipt <pack UUID> <file> Import an explicitly reviewed Sentry PR review receipt into the selected Pack.
   logs                Print allowlisted events from this root’s supervisor log.
@@ -392,6 +394,10 @@ try {
   } else if (command === 'backup') {
     const { lastSuccess } = await call('POST', '/v1/backup', undefined, 30 * 60_000)
     console.log(`Backup complete: ${lastSuccess.snapshot}`)
+  } else if (command === 'share-token-pass') {
+    if (rest.length !== 1) throw Error('Usage: wolfpackctl [--root <dir>] share-token-pass <pack UUID>')
+    const { result } = await call('POST', '/v1/secrets/share-token-pass', { pack: rest[0] }, 60_000)
+    console.log(`Vercel Token Pass added for ${result.added} ${result.added === 1 ? 'wolf' : 'wolves'}.`)
   } else if (command === 'sentry-review-receipt') {
     if (rest.length !== 2) throw Error('Usage: wolfpackctl [--root <dir>] sentry-review-receipt <pack UUID> <file>')
     const [pack, file] = rest
