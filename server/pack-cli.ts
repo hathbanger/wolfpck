@@ -17,6 +17,7 @@ export type PackFlags = AgentFlags & {
   title?: string
   group?: string
   wait?: boolean
+  now?: boolean
   watch?: boolean
   timeout?: string
   kind?: string
@@ -47,6 +48,9 @@ function seconds(value: string | undefined, fallback: number) {
   return n
 }
 
+const restarting = (error: unknown) =>
+  error instanceof Error && (['TypeError', 'TimeoutError'].includes(error.name) || error.message === 'wolfpackd is restarting')
+
 // The post is saved under its request ID, so asking again after a restart finds the same one.
 async function postToRoom(call: Call, pack: string, expected: string | undefined, operation: object) {
   const deadline = Date.now() + 180_000
@@ -57,12 +61,47 @@ async function postToRoom(call: Call, pack: string, expected: string | undefined
       const post = result.messages.find((m: { request: string }) => m.request === result.request)
       if (post?.state !== 'waiting' || Date.now() > deadline) return result
     } catch (error) {
-      const restarting = error instanceof Error && (['TypeError', 'TimeoutError'].includes(error.name) || error.message === 'wolfpackd is restarting')
-      if (!restarting || Date.now() > deadline) throw error
+      if (!restarting(error) || Date.now() > deadline) throw error
       pause = 2000
     }
     await new Promise(done => setTimeout(done, pause))
   }
+}
+
+type Assignment = {
+  task: string; state: string; reply: string | null; openWork: number
+  followUps?: { request: string; state: 'waiting' | 'failed'; error?: string }[]
+}
+
+export function assignmentOutcome(view: Assignment, request?: string): { code: number; text?: string } | undefined {
+  const followUp = view.followUps?.find(item => item.request === request)
+  if (followUp?.state === 'failed') return { code: exitCodes.undelivered, text: 'Your follow-up was not delivered: ' + followUp.error }
+  if (view.followUps?.some(item => item.state === 'waiting')) return
+  if (['waiting_for_input', 'waiting_for_approval'].includes(view.state))
+    return { code: exitCodes.waiting, text: `Waiting for an answer on ${view.task}. Run wolfpackctl answer.` }
+  if (view.openWork || !settled.includes(view.state)) return
+  if (view.state !== 'completed') return { code: exitCodes.failed, text: `The assignment ended ${view.state}.` }
+  return view.reply ? { code: exitCodes.done } : { code: exitCodes.failed, text: 'The assignment completed without a reply.' }
+}
+
+async function waitForAssignment(call: Call, pack: string, flags: PackFlags, task: string, request?: string) {
+  const limit = seconds(flags.timeout, 900), deadline = Date.now() + limit * 1000
+  let view: Assignment | undefined
+  while (Date.now() < deadline) {
+    try {
+      view = await command(call, 'wateringHole', { pack, expected: flags.agent, operation: { action: 'read', task } }, 60_000) as Assignment
+    } catch (error) {
+      if (!restarting(error)) throw error
+    }
+    const outcome = view && assignmentOutcome(view, request)
+    if (outcome) {
+      output(flags, { ...view, ...outcome }, [outcome.text, view!.reply].filter(Boolean).join('\n'))
+      return outcome.code
+    }
+    await new Promise(done => setTimeout(done, 2000))
+  }
+  output(flags, { ...view, task, code: exitCodes.timeout }, `Still working on ${task} after ${limit} s. Nothing was cancelled; run watering-hole read ${task} --wait to keep following it.`)
+  return exitCodes.timeout
 }
 
 export function parseArgPairs(pairs: string[] = []) {
@@ -392,10 +431,12 @@ export async function runPackCommand(client: Client, name: string, argv: string[
     const packs=await command(call,'packs',{})
     const pack=resolvePack(packs,flags.pack)
     const operation=action==='send' || action==='say' || action==='consult' || action==='start'
-      ? {action,...(action==='consult' ? {pack:resolvePack(packs,ref).id}  : action==='start' ? {post:ref} : ref && {task:ref}),as:operatorFlag(flags),text:readValue(flags.text,'text'),key:flags.request ?? randomUUID()}
+      ? {action,...(action==='consult' ? {pack:resolvePack(packs,ref).id}  : action==='start' ? {post:ref} : {...(ref && {task:ref}),...(flags.now && {now:true})}),as:operatorFlag(flags),text:readValue(flags.text,'text'),key:flags.request ?? randomUUID()}
       : action==='close' ? {action,page:ref} : action==='read' && ref ? {action,task:ref} : {action}
     const result=action==='say' || action==='consult' ? await postToRoom(call,pack.id,flags.agent,operation)
       : await command(call,'wateringHole',{pack:pack.id,expected:flags.agent,operation},60000)
+    const assignment=['send','start','read'].includes(action) ? result.task as string|undefined : undefined
+    if (flags.wait && assignment) return waitForAssignment(call,pack.id,flags,assignment,action==='read' ? undefined : result.request)
     console.log(JSON.stringify(result,null,flags.json ? 0 : 2))
     return 0
   }

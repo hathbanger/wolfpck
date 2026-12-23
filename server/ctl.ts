@@ -70,6 +70,8 @@ const help = `wolfpackctl: operate a running wolfpackd
   watering-hole open|status|close <page>|read [task]|say|consult <pack>|send [task]|start <post> --pack <id|name>
                       Use say for shared chat, consult for a visiting Alpha and send for a private assignment.
                       Use --text <text|@file> [--agent <expected Alpha>] [--as <label>] [--request <uuid>].
+                      With send, start or read <task>, --wait returns the finished reply. A follow-up waits
+                      for running work; add --now to interrupt it.
   chat --pack <id|name> (--agent <name> | --thread <id>) --text <text|@file> [--as <label>] [--wait] [--timeout <s>] [--request <uuid>]
                       Send to an agent's personal chat as an operator (default label Operator). The agent
                       follows it with the owner's authority, answers with a short receipt, and the owner's
@@ -172,6 +174,7 @@ const { values, positionals } = parseArgs({
     title: { type: 'string' },
     group: { type: 'string' },
     wait: { type: 'boolean' },
+    now: { type: 'boolean' },
     watch: { type: 'boolean' },
     timeout: { type: 'string' },
     kind: { type: 'string' },

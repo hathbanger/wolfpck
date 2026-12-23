@@ -40,6 +40,8 @@ test('Watering Hole CLI retries after a daemon restart and steers one Alpha assi
     const messages=snapshot.events.filter((e:any)=>e.task===first.task && e.body.wateringHole)
     assert.deepEqual(messages.map((e:any)=>e.id),[first.event,second.event])
     assert.equal(messages[0].body.operator,'Watering Hole · Build helper')
+    await assert.rejects(room('read',first.task,'--wait','--timeout','1'),
+      (error:any)=>error.code===124 && JSON.parse(error.stdout).openWork===0)
     assert.equal((await room('close',opened.page)).open,false)
     await assert.rejects(room(...args))
   } finally {

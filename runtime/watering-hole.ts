@@ -2,9 +2,10 @@ import {createHash,randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import type {Pack} from './store.ts'
 import {packAlphaContacts} from './command-center-home.ts'
-import {applyTaskAmendment,trackConversationWork} from './conversation-work.ts'
+import {trackConversationWork} from './conversation-work.ts'
 import {scrub} from './credential-redaction.ts'
 import {pageRevision} from './page-work.ts'
+import {deliverFollowUp,holdFollowUp,openWork,waitingFollowUps,type FollowUp} from './watering-followups.ts'
 import {recordRoomJob,startablePost} from './watering-work.ts'
 import {pageAccessFor,pageLinks,publishPage,revokePage} from './pages.ts'
 
@@ -39,7 +40,7 @@ const operation=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('status')}),
   z.strictObject({action:z.literal('close'),page:z.string().regex(/^[0-9a-f]{48}$/)}),
   z.strictObject({action:z.literal('read'),task:z.uuid()}),
-  z.strictObject({action:z.literal('send'),key:z.uuid(),task:z.uuid().optional(),
+  z.strictObject({action:z.literal('send'),key:z.uuid(),task:z.uuid().optional(),now:z.boolean().optional(),
     as:z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/),text:z.string().trim().min(1).max(8000)}),
   z.strictObject({action:z.literal('start'),key:z.uuid(),post:z.string().regex(/^[0-9a-f]{64}$/),
     as:z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/),text:z.string().trim().min(1).max(2000)}),
@@ -83,13 +84,18 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
     }
     wateringHoleFor(p,page,member)
     if (op.action==='read') {
-      const row=p.one(`select d.task,d.event,d.revision,t.state,w.applied,w.revision currentRevision,
+      const delivered=p.rows(`select d.task,d.event,d.revision,t.state,w.applied,w.revision currentRevision,
           (select json_extract(e.body,'$.text') from events e where e.task=d.task and e.thread=? and e.author=?
             and e.kind='text' and e.rowid>(select rowid from events where id=d.event)
             and not exists(select 1 from hidden_messages m where m.event=e.id) order by rowid desc limit 1) reply
         from watering_deliveries d join tasks t on t.id=d.task join conversation_work w on w.task=d.task
-        where d.page=? and d.sender=? and d.task=? order by d.rowid desc limit 1`,thread,member,page,sender,op.task)
-      return {alpha:name,thread,...row}
+        where d.page=? and d.sender=? and d.task=? order by d.rowid desc limit 1`,thread,member,page,sender,op.task)[0]
+      const held=p.rows(`select request,case when failed is null then 'waiting' else 'failed' end state,failed error
+        from watering_followups where task=? and page=? and sender=? order by rowid`,op.task,page,sender)
+        .map(({error,...item})=>({...item,...(error && {error})}))
+      if (!delivered && !held.length) throw Error('Assignment unavailable')
+      const row=delivered ?? {...p.one('select id task,state from tasks where id=?',op.task),reply:null}
+      return {alpha:name,thread,...row,openWork:openWork(p,op.task),...(held.length && {followUps:held})}
     }
     if (scrub(op.text)!==op.text) throw Error('Remove sensitive material before sending')
     const payload=createHash('sha256').update(JSON.stringify([op.as,op.text,op.action==='send' ? op.task : 'start:'+op.post])).digest('hex')
@@ -99,8 +105,20 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       if (prior.sender!==sender || prior.page!==page || prior.payload!==payload) throw Error('Request changed')
       return receipt(prior.task,prior.event,prior.revision)
     }
+    const held=p.rows('select * from watering_followups where request=?',op.key)[0] as (FollowUp & {failed:string|null}) | undefined
+    const waitingReceipt=(task:string)=>({page,thread,alpha:name,request:op.key,task,waiting:true})
+    const deliverNow=(task:string)=>{
+      for (const row of waitingFollowUps(p,task)) deliverFollowUp(p,row)
+      const row=p.one('select event,revision from watering_deliveries where request=?',op.key)
+      return receipt(task,row.event,row.revision)
+    }
+    if (held) {
+      if (held.sender!==sender || held.page!==page || held.payload!==payload) throw Error('Request changed')
+      if (held.failed) throw Error('This follow-up was not delivered: '+held.failed)
+      return op.action==='send' && op.now ? deliverNow(held.task) : waitingReceipt(held.task)
+    }
     const operator='Watering Hole · '+op.as
-    let task=op.action==='send' ? op.task : undefined,event:string,revision:number
+    const task=op.action==='send' ? op.task : undefined
     if (op.action==='start') {
       const body=JSON.parse(p.one('select body from pages where token=?',page).body)
       startablePost(p,page,member,pageRevision(body,member),op.post)
@@ -113,25 +131,22 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
         where t.id=? and t.thread=? and t.owner=? and t.parent is null and e.author='owner'
           and json_extract(e.body,'$.lane')='operator' and not exists(select 1 from hidden_messages where event=e.id)`,
         task,thread,member)
-      const first=p.rows('select sender,page from watering_deliveries where task=? order by rowid limit 1',task)[0]
+      const first=p.rows('select sender,page from watering_deliveries where task=? order by rowid limit 1',task)[0] ??
+        p.rows('select sender,page from watering_followups where task=? order by rowid limit 1',task)[0]
       if (first ? first.sender!==sender || first.page!==page : work.label!==op.as)
         throw Error('Use the original assignment and operator')
-      const mode=['completed','blocked','interrupted'].includes(work.state)?'continue':'steer'
-      const update=applyTaskAmendment(p,{thread,task,member,revision:work.revision,mode,
-        text:operator+'\n'+op.text,origin:{pack:p.id,thread,task,event:op.key}})
-      event=update.event
-      revision=update.revision
-      p.run("update events set body=json_set(body,'$.wateringHole',1,'$.operator',?) where id=?",operator,event)
+      holdFollowUp(p,{request:op.key,page,sender,payload,task,thread,member,operator,text:op.text})
+      return op.action==='send' && op.now || !openWork(p,task) ? deliverNow(task) : waitingReceipt(task)
     } else {
       const root=randomUUID()
       p.run('insert into roots(id,objective) values(?,?)',root,op.text)
-      task=p.task(root,member,thread,op.text)
-      event=p.event(thread,task,'owner','text',{text:op.text,lane:'operator',operator,wateringHole:true})
+      const task=p.task(root,member,thread,op.text)
+      const event=p.event(thread,task,'owner','text',{text:op.text,lane:'operator',operator,wateringHole:true})
       trackConversationWork(p,thread,task,op.text,event)
-      revision=p.one('select revision from conversation_work where task=?',task).revision
+      const {revision}=p.one('select revision from conversation_work where task=?',task)
+      if (op.action==='start') recordRoomJob(p,{page,post:op.post,task,starter:'Operator · '+op.as,instruction:op.text})
+      p.run('insert into watering_deliveries values(?,?,?,?,?,?,?,?)',op.key,page,sender,payload,task,event,revision,Date.now())
+      return receipt(task,event,revision)
     }
-    if (op.action==='start') recordRoomJob(p,{page,post:op.post,task,starter:'Operator · '+op.as,instruction:op.text})
-    p.run('insert into watering_deliveries values(?,?,?,?,?,?,?,?)',op.key,page,sender,payload,task,event,revision,Date.now())
-    return receipt(task,event,revision)
   })
 }

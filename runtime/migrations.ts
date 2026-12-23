@@ -46,6 +46,14 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('alter table kit_sources add column birth text')
     },
   },
+  'watering-followups': {
+    up(p) {
+      p.db.exec(`create table watering_followups(request text primary key, page text not null references watering_holes, sender text not null,
+        payload text not null, task text not null references tasks on delete cascade, thread text not null, member text not null,
+        operator text not null, text text not null, created integer not null, failed text)`)
+      p.db.exec('create index watering_followups_task on watering_followups(task)')
+    },
+  },
   'watering-jobs': {
     up(p) {
       p.db.exec(`create table watering_jobs(task text primary key references tasks, page text not null references watering_holes,

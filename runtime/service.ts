@@ -1,6 +1,7 @@
 import { answerPage } from './fast-conversation.ts'
 import type { PageQuestion } from './page-interactions.ts'
 import { tickRooms } from './watering-queue.ts'
+import { tickFollowUps } from './watering-followups.ts'
 import { recoveryPolicies } from './subscription-recovery.ts'
 import { modelPlacementPolicies, modelPlacementReceipts } from './model-placement.ts'
 import { CommandCenterCosts } from './command-center-cost.ts'
@@ -877,7 +878,10 @@ const timer = setInterval(() => engine.tick(!draining()), 450)
 const conversationTimer = setInterval(() => conversation.tick(),150)
 const roomTimer = setInterval(() => {
   for (const p of packs) {
-    try { tickRooms(p, pageAnswer(p)) }
+    try {
+      tickRooms(p, pageAnswer(p))
+      if (!draining()) tickFollowUps(p)
+    }
     catch (error) { console.error('Watering Hole queue:', error instanceof Error ? error.message : 'unexpected error') }
   }
 }, 1000)
