@@ -17,10 +17,12 @@ import { roomMedals, roomPulls, type Medal } from '../../runtime/watering-wall.t
 import type { ListedPage, ViewerAuth } from '../viewer-auth/routes.ts'
 import { md, pageHtml, pageJson, pageMarkdown } from './render.ts'
 import { pageCard, pagePreview, pageTags } from './share-card.ts'
+import { roomHtml } from './room.ts'
 import type { Insights } from '../insights.ts'
 
 // The page script has no Markdown renderer, so send plan reports as the same safe HTML the page body uses.
 function withReportHtml(state: any) {
+  if (state?.wateringHole) return withRoomHtml(state)
   if (!state?.execution?.runs) return state
   const runs = state.execution.runs.map((run: { lastUpdate?: string }) =>
     run.lastUpdate ? { ...run, lastUpdateHtml: md(run.lastUpdate) } : run)
@@ -36,6 +38,14 @@ function answerHtml(answer: unknown) {
     rendered.set(text, html = md(text))
   }
   return html
+}
+
+function withRoomHtml(state: any) {
+  const reply = (row: any) => row.answer ? { ...row, answerHtml: answerHtml(row.answer) } : row
+  return { ...state, messages: state.messages.map(reply), wateringHole: state.wateringHole.map((row: any) => ({
+    ...reply(row), questionHtml: answerHtml(row.question),
+    ...(row.work?.result ? { work: { ...row.work, resultHtml: answerHtml(row.work.result) } } : {}),
+  })) }
 }
 
 // This connection is read-only. Take one snapshot of the host, access and
@@ -79,6 +89,16 @@ export function pageStore(packsDir: string) {
     return db
   }
   return {
+    room(token: string) {
+      const id = this.get(token)?.pack
+      if (!id) return
+      try {
+        const row = open(id).prepare('select p.name from watering_holes h cross join pack p where h.page=?').get(token)
+        return row && String(row.name)
+      } catch {
+        return
+      }
+    },
     get(token: string): Page | undefined {
       if (!existsSync(packsDir)) return
       for (const id of readdirSync(packsDir)) {
@@ -223,13 +243,17 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
       return res.end(JSON.stringify(pageJson(page, links), null, 2))
     }
     const nonce = randomBytes(16).toString('base64')
+    const room = auth && command && granted.viewer ? store.room(token) : undefined
     // Count document navigations. A preview or prefetch only reads the total.
     const navigation = req.method === 'GET' && req.headers['sec-fetch-dest'] === 'document' &&
       req.headers['sec-fetch-mode'] === 'navigate' && ![req.headers.purpose,req.headers['sec-purpose'],req.headers['x-purpose']]
         .some(value => /prefetch|prerender|preview/i.test(String(value ?? '')))
     const opens = auth ? (auth.pageOpens([token])[token] ?? 0) + Number(navigation) : undefined
-    const html = pageHtml(page, links, nonce, !!(auth && command), opens).replace('</body>', () =>
-      (granted.badge?.(nonce) ?? '') + (insights?.frame('pages') ?? '') + '</body>')
+    const reader = granted.viewer
+    const html = (room && reader
+      ? roomHtml({ ...page, room }, nonce, reader.name ?? reader.login ?? reader.email ?? 'a member', pageTags(page, links.url))
+      : pageHtml(page, links, nonce, !!(auth && command), opens)).replace('</body>', () =>
+      (room ? '' : granted.badge?.(nonce) ?? '') + (insights?.frame('pages') ?? '') + '</body>')
     headers(res, nonce, insights?.frameSrc(), !!granted.badge)
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     if (navigation && auth) res.once('finish', () => {

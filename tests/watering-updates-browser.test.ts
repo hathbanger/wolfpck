@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { setImmediate } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
-import { participationScript } from '../server/pages/participation.ts'
+import { wateringUpdatesScript } from '../server/pages/room.ts'
 
 class Element {
   textContent = ''
@@ -28,15 +27,13 @@ class Element {
   }
 }
 
-test('the room page keeps one waiting heartbeat and surfaces a decision on the next poll', async () => {
+test('the room page keeps one waiting heartbeat and surfaces a decision on the next poll', () => {
   const elements = new Map<string, Element>()
   const get = (id: string) => {
     if (!elements.has(id)) elements.set(id, new Element())
     return elements.get(id)!
   }
-  let now = 0,
-    status = 200,
-    poll = () => {}
+  let now = 0
   class Clock extends Date {
     static now() {
       return now
@@ -51,65 +48,41 @@ test('the room page keeps one waiting heartbeat and surfaces a decision on the n
     activity: [{ id: 'start', assignment, text: 'Started work' }],
     decisions: [] as { id: string; assignment: string; text: string }[],
   }
-  runInNewContext(participationScript, {
+  const make = (_tag: string, text: string) => Object.assign(new Element(), { textContent: text })
+  const draw = runInNewContext(`${wateringUpdatesScript};wateringUpdates(byId, make)`, {
     Date: Clock,
-    document: {
-      hidden: false,
-      getElementById: (id: string) => (['wp-start', 'wp-schedule', 'wp-close'].includes(id) ? null : get(id)),
-      querySelectorAll: () => [],
-      createElement: () => new Element(),
-    },
-    location: { pathname: '/p/fixture' },
-    setInterval: (callback: () => void, delay: number) => {
-      assert.equal(delay, 5000)
-      poll = callback
-      return 1
-    },
-    clearInterval: () => {
-      poll = () => {}
-    },
-    fetch: async () => ({
-      status,
-      ok: status === 200,
-      json: async () => ({
-        wateringHole: [],
-        wateringUpdates: structuredClone(updates),
-        lead: 'Ash',
-        messages: [],
-        embeds: [],
-      }),
-    }),
+    byId: (id: string) => get('wp-' + id),
+    make,
   })
-  const tick = async (ms: number) => {
+  const poll = () => draw(structuredClone(updates))
+  const tick = (ms: number) => {
     now += ms
     poll()
-    await setImmediate()
   }
-  await setImmediate()
+  poll()
   const activity = get('wp-watering-activity'),
     heartbeat = get('wp-watering-heartbeat'),
     alert = get('wp-watering-decisions')
   assert.equal(activity.children.length, 1)
   const first = activity.children[0]
-  for (let i = 0; i < 11; i++) await tick(5000)
+  for (let i = 0; i < 11; i++) tick(5000)
   assert.deepEqual(activity.children, [first])
   assert.equal(heartbeat.hidden, true)
-  await tick(5000)
+  tick(5000)
   assert.equal(heartbeat.hidden, false)
   assert.match(heartbeat.textContent, /Next progress check by 00:02:00/)
-  await tick(5000)
+  tick(5000)
   assert.match(heartbeat.textContent, /00:02:00/)
   updates.decisions.push({ id: 'decision', assignment, text: 'Which fixture should we use?' })
-  await tick(5000)
+  tick(5000)
   assert.equal(alert.children.length, 1)
   const decision = alert.children[0]
   assert.match(decision.textContent, /Decision needed: Which fixture should we use\?/)
   assert.equal(heartbeat.hidden, true)
-  await tick(5000)
+  tick(5000)
   assert.deepEqual(alert.children, [decision])
   assert.deepEqual(activity.children, [first])
-  status = 403
-  await tick(5000)
+  draw(undefined)
   assert.equal(get('wp-watering-updates').hidden, true)
   assert.deepEqual(alert.children, [])
   assert.deepEqual(activity.children, [])

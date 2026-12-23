@@ -91,7 +91,7 @@ export function roomMessages(p: Pack, page: string, member: string, revision: st
   const jobs = roomJobs(p, page, owner)
   return p
     .rows(
-      `select d.question,d.answer,coalesce(v.author,a.name) author,d.request,t.speaker,
+      `select d.question,d.answer,d.started,coalesce(v.author,a.name) author,d.request,t.speaker,
       case when d.answer is not null then null when q.failed is null then 'waiting' else 'failed' end state
     from page_dialogue d join page_turns t using(page,reader,request) join agents a on a.id=d.member
     left join watering_visits v on v.page=d.page and v.request=d.request

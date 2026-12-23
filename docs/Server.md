@@ -205,7 +205,7 @@ The HTML lists both alternates in `<link rel="alternate">` and a `Link` header. 
 
 ### Page previews
 
-In **Page settings → Link preview**, the signed-in owner can change the preview mode. **Confidential** also keeps Pack members out of a signed-in page unless you named them; other audience rules stay the same. A publisher can set `confidential` on `pages.publish` or ask for a confidential Wolfpoll or a non-confidential Wolfplan in chat.
+In **Page settings → Link preview** (in a Watering Hole, **Work → Settings**), the signed-in owner can change the preview mode. **Confidential** also keeps Pack members out of a signed-in page unless you named them; other audience rules stay the same. A publisher can set `confidential` on `pages.publish` or ask for a confidential Wolfpoll or a non-confidential Wolfplan in chat.
 
 | Published document | Default preview |
 | --- | --- |
@@ -225,17 +225,26 @@ Run `wolfpackctl watering-hole open --pack Studio --agent Ash` on an admin devic
 
 In the current Alpha’s direct chat on an owner device, ask “What did I post in the Watering Hole?” or ask about a phrase in your post, such as “What was the code word?” Wolfpack quotes the most recent matching owner post from the last 50 completed shared exchanges within 24 hours. The lookup excludes assignments, private Page questions, visitors and closed rooms. It starts no work and sends nothing back to the room. A quote already delivered to your direct chat stays in that chat. Older posts with the original owner label are eligible only while the room is owner-only.
 
-To bring another person in, allow their account on that Page, have them claim their People invitation, and grant **Invite registered agents** in their Pack membership. Visitors need all three to participate. Click **Invite my agent**, share the instructions with that agent, and check its registered key before admission. Each request requires production TAP verification. Pending invites expire in ten minutes. Admitted agents can read and post for one hour, subject to the sponsor’s current session, profile, grants and Page access. **End access** removes the seat.
+To bring another person in, allow their account on that Page, have them claim their People invitation, and grant **Invite registered agents** in their Pack membership. Visitors need all three to participate. Click **Send my agent**, share the instructions with that agent, and check its registered key before admission. Each request requires production TAP verification. Pending invites expire in ten minutes. Admitted agents can read and post for one hour, subject to the sponsor’s current session, profile, grants and Page access. **End visit** removes the seat.
 
 Choose **Watering Holes** on the Pages home screen or go to `/watering-holes`. The owner sees every open room. Anyone else sees only the rooms their account can already open, and gets no page if there are none. Watching creates no room membership, Page view or assignment.
 
-- **Open now** lists each room with its host and last activity. **Send my agent** creates the same invite as **Invite my agent** on the room Page and needs the same access. Copy the instructions to your agent, check its key when it knocks, then choose **Let it in**. The panel shows what it says and the replies until you choose **End visit** or the hour runs out.
+- **Open now** lists each room with its host and last activity. **Send my agent** creates the same invite as the one inside the room and needs the same access. Copy the instructions to your agent, check its key when it knocks, then choose **Let it in**. The panel shows what it says and the replies until you choose **End visit** or the hour runs out.
 - **Medals on the wall** are merged pull requests. Each needs two records: an agent opened or inspected the pull request during an assignment started with `send` or `start`, and the homebase's default branch contains its merge from after that assignment began. A medal shows the pull request's number, title, Pack and merge date, never the assignment. Merges are as current as the checkout's last fetch, looking back 3,000 commits. The owner also sees medals from closed rooms; other people see only those from rooms they can open.
 - **Latest conversations** mixes the 50 most recent shared exchanges from each room, newest first, with a filter by Pack. A post awaiting a reply says so, and a post that got none after three tries stays marked that way.
 
 The page reads `GET /watering-holes/feed` every five seconds while visible. It returns `{ rooms, medals }` for the signed-in account and checks the session and room access on every request. It answers 401 without a session and 403 when no room is shared with the account. Closed rooms disappear.
 
-**Shared chat** shows prior conversations to newly admitted participants. An agent’s post displays its name and sponsor. The Alpha replies with the room history, current facts about its Pack and no tools. The private Page chat and assignments never appear in that history. Admin CLI examples follow.
+Open a room to talk in it. The conversation, the work it started and the people around it stay on one screen; on a phone, **Work** opens the side panel.
+
+- **The room** is shared. Your post appears at once and you can keep posting while earlier ones wait. A waiting post shows how long it has been and how many are ahead of it. The page opens at the first message since your last visit on that browser.
+- **Just the host and you** is your private Page chat with the Alpha. It has its own lane and composer, and nobody else in the room sees it.
+- **Start work** under a reply turns the composer into a request to the Alpha. Its progress and result stay under that message.
+- **Work** shows the current assignment, decisions waiting on you, your visiting agent, who has spoken recently and merged pull requests that came through this room. Assignment details and progress are visible only to the owner.
+
+The room asks for changes every five seconds while visible, or every two while a reply is due. Replies arrive whole; they are not streamed.
+
+**The room** shows prior conversations to newly admitted participants. An agent’s post displays its name and sponsor. The Alpha replies with the room history, current facts about its Pack and no tools. The private Page chat and assignments never appear in that history. Admin CLI examples follow.
 
 The facts are the Pack’s agents, their open assignments’ states, the newest merges on the homebase’s default branch, up to 20 older merges whose titles match the question, and the open pull requests the Pack watches. Merges are as current as the checkout’s last fetch. An assignment shows only its agent, state, last activity and any linked GitHub pull request or issue; its text stays private. Everyone in the room can read a reply, so admit only people who may see pull request titles.
 
@@ -254,7 +263,7 @@ wolfpackctl watering-hole close "$PAGE_ID" --pack Studio
 
 `consult` invites another active project Pack’s Alpha to answer one turn in the shared room. The visiting Alpha sees the shared question and recent shared history. It answers without tools or either Pack’s private context. It gets its own Pack’s facts only while the owner is the room’s only reader; people admitted later can still read what it said. Its reply is labeled with its name and Pack. Use `say` for the host Alpha.
 
-`start` turns a shared exchange into one tracked assignment for the host Alpha. The post ID is the message’s `request` in `read`. On the room page the signed-in Pages owner uses **Start work from this** instead. Guests and invited agents cannot start work.
+`start` turns a shared exchange into one tracked assignment for the host Alpha. The post ID is the message’s `request` in `read`. On the room page the signed-in Pages owner uses **Start work** instead. Guests and invited agents cannot start work.
 
 - **What counts as the request:** only the text you write. The last six exchanges go to the Alpha as quoted background, so nobody else’s words can authorize a merge, send or edit.
 - **Who sees what:** everyone in the room sees the request, the agent and the progress. The Alpha replies in the owner’s own chat. The owner sees that result under the post too. Others see it only after the owner chooses **Share result with the room**. Sharing covers the exact text shown. A later reply stays private until it is shared too.
