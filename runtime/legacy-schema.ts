@@ -19,7 +19,7 @@ import { assignmentDisplayTitle } from './assignment-title.ts'
 import { conversationSchema } from './conversation-work.ts'
 import { taskInboxSchema } from './task-inbox.ts'
 import { watchSignalSchema } from './watch-signals.ts'
-import { ensurePageAccessColumns, pageSchema } from './pages.ts'
+import { ensurePageAccessColumns, pageSchema, settlePageRules } from './pages.ts'
 import { wateringSchema } from './watering-hole.ts'
 import { pageInteractionSchema } from './page-interactions.ts'
 import { ownerReportPageSchema } from './owner-report-page.ts'
@@ -582,6 +582,7 @@ export function applyLegacySchema(p: Pack) {
   p.db.exec(serialIssueBatchSchema)
   p.db.exec(pageSchema)
   ensurePageAccessColumns(p)
+  settlePageRules(p)
   p.db.exec(ownerReportPageSchema)
   p.db.exec(pageInteractionSchema + wateringSchema)
   p.db.exec(messageReactionSchema)

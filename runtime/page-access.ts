@@ -85,9 +85,9 @@ export function allows(access: PageAccess, viewer: Viewer | undefined, owner: re
     access.packReaders.rules.some(rule => matchesRule(rule,viewer,owner)))
 }
 
-/** Pack members open its signed-in pages unless the page is confidential or says only named people. */
+/** Pack members open its signed-in pages unless someone marked the page confidential or only for named people. */
 export function openToMembers(access: PageAccess, confidential: unknown) {
-  return access.mode === 'signed-in' && access.members !== false && (confidential === false || confidential === 0)
+  return access.mode === 'signed-in' && access.members !== false && confidential !== true && confidential !== 1
 }
 
 export function narrows(base: PageAccess, next: PageAccess) {

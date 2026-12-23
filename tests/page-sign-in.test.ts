@@ -561,6 +561,9 @@ test('Pack members open signed-in pages by default; confidential, only-me and ot
   const mine = publishPage(s.p, s.member, null, { ...report, title: 'Just mine' }, access)
   setPageAccess(s.p, mine.token, { mode: 'signed-in', allow: [], members: false })
   assert.deepEqual([open.members, poll.members, named.members, sealed.members], [true, true, true, false])
+  const early = publishPage(s.p, s.member, null, { ...report, title: 'Before the choice existed' }, access)
+  s.p.run("update pages set body=json_remove(body,'$.confidential') where token=?", early.token)
+  assert.equal(listPages(s.p).find(p => p.token === early.token)!.members, true)
   assert.equal(listPages(s.p).find(p => p.token === mine.token)!.members, false)
 
   const login = async (name: string, email: string) => {
@@ -568,12 +571,13 @@ test('Pack members open signed-in pages by default; confidential, only-me and ot
     return { cookie: (await s.signIn('google', name, '/')).session! }
   }
   const status = async (headers: Record<string, string>, token: string) => (await fetch(`${s.base}/p/${token}.json`, { headers })).status
-  const all = [open, poll, named, sealed, mine].map(p => p.token)
+  const all = [open, poll, named, sealed, mine, early].map(p => p.token)
   const seen = async (headers: Record<string, string>) => Promise.all(all.map(token => status(headers, token)))
   const mia = await login('mia', 'mia@acme.com')
-  assert.deepEqual(await seen(mia), [200, 200, 200, 403, 403])
-  assert.deepEqual(await seen(await login('otto', 'otto@acme.com')), [403, 403, 403, 403, 403])
-  assert.deepEqual(await seen(await login('owner', 'owner@team.test')), [200, 200, 200, 200, 200])
+  assert.deepEqual(await seen(mia), [200, 200, 200, 403, 403, 200])
+  assert.doesNotMatch(await (await fetch(s.base + '/p/' + early.token)).text(), /Before the choice existed/)
+  assert.deepEqual(await seen(await login('otto', 'otto@acme.com')), [403, 403, 403, 403, 403, 403])
+  assert.deepEqual(await seen(await login('owner', 'owner@team.test')), [200, 200, 200, 200, 200, 200])
   const home = await (await fetch(s.base + '/', { headers: mia })).text()
   assert.match(home, /Shared with Gus/)
   assert.doesNotMatch(home, /Sealed numbers|Just mine/)
@@ -584,11 +588,11 @@ test('Pack members open signed-in pages by default; confidential, only-me and ot
   const gus = await login('gus', 'gus@else.test')
   await fetch(`${s.base}/me/hello?page=${named.token}`, { redirect: 'manual', headers: gus })
   assert.equal(lookupDossiers(s.root, s.p.id, 'gus').length, 1)
-  assert.deepEqual(await seen(gus), [403, 403, 200, 403, 403])
+  assert.deepEqual(await seen(gus), [403, 403, 200, 403, 403, 403])
 
   const mialog = peopleDirectory(s.root, packs).people.find(p => p.name === 'Mia Member')!
   reviewPerson(s.root, { action: 'save', id: mialog.id, version: mialog.version, fields: { name: mialog.name, aliases: [], accounts: [], memberships: [] } }, packs)
-  assert.deepEqual(await seen(mia), [403, 403, 403, 403, 403])
+  assert.deepEqual(await seen(mia), [403, 403, 403, 403, 403, 403])
 })
 
 test('a noted contact becomes a member only when the owner says so or they claim an invitation', async (t) => {

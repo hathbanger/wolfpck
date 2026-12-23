@@ -212,10 +212,9 @@ In **Page settings → Link preview** (in a Watering Hole, **Work → Settings**
 | Wolfpage | Standard |
 | Wolfpoll | Standard |
 | Wolfplan | Confidential |
-| Earlier signed-in Page without a saved choice | Confidential |
 | Private follow-up delivered to your Wolfpack inbox | Confidential |
 
-**Standard** shows the short preview headline and description, or a shortened title and summary, on the share card and in social tags. Anyone with the link can see that information, including people who haven’t signed in or received access. Keep secrets out of the preview. **Confidential** shows a plain “Private page” card with no document details. Set the audience to signed-in readers to restrict the content itself. A link-readable Page still opens for anyone with its link.
+**Standard** shows the short preview headline and description, or a shortened title and summary, on the share card and in social tags. Anyone with the link can see that information, including people who haven’t signed in or received access. Keep secrets out of the preview. **Confidential** shows a plain “Private page” card with no document details. A confidential Page always requires sign-in and opens only for you and the people you name. Making it public with `link` removes the confidential mark.
 
 The current preview controls all card versions, including previous URLs. Revoking a Page also revokes its card. Other apps can retain previews they already fetched.
 
@@ -303,12 +302,12 @@ Access is decided per page, falling back to the Pack's default, then to anyone w
 
 | Setting | Who can open |
 | --- | --- |
-| `link` (default) | Anyone holding the link, as before |
+| `link` (default) | Anyone holding the link. A confidential page is never `link` |
 | Signed in, no people | You (an identity listed under owner identities) and the Pack's members |
 | Signed in, with rules | You, the Pack's members, plus anyone matching a rule |
 | Signed in and confidential, or `only-me` | You, plus anyone matching a rule. Members are kept out unless named |
 
-A **member** is someone you added to the Pack in **People**, signed in with the account from their claimed invitation or with an email or GitHub username you saved for them in any of their Packs. Someone an agent noted, or who added themselves from a shared page, isn't a member until you select **Open this Pack’s pages** for them or they claim an invitation to that Pack. Clear the same box to keep a contact out. Workshop and Command Center have no members. An earlier signed-in page with no saved confidential choice counts as confidential.
+A **member** is someone you added to the Pack in **People**, signed in with the account from their claimed invitation or with an email or GitHub username you saved for them in any of their Packs. Someone an agent noted, or who added themselves from a shared page, isn't a member until you select **Open this Pack’s pages** for them or they claim an invitation to that Pack. Clear the same box to keep a contact out. Workshop and Command Center have no members. A page nobody marked confidential isn't, unless it holds a plan.
 
 Rules:
 

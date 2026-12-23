@@ -27,6 +27,18 @@ export function ensurePageAccessColumns(p: Pick<Pack, 'rows' | 'db'>) {
   if (!p.rows('pragma table_info(pack)').some((c) => c.name === 'page_access')) p.db.exec('alter table pack add column page_access text')
 }
 
+const ownerOnly = JSON.stringify({ mode: 'signed-in', allow: [] })
+
+// Every Page is public, open to its Pack, or confidential. A Page nobody marked is not confidential,
+// unless it holds a plan. A confidential Page never opens from its link alone.
+export function settlePageRules(p: Pick<Pack, 'rows' | 'run'>) {
+  p.run(`update pages set body=json_set(body,'$.confidential',json(case when json_type(body,'$.plan')='object' then 'true' else 'false' end))
+    where json_valid(body) and coalesce(json_type(body,'$.confidential'),'null')='null'`)
+  const base = p.rows('select page_access from pack limit 1')[0]?.page_access
+  for (const page of p.rows("select token,access from pages where revoked is null and json_valid(body) and json_extract(body,'$.confidential')=1"))
+    if (effectiveAccess(page.access, base).mode === 'link') p.run('update pages set access=? where token=?', ownerOnly, page.token)
+}
+
 export function packPageAccess(p: Pack) {
   return parseAccess(p.rows('select page_access from pack limit 1')[0]?.page_access)
 }
@@ -34,6 +46,7 @@ export function packPageAccess(p: Pack) {
 export function setPackPageAccess(p: Pack, input: unknown) {
   const access = input === null ? null : pageAccess.parse(input)
   p.run('update pack set page_access=?', access ? JSON.stringify(access) : null)
+  settlePageRules(p)
   return access
 }
 
@@ -49,6 +62,8 @@ export function setPageAccess(p: Pack, token: string, input: unknown) {
     throw Error('The Watering Hole requires signed-in participants')
   if (!p.run('update pages set access=? where token=? and revoked is null', access ? JSON.stringify(access) : null, token).changes)
     throw Error('No such page')
+  if (access?.mode === 'link') p.run("update pages set body=json_set(body,'$.confidential',json('false')) where token=?", token)
+  settlePageRules(p)
   return pageAccessFor(p, token)
 }
 
@@ -93,7 +108,8 @@ export const pageLinks = (token: string, base = publicBase()) => ({
 export function publishPage(p: Pack, member: string, task: string | null, input: unknown, access: PageAccess | null = null) {
   const body = clean(pageBody.parse(input))
   body.confidential ??= !!body.plan
-  if ((body.plan || body.poll) && !access) access = { mode: 'signed-in', allow: [] }
+  const linkOnly = effectiveAccess(access, packPageAccess(p)).mode === 'link'
+  if (body.confidential ? linkOnly : (body.plan || body.poll) && !access) access = { mode: 'signed-in', allow: [] }
   const token = randomBytes(24).toString('hex')
   p.run('insert into pages(token,member,task,title,body,published,revoked,access) values(?,?,?,?,?,?,null,?)',
     token, member, task, body.title, JSON.stringify(body), Date.now(), access ? JSON.stringify(access) : null)

@@ -3,7 +3,7 @@ import type { Pack } from './store.ts'
 import { packAlphaContacts } from './command-center-home.ts'
 import { wateringHoleFor } from './watering-hole.ts'
 import { scrub } from './credential-redaction.ts'
-import { pageAccessFor,publishPage, type PageBody } from './pages.ts'
+import { pageAccessFor,publishPage,settlePageRules, type PageBody } from './pages.ts'
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { planProfile,claimedIdentities } from './people.ts'
 import { roomSchema,roomActions,manageRoom,resolveSeat,agentOperations } from './page-rooms.ts'
@@ -235,6 +235,7 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
     if (!identity.owner || !body) throw Error('Owner only')
     body.confidential=op.confidential
     p.run('update pages set body=? where token=? and revoked is null',JSON.stringify(body),page)
+    settlePageRules(p)
   }
   if (!body) throw Error('Page unavailable')
   if (op.action==='start' || op.action==='code') queuePlan(p,page,reader,identity,op)

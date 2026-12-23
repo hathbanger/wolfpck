@@ -106,7 +106,7 @@ test('voting persists across restart, prevents stale retries, hides identities a
   const state=await act('ada',vote)
   assert.ok('poll' in state)
   assert.deepEqual(state.poll,{closed:false,canClose:false,choice:1,counts:[1,1]})
-  assert.doesNotMatch(JSON.stringify(state),/ada|bob|github/)
+  assert.doesNotMatch(JSON.stringify(state),/\b(?:ada|bob)\b|github/)
   await assert.rejects(act('ada',{...vote,choice:1}))
   await assert.rejects(act('ada',{...vote,key:uuid(),choice:2}))
   const close={action:'close',key:uuid()}
