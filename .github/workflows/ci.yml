@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - id: select
         env:
-          FLY_ELIGIBLE: ${{ vars.WOLFPACK_FLY_CI_HOST == '1' && vars.CI_LIGHT_RUNNER != '' && vars.CI_RUNNER != '' && vars.CI_LIGHT_RUNNER != vars.CI_RUNNER && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'self-hosted' && '1' || '0' }}
+          FLY_ELIGIBLE: ${{ vars.WOLFPACK_FLY_CI_EARLY == '1' && vars.WOLFPACK_FLY_CI_HOST == '1' && vars.CI_LIGHT_RUNNER != '' && vars.CI_RUNNER != '' && vars.CI_LIGHT_RUNNER != vars.CI_RUNNER && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'self-hosted' && '1' || '0' }}
         run: |
           scope=$(node scripts/ci-selection.mjs select)
           printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
