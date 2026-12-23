@@ -1,29 +1,9 @@
 import type { Pack } from './store.ts'
-import { catalog } from './toolkit/contracts.ts'
+import { catalog, isCoreTool } from './toolkit/contracts.ts'
 
 // A shared room reads these counts. Stored failure detail can quote paths, arguments
 // and owner words, so it is only compared whole with this list, and the list's own
-// string is what gets printed. Tool names are fixed the same way.
-const tools = [
-  'github.repository',
-  'github.pull_request',
-  'github.issue_update',
-  'github.issues',
-  'github.create_issue',
-  'github.watch',
-  'github.review_build',
-  'team.consult',
-  'assignment.brief',
-  'computer.run',
-  'computer.terminal',
-  'desktop.verify',
-  'pack.schema',
-  'work.artifact_publish',
-  'work.proof',
-  'work.watch',
-  'workspace.edit',
-]
-
+// string is what gets printed. A tool is named only if it is in the built-in catalog.
 const quote = 'Quote an exact passage from the assignment this teammate can access.'
 
 export const refusalReasons = [
@@ -47,7 +27,7 @@ export const refusalReasons = [
   'Your membership lacks the team.consult grant in this Pack. Continue directly if possible, or ask the owner to enable it for your membership.',
   'The current request cannot be shared with a teammate. Continue directly within its scope, or ask for a new shareable instruction if a handoff is essential.',
   'No teammate was offered for this run. Use the current owner assignment or start a fresh turn if membership access changed.',
-  ...tools.map((tool) => `The selected teammate lacks the ${tool} grant in this Pack.`),
+  ...Object.keys(catalog).map((tool) => `The selected teammate lacks the ${tool} grant in this Pack.`),
   // Reading GitHub
   'Choose a directory inside the Pack homebase.',
   'This assignment cannot access the selected project directory. Use an approved project source.',
@@ -110,13 +90,9 @@ const fixedReason = (detail: string, tool: string) => {
   if (reasons.has(detail)) return detail
   const input = detail.match(/^Correct [\w.]+ input \((\w*)/)
   if (!input) return shapes.find(([shape]) => shape.test(detail))?.[1] ?? 'other'
-  // Print a field only when the listed tool's own schema has it.
-  const field = tools.includes(tool) && knownFields(tool).find((name) => name === input[1])
+  // Print a field only when the built-in tool's own schema has it.
+  const field = isCoreTool(tool) && Object.keys(catalog[tool].input.shape).find((name) => name === input[1])
   return field ? `The tool input did not match its schema at ${field}.` : 'The tool input did not match its schema.'
-}
-const knownFields = (tool: string) => {
-  const input = (catalog as Record<string, { input: { shape?: object } } | undefined>)[tool]?.input
-  return Object.keys(input?.shape ?? {})
 }
 const days = 7
 // The turn ended before the call ran. Nothing was refused.
@@ -143,7 +119,7 @@ export function toolRefusals(p: Pack, now = Date.now()) {
     const reason = fixedReason(String(row.detail), String(row.tool))
     // A timeout or an internal fault is a failure, not a rule someone could loosen.
     if (reason === 'other' && (row.kind === 'transient' || row.kind === 'runtime')) continue
-    const tool = tools.includes(String(row.tool)) ? String(row.tool) : 'other'
+    const tool = isCoreTool(String(row.tool)) ? String(row.tool) : 'other'
     const key = JSON.stringify([tool, reason])
     const count = counts.get(key) ?? { tool, reason, times: 0, lastDay: 0, roots: new Set() }
     count.times++

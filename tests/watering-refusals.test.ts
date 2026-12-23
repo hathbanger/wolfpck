@@ -1,11 +1,15 @@
+import '../runtime/extensions/register.ts'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { scrub } from '../runtime/credential-redaction.ts'
+import { installExtension, packExtension, scaffoldExtension, setPackEnabled } from '../runtime/extensions/install.ts'
+import { loadExtensions, resetExtensions } from '../runtime/extensions/registry.ts'
 import { Pack } from '../runtime/store.ts'
+import { toolId } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { wateringFacts } from '../runtime/watering-facts.ts'
 import { refusalReasons, toolRefusals } from '../runtime/watering-refusals.ts'
@@ -16,7 +20,8 @@ const day = 86_400_000
 
 function pack(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'watering-refusals-'))
-  const p = new Pack(dir, uuid(), 'Studio')
+  mkdirSync(join(dir, 'packs'))
+  const p = new Pack(join(dir, 'packs'), uuid(), 'Studio')
   t.after(() => {
     p.db.close()
     rmSync(dir, { recursive: true, force: true })
@@ -55,7 +60,7 @@ function pack(t: TestContext) {
     if (detail !== null) p.run('insert into toolkit_failures values(?,?,?)', id, kind, detail)
     return id
   }
-  return { p, principal, bob, root: lead.root as string, record }
+  return { dir, p, principal, bob, root: lead.root as string, record }
 }
 const items = async (p: Pack) => JSON.parse(await wateringFacts(p)).toolRefusals.items
 
@@ -144,6 +149,36 @@ test('a refusal that names a repository or field is shown without it', async (t)
     'The tool input did not match its schema.',
     'The tool input did not match its schema.',
   ])
+})
+
+test('every built-in tool is named with its own schema field; no other name or field is', async (t) => {
+  const s = pack(t)
+  t.after(resetExtensions)
+  const { archive } = packExtension(scaffoldExtension('demo', s.dir), s.dir)
+  await installExtension(s.dir, archive, { confirm: () => true })
+  setPackEnabled(s.dir, 'demo', s.p.id, true)
+  await loadExtensions(s.dir, true)
+  assert.equal(toolId('demo.hello'), 'demo.hello')
+
+  const refused = (tool: string, field: string) =>
+    s.record(`Correct ${tool} input (${field} MARK-value /Users/x/private).`, { tool })
+  refused('knowledge.search', 'query')
+  refused('pack.query', 'MARKfield')
+  refused('pack.query', 'query')
+  refused('demo.hello', 'name')
+  refused('MARK.tool', 'query')
+  const text = await wateringFacts(s.p)
+  assert.doesNotMatch(text, /MARK|Users|demo/)
+  assert.deepEqual(
+    JSON.parse(text)
+      .toolRefusals.items.map((i: { tool: string; reason: string; times: number }) => [i.tool, i.reason, i.times])
+      .sort(),
+    [
+      ['knowledge.search', 'The tool input did not match its schema at query.', 1],
+      ['other', 'The tool input did not match its schema.', 2],
+      ['pack.query', 'The tool input did not match its schema.', 2],
+    ],
+  )
 })
 
 test('what was refused today ranks above a larger count that has stopped', async (t) => {
