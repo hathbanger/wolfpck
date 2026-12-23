@@ -1,9 +1,56 @@
 {
   "type": "object",
   "properties": {
-    "answer": { "type": "string" },
-    "sources": { "type": "array", "items": { "type": "integer" } }
+    "answer": {
+      "type": "string"
+    },
+    "notes": {
+      "type": "string"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "next": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "deeper",
+              "sideways",
+              "tidy",
+              "wild"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "sources"
+        ],
+        "additionalProperties": false
+      }
+    }
   },
-  "required": ["answer", "sources"],
+  "required": [
+    "answer",
+    "notes",
+    "sources",
+    "next"
+  ],
   "additionalProperties": false
 }

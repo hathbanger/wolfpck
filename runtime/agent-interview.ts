@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { z } from 'zod'
 import { captureAgentWorkspace } from './agent-instructions.ts'
-import { ceremonyTurn } from './codex-account.ts'
+import { helperTurn } from './helper-turn.ts'
 import { nativeTurn } from './codex-turn.ts'
 import { runPi } from './pi.ts'
 import { claudeCodeReply } from './claude-code.ts'
@@ -79,7 +79,7 @@ export async function askAgent(
   const signal = AbortSignal.timeout(120000)
   let text: string
   if (binding.provider === 'codex-account') {
-    const answer = await ceremonyTurn({
+    const answer = await helperTurn(p, member)({
       packDir: p.dir,
       owner: slot + '-' + member,
       // Each interview turn starts fresh with the visible dialogue. Reuse this

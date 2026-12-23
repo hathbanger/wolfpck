@@ -2,7 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ceremonyTurn } from "./codex-account.ts";
+import type { ceremonyTurn } from "./codex-account.ts";
+import { helperTurn } from "./helper-turn.ts";
 import { scrub } from "./toolkit/contracts.ts";
 import { indexLookup, indexPath, type Coverage } from "./ceremony-index.ts";
 import {
@@ -79,7 +80,7 @@ export async function planStage(
   brief: Brief | null,
   signal: AbortSignal,
   phase: (s: string) => void,
-  turn: typeof ceremonyTurn = ceremonyTurn,
+  turn: typeof ceremonyTurn = helperTurn(p),
 ) {
   const db = new DatabaseSync(indexPath(p, revision), { readOnly: true });
   const root = storedWorkspace(p).homebase;

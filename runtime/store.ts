@@ -1,4 +1,4 @@
-import { isTokenPassModel } from './token-pass.ts'
+import { bindingSchema } from './binding.ts'
 import { releaseOrphanSwarmWaits } from './swarm-state.ts'
 import { jobToolAllowance,jobToolkitCalls } from './job-budget-renewals.ts'
 import { applyMigrations } from './migrations.ts'
@@ -115,24 +115,7 @@ export const limits = {
   retries: 2,
   computeMs: 3600000,
 }
-export const bindingSchema = z
-  .object({
-    provider: z.enum([
-      'openai',
-      'anthropic',
-      'openrouter',
-      'vercel-token-pass',
-      'ollama',
-      'codex-local',
-      'codex-account',
-      'claude-code',
-      'antigravity',
-    ]),
-    model: z.string().regex(/^[\w.:/-]{1,120}$/),
-    effort: z.string().regex(/^[a-z][a-z0-9-]{0,15}$/).optional(),
-  })
-  .strict()
-  .refine(binding=>binding.provider!=='vercel-token-pass'||isTokenPassModel(binding.model), {message:'This model is outside the Token Pass catalog.',path:['model']})
+export { bindingSchema }
 export const digest = (data: string | Buffer) =>
   createHash('sha256').update(data).digest('hex')
 export const uid = (s: string) => z.uuid().parse(s)

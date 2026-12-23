@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs'
-import { ceremonyTurn } from './codex-account.ts'
+import { helperTurn } from './helper-turn.ts'
 import { cleanupAvailability, librarianAsk, type LibraryAccess } from './librarian.ts'
 import { storedWorkspace } from './pack-config.ts'
 import { JobBudgetError, type Pack } from './store.ts'
@@ -25,7 +25,7 @@ function libraryRoot(p: Pack) {
   try { return realpathSync(home) } catch { return '' }
 }
 
-export async function consultSharedLibrary(p: Pack, request: LibraryRequest, turn = ceremonyTurn) {
+export async function consultSharedLibrary(p: Pack, request: LibraryRequest, turn = helperTurn(p)) {
   const { id, question, signal } = request
   const home = libraryRoot(p)
   const guard = () => {
@@ -62,13 +62,13 @@ export async function consultSharedLibrary(p: Pack, request: LibraryRequest, tur
     if (error instanceof JobBudgetError || error instanceof KitError && ['denied', 'stale'].includes(error.outcome)) throw error
     return {
       state: 'unavailable' as const,
-      reason: error instanceof KitError ? error.message : 'The Librarian could not answer this time. Check the Pack’s Library and Codex account.',
+      reason: error instanceof KitError ? error.message : 'The Librarian could not answer this time. Check the Pack’s Library and model accounts.',
     }
   }
 }
 
 export function consultPackLibrarian(
-  p: Pack, task: Row, principal: Principal, question: string, signal: AbortSignal, turn = ceremonyTurn, id = task.id,
+  p: Pack, task: Row, principal: Principal, question: string, signal: AbortSignal, turn = helperTurn(p), id = task.id,
   expose?: (source: string) => void,
 ) {
   const home = libraryRoot(p)

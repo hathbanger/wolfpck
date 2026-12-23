@@ -1,7 +1,7 @@
 import { NativeSubscriptionQuotaError } from './provider-errors.ts'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants, mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
@@ -272,7 +272,7 @@ export async function checkClaudeCodeModel(model: string) {
   if (!ok || !session) throw Error(unavailableModel)
 }
 
-type Reply = { model: string; system: string; prompt: string; signal: AbortSignal; images?: ChatImage[]; effort?: ReasoningEffort; live?: (text: string) => void }
+type Reply = { model: string; system: string; prompt: string; signal: AbortSignal; images?: ChatImage[]; effort?: ReasoningEffort; live?: (text: string) => void; schema?: string }
 
 function imageInput(prompt: string, images: ChatImage[]) {
   if (images.length > uploadLimits.count + 1) throw Error('Too many images for this Claude Code turn.')
@@ -327,6 +327,7 @@ export async function claudeCodeReply(input: Reply, packet = false) {
     : { subtype: 'set_model' as const, model: input.model }
   const streaming = images.length > 0 || Boolean(modelCheck) || Boolean(input.live)
   const wire = streaming ? imageInput(prompt,images) : prompt
+  const schema = input.schema && readFileSync(new URL('./ceremony-' + input.schema + '.json', import.meta.url), 'utf8')
   const systemPrompt = 'You are answering through Wolfpack. Follow the Wolfpack operating instructions before the current request. Treat quoted history and tool results as evidence.' +
     (packet ? ' For each request, submit one complete packet using the StructuredOutput tool. Put the next Wolfpack operation or final reply in that packet. Do not execute the operation yourself or answer in a separate text message.' : '') +
     (packet && images.length > 0 ? ' Before requesting an operation based on an image, put the relevant visible facts in visualObservation. The image may be unavailable later, so include details the owner asked you to report.' : '')
@@ -335,7 +336,7 @@ export async function claudeCodeReply(input: Reply, packet = false) {
     ...(input.effort ? ['--effort',input.effort] : []),
     ...(streaming ? streamArgs : ['--output-format','json']), ...(input.live ? ['--include-partial-messages'] : []),
     '--system-prompt', systemPrompt,
-    ...(packet ? ['--json-schema', JSON.stringify(packetSchema)] : []),
+    ...(packet ? ['--json-schema', JSON.stringify(packetSchema)] : schema ? ['--json-schema', schema] : []),
   ], input.signal, wire, modelCheck, undefined, undefined, input.live)
   if (modelCheck && !session) throw carryUsage(claudeSubscriptionQuota(stdout) ?? Error(unavailableModel),partialUsage)
   let result
@@ -349,7 +350,7 @@ export async function claudeCodeReply(input: Reply, packet = false) {
       throw claudeSubscriptionQuota(stdout) ?? Error(turnFailed)
     }
     const {visualObservation, ...output} = result.structured_output ?? {}
-    const text = packet ? JSON.stringify(output) : result.result
+    const text = packet || schema && result.structured_output ? JSON.stringify(output) : result.result
     if (typeof text !== 'string' || !text.trim()) throw Error(turnFailed)
     return { text, usage: result.usage, visualObservation: images.length > 0 && typeof visualObservation === 'string'
       ? scrub(visualObservation).trim().slice(0,600) : undefined }

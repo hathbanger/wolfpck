@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { awakeNow } from './awake-clock.ts'
-import { ceremonyTurn } from './codex-account.ts'
+import { helperTurn } from './helper-turn.ts'
 import type { commandCenterHome } from './command-center-home.ts'
 import type { Pack } from './store.ts'
 import { providerRequest } from './providers.ts'
@@ -33,7 +33,7 @@ async function summarizeWork(pack: Pack, prompt: string) {
     return answer.parse(JSON.parse(JSON.parse(result.content).choices[0].message.content))
   } catch {
     const ms = 50_000
-    const result = await ceremonyTurn({
+    const result = await helperTurn(pack)({
       packDir:pack.dir,owner:'command-center-work',thread:randomUUID(),
       model:'gpt-6.2-sol',effort:'low',ceremony:'library-answer',ephemeral:true,
       system:instructions+' Put the JSON object inside the answer string and return an empty sources array.',

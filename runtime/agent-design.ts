@@ -1,7 +1,7 @@
 import { awakeNow } from './awake-clock.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { ceremonyTurn } from './codex-account.ts'
+import { helperTurn } from './helper-turn.ts'
 import { frontierModel } from './team-tailor.ts'
 import { storedWorkspace } from './pack-config.ts'
 import { catalog, scrub, toolId, toolSpec } from './toolkit/contracts.ts'
@@ -40,7 +40,7 @@ const response = z.object({
   missingCapabilities: z.array(field(240)).max(12),
 })
 const pendingDesigns = new Set<string>()
-export async function designAgent(p: Pack, args: unknown, turn = ceremonyTurn) {
+export async function designAgent(p: Pack, args: unknown, turn = helperTurn(p)) {
   const { files, ...request } = input.parse(args)
   const { images, references } = designReferences(files)
   if (pendingDesigns.has(p.id))

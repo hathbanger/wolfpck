@@ -7,7 +7,8 @@ import { z } from 'zod'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { Nodes } from 'mdast'
 import type { RoutineOutcome } from './command-center.ts'
-import { ceremonyTurn } from './codex-account.ts'
+import type { ceremonyTurn } from './codex-account.ts'
+import { helperTurn } from './helper-turn.ts'
 import { packGuide } from './knowledge-guide.ts'
 import { storedWorkspace } from './pack-config.ts'
 import { projectLibrary } from './project-library.ts'
@@ -382,7 +383,7 @@ function briefCopy(markdown: string, limit: number) {
   return clean.length>limit ? clean.slice(0,limit).replace(/\s+\S*$/u,'')+'…' : clean
 }
 
-export async function librarianRoutineBrief(p: Pack, rows: RoutineOutcome[], pending: ReadonlySet<string>, turn = ceremonyTurn) {
+export async function librarianRoutineBrief(p: Pack, rows: RoutineOutcome[], pending: ReadonlySet<string>, turn = helperTurn(p)) {
   const sources = rows.map(({id,packName,name,state,evidence},index)=>({
     source:index+1,pack:packName,routine:name,state,evidence,writeCard:pending.has(id),
   }))
@@ -413,7 +414,7 @@ export async function librarianRoutineBrief(p: Pack, rows: RoutineOutcome[], pen
   return {outcomes,highlights}
 }
 
-export async function librarianQuestions(p: Pack, turn = ceremonyTurn) {
+export async function librarianQuestions(p: Pack, turn = helperTurn(p)) {
   setupLibrarian(p)
   const { home, sample, revision } = await collection(p)
   const saved = cachedDeck(p, home, revision)
@@ -554,7 +555,7 @@ export type LibraryAccess = { excluded:()=>string[]; observe:(paths:string[])=>v
 export async function librarianAsk(
   p: Pack,
   input: unknown,
-  turn = ceremonyTurn,
+  turn = helperTurn(p),
   consultationSignal?: AbortSignal,
   access?: LibraryAccess,
 ): Promise<LibraryExchange[]> {

@@ -2,7 +2,7 @@ import { awakeNow } from './awake-clock.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, extname, join, relative } from 'node:path'
 import { z } from 'zod'
-import { ceremonyTurn } from './codex-account.ts'
+import { helperTurn } from './helper-turn.ts'
 import { frontierModel } from './team-tailor.ts'
 import { storedWorkspace } from './pack-config.ts'
 import {
@@ -257,7 +257,7 @@ export async function projectLibrary(
 export function summarizeDocuments(
   p: Pack,
   paths: string[],
-  turn = ceremonyTurn,
+  turn = helperTurn(p),
 ) {
   const requested = new Set(
     z.array(z.string().min(1).max(4096)).min(1).max(maxCardBatch).parse(paths),

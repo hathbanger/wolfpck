@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { NativeSubscriptionQuotaError } from './provider-errors.ts'
-import { bindingSchema, type Pack, uid } from './store.ts'
+import { bindingSchema } from './binding.ts'
+import { type Pack, uid } from './store.ts'
 import { AntigravityQuotaError } from './antigravity.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 
