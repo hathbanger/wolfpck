@@ -1,4 +1,4 @@
-import type { Pack } from './store.ts'
+import { limits, type Pack } from './store.ts'
 import { applyTaskAmendment } from './conversation-work.ts'
 
 export type FollowUp = {
@@ -28,6 +28,13 @@ export function openWork(p: Pack, task: string): number {
 export function deliverFollowUp(p: Pack, row: FollowUp) {
   const work = p.one(
     'select t.state,w.revision from conversation_work w join tasks t on t.id=w.task where t.id=?',
+    row.task,
+  )
+  p.run(
+    `update roots set request_limit=null,budget_windows=budget_windows+(ms>=budget_windows*?),ms=min(ms,budget_windows*?)
+      where id=(select root from tasks where id=?)`,
+    limits.computeMs,
+    limits.computeMs,
     row.task,
   )
   const { event, revision } = applyTaskAmendment(p, {

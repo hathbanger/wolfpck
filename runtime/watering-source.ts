@@ -63,11 +63,26 @@ function excerpts(text: string, question: string) {
   return chosen.sort((a, b) => a.from - b.from)
 }
 
-/** Parts of the files a room question names, from the homebase's default branch. */
-export async function wateringSource(p: Pack, question: string) {
+const isTest = (path: string) => /(?:^|\/)(?:tests?|__tests__)\/|\.test\./.test(path)
+
+/** Parts of the files a room question names, from the homebase's default branch. A lookup also searches for text given without a file. */
+export async function wateringSource(p: Pack, question: string, lookup = false) {
   const homebase = storedWorkspace(p).homebase
-  const names = [...new Set(question.match(named) ?? [])].slice(0, 6)
-  if (!homebase || !names.length) return
+  const names: string[] = [...new Set(question.match(named) ?? [])].slice(0, 6)
+  const terms = lookup
+    ? [
+        ...new Set(
+          question
+            .split(';')
+            .filter((item) => !item.match(named))
+            .flatMap((item) => [
+              ...[...item.matchAll(/["“`]([^"”`\n]{4,200})["”`]/g)].map((match) => match[1]),
+              ...symbols(item),
+            ]),
+        ),
+      ].slice(0, 6)
+    : []
+  if (!homebase || !(names.length || terms.length)) return
   const git = async (...args: string[]) =>
     (
       await run('git', ['-C', homebase, ...args], {
@@ -80,6 +95,30 @@ export async function wateringSource(p: Pack, question: string) {
     const commit = (await git('rev-parse', '--short', branch)).trim()
     const tree = (await git('ls-tree', '-r', '--name-only', commit)).split('\n')
     const files = []
+    const hits = new Map<string, number>()
+    for (const term of terms) {
+      const found = await git('grep', '-l', '-I', '-F', '-e', term, commit, '--').catch(() => '')
+      const paths = found
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => line.slice(commit.length + 1))
+        .filter((path) => {
+          try {
+            return editablePath(path)
+          } catch {
+            return false
+          }
+        })
+      if (!paths.length) files.push({ name: term, problem: 'not found on this branch' })
+      for (const path of paths) hits.set(path, (hits.get(path) ?? 0) + (isTest(path) ? 1 : 2) / Math.sqrt(paths.length))
+    }
+    names.push(
+      ...[...hits]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 3)
+        .map(([path]) => path)
+        .filter((path) => !names.includes(path)),
+    )
     for (const name of names) {
       const matches = tree.filter((path) => path === name || path.endsWith('/' + name))
       const path = matches.find((match) => match === name) ?? (matches.length === 1 ? matches[0] : undefined)

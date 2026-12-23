@@ -3,6 +3,7 @@ import { randomUUID as uuid } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
 import { wateringHoleCommand } from '../runtime/watering-hole.ts'
+import { limits } from '../runtime/store.ts'
 import { tickFollowUps } from '../runtime/watering-followups.ts'
 import { assignmentOutcome } from '../server/pack-cli.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
@@ -117,4 +118,16 @@ test('only the device that sent an assignment can follow it up', (t) => {
   const f = fixture(t)
   assert.throws(() => f.send('Merge it.', { task: f.task }, uuid()), /original assignment/)
   assert.equal(f.p.rows('select 1 from watering_followups').length, 0)
+})
+
+test('a follow-up gives a job that used up its allowance a fresh one', (t) => {
+  const f = fixture(t)
+  f.reply(f.lead, 'Stopped at the limit.')
+  f.p.run('update roots set request_limit=24,requests=24,ms=? where id=?', limits.computeMs + 5000, f.lead.root)
+  f.send('Finish the last part.', { task: f.task })
+  const next = f.claim()!
+  assert.equal(next.id, f.task)
+  const root = f.p.one('select request_limit,budget_windows,ms from roots where id=?', f.lead.root)
+  assert.equal(root.request_limit, null)
+  assert.equal(root.budget_windows * limits.computeMs - root.ms, limits.computeMs)
 })

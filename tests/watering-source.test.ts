@@ -125,3 +125,23 @@ test('an agent can ask once for code its excerpts missed, and the room never see
   await assert.rejects(answerPage(p, broker, request), /Could not get a Page reply/)
   assert.equal(sent.length, 2)
 })
+
+test('an agent that was given no code can look it up by its text alone', async (t) => {
+  const { p, member } = room(t)
+  const sent: string[] = []
+  const broker = async (_op: string, args: Record<string, any>) => {
+    sent.push(args.body)
+    const text = sent.length === 1 ? 'LOOK: "return care.open"; "do-not-show"' : 'It checks care.open.'
+    const content = JSON.stringify({ action: 'reply', text })
+    return { content: JSON.stringify({ message: { content }, choices: [{ message: { content } }] }) }
+  }
+  const request = { member, page: '{}', text: 'Who may babysit?', shared: true, code: true, history: [] }
+  assert.equal(await answerPage(p, broker, request), 'It checks care.open.')
+  assert.match(sent[1], /401\| function canBabysit/)
+  assert.doesNotMatch(sent[1], /config\/credentials|hidden/)
+  assert.match(sent[1], /not found on this branch/)
+
+  sent.length = 0
+  await answerPage(p, broker, { ...request, code: false })
+  assert.equal(sent.length, 1)
+})
