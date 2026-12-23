@@ -72,6 +72,15 @@ async function packageSuite(root: string, path: string) {
   }
 }
 
+// Which selected files belong to a Jest or Vitest package, without running them.
+export async function packageSuitePaths(root: string, paths: string[]) {
+  const selected: string[] = []
+  for (const path of paths)
+    if (/\.[cm]?[jt]s$/.test(path) && (await packageSuite(root, path)))
+      selected.push(path)
+  return selected
+}
+
 export async function runPackageSuites(
   root: string,
   paths: string[],

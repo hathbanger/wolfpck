@@ -3,7 +3,7 @@ import { yieldToServer } from '../agent-priority.ts'
 import { enrollPublishedReview, policyForPublication } from '../apps/watch-review-ready.ts'
 import { checkReadOnlyAction } from './contracts.ts'
 import { run as runSandbox, testPolicy } from '../sandbox.ts'
-import { runPackageSuites } from './pr-package-tests.ts'
+import { packageSuitePaths, runPackageSuites } from './pr-package-tests.ts'
 import { stageNpmTestDependencies, type TrustedPackageLock } from './pr-npm-tests.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -163,8 +163,14 @@ export async function runSelectedTests(
   const writable = behavior ? await fs.mkdtemp(join(dirname(scratch),'test-output-')) : scratch
   const policy = testPolicy(node, py, scratch, writable)
   const results: string[] = []
-  const packagePaths = trustedLock && !behavior ? await runPackageSuites(scratch, paths, signal, trustedLock, record,output) : []
-  results.push(...packagePaths.map(path=>'Passed '+path))
+  const packagePaths = trustedLock ? await packageSuitePaths(scratch, paths) : []
+  const packageSuites = async () => {
+    if (!trustedLock || !packagePaths.length) return
+    const passed = await runPackageSuites(scratch, packagePaths, signal, trustedLock, record,output)
+    results.push(...passed.map(path=>'Passed '+path))
+  }
+  // Package tests can write to the checkout. A behavior suite must see it unmodified, so it runs first.
+  if (!behavior) await packageSuites()
   const runs = paths.filter(path=>!packagePaths.includes(path)).map(path => ({label:path,command:path.endsWith('.py')
     ? [py,'-B','./'+path] : [node,'--test','--test-reporter=tap','./'+path],suite:false}))
   if (behavior) {
@@ -198,7 +204,7 @@ export async function runSelectedTests(
         return running
       }
       const {stdout}=await execute().catch(async (error) => {
-        if (!trustedLock || behavior || npmPrepared || run.label.endsWith('.py') || !missingTestDependency(error,scratch) ||
+        if (!trustedLock || npmPrepared || run.label.endsWith('.py') || !missingTestDependency(error,scratch) ||
           !(await fs.lstat(join(scratch, 'package-lock.json')).catch(() => null))) throw error
         output?.('status','Preparing locked offline npm dependencies')
         try {
@@ -239,6 +245,7 @@ export async function runSelectedTests(
     results.push('Passed ' + run.label + (run.suite && behavior ? ' · '+behavior.supportedTest+' · '+behavior.restrictedTest : ''))
     output?.('status','Passed '+run.label)
   }
+  if (behavior) await packageSuites()
   return results
 }
 export function checkPullRequestScope(p: Pack,c: Principal,input: Row) {

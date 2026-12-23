@@ -121,6 +121,73 @@ test('an isolated Node test can only prepare an npm lock trusted by the base', {
   }
 })
 
+test('an isolated behavior review checks the base lock for missing suite dependencies', { skip: process.platform !== 'darwin' }, async t => {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'pr-review-lock-')))
+  const pack = new Pack(parent, randomUUID(), 'Review fixture')
+  t.after(async () => { pack.db.close(); await rm(parent, { recursive: true, force: true }) })
+  const root = join(parent, 'checkout')
+  await mkdir(root)
+  const selected = 'suite.test.mjs'
+  await writeFile(join(root, selected), "import 'missing-fixture-package'\n")
+  await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { review: 'node --test ' + selected } }))
+  await writeFile(join(root, 'ci.json'), JSON.stringify({ gates: [{ run: ['npm run review'] }] }))
+  await writeFile(join(root, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {} } }))
+  const locks: string[] = []
+  await assert.rejects(runSelectedTests(root, [selected], AbortSignal.timeout(6000), {
+    kind: 'behavior', source: 'owner', whenUncertain: 'stop', ciManifest: 'ci.json', ciScript: 'review',
+    supportedTest: 'supported', restrictedTest: 'restricted',
+  }, undefined, undefined, async (_, file) => { locks.push(file ?? ''); return false }), /npm dependency lock differs from its trusted base/)
+  assert.deepEqual(locks, ['package-lock.json'])
+})
+
+test('a behavior suite can load its trusted offline dependency without writing its checkout', { skip: process.platform !== 'darwin' }, async t => {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'pr-review-dependency-')))
+  const pack = new Pack(parent, randomUUID(), 'Review fixture')
+  t.after(async () => { pack.db.close(); await rm(parent, { recursive: true, force: true }) })
+  const root = join(parent, 'checkout')
+  await mkdir(root)
+  const locked = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8')).packages['node_modules/yaml']
+  const dependencies = { yaml: locked.version }
+  await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies, scripts: { review: 'node --test suite.test.mjs' } }))
+  const lock = JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies }, 'node_modules/yaml': locked } })
+  await writeFile(join(root, 'package-lock.json'), lock)
+  await writeFile(join(root, 'ci.json'), JSON.stringify({ gates: [{ run: ['npm run review'] }] }))
+  await writeFile(join(root, 'suite.test.mjs'), `import test from 'node:test'; import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs'; import {parse} from 'yaml';
+test('locked parser works', () => assert.equal(parse('ok: true').ok, true));
+test('checkout stays read-only', () => assert.throws(() => writeFileSync('unexpected', 'no'), {code:'EPERM'}));`)
+  const { createHash } = await import('node:crypto')
+  const oid = createHash('sha1').update('blob ' + Buffer.byteLength(lock) + '\0').update(lock).digest('hex')
+  const result = await runSelectedTests(root, [], AbortSignal.timeout(30000), {
+    kind: 'behavior', source: 'owner', whenUncertain: 'stop', ciManifest: 'ci.json', ciScript: 'review',
+    supportedTest: 'locked parser works', restrictedTest: 'checkout stays read-only',
+  }, undefined, undefined, async (id, path) => path === 'package-lock.json' && id === oid)
+  assert.deepEqual(result, ['Passed review · locked parser works · checkout stays read-only'])
+  await assert.rejects(fs.stat(join(root, 'unexpected')), { code: 'ENOENT' })
+})
+
+test('a behavior review sends selected package tests to the locked pnpm runner after its suite', { skip: process.platform !== 'darwin' }, async t => {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'pr-review-package-')))
+  t.after(() => rm(parent, { recursive: true, force: true }))
+  const root = join(parent, 'checkout')
+  await mkdir(join(root, 'app'), { recursive: true })
+  await writeFile(join(root, 'package.json'), JSON.stringify({
+    name: 'fixture', packageManager: 'pnpm@9.15.4', scripts: { review: 'node --test suite.test.mjs' },
+  }))
+  await writeFile(join(root, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'")
+  await writeFile(join(root, 'ci.json'), JSON.stringify({ gates: [{ run: ['pnpm review'] }] }))
+  await writeFile(join(root, 'suite.test.mjs'), "import test from 'node:test'; test('supported', () => {}); test('restricted', () => {})")
+  await writeFile(join(root, 'app/package.json'), JSON.stringify({ name: 'app', scripts: { test: 'vitest run' } }))
+  await writeFile(join(root, 'app/selected.test.js'), "import 'vitest'")
+  const seen: string[] = []
+  await assert.rejects(runSelectedTests(root, ['app/selected.test.js'], AbortSignal.timeout(20000), {
+    kind: 'behavior', source: 'owner', whenUncertain: 'stop', ciManifest: 'ci.json', ciScript: 'review',
+    supportedTest: 'supported', restrictedTest: 'restricted',
+  }, undefined, (path, outcome) => seen.push(path + ' ' + outcome), async (_, file) => { seen.push('lock ' + (file ?? 'pnpm-lock.yaml')); return false },
+  (stream, line) => { if (stream === 'status') seen.push(...[line].flat()) }), /PR dependency lock differs from its trusted base/)
+  assert.deepEqual(seen, ['Running review', 'Passed review', 'lock pnpm-lock.yaml', 'app/selected.test.js missing-dependency'])
+})
+
 test('Sentry dashboard and scoped MCP links retain authority, project and time window', () => {
   const s = sentryScope(
     'https://demo.sentry.io/issues/?project=-1&statsPeriod=24h',
