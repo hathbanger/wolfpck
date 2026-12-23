@@ -88,7 +88,7 @@ export function discussion(page: Page) {
 
 export const participationStyles = `
 .wp-panel{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:clamp(16px,4vw,28px);margin:24px 0}
-.wp-panel h2:first-child{margin-top:0}.wp-panel h2{font-size:21px;letter-spacing:-.02em;margin-bottom:12px}
+.wp-report{overflow-x:auto}.wp-panel h2:first-child{margin-top:0}.wp-panel h2{font-size:21px;letter-spacing:-.02em;margin-bottom:12px}
 .wp-steps{counter-reset:step;list-style:none;padding:0!important}.wp-steps li{counter-increment:step;display:flex;align-items:baseline;gap:14px;padding:12px 0}
 .wp-steps li+li{border-top:1px solid var(--line)}.wp-steps li:before{content:counter(step,decimal-leading-zero);font-weight:650;font-size:14px;color:var(--accent)}
 .wp-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
@@ -330,7 +330,10 @@ export const participationScript = `
         byId('execution-summary').textContent=data.execution.summary==='View completed run'?'View completed run':'Step results · '+data.execution.summary
         byId('run-updates').replaceChildren(...data.execution.runs.filter(run=>run.lastUpdate).map(run=>{
           const section=make('div','')
-          section.append(make('strong','Completed run · '+run.lead),make('p',run.lastUpdate))
+          const report=make('div','')
+          report.className='wp-report'
+          report.innerHTML=run.lastUpdateHtml
+          section.append(make('strong','Completed run · '+run.lead),report)
           return section
         }))
         byId('execution-steps').replaceChildren(...data.execution.steps.map(step=>{

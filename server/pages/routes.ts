@@ -14,9 +14,17 @@ import { pageRevision } from '../../runtime/page-work.ts'
 import { effectiveAccess, openToMembers } from '../../runtime/page-access.ts'
 import { jobProgress } from '../../runtime/watering-work.ts'
 import type { ListedPage, ViewerAuth } from '../viewer-auth/routes.ts'
-import { pageHtml, pageJson, pageMarkdown } from './render.ts'
+import { md, pageHtml, pageJson, pageMarkdown } from './render.ts'
 import { pageCard, pagePreview, pageTags } from './share-card.ts'
 import type { Insights } from '../insights.ts'
+
+// The page script has no Markdown renderer, so send plan reports as the same safe HTML the page body uses.
+function withReportHtml(state: any) {
+  if (!state?.execution?.runs) return state
+  const runs = state.execution.runs.map((run: { lastUpdate?: string }) =>
+    run.lastUpdate ? { ...run, lastUpdateHtml: md(run.lastUpdate) } : run)
+  return { ...state, execution: { ...state.execution, runs } }
+}
 
 // This connection is read-only. Take one snapshot of the host, access and
 // shared turns without opening a participant session or a Page view.
@@ -219,7 +227,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
       throw new HttpError(403,'Page unavailable')
     headers(res)
     res.writeHead(200,{'content-type':'application/json; charset=utf-8'})
-    res.end(JSON.stringify(state))
+    res.end(JSON.stringify(withReportHtml(state)))
   }]
   const agent:Route=['POST',/^\/p\/([a-f0-9]{48})\/agent\/([a-f0-9]{48})$/,async(req,res,[token,room],url)=>{
     res.setHeader('cache-control','private, no-store')

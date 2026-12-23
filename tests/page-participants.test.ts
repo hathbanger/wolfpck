@@ -194,12 +194,23 @@ test('Wolfplan reconciles a lost start across reload and storage reopen without 
   assert.equal(JSON.parse(retry.body).work[0].task,task)
   assert.equal(dispatchPlan(pack),undefined)
 
+  const started=pack.one('select thread,owner from tasks where id=?',task)
+  pack.event(started.thread,task,started.owner,'text',{text:
+    '**Found** in `store.ts`\n\n- One\n\n| Message | Result |\n|---|---|\n| Lead | Save |\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) [good](https://example.test/x)'})
+  pack.run("update tasks set state='completed' where id=?",task)
+  const {execution}=JSON.parse((await request(`${path}/interact`,owner,JSON.stringify({action:'read'}))).body)
+  const html=execution.runs.find((run:{lastUpdate?:string})=>run.lastUpdate).lastUpdateHtml
+  assert.match(html,/<strong>Found<\/strong> in <code>store\.ts<\/code>/)
+  assert.match(html,/<li>One<\/li>/)
+  assert.match(html,/<td>Lead<\/td><td>Save<\/td>/)
+  assert.match(html,/href="https:\/\/example\.test\/x"/)
+  assert.doesNotMatch(html,/<script|href="javascript/)
+
   // Newer code requests must not crowd the accepted start out of the history window.
   for(let i=0;i<26;i++){
     pack.run(`insert into page_work(id,page,revision,member,reader,session,request,kind,due,brief)
       values(?,?,?,?,?,?,?,'code',?,?)`,uuid(),page,receipt.revision,member,receipt.reader,receipt.session,uuid(),receipt.due+i+1,'Separate code request')
   }
-  pack.run("update tasks set state='completed' where id=?",task)
   restored.resume()
   await setImmediate()
   assert.match(restored.work.children[0].textContent,new RegExp(` · completed · .* Assignment ${task}$`))
@@ -263,6 +274,15 @@ test('Wolfplan tracks explicit step evidence on the owner page and Work card onl
   p.run('delete from plan_step_reports')
   assert.equal(card().summary,'View completed run')
   assert.equal(card().runs[0].lastUpdate,'Verified the signed build on the test phone.')
+  const say=(text:string)=>p.run("update events set body=json_set(body,'$.text',?) where id=?",text,update)
+  const report='**Draft test set**\n\n| Message | Result |\n|---|---|\n'+'| Lead with the blocker. | Save one rule |\n'.repeat(60)
+  assert.ok(report.length>2400)
+  say(report)
+  assert.equal(card().runs[0].lastUpdate,report.trim())
+  say(report+'| Lead with the blocker. | Save one rule |\n'.repeat(400))
+  const long=card().runs[0].lastUpdate!
+  assert.ok(long.length<=12010)
+  assert.match(long,/Save one rule \|\n\n…$/)
   p.run('insert into hidden_messages(event) values(?)',update)
   assert.equal(card().summary,'No step results yet')
   assert.equal(card().runs[0].lastUpdate,undefined)

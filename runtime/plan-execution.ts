@@ -47,6 +47,14 @@ export function recordPlanStep(
   return { step, status }
 }
 
+// Cut only very long reports, and at a line end so a table row or list item stays whole.
+function shortened(text: string, limit = 12000) {
+  if (text.length <= limit) return text
+  const cut = text.slice(0, limit)
+  const line = cut.lastIndexOf('\n')
+  return (line > limit / 2 ? cut.slice(0, line) : cut).trimEnd() + '\n\n…'
+}
+
 // Show owner-visible plan work. Private code requests contribute only their explicit step reports.
 export function planExecution(p: Pack, page: string, revision: string, labels: string[], reader?: string) {
   const rows = p.rows(
@@ -92,7 +100,7 @@ export function planExecution(p: Pack, page: string, revision: string, labels: s
       lead: String(r.lead),
       state: String(r.state),
       at: Number(r.due),
-      ...(text && { lastUpdate: text.length > 1200 ? text.slice(0, 1199) + '…' : text }),
+      ...(text && { lastUpdate: shortened(text) }),
     }
   })
   const summary = recorded.length

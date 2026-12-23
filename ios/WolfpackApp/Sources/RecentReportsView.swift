@@ -66,7 +66,9 @@ struct RecentReportsView: View {
                         Text(run.lead + " · " + WolfpackDate.label(Date(timeIntervalSince1970: run.at / 1000)))
                             .font(.caption).foregroundStyle(.secondary)
                         if let update = run.lastUpdate {
-                            Text(update).font(.subheadline).textSelection(.enabled).padding(.top, 4)
+                            WolfpackMarkdown(blocks: LibraryMarkdown.blocks(in: update, webLinksOnly: true),
+                                             palette: palette, chat: true)
+                                .padding(.top, 4)
                         }
                     }
                 }

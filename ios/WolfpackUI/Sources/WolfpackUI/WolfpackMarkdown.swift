@@ -80,13 +80,14 @@ public struct WolfpackMarkdown: View {
                                     .fontWeight(row.header ? .semibold : .regular)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 7)
-                                    .frame(minWidth: 64, maxWidth: .infinity, alignment: .leading)
+                                    .frame(minWidth: 64, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                                     .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
                             }
                         }
                         .background(row.header ? palette.surface : .clear)
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .containerRelativeFrame(.horizontal) { width, _ in
                     max(width, 96 * CGFloat(rows.map(\.cells.count).max() ?? 1))
                 }

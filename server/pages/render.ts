@@ -16,7 +16,7 @@ type Table = NonNullable<Section['table']>
 const date = (ms: number | string) => new Date(ms).toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
 const fmt = (n: number | null) => (n == null ? '–' : Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 1 }) : String(Math.round(n * 100) / 100))
 
-function md(text: string) {
+export function md(text: string) {
   return renderToStaticMarkup(h(Markdown, {
     remarkPlugins: [remarkGfm],
     components: {
