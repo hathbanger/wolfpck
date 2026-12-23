@@ -316,7 +316,7 @@ export function packPullRequestWatches(p: Pack, expanded?: string) {
         checkCoverage:s.coverage?.split(' · ')[0], feedback:watchFeedback(s,w.repository,w.number),
       }}),
       care:activity && {group:activity.group, summary:activity.summary},
-      mergeRevision:care && !reviewOnlyWatch(p,w.id) ? pullRequestMergeRevision(w,s) : undefined,
+      mergeRevision:care ? pullRequestMergeRevision(w,s) : undefined,
       ...(s.state==='OPEN' && ['watching','paused'].includes(w.status) && {controlRevision:watchControlRevision(w)}),
       ...(w.status==='watching' && s.state==='OPEN' && {merge}),
       ...(requirements.length > 0 && {required:{met:requirements.filter(check=>check.met).length, total:requirements.length, checks:requirements}}),

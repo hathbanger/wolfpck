@@ -71,7 +71,6 @@ export async function setReviewReadyPolicy(p: Pack, input: ReviewReadyInput | nu
     const consent = randomUUID()
     p.run('insert or replace into review_ready_policy values(1,?,?)',consent,JSON.stringify(config))
     const watches = 'select watch from watch_review_ready where repository=? collate nocase'
-    p.run(`delete from watch_merge where watch in (${watches})`,repo)
     if (current?.repository.toLowerCase() === repo.toLowerCase() && current.homebase === homebase)
       p.run("update watch_review_ready set consent=?,decision='',decision_event=null where repository=? and consent=?",consent,repo,current.consent)
     p.run(`update github_watches set next_at=min(next_at,?) where status='watching' and id in (${watches})`,Date.now(),repo)
@@ -143,7 +142,6 @@ export function enrollPublishedReview(p: Pack, c: Principal, repo: string, base:
       p.run('insert or ignore into watch_subscribers values(?,?)',id,thread)
       p.run('update github_watches set next_at=min(next_at,?),resources=? where id=?',now,lineage,id)
     }
-    p.run('delete from watch_merge where watch=?',id)
     p.run('insert or ignore into watch_details(watch) values(?)',id)
     p.run('update watch_details set provider_id=?,repository_id=? where watch=?',pr.node_id,pr.base.repo.node_id,id)
     const issue = githubItemLink(c.issueBuild?.url)

@@ -207,10 +207,14 @@ for (const fromPublication of [false,true]) for (const uncertain of [false,true]
   settleRepair()
   await poll()
   assert.match(decision().decision,/^Review requested:/)
-  assert.throws(()=>enableWatchMerge(p,watch,'main',false),/does not allow unattended merge/)
+  assert.equal(p.rows('select 1 from watch_merge where watch=?',watch).length,0,'a published fix is not set to merge by itself')
+  enableWatchMerge(p,watch,'main',false)
   const own = p.one('select * from github_watches where id=?',watch)
-  p.run('insert into watch_merge(watch,consent,base,detail) values(?,?,?,?)',watch,'stale','main','old consent')
-  assert.equal(await checkWatchMerge(p,principal,own,JSON.parse(own.snapshot),signal,async()=>{throw Error('must not inspect for merging')}),false)
+  let inspected = 0
+  const inspect = async()=>{inspected++;throw Error('evidence unavailable')}
+  assert.equal(await checkWatchMerge(p,ownerPrincipal(p,own.member),own,JSON.parse(own.snapshot),signal,inspect,undefined,async()=>slug),false)
+  assert.equal(inspected,1,'the owner’s merge request is evaluated like any other')
+  p.run('delete from watch_merge where watch=?',watch)
   head='c'.repeat(40); pr!.head.sha=head
   reviewedThreads=[{id:'review-thread',isResolved:false,comments:{nodes:[]}}]
   await poll()

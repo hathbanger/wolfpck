@@ -1,4 +1,3 @@
-import { reviewOnlyWatch } from './watch-review-ready.ts'
 import { pendingSentinelApproval, readRequiredChecks, requiredEntries, requirementMet, type RequiredChecks } from './required-checks.ts'
 import { cli } from '../ceremony-services.ts'
 import { checkIdentityFields, latestCheckContexts } from './pr-observation.ts'
@@ -400,7 +399,6 @@ export function mergeRequestHold(p: Pack, w: Row, consent: string, head: string 
 }
 
 export function enableWatchMerge(p: Pack, watch: string, base: string, draft: boolean) {
-  if (reviewOnlyWatch(p,watch)) throw new KitError('denied','This Pack’s review-only policy does not allow unattended merge.')
   const current = p.rows('select base from watch_merge where watch=?',watch)[0]
   if (current && current.base !== base) throw Error('The target branch changed. Turn off the previous merge request before selecting the new branch.')
   p.run('insert or ignore into watch_merge(watch,consent,base,detail) values(?,?,?,?)',
@@ -419,7 +417,6 @@ export async function checkWatchMerge(
   resolveRepo = repository,
   markReady = markPullRequestReady,
 ) {
-  if (reviewOnlyWatch(p,w.id)) return false
   const policy = p.rows('select * from watch_merge where watch=?', w.id)[0]
   if (!policy || state.kind !== 'pull_request' || state.state !== 'OPEN')
     return false
@@ -466,7 +463,6 @@ export async function checkWatchMerge(
     return false
   }
   const guard = () => {
-    if (reviewOnlyWatch(p,w.id)) throw Error('Review-only policy disallows merging.')
     signal.throwIfAborted()
     if (preflight()) throw Error('Issue preflight changed.')
     const hold = mergeRequestHold(p,w,policy.consent,state.head)
