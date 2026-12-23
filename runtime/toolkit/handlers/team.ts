@@ -17,6 +17,7 @@ import { consultTeammate, prepareConsultation, leaveOriginalMessage } from '../.
 import { recordAssignmentLaunch, stageAssignmentApproval } from '../../assignment-approval.ts'
 import { asksForAssignmentApproval } from '../../consultation.ts'
 import { holdBuilderQuestion } from '../../issue-builder-view.ts'
+import { alreadyApprovedMerge } from '../owner-merge.ts'
 import { scrub, deny, KitError, readOnlyEffects, type Row } from '../contracts.ts'
 import { holdForSource, sharedSourceBlocker, tagSourceCard } from '../source-recovery.ts'
 import { handoffTier, setTaskTier } from '../../model-usage.ts'
@@ -139,6 +140,20 @@ async function teamAskOwnerTool(inv: InvokeState): Promise<'settled' | void> {
         new Set(a.answerLabels).size !== a.answerLabels.length)
     )
       throw new KitError('failed', 'Supply one distinct label for each distinct answer.')
+    const approved = c.ownerMerge && alreadyApprovedMerge(p, task, a.question)
+    const tried =
+      approved &&
+      p.rows(
+        "select 1 from kit_activity where run=? and tool='github.watch' and outcome not in ('ok','running')",
+        c.run,
+      ).length > 0
+    if (approved && !tried)
+      throw new KitError(
+        'limited',
+        'The owner already approved this merge, so the question was not posted. Call github.watch with action=merge_when_ready for ' +
+          approved.join(', ') +
+          '. It waits for required checks and reviews. If that call is refused, ask again and say why.',
+      )
     const matches = recordedQuestionAnswers(p, { id: task.id, thread: task.thread }, a)
     const answered = matches.length === 1 ? matches[0] : undefined
     if (answered) return { card: answered.id, alreadyAnswered: true }

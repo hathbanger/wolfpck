@@ -4,7 +4,7 @@ import test, { type TestContext } from 'node:test'
 import { requestDelegatedMerge } from '../runtime/github-watches.ts'
 import type { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
-import { mergeScope, mergeTarget, ownerMerge } from '../runtime/toolkit/owner-merge.ts'
+import { alreadyApprovedMerge, mergeScope, mergeTarget, ownerMerge } from '../runtime/toolkit/owner-merge.ts'
 import { tempPack } from './fixtures/pack.ts'
 
 const url = (number: number) => 'https://github.com/org/repo/pull/' + number
@@ -37,8 +37,20 @@ test('asking for work to land approves the merge, in ordinary words', () => {
     'merge it all!',
     'will you please merge to main',
     'Please merge #42 once hosted CI is green',
+    'Can we please babysit this to merge to staging? ' + url(42),
+    'babysit ' + url(42) + ' to merge',
+    'yo we gotta bring this over the line: ' + url(42),
   ])
     assert.equal(covers([text], 42), true, text)
+})
+
+test('the branch survives a full link and a later nudge about the same pull request', () => {
+  assert.equal(mergeScope(['Merge ' + url(42) + ' into staging'])?.base, 'staging')
+  const first = 'Can we please babysit this to merge to staging? ' + url(42)
+  assert.equal(mergeScope([first])?.base, 'staging')
+  assert.equal(mergeScope([first, 'we gotta bring this over the line: ' + url(42)])?.base, 'staging')
+  assert.equal(mergeScope([first, 'merge #42 into main'])?.base, 'main')
+  assert.equal(mergeScope([first, 'merge #43'])?.base, undefined)
 })
 
 test('questions, reviews, holds and other pull requests are not approval', () => {
@@ -75,6 +87,11 @@ test('questions, reviews, holds and other pull requests are not approval', () =>
     'Merge the two spreadsheets into one table',
     'Write the post and ship it',
     'Merge #42 at abc1234',
+    'Can we merge #42?',
+    'Babysit #42',
+    'Babysit #42 but do not merge it',
+    "Don't let " + url(42) + ' merge',
+    'Explain what it takes to merge #42',
   ])
     assert.equal(covers([text], 42), false, text)
 })
@@ -136,7 +153,7 @@ async function chain(t: TestContext, text: string, steps = ['Land “' + text + 
   return { p, thread, asked, lead: running(lead.id), tally: running(first), iris: running(second) }
 }
 
-const lookup = (reads: number[]) =>
+const lookup = (reads: number[], base = 'main') =>
   (async (_p: Pack, _c: unknown, _tool: string, { number }: { number: number }) => {
     reads.push(number)
     return {
@@ -147,7 +164,7 @@ const lookup = (reads: number[]) =>
           url: url(number),
           state: 'OPEN',
           kind: 'pull_request',
-          baseBranch: 'main',
+          baseBranch: base,
           title: 'Example',
           labels: [],
           tracking: {
@@ -298,4 +315,113 @@ test('the tool gate lets a delegate request the merge only when the owner asked'
   const shared = /Start a watch with a named assignee/
   assert.doesNotMatch(await check('merge #42'), shared)
   assert.match(await check('review #42'), shared)
+})
+
+const babysit = 'Can we please babysit this to merge to staging? ' + url(42)
+
+type Run = Awaited<ReturnType<typeof chain>>
+function watched(run: Run, number: number, base: string) {
+  run.p.run(
+    `insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at,generation)
+      values(?,?,?,'org/repo',?,?,'[]',?,'watching',0,0,0)`,
+    randomUUID(),
+    run.lead.task.owner,
+    run.thread,
+    number,
+    url(number),
+    JSON.stringify({
+      kind: 'pull_request',
+      state: 'OPEN',
+      baseBranch: base,
+      head: 'a'.repeat(40),
+      providerId: 'pr' + number,
+      repositoryId: 'repo',
+      draft: false,
+    }),
+  )
+}
+function opened(run: Run, number: number, task = run.lead.task.id, byUs = 1) {
+  run.p.run('insert into consultation_pr_targets values(?,?,?,?,1)', task, url(number), 'a'.repeat(40), byUs)
+}
+const land = (run: Run, number: number, base: string, who: 'lead' | 'iris' = 'lead') =>
+  requestDelegatedMerge(run.p, run[who].principal, url(number), AbortSignal.timeout(5000), lookup([], base))
+const merging = (run: Run) =>
+  run.p
+    .rows('select w.number,m.base from watch_merge m join github_watches w on w.id=m.watch')
+    .map((row) => ({ ...row }))
+
+test('a pull request opened to reach the branch the owner named is covered, and the named one stays off main', async (t) => {
+  for (const who of ['lead', 'iris'] as const) {
+    const run = await chain(t, babysit)
+    watched(run, 42, 'main')
+    watched(run, 43, 'staging')
+    opened(run, 43)
+    assert.match((await land(run, 43, 'staging', who))!.text, /Merge when ready is on/)
+    await land(run, 42, 'main', who).catch(() => undefined)
+    assert.deepEqual(merging(run), [{ number: 43, base: 'staging' }], who)
+  }
+})
+
+test('other pull requests are not covered', async (t) => {
+  const cases: [string, string, (run: Run) => void][] = [
+    ['not opened here', babysit, (run) => opened(run, 43, run.lead.task.id, 0)],
+    [
+      'opened, but the named one already targets staging',
+      babysit,
+      (run) => {
+        opened(run, 43)
+        run.p.run("update github_watches set snapshot=json_set(snapshot,'$.baseBranch','staging') where number=42")
+      },
+    ],
+    [
+      'opened against another branch',
+      babysit,
+      (run) => {
+        opened(run, 43)
+        run.p.run("update github_watches set snapshot=json_set(snapshot,'$.baseBranch','main') where number=43")
+      },
+    ],
+    ['no branch named', 'merge #42', (run) => opened(run, 43)],
+    ['held', babysit + "\nDon't merge #43.", (run) => opened(run, 43)],
+  ]
+  for (const [name, text, arrange] of cases) {
+    const run = await chain(t, text)
+    watched(run, 42, 'main')
+    watched(run, 43, 'staging')
+    arrange(run)
+    assert.equal(await land(run, 43, 'staging'), undefined, name)
+    assert.deepEqual(merging(run), [], name)
+  }
+})
+
+test('asking to merge what is already approved is refused, and a new decision still reaches the owner', async (t) => {
+  const run = await chain(t, babysit)
+  watched(run, 42, 'main')
+  watched(run, 43, 'staging')
+  opened(run, 43)
+  const asks = (question: string) => alreadyApprovedMerge(run.p, run.lead.task, question)
+  assert.deepEqual(asks('Should I merge test-only PR #43 into staging?'), [url(43)])
+  for (const question of [
+    'Should I merge #42 into main?',
+    'Should I merge #42?',
+    'Should I merge #43 into main?',
+    'Should I merge #43 despite the failing check?',
+    'Should I merge #43 or wait?',
+    'Should I merge #44 into staging?',
+    'Which branch should #43 target?',
+  ])
+    assert.equal(asks(question), undefined, question)
+
+  const { principal, task } = run.lead
+  const question = { question: 'Should I merge test-only PR #43 into staging?', answers: ['Yes, merge #43', 'No'] }
+  const cards = () => run.p.rows("select 1 from cards where task=? and kind='input'", task.id).length
+  const refused = await invoke(run.p, principal, 'team.ask_owner', question)
+  assert.equal(refused.outcome, 'limited')
+  assert.match(refused.summary, /merge_when_ready/)
+  assert.equal(cards(), 0)
+  run.p.run('insert into kit_denials(member,resource) values(?,?)', task.owner, 'github.watch')
+  const failed = await invoke(run.p, principal, 'github.watch', { action: 'merge_when_ready', target: url(43) })
+  assert.equal(failed.outcome, 'denied')
+  assert.equal((await invoke(run.p, principal, 'team.ask_owner', question)).outcome, 'ok')
+  assert.equal(cards(), 1)
 })

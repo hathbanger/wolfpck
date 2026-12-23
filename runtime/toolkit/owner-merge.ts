@@ -15,10 +15,12 @@ const landing =
 const asked =
   /\b(?:ask|have|get|tell|want|need|like|authori[sz]e|let|(?:can|could|will|would) you)\b[^.!?\n]{0,60}?\b(?:merge|land|ship)\b(?! (?:conflicts?|commits?|requests?|queues?|state|status|order)\b)/i
 const outcome =
-  /\b(?:push (?:this|it|these|them|that|(?:pr )?#\d+(?:(?:,| and|, and) #\d+)*|the [\w -]{1,40}?) (?:along|through|forward|over the line)|get (?:this|it|these|them|that|(?:pr )?#\d+(?:(?:,| and|, and) #\d+)*|the [\w -]{1,40}?) (?:in|merged|landed|shipped|over the line)|take (?:this|it|these|them) home)(?=\s*(?:$|[.!?,:;]|(?:please|now|today|asap|for me|to main|and|once|when|after|if)\b))/i
+  /\b(?:push (?:this|it|these|them|that|(?:pr )?#\d+(?:(?:,| and|, and) #\d+)*|the [\w -]{1,40}?) (?:along|through|forward|over the line)|get (?:this|it|these|them|that|(?:pr )?#\d+(?:(?:,| and|, and) #\d+)*|the [\w -]{1,40}?) (?:in|merged|landed|shipped|over the line)|take (?:this|it|these|them) home|bring (?:this|it|these|them|(?:pr )?#\d+) (?:in|home|over the line))(?=\s*(?:$|[.!?,:;]|(?:please|now|today|asap|for me|to main|and|once|when|after|if)\b))/i
+const escorted =
+  /\b(?:babysit|shepherd|bring|carry|drive)\b[^.!?\n]{0,60}?\bto (?:a |the )?(?:merge|land|ship)\b(?! (?:conflicts?|commits?|requests?|queues?|state|status|order)\b)/i
 const undecided =
   /\b(?:safe|ready|whether|able|how|should (?:i|we|it|they)|if (?:i|we) (?:can|should))\b[^.!?\n]{0,30}\b(?:merge|land|ship)\b/i
-const polite = /^(?:please |hey |ok(?:ay)? |\w+, )?(?:can|could|will|would) you\b/i
+const polite = /^(?:please |hey |ok(?:ay)? |\w+, )?(?:(?:can|could|will|would) you|(?:can|could) we please)\b/i
 const refusal =
   /\b(?:do not|don['’]?t|never|not|hold(?: off)?|stop|no|without|cancel)\b[^.!?\n,;]{0,60}\b(?:merg\w*|land\w*|ship\w*)\b/i
 const machineGate = /\b(?:until|unless|before)\b[^.!?\n]*\b(?:ci|checks?|tests?|reviews?|green|pass(?:es|ed)?)\b/i
@@ -75,11 +77,18 @@ function refsIn(text: string): Ref[] {
 
 const same = (a: Ref, b: Ref) => a.number === b.number && (!a.repo || !b.repo || a.repo === b.repo)
 
-function forbids(clause: string) {
+// The dots in a link would otherwise read as the end of the sentence.
+function shortLinks(clause: string) {
+  return clause.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)[^\s,;)\]]*/gi, '#$1')
+}
+
+function forbids(text: string) {
+  const clause = shortLinks(text)
   return refusal.test(clause) && !machineGate.test(clause)
 }
 
-function refuses(clause: string) {
+function refuses(text: string) {
+  const clause = shortLinks(text)
   if (otherAction.test(clause) && !mergeVerb.test(clause)) return false
   return (
     ownerGate.test(clause) ||
@@ -90,11 +99,12 @@ function refuses(clause: string) {
   )
 }
 
-function asksToLand(clause: string) {
+function asksToLand(text: string) {
+  const clause = shortLinks(text)
   return (
     !undecided.test(clause) &&
     (!clause.endsWith('?') || polite.test(clause)) &&
-    (landing.test(clause) || asked.test(clause) || outcome.test(clause))
+    (landing.test(clause) || asked.test(clause) || outcome.test(clause) || escorted.test(clause))
   )
 }
 
@@ -105,7 +115,8 @@ function waitsForSomeone(clause: string) {
   )
 }
 
-function targetIn(asks: string[]) {
+function targetIn(texts: string[]) {
+  const asks = texts.map(shortLinks)
   const bases = asks.flatMap((clause) =>
     [
       ...clause.matchAll(
@@ -153,7 +164,9 @@ export function mergeScope(texts: string[], selected?: { url?: string }): Scope 
         scope = undefined
         continue
       }
-      scope = { open: !refs.length, refs, held, base: bases[0], head: heads[0] }
+      const before: Scope | undefined = scope
+      const repeated = before?.base && refs.length && refs.every((ref) => before.refs.some((prior) => same(prior, ref)))
+      scope = { open: !refs.length, refs, held, base: bases[0] ?? (repeated ? before.base : undefined), head: heads[0] }
     } else if (scope) scope = { ...scope, held: [...scope.held, ...held] }
   }
   return scope
@@ -206,6 +219,60 @@ function handoffAbove(p: Pack, task: Row) {
   )[0]
   const above = link && p.rows('select * from tasks where id=?', task.parent)[0]
   return { above, step: link && String(link.input) }
+}
+
+function watchedBase(p: Pack, ref: Ref) {
+  const bases = p
+    .rows("select repository,json_extract(snapshot,'$.baseBranch') base from github_watches where number=?", ref.number)
+    .filter((watch) => watch.base && (!ref.repo || String(watch.repository).toLowerCase() === ref.repo))
+    .map((watch) => String(watch.base))
+  return new Set(bases).size === 1 ? bases[0] : undefined
+}
+
+// The owner asked for #1 to land on staging, but #1 targets main. A pull request this
+// assignment opened to get it onto staging carries the same approval, for staging only.
+function companions(p: Pack, root: string, scope: Scope): Ref[] {
+  if (!scope.base || scope.open || scope.head) return []
+  const elsewhere = scope.refs.filter((ref) => {
+    const base = watchedBase(p, ref)
+    return base && base !== scope.base
+  })
+  if (!elsewhere.length) return []
+  return p
+    .rows(
+      `select distinct pr.url from consultation_pr_targets pr join tasks t on t.id=pr.task
+        where t.root=? and pr.opened=1 and pr.home_repo=1`,
+      root,
+    )
+    .flatMap(({ url }) => {
+      const link = githubItemLink(String(url))
+      if (link?.kind !== 'PR') return []
+      const ref = { repo: link.repo, number: link.number }
+      return elsewhere.some((named) => !named.repo || named.repo === ref.repo) &&
+        watchedBase(p, ref) === scope.base &&
+        !scope.refs.some((named) => same(named, ref))
+        ? [ref]
+        : []
+    })
+}
+
+const mergeQuestion =
+  /^(?:(?:should|can|may|shall|could) (?:i|we)|(?:do you )?want me to|(?:is it )?ok(?:ay)? to|do you approve|approve)?\s*(?:please )?(?:to )?(?:merg(?:e|ing)|land(?:ing)?|ship(?:ping)?)\b/i
+const newDecision =
+  /\b(?:or|despite|even|though|although|anyway|without|before|bypass\w*|skip\w*|overrid\w*|admin|fail\w*|red|risk\w*|conflict\w*|deploy\w*|releas\w*|production)\b/i
+
+// Returns the pull requests when a question only asks for a merge the owner already approved.
+export function alreadyApprovedMerge(p: Pack, task: Row, question: string) {
+  if (!mergeQuestion.test(question.trim()) || newDecision.test(question)) return
+  const refs = refsIn(question)
+  const scope = refs.length ? ownerMerge(p, task)?.scope : undefined
+  if (!scope || scope.head) return
+  const urls = refs.map((ref) => mergeTarget(scope, ref))
+  if (urls.some((url) => !url)) return
+  if (scope.base && refs.some((ref) => watchedBase(p, ref) !== scope.base)) return
+  const { bases } = targetIn([question])
+  if (bases.some((base) => refs.some((ref) => watchedBase(p, ref) !== base))) return
+  return urls as string[]
 }
 
 const agrees = /^\s*(?:yes|yep|yeah|yup|ok(?:ay)?|sure|approved?|go ahead|do it)\b[\s,.!:]*/i
@@ -285,7 +352,8 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
       held.push(...refs)
     }
   }
-  return { event: owner.id, lead: current, scope: { ...scope, held: [...scope.held, ...held] } }
+  const refs = [...scope.refs, ...companions(p, current.root, scope)]
+  return { event: owner.id, lead: current, scope: { ...scope, refs, held: [...scope.held, ...held] } }
 }
 
 export function ownerMergeGuidance(scope: Scope) {
@@ -293,8 +361,14 @@ export function ownerMergeGuidance(scope: Scope) {
   return (
     '\nThe owner’s request already approves merging ' +
     (scope.open ? 'the pull requests it asks to land' : names.join(', ')) +
+    (scope.base ? ' into ' + scope.base : '') +
     '. Wolfpack verified this from the owner’s message, through every handoff. Do not ask the owner to approve it again or in another chat. ' +
     'Once your review passes, call github.watch with action=merge_when_ready and the exact PR as target. It still waits for required checks and reviews. ' +
-    'A teammate you hand this work to has the same approval. It does not cover a deploy, a release or a different pull request.'
+    'A teammate you hand this work to has the same approval. It does not cover a deploy, a release or a different pull request.' +
+    (scope.base && !scope.open && !scope.head
+      ? ' If a named pull request targets another branch, one you open and watch in this assignment to land the work on ' +
+        scope.base +
+        ' is covered too. Do not merge the named one into its other branch.'
+      : '')
   )
 }
