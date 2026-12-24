@@ -6,6 +6,7 @@
 !/scripts/
 !/desktop/
 !/console/
+!/chrome/
 *.json
 *.json5
 *.css

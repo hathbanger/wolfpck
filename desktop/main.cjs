@@ -28,6 +28,7 @@ const execHost = require('node:util').promisify(execFile)
 process.umask(0o077)
 const { captureDesktop,showDesktopPreview,confirmDesktopPreview,closeDesktopPreview,abandonUnconfirmedDesktopPreviews } = require('./desktop-proof.cjs')
 const { desktopNotifications, chiefRoute } = require('./notifications.cjs')
+const { installExtension, updateExtension } = require('./chrome-extension.cjs')
 const { zoomSizes, applyZoom, zoomMenu } = require('./zoom.cjs')
 const { pairedProfile, deviceConnection } = require('./pairing.cjs')
 const { readProviderEnvFile } = require('../runtime/provider-env-file.cjs')
@@ -814,6 +815,14 @@ handle('wolfpack:command', async (e, action, args) => {
     }
     return preferences.zoom
   }
+  if (action === 'chromeExtension') {
+    if (args?.action === 'show') {
+      shell.showItemInFolder(installExtension(profile, renderer))
+      return true
+    }
+    if (args?.action === 'connect') return server.pairingLink('member')
+    throw Error('Unknown Chrome extension action')
+  }
   if (action === 'openDocumentLink') {
     const url = new URL(args.url)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('Invalid document link.')
@@ -1121,6 +1130,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false))
   selection = managed ? null : pairing.load()
   void startSelected()
+  try { updateExtension(profile, renderer) } catch (error) { console.error('Could not update the Chrome extension:', error) }
   Menu.setApplicationMenu(zoomMenu(Menu.getApplicationMenu(), { Menu, MenuItem }, next => setZoom(next(preferences.zoom))))
   window()
   if (process.env.WOLFPACK_TEST_WINDOW !== 'hidden' && !require('./tray.cjs').serverMenuInstalled())

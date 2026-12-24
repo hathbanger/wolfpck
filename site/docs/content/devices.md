@@ -3,7 +3,7 @@ title: Phone, Slack and remote access
 description: Reach your Packs from an iPhone, another Mac, a browser, Slack or Telegram.
 nav: Phone, Slack, remote
 group: Connect
-sources: docs/Server.md, ios/README.md
+sources: docs/Server.md, docs/Chrome.md, ios/README.md
 ask:
   - Set up a Cloudflare Tunnel so I can reach Wolfpack from my phone.
   - Walk me through connecting Slack, step by step.
@@ -29,6 +29,10 @@ Remote access is off until you turn it on.
 ## iPhone
 
 A native app with passkeys, notifications and a share sheet. For now you build it yourself with Xcode: [iPhone setup](https://github.com/hathbanger/wolfpck/blob/main/ios/README.md).
+
+## Chrome
+
+A side panel for asking your agents about the page you are on. In the Mac app, open **App Settings → General → Chrome**. [More about Chrome](https://github.com/hathbanger/wolfpck/blob/main/docs/Chrome.md).
 
 ## Slack and Telegram
 

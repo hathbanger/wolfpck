@@ -364,7 +364,7 @@ export async function startServer(o: ServerOptions) {
   }
   const viewers = viewerAuth(viewerAuthStore(dir, (o.masterKey ?? masterKey)), { publicUrl: () => publicUrl })
   handleApi = router([...consoleAssets(join(import.meta.dirname, '..', 'dist')), ...apiRoutes(
-    { pageOpens: viewers.pageOpens, frames, push, version, started, backup, health: () => runtime, devices, controlDeviceId, browseRoots: () => approvedRoots(root), events, relay, interviews, planInterview: planner(), command: host.command, resume: host.resume, publicUrl: () => publicUrl, telemetry: t, audit: auditLog, passkeys: passkeyStore, passkeyDomains: () => passkeyDomains(dir), limits, update },
+    { pageOpens: viewers.pageOpens, frames, push, version, started, backup, health: () => runtime, devices, controlDeviceId, browseRoots: () => approvedRoots(root), events, relay, interviews, planInterview: planner(), command: host.command, resume: host.resume, publicUrl: () => publicUrl, apiAddress: () => apiAddress(dir), telemetry: t, audit: auditLog, passkeys: passkeyStore, passkeyDomains: () => passkeyDomains(dir), limits, update },
     secretRoutes(secrets, host.command, join(root, 'packs'), controlDeviceId),
     consoleApi.routes,
     viewers.ownerRoutes(host.command),
@@ -511,6 +511,16 @@ function savedPublicPort(dir: string) {
   try {
     const port = JSON.parse(readFileSync(join(dir, 'public.json'), 'utf8')).port
     return Number.isInteger(port) && port > 0 && port < 65536 ? (port as number) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// The hostname a tunnel or proxy serves the private API on. Read each time, so setting it needs no restart.
+export function apiAddress(dir: string) {
+  try {
+    const url = new URL(JSON.parse(readFileSync(join(dir, 'public.json'), 'utf8')).api)
+    return url.protocol === 'https:' && !url.username && !url.password ? url.origin : undefined
   } catch {
     return undefined
   }

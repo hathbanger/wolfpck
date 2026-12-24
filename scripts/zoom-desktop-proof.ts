@@ -43,7 +43,7 @@ try {
   }
   const choice = (name: string) => page.getByRole('group', { name: 'Zoom' }).getByRole('button', { name, exact: true })
   const selected = (name: string) => expect(choice(name)).toHaveAttribute('aria-pressed', 'true', { timeout: 8000 })
-  await page.getByRole('button', { name: 'Chat with Rowan', exact: true }).first().waitFor({ timeout: 30000 })
+  await page.getByRole('button', { name: 'App Settings', exact: true }).waitFor({ timeout: 30000 })
   await openSettings()
   await selected('Default')
   await near(app, 1)
@@ -82,7 +82,7 @@ try {
 
   app = await launchDesktop(profile)
   page = await app.firstWindow()
-  await page.getByRole('button', { name: 'Chat with Rowan', exact: true }).first().waitFor({ timeout: 30000 })
+  await page.getByRole('button', { name: 'App Settings', exact: true }).waitFor({ timeout: 30000 })
   await near(app, 1.3)
   await shot(app, 'zoom-restart.png')
   console.log('Verified four zoom sizes, the View menu, the smallest window, and restart.')

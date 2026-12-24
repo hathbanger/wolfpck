@@ -918,3 +918,7 @@
 .pack-drawer-action[aria-current='page'] {background: var(--bubble);color: var(--ink)}
 
 .pack-ready-links {display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+
+.chrome-address {
+  user-select: all;
+}

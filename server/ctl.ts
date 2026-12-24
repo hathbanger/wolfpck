@@ -488,8 +488,9 @@ try {
     if (!pid) throw Error('The replacement wolfpackd did not become ready')
     output({ pid }, `Restarted wolfpackd (pid ${pid}).`)
   } else if (command === 'pair') {
-    const { code, expires, role } = await call('POST', '/v1/pairing-codes', values.role ? { role: values.role } : {})
-    output({ code, expires, role }, `Pairing code: ${code}  (${role}; expires ${new Date(expires).toLocaleTimeString()})`)
+    const { code, expires, role, address } = await call('POST', '/v1/pairing-codes', values.role ? { role: values.role } : {})
+    const link = (address ?? `http://127.0.0.1:${info.port}`) + '/#' + code
+    output({ code, expires, role, link }, `Pairing code: ${code}  (${role}; expires ${new Date(expires).toLocaleTimeString()})\n  For Chrome: ${link}`)
   } else if (command === 'devices') {
     const devices = await call('GET', '/v1/devices')
     if (values.json) console.log(JSON.stringify(devices))

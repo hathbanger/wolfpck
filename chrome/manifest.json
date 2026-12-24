@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Wolfpack for Chrome",
+  "description": "Ask your Wolfpack agents about the page you are on.",
+  "version": "0.0.0",
+  "minimum_chrome_version": "116",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "Ask your Pack about this page" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "side_panel": { "default_path": "panel.html" },
+  "permissions": ["activeTab", "contextMenus", "scripting", "sidePanel", "storage"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+W" } },
+    "point": { "suggested_key": { "default": "Alt+Shift+P" }, "description": "Point at something on the page" }
+  }
+}

@@ -13,7 +13,7 @@ export const packagedSourcePaths = [
 // and installed dependencies; this is a source identity, not a binary digest.
 export const sourceInputPaths = [
   ...packagedSourcePaths.filter(path => path !== 'ui/variants'),
-  'ui', 'public', 'console', 'scripts', 'native', 'macos',
+  'ui', 'public', 'console', 'chrome', 'scripts', 'native', 'macos',
   'brand/wolfpack-product.svg',
   'index.html', 'notification-face.html', 'browser.html', 'console.html', 'council-watch.html',
   'vite.config.ts', 'vite.council-watch.config.ts', 'tsconfig.json',

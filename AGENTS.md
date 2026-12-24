@@ -16,6 +16,7 @@ Wolfpack is a server (wolfpackd) for persistent agent teams, with desktop, iPhon
 | --- | --- |
 | What the owner sees or clicks | `ui/` for React, `desktop/preload.cjs` for the renderer bridge, `runtime/command-surface.ts` to register the command and `runtime/commands/` for its handler |
 | How clients reach the runtime | `server/` (wolfpackd) for the API and process, `desktop/wolfpackd.cjs` for the desktop connection, [docs/Server.md](docs/Server.md) |
+| The Chrome extension | `chrome/`, then `node scripts/chrome-extension-proof.ts`. [docs/Chrome.md](docs/Chrome.md) |
 | Who runs a task and what survives restart | `runtime/engine.ts` for scheduling, `runtime/turn/` for the stages of one turn (provider selection, context, execution, settling), `runtime/store.ts` for durable state, `runtime/migrations.ts` for a schema change |
 | What a tool can do | `runtime/toolkit/tools/` for the agent-facing interface, `runtime/toolkit/handlers/` for behaviour, `runtime/toolkit/session-policy.ts` for who may use it, `runtime/toolkit/adapters.ts` for provider exposure |
 | What a teammate receives | `runtime/goal-consultation.ts`, `runtime/work-handoffs.ts` and `tests/toolkit.test.ts` |

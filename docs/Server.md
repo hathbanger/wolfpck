@@ -420,7 +420,7 @@ A self-hosted server with its own domain can serve the public port at, for examp
 - `<root>/server/public.json` is `{"url":"https://pages.example.com","port":4319}`; `port` pins the public port so the tunnel target survives restarts.
 - A remotely managed Cloudflare Tunnel routes `pages.example.com` to `http://127.0.0.1:4319` and returns 404 for every other hostname. Council watch links work there as `https://pages.example.com/w/<token>`; see [Council watch links](#council-watch-links) for a dedicated council hostname. The ingress lives in Cloudflare, not in a local file.
 - Run `cloudflared` as a LaunchAgent or service with `--token-file` pointing at the tunnel token, so it restarts with the machine.
-- `api.example.com` routes to the private API (port 4318) for paired devices and passkeys. It answers only while `remote` is on, and the control credential never works there. Passkeys for it need `{"domains":["example.com"]}` in `<root>/server/passkeys.json`.
+- `api.example.com` routes to the private API (port 4318) for paired devices and passkeys. Add `"api":"https://api.example.com"` to `public.json` so new connections, such as [Chrome](Chrome.md), use that hostname instead of `127.0.0.1`; it takes effect without a restart. It answers only while `remote` is on, and the control credential never works there. Passkeys for it need `{"domains":["example.com"]}` in `<root>/server/passkeys.json`.
 
 Otherwise links stay on `http://127.0.0.1:<public port>`. The resolved address is written to `server.json` as `publicUrl` and used for page links. Funnel needs Tailscale running, HTTPS certificates and the Funnel attribute for this machine in the tailnet policy. If it reports no address, wolfpackd logs `funnel.unavailable` and keeps the loopback address.
 

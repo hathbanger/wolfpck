@@ -191,6 +191,56 @@ function Zoom({ fail }: { fail: (message: string) => void }) {
   )
 }
 
+function ChromeExtension({ fail }: { fail: (message: string) => void }) {
+  const [shown, setShown] = useState(false)
+  const [copied, setCopied] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function act(work: () => Promise<void>) {
+    setBusy(true)
+    try {
+      await work()
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section>
+      <h2>Chrome</h2>
+      <div className="settings-group">
+        <div className="settings-row">
+          <span className="setting-info">
+            <strong>1. Get the extension</strong>
+            <small>{shown ? 'It’s in the Finder window that just opened.' : 'Ask your agents about any page, from a side panel in Chrome.'}</small>
+          </span>
+          <Button type="button" disabled={busy} onClick={() => void act(async () => {
+            await api.command('chromeExtension', { action: 'show' })
+            setShown(true)
+          })}>Show in Finder</Button>
+        </div>
+        <div className="settings-row">
+          <span className="setting-info">
+            <strong>2. Add it to Chrome</strong>
+            <small>Open <code className="chrome-address">chrome://extensions</code>, turn on Developer mode, then drag the folder onto that page.</small>
+          </span>
+        </div>
+        <div className="settings-row">
+          <span className="setting-info">
+            <strong>3. Connect it</strong>
+            <small role="status">{copied ? `Copied. Click the Wolfpack icon in Chrome and paste it before ${copied}. It works once.` : 'Copy this, then click the Wolfpack icon in Chrome and paste.'}</small>
+          </span>
+          <Button type="button" disabled={busy} onClick={() => void act(async () => {
+            const { link, expires } = await api.command('chromeExtension', { action: 'connect' })
+            await navigator.clipboard.writeText(link)
+            setCopied(new Date(expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+          })}>Copy connection</Button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 export function Appearance({ fail }: { fail: (message: string) => void }) {
   const [appearance, setAppearance] = useState<AppearanceChoice | null>(null)
   const [saving, save] = useState(false)
@@ -386,6 +436,7 @@ export function Settings({
             {!browser && <Zoom fail={fail} />}
             <Appearance fail={fail} />
             <DesktopNotifications fail={fail} />
+            {!browser && <ChromeExtension fail={fail} />}
             <ServerConnection />
             <section>
               <h2>Computer</h2>

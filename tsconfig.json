@@ -11,5 +11,5 @@
     "types": ["node", "vite/client"],
     "paths": { "wolfpack/extension": ["./runtime/extensions/api.ts"] }
   },
-  "include": ["runtime", "server", "ui", "scripts", "tests", "private", "plugins", "vite.config.ts", "vite.council-watch.config.ts"]
+  "include": ["runtime", "chrome", "server", "ui", "scripts", "tests", "private", "plugins", "vite.config.ts", "vite.council-watch.config.ts"]
 }

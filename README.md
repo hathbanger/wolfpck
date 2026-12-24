@@ -106,6 +106,7 @@ Start at **[docs.wolfpck.app](https://docs.wolfpck.app/)**: short pages for peop
 | [Architecture](docs/Architecture.md) | How the pieces fit and why. Plans: [efficiency](docs/PRD_Efficiency.md), [sync v2](docs/PRD_SyncV2.md), [people dossiers](docs/PRD_PeopleDossiers.md) |
 | [Server](docs/Server.md) | wolfpackd: API, auth, shared pages and sign-in, Slack, remote access, operations |
 | [First run](docs/FirstRun.md) | Onboarding with Mason and the Workshop |
+| [Chrome](docs/Chrome.md) | Ask agents about the page you are on |
 | [CLI](docs/CLI.md) | Drive a whole Pack from the shell: chats, agents, tasks, traces |
 | [Toolkit](docs/Toolkit.md) · [Coding toolkit](docs/CodingToolkit.md) | What agents can do, and how access is granted |
 | [Agent Apps](docs/Agent-Apps.md) | Babysitting, Issue Queue and friends |

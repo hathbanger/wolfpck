@@ -4,6 +4,7 @@ const path = require('node:path')
 const { serverEvents } = require('./server-events.cjs')
 const { fork } = require('node:child_process')
 const http = require('node:http')
+const net = require('node:net')
 
 const restartedError = 'Runtime restarted. Refresh the conversation.'
 
@@ -11,6 +12,18 @@ function retryDelay(attempt, random = Math.random) {
   if (attempt <= 1) return 0
   const ceiling = Math.min(5000, 250 * 2 ** (attempt - 2))
   return Math.round(ceiling / 2 + random() * ceiling / 2)
+}
+
+// Paired clients such as the Chrome extension keep the address they were given, so reuse it while it is free.
+async function lastPort(file) {
+  let port = 0
+  try { port = Number(fs.readFileSync(file, 'utf8')) } catch {}
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return 0
+  return new Promise((resolve) => {
+    const probe = net.createServer()
+    probe.once('error', () => resolve(0))
+    probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(port)))
+  })
 }
 
 function wolfpackd(o) {
@@ -69,7 +82,9 @@ function wolfpackd(o) {
     })
   }
 
-  async function request(route, body, method = 'POST', retried = false) {
+  const request = async (...args) => (await exchange(...args)).result
+
+  async function exchange(route, body, method = 'POST', retried = false) {
     const at = await ready()
     const headers = { authorization: 'Bearer ' + at.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }
     let response
@@ -79,12 +94,12 @@ function wolfpackd(o) {
       if (!(e instanceof NotSent)) throw e
       if (retried || stopping) throw Error(restartedError)
       if (endpoint === at) disconnect(at)
-      return request(route, body, method, true)
+      return exchange(route, body, method, true)
     }
     if (response.status === 503 && response.restarting) {
       if (retried || stopping || o.remote) throw Error(restartedError)
       if (endpoint === at) disconnect(at)
-      return request(route, body, method, true)
+      return exchange(route, body, method, true)
     }
     let data = {}
     try {
@@ -93,7 +108,7 @@ function wolfpackd(o) {
       if (response.status >= 200 && response.status < 300) throw Error(restartedError)
     }
     if (response.status < 200 || response.status >= 300) throw Error(data.error || 'Runtime error')
-    return data.result
+    return data
   }
 
   async function listen(at) {
@@ -228,7 +243,10 @@ function wolfpackd(o) {
       connectManaged()
       return
     }
-    const child = fork(path.join(__dirname, '../server/main.ts'), ['--root', o.root, '--port', '0', '--public-port', '0'], {
+    const portFile = path.join(o.root, 'server', 'desktop-port')
+    const port = await lastPort(portFile)
+    if (stopping) return
+    const child = fork(path.join(__dirname, '../server/main.ts'), ['--root', o.root, '--port', String(port), '--public-port', '0'], {
       execPath: o.execPath,
       execArgv: [],
       env: { NODE_COMPILE_CACHE: path.join(o.root, 'server', 'compile-cache'), ...o.env() },
@@ -256,6 +274,7 @@ function wolfpackd(o) {
         }
         if (entry.event === 'listening' && worker === child) {
           const token = fs.readFileSync(path.join(o.root, 'server', 'control.token'), 'utf8').trim()
+          fs.writeFile(portFile, String(entry.port), () => {})
           void listen({ url: 'http://127.0.0.1:' + entry.port, token })
         }
       }
@@ -282,6 +301,12 @@ function wolfpackd(o) {
       return request(route, { action, args })
     },
     request,
+    /** A one-time link that connects another client: the server's address, then its pairing code. */
+    async pairingLink(role) {
+      const { url } = await ready()
+      const { code, expires, address } = await exchange('/v1/pairing-codes', { role })
+      return { link: (address ?? url) + '/#' + code, expires }
+    },
     envKeys: body => request('/v1/secrets/env', body),
     get connected() {
       return !!endpoint

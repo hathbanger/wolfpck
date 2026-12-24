@@ -44,6 +44,7 @@ type Deps = {
   interviews: InterviewStore
   planInterview?: Plan
   publicUrl: () => string | undefined
+  apiAddress?: () => string | undefined
   health: () => 'starting' | 'ready' | 'failed'
   telemetry?: Telemetry
   audit?: Audit
@@ -497,7 +498,9 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       if (device.id !== d.controlDeviceId && !atLeast(device.role, role)) deny(403, 'A device cannot grant a role above its own')
       const code = d.devices.pairingCode(role)
       audited(device, 'pairing_code', { role })
-      json(res, 200, code)
+      const access = d.devices.settings()
+      const address = access.remote && !access.lockdown ? d.apiAddress?.() : undefined
+      json(res, 200, { ...code, ...(address && { address }) })
     }, 'admin')],
     ['GET', /^\/v1\/devices$/, authed((_req, res) =>
       json(res, 200, d.devices.list().map((x) => ({ ...x, control: x.id === d.controlDeviceId }))), 'admin')],
