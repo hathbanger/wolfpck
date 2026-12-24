@@ -28,6 +28,7 @@ const execHost = require('node:util').promisify(execFile)
 process.umask(0o077)
 const { captureDesktop,showDesktopPreview,confirmDesktopPreview,closeDesktopPreview,abandonUnconfirmedDesktopPreviews } = require('./desktop-proof.cjs')
 const { desktopNotifications, chiefRoute } = require('./notifications.cjs')
+const { zoomSizes, applyZoom, zoomMenu } = require('./zoom.cjs')
 const { pairedProfile, deviceConnection } = require('./pairing.cjs')
 const { readProviderEnvFile } = require('../runtime/provider-env-file.cjs')
 const selectedEnvFiles = new WeakMap()
@@ -804,6 +805,13 @@ handle('wolfpack:command', async (e, action, args) => {
     }
     return nativeTheme.themeSource
   }
+  if (action === 'zoom') {
+    if (args?.size !== undefined) {
+      if (!Object.hasOwn(zoomSizes, args.size)) throw Error('Unknown zoom size')
+      setZoom(args.size)
+    }
+    return preferences.zoom
+  }
   if (action === 'openDocumentLink') {
     const url = new URL(args.url)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('Invalid document link.')
@@ -1050,6 +1058,10 @@ handle('wolfpack:secret', (e, a, value) => {
   trusted(e)
   return serverRequest('/v1/secrets', { pack: a.pack, id: a.id, value })
 })
+function setZoom(size) {
+  preferences.zoom = size
+  if (win) applyZoom(win, size)
+}
 function window() {
   win = new BrowserWindow({
     width: 1240,
@@ -1074,6 +1086,9 @@ function window() {
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.on('did-start-navigation', e=>{if(e.isMainFrame){visibleChat=null;useChrome.clear();useWindowPilot.clear();closeAppFrames()}})
   win.webContents.on('render-process-gone', closeAppFrames)
+  applyZoom(win, preferences.zoom)
+  // Chromium keeps zoom per page address, so set it again once the page commits.
+  win.webContents.on('did-navigate', () => applyZoom(win, preferences.zoom))
   win.webContents.on('will-frame-navigate', e => {
     if (e.isMainFrame) return
     const target = resolveAppFrame(e.url)
@@ -1104,6 +1119,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false))
   selection = managed ? null : pairing.load()
   void startSelected()
+  Menu.setApplicationMenu(zoomMenu(Menu.getApplicationMenu(), { Menu, MenuItem }, next => setZoom(next(preferences.zoom))))
   window()
   if (process.env.WOLFPACK_TEST_WINDOW !== 'hidden' && !require('./tray.cjs').serverMenuInstalled())
     tray = require('./tray.cjs').wolfpackTray({

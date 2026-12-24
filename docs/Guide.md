@@ -307,6 +307,8 @@ See [architecture decisions](Architecture.md) for integration boundaries.
 
 Press **⌘K** to jump to an agent, find a visible message in the current Pack, open workspace tools, or run a chat action. Use the arrow keys and Return to choose. Escape dismisses the active menu, palette, or agent inspector. Click a different agent to begin typing. Click the selected agent to edit their color and coat pattern.
 
+Set the size of the whole desktop app in **App Settings → General → Zoom**: Small (90%), Default, Large (115%) or Extra large (130%). **⌘+**, **⌘−** and **⌘0** use the same sizes. Each Mac remembers its own choice.
+
 Drop files in an open chat to stage them in its composer. Review or remove the attachments, add a message if desired, and press Send. Dropping from a workspace page lets you choose the destination conversation. Attach up to eight images, PDFs, UTF-8 documents, or common source files (5 MiB per file, 12 MiB total). Two to four PNGs can also open a design review. Send starts a turn in the selected conversation, including when the message contains only an image. Vision-capable models receive the images. Text attachments include a bounded preview, and PDFs are available to open or save. Use **Send to agent** on a previously stored attachment to request a reply. A text preview can be added to your draft. Dropping onto a pending Secrets card selects a file for its secure form.
 
 The Pack switcher uses [Circle forest by Delapouite](https://game-icons.net/1x1/delapouite/circle-forest.html) from Game-icons.net, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), via react-icons 5.7.0.

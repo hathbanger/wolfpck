@@ -19,15 +19,19 @@ test('profile preferences import once and persist independently on each Mac', t 
   let prefs = openProfilePreferences(root)
   assert.equal(prefs.theme, 'dark')
   assert.equal(prefs.notifications, false)
+  assert.equal(prefs.zoom, 'default')
   assert.equal(existsSync(theme) || existsSync(mute), false)
   prefs.theme = 'light'
   prefs.notifications = true
+  prefs.zoom = 'small'
+  prefs.zoom = 'large'
   prefs.close()
   writeFileSync(theme, 'dark')
   writeFileSync(mute, '')
   prefs = openProfilePreferences(root)
   assert.equal(prefs.theme, 'light')
   assert.equal(prefs.notifications, true)
+  assert.equal(prefs.zoom, 'large')
   prefs.close()
   const fresh = openProfilePreferences(join(root, 'other'))
   assert.equal(fresh.theme, 'system')

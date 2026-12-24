@@ -25,6 +25,7 @@ import { Face } from './Chrome'
 import { PackIcon } from './PackIcon'
 import { Button } from './Button'
 import { api, type Row } from './cards'
+import { browser } from './api'
 import './workspace.css'
 import {
   colorMode,
@@ -128,6 +129,53 @@ function DesktopNotifications({ fail }: { fail: (message: string) => void }) {
     </div>
     {status && <p role="status">{status}</p>}
   </section>
+}
+
+const zoomChoices = [
+  ['small', 'Small', 13],
+  ['default', 'Default', 15],
+  ['large', 'Large', 18],
+  ['extra-large', 'Extra large', 21],
+] as const
+
+function Zoom({ fail }: { fail: (message: string) => void }) {
+  const [size, setSize] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    const read = () => void api.command('zoom').then(value => { if (live) setSize(value) })
+      .catch(e => { if (live) fail(e.message) })
+    read()
+    // The View menu and its shortcuts change zoom too, and zooming resizes the page.
+    window.addEventListener('resize', read)
+    return () => {
+      live = false
+      window.removeEventListener('resize', read)
+    }
+  }, [fail])
+  async function choose(value: string) {
+    try {
+      setSize(await api.command('zoom', { size: value }))
+    } catch {
+      fail('Couldn’t save your zoom size.')
+    }
+  }
+  return (
+    <section>
+      <h2 id="zoom-heading">Zoom</h2>
+      <div className="theme-options zoom-options" role="group" aria-labelledby="zoom-heading">
+        {zoomChoices.map(([id, label, sample]) => (
+          <button type="button" key={id} aria-pressed={size === id} disabled={size === null}
+            onClick={() => void choose(id)}>
+            <span className="zoom-sample" aria-hidden="true" style={{ fontSize: sample }}>Aa</span>
+            <span className="theme-label">
+              {label}
+              {size === id && <Check aria-hidden="true" className="theme-check" />}
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
 }
 
 export function Appearance({ fail }: { fail: (message: string) => void }) {
@@ -303,6 +351,7 @@ export function Settings({
       >
         {section === 'General' && (
           <>
+            {!browser && <Zoom fail={fail} />}
             <Appearance fail={fail} />
             <DesktopNotifications fail={fail} />
             <ServerConnection />

@@ -18,3 +18,17 @@
 [data-custom-palette] .rail-councils.selected > summary {
   background: var(--hover);
 }
+.zoom-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+}
+.zoom-options button {
+  display: grid;
+  justify-items: center;
+}
+.zoom-sample {
+  height: 34px;
+  display: grid;
+  place-items: end center;
+  line-height: 1.2;
+  font-weight: 600;
+}

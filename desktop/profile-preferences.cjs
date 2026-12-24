@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
+const { zoomSizes } = require('./zoom.cjs')
 
 function openProfilePreferences(profile) {
   fs.mkdirSync(profile, { recursive: true, mode: 0o700 })
@@ -13,6 +14,8 @@ function openProfilePreferences(profile) {
       id INTEGER PRIMARY KEY CHECK(id=1),
       theme TEXT NOT NULL CHECK(theme IN ('system','light','dark')),
       notifications INTEGER NOT NULL CHECK(notifications IN (0,1)))`)
+    db.exec(`CREATE TABLE IF NOT EXISTS desktop_zoom (
+      id INTEGER PRIMARY KEY CHECK(id=1), size TEXT NOT NULL)`)
     db.exec(`CREATE TABLE IF NOT EXISTS desktop_app_access (
       pack TEXT NOT NULL, thread TEXT NOT NULL, app TEXT NOT NULL,
       PRIMARY KEY (pack, thread, app))`)
@@ -54,6 +57,13 @@ function openProfilePreferences(profile) {
     return {
       get theme() { return db.prepare('SELECT theme FROM desktop_preferences').get().theme },
       set theme(value) { db.prepare('UPDATE desktop_preferences SET theme=?').run(value) },
+      get zoom() {
+        const size = db.prepare('SELECT size FROM desktop_zoom').get()?.size
+        return Object.hasOwn(zoomSizes, size ?? '') ? size : 'default'
+      },
+      set zoom(value) {
+        db.prepare('INSERT INTO desktop_zoom VALUES(1,?) ON CONFLICT(id) DO UPDATE SET size=excluded.size').run(value)
+      },
       get notifications() { return !!db.prepare('SELECT notifications FROM desktop_preferences').get().notifications },
       set notifications(value) { db.prepare('UPDATE desktop_preferences SET notifications=?').run(Number(value)) },
       desktopAccess({ pack, thread, app }) {
