@@ -139,7 +139,7 @@ export const specialist = z.strictObject({
     .enum(['light', 'standard'])
     .optional()
     .describe(
-      'Use light (Pack’s faster low-effort model) for lookups, status, summaries, triage, formatting and short drafts. Use standard for code, reviews, debugging, design and careful judgment. Defaults to light for fact, constraint and closeout if available.',
+      'Use light (faster, low effort) for lookups, status, summaries, triage, formatting and short drafts. Use standard for code, reviews, debugging, design and careful judgment. Defaults to light for fact, constraint and closeout if available.',
     ),
   note: z.string().trim().min(1).max(2000).optional(),
   success: z
@@ -148,7 +148,8 @@ export const specialist = z.strictObject({
     .min(2)
     .max(1200)
     .optional()
-    .describe('Owner’s deliverable wording. Omit for an assigned issue: filed criteria apply.'),
+    .describe('Owner’s deliverable wording. Omit for an assigned issue.'),
+  decisionScope: z.string().trim().min(2).max(600).optional().describe('Watering Hole: quoted decision allowance.'),
 })
 export const assessmentInput = {
   stance: z.enum(['pursue', 'revise', 'reject', 'need-info']),

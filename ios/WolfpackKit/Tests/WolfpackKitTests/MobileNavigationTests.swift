@@ -25,6 +25,18 @@ final class MobileNavigationTests: XCTestCase {
         XCTAssertNil(data.packs[1].alpha)
     }
 
+    func testActivityMatchesTheExactPackAndChatAndClearsWithAnEmptyUpdate() throws {
+        let active = Data(#"{"activeChats":[{"pack":"support","thread":"agent-chat"}]}"#.utf8)
+        let activity = try JSONDecoder().decode(MobileChatActivity.self, from: active)
+        let target = CommandCenterHome.Target(pack: "support", thread: "agent-chat")
+        XCTAssertTrue(activity.isWorking(target))
+        XCTAssertFalse(activity.isWorking(.init(pack: "delivery", thread: "agent-chat")))
+        XCTAssertFalse(activity.isWorking(.init(pack: "support", thread: "another-chat")))
+        XCTAssertFalse(activity.isWorking(nil))
+        let empty = Data(#"{"activeChats":[]}"#.utf8)
+        XCTAssertFalse(try JSONDecoder().decode(MobileChatActivity.self, from: empty).isWorking(target))
+    }
+
     func testLegacyDirectoryReturnsAllPacksWithoutGuessingAlpha() {
         let data = MobileNavigation(legacyPacks:[.init(id:"support",name:"Support",paused:1)])
         XCTAssertEqual(data.packs.first?.id,"support")

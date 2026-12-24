@@ -36,6 +36,7 @@ struct MobileHomeView: View {
 
     @Binding var tab: MobileHomeTab
     @State private var navigation: MobileNavigation?
+    @State private var activity: MobileChatActivity?
     @State private var error: String?
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -74,6 +75,8 @@ struct MobileHomeView: View {
     private var directory: MobileNavigation { navigation ?? .init(legacyPacks: cachedPacks) }
     private var browsingPacks: Bool { page == .packs }
     private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var showsChatActivity: Bool { scene == .active && tab == .chats && visible }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -115,6 +118,12 @@ struct MobileHomeView: View {
                 await reload()
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
             }
+        }
+        .task(id: showsChatActivity) {
+            guard !Task.isCancelled else { return }
+            activity = nil
+            guard showsChatActivity else { return }
+            await followChatActivity()
         }
         .task(id: liveWatch) {
             guard let liveWatch, liveWatch == .packs || live == nil else { return }
@@ -486,6 +495,7 @@ struct MobileHomeView: View {
     private var chiefRow: some View {
         let count = directory.chief.map { unread($0.pack, $0.thread) } ?? 0
         let phase = openingPhase(for: .chief)
+        let working = isWorking(directory.chief)
         return Button {
             selectChat(.chief, name: "Chief", target: directory.chief)
         } label: {
@@ -498,6 +508,7 @@ struct MobileHomeView: View {
                     Text(navigation != nil && directory.chief == nil ? "Set up Chief" : "Chief").font(WolfpackType.font(19, relativeTo: .title3, weight: .semibold))
                     Text("Across all your Packs").font(WolfpackType.font(14, relativeTo: .subheadline))
                         .foregroundStyle(palette.quiet)
+                    if working { workingLabel }
                 }
                 Spacer(minLength: 0)
                 unreadDot(count)
@@ -510,7 +521,7 @@ struct MobileHomeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .chatOpeningAccessibility(phase, unread: count)
+        .chatOpeningAccessibility(phase, unread: count, detail: working ? "Working" : "")
         .accessibilityIdentifier("mobile-chief-chat")
     }
 
@@ -525,6 +536,7 @@ struct MobileHomeView: View {
         let count = pack.alpha.map { unread(pack.id, $0.thread) } ?? 0
         let row = ChatOpeningRow.alpha(pack.id, pack.alpha?.thread)
         let phase = openingPhase(for: row)
+        let working = isWorking(pack.alpha.map { pack.target(for: $0) })
         return HStack(spacing: 4) {
             Button {
                 openAlpha(pack)
@@ -541,6 +553,7 @@ struct MobileHomeView: View {
                              : pack.name + (pack.paused == true ? " · Paused" : ""))
                             .font(WolfpackType.font(14, relativeTo: .subheadline))
                             .foregroundStyle(palette.quiet)
+                        if working { workingLabel }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     unreadDot(count)
@@ -550,7 +563,7 @@ struct MobileHomeView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .chatOpeningAccessibility(phase, unread: count)
+            .chatOpeningAccessibility(phase, unread: count, detail: working ? "Working" : "")
             .accessibilityIdentifier("mobile-alpha-" + pack.id)
             packOptions(pack)
         }
@@ -611,6 +624,7 @@ struct MobileHomeView: View {
         let spokenLabel = [chat.title, chat.packName, timestamp, preview].compactMap { $0 }.joined(separator: ", ")
         let row = ChatOpeningRow.recent(chat.id)
         let phase = openingPhase(for: row)
+        let working = isWorking(chat.target)
         return Button {
             selectChat(row, name: chat.title, target: chat.target)
         } label: {
@@ -625,6 +639,7 @@ struct MobileHomeView: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if working { workingLabel }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 unreadDot(count)
@@ -636,7 +651,7 @@ struct MobileHomeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(spokenLabel))
-        .chatOpeningAccessibility(phase, unread: count)
+        .chatOpeningAccessibility(phase, unread: count, detail: working ? "Working" : "")
         .accessibilityIdentifier("recent-chat-" + chat.id)
     }
 
@@ -714,6 +729,7 @@ struct MobileHomeView: View {
                     let count = unread(pack.id, contact.thread)
                     let row = ChatOpeningRow.searchContact(pack.id, contact.id)
                     let phase = openingPhase(for: row)
+                    let working = isWorking(pack.target(for: contact))
                     Button {
                         selectChat(row, name: contact.name, target: pack.target(for: contact))
                     } label: {
@@ -723,6 +739,7 @@ struct MobileHomeView: View {
                                 Text(contact.name).font(WolfpackType.font(17, relativeTo: .headline, weight: .semibold))
                                 Text(pack.name).font(WolfpackType.font(14, relativeTo: .subheadline))
                                     .foregroundStyle(palette.quiet)
+                                if working { workingLabel }
                             }
                             Spacer(minLength: 0)
                             unreadDot(count)
@@ -732,7 +749,7 @@ struct MobileHomeView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .chatOpeningAccessibility(phase, unread: count)
+                    .chatOpeningAccessibility(phase, unread: count, detail: working ? "Working" : "")
                     divider
                 }
                 ForEach((pack.groups ?? []).filter {
@@ -832,6 +849,41 @@ struct MobileHomeView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("mobile-tab-" + choice.rawValue.lowercased())
+    }
+
+    private func isWorking(_ target: CommandCenterHome.Target?) -> Bool {
+        showsChatActivity && activity?.isWorking(target) == true
+    }
+
+    private var workingLabel: some View {
+        Label("Working", systemImage: "waveform")
+            .font(WolfpackType.font(13, relativeTo: .caption, weight: .semibold))
+            .foregroundStyle(palette.accent)
+            .accessibilityHidden(true)
+    }
+
+    private func followChatActivity() async {
+        while !Task.isCancelled {
+            do {
+                let update = try await client.mobileChatActivity(admin: admin)
+                guard !Task.isCancelled, showsChatActivity else { return }
+                activity = update
+                guard update != nil else { return }
+            } catch WolfpackError.signedOut {
+                if !Task.isCancelled {
+                    activity = nil
+                    await signedOut()
+                }
+                return
+            } catch WolfpackError.server(403, _) {
+                if !Task.isCancelled { activity = nil }
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                activity = nil
+            }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        }
     }
 
     private func reloadLive() async {

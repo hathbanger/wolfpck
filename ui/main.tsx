@@ -152,8 +152,8 @@ function App() {
       style={{...(onboard?.stage === 'alpha' ? {} : leftMenus.style), ...packColorStyle(packColor), ...(packChat ? packChatStyle(packColor) : {})}} inert={connecting}>
       {phoneMenu.open && <button type="button" className="mobile-nav-backdrop" aria-label="Close navigation" onClick={phoneMenu.close} />}
       <PackSwitcher shell={shell} gate={gate} menus={menus} navigation={navigation} links={links} packList={packList} />
-    <div className={details || councilPanelOpen || groupPanelOpen || apps.current?.placement==='side' ? 'app with-details' : 'app'} ref={appRoot}>
-      <PackRail shell={shell} pins={pins} issues={issues} overlays={overlays} menus={menus} navigation={navigation} wolfChat={wolfChat} attachments={attachments} commands={commands} actions={actions} paging={paging} />
+    <div className={page === 'Command Center' ? 'app command-center-home' : details || councilPanelOpen || groupPanelOpen || apps.current?.placement==='side' ? 'app with-details' : 'app'} ref={appRoot}>
+      {page !== 'Command Center' && <PackRail shell={shell} pins={pins} issues={issues} overlays={overlays} menus={menus} navigation={navigation} wolfChat={wolfChat} attachments={attachments} commands={commands} actions={actions} paging={paging} />}
       {drawer && <WorkspaceDrawer mode={drawer} page={page} pack={pack}
         current={data?.pack ?? packs.find(p => p.id === pack)}
         close={closeTools} select={goWorkspace}/>}
@@ -165,7 +165,7 @@ function App() {
       <main>
         <TitleBar shell={shell} view={view} navigation={navigation} links={links} sittings={sittings} room={room} visiting={visiting} models={models} presentation={presentation} phoneMenu={phoneMenu} />
         <CouncilHeader shell={shell} overlays={overlays} compose={compose} navigation={navigation} actions={actions} sittings={sittings} />
-        <PackNotices shell={shell} compose={compose} feed={feed} navigation={navigation} actions={actions} sender={sender} presentation={presentation} />
+        <PackNotices shell={shell} compose={compose} feed={feed} actions={actions} sender={sender} presentation={presentation} />
         {(pack === commandCenterPack && !centerAccess.chief) || (page === 'Command Center' && !centerAccess.home) ? null :
           page === 'Command Center' ? <CommandCenter key={String(centerAccess.chief)} openChat={openCenterChat} canOpenChief={()=>checkCenterAccess(true)} openPack={id=>selectPack(id,'switcher')} canUseChief={centerAccess.chief}/> : page === 'Workshop setup' ? <WorkshopSetup packs={packs} open={()=>{void openWorkshop().then(directory).catch(e=>E(e.message))}} cancel={()=>Page('Chats')}/> : !pack ? (
           <WelcomePage shell={shell} setup={setup} navigation={navigation} actions={actions} />

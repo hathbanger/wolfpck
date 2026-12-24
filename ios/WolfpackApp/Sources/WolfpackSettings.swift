@@ -182,11 +182,16 @@ struct WolfpackSettings: View {
                     .padding(.horizontal, 14)
                     .padding(.bottom, canReviewPeople ? 0 : 10)
                 if canReviewPeople {
-                    Toggle("Answer previews", isOn: Binding(get: { model.notifications.answerPreviews }, set: { enabled in
-                        Task { await model.notifications.setAnswerPreviews(enabled, client: model.client) }
-                    }))
-                    .toggleStyle(SettingsToggleStyle(palette: palette))
-                    .disabled(!model.notifications.enabled)
+                    if let requested = model.notifications.answerPreviews.pending {
+                        Text(requested ? "Answer previews: waiting for confirmation to turn on" : "Answer previews: waiting for confirmation to turn off")
+                            .padding(.horizontal, 14)
+                    } else {
+                        Toggle("Answer previews", isOn: Binding(get: { model.notifications.answerPreviews.confirmed }, set: { enabled in
+                            Task { await model.notifications.setAnswerPreviews(enabled, client: model.client) }
+                        }))
+                        .toggleStyle(SettingsToggleStyle(palette: palette))
+                        .disabled(!model.notifications.enabled)
+                    }
                     Text("Include answers to your direct questions in iPhone notifications.")
                         .font(WolfpackType.font(13, relativeTo: .footnote))
                         .foregroundStyle(palette.quiet)
@@ -197,7 +202,9 @@ struct WolfpackSettings: View {
                     deviceButton("Open iPhone Settings", icon: "arrow.up.right") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
-                } else if model.notifications.enabled && model.notifications.status != "On" {
+                }
+                if model.notifications.answerPreviews.pending != nil
+                    || model.notifications.enabled && !model.notifications.denied && model.notifications.status != "On" {
                     deviceButton("Retry push setup", icon: "arrow.clockwise") {
                         Task { await model.notifications.sync(model.client, requestPermission: true) }
                     }

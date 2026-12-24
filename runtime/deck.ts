@@ -94,7 +94,10 @@ function refsIn(input: string) {
 
 function candidates(p: Pack) {
   const rows = p.rows(
-    `select t.id,t.root,t.thread,t.owner,t.state,t.epoch,t.input,t.depth,a.name from tasks t
+    `select t.id,t.root,t.thread,t.owner,t.state,t.epoch,t.input,t.depth,a.name,
+      t.state='waiting_for_input' and exists(
+        select 1 from cards c where c.task=t.id and c.kind='input' and c.state='pending'
+      ) has_question from tasks t
       join roots r on r.id=t.root join active_agents a on a.id=t.owner join active_threads h on h.id=t.thread
       where r.cancelled=0 and t.state in (${stuck.map(() => '?').join(',')})
         and not exists(select 1 from tasks x where x.root=t.root and x.state in (${busy.map(() => '?').join(',')}))
@@ -105,7 +108,11 @@ function candidates(p: Pack) {
     ...busy,
   )
   const byRoot = new Map<string, (typeof rows)[number]>()
-  for (const r of rows) if (!byRoot.has(r.root) || (r.state === 'waiting_for_input' && byRoot.get(r.root)!.state !== 'waiting_for_input')) byRoot.set(r.root, r)
+  for (const r of rows) {
+    const present = byRoot.get(r.root)
+    if (!present || (r.has_question && !present.has_question) ||
+      (!present.has_question && r.state === 'waiting_for_input' && present.state !== 'waiting_for_input')) byRoot.set(r.root, r)
+  }
   return [...byRoot.values()]
 }
 
@@ -121,11 +128,11 @@ export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStat
       "select 1 from events e join tasks t on t.id=e.task where t.root=? and e.author='owner' and e.kind='text' limit 1",
       r.root,
     ).length > 0
-    const card = p.rows(
-      `select c.id,c.version,c.scope,c.task
-        from cards c join tasks t on t.id=c.task where t.root=? and c.kind='input' and c.state='pending' order by c.rowid desc limit 1`,
-      r.root,
-    )[0]
+    const card = r.has_question ? p.rows(
+      `select id,version,scope,task from cards
+        where task=? and kind='input' and state='pending' order by rowid desc limit 1`,
+      r.id,
+    )[0] : undefined
     const questionEvent = card && p.rows(`select e.id,e.thread,e.author,a.name,json_extract(e.body,'$.routedBuildQuestion') routed
       from events e join active_threads h on h.id=e.thread left join active_agents a on a.id=e.author
       where e.task=? and e.kind='card' and json_extract(e.body,'$.id')=?

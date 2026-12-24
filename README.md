@@ -103,7 +103,7 @@ Start at **[docs.wolfpck.app](https://docs.wolfpck.app/)**: short pages for peop
 | --- | --- |
 | [Guide](docs/Guide.md) | Using Wolfpack day to day: Packs, goals, watches, the library |
 | [Agent therapy](docs/Agent_Therapy.md) | How agents' behavior is corrected: sessions, rehearsal, regression cases, versions and rollback |
-| [Architecture](docs/Architecture.md) | How the pieces fit and why |
+| [Architecture](docs/Architecture.md) | How the pieces fit and why. Plans: [efficiency](docs/PRD_Efficiency.md), [sync v2](docs/PRD_SyncV2.md), [people dossiers](docs/PRD_PeopleDossiers.md) |
 | [Server](docs/Server.md) | wolfpackd: API, auth, shared pages and sign-in, Slack, remote access, operations |
 | [First run](docs/FirstRun.md) | Onboarding with Mason and the Workshop |
 | [CLI](docs/CLI.md) | Drive a whole Pack from the shell: chats, agents, tasks, traces |
@@ -111,7 +111,7 @@ Start at **[docs.wolfpck.app](https://docs.wolfpck.app/)**: short pages for peop
 | [Agent Apps](docs/Agent-Apps.md) | Babysitting, Issue Queue and friends |
 | [Extensions](docs/Extensions.md) | Write, install and share extensions |
 | [iPhone](ios/README.md) | The native client |
-| [Releasing](docs/Releasing.md) | Building and publishing the Mac app |
+| [Releasing](docs/Releasing.md) | Building and publishing the Mac app, and [checking its notification banners](docs/NativeMacNotifications.md) |
 
 ## Contributing
 

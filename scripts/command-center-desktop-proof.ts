@@ -93,6 +93,51 @@ try {
   await expect(packsRail.getByRole('button', {name:'Command Center',exact:true})).toHaveAttribute('aria-current','page')
   await expect(center).toBeVisible()
   await expect(center.getByText('Loading Command Center…', { exact: true })).toBeHidden({ timeout: 25_000 })
+  const currentRailItems = packsRail.locator('[aria-current]')
+  const packSidebar = page.getByRole('complementary', { name: 'Pack sidebar' })
+  const choosePack = (name: string) => packsRail.getByRole('button', { name, exact: true })
+  const checkSelected = async (label: string) => {
+    await expect(currentRailItems).toHaveCount(1)
+    await expect(currentRailItems).toHaveAttribute('aria-label', label)
+  }
+  const captureNavigation = async (stage: string) => {
+    const directory = process.env.WOLFPACK_NAVIGATION_SCREENSHOTS
+    if (directory) await page.screenshot({path:join(directory, stage+'.png'),animations:'disabled'})
+  }
+  await choosePack('Acme CLI').click()
+  await packSidebar.getByRole('button', {name:'Chat with Porter',exact:true}).click()
+  const draft = page.getByPlaceholder('Message Porter…')
+  await draft.fill('Unsaved Pack A draft')
+  await expect(packSidebar).toBeVisible()
+  await checkSelected('Acme CLI')
+  await captureNavigation('01-pack-a')
+
+  await choosePack('Command Center').click()
+  await expect(center).toBeVisible()
+  await expect(center.getByText('Loading Command Center…', { exact: true })).toBeHidden({ timeout: 25_000 })
+  await expect(center.getByRole('region', {name:'Packs',exact:true})).toBeVisible()
+  await checkSelected('Command Center')
+  await expect(packSidebar).toHaveCount(0)
+  for (const action of ['Pack menu', 'Workspace tools', 'Chat with Porter', 'Project library'])
+    await expect(button(action)).toHaveCount(0)
+  const [railBox, mainBox] = await Promise.all([packsRail.boundingBox(), page.getByRole('main').boundingBox()])
+  if (!railBox || !mainBox) throw Error('Primary navigation and Command Center must both occupy the window')
+  expect(Math.abs(mainBox.x - (railBox.x + railBox.width))).toBeLessThan(2)
+  await captureNavigation('02-command-center')
+
+  await choosePack('Widgets').click()
+  await expect(packSidebar).toBeVisible()
+  await expect(packSidebar.getByRole('button', {name:'Chat with Nova',exact:true})).toBeVisible()
+  await expect(button('Chat with Porter')).toHaveCount(0)
+  await expect(center).toHaveCount(0)
+  await checkSelected('Widgets')
+  await captureNavigation('03-pack-b')
+
+  await choosePack('Acme CLI').click()
+  await expect(draft).toHaveValue('Unsaved Pack A draft')
+  await choosePack('Command Center').click()
+  console.log('Pack A → Command Center → Pack B: one selected destination, no reserved middle column, Pack B actions restored, and Pack A draft preserved')
+
   const costs=center.getByRole('region',{name:'Cost & efficiency'})
   await expect(costs.getByText('Fly · Wolfpack org',{exact:true})).toBeVisible()
   await expect(costs.getByText('$0.0210',{exact:true})).toBeVisible()

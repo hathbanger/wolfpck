@@ -51,6 +51,9 @@ export function connectedMessageIntent(raw: string, addressee?: string) {
   const described = literal!==undefined ? /^(.+?)\s+(?:the|this|that|these|those|my|our|your|a|an)\s+\S/iu.exec(recipient) : null
   if (described) recipient = described[1]
   if (!(transport ? recipient.split(/\s+and\s+/iu).every(value=>contact.test(value)) : contact.test(recipient)) || sender && !contact.test(sender)) return
+  // "Send our 12-hour report to Finch on Slack" names an existing report. The
+  // agent finds it and the person, then sends it with slack.dm.
+  if (transport?.[1].toLowerCase()==='slack' && !sender && !literal && /\breport\s+to\s+\S/iu.test(recipient)) return
   const canCompose = !!about || !described && /\b(?:joke|thank.you|reply|update|reminder|report)\b/i.test(route.slice(0,route.indexOf(recipient)) + route.slice(route.indexOf(recipient)+recipient.length))
   if (!transport && !sender && !literal && !canCompose) return
   return {recipient,literal,canCompose,via:sender,channel:transport?.[1].toLowerCase() as ConnectionRequest['channel']}

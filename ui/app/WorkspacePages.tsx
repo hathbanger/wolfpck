@@ -15,6 +15,8 @@ import { projectDocumentDraft } from '../project-document-draft'
 import { ProjectDocsBrowser } from '../ProjectDocs'
 import { KnowledgeVault } from '../KnowledgeVault'
 import { Settings } from '../Settings'
+import { FirstRunChecklist } from '../FirstRunChecklist'
+import { commandCenterPack } from '../../runtime/command-center-id'
 import type { ShellState } from './useShell'
 import type { VisitsState } from './useVisits'
 import type { ChatAppsState } from './useChatApps'
@@ -63,7 +65,8 @@ export function WorkspacePages({
   archives: TaskArchiveState
   presentation: PackPresentationState
 }) {
-  const { pack, packs, data, page, thread, T, member, agents, connection, destination, E, agent, modal } = shell
+  const { pack, packs, data, page, thread, T, member, agents, connection, destination, E, agent, modal, localSetup } =
+    shell
   const { issueSource } = issues
   const { packDrafts, setPickerPack } = overlays
   const { S } = compose
@@ -278,6 +281,19 @@ export function WorkspacePages({
         ) : (
           data && (
             <Settings
+              setup={
+                localSetup &&
+                page === 'Settings' &&
+                pack !== commandCenterPack && (
+                  <FirstRunChecklist
+                    key={pack}
+                    embedded
+                    pack={pack}
+                    homebase={data.pack.workspace.homebase ?? ''}
+                    chooseHomebase={() => goWorkspace('Edit Pack')}
+                  />
+                )
+              }
               editPack={() => goWorkspace('Edit Pack')}
               editIcon={() => setPickerPack(pack)}
               changeColor={async (colorTheme) => {

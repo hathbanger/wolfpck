@@ -77,10 +77,13 @@ test('Desktop retains each visited Pack route without replacing it during mainte
   prefs.saveNavigation(scope, { ...dashboard, rememberPack: true })
   const recovery = { ...dashboard, pack, maintenance: true }
   prefs.saveNavigation(scope, { ...recovery, rememberPack: true })
+  assert.deepEqual(prefs.readNavigation(scope), recovery)
+  const center = { pack: '', page: 'Command Center', thread: '', maintenance: false }
+  prefs.saveNavigation(scope, center)
   prefs.close()
   prefs = openProfilePreferences(root)
   try {
-    assert.deepEqual(prefs.readNavigation(scope), recovery)
+    assert.deepEqual(prefs.readNavigation(scope), center)
     assert.deepEqual(prefs.readPackNavigation(scope, pack), chat)
     assert.deepEqual(prefs.readPackNavigation(scope, otherPack), dashboard)
     assert.equal(prefs.readPackNavigation(scope, randomUUID()), undefined)

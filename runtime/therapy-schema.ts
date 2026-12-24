@@ -13,3 +13,15 @@ export const expectationSchema = z.object({
 }).strict().refine(e => !!(e.mustCall?.length || e.mustNotCall?.length || e.mustMention?.length || e.mustNotMention?.length),
   'A regression case needs at least one mustCall, mustNotCall, mustMention or mustNotMention check.')
 export type Expectation = z.infer<typeof expectationSchema>
+
+export const therapyTriageLane = z.enum(['access_check', 'tool_contract', 'human_review'])
+export const therapyTriageSchema = z.object({
+  analyzedFlags: z.number(),
+  incidentGroups: z.number(),
+  truncated: z.boolean(),
+  byLane: z.object({ access_check: z.number(), tool_contract: z.number(), human_review: z.number() }),
+  preview: z.array(z.object({
+    flag: z.string(), member: z.string(), tool: z.string().nullable(), lane: therapyTriageLane, flagCount: z.number(),
+  })),
+})
+export type TherapyTriage = z.infer<typeof therapyTriageSchema>

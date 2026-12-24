@@ -147,6 +147,28 @@ export function mobileNavigation(projects: readonly Pack[], workshop?: Pack, con
   }
 }
 
+export function mobileChatActivity(packs: readonly Pack[]) {
+  return packs.flatMap((p) =>
+    p.rows(`with working as (
+      select t.owner member, t.thread from tasks t join roots r on r.id=t.root
+      left join conversation_work w on w.task=t.id
+      where t.state='running' and r.cancelled=0 and w.cancel_requested is null
+        and not exists(select 1 from github_watch_checks x where x.task=t.id)
+      union
+      select c.member, c.thread from conversation_turns c where c.state='running'
+    )
+    select distinct chat.id thread from working w
+    join app_threads source on source.id=w.thread
+    join active_agents a on a.id=w.member
+    join app_threads chat on chat.owner=a.id and chat.peer is null
+    where (select paused from pack)=0
+      and not exists(select 1 from groups g where g.id=chat.id)
+      and not exists(select 1 from group_archive g where g.thread=source.id)
+      and not exists(select 1 from councils c where c.id in (source.id,chat.id))
+    order by chat.id`).map(({ thread }) => ({ pack: p.id, thread: String(thread) })),
+  )
+}
+
 export function mobileActivityOutcomes(projects: readonly Pack[]) {
   return projects.flatMap(p=>{
     const packName=String(p.one('select name from pack').name)

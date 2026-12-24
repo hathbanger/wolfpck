@@ -991,6 +991,14 @@ public actor WolfpackClient {
         return try MobileNavigation(legacyPacks: decode([Pack].self, from: response))
     }
 
+    public func mobileChatActivity(admin: Bool) async throws -> MobileChatActivity? {
+        let response = try await command(admin ? .commandCenter : .packs, [
+            "navigationOnly": .bool(true), "activeChatsOnly": .bool(true),
+        ], timeout: 5)
+        guard response["activeChats"] != nil else { return nil }
+        return try decode(MobileChatActivity.self, from: response)
+    }
+
     public func setPackTheme(pack: String, color: String) async throws -> String {
         try decode(String.self, from: try await command("packThemeSet", [
             "pack": .string(pack), "colorTheme": .string(color),

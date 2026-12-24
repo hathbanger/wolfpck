@@ -849,3 +849,49 @@ test('Wolfpage opens count document navigation after access checks and leave pre
   assert.match(directory, /<span>1 view<\/span>/)
   assert.deepEqual(s.auth.pageOpens([publicPage.token,privatePage.token]),{[publicPage.token]:2,[privatePage.token]:1})
 })
+
+test('Page chat sends a verified owner to exact pending reader decisions, never a name grant', async t => {
+  const s = await serve(t)
+  s.auth.saveConfig({ owner: ['github:owner'] })
+  const page = publishPage(s.p,s.member,null,report,{mode:'signed-in',allow:['github:member']})
+  const other = publishPage(s.p,s.member,null,report,{mode:'signed-in',allow:['owner']})
+  const session = (login:string) => 'wolfpack_viewer='+s.auth.createSession({provider:'github',subject:login,login,name:'Alex'}).secret
+  const owner=session('owner'), member=session('member'), a=session('alex-a'), b=session('alex-b')
+  const path='/p/'+page.token
+  const get=(cookie:string)=>fetch(s.base+path,{headers:{cookie}})
+  const form=(cookie:string,body:string)=>({method:'POST',redirect:'manual' as const,headers:{cookie,origin:s.base,'content-type':'application/x-www-form-urlencoded'},body})
+  for(const [cookie,token] of [[a,page.token],[b,page.token],[a,other.token]]) {
+    assert.equal((await fetch(s.base+'/auth/request?next=/p/'+token,form(cookie,'note=Review'))).status,200)
+  }
+  const pending=s.auth.requests()
+  const request=(login:string,token=page.token)=>pending.find(r=>r.viewer.login===login && r.page===token)!.id
+  const ask=async(cookie:string,text='Please approve Alex as a reader')=>{
+    const response=await fetch(s.base+path+'/interact',{method:'POST',headers:{cookie,origin:s.base,'content-type':'application/json'},
+      body:JSON.stringify({action:'ask',text,key:randomUUID()})})
+    assert.equal(response.status,200)
+    return (await response.json()).messages.at(-1).answer
+  }
+  assert.match(await ask(owner),/Review reader requests/)
+  assert.match(await ask(owner,'let Alex in'),/Review reader requests/)
+  assert.doesNotMatch(await ask(member),/Review reader requests/)
+  const ownerPage=await (await get(owner)).text()
+  const link=ownerPage.match(/href="([^"]+)">Review reader requests</)?.[1]
+  assert.equal(link,'/?reviewPage='+page.token+'#requests')
+  const html=await (await fetch(s.base+link,{headers:{cookie:owner}})).text()
+  const action=(id:string)=>'/auth/requests/'+id
+  for(const login of ['alex-a','alex-b']) assert.ok(html.includes('action="'+action(request(login))+'"'))
+  assert.ok(!html.includes(request('alex-a',other.token)))
+  assert.doesNotMatch(await (await get(member)).text(),/>Review reader requests</)
+  assert.ok(!(await (await fetch(s.base+link,{headers:{cookie:member}})).text()).includes(request('alex-a')))
+  assert.deepEqual(s.auth.requests(),pending)
+  const decide=(cookie:string)=>fetch(s.base+action(request('alex-a')),form(cookie,'decision=approved'))
+  assert.equal((await decide(member)).status,403)
+  assert.equal((await get(a)).status,403)
+  assert.equal((await get(b)).status,403)
+  assert.equal((await decide(owner)).status,303)
+  assert.equal((await decide(owner)).status,404)
+  assert.equal((await get(a)).status,200)
+  assert.equal((await get(b)).status,403)
+  assert.equal((await fetch(s.base+'/p/'+other.token,{headers:{cookie:a}})).status,403)
+  assert.equal(s.auth.requests().length,2)
+})

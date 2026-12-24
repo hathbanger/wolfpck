@@ -252,7 +252,7 @@ export function pageRoutes(store: ReturnType<typeof pageStore>, base: () => stri
     const reader = granted.viewer
     const html = (room && reader
       ? roomHtml({ ...page, room }, nonce, reader.name ?? reader.login ?? reader.email ?? 'a member', pageTags(page, links.url))
-      : pageHtml(page, links, nonce, !!(auth && command), opens)).replace('</body>', () =>
+      : pageHtml(page, links, nonce, !!(auth && command), opens, granted.reviewReaders)).replace('</body>', () =>
       (room ? '' : granted.badge?.(nonce) ?? '') + (insights?.frame('pages') ?? '') + '</body>')
     headers(res, nonce, insights?.frameSrc(), !!granted.badge)
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })

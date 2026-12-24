@@ -18,7 +18,7 @@ export function PacksColumn({ packs, pack, loading, refresh, create, select, com
   commandCenterOpen: boolean
   openCommandCenter: () => void
   settingsOpen: boolean
-  openSettings: () => void
+  openSettings?: () => void
   workshop: () => void
   workshopOpen: boolean
   workshopNews: number
@@ -100,7 +100,7 @@ export function PacksColumn({ packs, pack, loading, refresh, create, select, com
       {workshopNews > 0 && <span className="packs-badge" aria-hidden="true">{workshopNews > 99 ? '99+' : workshopNews}</span>}
     </button>
     <button type="button" className="packs-create packs-settings" aria-label="App Settings" title="App Settings"
-      aria-current={settingsOpen ? 'page' : undefined} disabled={!pack} onClick={openSettings}>
+      aria-current={settingsOpen ? 'page' : undefined} disabled={!openSettings} onClick={openSettings}>
       <Settings2 size={16} aria-hidden="true" />
       {expanded && <span>App Settings</span>}
     </button>

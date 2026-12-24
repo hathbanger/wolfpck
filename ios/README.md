@@ -139,7 +139,7 @@ The server cases run with `node --test tests/ios-widgets.test.ts`.
 
 **Chats** is the iPhone's conversation index. Swipe left or right, or use the **Recent** and **Packs** control, to move between its two lists. A swipe never opens a chat; tap one to open it.
 
-**Recent** lists your latest conversations. Touch and hold a chat to pin it above the rest or unpin it. Pins stay on this iPhone, are shared with the chat switcher inside each Pack, and remain listed after a chat drops out of the recent window.
+**Recent** lists your latest conversations. Touch and hold a chat to pin it above the rest or unpin it. Pins stay on this iPhone, are shared with the chat switcher inside each Pack, and remain listed after a chat drops out of the recent window. **Working** appears under an agent's name while it is running a reply or task. It updates every few seconds while **Chats** is open.
 
 **Packs** shows what every Pack is doing. Wolves that need you or are working stand up on their Pack's ridge, and resting wolves only peek over it. Packs that need you come first, then busy ones, and quiet Packs sit under **Resting**. Tap a wolf to open its chat, a question or task to open that message, or a resting Pack to open its Alpha. The page refreshes every 30 seconds while it is open and needs an operator or administrator device for live status. When some work isn't listed, a wolf is shown without a state rather than as resting.
 

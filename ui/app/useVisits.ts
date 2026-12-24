@@ -43,7 +43,7 @@ export function useVisits({
   } = shell
   const { enterCenter } = gate
   const { composer } = view
-  const { selectPack, nav, goWorkspace } = navigation
+  const { selectPack, openCenterHome, nav, goWorkspace } = navigation
   const { apps } = agentApps
   const [visits] = useState(() =>
     visitHistory<Visit>(
@@ -57,7 +57,7 @@ export function useVisits({
   const section = destination.page === page ? destination.section : ''
   const ready = !!data
   useLayoutEffect(() => {
-    if (pack && ready && (page !== 'Chats' || ch))
+    if (page === 'Command Center' || (pack && ready && (page !== 'Chats' || ch)))
       visits.visit({ pack, page, thread, section, parents: previous.current.slice() })
   }, [visits, pack, ready, page, thread, section, !!ch])
   useEffect(() => {
@@ -65,7 +65,7 @@ export function useVisits({
       const direction = visitDirection(event)
       if (
         !direction ||
-        !data ||
+        (!data && page !== 'Command Center') ||
         document.querySelector('dialog[open], [aria-modal="true"], [role="menu"], .popover[open]')
       )
         return
@@ -73,10 +73,14 @@ export function useVisits({
       const target = visits.move(
         direction,
         (entry) =>
-          entry.pack !== pack || entry.page !== 'Chats' || data.threads.some((t: Row) => t.id === entry.thread),
+          entry.pack !== pack || entry.page !== 'Chats' || !!data?.threads.some((t: Row) => t.id === entry.thread),
       )
       if (!target) return
       const restore = () => {
+        if (target.page === 'Command Center') {
+          openCenterHome()
+          return
+        }
         if (target.pack !== pack) selectPack(target.pack)
         if (target.page === 'Chats') nav(target.thread)
         else {

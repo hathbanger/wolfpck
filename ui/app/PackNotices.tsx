@@ -1,21 +1,17 @@
 import type { Row } from '../cards'
 import { Button } from '../Button'
 import { deploymentDrainMessage } from '../../runtime/deployment-maintenance'
-import { commandCenterPack } from '../../runtime/command-center-id'
-import { FirstRunChecklist } from '../FirstRunChecklist'
 import type { ShellState } from './useShell'
 import type { ActionsState } from './useActions'
 import type { PackSnapshotState } from './usePackSnapshot'
 import type { PackPresentationState } from './packPresentation'
 import type { ComposerDraftState } from './useComposerDraft'
 import type { SendMessageState } from './useSendMessage'
-import type { NavigationState } from './useNavigation'
 
 export function PackNotices({
   shell,
   compose,
   feed,
-  navigation,
   actions,
   sender,
   presentation,
@@ -23,15 +19,13 @@ export function PackNotices({
   shell: ShellState
   compose: ComposerDraftState
   feed: PackSnapshotState
-  navigation: NavigationState
   actions: ActionsState
   sender: SendMessageState
   presentation: PackPresentationState
 }) {
-  const { data, thread, err, ch, modal, E, localSetup, page, pack } = shell
+  const { data, thread, err, ch, modal, E } = shell
   const { draft } = compose
   const { maintenance } = feed
-  const { goWorkspace } = navigation
   const { act } = actions
   const { submit } = sender
   const { openingFailure } = presentation
@@ -58,15 +52,6 @@ export function PackNotices({
             ×
           </button>
         </div>
-      )}
-      {localSetup && page === 'Settings' && pack && pack !== commandCenterPack && data && (
-        <FirstRunChecklist
-          key={pack}
-          pack={pack}
-          homebase={data.pack.workspace.homebase ?? ''}
-          compact={page !== 'Settings'}
-          chooseHomebase={() => goWorkspace('Edit Pack')}
-        />
       )}
     </>
   )

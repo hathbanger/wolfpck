@@ -4,7 +4,7 @@ import { WorkspaceSummary } from './PackWorkspace'
 import { AgentMailSettings } from './AgentMailSettings'
 import { HostPermissions } from './HostPermissions'
 import { ExtensionsSettings } from './ExtensionsSettings'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Archive,
   Check,
@@ -122,9 +122,14 @@ function DesktopNotifications({ fail }: { fail: (message: string) => void }) {
     <h2>Desktop notifications</h2>
     <div className="settings-group">
       <div className="settings-row">
-        <label><input type="checkbox" checked={enabled === true} disabled={busy || enabled === null}
-          onChange={e => void change(e.target.checked)} /> Notify me about agent messages across my Packs</label>
+        <label className="setting-info" htmlFor="desktop-notifications">
+          <strong>Agent messages</strong>
+          <small>Notify me about agent messages across my Packs</small>
+        </label>
         <Button disabled={!enabled || busy} onClick={() => void change()}>Send test</Button>
+        <input id="desktop-notifications" type="checkbox" aria-label="Notify me about agent messages across my Packs"
+          checked={enabled === true} disabled={busy || enabled === null}
+          onChange={e => void change(e.target.checked)} />
       </div>
     </div>
     {status && <p role="status">{status}</p>}
@@ -162,17 +167,25 @@ function Zoom({ fail }: { fail: (message: string) => void }) {
   return (
     <section>
       <h2 id="zoom-heading">Zoom</h2>
-      <div className="theme-options zoom-options" role="group" aria-labelledby="zoom-heading">
-        {zoomChoices.map(([id, label, sample]) => (
-          <button type="button" key={id} aria-pressed={size === id} disabled={size === null}
-            onClick={() => void choose(id)}>
-            <span className="zoom-sample" aria-hidden="true" style={{ fontSize: sample }}>Aa</span>
-            <span className="theme-label">
-              {label}
-              {size === id && <Check aria-hidden="true" className="theme-check" />}
-            </span>
-          </button>
-        ))}
+      <div className="settings-group">
+        <div className="settings-row settings-choice-row">
+          <span className="setting-info">
+            <strong>Text and control size</strong>
+            <small>Applies to the whole app.</small>
+          </span>
+          <div className="theme-options zoom-options" role="group" aria-labelledby="zoom-heading">
+            {zoomChoices.map(([id, label, sample]) => (
+              <button type="button" key={id} aria-pressed={size === id} disabled={size === null}
+                onClick={() => void choose(id)}>
+                <span className="zoom-sample" aria-hidden="true" style={{ fontSize: sample }}>Aa</span>
+                <span className="theme-label">
+                  {label}
+                  {size === id && <Check aria-hidden="true" className="theme-check" />}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </section>
   )
@@ -230,8 +243,16 @@ export function Appearance({ fail }: { fail: (message: string) => void }) {
   return (
     <section>
       <h2>Appearance</h2>
-      <div className="theme-options" role="group" aria-label="Follow system appearance">
-        {option('system', 'System', Monitor)}
+      <div className="settings-group">
+        <div className="settings-row settings-choice-row">
+          <span className="setting-info">
+            <strong>Match system</strong>
+            <small>Follow this computer’s light or dark mode.</small>
+          </span>
+          <div className="theme-options settings-system-choice" role="group" aria-label="Follow system appearance">
+            {option('system', 'System', Monitor)}
+          </div>
+        </div>
       </div>
       {(['light', 'dark'] as const).map(group => (
         <div className="theme-palette-group" key={group}>
@@ -248,7 +269,7 @@ export function Appearance({ fail }: { fail: (message: string) => void }) {
 }
 
 export function Settings({
-  initialSection='General', editPack, editIcon, changeColor,
+  initialSection='General', setup, editPack, editIcon, changeColor,
   pack,
   data,
   act,
@@ -260,6 +281,7 @@ export function Settings({
   archived,
   restoreArchived,
 }: {
+  setup?: ReactNode
   editPack: () => void
   editIcon: () => void
   changeColor: (color: PackColor) => Promise<void>
@@ -326,9 +348,13 @@ export function Settings({
             tabIndex={s === section ? 0 : -1}
             onClick={() => setSection(s)}
             onKeyDown={(e) => {
+              const next = (i + 1) % sections.length
+              const previous = (i + sections.length - 1) % sections.length
               const target = {
-                ArrowRight: (i + 1) % sections.length,
-                ArrowLeft: (i + sections.length - 1) % sections.length,
+                ArrowRight: next,
+                ArrowDown: next,
+                ArrowLeft: previous,
+                ArrowUp: previous,
                 Home: 0,
                 End: sections.length - 1,
               }[e.key]
@@ -351,6 +377,12 @@ export function Settings({
       >
         {section === 'General' && (
           <>
+            {setup && (
+              <section>
+                <h2>Setup</h2>
+                {setup}
+              </section>
+            )}
             {!browser && <Zoom fail={fail} />}
             <Appearance fail={fail} />
             <DesktopNotifications fail={fail} />
@@ -368,12 +400,12 @@ export function Settings({
               <div className="settings-group">
                 <div className="settings-row">
                   <span className="setting-icon"><PackIcon name={data.pack.icon} size={22}/></span>
-                  <span className="setting-info"><strong>Pack icon</strong></span>
+                  <span className="setting-info"><strong>Pack icon</strong><small>Shown wherever this Pack is listed.</small></span>
                   <Button onClick={editIcon}>Edit Pack icon</Button>
                 </div>
                 {!data.workshop && <div className="settings-row pack-color-row">
                   <span className="setting-icon"><span className="pack-color-current" aria-hidden="true" /></span>
-                  <span className="setting-info"><strong>Pack color</strong></span>
+                  <span className="setting-info"><strong>Pack color</strong><small>Tints this Pack’s menus and chats.</small></span>
                   <div className="pack-color-choices" role="group" aria-label="Pack color choices">
                     {packColors.map(color => <button key={color.id} type="button" disabled={colorSaving}
                       aria-pressed={(data.pack.colorTheme ?? 'neutral') === color.id} style={packColorStyle(color.id)}

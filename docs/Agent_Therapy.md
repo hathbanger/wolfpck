@@ -17,7 +17,9 @@ The Pack Alpha, or its [Chief of Staff](Server.md#chief-of-staff) when one is se
 | Alpha or owner | Anyone with the authority to run therapy opens a session on runs they choose. |
 | Chief of Staff | The Pack's Chief of Staff opens a session on runs it chooses, in an owner-led run or an assignment from the Alpha. It cannot open one on itself. |
 
-Flags are checked at most every five minutes when the Alpha starts a turn, and whenever `team.therapy_list` or the Therapy panel is opened. While flags wait, the Alpha's instructions name each flagged agent and its trigger.
+Flags are checked at most every five minutes when the Alpha starts a turn, and whenever the normal `team.therapy_list` or the Therapy panel is opened. While flags wait, the Alpha's instructions name each flagged agent and its trigger.
+
+**Therapy Night Shift pilot:** The Alpha or Chief can preview the recorded denial backlog on demand with `team.therapy_list` and `triage: true`. It does not refresh detection or run models. It groups overlapping flag rows only when the agent, tool and single incident match, without adding reported denial totals together. It reports access checks, tool-contract hints, and mixed or unclear evidence for human review. The preview shows the latest 20 groups from up to 1,000 active flags, with a marker when that sample is incomplete. A hint is not a permission finding or a therapy diagnosis. This pilot does not schedule work, open sessions, dismiss flags, change grants or instructions, or ping anyone.
 
 ## How a session works
 
@@ -76,7 +78,7 @@ Each applied change records a version with the role, notebook and profile, who a
 
 | Alpha tool | Purpose |
 | --- | --- |
-| `team.therapy_list` | Flags, open sessions and fixes under watch. `dismiss` drops flags that need no session. |
+| `team.therapy_list` | Flags, open sessions and fixes under watch. `dismiss` drops flags that need no session. `triage: true` previews recorded denial flags without changes; omit `dismiss`. |
 | `team.therapy_open` | Open a session on a teammate with incident task ids, a flag id and a note. |
 | `team.therapy_turn` | Send the next therapist message. Returns the reply, the cause and any proposal with its diff and rehearsal. |
 | `team.therapy_case` | Save a regression case, or retire one with `retire`. |
@@ -90,7 +92,7 @@ The model call uses the agent's own chat model, the same one as **Interview**. O
 
 ## Source
 
-`runtime/workshop/skill-garden.ts` holds the habit garden and habit folding (tests: `node --test tests/skill-garden.test.ts`). `runtime/agent-therapy.ts` holds sessions, rehearsal, cases, apply, versions, watches and flags. `runtime/therapy-schema.ts` holds the regression check schema, the tools are in `runtime/toolkit/contracts.ts` and `runtime/toolkit/host.ts`, the Alpha brief is in `runtime/alpha-lead.ts`, and the panel is `ui/AgentTherapy.tsx`. Tests: `node --test tests/agent-therapy.test.ts`. `node scripts/therapy-e2e.ts <provider> <model> <out.json>` runs a full session in a disposable Pack against a real model. It plants an agent told to file only when asked, plus a matching incident and owner correction, then plays three therapist turns, saves the suggested case, submits and applies. Use `claude-code` or `codex-exec` (calls the `codex` CLI directly) as the provider.
+`runtime/workshop/skill-garden.ts` holds the habit garden and habit folding (tests: `node --test tests/skill-garden.test.ts`). `runtime/agent-therapy.ts` holds sessions, rehearsal, cases, apply, versions, watches and flags. `runtime/therapy-schema.ts` holds the regression check schema, the tools are in `runtime/toolkit/contracts.ts` and `runtime/toolkit/host.ts`, the Alpha brief is in `runtime/prompts.ts`, and the panel is `ui/AgentTherapy.tsx`. Tests: `node --test tests/agent-therapy.test.ts`. `node scripts/therapy-e2e.ts <provider> <model> <out.json>` runs a full session in a disposable Pack against a real model. It plants an agent told to file only when asked, plus a matching incident and owner correction, then plays three therapist turns, saves the suggested case, submits and applies. Use `claude-code` or `codex-exec` (calls the `codex` CLI directly) as the provider.
 
 ## Owner hand-offs
 

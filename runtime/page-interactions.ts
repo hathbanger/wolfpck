@@ -69,7 +69,7 @@ export const pageOperation = z.discriminatedUnion('action', [
 type Identity = { ownerPage: true; scope?: { thread: string } } |
   Participant
 export type PageQuestion = {
-  member: string; page: string; text: string; shared?:boolean; code?:boolean; visitor?:{pack:string;facts:boolean}
+  member: string; page: string; text: string; reviewReaders?:true; shared?:boolean; code?:boolean; visitor?:{pack:string;facts:boolean}
   history: { question: string; answer: string }[]
 }
 type Document = { member: string; text: string; body?: PageBody; revision:string }
@@ -221,7 +221,16 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   const doc=check()
   const page=identity.ownerPage ? 'private/'+token : token
   const reader=identity.ownerPage ? 'device-owner' : digest(page,identity.viewer.provider,identity.viewer.subject)
-  if (op.action==='ask') await ask(p,page,reader,doc,op,'reader',answer,check)
+  if (op.action==='ask') {
+    const reviewReaders=!identity.ownerPage && identity.owner && pageAccessFor(p,page).mode==='signed-in'
+    await ask(p,page,reader,doc,op,'reader',request=>{
+      if (!reviewReaders) return answer(request)
+      if (/\b(approv(?:e|al)|admit|allow|grant)\b/i.test(op.text) && /\b(readers?|access|requests?)\b/i.test(op.text) ||
+          /^(?:please\s+)?let\s+(?!me\b).{1,80}\s+in[.!]?$/i.test(op.text))
+        return Promise.resolve('Open Review reader requests on this page. Check the account, then approve its pending request. This chat has not changed access.')
+      return answer({...request,reviewReaders:true})
+    },check)
+  }
   const lead=p.rows('select name from roster_agents where id=?',doc.member)[0]?.name ?? null
   const messages=history(p,page,reader,doc)
   const pending=!!p.rows(`select 1 from page_dialogue where page=? and reader=? and member=? and answer is null and started>?`,

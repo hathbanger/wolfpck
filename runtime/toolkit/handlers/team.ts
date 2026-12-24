@@ -13,6 +13,7 @@ import {
   therapyTurn,
   TherapyError,
 } from '../../agent-therapy.ts'
+import { readTherapyTriage } from '../../therapy-triage.ts'
 import { consultTeammate, prepareConsultation, leaveOriginalMessage } from '../../goal-consultation.ts'
 import { recordAssignmentLaunch, stageAssignmentApproval } from '../../assignment-approval.ts'
 import { asksForAssignmentApproval } from '../../consultation.ts'
@@ -53,6 +54,13 @@ async function therapyTool(inv: InvokeState): Promise<'settled' | void> {
   const who = { actor: 'agent' as const, member: c.member }
   try {
     if (t === 'team.therapy_list') {
+      if (a.triage === true) {
+        if (a.dismiss !== undefined) throw new TherapyError('Triage is read-only. Do not combine triage with dismiss.')
+        const triage = readTherapyTriage(p)
+        result.data = { triage }
+        result.summary = `${triage.analyzedFlags} denial flags in ${triage.incidentGroups} groups${triage.truncated ? ' (sample capped)' : ''}. No flags changed.`
+        return 'settled'
+      }
       if (a.dismiss?.length && (c.readOnlyTask || readOnlyEffects(c))) deny()
       const board = therapyBoard(p, a as { dismiss?: string[] })
       result.data = board

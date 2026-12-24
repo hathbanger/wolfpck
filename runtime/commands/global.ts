@@ -6,7 +6,7 @@ import { externalConversations } from '../external-conversations.ts'
 import { peopleDirectory, peoplePending, createPersonInvite, rememberPerson, reviewFact, reviewPerson } from '../people.ts'
 import { slackForwardsInput } from '../slack-forwarding.ts'
 import { recordModelEvaluation } from '../workshop/model-evaluations.ts'
-import { commandCenterHome, mobileActivityOutcomes, mobileNavigation } from '../command-center-home.ts'
+import { commandCenterHome, mobileActivityOutcomes, mobileChatActivity, mobileNavigation } from '../command-center-home.ts'
 import { commandCenterPack } from '../command-center-id.ts'
 import { chiefChat, chiefConnectorMessage, chiefConnectorReplies, chiefTelegramAnswer, chiefMessage, commandCenterState, refreshCommandCenterBrief, routineOutcomes, setupCommandCenter } from '../command-center.ts'
 import { remotePathAllowed } from '../path-policy.ts'
@@ -118,8 +118,20 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
   }
   if (action.startsWith('hostPermissions')) return hostPermissionCommand(action, a)
   if ((action==='packs' || action==='commandCenter') && a.navigationOnly===true) {
-    const chief = action==='commandCenter' ? chiefChat(rt.commandCenter) : undefined
-    return {...mobileNavigation(rt.releaseProjectPacks(), action === 'commandCenter' ? rt.workshop ?? undefined : undefined, a.conversationInbox === true),...(chief && {chief:{pack:commandCenterPack,thread:chief.thread}})}
+    const chief = action === 'commandCenter' ? chiefChat(rt.commandCenter) : undefined
+    const workshop = action === 'commandCenter' ? rt.workshop : undefined
+    const projects = rt.releaseProjectPacks()
+    if (a.activeChatsOnly === true) {
+      const activeChats = mobileChatActivity(workshop ? [...projects, workshop] : projects)
+      if (chief && rt.commandCenter) {
+        activeChats.push(...mobileChatActivity([rt.commandCenter]).filter(({ thread }) => thread === chief.thread))
+      }
+      return { activeChats }
+    }
+    return {
+      ...mobileNavigation(projects, workshop ?? undefined, a.conversationInbox === true),
+      ...(chief && { chief: { pack: commandCenterPack, thread: chief.thread } }),
+    }
   }
   if (action==='commandCenterCostEvidence') {
     if (!rt.workshop) throw Error('Workshop is unavailable.')

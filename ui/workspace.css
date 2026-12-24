@@ -98,12 +98,22 @@
 .panel:has(> .settings-page) {
   padding: clamp(10px, 2.4vh, 28px) clamp(20px, 5%, 64px) 56px;
 }
+.panel:has(> .settings-page) {
+  container: settings-panel / inline-size;
+}
 .settings-page {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  column-gap: 28px;
+  align-items: start;
+  align-content: start;
+  width: 100%;
   margin: 0 auto;
-  max-width: 680px;
+  max-width: 860px;
   color: var(--ink);
 }
 .settings-page h1 {
+  grid-column: 1 / -1;
   margin: 0 0 21px;
   font-size: 34px;
   line-height: 1.1;
@@ -112,30 +122,52 @@
 }
 .settings-tabs {
   display: flex;
-  align-items: center;
-  gap: 22px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 28px;
+  flex-direction: column;
+  gap: 2px;
 }
 .settings-tabs button {
-  position: relative;
-  padding: 7px 2px 12px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  text-align: left;
   color: var(--quiet);
   font-size: 14px;
   font-weight: 560;
 }
 .settings-tabs button[aria-selected='true'] {
   color: var(--ink);
+  background: var(--bubble);
 }
-.settings-tabs button[aria-selected='true']::after {
-  content: '';
-  position: absolute;
-  height: 2px;
-  background: currentColor;
-  border-radius: 2px;
-  left: 0;
-  right: 0;
-  bottom: -1px;
+.settings-page .setting-info strong,
+.settings-page .setting-info small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.settings-page .settings-row.row-link .setting-info small {
+  display: block;
+}
+.settings-choice-row {
+  flex-wrap: wrap;
+}
+.settings-choice-row > .setting-info {
+  flex: 1 1 160px;
+}
+.settings-choice-row > .zoom-options {
+  flex: 2 1 240px;
+}
+.settings-choice-row > .settings-system-choice {
+  grid-template-columns: minmax(110px, 1fr);
+}
+@container settings-panel (max-width: 620px) {
+  .settings-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-tabs {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-bottom: 24px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
 }
 .settings-section {
   display: grid;

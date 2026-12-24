@@ -208,7 +208,25 @@ export function deliverChiefOwnerReport(p:Pack, task:Row, text:string, segment:s
   return event
 }
 
-function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: ReturnType<typeof chiefConsultation>) {
+// A background reply wakes the lead in a new task on the same thread. Follow the
+// stored assignments back to the task holding the owner's message. It is rebuilt
+// on each use, and only hops the host created for this lead are followed.
+function resumedChain(p: Pack, run: string) {
+  const chain = p.rows('select task from segments where id=?', run).map(row => String(row.task))
+  for (let hops = 0; chain.length && hops < 12; hops++) {
+    const lead = p.rows(`select lead.id from tasks t join consultations c on c.continuation=t.id
+      join background_assignments b on b.child=c.child
+      join tasks lead on lead.id=b.lead and lead.id!=t.id and lead.owner=t.owner and lead.root=t.root
+        and lead.thread=t.thread and lead.input=t.input and lead.parent is null and lead.state!='cancelled'
+      where t.id=?`, chain.at(-1)!)[0]
+    if (!lead) break
+    chain.push(String(lead.id))
+  }
+  return chain
+}
+
+function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: ReturnType<typeof chiefConsultation>, chain: string[] = []) {
+  const origin = chain.at(-1) ?? null
   if (c.actor !== 'agent' || (!c.privateAccess && !groupMembers?.includes(c.member)))
     throw new KitError(
       'denied',
@@ -219,29 +237,36 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
       json_extract(e.body,'$.teammateAlternatives') teammateAlternatives,
       json_extract(e.body,'$.teammateChoiceReview') teammateChoiceReview from segments s join tasks t on t.id=s.task
     join active_agents a on a.id=t.owner join active_threads h on h.id=t.thread
-    join events e on (e.task=t.id or e.id=?) and e.thread=t.thread and e.kind='text'
+    join events e on (e.task=coalesce(?,t.id) or e.id=?) and e.thread=t.thread and e.kind='text'
     where s.id=? and s.thread=? and t.root=? and t.owner=? and t.state='running' and t.parent is null
     and h.peer is null and (?=1 or not exists(select 1 from groups where id=h.id))
-    and ((e.task=t.id and e.author='owner' and json_extract(e.body,'$.text')=t.input and json_extract(e.body,'$.workingRequest') is null)
+    and ((e.task=coalesce(?,t.id) and e.author='owner' and json_extract(e.body,'$.text')=t.input and json_extract(e.body,'$.workingRequest') is null)
       or (e.author='system' and e.id=?))
+    and (?=0 or (not exists(select 1 from hidden_messages where event=e.id) and not context_expired(e.task)
+      and not exists(select 1 from conversation_instructions where task in (select value from json_each(?)))))
     and not exists(select 1 from consultations c where c.continuation=t.id and (
       (c.answer is null and c.unavailable is null) or not exists(select 1 from work_handoffs w where w.child=c.child)))
     and not exists(select 1 from cards where task=t.id and not (kind='input' and state='submitted' and coalesce(json_extract(scope,'$.assignmentQuestion'),0)=1))
     and not exists(select 1 from document_requests where task=t.id)
     and not exists(select 1 from message_handoffs where task=t.id) limit 1`,
+    origin,
     chief?.event ?? null,
     c.run,
     c.session,
     c.root,
     c.member,
     groupMembers ? 1 : 0,
+    origin,
     chief?.event ?? null,
+    chain.length > 1 ? 1 : 0,
+    JSON.stringify(chain),
   )[0]
   if (!task)
     throw new KitError(
       'denied',
       'This handoff needs the original owner request and any current teammate reply must arrive first.', undefined, 'owner-turn-required',
     )
+  if (chain.length) task.chain = chain
   return task
 }
 
@@ -547,7 +572,7 @@ export function prepareConsultation(
     ? chiefConsultation(p,p.rows('select task from segments where id=? and thread=?',c.run,c.session)[0]?.task ?? '') : undefined
   const task: Row =
     dependency ?? build ??
-    (c.scheduled ? scheduledModelEvaluationTurn(p,c,args) ?? scheduledIssueTurn(p, c, args) : ownerTurn(p, c, groupMembers, chief))
+    (c.scheduled ? scheduledModelEvaluationTurn(p,c,args) ?? scheduledIssueTurn(p, c, args) : ownerTurn(p, c, groupMembers, chief, resumedChain(p, c.run)))
   if (
     (dependency || build && appDraft) &&
     (task.owner !== c.member ||
@@ -583,7 +608,17 @@ export function prepareConsultation(
     : chief?.brief ?? (task.scheduledModelEvaluation ? task.input : consultationBrief(task.input, task.name))
   if (!brief)
     throw new KitError('denied', 'This turn cannot start another consultation.', undefined, 'request-context')
+  // Only authenticated operator work originates in this ledger. A room post,
+  // page-started task or a copied label cannot opt into the private contract.
+  const wateringOrigin =
+    ownerChat && !groupMembers && !chief && !!p.rows(
+      'select 1 from watering_deliveries where task=? and event=?',
+      task.id,
+      task.request,
+    ).length
   const swarmLead = !!p.rows('select 1 from swarm_sessions where lead=?',task.id).length
+  // Assignments already sent for this request, including before a reply woke the lead.
+  const leads = JSON.stringify(task.chain ?? [task.id])
   const offeredReplies = new Set<string>(JSON.parse(task.replyIds ?? '[]'))
   const checkIn = !!groupMembers && p.rows(
     "select 1 from events where id=? and json_extract(body,'$.groupCheckIn')=1", task.request,
@@ -807,12 +842,35 @@ export function prepareConsultation(
         ]),
       )
       .digest('hex')
+    // Keep the existing dispatch identity. Retrying never rewrites the brief of
+    // a child that already received the assignment.
+    const wateringAssignment = wateringOrigin && !delivery && (background || focus === 'implement')
+    if (spec.decisionScope && (!wateringAssignment || !brief.includes(spec.decisionScope))) {
+      throw new KitError('denied', 'Use decisionScope only for an exact decision allowance from the private Watering Hole request.', undefined, 'request-context')
+    }
+    if (wateringAssignment) {
+      const checklist = success
+        ? String(success).split(/\r?\n/u).map(line => line.trim()).filter(Boolean).map((line, index) => (index + 1) + '. ' + line)
+        : issueWork ? ['Use each acceptance criterion from the filed GitHub issue as a separate closeout item.']
+        : ['The request states none. Say which observable result you are using as the finish line. The lead’s wording is a suggestion, not the operator’s.']
+      criteria = [
+        'Accountable owner: ' + member.name,
+        'Decisions you can make: ' + (spec.decisionScope ?? 'No additional decisions were delegated. Ask the Alpha about choices outside the stated work.'),
+        'This brief does not change tool grants or required approvals.',
+        'Observable closeout criteria:',
+        ...checklist,
+        'In your private reply, give one numbered line per criterion: Met or Still open. Attach an evidence reference for each Met item and explain what is missing for each Still open item. Do not report the assignment complete while a criterion is still open.',
+      ].join('\n')
+    }
     const prior = route?.existing ?? (background ? p.rows(
-        'select b.child,t.thread from background_assignments b join tasks t on t.id=b.child where lead=? and fingerprint=?',
-        task.id,
+        'select b.child,t.thread from background_assignments b join tasks t on t.id=b.child where lead in (select value from json_each(?)) and fingerprint=?',
+        leads,
         fingerprint,
       )[0] : undefined)
-    if (!background && p.rows('select 1 from consultation_steps where lead=? and fingerprint=?',task.id,fingerprint).length)
+    // An ask and an assignment are recorded separately, so each also checks the other's record.
+    const asked = !prior && p.rows('select 1 from consultation_steps where lead in (select value from json_each(?)) and fingerprint=?',leads,fingerprint).length
+    const assigned = !background && p.rows('select 1 from background_assignments where lead in (select value from json_each(?)) and fingerprint=?',leads,fingerprint).length
+    if (asked || assigned)
       throw new KitError('conflict','That handoff was already sent. Use its result, or quote the next step and attach the relevant reply.')
     return {
       fingerprint,
@@ -892,7 +950,7 @@ export function prepareConsultation(
   if (choices) {
     if (requests.length !== 1 || !choices.includes(requests[0].member))
       throw new KitError('denied', 'Choose one of the teammates named in the owner request.')
-    if (!requests[0].prior && p.rows('select 1 from consultation_steps where lead=? union all select 1 from background_assignments where lead=?', task.id, task.id).length)
+    if (!requests[0].prior && p.rows('select 1 from consultation_steps where lead in (select value from json_each(?)) union all select 1 from background_assignments where lead in (select value from json_each(?))', leads, leads).length)
       throw new KitError('conflict', 'One teammate has already received this request. Use the existing assignment.')
   }
   if (

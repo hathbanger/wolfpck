@@ -13,12 +13,14 @@ const actions: Record<SetupAction, string> = {
   refresh: 'Check again',
 }
 
-export function FirstRunChecklist({ pack, homebase, chooseHomebase, onComplete, compact = false }: {
+export function FirstRunChecklist({ pack, homebase, chooseHomebase, onComplete, compact = false, embedded = false }: {
   pack?: string
   homebase?: string
   chooseHomebase: () => void | Promise<void>
   onComplete?: () => void
   compact?: boolean
+  /** Inside a page section that already has its own heading. */
+  embedded?: boolean
 }) {
   const [rows, setRows] = useState<SetupItem[]>()
   const [revision, setRevision] = useState(0)
@@ -68,8 +70,8 @@ export function FirstRunChecklist({ pack, homebase, chooseHomebase, onComplete, 
   }
   if (compact && complete) return null
   return (
-    <section className="first-run-checklist" aria-label="First-run checklist" aria-busy={reading}>
-      <h3>First-run checklist</h3>
+    <section className={embedded ? 'first-run-checklist embedded' : 'first-run-checklist'} aria-label="First-run checklist" aria-busy={reading}>
+      {!embedded && <h3>First-run checklist</h3>}
       {!rows && !problem && <p role="status">Checking this host…</p>}
       {rows && <ul>
         {rows.map(row => (

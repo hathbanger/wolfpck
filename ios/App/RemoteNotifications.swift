@@ -16,10 +16,9 @@ final class RemoteNotifications {
     }
 
     private static let preferenceKey = "wolfpack.remoteNotifications"
-    private static let answerPreviewsKey = "wolfpack.answerPreviews"
     private static let removalKey = "wolfpack.removeRemoteNotifications"
     private(set) var enabled = UserDefaults.standard.bool(forKey: preferenceKey)
-    private(set) var answerPreviews = UserDefaults.standard.bool(forKey: answerPreviewsKey)
+    private(set) var answerPreviews = AnswerPreviewPreference()
     private(set) var status = "Off"
     private(set) var denied = false
     var destination: Destination?
@@ -85,8 +84,7 @@ final class RemoteNotifications {
     }
 
     func setAnswerPreviews(_ next: Bool, client: WolfpackClient) async {
-        answerPreviews = next
-        UserDefaults.standard.set(next, forKey: Self.answerPreviewsKey)
+        answerPreviews.request(next, mayBeRegistered: UserDefaults.standard.bool(forKey: Self.removalKey))
         guard enabled else { return }
         if let registeredToken {
             status = "Updating…"
@@ -110,8 +108,10 @@ final class RemoteNotifications {
             await prior?.value
             guard !Task.isCancelled, enabled else { return }
             do {
-                try await client.registerPush(token: token, environment: environment, answerPreviews: answerPreviews)
-                if !Task.isCancelled, enabled { status = "On" }
+                let requested = answerPreviews.requested
+                try await client.registerPush(token: token, environment: environment, answerPreviews: requested)
+                guard !Task.isCancelled, enabled, answerPreviews.uploaded(requested) else { return }
+                status = "On"
             } catch {
                 if !Task.isCancelled, enabled { status = "Couldn’t register this iPhone. Try again." }
             }
@@ -126,8 +126,10 @@ final class RemoteNotifications {
         do {
             try await client.removePush()
             UserDefaults.standard.removeObject(forKey: Self.removalKey)
+            answerPreviews.registrationRemoved()
         } catch WolfpackError.signedOut {
             UserDefaults.standard.removeObject(forKey: Self.removalKey)
+            answerPreviews.registrationRemoved()
         } catch { }
     }
 }

@@ -14,7 +14,7 @@ export function feature(page: Page) {
       <button type="button" id="wp-close" hidden>Close poll</button></div></section>`
 }
 
-export function discussion(page: Page) {
+export function discussion(page: Page, reviewReaders = false) {
   return `<div id="wp-tools" hidden>
     <div id="wp-embeds"></div>
     ${page.plan ? `<section class="wp-panel" id="wp-launch" hidden>
@@ -47,6 +47,7 @@ export function discussion(page: Page) {
   <aside id="wp-discussion" class="wp-panel" aria-label="Private page chat">
     <h2>Ask <span id="wp-lead">${esc(page.author)}</span></h2>
     <p class="wp-note">Only you can see this conversation. Replies use this page and your questions here.</p>
+    ${reviewReaders ? `<p><a href="/?reviewPage=${page.token}#requests">Review reader requests</a></p>` : ''}
     <div id="wp-transcript" role="log"></div>
     <form id="wp-composer" hidden>
       <textarea required maxlength="2000" rows="2" placeholder="Ask about this page…" aria-label="Question about this page"></textarea>

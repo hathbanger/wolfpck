@@ -57,6 +57,7 @@ export function useNavigation({
     drawer,
     inspected,
     route,
+    loading,
   } = shell
   const { builderOrigin } = builders
   const { setReviewTask, setPickerPack, setUploads } = overlays
@@ -76,6 +77,10 @@ export function useNavigation({
   } = feed
   const { activeProjectChoice, setProjectChoice, closeProjectChoice, setChiefReturn } = project
   function goWorkspace(next: string, section = '') {
+    if (next === 'Command Center') {
+      openCenterHome()
+      return
+    }
     if (pack === commandCenterPack && isProjectShelf(next)) {
       if (!currentCenterAccess.current.chief || !thread) return
       const choice = { page: next, section, thread, from: page }
@@ -113,7 +118,7 @@ export function useNavigation({
       goWorkspace('Add agent', section)
     } else setModal(name)
   }
-  function selectPack(id: string, from?: 'switcher' | 'initial', resume?: DesktopNavigation & { section?: string }) {
+  function resetPackNavigation(id: string, resume?: DesktopNavigation & { section?: string }) {
     chatNavigation.current++
     setChatJump(undefined)
     closeProjectChoice()
@@ -122,14 +127,13 @@ export function useNavigation({
       recoveringMaintenance.current = true
       setMaintenance(true)
     }
-    if (id !== commandCenterPack) lastOrdinaryPack.current = id
+    if (id && id !== commandCenterPack) lastOrdinaryPack.current = id
     snapshotError.current = ''
     previous.current = []
     setModal('')
     setReviewTask('')
     E('')
     setPackFailure(undefined)
-    if (!from) closeTools()
     setPickerPack('')
     setDestination({ page: resume?.page ?? '', section: resume?.section ?? '', key: 0 })
     active.current = id
@@ -142,16 +146,22 @@ export function useNavigation({
     P(id)
     T(resume?.thread ?? '')
     setInspected('')
-    Page(
-      (current) =>
-        resume?.page ??
-        (from === 'initial' && current === 'Command Center' ? current : from === 'switcher' ? 'Dashboard' : 'Chats'),
-    )
+  }
+  function selectPack(id: string, from?: 'switcher' | 'initial', resume?: DesktopNavigation & { section?: string }) {
+    if (!from) closeTools()
+    resetPackNavigation(id, resume)
+    Page(resume?.page ?? (from === 'switcher' ? 'Dashboard' : 'Chats'))
     localStorage.setItem('pack', id)
     void refresh(false, true)
   }
+  function openCenterHome() {
+    closeTools()
+    resetPackNavigation('')
+    Page('Command Center')
+  }
   useLayoutEffect(() => {
-    if (!pack || pack !== active.current || (pack === commandCenterPack && !centerAccess.chief)) return
+    if (pack !== active.current || (pack === commandCenterPack && !centerAccess.chief)) return
+    if (!pack && (page !== 'Command Center' || loading || !centerAccess.home)) return
     // Commit before painting. Chromium may lose recent localStorage writes
     // when Desktop is killed without a close event.
     try {
@@ -171,7 +181,7 @@ export function useNavigation({
     } catch (error) {
       E((error as Error).message)
     }
-  }, [pack, page, thread, maintenance, centerAccess.chief, data?.pack.id])
+  }, [pack, page, thread, maintenance, loading, centerAccess.home, centerAccess.chief, data?.pack.id])
   function nav(id: string, event?: string, focus = true) {
     const navigation = ++chatNavigation.current
     if (data?.threads.some((t: Row) => t.id === id && t.peer)) {
@@ -214,7 +224,7 @@ export function useNavigation({
       setInspected(a.id)
     }
   }
-  return { nav, selectPack, goWorkspace, M, inspect }
+  return { nav, selectPack, openCenterHome, goWorkspace, M, inspect }
 }
 
 export type NavigationState = ReturnType<typeof useNavigation>

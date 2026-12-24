@@ -144,6 +144,45 @@ test('manual deck resume refuses missing prerequisites or depleted budgets witho
   assert.equal(p.one('select state from tasks where id=?', ready.task).state, 'queued')
 })
 
+test('the deck binds a genuine question to its own waiting task, not a stale sibling card', async (t) => {
+  const { p, thread, work } = fixture(t)
+  const { root, task } = work('Original objective', 'waiting_for_input', [], ['waiting_for_input', 'completed'])
+  const [waiting, completed] = p.rows('select * from tasks where root=? and depth=1 order by rowid', root)
+  const card = p.askOwner(waiting, 'Which release window should we use?', ['Today', 'Tomorrow'])
+  const question = p.one("select id from events where task=? and kind='card'", waiting.id).id
+  const stale = p.card(completed, 'input', { question: 'Stale verification question?' })
+
+  const item = (await deckState(p, links)).items.find(item => item.root === root)
+  assert.equal(item?.kind, 'question')
+  assert.equal(item.task, waiting.id)
+  assert.equal(item.thread, thread)
+  assert.equal(item.event, question)
+  assert.equal(item.question?.card, card)
+  assert.equal(item.question?.version, 1)
+  assert.equal(item.canResume, false)
+  assert.deepEqual(await sweepDeck(p, () => assert.fail('must not retry'), links), { cleared: 0, retried: 0, rechecked: 0 })
+  assert.equal(p.one('select state from cards where id=?', stale).state, 'pending')
+  assert.equal(p.one('select state from tasks where id=?', completed.id).state, 'completed')
+  assert.equal(p.one('select state from tasks where id=?', task).state, 'waiting_for_input')
+})
+
+test('a leftover card on finished work is not offered as a question or retried', async (t) => {
+  const { p, work } = fixture(t)
+  const { root, task } = work('Original objective', 'blocked', [], ['completed'])
+  const completed = p.one("select * from tasks where root=? and state='completed'", root)
+  const stale = p.card(completed, 'input', { question: 'Stale verification question?' })
+
+  const item = (await deckState(p, links)).items.find((item) => item.root === root)
+  assert.equal(item?.task, task)
+  assert.equal(item.kind, 'decide')
+  assert.equal(item.question, undefined)
+  assert.equal(item.canResume, false)
+  await sweepDeck(p, () => assert.fail('must not retry'), links)
+  assert.equal(p.one('select state from cards where id=?', stale).state, 'pending')
+  clearDeckItem(p, root, 'No longer needed.')
+  assert.equal((await deckState(p, links)).items.some((item) => item.root === root), false)
+})
+
 test('dropping and restoring a question brings back the same pending input', async (t) => {
   const { p, work } = fixture(t)
   const { root, task } = work('Get notifications working.', 'waiting_for_input')

@@ -7,6 +7,15 @@
   text-align: left;
   flex-shrink: 0;
 }
+.first-run-checklist.embedded {
+  width: 100%;
+  margin: 0;
+  border-color: var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.first-run-checklist.embedded li > div { flex: 1; min-width: 0; }
+.first-run-checklist.embedded li + li { border-top: 1px solid var(--line); }
 .first-run-checklist h3 { margin: 0 0 .25rem; }
 .first-run-checklist ul { list-style: none; margin: 0; padding: 0; }
 .first-run-checklist li {

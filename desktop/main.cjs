@@ -559,7 +559,9 @@ ipcMain.on('wolfpack:maintenance-storage', (e, action, args) => {
     let value
     if (action === 'readNavigation') value = preferences.readNavigation(scope)
     else if (action === 'readPackNavigation' && uuid(args?.pack)) value = preferences.readPackNavigation(scope, args.pack)
-    else if (action === 'saveNavigation' && uuid(args?.pack) && (args.thread === '' || uuid(args.thread)) &&
+    else if (action === 'saveNavigation' && (args?.page === 'Command Center'
+      ? args.pack === '' && args.thread === '' && !args.rememberPack
+      : uuid(args?.pack) && (args.thread === '' || uuid(args.thread))) &&
       ['Chats', 'Dashboard', 'Pack notifications', 'Command Center', 'Issues'].includes(args.page) && typeof args.maintenance === 'boolean' &&
       (args.rememberPack === undefined || typeof args.rememberPack === 'boolean'))
       preferences.saveNavigation(scope, args)

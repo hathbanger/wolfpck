@@ -1,5 +1,5 @@
 import { denPlan } from '../../den-schema.ts'
-import { expectationSchema } from '../../therapy-schema.ts'
+import { expectationSchema, therapyTriageSchema } from '../../therapy-schema.ts'
 import { z } from 'zod'
 import { defineTool, tool, teammateMember, specialist, str, num } from './fields.ts'
 
@@ -9,15 +9,18 @@ export const teamTools = {
       'Team',
       'Pack',
       'read',
-      'Pack Alpha or Chief of Staff only. List behavior flags waiting for therapy (owner corrections, repeated tool denials, slipped fixes), open therapy sessions and fixes under watch. Dismiss flags that need no session.',
-      { dismiss: z.array(z.uuid()).max(20).optional() },
+      'Pack Alpha or Chief of Staff only. List behavior flags, open therapy sessions and fixes under watch. Dismiss flags that need no session. Use triage=true for a read-only preview grouping recorded denial flags; omit dismiss in triage mode.',
+      { dismiss: z.array(z.uuid()).max(20).optional(), triage: z.boolean().optional() },
     ),
-    z.object({
-      flags: z.array(z.object({ id: str, member: str, name: str, trigger: str, evidence: z.unknown() })),
-      sessions: z.array(z.object({ id: str, member: str, name: str, state: str, trigger: str })),
-      watches: z.array(z.object({ session: str, member: str, name: str, state: str, runs: num, passed: num })),
-      autoApply: z.boolean(),
-    }),
+    z.union([
+      z.object({
+        flags: z.array(z.object({ id: str, member: str, name: str, trigger: str, evidence: z.unknown() })),
+        sessions: z.array(z.object({ id: str, member: str, name: str, state: str, trigger: str })),
+        watches: z.array(z.object({ session: str, member: str, name: str, state: str, runs: num, passed: num })),
+        autoApply: z.boolean(),
+      }),
+      z.object({ triage: therapyTriageSchema }),
+    ]),
   ),
   'team.therapy_open': defineTool(
     tool(

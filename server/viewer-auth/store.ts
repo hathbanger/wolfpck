@@ -179,8 +179,8 @@ export function viewerAuthStore(dir: string, masterKey: () => Buffer, now = () =
         where requests.decision is not 'denied'`).run(randomUUID(), page, pack, viewer.provider, viewer.subject, JSON.stringify(viewer),
         note?.slice(0, 500) ?? null, now())
     },
-    requests(open = true) {
-      return (db.prepare(`select * from requests where (? = 0 or decided is null) order by at desc limit 200`).all(open ? 1 : 0) as Record<string, unknown>[])
+    requests(open = true, page: string | null = null) {
+      return (db.prepare(`select * from requests where (? = 0 or decided is null) and (? is null or page=?) order by at desc limit 200`).all(open ? 1 : 0,page,page) as Record<string, unknown>[])
         .map((r) => ({ id: String(r.id), page: String(r.page), pack: String(r.pack), viewer: rowViewer(r),
           note: r.note ? String(r.note) : undefined, at: Number(r.at), decision: r.decision ? String(r.decision) : undefined }))
     },

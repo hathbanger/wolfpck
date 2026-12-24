@@ -265,6 +265,7 @@ export function homeScreen(nonce: string, o: {
   viewer: Viewer; owner: boolean; pages: ListedPage[]; now: number; sessions: number
   opens: Record<string, number>
   counts: Record<string, { viewers: number; last: number }>
+  reviewPage?: boolean
   requests: { id: string; page: string; viewer: Viewer; note?: string; at: number; title?: string }[]
   dossier?: boolean
   watch?: boolean
@@ -287,7 +288,7 @@ ${page.summary ? `<span class="s">${esc(page.summary)}</span>` : ''}
 <div class="avatar">${initials(r.viewer)}</div><div class="who2"><div class="n">${esc(r.viewer.name ?? handle(r.viewer))}</div>
 <div class="d">${esc(handle(r.viewer))}${r.viewer.email && r.viewer.login ? ' · ' + esc(r.viewer.email) : ''} wants <a href="/p/${r.page}">${esc(r.title ?? 'a page')}</a> · ${ago(r.at, o.now)}</div>
 ${r.note ? `<q>${esc(r.note)}</q>` : ''}</div>
-<form class="acts" method="post" action="/auth/requests/${r.id}"><button name="decision" value="denied" type="submit">Decline</button><button class="ok" name="decision" value="approved" type="submit">Approve</button></form></li>`).join('')}</ul></section>` : ''
+<form class="acts" method="post" action="/auth/requests/${r.id}"><button name="decision" value="denied" type="submit">Decline</button><button class="ok" name="decision" value="approved" type="submit">Approve</button></form></li>`).join('')}</ul></section>` : o.reviewPage ? '<section id="requests"><h2>Access requests</h2><p>No pending reader requests for this page.</p></section>' : ''
   const stats = o.owner ? `<div class="stats">
 <a class="stat" href="#pages"><b>${o.pages.length}</b><span>pages published</span></a>
 <a class="stat" href="#pages"><b>${restricted}</b><span>need sign-in</span></a>

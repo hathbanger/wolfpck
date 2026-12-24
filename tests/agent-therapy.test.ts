@@ -418,6 +418,47 @@ test('the Alpha runs therapy through the real tool dispatch; other agents never 
     assert.equal((submitted.data as { state: string }).state, 'awaiting_owner')
     const list = await invoke(p, c, 'team.therapy_list', {})
     assert.equal((list.data as { sessions: { state: string }[] }).sessions[0].state, 'awaiting_owner')
+
+    const add = (day: number, tool: string, detail: string, opts: { task?: string; malformed?: boolean; dismissed?: boolean; session?: string } = {}) => {
+      const flag = uuid()
+      const evidence = { tool, tasks: [opts.task ?? task], reasons: [{ kind: 'permission', detail }], denials: 6 }
+      p.run('insert into therapy_flags(id,member,trigger,key,evidence,created,dismissed,session) values(?,?,?,?,?,?,?,?)',
+        flag, dibs, 'repeated_denials', `${tool}:${day}`, opts.malformed ? '{' : JSON.stringify(evidence), day,
+        opts.dismissed ? day : null, opts.session ?? null)
+      return flag
+    }
+    const quote = 'Quote an exact passage from the assignment this teammate can access.'
+    const access = 'GitHub denied this read for synthetic/repo. Check read access.'
+    add(1, 'team.consult', quote)
+    const latest = add(2, 'team.consult', quote)
+    add(3, 'github.issue_update', access)
+    add(4, 'github.repository', access)
+    add(5, 'github.repository', 'Unknown denial evidence')
+    add(6, 'team.consult', quote, { task: uuid() })
+    add(7, 'team.consult', quote, { dismissed: true })
+    add(8, 'team.consult', quote, { session })
+    add(9, 'team.consult', quote, { malformed: true })
+    const snapshot = () => ({
+      flags: p.rows('select * from therapy_flags order by id'),
+      sessions: p.rows('select * from therapy_sessions order by id'),
+      watches: p.rows('select * from therapy_watch order by session'),
+      profiles: p.rows('select id, role, memory from agents order by id'),
+    })
+    const before = snapshot()
+    const modelCalls = model.calls.length
+    const preview = await invoke(p, c, 'team.therapy_list', { triage: true })
+    assert.equal(preview.outcome, 'ok', JSON.stringify(preview))
+    const { triage } = preview.data as { triage: import('../runtime/therapy-schema.ts').TherapyTriage }
+    assert.equal(triage.analyzedFlags, 7)
+    assert.equal(triage.incidentGroups, 5)
+    assert.deepEqual(triage.byLane, { access_check: 1, tool_contract: 2, human_review: 2 })
+    assert.deepEqual(triage.preview.find(g => g.flag === latest), { flag: latest, member: dibs, tool: 'team.consult', lane: 'tool_contract', flagCount: 2 })
+    assert.doesNotMatch(JSON.stringify(preview.data), /synthetic\/repo|Quote an exact passage/)
+    assert.deepEqual((await invoke(p, c, 'team.therapy_list', { triage: true })).data, preview.data)
+    assert.equal((await invoke(p, teammate, 'team.therapy_list', { triage: true })).outcome, 'denied')
+    assert.equal((await invoke(p, c, 'team.therapy_list', { triage: true, dismiss: [latest] })).outcome, 'denied')
+    assert.equal(model.calls.length, modelCalls)
+    assert.deepEqual(snapshot(), before)
     const applied = await therapyCommand(p, 'therapyApply', { session, proposal: pid(p, session) }, async () => { throw Error('unused') })
     assert.ok((applied as { version: number }).version > 0)
     assert.equal(String(p.one('select role from agents where id=?', dibs).role), alwaysFile)

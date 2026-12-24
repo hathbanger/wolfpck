@@ -166,18 +166,20 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     return { approved: match.who, waiting: people.filter((r) => r.request !== match.request) }
   }
 
-  function home(req: Req, res: Res) {
+  function home(req: Req, res: Res, _params: string[], url: URL) {
     const v = viewer(req)
     if (!v) return html(res, 200, (n) => signInScreen(n, { next: '/', providers: enabled() }))
     const owner = isOwner(v)
     const packs = packsOf(v)
     const pages = listPages().filter((p) => owner || (p.access.mode === 'signed-in' && canOpen(p, v, packs)))
+    const reviewPage = owner ? url.searchParams.get('reviewPage') : null
     const titles = new Map(pages.map((p) => [p.token, p.title]))
     html(res, 200, (n) => homeScreen(n, {
       viewer: v, owner, pages, now: Date.now(), watch: owner || visibleRooms(v).length > 0,
       counts: owner ? store.viewCounts() : {},
       opens: store.pageOpens(pages.map(page => page.token)),
-      requests: owner ? store.requests().map((r) => ({ ...r, title: titles.get(r.page) })) : [],
+      reviewPage: reviewPage !== null,
+      requests: owner ? store.requests(true,reviewPage).map((r) => ({ ...r, title: titles.get(r.page) })) : [],
       sessions: owner ? store.sessions().length : 0,
       dossier: !!dossierRoot && !!(personForViewer(dossierRoot, v) || owner && planProfile(dossierRoot,'',v,true).person),
     }))
@@ -342,7 +344,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     }]
   }
 
-  function gate(req: Req, res: Res, page: GatedPage, format: string, tags?:string): { viewer?: Viewer; badge?: (nonce: string) => string } | false {
+  function gate(req: Req, res: Res, page: GatedPage, format: string, tags?:string): { reviewReaders?: boolean; viewer?: Viewer; badge?: (nonce: string) => string } | false {
     if (page.access.mode === 'link') return {}
     const metadata=(doc:string)=>tags ? doc.replace(/<title>[\s\S]*?(?=<style nonce=)/,()=>tags+'\n') : doc
     const next = `/p/${page.token}`
@@ -363,7 +365,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     store.recordView(page.token, v)
     res.setHeader('cache-control', 'private, no-store')
     const nudge = nudgeFor(req, v, page)
-    return { viewer: v, badge: (nonce) => viewerBadge(nonce, v, next, nudge) }
+    return { reviewReaders:isOwner(v), viewer: v, badge: (nonce) => viewerBadge(nonce, v, next, nudge) }
   }
 
   const providerInput = z.object({

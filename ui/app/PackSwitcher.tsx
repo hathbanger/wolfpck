@@ -25,12 +25,23 @@ export function PackSwitcher({
   links: ConversationLinksState
   packList: PackDirectoryState
 }) {
-  const { packs, pack, loading, canCreatePack, page, closeTools, setInspected, E, data, Page } = shell
+  const { packs, pack, loading, canCreatePack, page, closeTools, setInspected, E, data, Page, lastOrdinaryPack } = shell
   const { enterCenter } = gate
   const { leftMenus } = menus
-  const { M, goWorkspace, selectPack } = navigation
+  const { M, goWorkspace, openCenterHome, selectPack } = navigation
   const { openWorkshop } = links
   const { refreshPackRail } = packList
+  function openSettings() {
+    if (!pack) {
+      const last = lastOrdinaryPack.current || localStorage.getItem('pack')
+      const id = (packs.find((p) => p.id === last) ?? packs[0]).id
+      selectPack(id, undefined, { pack: id, page: 'Settings', thread: '', maintenance: false })
+      return
+    }
+    closeTools()
+    setInspected('')
+    goWorkspace('Settings')
+  }
   return (
     <PacksColumn
       packs={packs}
@@ -40,22 +51,12 @@ export function PackSwitcher({
       resize={leftMenus.packs}
       create={canCreatePack ? () => M(newPackModal) : undefined}
       commandCenterOpen={page === 'Command Center'}
-      openCommandCenter={() =>
-        void enterCenter(() => {
-          closeTools()
-          setInspected('')
-          goWorkspace('Command Center')
-        })
-      }
+      openCommandCenter={() => void enterCenter(openCenterHome)}
       settingsOpen={page === 'Settings'}
       workshop={() => void openWorkshop().catch((e) => E(e.message))}
       workshopOpen={!!data?.workshop}
       workshopNews={data?.workshopNews ?? 0}
-      openSettings={() => {
-        closeTools()
-        setInspected('')
-        goWorkspace('Settings')
-      }}
+      openSettings={pack || packs.length ? openSettings : undefined}
       select={(id, notifications) => {
         if (id !== pack) {
           let resume: DesktopNavigation | undefined

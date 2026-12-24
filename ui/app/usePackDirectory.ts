@@ -35,6 +35,7 @@ export function usePackDirectory({
     T,
     E,
     page,
+    chatNavigation,
   } = shell
   const { lastRev, transcript, refresh, request, maintenance } = feed
   const { selectPack } = navigation
@@ -60,19 +61,37 @@ export function usePackDirectory({
   }, [applyPackDirectory])
   const initialDirectory = useRef(true)
   async function directory() {
+    const navigated = chatNavigation.current
+    const canRestore = () =>
+      !active.current &&
+      chatNavigation.current === navigated &&
+      (initialDirectory.current || route.current.page !== 'Command Center')
     try {
       const read = ++packDirectoryReads.current.started
       const ps = await api.command('packs')
       applyPackDirectory(read, ps)
-      if (active.current) return
+      if (!canRestore()) return
       const system = await api.command('workshopInfo').catch(() => null)
-      if (active.current) return
+      if (!canRestore()) return
       const resume: DesktopNavigation | undefined = api.maintenanceStorage?.('readNavigation')
-      const lastPack = resume?.pack ?? localStorage.getItem('pack')
+      const lastPack = resume?.pack || localStorage.getItem('pack')
       const firstOpen = initialDirectory.current
       initialDirectory.current = false
-      if (firstOpen && localSetup && !lastPack && !ps.length && !system?.id && route.current.page === 'Command Center')
+      if (
+        firstOpen &&
+        localSetup &&
+        !lastPack &&
+        !ps.length &&
+        !system?.id &&
+        route.current.page === 'Command Center'
+      ) {
         Page('Chats')
+        return
+      }
+      if (currentCenterAccess.current.home && (resume?.page ?? route.current.page) === 'Command Center') {
+        Page('Command Center')
+        return
+      }
       if (lastPack === commandCenterPack) {
         if (api.connectionStatus && !browser && !currentCenterAccess.current.chief) {
           // Do not mistake an unverified paired role for a confirmed downgrade.
@@ -83,7 +102,12 @@ export function usePackDirectory({
         if (currentCenterAccess.current.chief) {
           // A transient read failure must not replace the saved Chief destination.
           const center = await api.command('commandCenter')
-          if (center?.chief && !active.current && currentCenterAccess.current.chief) {
+          if (
+            center?.chief &&
+            !active.current &&
+            chatNavigation.current === navigated &&
+            currentCenterAccess.current.chief
+          ) {
             selectPack(center.chief.pack, 'initial', resume?.pack === center.chief.pack ? resume : undefined)
             return
           }
@@ -91,17 +115,11 @@ export function usePackDirectory({
       }
       const initialPack =
         system?.id === lastPack ? system.id : (ps.find((p: Row) => p.id === lastPack)?.id ?? ps[0]?.id ?? system?.id)
-      if (initialPack && !active.current) {
+      if (initialPack && !active.current && chatNavigation.current === navigated) {
         const allowed =
           resume &&
           resume.pack === initialPack &&
-          [
-            'Chats',
-            'Dashboard',
-            'Pack notifications',
-            'Issues',
-            ...(currentCenterAccess.current.home ? ['Command Center'] : []),
-          ].includes(resume.page)
+          ['Chats', 'Dashboard', 'Pack notifications', 'Issues'].includes(resume.page)
         selectPack(initialPack, 'initial', allowed ? resume : undefined)
       }
     } finally {

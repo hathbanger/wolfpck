@@ -1,5 +1,19 @@
 import Foundation
 
+public struct MobileChatActivity: Decodable, Sendable {
+    private struct Chat: Decodable, Hashable, Sendable {
+        let pack: String
+        let thread: String
+    }
+
+    private let activeChats: Set<Chat>
+
+    public func isWorking(_ target: CommandCenterHome.Target?) -> Bool {
+        guard let target else { return false }
+        return activeChats.contains(.init(pack: target.pack, thread: target.thread))
+    }
+}
+
 /// A lightweight directory for the iPhone's Chats screen. Known conversations
 /// may open from a scoped read-only preview while the live snapshot refreshes.
 public struct MobileNavigation: Codable, Sendable {

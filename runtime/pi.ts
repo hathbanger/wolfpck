@@ -21,11 +21,16 @@ import type { Binding } from './providers.ts'
 import { catalogModel, catalogProvider, isTokenPassModel } from './token-pass.ts'
 import { lightOutputLimit, localModelCapabilities, managedOutputLimit, piReasoningEfforts, providerRequestTimeout, readModelRequest, requireLocalVision } from './providers.ts'
 import type { ChatImage } from './chat-uploads.ts'
-export type PiInput = {
+import { isZaiCodingPlanModel, matchesZaiEnrollment, type ZaiCredentialVersion, type ZaiEnrollmentEvidence, zaiCodingPlanProvider, zaiPiProvider } from './zai-coding-plan.ts'
+type InternalPiInput = {
   dir: string
   cwd?: string
   file?: string
-  binding: Binding
+  // Z.ai is internal-only until credential enrollment and ingress are gated.
+  binding: Binding | (Omit<Binding, 'provider'> & { provider: typeof zaiCodingPlanProvider })
+  // Host-provided metadata only. Never accept this callback from a client.
+  // The eventual broker must also enforce the version at credential use.
+  zaiEnrollment?: () => { actual: ZaiCredentialVersion; verified?: ZaiEnrollmentEvidence } | undefined
   instructions: string
   prompt: string
   images?: ChatImage[]
@@ -35,8 +40,30 @@ export type PiInput = {
   signal?: AbortSignal
   opened?: (file: string, id: string) => void
 }
-export async function runPi(input: PiInput) {
+export type PiInput = Omit<InternalPiInput, 'binding' | 'zaiEnrollment'> & { binding: Binding }
+
+export function runPi(input: PiInput) {
+  return runManagedPi(input)
+}
+
+// Deliberately separate from Engine.runModel and the public binding schema.
+export function runZaiCodingPlanPi(input: InternalPiInput & {
+  binding: Omit<Binding, 'provider'> & { provider: typeof zaiCodingPlanProvider }
+}) {
+  return runManagedPi(input)
+}
+
+async function runManagedPi(input: InternalPiInput) {
   const { dir, cwd = dir, binding } = input
+  if (binding.provider === zaiCodingPlanProvider && !isZaiCodingPlanModel(binding.model))
+    throw Error('Model is not supported on the Z.ai Personal Coding Plan route')
+  function requireEnrollment() {
+    if (binding.provider !== zaiCodingPlanProvider) return
+    const enrollment = input.zaiEnrollment?.()
+    if (!enrollment || !matchesZaiEnrollment(enrollment.actual, enrollment.verified))
+      throw Error('Verified Personal Coding Plan enrollment required')
+  }
+  requireEnrollment()
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const token = randomUUID()
   const suffix = {
@@ -44,6 +71,7 @@ export async function runPi(input: PiInput) {
     anthropic: '/v1/messages',
     openrouter: '/chat/completions',
     'vercel-token-pass': '/chat/completions',
+    [zaiCodingPlanProvider]: '/chat/completions',
     ollama: '/chat/completions',
   }[binding.provider]
   let failure = ''
@@ -59,6 +87,7 @@ export async function runPi(input: PiInput) {
     try {
       const body = await readModelRequest(req, 2097152)
       input.signal?.throwIfAborted()
+      requireEnrollment()
       const reply = await input.request(body)
       const cost = binding.provider === 'openrouter' ? streamedCost(reply.content) : undefined
       if (cost !== undefined) reported = (reported ?? 0) + cost
@@ -86,7 +115,9 @@ export async function runPi(input: PiInput) {
     const baseUrl =
       'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/' + token
     if (binding.provider === 'vercel-token-pass' && !isTokenPassModel(binding.model)) throw Error('This model is outside the Token Pass catalog.')
-    const existing = runtime.getModel(catalogProvider(binding.provider), catalogModel(binding.provider, binding.model))
+    const existing = binding.provider === zaiCodingPlanProvider
+      ? runtime.getModel(zaiPiProvider, binding.model)
+      : runtime.getModel(catalogProvider(binding.provider), catalogModel(binding.provider, binding.model))
     const local = binding.provider === 'ollama'
       ? await localModelCapabilities(binding.model).catch(() => undefined) : undefined
     if (!existing && binding.provider !== 'ollama')
@@ -133,7 +164,7 @@ export async function runPi(input: PiInput) {
     const model = runtime.getModel(route, binding.model)!
     if (model.baseUrl !== baseUrl) throw Error('Unbrokered model endpoint')
     const settings = SettingsManager.inMemory({
-      retry: { enabled: false, provider: { maxRetries: 0, timeoutMs: providerRequestTimeout(binding.provider) + 10_000 } },
+      retry: { enabled: false, provider: { maxRetries: 0, timeoutMs: (binding.provider === zaiCodingPlanProvider ? 90_000 : providerRequestTimeout(binding.provider)) + 10_000 } },
       compaction: { enabled: !!(existing || local), reserveTokens: Math.min(maxTokens, Math.floor(contextWindow / 4)),
         keepRecentTokens: Math.min(12_000, Math.floor(contextWindow / 2)) },
       cacheWarming: 'off',

@@ -100,6 +100,7 @@ button svg,
   grid-template-rows: 100%;
   overflow: hidden;
 }
+.app.command-center-home { grid-template-columns: minmax(0, 1fr); }
 .app:has(> .rail-wide) {
   --rail-width: var(--expanded-chat-width, 196px);
 }
