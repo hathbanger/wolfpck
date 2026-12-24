@@ -394,6 +394,8 @@ export async function recordUse(inv: InvokeState) {
     d.category + ' · ' + (t.startsWith('memory.') && t !== 'memory.search' ? 'Memory saved' : 'Completed')
 }
 
+const assignsWork = (input: unknown) => (input as Row)?.mode === 'assign' || (input as Row)?.background === true
+
 export function explainFailure(inv: InvokeState, e: unknown) {
   const { p, c, key, input, signal, result, tool: t } = inv
   const ended =
@@ -459,6 +461,20 @@ export function explainFailure(inv: InvokeState, e: unknown) {
         c.session,
       )
   }
+  // A refused assignment is remembered so the turn cannot end as completed with no work handed out.
+  if (
+    t === 'team.consult' &&
+    result.outcome === 'denied' &&
+    inv.deniedReason !== 'context' &&
+    c.actor === 'agent' &&
+    assignsWork(input)
+  )
+    p.run(
+      "update segments set manifest=json_set(manifest,'$.refusedAssignment',?) where id=? and thread=?",
+      result.summary,
+      c.run,
+      c.session,
+    )
   if (result.outcome === 'stale' && recordSourceFailure(p, c, key, t, e))
     result.summary +=
       ' To wait for this approved homebase, use team.ask_owner with sourceBlocker set to this invocation ID.'
@@ -502,6 +518,9 @@ export function settleInvocation(inv: InvokeState) {
       t,
       inv.integrationRevision,
     )
+  // A later segment of the same task still sees that work was handed out.
+  if (t === 'team.consult' && result.outcome === 'ok' && c.actor === 'agent' && assignsWork(input))
+    p.run("update segments set manifest=json_set(manifest,'$.assigned',1) where id=? and thread=?", c.run, c.session)
   if (inv.sentryWrite)
     p.run(
       "update kit_receipts set result=? where kind='sentry.mcp' and member=? and session=? and root=? and token=?",

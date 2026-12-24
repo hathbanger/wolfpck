@@ -191,7 +191,8 @@ export function chatOutcome(id: string, view: ChatView): { code: number; text?: 
   if (task) {
     if (task.state === 'waiting_for_user' || task.pendingInput)
       return { code: exitCodes.waiting, text: `Waiting for your answer on ${task.id}. Run wolfpackctl answer.` }
-    if (failed.includes(task.state)) return { code: exitCodes.failed, text: `The request ended ${task.state.replaceAll('_', ' ')}: ${task.displayTitle ?? task.title}` }
+    if (failed.includes(task.state) || (task.state === 'blocked' && !((task.openWork ?? 0) > 0)))
+      return { code: exitCodes.failed, text: `The request ended ${task.state.replaceAll('_', ' ')}: ${task.displayTitle ?? task.title}` }
     if (task.state !== 'completed' || task.deliveryState === 'waiting' || (task.openWork ?? 0) > 0) return
     if (task.deliveryState === 'blocked' || task.deliveryState === 'unverified')
       return { code: exitCodes.undelivered, text: `The work finished but its delivery is ${task.deliveryState}${task.deliveryDetail ? ': ' + task.deliveryDetail : '.'}` }

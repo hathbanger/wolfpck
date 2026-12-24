@@ -360,6 +360,25 @@ export function settleTurn(
       p.finish(t, 'blocked')
       return
     }
+    const refused =
+      !ch.peer && !t.parent && goalForTask(p, t.id)?.state !== 'done'
+        ? p.rows(
+            `select json_extract(manifest,'$.refusedAssignment') reason from segments
+              where task=? and json_extract(manifest,'$.refusedAssignment') is not null
+                and not exists(select 1 from segments where task=? and json_extract(manifest,'$.assigned') is not null)
+              order by rowid desc limit 1`,
+            t.id,
+            t.id,
+          )[0]
+        : undefined
+    if (refused) {
+      const { name } = p.one('select name from agents where id=?', t.owner)
+      p.event(t.thread, t.id, 'system', 'error', {
+        text: `Blocked: ${name} was not permitted to assign work (team.consult), so nothing was assigned. ${refused.reason}`,
+      })
+      p.finish(t, 'blocked')
+      return
+    }
     p.finish(t, ch.peer && t.parent && !consultation ? 'review_pending' : finishOwnerGoalTurn(p, t.id))
   })
 }
