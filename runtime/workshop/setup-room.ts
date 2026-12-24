@@ -9,6 +9,7 @@ import { digest } from '../page-identity.ts'
 import { remotePathAllowed } from '../path-policy.ts'
 import { bindingSchema } from '../binding.ts'
 import { portableRecoveryPolicy } from '../subscription-recovery.ts'
+import { newPackModels } from '../model-usage.ts'
 import type { Pack } from '../store.ts'
 import type { Row } from '../toolkit/contracts.ts'
 import { recordWorkshopBuild, workshopAlpha } from './alpha.ts'
@@ -133,7 +134,26 @@ const agentName = (identity: AgentIdentity) => {
 }
 const planOf = ({ plan }: Row) => (plan ? (JSON.parse(plan) as SetupPlan) : null)
 const projectOf = (room: Row): Project => JSON.parse(room.project)
-const planVersion = (room: Row) => digest('setup-plan', room.plan, projectOf(room).folder ?? '')
+const planVersion = (room: Row, models: CrewModel[]) =>
+  digest('setup-plan', room.plan, projectOf(room).folder ?? '', models)
+
+export type CrewModel = { provider: string; model: string; use: 'main' | 'other' | 'backup' }
+
+/** What approving a plan gives the crew: the Alpha’s model and its backup order. */
+function crewSetup(w: Pack) {
+  const alpha = workshopAlpha(w)
+  const binding = bindingSchema.parse(JSON.parse(w.one('select binding from threads where id=?', alpha.thread).binding))
+  const recovery = portableRecoveryPolicy(w, alpha.member, binding)
+  const listed = new Map<string, CrewModel>()
+  const order = [binding, ...(recovery?.chat ?? []), ...(recovery?.work ?? [])]
+  for (const [rank, choice] of order.entries())
+    for (const [index, model] of newPackModels(choice).entries()) {
+      const key = choice.provider + ' ' + model
+      const use = rank ? 'backup' : index ? 'other' : 'main'
+      if (!listed.has(key)) listed.set(key, { provider: choice.provider, model, use })
+    }
+  return { binding, recovery, models: [...listed.values()] }
+}
 
 function post(w: Pack, room: string, author: string, text: string, request: string = randomUUID(), answered = 1) {
   w.run(
@@ -192,6 +212,7 @@ export function setupRoomView(w: Pack | undefined, base?: string) {
   const identity: AgentIdentity | undefined = room.identity ? JSON.parse(room.identity) : undefined
   const url = `${base?.replace(/\/$/, '')}/setup/${room.id}`
   const waiting = unanswered(w, room.id).length > 0
+  const models = room.plan ? crewSetup(w).models : []
   return {
     open: true as const,
     ...(unavailable && { unavailable }),
@@ -213,7 +234,8 @@ export function setupRoomView(w: Pack | undefined, base?: string) {
     replying: waiting && room.tries < attempts,
     stuck: waiting && room.tries >= attempts,
     plan: planOf(room),
-    version: room.plan ? planVersion(room) : null,
+    models,
+    version: room.plan ? planVersion(room, models) : null,
     building: !!room.building && !room.pack,
     pack: room.pack as string | null,
     thread: room.thread as string | null,
@@ -314,11 +336,14 @@ function openRoom(w: Pack) {
 }
 
 async function build(w: Pack, id: string, version: string) {
+  let crew: ReturnType<typeof crewSetup> | undefined
   const plan = w.tx(() => {
     const room = roomFor(w, id)
     if (room.pack) return
     if (!room.plan) throw Error('There is no plan to approve yet.')
-    if (planVersion(room) !== version) throw Error('The plan changed. Read it again before you approve it.')
+    crew = crewSetup(w)
+    if (planVersion(room, crew.models) !== version)
+      throw Error('The plan changed. Read it again before you approve it.')
     if (room.building && room.building > Date.now() - stalledBuild) throw Error('This Pack is already being built.')
     w.run('update setup_rooms set building=? where id=?', Date.now(), id)
     return JSON.parse(room.plan) as SetupPlan
@@ -326,17 +351,14 @@ async function build(w: Pack, id: string, version: string) {
   if (!plan) return
   try {
     const { folder } = projectOf(roomFor(w, id))
-    const alpha = workshopAlpha(w)
-    const binding = bindingSchema.parse(
-      JSON.parse(w.one('select binding from threads where id=?', alpha.thread).binding),
-    )
+    const { binding, recovery } = crew!
     const homebase = folder ? checkedFolder(folder) : onboardHomebase(plan.product, plan.brief).homebase
     const built = await onboardBuild({
       product: plan.product,
       homebase,
       crew: plan.crew,
       binding,
-      recovery: portableRecoveryPolicy(w, alpha.member, binding),
+      recovery,
       ...(folder && { brief: plan.brief, briefOverFile: true }),
     })
     w.tx(() => {

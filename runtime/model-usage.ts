@@ -245,6 +245,20 @@ const lightKey = (provider: string) => 'light-model:' + provider
 const defaultLight: Record<string, string> = { ollama: 'llama3.2:3b', 'codex-account': 'gpt-6-luna' }
 const routineModels: Record<string, string> = { 'gpt-6.2-sol': 'gpt-6.2-astra' }
 
+export function defaultChatModel(provider: string): string | undefined {
+  if (provider === 'codex-account') return 'gpt-6.2-sol'
+  return provider === 'ollama' || provider === 'codex-local' ? 'llama3.2:3b' : undefined
+}
+
+/** Every model a wolf on this binding can pick by itself in a new Pack, its own model first. */
+export function newPackModels({ provider, model }: { provider: string; model: string }): string[] {
+  const chat = process.env.WOLFPACK_CONVERSATION_MODEL || defaultChatModel(provider)
+  const models = [model, chat, defaultLight[provider]].flatMap((m) =>
+    m ? [m, ...(routineModels[m] ? [routineModels[m]] : [])] : [],
+  )
+  return [...new Set(models)]
+}
+
 export function lightModelSetting(p: Pack, provider: string): string | undefined {
   return p.rows('select value from owner_inputs where key=?', lightKey(provider))[0]?.value
 }

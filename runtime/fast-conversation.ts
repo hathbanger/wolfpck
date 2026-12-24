@@ -3,7 +3,7 @@ import type { CopiedChatQuote } from './issue-chat-context.ts'
 import { mentionedPeople } from './people.ts'
 import { join } from 'node:path'
 import { guidanceContext, type learnedGuidance } from './workshop/memory-reviews.ts'
-import { lightModelSetting, metered } from './model-usage.ts'
+import { defaultChatModel, lightModelSetting, metered } from './model-usage.ts'
 import { ownerConversationReplyStyle, conversationMode, isPersonalAgentChat } from './conversation-profile.ts'
 import { conversationInspector, inspectAction } from './conversation-inspection.ts'
 import { packResidentContext } from './pack-resident.ts'
@@ -513,12 +513,7 @@ async function selectBinding(p: Pack, member: string, existing: Binding) {
     (process.env.WOLFPACK_CONVERSATION_MODEL || undefined)
   const local =
     existing.provider === 'ollama' || existing.provider === 'codex-local'
-  const defaultModel =
-    existing.provider === 'codex-account'
-      ? 'gpt-6.2-sol'
-      : local
-        ? 'llama3.2:3b'
-        : undefined
+  const defaultModel = defaultChatModel(existing.provider)
   const light = override ? undefined : lightModelSetting(p, existing.provider)
   const candidate = override ?? light ?? defaultModel
   const chosen = override ? 'configured' : light ? 'light model' : undefined

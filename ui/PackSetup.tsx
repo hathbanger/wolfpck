@@ -5,6 +5,7 @@ import { api, type Row } from './cards'
 import { Button } from './Button'
 import { Dialog, Face } from './Chrome'
 import { Prose } from './WateringHole'
+import { sourceName } from './ModelPicker'
 import './pack-setup.css'
 
 export const newPackModal = 'Start a Pack'
@@ -199,6 +200,12 @@ function Talk({ room, run, busy }: Panel) {
   )
 }
 
+const modelUses = {
+  main: 'The crew’s main model',
+  other: 'May also be used for chats and lighter work',
+  backup: 'Backup if a usage limit is reached',
+}
+
 function Plan({ room, run, busy }: Panel) {
   const plan = room.plan!
   return (
@@ -217,6 +224,17 @@ function Plan({ room, run, busy }: Panel) {
             </li>
           ))}
         </ul>
+        <h3>Models and subscriptions</h3>
+        <ul>
+          {room.models.map(({ provider, model, use }) => (
+            <li key={`${provider} ${model}`}>
+              <strong>{model}</strong>
+              <p>Through {sourceName(provider)}</p>
+              <p className="setup-quiet">{modelUses[use]}</p>
+            </li>
+          ))}
+        </ul>
+        <p>Cost: unknown. Who pays: unknown. Usage limits may apply.</p>
         <h3>The brief</h3>
         <Prose text={plan.brief} />
       </div>
