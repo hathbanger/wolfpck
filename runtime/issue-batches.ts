@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { storedWorkspace } from './pack-config.ts'
 import type { Pack } from './store.ts'
 import { access, ownerPrincipal } from './toolkit/host.ts'
-import { KitError, type Row } from './toolkit/contracts.ts'
+import { KitError, scrub, type Row } from './toolkit/contracts.ts'
 import { projectLookup } from './toolkit/project.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { githubRepositoryApi, inspectPath } from './toolkit/github-repository.ts'
@@ -852,7 +852,9 @@ export async function refreshIssueBatch(
             adopted ? item.url : undefined)
           reason.set(item.url,detail ?? 'Waiting for '+pr.url+' to merge')
         } catch (error) {
-          reason.set(item.url,error instanceof KitError ? error.message : 'Could not queue '+pr.url+' for merge')
+          if (!(error instanceof KitError)) console.error('Could not queue '+pr.url+' for merge:',error)
+          reason.set(item.url,error instanceof KitError ? error.message
+            : 'Could not queue '+pr.url+' for merge: '+scrub(error instanceof Error ? error.message : String(error)).slice(0,200))
         }
       } else if (pr) reason.set(item.url,'Waiting for '+pr.url+' to merge')
       else if (serial && !item.worker) {

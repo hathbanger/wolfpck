@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { applyLegacySchema } from '../runtime/legacy-schema.ts'
 import { applyMigrations, migrationOrder, migrations, type Migration } from '../runtime/migrations.ts'
 import { Pack } from '../runtime/store.ts'
 
@@ -23,6 +25,27 @@ test('the numbered ladder is frozen: a new schema change is a named migration', 
   const names = Object.keys(migrations)
   assert.deepEqual(names, [...names].sort(), 'keep runtime/migrations.ts in alphabetical order')
   assert.deepEqual(migrationOrder(migrations).sort(), names)
+})
+
+test('a table added to the numbered ladder fails here, because Packs already at 98 would never get it', () => {
+  const p = Object.assign(Object.create(Pack.prototype), { db: new DatabaseSync(':memory:') }) as Pack
+  p.db.function('issue_builds_conflict', () => 0)
+  p.db.function('expired_task', () => 0)
+  p.db.function('context_expired', () => 0)
+  applyLegacySchema(p)
+  const shape = p
+    .rows("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name")
+    .map(({ name }) => name + '(' + p.rows('select name from pragma_table_info(?) order by name', name).map((c) => c.name).join() + ')')
+  p.db.close()
+  assert.equal(createHash('sha256').update(shape.join('\n')).digest('hex').slice(0, 16), 'c04f7b1fc9e12864',
+    'The tables made by legacy-schema.ts changed. Add an entry to runtime/migrations.ts instead, so existing Packs get it too.')
+})
+
+test('a Pack from before babysitting kept notification-only watches can still start a babysitter', (t) => {
+  const f = fixture(t)
+  f.p.db.exec("drop table watch_passive; delete from schema_migrations where name='watch-passive'")
+  const p = f.reopen()
+  assert.deepEqual(p.rows('select watch from watch_passive'), [])
 })
 
 test('a named migration runs once per Pack and survives reopening', (t) => {

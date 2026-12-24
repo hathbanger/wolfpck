@@ -55,6 +55,12 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('alter table kit_sources add column birth text')
     },
   },
+  'watch-passive': {
+    up(p) {
+      // Packs created on 24 December already have it from the numbered ladder.
+      p.db.exec('create table if not exists watch_passive(watch text primary key)')
+    },
+  },
   'watering-followups': {
     up(p) {
       p.db.exec(`create table watering_followups(request text primary key, page text not null references watering_holes, sender text not null,
