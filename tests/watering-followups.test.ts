@@ -3,6 +3,7 @@ import { randomUUID as uuid } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
 import { wateringHoleCommand } from '../runtime/watering-hole.ts'
+import { saveOwnerReportPage } from '../runtime/owner-report-page.ts'
 import { limits } from '../runtime/store.ts'
 import { tickFollowUps } from '../runtime/watering-followups.ts'
 import { assignmentOutcome } from '../server/pack-cli.ts'
@@ -130,4 +131,22 @@ test('a follow-up gives a job that used up its allowance a fresh one', (t) => {
   const root = f.p.one('select request_limit,budget_windows,ms from roots where id=?', f.lead.root)
   assert.equal(root.request_limit, null)
   assert.equal(root.budget_windows * limits.computeMs - root.ms, limits.computeMs)
+})
+
+test('a result saved to a private Page is returned in full to whoever sent the job, and to nobody else', (t) => {
+  const f = fixture(t)
+  const segment = uuid(),
+    source = f.p.one("select id from events where task=? and author='owner' order by rowid limit 1", f.task).id
+  f.p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", segment, f.lead.thread, f.task)
+  const lead = { id: f.lead.id, root: f.lead.root, thread: f.lead.thread, owner: f.lead.owner }
+  const page = saveOwnerReportPage(f.p, lead, segment, source, 'Do not merge. Line 32 is wrong.')!
+  f.p.event(f.lead.thread, f.task, f.lead.owner, 'text', {
+    text: `[Open the full result](#owner-page/${page})`,
+    ownerPage: page,
+  })
+  f.p.tx(() => f.p.finish(f.lead, 'completed'))
+  assert.equal(f.read().reply, 'Do not merge. Line 32 is wrong.')
+  assert.equal(f.read().resultPage, page)
+  assert.deepEqual(assignmentOutcome(f.read()), { code: 0 })
+  assert.throws(() => f.ctl({ action: 'read', task: f.task }, uuid()), /unavailable/)
 })

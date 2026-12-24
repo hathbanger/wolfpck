@@ -1,3 +1,4 @@
+import { readOwnerReportPage } from './owner-report-page.ts'
 import {createHash,randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import type {Pack} from './store.ts'
@@ -101,7 +102,7 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
     if (op.action==='read') {
       releaseNotes(p,op.task)
       const delivered=p.rows(`select d.task,d.event,d.revision,t.state,t.thread,t.owner,a.name agent,w.applied,w.revision currentRevision,
-          (select json_extract(e.body,'$.text') from events e where e.task=d.task and e.thread=t.thread and e.author=t.owner
+          (select json_object('text',json_extract(e.body,'$.text'),'page',json_extract(e.body,'$.ownerPage')) from events e where e.task=d.task and e.thread=t.thread and e.author=t.owner
             and e.kind='text' and e.rowid>(select rowid from events where id=d.event)
             and not exists(select 1 from hidden_messages m where m.event=e.id) order by rowid desc limit 1) reply
         from watering_deliveries d join tasks t on t.id=d.task join agents a on a.id=t.owner join conversation_work w on w.task=d.task
@@ -110,10 +111,13 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
         from watering_followups where task=? and page=? and sender=? order by rowid`,op.task,page,sender)
         .map(({error,...item})=>({...item,...(error && {error})}))
       if (!delivered && !held.length) throw Error('Assignment unavailable')
+      const said=delivered?.reply ? JSON.parse(delivered.reply) as {text:string|null;page:string|null} : undefined
+      const full=said?.page ? readOwnerReportPage(p,said.page) : undefined
+      if (delivered) delivered.reply=full?.task===op.task ? String(full!.result) : said?.text ?? null
       const {owner,...row}=delivered ?? {...p.one('select t.id task,t.state,t.thread,t.owner,a.name agent from tasks t join agents a on a.id=t.owner where t.id=?',op.task),reply:null}
       const ahead=workAhead(p,op.task)
       const notes=noteStates(p,op.task,page,sender)
-      return {alpha:name,...row,openWork:openWork(p,op.task),...(ahead && {ahead}),...(held.length && {followUps:held}),...(notes.length && {notes})}
+      return {alpha:name,...row,...(full?.task===op.task && {resultPage:said!.page}),openWork:openWork(p,op.task),...(ahead && {ahead}),...(held.length && {followUps:held}),...(notes.length && {notes})}
     }
     if (scrub(op.text)!==op.text) throw Error('Remove sensitive material before sending')
     const payload=createHash('sha256').update(JSON.stringify([op.as,op.text,op.action==='send' ? op.task : 'start:'+op.post,...(op.to ? [op.to.toLowerCase()] : [])])).digest('hex')
