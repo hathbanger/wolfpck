@@ -1,5 +1,6 @@
 import { connect, Offline } from './client.ts'
 import { openTerminal } from './app.ts'
+import { otherServerHint } from '../cli-root.ts'
 
 export async function startTerminal(root: string, pack?: string) {
   const connection = connect(root)
@@ -11,7 +12,8 @@ export async function startTerminal(root: string, pack?: string) {
       (error instanceof Error && (error.name === 'TypeError' || error.name === 'TimeoutError'))
     console.error(
       down
-        ? 'Wolfpack isn’t answering. Open the Wolfpack app, or start the server with `wolfpack install`, then try again.'
+        ? 'Wolfpack isn’t answering. Open the Wolfpack app, or start the server with `wolfpack install`, then try again.' +
+            otherServerHint(root)
         : error instanceof Error
           ? error.message
           : String(error),

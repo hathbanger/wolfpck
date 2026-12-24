@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { installLaunchAgent, installedRoot, requestSupervisedRestart } from './launch-agent.ts'
+import { cliRoot, otherServerHint, serving } from './cli-root.ts'
 import { supervisorLogs } from './cli-logs.ts'
 
 const help = `wolfpackctl: operate a running wolfpackd
@@ -196,7 +197,7 @@ if (!command && !values.help && process.stdin.isTTY && process.stdout.isTTY) {
     process.exit(1)
   }
   const { startTerminal } = await import('./tui/start.ts')
-  await startTerminal(resolve(values.root ?? installedRoot() ?? join(homedir(), '.wolfpack', 'server-root')), values.pack)
+  await startTerminal(cliRoot(values.root, false, { installed: installedRoot }), values.pack)
   process.exit(process.exitCode ?? 0)
 }
 if (values.help || !command) {
@@ -245,7 +246,7 @@ if (values['codex-account-home'] !== undefined && command !== 'install') {
   process.exit(1)
 }
 const output = (data: unknown, text: string) => console.log(values.json ? JSON.stringify(data) : text)
-const root = resolve(values.root ?? (command === 'install' || command === 'import' ? undefined : installedRoot()) ?? join(homedir(), '.wolfpack', 'server-root'))
+const root = cliRoot(values.root, command === 'install' || command === 'import', { installed: installedRoot })
 
 if (command === 'logs') {
   try {
@@ -342,9 +343,13 @@ if (command === 'rollback') {
     process.exit(1)
   }
 }
-if (!existsSync(infoFile)) {
-  console.error(`wolfpackd is not running for ${root}`)
-  process.exit(command === 'status' ? 3 : 1)
+if (!serving(root)) {
+  const elsewhere = otherServerHint(root, { installed: installedRoot })
+  // A record whose pid looks dead is still tried unless another server explains the mismatch.
+  if (!existsSync(infoFile) || elsewhere) {
+    console.error(`wolfpackd is not running for ${root}${elsewhere}`)
+    process.exit(command === 'status' ? 3 : 1)
+  }
 }
 const info = JSON.parse(readFileSync(infoFile, 'utf8'))
 const token = readFileSync(join(dir, 'control.token'), 'utf8').trim()

@@ -25,6 +25,8 @@ It is a client of wolfpackd (`server/tui/`): it reads `snapshot` and `history`, 
 ## Conventions
 
 - `--root <dir>` selects the server. Without it, `wolfpackctl` uses the root the loaded LaunchAgent serves, or `~/.wolfpack/server-root`. In tests, always pass a disposable root.
+- The `wolfpack` command bundled in `Wolfpack.app` takes `--root`, then `WOLFPACK_ROOT`, then the loaded LaunchAgent's root, then the desktop profile (`~/Library/Application Support/wolfpack-desktop`). `install` and `import` skip the LaunchAgent. If the chosen server is down, the error names any server running on the LaunchAgent, desktop or `~/.wolfpack/server-root` root.
+- Only the `curl -fsSL https://wolfpck.app/install | sh` installer puts `wolfpack` on your PATH (in `/usr/local/bin` or `~/.local/bin`). The disk image and `npm run mac:install` do not. Run `/Applications/Wolfpack.app/Contents/Resources/bin/wolfpack`, or link it yourself: `ln -sf /Applications/Wolfpack.app/Contents/Resources/bin/wolfpack /usr/local/bin/wolfpack`.
 - `--pack` and `--agent` accept a name (case-insensitive) or an id. An ambiguous name fails and lists the matching ids. The Workshop is not in `pack list`; `chat` finds it anyway.
 - A value of `@path` is read from that file and `@-` from stdin. `@@text` passes text that starts with `@`.
 - `--json` prints one JSON value per command, except `tasks --watch --json`, which prints one task per line. `run`, `snapshot` and `trace` always print JSON; `--json` makes it compact.
