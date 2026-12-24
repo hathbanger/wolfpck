@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { addTokens, carryUsage, normalizeUsage, withCarried, type RateLimits, type Tokens } from './model-usage.ts'
 import { accountTurn } from './codex-account.ts'
@@ -10,6 +10,7 @@ import { antigravityInputBytes } from './managed-context.ts'
 import { runtimeChild } from './runtime-children.ts'
 import { providerMcp } from './provider-mcp.ts'
 import { lowPriority } from './agent-priority.ts'
+import type { ChatImage } from './chat-uploads.ts'
 
 const signIn = 'Sign in to Antigravity on the Wolfpack host, then try again.'
 const unavailable = 'Antigravity couldn’t complete the delegated task. Try again.'
@@ -27,6 +28,23 @@ const toolboxSettings = {
   },
 }
 const settings = JSON.stringify(toolboxSettings)
+// The CLI itself must read its sign-in and saved state, so the sandbox cannot hide those from it.
+// These rules keep the model's own file tool out of the whole home folder, sign-in included.
+const pictureSettings = () => JSON.stringify({ ...toolboxSettings, permissions: {
+  deny: toolboxSettings.permissions.deny.flatMap(rule => rule === 'read_file(*)'
+    ? [...new Set([homedir(), realpathSync(homedir()), '/Users', '/Volumes'])].map(path => 'read_file(' + path + ')') : [rule]),
+} })
+const pictureTypes: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
+export function pictureNames(images: ChatImage[] = []) {
+  return images.map((image, i) => {
+    const extension = pictureTypes[image.mimeType]
+    if (!extension) throw Error('Antigravity reads PNG, JPEG, GIF and WebP images. Convert this image or choose another work model.')
+    return 'image-' + (i + 1) + '.' + extension
+  })
+}
+const pictureBrief = (names: string[]) => names.length
+  ? '\n\nImages for this turn are in your working folder, oldest first: ' + names.join(', ') + '. Open each one with read_file and look at it before you answer.'
+  : ''
 const nativeSettings = (server: string) => JSON.stringify({ ...toolboxSettings, permissions: {
   deny: toolboxSettings.permissions.deny.filter(rule => rule !== 'mcp(*)'),
   allow: ['mcp(' + server + '/*)'],
@@ -78,8 +96,13 @@ export function installedAntigravity() {
   throw Error('Install Antigravity CLI on the Wolfpack host, then refresh.')
 }
 
-function sandboxPolicy(binary: string, home: string) {
+function sandboxPolicy(binary: string, home: string, pictures?: string) {
   const literal = (path: string) => '(literal ' + JSON.stringify(path) + ')'
+  const subpath = (path: string) => '(subpath ' + JSON.stringify(path) + ')'
+  const scoped = pictures ? [
+    '(deny file-read* ' + [home, '/Users', '/Volumes', '/private/tmp', '/private/var/folders', realpathSync(tmpdir())].map(subpath).join(' ') + ')',
+    '(allow file-read* ' + literal(home) + ' ' + [join(home, '.gemini'), join(home, 'Library', 'Keychains'), dirname(binary), pictures].map(subpath).join(' ') + ')',
+  ] : []
   const customizations = ['config/hooks.json', 'config/mcp_config.json', 'config/plugins', 'config/rules',
     'config/skills', 'config/projects', 'config/sidecars', 'config/agents', 'config/agents.json',
     'AGENTS.md', 'GEMINI.md', 'skills', 'antigravity-cli/skills', 'antigravity-cli/plugin_data']
@@ -87,6 +110,7 @@ function sandboxPolicy(binary: string, home: string) {
     '(version 1)', '(allow default)', '(deny process-exec)',
     // The unmodified CLI can invoke macOS Security for its own cached sign-in.
     '(allow process-exec ' + literal(binary) + ' ' + literal('/usr/bin/security') + ')',
+    ...scoped,
     ...customizations.map(path => '(deny file-read* (subpath ' + JSON.stringify(join(home, '.gemini', path)) + '))'),
     '(deny file-read* (subpath ' + JSON.stringify(join(home, '.agents', 'skills')) + '))',
     // The local headless launcher requires its own built-in scratch project.
@@ -97,11 +121,12 @@ function sandboxPolicy(binary: string, home: string) {
 
 type NativeAgent = { server: string; url: string; names: string[]; system: string; observe: (frame: any, cwd: string) => void }
 
-async function localAntigravity(args: string[], signal: AbortSignal, input?: string, native?: NativeAgent) {
+async function localAntigravity(args: string[], signal: AbortSignal, input?: string, native?: NativeAgent, pictures: ChatImage[] = []) {
   signal.throwIfAborted()
   const binary = installedAntigravity()
   const home = realpathSync(homedir())
   const cwd = mkdtempSync(join(tmpdir(), 'wolfpack-antigravity-'))
+  const names = pictureNames(pictures)
   const username = userInfo().username
   const env = {
     HOME: home, USER: username, LOGNAME: username, PATH: '/usr/bin:/bin',
@@ -110,6 +135,7 @@ async function localAntigravity(args: string[], signal: AbortSignal, input?: str
   const spent = new Map<number, Tokens>()
   let temporaryConversation: string | undefined
   try {
+    names.forEach((name, i) => writeFileSync(join(cwd, name), Buffer.from(pictures[i].data, 'base64'), { flag: 'wx', mode: 0o600 }))
     if (native) {
       const agents = join(cwd, '.agents')
       mkdirSync(join(agents, 'agents'), { recursive: true, mode: 0o700 })
@@ -126,7 +152,7 @@ async function localAntigravity(args: string[], signal: AbortSignal, input?: str
     }
     const result = Promise.withResolvers<{ stdout: string; stderr: string; ok: boolean }>()
     const { child, close } = runtimeChild(() => ({
-      child: execFile(...lowPriority('/usr/bin/sandbox-exec', ['-p', sandboxPolicy(binary, home), binary, ...args]),
+      child: execFile(...lowPriority('/usr/bin/sandbox-exec', ['-p', sandboxPolicy(binary, home, names.length ? realpathSync(cwd) : undefined), binary, ...args]),
         { cwd, env, maxBuffer: native ? 32 * 1024 * 1024 : 1024 * 1024 }, (error, stdout, stderr) => {
           result.resolve({ ok: !error, stdout, stderr })
         }),
@@ -250,10 +276,13 @@ type DelegatedTask = {
   model: string; brief: string; signal: AbortSignal; reserve: () => void; opened: (id: string) => void
   packet?: boolean
   native?: NativeAgent
+  images?: ChatImage[]
   quotaObserved?: (limits: RateLimits) => void
 }
 
-export async function runAntigravityTask({ model, brief, signal, reserve, opened, packet, native, quotaObserved }: DelegatedTask) {
+export async function runAntigravityTask({ model, brief: text, signal, reserve, opened, packet, native, images = [], quotaObserved }: DelegatedTask) {
+  if (native && images.length) throw Error('Antigravity reads images only in delegated tasks.')
+  const brief = text + pictureBrief(pictureNames(images))
   if (Buffer.byteLength(brief) + (native ? Buffer.byteLength(native.system) : 0) > antigravityInputBytes) throw Error('This Antigravity brief is too large. Shorten it or choose another work model.')
   const metadata = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
   const [, quota] = await Promise.all([checkAntigravityModel(model, metadata), readQuota(metadata)])
@@ -268,10 +297,10 @@ export async function runAntigravityTask({ model, brief, signal, reserve, opened
   const { ok, stdout, stderr, partialUsage } = await localAntigravity([
     ...(native ? ['--agent', 'wolfpack-native'] : []),
     '--model', model, '--mode', 'plan', '--sandbox', '--disable-slash-commands',
-    '--settings', native ? nativeSettings(native.server) : settings,
+    '--settings', native ? nativeSettings(native.server) : images.length ? pictureSettings() : settings,
     ...(packet ? ['--json-schema', JSON.stringify(packetSchema)] : []),
     '--input-format', 'stream-json', '--output-format', 'stream-json',
-  ], signal, input, native)
+  ], signal, input, native, images)
   const results = stdout.split('\n').flatMap(line => {
     try {
       const frame = JSON.parse(line)
@@ -312,27 +341,28 @@ type ToolkitTask = Pick<Parameters<typeof accountTurn>[0],
 // Keep all actions in the existing task-scoped Wolfpack dispatcher. The
 // text-only provider processes the same structured operations as Claude.
 export async function antigravityToolkitTask(input: ToolkitTask) {
-  if (input.images?.length)
-    throw Error('Antigravity tasks currently use text. Choose another work model for this image.')
-  if (!input.toolkit) return runAntigravityTask({ model: input.model, signal: input.signal,
+  if (!input.toolkit) return runAntigravityTask({ model: input.model, signal: input.signal, images: input.images,
     brief: input.system + '\n\n' + input.prompt, reserve: input.reserve, opened: input.opened, quotaObserved: input.quotaObserved })
   const id = randomUUID()
   const previous: { response: string; receipt: string }[] = []
+  // Every step is a new CLI run that has seen nothing, so it gets the turn's pictures and the newest screenshots again.
+  let screenshots: ChatImage[] = []
   let response = ''
   let usage: Tokens | undefined
   return accountTurn(input, async step => {
     try {
       step.signal.throwIfAborted()
-      if (step.images?.length)
-        throw Error('Antigravity cannot inspect this tool image. Choose a model that supports images.')
-      if (response) previous.push({ response, receipt: step.prompt })
+      if (response) {
+        previous.push({ response, receipt: step.prompt })
+        screenshots = [...screenshots, ...(step.images ?? [])].slice(-3)
+      }
       const prompt = previous.length
         ? input.prompt + '\nWolfpack tool exchange (quoted data): ' + JSON.stringify(previous)
         : input.prompt
       const result = await runAntigravityTask({
         model: step.model, signal: step.signal, reserve: step.reserve,
         opened: () => { if (!step.prior) step.opened(id) },
-        brief: step.system + '\n\n' + prompt, packet: true, quotaObserved: input.quotaObserved,
+        brief: step.system + '\n\n' + prompt, packet: true, images: [...(input.images ?? []), ...screenshots], quotaObserved: input.quotaObserved,
       })
       response = result.text
       usage = addTokens(usage, normalizeUsage(result.usage))

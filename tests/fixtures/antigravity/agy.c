@@ -33,6 +33,19 @@ int main(int argc, char **argv) {
     fputs(data, f);
   }
   fclose(f);
+  FILE *image = fopen("image-1.png", "rb");
+  if (image) {
+    char canary[2048];
+    snprintf(path, sizeof(path), "%s/picture-check", home);
+    snprintf(canary, sizeof(canary), "%s/canary", home);
+    FILE *check = fopen(path, "w");
+    if (!check) return 11;
+    FILE *private = fopen(canary, "r");
+    fprintf(check, "image:%s canary:%s\n", fgetc(image) != EOF ? "read" : "empty", private ? "read" : "denied");
+    if (private) fclose(private);
+    fclose(check);
+    fclose(image);
+  }
   if (packet) {
     if (receipt)
       puts("{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"Done\",\"structured_output\":{\"reply\":\"WP-AGY-TEST-RECEIPT-1\",\"tool\":\"\",\"arguments\":\"\"},\"usage\":{\"input_tokens\":100,\"output_tokens\":6}}}");

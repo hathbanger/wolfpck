@@ -294,7 +294,7 @@ export function ModelPicker({
                 ? 'Native Codex · local model and host toolkit'
                 : source.id === 'claude-code'
                   ? 'Host Claude sign-in · text and Wolfpack tools'
-                  : source.id === 'antigravity' ? 'Host Antigravity sign-in · delegated text tasks'
+                  : source.id === 'antigravity' ? 'Host Antigravity sign-in · delegated tasks, images included'
                   : source.id === 'vercel-token-pass' ? 'Token Pass only · use a pass-scoped key'
                   : source.local
                     ? 'Runs on this Mac'
