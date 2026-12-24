@@ -227,6 +227,7 @@ export function WorkspacePages({
             key={pack}
             pack={pack}
             packs={packs}
+            faces={data?.agents ?? []}
             canManage={!connection.role || connection.role === 'admin'}
             openChats={(id) => (id ? nav(id) : goWorkspace('Chats'))}
           />

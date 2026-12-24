@@ -63,6 +63,8 @@ test('hosted room polls report actual assignment changes once and keep owner dec
     waiting.decisions.map((x: { text: string }) => x.text),
     [question],
   )
+  assert.equal(waiting.decisions[0].post, work.post)
+  assert.ok(waiting.activity.every((x: { post: string; at: number }) => x.post === work.post && x.at > 0))
   assert.deepEqual(await read(), waiting)
   const guestRead = await call({ action: 'read' }, guest)
   assert.equal(guestRead.wateringUpdates, undefined)

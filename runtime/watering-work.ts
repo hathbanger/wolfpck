@@ -134,11 +134,11 @@ export function roomOwnerUpdates(p: Pack, page: string) {
   const activity = p
     .rows(
       `with jobs as materialized (
-       select j.task, w.origin, t.thread, t.owner, j.instruction
+       select j.task, j.post, w.origin, t.thread, t.owner, j.instruction
        from watering_jobs j join conversation_work w on w.task=j.task join tasks t on t.id=j.task
        where j.page=?
      ), transitions as (
-       select e.seq, e.id, e.at, j.instruction, case e.kind
+       select e.seq, e.id, e.at, j.post, j.instruction, case e.kind
          when 'started' then 'Started work'
          when 'failed' then 'Work blocked. Review the assignment in the agent’s chat.'
          when 'interrupted' then coalesce(json_extract(e.payload,'$.detail'), 'Work interrupted')
@@ -155,11 +155,11 @@ export function roomOwnerUpdates(p: Pack, page: string) {
      select * from (
        select * from transitions
        union all
-       select 0, j.task||'/'||d.operation||'/'||d.state, d.updated, j.instruction,
+       select 0, j.task||'/'||d.operation||'/'||d.state, d.updated, j.post, j.instruction,
          case d.state when 'verified' then 'Verified result: ' else 'Work blocked: ' end || d.detail
        from jobs j join conversation_delivery_status d using(task) where d.state in ('verified','blocked')
        union all
-       select 0, l.id, l.updated, j.instruction,
+       select 0, l.id, l.updated, j.post, j.instruction,
          'Verified result: ' || coalesce(json_extract(l.body,'$.summary'), json_extract(l.body,'$.title'))
        from jobs j join live_messages l on l.anchor=j.origin and l.thread=j.thread and l.author=j.owner
        where l.source like 'work-proof/%' and json_extract(l.body,'$.status')='succeeded'
@@ -168,10 +168,16 @@ export function roomOwnerUpdates(p: Pack, page: string) {
       page,
     )
     .reverse()
-    .map(({ id, instruction, text }) => ({ id, assignment: clip(instruction, 100), text: clip(scrub(text), 360) }))
+    .map(({ id, at, post, instruction, text }) => ({
+      id: id as string,
+      at: at as number,
+      post: post as string,
+      assignment: clip(instruction, 100),
+      text: clip(scrub(text), 360),
+    }))
   const decisions = p
     .rows(
-      `select distinct coalesce(c.id,o.id) id, j.instruction,
+      `select distinct coalesce(c.id,o.id) id, j.post, j.instruction,
          coalesce(json_extract(c.scope,'$.question'), json_extract(e.body,'$.text'),
            'Review the pending ' || o.kind || ' approval.') text
      from watering_jobs j join tasks t on t.id=j.task join events e on e.task=t.id and e.thread=t.thread
@@ -183,8 +189,9 @@ export function roomOwnerUpdates(p: Pack, page: string) {
      order by e.rowid`,
       page,
     )
-    .map(({ id, instruction, text }) => ({
-      id,
+    .map(({ id, post, instruction, text }) => ({
+      id: id as string,
+      post: post as string,
       assignment: clip(instruction, 100),
       text: clip(scrub(text ?? 'Review the pending question.'), 1000),
     }))

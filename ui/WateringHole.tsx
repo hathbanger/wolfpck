@@ -1,13 +1,30 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Bot, Check, Droplets, Link2, Lock, MessageCircle, Pencil, Play, RefreshCw, Trash2, X } from 'lucide-react'
+import {
+  ArrowLeft,
+  Bot,
+  Check,
+  Droplets,
+  Link2,
+  Lock,
+  MessageCircle,
+  Play,
+  RefreshCw,
+  Settings2,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react'
+import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url'
 import type { wateringHoleView } from '../runtime/watering-manage'
 import { api, type Row } from './cards'
 import { Button } from './Button'
+import { Dialog, Face } from './Chrome'
 import { displayTime } from './display-time'
 import { ownerInput, setOwnerInput } from './owner-inputs'
 import { startVisibleRefresh } from './visible-interval'
+import { headline, topicGroups, topicState, type TopicState } from './watering-topics'
 import './watering-hole.css'
 
 type View = ReturnType<typeof wateringHoleView>
@@ -19,7 +36,20 @@ const speakerName = 'Pack owner'
 const draftKey = 'watering-hole-draft'
 const explain = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const markup = {
-  a: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  a: ({ href, children }: { href?: string; children?: ReactNode }) => {
+    if (!externalEvidenceUrl(href)) return <>{children}</>
+    const pull = children === href && href.match(/^https:\/\/github\.com\/[^/]+\/([^/]+)\/(?:pull|issues)\/(\d+)$/)
+    return (
+      <button
+        type="button"
+        className="hole-link"
+        title={href}
+        onClick={() => void api.command('openEvidenceLink', { url: href }).catch(() => undefined)}
+      >
+        {pull ? `${pull[1]} #${pull[2]}` : children}
+      </button>
+    )
+  },
   img: () => null,
 }
 const Prose = ({ text }: { text: string }) => (
@@ -157,32 +187,97 @@ function Setup({ view, run, busy, pack }: { view: View; run: Run; busy: boolean;
   )
 }
 
-function Work({ post, run, busy }: { post: Post; run: Run; busy: boolean }) {
-  const work = post.work as Row
+const workLabel: Record<string, string> = {
+  'waiting to start': 'Waiting to start',
+  'in progress': 'Working on it',
+  'waiting on the owner': 'Needs your answer',
+  done: 'Finished',
+  stopped: 'Stopped',
+}
+
+function Work({
+  post,
+  room,
+  run,
+  busy,
+  openHost,
+}: {
+  post: Post
+  room: OpenRoom
+  run: Run
+  busy: boolean
+  openHost: (thread?: string) => void
+}) {
+  const [starting, setStarting] = useState(false)
+  const work = post.work as Row | undefined
+  const canStart = post.answer && room.current && (!work || work.restart)
+  const decisions = room.updates.decisions.filter((item) => item.post === post.request)
+  const activity = room.updates.activity.filter((item) => item.post === post.request)
   return (
-    <section className="hole-work" aria-label="Work started from this message">
-      <header>
-        <strong>{work.agent}</strong>
-        <span data-status={work.status}>{work.status}</span>
-      </header>
-      <p>{work.instruction}</p>
-      {work.result && (
-        <details open={!work.shared}>
-          <summary>{work.shared ? 'Result · shared with the room' : 'Result · only you can see this'}</summary>
-          <Prose text={work.result} />
-        </details>
+    <aside className="hole-work" aria-label="Work from this topic">
+      <h2>Work</h2>
+      {decisions.map((item) => (
+        <div key={item.id} className="hole-decision">
+          <strong>Needs your answer</strong>
+          <p>{item.text}</p>
+          <Button variant="default" onClick={() => openHost(item.thread)}>
+            <MessageCircle aria-hidden="true" /> Answer in chat
+          </Button>
+        </div>
+      ))}
+      {work && (
+        <>
+          {!decisions.length && (
+            <p className="hole-status" data-state={topicState(post)}>
+              <strong>{workLabel[work.status] ?? work.status}</strong>
+              <span>{work.agent}</span>
+            </p>
+          )}
+          {work.result && (
+            <section className="hole-result" aria-label="Result">
+              <Prose text={work.result} />
+              <footer>
+                <span>{work.shared ? 'Everyone in the room can see this' : 'Only you can see this'}</span>
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    void run({ action: 'shareResult', task: work.task, version: work.shared ? null : work.version })
+                  }
+                >
+                  {work.shared ? 'Stop sharing' : 'Share with the room'}
+                </Button>
+              </footer>
+            </section>
+          )}
+          <details className="hole-brief">
+            <summary>What {work.agent} was asked to do</summary>
+            <Prose text={work.instruction} />
+          </details>
+          {activity.length > 0 && (
+            <ol className="hole-activity" aria-label="Progress">
+              {activity.map((item) => (
+                <li key={item.id}>
+                  {item.text}
+                  <time dateTime={new Date(item.at).toISOString()}>{displayTime(item.at)}</time>
+                </li>
+              ))}
+            </ol>
+          )}
+        </>
       )}
-      {work.result && (
-        <Button
-          disabled={busy}
-          onClick={() =>
-            void run({ action: 'shareResult', task: work.task, version: work.shared ? null : work.version })
-          }
-        >
-          {work.shared ? 'Stop sharing' : 'Share with the room'}
-        </Button>
+      {starting ? (
+        <StartWork post={post} room={room} run={run} busy={busy} close={() => setStarting(false)} />
+      ) : canStart ? (
+        <>
+          {!work && <p>Nothing started from this yet. Hand it to an agent and follow the work here.</p>}
+          <Button onClick={() => setStarting(true)}>
+            <Play aria-hidden="true" /> {work ? 'Start again' : 'Start work'}
+          </Button>
+        </>
+      ) : (
+        !work && <p>You can start work once there is a reply.</p>
       )}
-    </section>
+    </aside>
   )
 }
 
@@ -256,22 +351,43 @@ function StartWork({
   )
 }
 
-function Exchange({ post, room, run, busy }: { post: Post; room: OpenRoom; run: Run; busy: boolean }) {
-  const [starting, setStarting] = useState(false)
+function Asked({ text }: { text: string }) {
+  const [all, setAll] = useState(false)
+  const long = text.length > 420
+  return (
+    <div className="hole-asked" data-clipped={long && !all}>
+      <Prose text={text} />
+      {long && (
+        <button type="button" className="hole-link" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? 'Show less' : 'Show the whole message'}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function Reader({ post, room, run, busy, face }: { post: Post; room: OpenRoom; run: Run; busy: boolean; face?: Row }) {
   const speaker = speakerLabel(post.speaker)
   const draft = room.draft?.request === post.request ? room.draft?.text : ''
-  const work = post.work as Row | undefined
-  const canStart = post.answer && room.current && (!work || work.restart)
   return (
-    <article className="hole-exchange">
+    <article className="hole-topic">
       <header>
         <strong>{speaker.name}</strong>
         {speaker.note && <span>{speaker.note}</span>}
         <time dateTime={new Date(post.started).toISOString()}>{displayTime(post.started)}</time>
+        <Confirm
+          label="Remove"
+          question="Remove this message and its reply for everyone?"
+          busy={busy}
+          act={() => void run({ action: 'remove', post: post.request })}
+        />
       </header>
-      <Prose text={post.question} />
+      <Asked text={post.question} />
       <div className="hole-reply" aria-busy={post.state === 'waiting'}>
-        <strong>{post.author}</strong>
+        <header>
+          {face && <Face agent={face} />}
+          <strong>{post.author}</strong>
+        </header>
         {post.answer ? (
           <Prose text={post.answer} />
         ) : post.state === 'failed' ? (
@@ -287,25 +403,60 @@ function Exchange({ post, room, run, busy }: { post: Post; room: OpenRoom; run: 
           <p className="hole-thinking">Writing a reply…</p>
         )}
       </div>
-      {work && <Work post={post} run={run} busy={busy} />}
-      {starting ? (
-        <StartWork post={post} room={room} run={run} busy={busy} close={() => setStarting(false)} />
-      ) : (
-        <div className="hole-actions hole-tools">
-          {canStart && (
-            <Button variant="ghost" onClick={() => setStarting(true)}>
-              <Play aria-hidden="true" /> Start work from this
-            </Button>
-          )}
-          <Confirm
-            label="Remove"
-            question="Remove this message and its reply for everyone?"
-            busy={busy}
-            act={() => void run({ action: 'remove', post: post.request })}
-          />
-        </div>
-      )}
     </article>
+  )
+}
+
+function topicChip(post: Post, state: TopicState) {
+  if (post.state === 'waiting') return 'Writing a reply'
+  if (post.state === 'failed') return 'No reply'
+  const work = post.work as Row | undefined
+  if (work) return `${work.agent}: ${(workLabel[work.status] ?? work.status).toLowerCase()}`
+  return state === 'you' ? 'Needs your answer' : ''
+}
+
+function Topics({ room, current, open }: { room: OpenRoom; current?: string; open: (request: string) => void }) {
+  const decisions = room.updates.decisions.map((item) => item.post)
+  return (
+    <nav
+      className="hole-topics"
+      aria-label="Topics"
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        const rows = [...event.currentTarget.querySelectorAll('button')]
+        const next =
+          rows[rows.indexOf(document.activeElement as HTMLButtonElement) + (event.key === 'ArrowDown' ? 1 : -1)]
+        if (!next) return
+        event.preventDefault()
+        next.focus()
+      }}
+    >
+      {topicGroups(room.messages as Post[], decisions).map(({ label, topics }) => (
+        <section key={label}>
+          <h2>{label}</h2>
+          {topics.map(({ post, state }) => {
+            const chip = topicChip(post, state)
+            return (
+              <button
+                key={post.request}
+                type="button"
+                aria-current={post.request === current || undefined}
+                onClick={() => open(post.request)}
+              >
+                <strong>{headline(post.question, post.author)}</strong>
+                {post.answer && <span className="hole-gist">{headline(post.answer, post.author)}</span>}
+                <span className="hole-meta">
+                  {chip && <em data-state={state}>{chip}</em>}
+                  <span>
+                    {speakerLabel(post.speaker).name} · {displayTime(post.started)}
+                  </span>
+                </span>
+              </button>
+            )
+          })}
+        </section>
+      ))}
+    </nav>
   )
 }
 
@@ -344,7 +495,7 @@ function Composer({ room, pack, packs, run }: { room: OpenRoom; pack: string; pa
     >
       <textarea
         aria-label="Message the room"
-        placeholder="Message the room"
+        placeholder="Message the room to start a new topic"
         rows={2}
         maxLength={2000}
         value={text}
@@ -407,7 +558,6 @@ function People({ room, run, busy }: { room: OpenRoom; run: Run; busy: boolean }
   }
   return (
     <section>
-      <h2>Who can join</h2>
       <ul className="hole-people">
         <li>
           <Lock aria-hidden="true" />
@@ -482,59 +632,38 @@ function People({ room, run, busy }: { room: OpenRoom; run: Run; busy: boolean }
   )
 }
 
-function Details({ room, run, busy }: { room: OpenRoom; run: Run; busy: boolean }) {
-  const [editing, setEditing] = useState(false)
-  const [name, setName] = useState('')
-  const [about, setAbout] = useState('')
+function Details({ room, run, busy, done }: { room: OpenRoom; run: Run; busy: boolean; done: () => void }) {
+  const [name, setName] = useState(room.topic.name ?? '')
+  const [about, setAbout] = useState(room.topic.about ?? '')
   return (
     <section>
-      <h2>Room</h2>
-      {editing ? (
-        <form
-          className="hole-edit"
-          onSubmit={async (event) => {
-            event.preventDefault()
-            const topic = { ...(name.trim() && { name: name.trim() }), ...(about.trim() && { about: about.trim() }) }
-            if (await run({ action: 'edit', topic })) setEditing(false)
-          }}
-        >
-          <label>
-            Name
-            <input
-              autoFocus
-              value={name}
-              maxLength={60}
-              placeholder="Watering Hole"
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <label>
-            What is it for?
-            <textarea value={about} rows={3} maxLength={500} onChange={(event) => setAbout(event.target.value)} />
-          </label>
-          <div className="hole-actions">
-            <Button variant="default" disabled={busy}>
-              Save
-            </Button>
-            <Button type="button" variant="ghost" onClick={() => setEditing(false)}>
-              Cancel
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <>
-          <p>{room.topic.about ?? 'Add a purpose so the host and your guests know what this room is for.'}</p>
-          <Button
-            onClick={() => {
-              setName(room.topic.name ?? '')
-              setAbout(room.topic.about ?? '')
-              setEditing(true)
-            }}
-          >
-            <Pencil aria-hidden="true" /> Edit name and purpose
-          </Button>
-        </>
-      )}
+      <form
+        className="hole-edit"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          const topic = { ...(name.trim() && { name: name.trim() }), ...(about.trim() && { about: about.trim() }) }
+          if (await run({ action: 'edit', topic })) done()
+        }}
+      >
+        <label>
+          Name
+          <input
+            autoFocus
+            value={name}
+            maxLength={60}
+            placeholder="Watering Hole"
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        <label>
+          What is it for?
+          <textarea value={about} rows={3} maxLength={500} onChange={(event) => setAbout(event.target.value)} />
+          <small>{room.host} reads this before every reply.</small>
+        </label>
+        <Button variant="default" disabled={busy}>
+          Save
+        </Button>
+      </form>
       <Confirm
         label="Close room"
         question="Its link stops working and you can’t reopen this conversation. Work already started keeps going."
@@ -545,44 +674,16 @@ function Details({ room, run, busy }: { room: OpenRoom; run: Run; busy: boolean 
   )
 }
 
-function Progress({ room, openHost }: { room: OpenRoom; openHost: (thread?: string) => void }) {
-  const { decisions, activity } = room.updates
-  if (!decisions.length && !activity.length) return null
-  return (
-    <section>
-      <h2>Work from this room</h2>
-      {decisions.map((item) => (
-        <div key={item.id} className="hole-decision">
-          <strong>Needs your answer</strong>
-          <p>{item.text}</p>
-          <Button onClick={() => openHost(item.thread)}>
-            <MessageCircle aria-hidden="true" /> Answer in chat
-          </Button>
-        </div>
-      ))}
-      <ul className="hole-activity">
-        {activity
-          .slice(-6)
-          .reverse()
-          .map((item) => (
-            <li key={item.id}>
-              <strong>{item.assignment}</strong>
-              {item.text}
-            </li>
-          ))}
-      </ul>
-    </section>
-  )
-}
-
 export function WateringHole({
   pack,
   packs,
+  faces,
   canManage,
   openChats,
 }: {
   pack: string
   packs: Row[]
+  faces: Row[]
   canManage: boolean
   openChats: (thread?: string) => void
 }) {
@@ -591,22 +692,25 @@ export function WateringHole({
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
   const latest = useRef(0)
-  const log = useRef<HTMLDivElement>(null)
-  const pinned = useRef(true)
+  const [selected, setSelected] = useState('')
+  const [reading, setReading] = useState(false)
+  const [panel, setPanel] = useState<'people' | 'room'>()
   const load = useCallback(async () => {
     const ticket = ++latest.current
     try {
       const next: View = await api.command('wateringHoleView', { pack })
-      if (ticket !== latest.current) return
-      setView(next)
-      setError('')
+      if (ticket === latest.current) {
+        setView(next)
+        setError('')
+      }
+      return next
     } catch (error) {
       if (ticket === latest.current) setError(explain(error))
     }
   }, [pack])
   useEffect(() => {
     if (!canManage) return
-    const stop = startVisibleRefresh(load, 10_000, { pack, refreshOnWake: true })
+    const stop = startVisibleRefresh(async () => void (await load()), 10_000, { pack, refreshOnWake: true })
     return () => {
       latest.current++
       stop()
@@ -627,9 +731,12 @@ export function WateringHole({
       window.clearTimeout(timer)
     }
   }, [waiting, load])
+  const newest = view?.open ? (view.messages.at(-1)?.request as string | undefined) : undefined
+  const chosen = view?.open && view.messages.some((post) => post.request === selected)
+  // Hold the topic being read: a new message arrives in the list without replacing it.
   useEffect(() => {
-    if (log.current && pinned.current) log.current.scrollTop = log.current.scrollHeight
-  }, [view])
+    if (newest && !chosen) setSelected(newest)
+  }, [newest, chosen])
 
   const run: Run = async (operation, extra) => {
     setBusy(true)
@@ -641,8 +748,13 @@ export function WateringHole({
         ...(view?.open && { page: view.page }),
         ...extra,
       })
-      if (operation.action === 'say' || operation.action === 'consult') pinned.current = true
-      await load()
+      const next = await load()
+      if (next?.open && (operation.action === 'say' || operation.action === 'consult')) {
+        setSelected(String(next.messages.at(-1)?.request ?? ''))
+        setReading(true)
+      }
+      if (operation.action === 'close') setPanel(undefined)
+      if (operation.action === 'remove') setReading(false)
       return result ?? {}
     } catch (error) {
       setError(explain(error))
@@ -675,16 +787,20 @@ export function WateringHole({
       </>
     )
   const local = /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])[:/]|\/)/.test(view.url)
+  const people = view.guests.length + view.visitors.length
+  const post = (view.messages.find((item) => item.request === selected) ?? view.messages.at(-1)) as Post | undefined
   return (
-    <div className="hole">
+    <div className="hole" data-reading={reading}>
       <header className="hole-head">
-        <Droplets className="hole-mark" aria-hidden="true" />
         <div>
           <h1>{view.topic.name ?? 'Watering Hole'}</h1>
           <p>
-            Hosted by {view.host} · {view.hasReaders ? 'shared with guests' : 'only you so far'}
+            {view.topic.about ? `${view.topic.about} · ` : ''}Hosted by {view.host}
           </p>
         </div>
+        <Button onClick={() => setPanel('people')}>
+          <UserPlus aria-hidden="true" /> {people ? `People (${people + 1})` : 'Invite people'}
+        </Button>
         <Button
           onClick={async () => {
             try {
@@ -698,6 +814,9 @@ export function WateringHole({
         >
           {copied ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />} {copied ? 'Copied' : 'Copy link'}
         </Button>
+        <Button variant="ghost" onClick={() => setPanel('room')}>
+          <Settings2 aria-hidden="true" /> Room settings
+        </Button>
       </header>
       {alert}
       {!view.current && (
@@ -710,38 +829,63 @@ export function WateringHole({
           This link only works on this computer until your server has a public address.
         </p>
       )}
-      <div className="hole-body">
-        <main>
-          <div
-            className="hole-log"
-            ref={log}
-            role="log"
-            aria-label="Watering Hole conversation"
-            tabIndex={0}
-            onScroll={(event) => {
-              const box = event.currentTarget
-              pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 60
+      <div className="hole-body" data-empty={!post}>
+        {post && (
+          <Topics
+            room={view}
+            current={post.request}
+            open={(request) => {
+              setSelected(request)
+              setReading(true)
             }}
-          >
-            {view.messages.length ? (
-              view.messages.map((post) => (
-                <Exchange key={post.request} post={post as Post} room={view} run={run} busy={busy} />
-              ))
-            ) : (
-              <div className="hole-empty">
-                <strong>The room is quiet</strong>
-                <p>Say what you want to work out. {view.host} replies here, and so can another Pack’s Alpha.</p>
-              </div>
-            )}
-          </div>
+          />
+        )}
+        <main>
+          {post ? (
+            <div className="hole-reader" key={post.request} tabIndex={0} role="region" aria-label="Topic">
+              <Button className="hole-back" variant="ghost" onClick={() => setReading(false)}>
+                <ArrowLeft aria-hidden="true" /> All topics
+              </Button>
+              <Reader
+                post={post}
+                room={view}
+                run={run}
+                busy={busy}
+                face={faces.find((agent) => agent.name === post.author)}
+              />
+              <Work post={post} room={view} run={run} busy={busy} openHost={openChats} />
+            </div>
+          ) : (
+            <div className="hole-empty">
+              <strong>The room is quiet</strong>
+              <p>Say what you want to work out. {view.host} replies here, and so can another Pack’s Alpha.</p>
+            </div>
+          )}
           <Composer room={view} pack={pack} packs={packs.filter((other) => other.id !== pack)} run={run} />
         </main>
-        <aside aria-label="Room settings">
-          <Progress room={view} openHost={openChats} />
-          <People room={view} run={run} busy={busy} />
-          <Details room={view} run={run} busy={busy} />
-        </aside>
       </div>
+      {panel && (
+        <Dialog
+          label={panel === 'people' ? 'People' : 'Room settings'}
+          className="hole-dialog"
+          close={() => setPanel(undefined)}
+        >
+          <div className="modal hole-panel">
+            <header>
+              <h2>{panel === 'people' ? 'People' : 'Room settings'}</h2>
+              <Button variant="ghost" aria-label="Close" onClick={() => setPanel(undefined)}>
+                <X aria-hidden="true" />
+              </Button>
+            </header>
+            {alert}
+            {panel === 'people' ? (
+              <People room={view} run={run} busy={busy} />
+            ) : (
+              <Details room={view} run={run} busy={busy} done={() => setPanel(undefined)} />
+            )}
+          </div>
+        </Dialog>
+      )}
     </div>
   )
 }
