@@ -14,6 +14,7 @@
 [data-custom-palette] .composer {
   border-color: var(--line);
 }
-[data-custom-palette] :is(.rail-agent, .rail-tool).selected {
+[data-custom-palette] :is(.rail-agent, .rail-tool).selected,
+[data-custom-palette] .rail-councils.selected > summary {
   background: var(--hover);
 }

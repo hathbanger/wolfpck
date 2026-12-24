@@ -2301,15 +2301,17 @@ input[type='file'] {
 .path-picker-empty { padding: 12px; opacity: 0.7; }
 
 /* Only the active desktop Pack chat owns these surface tokens. */
-.pack-shell[data-pack-chat] > .packs-column,
-.pack-shell[data-pack-chat] > .app > :is(.rail, main) {
+/* A chosen palette owns the left sidebars; the Pack color tints them only without one. */
+:root:not([data-custom-palette]) .pack-shell[data-pack-chat] > .packs-column,
+:root:not([data-custom-palette]) .pack-shell[data-pack-chat] > .app > .rail,
+.pack-shell[data-pack-chat] > .app > main {
   --quiet: var(--pack-chat-quiet);
   --line: var(--pack-chat-line);
   --hover: var(--pack-chat-hover);
   --blue: var(--pack-chat-accent);
 }
-.pack-shell[data-pack-chat] > .packs-column,
-.pack-shell[data-pack-chat] > .app > .rail {
+:root:not([data-custom-palette]) .pack-shell[data-pack-chat] > .packs-column,
+:root:not([data-custom-palette]) .pack-shell[data-pack-chat] > .app > .rail {
   --rail: var(--pack-chat-menu);
 }
 .pack-shell[data-pack-chat] > .app > main {
