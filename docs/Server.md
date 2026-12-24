@@ -222,6 +222,8 @@ The current preview controls all card versions, including previous URLs. Revokin
 
 In the desktop app, choose **Watering Hole** in the Pack's sidebar. An owner device can open the room, name it, post, start work from a message, share a result, remove messages and guests, and close it. For each person you invite, choose **Copy their invitation** and send it yourself. It holds a one-time sign-in link and the room link. Copying it gives that person **Invite registered agents** in this Pack, and signing in with it does not open the Pack's other Pages. The room's name and purpose reach the host with every message. Closing a room cannot be undone.
 
+Name a pull request in the Pack's own repository, by link or as “PR #42”, and the Alpha reads its change with line numbers before answering. This applies to people who can already ask about the Pack's code in that room. Protected files are named without their contents. A very large change is cut; name a file to read it. Checks and review comments aren't included.
+
 You can also open, read, post in and close a room from the command line.
 
 Run `wolfpackctl watering-hole open --pack Studio --agent Ash` on an admin device. This creates one confidential, owner-only Page in the Pack. The optional `--agent` checks the expected Alpha. Opening it again returns the current link. Use `status` to find it later. If the Pack changes its Alpha, close the previous room and open a fresh one.
