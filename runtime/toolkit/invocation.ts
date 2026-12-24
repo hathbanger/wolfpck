@@ -5,7 +5,7 @@ import type { HandoffReason } from '../workshop/handoff-reasons.ts'
 import { recordConversationDelivery } from '../conversation-work.ts'
 import { recordAgentOperation, recordInvocationScope } from '../workshop/operational-feed.ts'
 import { recordSentryOutcomes, type SentryResolution } from '../pack-outcomes.ts'
-import { jobToolAllowance, jobToolkitCalls } from '../job-budget-renewals.ts'
+import { buildTurn, jobToolAllowance, jobToolkitCalls, takeLastAsk } from '../job-budget-renewals.ts'
 import { githubItemLink } from './evidence-url.ts'
 import { isCoding, config as codingConfig } from './coding/settings.ts'
 import { recordCareRead } from '../github-watches.ts'
@@ -136,13 +136,15 @@ export function checkToolBudget(inv: InvokeState, allowance: ReturnType<typeof j
   signal.throwIfAborted()
   if (
     (!t.startsWith('council.') || t === 'council.records' || t === 'council.convene') &&
-    jobToolkitCalls(p, c.root, allowance, c.council ? c.member : null) > settings.budget
+    jobToolkitCalls(p, c.root, allowance, c.council ? c.member : null, buildTurn(p, c.root, c.run)) > settings.budget
   ) {
+    if (t === 'team.ask_owner' && c.actor === 'agent' && takeLastAsk(p, c.root, c.run, allowance, inv.key)) return
     if (c.actor === 'agent')
       p.run(
-        `update segments set manifest=json_set(manifest,'$.jobToolkitLimit',1)
+        `update segments set manifest=json_set(manifest,'$.jobToolkitLimit',1,'$.jobToolkitAllowance',?)
         where id=? and exists(select 1 from tasks t where t.id=segments.task and t.root=?
           and t.thread=? and t.owner=? and t.state='running')`,
+        allowance,
         c.run,
         c.root,
         c.session,

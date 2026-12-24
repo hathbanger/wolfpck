@@ -7,6 +7,8 @@ import { obsoleteConversationAttempt, switchWaitingConversationWork } from '../c
 import { recordTaskInbox, supersededReview } from '../task-inbox.ts'
 import { finishBehaviorDecision, recordUnreportedCare } from '../apps/watch-care.ts'
 import { JobBudgetError } from '../store.ts'
+import { noticeToolLimit } from '../job-budget-renewals.ts'
+import { goalForTask } from '../durable-goals.ts'
 import { freshBuildAllowance } from '../group-room.ts'
 import { CodexRpcTimeout } from '../codex.ts'
 import { AccountDeadlineError, IncompleteAccountTurn } from '../account-errors.ts'
@@ -215,5 +217,17 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
           .filter(Boolean)
           .join(' '),
       })
+      // Posted last so it carries the recovery button. A model or provider limit keeps its own card.
+      const segment = p.rows('select id from segments where task=? order by rowid desc limit 1', t.id)[0]?.id
+      if (
+        segment &&
+        !budgetLimit &&
+        !providerLimit &&
+        !controller.signal.aborted &&
+        !ch.peer &&
+        !t.parent &&
+        goalForTask(p, t.id)?.state !== 'done'
+      )
+        noticeToolLimit(p, t, segment)
     })
 }

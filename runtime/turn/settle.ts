@@ -12,6 +12,7 @@ import { finishBehaviorDecision, recordUnreportedCare } from '../apps/watch-care
 import { stageDocument } from '../document-proposals.ts'
 import { chiefWorkerPages, deliverChiefOwnerReport } from '../goal-consultation.ts'
 import { replyActions } from '../reply-actions.ts'
+import { noticeToolLimit } from '../job-budget-renewals.ts'
 import { access } from '../toolkit/host.ts'
 import { randomUUID as uuid } from 'node:crypto'
 import { submittedWorkBrief } from '../work-brief.ts'
@@ -343,20 +344,7 @@ export function settleTurn(
               expires: Date.now() + 3600000,
             })
     }
-    if (
-      !ch.peer &&
-      !t.parent &&
-      goalForTask(p, t.id)?.state !== 'done' &&
-      p.rows(
-        `select 1 from segments
-          where id=? and json_extract(manifest,'$.jobToolkitLimit')=1`,
-        segment,
-      ).length
-    ) {
-      p.event(t.thread, t.id, 'system', 'error', {
-        toolBudgetLimit: true,
-        text: 'Toolkit allowance exhausted. Continue this task to use a fresh allowance.',
-      })
+    if (!ch.peer && !t.parent && goalForTask(p, t.id)?.state !== 'done' && noticeToolLimit(p, t, segment)) {
       p.finish(t, 'blocked')
       return
     }

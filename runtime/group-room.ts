@@ -542,7 +542,8 @@ function advanceRound(p: Pack, root: string): string | undefined {
   const r = p.rows('select * from group_rounds where root=?', root)[0]
   if (!r || r.state === 'done') return
   const plan: Step[] = r.plan ? JSON.parse(r.plan) : legacyPlan(p, r)
-  if (plan[r.next] && plan[r.next - 1]?.checkpoint && buildComplete(p, r.task)) {
+  const checked = plan[r.next - 1]?.checkpoint && p.one('select state from tasks where id=?', r.task).state === 'completed'
+  if (plan[r.next] && checked && buildComplete(p, r.task)) {
     p.run("update group_rounds set state='done' where root=?", root)
     buildMoment(p)
     return
@@ -590,9 +591,26 @@ function buildTurnInput(p: Pack, r: Record<string, any>, step: Step, agent: stri
 
 const finished = ['completed', 'failed', 'blocked', 'cancelled', 'interrupted']
 
+// A turn that only ran out of tool calls leaves the rest of the Build able to run.
+function ranOutOfToolCalls(p: Pack, task: string) {
+  const error = p.rows("select body from events where task=? and author='system' and kind='error' order by rowid desc limit 1", task)[0]
+  return !!error && JSON.parse(error.body).toolBudgetLimit === true
+}
+
 export function roundTick(p: Pack) {
-  for (const r of p.rows("select r.root,r.thread,r.kind,t.state,t.owner from group_rounds r join tasks t on t.id=r.task where r.state<>'done'")) {
+  for (const r of p.rows("select r.root,r.thread,r.kind,r.task,t.state,t.owner from group_rounds r join tasks t on t.id=r.task where r.state<>'done'")) {
     if (!finished.includes(r.state)) continue
+    if (r.state === 'blocked' && r.kind === 'build' && ranOutOfToolCalls(p, r.task)) {
+      p.tx(() => {
+        const who = names(p, [r.owner])[0]?.name ?? 'A member'
+        const limit = p.one('select budget from kit_settings').budget
+        const after = advanceRound(p, r.root)
+          ? 'The Build continues with the next turn.'
+          : 'That was the last turn. Send a new message to finish what is left.'
+        p.event(r.thread, null, 'system', 'outcome', { text: `${who}’s turn reached the tool-call limit (${limit} per Build turn), so its work may be unfinished. ${after}` })
+      })
+      continue
+    }
     if (r.state !== 'completed') {
       p.tx(() => {
         p.run("update group_rounds set state='done' where root=?", r.root)
