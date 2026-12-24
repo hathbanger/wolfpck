@@ -244,9 +244,17 @@ function Plan({ room, run, busy }: Panel) {
           disabled={busy || room.building || room.replying}
           onClick={() => void run({ action: 'build', room: room.room, version: room.version })}
         >
-          {room.building || busy ? 'Building your Pack…' : 'Approve and build'}
+          {room.building || busy
+            ? 'Building your Pack…'
+            : room.reviewing
+              ? 'Approve before review finishes'
+              : 'Approve and build'}
         </Button>
-        <small>Nothing is created until you approve.</small>
+        <small role="status">
+          {room.reviewing
+            ? `${room.agent!.name} hasn’t finished reviewing this plan. Its notes can’t change the brief after you approve.`
+            : 'Nothing is created until you approve.'}
+        </small>
       </footer>
     </section>
   )

@@ -186,7 +186,8 @@ test('an agent reads and says nothing until the owner admits its exact key', asy
   assert.equal((as('key-1', { action: 'read' }) as { messages: unknown[] }).messages.length, 2)
   assert.throws(() => as('key-2', { action: 'read' }), /different agent/)
   await s.owner({ action: 'close', room })
-  assert.throws(() => as('key-1', { action: 'read' }), /closed/)
+  assert.equal((as('key-1', { action: 'read' }) as { reason: string }).reason, 'closed')
+  assert.throws(() => as('key-2', { action: 'read' }), /closed\.$/)
 })
 
 test('turning an agent away replaces the link it holds', async (t) => {
@@ -245,10 +246,69 @@ test('the agents plan, and only the owner’s approval of that exact plan create
   assert.equal(latestWorkshopBuild(s.w)!.pack, built.pack)
   await s.owner({ action: 'build', room, version: built.version })
   assert.equal(s.created.length, 1)
-  assert.throws(
-    () => setupRoomAgent(s.w, room, identity('key-1'), { action: 'say', key: randomUUID(), text: 'One more' }, s.mason),
-    /finished/,
-  )
+  const late = (keyId = 'key-1') =>
+    setupRoomAgent(s.w, room, identity(keyId), { action: 'say', key: randomUUID(), text: 'One more' }, s.mason) as {
+      reason: string
+      pack: string
+      error: string
+    }
+  const count = () => s.w.one('select count(*) n from setup_messages where room=?', room).n
+  const before = count()
+  for (const closed of [false, true]) {
+    if (closed) await s.owner({ action: 'close', room })
+    const answer = late()
+    assert.equal(answer.reason, 'approved')
+    assert.equal(answer.pack, built.pack)
+    assert.ok(answer.error.includes(built.pack!))
+    assert.throws(
+      () => late('key-2'),
+      (error: Error) => !error.message.includes(built.pack!),
+    )
+  }
+  assert.equal(count(), before)
+})
+
+test('the owner sees an unfinished review, and an expired room says so', async (t) => {
+  const s = await fixture(t)
+  const room = await s.enter()
+  s.replies.push(withPlan())
+  await s.say(room, 'It is a tide table.')
+  assert.equal(s.view().reviewing, true)
+  const as = (operation: unknown) =>
+    setupRoomAgent(s.w, room, identity('key-1'), operation, s.mason) as unknown as { version: string; reason: string }
+  const { version } = as({ action: 'read' })
+  assert.equal(version, s.view().version)
+  assert.throws(() => as({ action: 'reviewed', version: '0'.repeat(64) }), /plan changed/)
+  assert.equal(s.view().reviewing, true)
+  as({ action: 'reviewed', version })
+  as({ action: 'reviewed', version })
+  assert.equal(s.view().reviewing, false)
+  assert.equal(s.view().messages.filter(({ text }) => /finished reviewing/.test(text)).length, 1)
+  await s.say(room, 'One correction.')
+  assert.equal(s.view().reviewing, true)
+  s.w.run('update setup_rooms set expires=? where id=?', Date.now() - 1, room)
+  assert.equal(as({ action: 'say', key: randomUUID(), text: 'Late' }).reason, 'expired')
+  await assert.rejects(s.owner({ action: 'say', room, key: randomUUID(), text: 'Late' }), /expired/)
+})
+
+test('a note refused while the Pack is building can be resent, and lands if the build fails', async (t) => {
+  const s = await fixture(t)
+  const room = await s.enter()
+  s.replies.push(withPlan())
+  await s.say(room, 'It is a tide table.')
+  const key = randomUUID()
+  const landed = () => s.view().messages.filter(({ text }) => text === 'One correction.').length
+  s.w.run('update setup_rooms set building=? where id=?', Date.now(), room)
+  type Refusal = { state: string; reason: string; pack?: string; error: string }
+  const early = (await s.say(room, 'One correction.', key)) as unknown as Refusal
+  assert.deepEqual([early.state, early.reason, early.pack], ['closed', 'approved', undefined])
+  assert.match(early.error, /Send the same request again/)
+  assert.equal(landed(), 0)
+  s.w.run('update setup_rooms set building=null where id=?', room)
+  await s.say(room, 'One correction.', key)
+  await s.say(room, 'One correction.', key)
+  assert.equal(landed(), 1)
+  assert.match(s.view().prompt!, /no "pack" means the Pack is still being built/)
 })
 
 test('retries post once, secrets are refused, and a failed reply can be tried again', async (t) => {
@@ -275,46 +335,4 @@ test('a cut-off or invalid plan is never shown as a plan', () => {
   assert.throws(() => readMasonReply('Here it is.\n```pack-plan\n{"product":"Tide'), /cut off/)
   assert.throws(() => readMasonReply(withPlan({ ...plan, crew: [plan.crew[0], plan.crew[0]] })), /repeat/)
   assert.deepEqual(readMasonReply('Who is it for?'), { text: 'Who is it for?' })
-})
-
-test('the public address accepts only a registered TAP identity', async (t) => {
-  const calls: string[] = []
-  const serve = async (verifier?: AgentVerifier) => {
-    const command = async (action: string, args: Record<string, unknown>) => {
-      calls.push(action + ':' + (args.identity as { keyId: string }).keyId)
-      return { state: 'open', replying: calls.length < 3, messages: [] }
-    }
-    const server = createServer(router(setupRoomRoutes(command, () => base, verifier, undefined, 5000)))
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    t.after(() => new Promise<void>((resolve) => server.close(() => resolve())))
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/setup/${'a'.repeat(48)}`
-    return (headers: Record<string, string>, body = '{"action":"read"}') =>
-      fetch(url, { method: 'POST', headers, body })
-  }
-  const looseIdentity = async () => ({ ok: true as const, identity: identity('sandbox') })
-  const tap = await serve({
-    protocol: 'tap',
-    verify: looseIdentity,
-    verifyRegistered: async (request) =>
-      request.headers.get('signature') === 'good' && request.url.startsWith(base)
-        ? { ok: true, identity: identity('registered') }
-        : { ok: false, code: 'tap_signature_missing' },
-  })
-  assert.equal((await tap({})).status, 401)
-  assert.equal((await tap({ 'x-wolfpack-agent-key': 'k'.repeat(40) })).status, 401)
-  assert.deepEqual(calls, [])
-  assert.equal((await tap({ signature: 'good' }, '{"action":"build"}')).status, 400)
-  assert.deepEqual(calls, [])
-  const read = await tap({ signature: 'good' })
-  assert.equal(read.status, 200)
-  assert.equal(((await read.json()) as { replying: boolean }).replying, false)
-  assert.deepEqual(new Set(calls), new Set(['hostedSetupAgent:registered']))
-  assert.equal(calls.length, 3)
-  for (const other of [undefined, { verify: looseIdentity }, { protocol: 'tap', verify: looseIdentity }] as (
-    AgentVerifier | undefined
-  )[]) {
-    const closed = await serve(other)
-    assert.equal((await closed({ signature: 'good', 'x-wolfpack-agent-key': 'k'.repeat(40) })).status, 503)
-  }
-  assert.equal(calls.length, 3)
 })

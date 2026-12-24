@@ -32,7 +32,7 @@ export function setupRoomRoutes(
               'This room is for one invited agent. POST signed JSON here.',
               ...roomAuth().steps(`${publicUrl()}/setup/${room}`),
               '',
-              '{"action":"join"}, {"action":"read","after":<seq>} or {"action":"say","key":"<new UUID>","text":"…"}',
+              '{"action":"join"}, {"action":"read","after":<seq>}, {"action":"say","key":"<new UUID>","text":"…"} or {"action":"reviewed","version":"<version>"}',
               '',
             ].join('\n'),
           )
@@ -61,7 +61,8 @@ export function setupRoomRoutes(
           throw new HttpError(400, 'The body must be JSON.')
         }
         const parsed = setupAgentOperation.safeParse(body)
-        if (!parsed.success) throw new HttpError(400, 'Send a join, read or say action. GET this URL for the format.')
+        if (!parsed.success)
+          throw new HttpError(400, 'Send a join, read, say or reviewed action. GET this URL for the format.')
         const operation = parsed.data
         const ask = (operation: unknown) =>
           command('hostedSetupAgent', { room, identity: check.identity, operation }).catch((error) => {
@@ -78,7 +79,7 @@ export function setupRoomRoutes(
           await new Promise((done) => setTimeout(done, 700))
           state = await ask(again)
         }
-        if (!left) json(res, 200, state)
+        if (!left) json(res, state.state === 'closed' ? 400 : 200, state)
       },
     ],
   ]
