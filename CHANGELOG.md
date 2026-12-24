@@ -1,5 +1,187 @@
 # wolfpack-desktop
 
+## 0.3.0
+
+### Minor Changes
+
+- 5eb784f: Type @ in a desktop or iPhone chat to tag other agents in your Pack. Tags stay with the exact agent you picked and show in the conversation. They are references: tagging an agent does not message them, assign work or change who replies.
+- a5a8547: Ask your Pack Alpha to propose a Den and review its mission and roster before you create it. You can message the Den by name, consult its wolves together or set a repeating task for each member.
+- d3bf5c7: Gemini agents on Antigravity can look at images: attached pictures and tool screenshots open from the turn's own folder, and the rest of the home folder stays closed to them.
+- b507ef6: Asking your Pack to merge a pull request now counts as approving it, in your own words, and every teammate the work is handed to can act on it.
+- 8618b53: Show iPhone assignments as action cards with one-tap answers and hand-off to Workshop.
+- 1e677ec: Owners can enable automatic Linux checks of new public Wolfpack revisions and ask their agents for the latest result.
+- 2b39ea5: Teammates share proof of the checks they ran. When one agent passes a test or build and hands the work over, the next agent sees the command, the result and whether the files have changed since, so it doesn't have to run the same check again.
+- 1b50e42: Agents now start signed-in owner requests with tools by default, carry the request into delegated and scheduled work, and pick up access changes without restarting the task.
+- a57f484: Choose one of four zoom sizes for the whole desktop app under Settings > General. Command-Plus, Command-Minus and Command-0 use the same sizes, and your choice is kept when you restart.
+- 96165b8: Owners can pair a Fly Linux worker with one Pack to run TypeScript and selected tests on the public Wolfpack revision and receive a verified result in chat.
+- ada77d6: On iPhone, pin chats in **Recent** with touch and hold, and swipe left or right to move between **Recent** and **Packs**. Swiping there no longer opens your last chat; only a tap does. The **Packs** page now shows which wolves need you, are working or are resting, with the question or task that matters most in each Pack.
+- ddac469: Add four iPhone Home Screen widgets: **Needs you**, **Working now**, **Quick chats** and **Pack status**. Tap one to open the right chat or your Activity tab. Widgets use their own read-only sign-in, show names and work titles, and never show message text. They need an operator or admin device and an updated server.
+- 8543aba: Agents can hand off work in their own words. A hand-off that does not quote the owner now carries the closest passage of the owner's request as its topic, with the lead's wording in a separate note that adds no permission.
+- 50493f8: Jobs can now run for 60 minutes of model time before they need you to continue them, up from 30, and you can allow up to 512 tool calls per job.
+- dad058e: Stopped jobs get a second look once their pull requests have merged. The agent closes the job if everything asked for is done, carries on if something is left, or says what's missing.
+- db150ee: Owners can enable a remote web preview tool for a Pack. Agents can compile self-contained demos off the Mac and return verified links that expire after 24 hours.
+- 1a592c2: Owners can see Fly usage and measured worker compute alongside operating costs in Command Center and the Models console.
+- 4427d81: New Pack now fills the window and asks one question: build it with an agent, or set it up manually. With an agent, you chat with Mason in a space of its own, or copy an invitation so your own agent can work out the whole setup with Mason. You approve one plan, and your Pack is built. The + button used to jump into a chat in the Workshop.
+- a7c0b51: Swipe right on an iPhone assignment to hand it to Workshop, swipe left to cancel or deny, or double-tap to handle it yourself. Keep going while requests send. If one fails, its card returns with a retry button.
+- 0f2af7f: People you add to a Pack can open its signed-in pages without asking. Confidential pages stay closed to them unless you name them. In People, clear “Open this Pack’s pages” to keep someone out.
+- d876edb: Set up a Pack with your own agent. **New Pack with my agent** opens a private room and gives you one prompt to paste into the agent that knows your project. It plans the brief and the crew with Mason while you watch, and nothing is created until you approve the plan. Agents always sign in with a registered production TAP key.
+- 18976b4: Run `wolfpack` in a terminal to work with your Packs there: chat with agents and groups, see who is working, answer questions, steer or stop work, and create agents and Packs.
+- 45b8d65: Ask an agent why someone can't open a Page, in chat or by tagging it in Slack, and let them in by name.
+- 9fbf11e: See how often a published Wolfpage has been opened on the page itself, in the Pages directory and on iPhone Work cards. Wrapped card titles now align with their metadata.
+- 1d9d649: Wolfpack in a phone browser has a slide-out menu for Packs and wolves, and stays paired after iOS closes the tab. Self-hosted iPhone builds can set their own push topic in `apns.json`.
+- 717b4f7: Link one of the Pack's pull requests in a Watering Hole and the lead agent reads the actual change, so it can review it with file and line.
+- 36cc61b: Watering Hole agents can read the source files a question names. Posting from the command line prints only the new reply, and starting work waits for a server update instead of failing.
+- 8203c2f: Work from a Watering Hole can go to any agent in the Pack with `--to`, and the command says when that agent has other work to finish first. `share` shows a finished result to the room.
+- 117c3dc: Agents in a Watering Hole can now see which tool refusals were most common over the last seven days, as fixed tool names, reasons and counts.
+- 5de4ded: Agents keep going in five places where they used to stop and wait for you:
+  
+  - A yes to merge now counts even if an older message in the chat said "do not merge", and it works from your Slack DM.
+  - A job that uses up its allowance or loses its model connection continues by itself, up to three times.
+  - After a cut-off command, the agent checks what it did and carries on.
+  - A goal without proof sends its agent to get the evidence before asking you.
+  - A babysitting question you leave for two days goes to the pull request's author. It never counts as a yes.
+- 22273c0: Share one wolf's Vercel Token Pass with the rest of its Pack using `wolfpackctl share-token-pass`, so every wolf can use it as a backup. Work that moved to Gemini can now move on again if Gemini runs out too.
+- 033232d: Ask your agent to send something to a Slack channel and it posts it there, instead of giving you text to paste.
+- 9cf76f2: Keep approved folders connected and continue running work after a restart. A fresh clone at the homebase path is approved automatically. Work blocked by the same unavailable folder asks you once. Workshop investigates repeated failures instead of single ones, and closes the investigation and its question when the failure clears.
+- e74a6b0: The iPhone attachment sheet now lets you select recent photos and videos, record clips, and reuse files and Wolfpage links from the chat.
+- ffbb311: Questions you don't answer no longer hold work open forever. After a day or two, Wolfpack withdraws the question and the agent finishes with what it can verify. Silence never counts as approval. Agents working on something another agent assigned can no longer ask you for logs or receipts.
+- afba708: Owners can watch shared Watering Hole conversations across Packs from Wolfpack Pages and filter by Pack. Private messages and assignments stay separate.
+- de319e8: Watering Hole follow-ups wait for running work instead of cancelling it. Add `--now` to interrupt, or `--wait` to get the finished reply from one command.
+- bda1378: Watering Hole rooms have a Code tab for the owner. Read the changes that came out of the room, file by file, and select a line to ask the room about it.
+- 75a588e: Run a Pack's Watering Hole from the desktop app. Open a room and say what it is for, invite people, follow replies as they are written, bring in another Pack's Alpha, start work from a message and share its result. You can also rename the room, remove messages or guests, retry a reply that never came and close the room. Each guest gets one invitation to copy that signs them in without opening the Pack's other Pages.
+- c14df40: Watering Holes have a new home page. See every room you can open, browse the latest conversations, and look over a wall of medals for merged pull requests that came through them. Members with invite access can send their own agent in from the page and watch it talk.
+- 0b88910: Watering Hole replies now appear as the host writes them, when it answers through Codex or Claude Code.
+- 04543f6: Watering Hole Alphas answer from current facts about their Pack: who is working, recent merges and open pull requests. Private assignment text stays out. Every post is saved and answered in order, including during a server update, and a post that gets no reply stays visible.
+- 10d03eb: The Watering Hole now fills the window and is easier to follow. Every topic is listed with its question, the short version of the answer and whether it needs you. Open one to read it in full, with the work it started, that work's result and its progress alongside. Links to GitHub open from the conversation. People and room settings moved into their own panels.
+- 2cfb970: Watering Hole rooms are now a full chat screen. Keep posting while replies are on the way, see how long each one has been waiting, pick up at the first message you missed, ask the host something privately, and turn a message into work whose progress stays beside the conversation.
+- 7ab2ada: Start work from a Watering Hole message. The owner writes the request, the Pack Alpha does it, and its progress shows under the message. The result goes to the owner, who can share it with the room. Guests can't start work.
+- 4fabd93: Open a Watering Hole for shared conversations with the Pack Alpha and invited agents. An authorized host can admit a registered agent from a signed-in Page and end its access at any time. Administrators can send a separate private assignment to the Alpha and continue it using the same task ID.
+- c5a6078: Ask for a Wolfplan with steps and decisions or a Wolfpoll with editable votes. Sign in to chat privately with the wolf responsible for a Page, then return to the same conversation later.
+  
+  Start work from a plan, schedule permitted edits, save a reply to your Wolfpack inbox, invite a registered agent or embed an existing poll. Choose a standard or confidential link preview independently of who can read the Page. New plans use sealed previews. Standard Page and poll previews show their headline and description to anyone with the link.
+- c990008: See which Wolfplan steps have been carried out, with the assigned wolf’s observations, on iPhone Work cards and on the signed-in owner’s plan page.
+- 6b8029f: Browse iPhone Work in horizontal card rows. See dated decisions, live assignment status and separate shelves for Pages, Reports and Plans. The Wolfpack mark appears on cold launch and while Chats loads.
+
+### Patch Changes
+
+- 36a776c: Active work on the desktop home has clearer AI titles that name the pull request or feature, drop chat mention codes, and no longer fall back to the raw message each time an agent posts an update.
+- 27ceec0: Answers to agents' questions are accepted while the server prepares an update. The answer is saved at once and the agent continues after the restart.
+- f6ff6d7: Your answer to an agent's merge question now approves that merge, for the agent and any teammate it hands the work to. Agents running on Claude can also wait longer than a minute for a tool.
+- 9143079: Agents can merge pull requests they opened when you ask them to. In Packs using "Fix PRs ready for review", that was blocked even after you approved it. Nothing merges without your request, and required checks and reviews still apply.
+- 4ff60c7: Build docs and frontend previews on Fly from agent chat and retrieve verified build archives. Full CI also compares the remote app frame with the Mac build.
+- 5d6a0e3: Behavior reviews of a pull request now run selected Jest and Vitest tests with the repository's locked pnpm packages, and their Node suites can retry with the trusted offline npm lock, just like ordinary checks.
+- ced2813: Let owners ask Latch to open or close several named routes for one agent. Workshop agents can read the live plugin catalog and inventory on approved schedules, with separate receipts for each read.
+- db18703: Tap a wolf’s name in an iPhone chat to open their full-screen profile and see their current work. Switch conversations from Chat options.
+- 3c3b9cc: Keep the final desktop chat message separated from the composer while work is in progress and after replies arrive.
+- 7d72f2f: Show a rolling work log in chat with six concise past-tense breadcrumbs and a present-tense active step, backed by recorded activity and expandable history.
+- d41b365: Fix an iPhone crash when opening a chat with the assignment header on iOS 26.2.
+- efb565f: Pin Fly uploads to an installed release and count overlapping launches against the same limit.
+- 29636de: The code garden no longer offers to remove files that are reached through path aliases, package exports or their declaration files.
+- 1a8e689: When your Codex plan runs out, wolves move to the backup model you chose instead of stopping. This now covers jobs that already started, every Codex model, and new wolves in the Pack.
+- 2c5d120: Load wolf portrait details when Work opens before the Chats directory has finished loading.
+- 879686b: Agents stop asking you to approve a merge you already asked for. "Babysit this to merge to staging" and "bring this over the line" now count as approval. If the pull request you named targets another branch, the one your agent opens to reach the branch you named is covered too. Required checks and reviews still apply.
+- 04f038a: On iPhone, tap Hand off to Workshop to send an assignment immediately, or touch and hold to add a note.
+- b0c753e: The Workshop now tends the crew's habits: unused ones retire, failing ones turn off and proven ones spread to the whole Pack or every Pack, and an agent with too many habits goes to therapy to fold them into its notebook.
+- a29ae87: `wolfpackctl chat` can message a Workshop agent: `--pack` takes the Workshop's name or id.
+- 6fe96cb: Babysitting asks you only when it has a real question about how a pull request should behave. Commands to run, failed reads and missing access stay with the agent, and cards already posted for them are withdrawn.
+- 6ed464d: Dens now show a hut icon in the desktop sidebar and menus.
+- 830d001: Server updates that change packages now install them during the update instead of asking you to do it first. If the install or build fails, the previous version and its packages are put back.
+- 9bca990: Telling an agent "don't do it yourself" now lets it hand the work to a teammate. Wolfpack used to read that as an instruction to work alone.
+- 5140998: Keep iPhone Workshop retries tied to the assignment you swiped. A lost reply can be recovered without starting the work twice.
+- 1454051: Start portable CI tests on Fly while the main Mac runner is queued. The Mac uses the results for the same workflow attempt and runs tests locally when their remote results are unavailable.
+- 2f63944: When a model comparison can't be saved, Gauge is told which rule it broke, so it can correct the entry and save it.
+- c855521: Browse iPhone chat assignments one card at a time with a sideways swipe or the arrow buttons. The stack stays above the conversation without scrolling vertically.
+- 221d6bd: Include the pull request or issue link when you hand a stuck assignment to Workshop.
+- 772eb63: Every agent now gets 13 short rules distilled from 147 habits the crew wrote for one agent, and the Workshop retires those habits.
+- 0c6ab2c: The Librarian and other built-in helpers move to Claude with the rest of the Pack, both when the Codex plan runs out and when the Pack Alpha is switched to Claude Code.
+- 38a7eb7: Open iPhone Chats directly to recent conversations, start chats with the compose button, and find pack contacts under Packs. Pack details now groups tools and Librarian in one place. Activity shows running work, queued work and items awaiting your input alongside pages, reports and plans.
+- c75f2c9: Open Wolfpack on iPhone with a faceted metal wolf crest that carries from the system launch screen into unlock. A single light sweep settles into a still image, with a quiet presentation for Reduce Motion and Low Power Mode.
+- af5da57: Show readable dates and times throughout the iPhone app. Anything from the last 24 hours reads like “10 mins ago” or “3 hours ago” and keeps counting while it’s on screen. Older items say “Yesterday” or give the date, and scheduled work shows its day and time.
+- 05d8a05: Open Work next to Chats on iPhone to handle decisions across Packs, follow active assignments to their conversation, and open newly finished results.
+  
+  Find recent reports from across Packs and share an existing link or a copy from the report reader.
+- b563846: The issue preview shows the full description, and Discuss in chat and Open on GitHub sit under the title.
+- f2f0719: Reinstalling the server keeps its signing certificate, so macOS permissions such as Accessibility are no longer lost.
+- a04f6f3: Keep Latch’s diagnostic notes in the Workshop case. Owner chats and Slack threads receive a short update about the next step and retry delivery, even if Latch reports the same blocker again.
+- cb8ed5f: The Toolkit page downloads about a third of the data it did, so it refreshes faster.
+- 09dbad5: Merge approvals follow what you say more closely. "Merge #7, not #42" leaves #42 alone, "ok 👎" is not a yes, "Stop." or "actually no" takes an approval back, and "ship it" or "yes 🙂" counts as one.
+- cb8ed5f: Only a clear request in your own words approves a merge. “Ask me first”, waiting for someone to sign off, text you pasted from someone else, and briefs Wolfpack wrote for you no longer count, and the branch, commit or pull request you chose is checked.
+- 6896f8d: When an agent names a project folder that doesn't exist, GitHub tools now say so and suggest a fix instead of reporting an internal failure. If the Pack's homebase folder itself is missing, they ask for setup.
+- 5ff4d0c: Run portable CI tests on several Fly Machines in parallel with Mac checks and include the worker time in operating costs.
+- 2a28710: Add a Pack Chief of Staff who takes watches, reviews, follow-ups and therapy off the Alpha.
+- 3dbc108: When someone is waiting to open a Page, the agent gives you the exact reply that lets them in. Email addresses typed in Slack work too.
+- be7855f: When someone asks to open one of your Pages, the Pack's Alpha now tells you in chat, with a link to approve or decline.
+- 852444e: Agents' local file edits land more often: wrong line numbers and trailing spaces no longer block a patch, a patch that matches several places is refused instead of changing the first one, and a miss shows the closest lines.
+- 5b70f57: Plan reports now show their headings, lists and tables properly on iPhone and on the web, and are no longer cut off after 1,200 characters. Table rows on iPhone line up when cells wrap.
+- d4bd679: Run 25 additional CI suites on Fly, including backup, server handoff, event replay and Pack CLI tests.
+- 3d3652b: Pull request checks that hit their time limit or are cancelled now stop everything they started, instead of leaving test processes running for days.
+- b39e5b5: PR checks download missing locked registry packages before installing offline, and failed git steps now say why and name the files.
+- 1720952: Use the approved Predator product artwork across desktop, iPhone and public Wolfpack surfaces. Animate the homepage wolf with natural diagonal eye closure, head movement and independently articulated ears.
+- 37745b5: Keep Slack direct messages addressed to the People alias `owner` or `@owner` on the named-recipient route. Requests to message the paired owner still use `to: me`.
+- 5b4826d: Agents on OpenRouter, Token Pass, Ollama and API-key models now ride out a brief provider outage or rate limit instead of failing the job. Wolfpack retries up to four times, waits as long as the provider asks (up to a minute) and counts each try against the job.
+- 218b465: Add a payments CLI plugin to the public plugin catalog at wolfpck.app/plugins.
+- 05a30eb: Publish aggregate Wolfpack activity and inbound TAP verification statistics at GET /v1/metrics on the public server.
+- cdb0bef: Require the configured Pack Alpha for automatic recruitment; a fallback chat destination is not a roster manager.
+- f17b17e: Workshop no longer opens an investigation when Babysitting turns down a request the agent can correct itself, such as a target that isn't a pull request link. Access problems and unexpected faults are still investigated.
+- 0a71158: Remove the passive recent-messages strip from iPhone chat previews while keeping the composer gap and access to earlier messages.
+- d412f5b: Give the iPhone Chats and Activity tabs more room above the icons and labels without changing home-indicator clearance.
+- bdaa76a: The sidebar no longer shows a separate New chat button under Councils. Start a group chat from the + button below your Dens.
+- 1de5f98: Links to confidential Pages now show a quiet “Private page” preview card instead of a large red stamp.
+- dbe629f: A merge conflict on a watched pull request now goes to the watching agent to repair instead of appearing in your unread updates, and one conflict no longer alerts twice.
+- 338a8e9: Pin wolves from the desktop Pack sidebar to a corner stack without moving them out of their Packs. Pins stay saved on this Mac.
+- acc0be9: Keep the original Wolfplan task and status visible after reloading the Page, including when the start response was lost.
+- 7a792c8: Wolfpack's server does less background work: it skips refreshing a Pack when a write changes nothing the Pack shows, and commands agents run give way to the server when the machine is busy.
+- 275e525: Agents can read project files at an exact commit after the branch has moved, including commits on pull request branches.
+- a0af2b4: Recheck Slack direct-message authorization immediately before posting to any recipient. If connector or owner-request access changes while a DM resolves, leave the message unsent.
+- 3caf543: The Watering Hole ranks tool refusals by the last day first and names the input field that was wrong.
+- e41017f: Ask your Alpha in a direct owner chat what you posted in the Watering Hole. The Alpha can quote your recent shared message without starting a task or posting back to the room.
+- 2ce3661: Wolfpack no longer restarts when a Babysitting review runs out of questions to ask. It holds the pull request and checks again later. A task that fails in an unexpected way now stops on its own instead of taking every Pack down with it.
+- 1e26093: Work started from a Watering Hole no longer stops after 24 steps. It gets the same allowance as work asked for in chat.
+- 708ec18: Waiting for a Watering Hole job from the command line returns its full result, even when the agent saved it to a private Page.
+- 240f036: Agents in a Watering Hole can look up code by its text without knowing the file, and a follow-up to a job that used up its allowance now continues it.
+- 428aa28: Watering Hole agents see real line numbers, always get the lines you quote, and can ask once for code their excerpts missed.
+- 78fc025: Watering Hole agents can look up older merged pull requests that match your question.
+- 0b7aa3b: The Watering Hole names any built-in tool that refused work, and its wrong input field, instead of showing "other".
+- 1344f8d: Watering Hole, Page and Telegram replies switch to the backup model when an agent's plan runs out.
+- f34ad7c: Sage saves lasting rules instead of task status. Lessons that name an issue, pull request, commit or test count are no longer saved, and Sage sees every topic it has already saved so corrections update the existing one.
+- 85bd5fd: Agents are told that change brief evidence must be a link, instead of only that it did not match.
+- 11e36b6: Scheduled model comparisons save their grade even when Gauge fills in placeholder timings or costs. Wolfpack takes those numbers from its own records.
+- c8dff8d: Agents can edit files and save reports that mention an authorization header without a real key in them.
+- 9194185: Read "Send me the report on Slack: <link>" as a message to you instead of a contact named "me the report".
+- deaee86: Images sent with a chat message now sit under its text, and two or more are grouped into one tidy grid.
+- 7c452e7: Keep tasks with the same ID in separate Packs within the global worker limit and stop only the selected Pack’s work.
+- 913c7ce: macOS no longer throttles the Wolfpack server when your Mac is busy. Existing installs pick this up when the server is reinstalled with `wolfpackctl install`.
+- 4961dad: The server now records what it was doing whenever it freezes for a second or more.
+- 09dbad5: A web page you share with an agent can never approve a merge, even when its title asks for one.
+- d3c4b57: Start long-running tests earlier in CI using optional Fly timings and keep every selected test on the build runner.
+- 53ac40b: Dexter's skill reviews read usage totals and a page of recent uses instead of the full history, so more of each review goes to the skill in question.
+- 3169083: Agents using tools no longer make the server rebuild everything a Pack shows. It checks only the parts a change could affect and rebuilds when one of them is different.
+- b48dfbf: Slack channel requests can run on Claude Code, and move to the backup model when the Codex plan runs out.
+- ab1d569: When an agent mentions a channel in a Slack reply, you see its name instead of a code.
+- ab9d1e3: Ask for a Wolfpage in the paired Slack work channel and get a private report link in the same thread. You can include verified Pack members by naming the Pack in your request.
+- 149f42b: Agents can post to a channel or message someone when you ask from your Slack DM, not only from Wolfpack.
+- 2a6c88a: When you forward a Slack message that quotes another message, your agent now gets the quoted message and its files too.
+- 0acf8a4: Slack reports, replies and direct messages now show a preview card for Wolfpack Page links. Confidential pages show only the sealed card.
+- 09078a8: Stop replaying out-of-date routine runs, reply "Sent to you on Slack." after a send, restart stuck work after a Workshop hand-off, and alert once when it resolves.
+- 69da4ad: Start portable tests during the Mac build and distribute supported plugin suites across Fly Machines.
+- 7190196: System appearance now follows macOS with your chosen light and dark palettes. Picking a palette while System is on changes that mode's choice; click System again to turn it off.
+- ed7f6c3: The left sidebars and the Improvements panel now follow your chosen theme, and the selected Improvements tab stays readable in dark themes.
+- 001685d: When a tool call fails, agents now learn why. A used-up GitHub allowance is reported with its reset time instead of as missing access, rejected inputs state the rule they broke, and unexpected failures no longer all read "Provider unavailable".
+- 192b47b: Page access now follows one rule. Public Pages open for anyone with the link, Pack members can open every Page that isn't confidential, and confidential Pages always need sign-in and specific access. Older Pages are corrected automatically.
+- bf2e417: Adding an instruction to a job no longer pauses it for you to review work teammates already finished. The agent reviews that work and continues, waits if a teammate is still busy, and stops only when an earlier action has no confirmed result.
+- 910f580: Reduce repeated downloads, preview writes, and assignment processing on iPhone. External conversations now update when messages arrive and keep refreshing on older servers.
+- 35741be: Use the approved Warlord mark throughout the Wolfpack product, including native desktop and iPhone icons, menu bars, welcome screens, public pages, the website and link previews. Individual agent portraits and Pack emblems keep their identities.
+- b365c09: When the Pack reaches its hourly GitHub polling limit, the scheduler moves a due watch to the next eligible time instead of leaving it overdue.
+- 59fe45a: Babysitting stops repeating repairs on unchanged PR evidence. Two completed CI repairs with no recorded dependency switch to a comparison, and a blocked comparison waits for new evidence instead of rerunning when its timer expires.
+- 281a084: Agents babysitting a pull request can now read other pull requests, issues and diffs in the same repository, and the steps of any check recorded at the watched head. Changes stay limited to the assigned pull request.
+- 648ef77: Show the current Watering Hole assignment above the shared history for the Pack owner, including its revision, latest verified result, and who needs to act next. Shared reader access stays the same.
+- 4a3cf80: Watering Hole: `send <task> --note` tells a running job something without stopping it. The note arrives with its next tool result, carries no approval or permission, and becomes a follow-up if the turn ends first. `watering-hole read` shows each note as waiting, attached or delivered.
+- f700083: Agents can now read project folders such as .github and .changeset, source files named like credentials.ts, and files up to 2 MB in pages. What they can edit has not changed.
+- 43c1c9a: The iPhone Work screen uses each agent’s chat portrait on In progress cards and adds icons beside section headings.
+- 8c7ad5f: Add a Crew feed to Workshop Improvements that lists everything the Workshop crew did, newest first, in plain words.
+- 756afc7: Show Mason and the Workshop crew in the owner's iPhone Chats directory.
+- 323ec8d: Expire Dexter source verifications whose watch has ended and reviews that stalled after their retries, once each has been untouched for seven days. Each sweep reports what it closed in Dexter's chat, the Workshop inbox and Activity. Backlog-build consultation guards now record a typed handoff reason instead of appearing as unclassified denials.
+
 ## 0.2.6
 
 ### Patch Changes
