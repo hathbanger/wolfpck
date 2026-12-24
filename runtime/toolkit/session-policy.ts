@@ -497,7 +497,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       c.privateAccess &&
       (c.ownerPeople === true || !!c.slackOwnerDM) &&
       !c.chiefStaff &&
-      !c.externalConversation &&
+      (!c.externalConversation || !!c.slackOwnerDM) &&
       !c.telegramOwnerRepository &&
       !c.telegramGuestLevel &&
       !c.scheduled &&

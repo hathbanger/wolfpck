@@ -7,6 +7,7 @@ import test from 'node:test'
 import { requestsPersonSuggestion } from '../runtime/consultation.ts'
 import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { claimPersonInvite, createPersonInvite, lookupDossiers, lookupPeople, mentionedPeople, peopleDirectory, peoplePending, personFactStatement, rememberPerson, reviewedOwnerProfile, reviewFact, reviewPerson, xPersonRequest } from '../runtime/people.ts'
+import { slackConversation } from '../runtime/slack-dm.ts'
 import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, bindDiagnostics, invoke } from '../runtime/toolkit/host.ts'
 import { runtimeCommands } from '../runtime/command-surface.ts'
@@ -309,4 +310,35 @@ test('an owner chat can create a teammate invite link and DM it on Slack, and th
   assert.equal(named.outcome,'failed')
   assert.match(named.summary,/send to me/)
   assert.equal(calls.length,before,'A display-name match never becomes a self DM')
+})
+
+test('the paired Slack DM can post to a channel and message people, but another Slack conversation cannot', async t=>{
+  const root = mkdtempSync(join(tmpdir(),'wolfpack-slack-dm-tools-'))
+  const pack = new Pack(join(root,'packs'),uuid(),'Team')
+  t.after(()=>{pack.db.close();rmSync(root,{recursive:true,force:true});bindDiagnostics(async()=>{throw Error('unbound')})})
+  const home = pack.agent('HathBot','Lead','H',{provider:'ollama',model:'fixture'})
+  const thread = slackConversation(pack,'T123',home)
+  const calls: {op:string,args:Record<string,any>}[] = []
+  bindDiagnostics(async (op,args)=>{
+    calls.push({op,args})
+    return op==='slackChannelPost' ? {channel:'C0HATHBOT1',ts:'1.2',permalink:'https://app.slack.com/archives/C0HATHBOT1/p12',duplicate:false}
+      : {user:'U0MATT0001',channel:'D0MATT0001',ts:'1.3'}
+  })
+  async function run(tool: 'slack.dm'|'slack.post', args: unknown, owner: boolean) {
+    const id = acceptConversationMessage(pack,thread,uuid(),'Send this on Slack',{},true).id
+    if (owner) pack.run("update events set body=json_set(body,'$.slackOwnerDM',1) where task=? and author='owner'",id)
+    pack.run("update tasks set state='running' where id=?",id)
+    const segment = uuid()
+    pack.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",segment,thread,id)
+    try { return await invoke(pack,agentPrincipal(pack,pack.one('select * from tasks where id=?',id),segment),tool,args) }
+    finally { pack.run("update tasks set state='completed' where id=?",id) }
+  }
+  const post = {channel:'C0HATHBOT1',text:'Hello'}, dm = {to:'U0MATT0001',text:'Hello'}
+  assert.equal((await run('slack.post',post,false)).outcome,'denied')
+  assert.equal((await run('slack.dm',dm,false)).outcome,'denied')
+  assert.equal(calls.length,0)
+  const posted = await run('slack.post',post,true)
+  assert.equal(posted.outcome,'ok',posted.summary)
+  assert.equal(calls[0].args.scope.home,home)
+  assert.equal((await run('slack.dm',dm,true)).outcome,'ok')
 })

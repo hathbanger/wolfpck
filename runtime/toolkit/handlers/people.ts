@@ -83,7 +83,7 @@ export async function slackPostTool(inv: InvokeState): Promise<void> {
       if (receipt.failure) throw new KitError('failed',receipt.failure)
       inv.result.data = receipt
       inv.result.provenance = [receipt.permalink]
-      inv.result.summary = (receipt.duplicate ? 'This was already posted to #' : 'Slack posted the message to #')+channel+' · '+receipt.permalink
+      inv.result.summary = (receipt.duplicate ? 'This was already posted to ' : 'Slack posted the message to ')+(/^[CG][A-Z0-9]{8,}$/.test(channel) ? channel : '#'+channel)+' · '+receipt.permalink
     }
 
 export async function peopleLookupTool(inv: InvokeState): Promise<void> {
