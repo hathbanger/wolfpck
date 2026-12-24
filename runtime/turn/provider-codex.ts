@@ -162,7 +162,7 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
       } catch {}
     },
     bindSteer: (send: (text: string) => Promise<string>) => {
-      const active = engine.active.get(t.id)
+      const active = engine.active.get(t)
       if (active?.p !== p || active.abort !== controller || controller.signal.aborted) return
       return engine.deploymentSteering.bind(p, t.id, t.epoch, send)
     },

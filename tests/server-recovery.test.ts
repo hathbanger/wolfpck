@@ -47,7 +47,7 @@ test(
           await delay(20,undefined,{signal:controller.signal});
         }
         pack.finish(task,'completed');
-      } finally { this.active.delete(task.id); }
+      } finally { this.active.delete(task); }
     };
   `
     const fixtureEnv = { ...env, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hook)}` }

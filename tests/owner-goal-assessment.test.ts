@@ -135,7 +135,7 @@ test('a purely textual goal is assessed from the actual delivered answer and rec
   const resumed=p.claim()!
   assert.equal(resumed.id,taskId)
   const engine=new Engine(new Set([p]),async()=>{throw Error('A confirmed goal should not make another model call.')})
-  engine.active.set(resumed.id,{p,t:resumed,abort:new AbortController()})
+  engine.active.set(resumed,{p,t:resumed,abort:new AbortController()})
   await engine.run(p,resumed,new AbortController())
   assert.equal(engine.active.size,0)
   assert.equal(p.one('select state from tasks where id=?',taskId).state,'completed')

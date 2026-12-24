@@ -40,7 +40,9 @@ export class Engine {
   readonly ownerTasks = ownerTasks
   packs: Set<Pack>
   broker: Broker
-  active = new Map<string, { p: Pack; t: Row; abort: AbortController }>()
+  // A task ID is local to a Pack and survives retries. The claimed row belongs
+  // to exactly one run, so its cleanup cannot release a different attempt.
+  active = new Map<Row, { p: Pack; t: Row; abort: AbortController }>()
   peers = new Map<string, Promise<PeerConnection>>()
   sending = new Set<string>()
   readonly runModel: typeof runPi
@@ -276,7 +278,7 @@ export class Engine {
         const buildBatch=t.issueBuild && p.rows('select batch from issue_batch_items where worker=? limit 1',t.id)[0]?.batch
         if (buildBatch) syncIssueBatchLiveMessage(p,buildBatch)
         const abort = new AbortController()
-        this.active.set(t.id, { p, t, abort })
+        this.active.set(t, { p, t, abort })
         void this.run(p, t, abort)
       }
     }
@@ -310,10 +312,8 @@ export class Engine {
       if (r.p === p && (!root || r.t.root === root)) r.abort.abort()
   }
   stopTaskAttempts(p: Pack, ids: string[]) {
-    for (const id of ids) {
-      const attempt = this.active.get(id)
-      if (attempt?.p === p) attempt.abort.abort()
-    }
+    for (const attempt of this.active.values())
+      if (attempt.p === p && ids.includes(attempt.t.id)) attempt.abort.abort()
   }
   contribute(p: Pack, t: Row, text: string, verbatim = false) {
     const question = p.one(
@@ -359,7 +359,7 @@ export class Engine {
             p.event(t.thread,t.id,t.owner,'text',{text:verdict.text+'\n\n_Wolfpack assessed the scoped evidence and closed this goal._'})
           p.finish(t,finishOwnerGoalTurn(p,t.id))
         })
-      } finally { this.active.delete(t.id) }
+      } finally { this.active.delete(t) }
       return
     }
     const turn: Turn = { engine: this, p, t, controller }
@@ -376,7 +376,7 @@ export class Engine {
       failTurn(turn, selection, e)
     } finally {
       selection.timeout.clear()
-      this.active.delete(t.id)
+      this.active.delete(t)
       p.tx(()=>reconcileConversationCancellation(p,t.root))
       p.run("update issue_batches set next_check=0 where task in (select i.batch from issue_batch_items i join tasks lead on lead.id=i.batch where i.worker=? and lead.state='waiting_for_teammate')",t.id)
     }

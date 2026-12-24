@@ -17,7 +17,7 @@ test('an engine tick completes queued work after a second connection releases th
   // Only provider execution is stubbed; the tick claims and finishes a real task.
   t.mock.method(engine, 'run', async (_pack: Pack, claimed: Parameters<Engine['run']>[1]) => {
     try { pack.finish(claimed, 'completed') }
-    finally { engine.active.delete(claimed.id) }
+    finally { engine.active.delete(claimed) }
   })
 
   // A separate thread can commit while synchronous SQLite blocks this thread.

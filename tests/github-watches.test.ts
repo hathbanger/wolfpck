@@ -1446,7 +1446,7 @@ for (const [number, pendingMs, previousGapMs] of [[170,949000,52514],[192,986000
     assert.equal(providerReads,0)
     const released=[...engine.active.values()][0]
     released.p.finish(released.t,'completed')
-    engine.active.delete(released.t.id)
+    engine.active.delete(released.t)
     engine.tick()
     assert.ok(read,'the next available slot must reach the waiting Pack')
     assert.equal(providerReads,1)
