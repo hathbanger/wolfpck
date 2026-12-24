@@ -6,6 +6,9 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { therapyBoard } from '../runtime/agent-therapy.ts'
 import { directAnswer } from '../runtime/answer-notifications.ts'
+import { packCommands } from '../runtime/commands/pack.ts'
+import type { RuntimeContext } from '../runtime/commands/context.ts'
+import { saveOwnerReportPage } from '../runtime/owner-report-page.ts'
 import { Pack } from '../runtime/store.ts'
 import { ownerHandoff, syncOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
 import { connectWorkshop, createWorkshop, developmentCheckout, workshopIdentity } from '../runtime/workshop/workspace.ts'
@@ -26,6 +29,33 @@ function fixture(t: TestContext) {
   p.run("update tasks set state='waiting_for_input' where id=?", id)
   return { p, w, packs, task: id, card, thread, base }
 }
+
+test('a Page link handed back from Workshop opens from the source chat for the desktop owner only', async t => {
+  const { p, w, packs, task, thread, base } = fixture(t)
+  const other = new Pack(base, uuid(), 'Unrelated')
+  t.after(() => other.db.close())
+  const identity = workshopIdentity(w)!
+  const receipt = ownerHandoff(w, packs, { pack: p.id, task })
+  // Save Dexter's long result the way a finished turn does: a Workshop Page and a chat reply that only links it.
+  const dexter = w.one('select * from tasks where id=?', receipt.task)
+  const origin = String(w.one("select id from events where task=? and author='owner'", receipt.task).id), segment = uuid()
+  w.run('insert into segments(id,thread,task) values(?,?,?)', segment, identity.thread, receipt.task)
+  const full = '# Result\n\nThe complete Workshop result.'
+  const id = saveOwnerReportPage(w, { id: receipt.task, thread: identity.thread, owner: identity.dexter, root: String(dexter.root) }, segment, origin, full)!
+  assert.match(id, /^[\da-f]{48}$/u)
+  w.event(identity.thread, receipt.task, identity.dexter, 'text', { text: `[Open the full result on your Wolfpack Page](#owner-page/${id})`, ownerPage: id, segment })
+  w.run("update tasks set state='completed' where id=?", receipt.task)
+  syncOwnerHandoffs(w)
+  const posted = String(p.one("select json_extract(body,'$.text') text from events where task=? and json_extract(body,'$.text') like 'Workshop · %'", task).text)
+  assert.ok(posted.includes(`(#owner-page/${id})`))
+  const read = (pack: Pack, extra = {}) => packCommands({ workshop: w } as unknown as RuntimeContext, pack, 'ownerPageRead', { id, ...extra })
+  assert.equal((await read(p)).result, full)
+  await assert.rejects(packCommands({ workshop: w } as unknown as RuntimeContext, p, 'ownerPageAsk', { id, text: 'What changed?', key: uuid() }), /unavailable/, 'the source Pack cannot ask follow-ups on a Workshop Page')
+  await assert.rejects(read(other), /unavailable/, 'another Pack was never handed this link')
+  await assert.rejects(read(p, { ownerPageDeviceRead: true, thread }), /unavailable/, 'paired devices gain no cross-Pack read')
+  p.run("insert into hidden_messages select id from events where task=? and json_extract(body,'$.text')=?", task, posted)
+  await assert.rejects(read(p), /unavailable/, 'removing the message removes the way in')
+})
 
 test('handing off a stuck assignment gives Workshop the question and note, flags therapy, and is idempotent', t => {
   const { p, w, packs, task, thread } = fixture(t)

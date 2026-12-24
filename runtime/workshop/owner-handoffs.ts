@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { recordOwnerHandoff } from '../agent-therapy.ts'
 import { trackConversationWork } from '../conversation-work.ts'
 import { scrub } from '../credential-redaction.ts'
+import { readOwnerReportPage } from '../owner-report-page.ts'
 import type { Pack } from '../store.ts'
 import type { Row } from '../toolkit/contracts.ts'
 import { workshopIdentity, workshopPack } from './workspace.ts'
@@ -9,6 +10,21 @@ import { workshopIdentity, workshopPack } from './workspace.ts'
 const stableId = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const handable = new Set(['waiting_for_input', 'failed', 'blocked', 'interrupted'])
 const finished = new Set(['completed', 'failed', 'blocked', 'interrupted', 'cancelled'])
+
+/** A hand-off result can link a Page that stays in Workshop. Open it only through that exact posted result. */
+export function readHandoffOwnerPage(p: Pack, w: Pack, id: string) {
+  const page = readOwnerReportPage(w, id)
+  if (!page) return
+  const posted = p.rows(`select e.task,json_extract(e.body,'$.ownerHandoff') handoff from events e
+    join active_threads h on h.id=e.thread and h.peer is null
+    where e.author='system' and e.kind='text' and instr(json_extract(e.body,'$.text'),?)
+      and not exists(select 1 from groups where id=h.id)
+      and not exists(select 1 from hidden_messages where event=e.id)`, '](#owner-page/' + id + ')')
+  // The hand-off ID binds the source Pack and assignment; Workshop's brief binds it to the Page's task.
+  if (posted.some(row => row.handoff === stableId(['owner-handoff', p.id, row.task]) && w.rows(
+    "select 1 from events where task=? and author='owner' and json_extract(body,'$.ownerHandoff')=?", page.task, row.handoff).length))
+    return page
+}
 
 export function installOwnerHandoffs(w: Pack) {
   w.run(`create table if not exists workshop_owner_handoffs(id text primary key, source_pack text not null, source_task text not null,

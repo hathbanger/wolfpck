@@ -116,7 +116,7 @@ export function ChatReply({
       const page = await api.command('ownerPageRead', { pack, id: ref })
       if (page?.id !== ref || typeof page.result !== 'string') throw Error()
       setOwnerPage(page)
-    } catch { onError('This Page is only available to the authenticated Wolfpack owner.') }
+    } catch { onError('This Page is unavailable here. It may have expired or been removed, or it can only be opened in the desktop app.') }
   }
   const actions = useRef({ openMemory, openOwnerPage, onError })
   actions.current = { openMemory, openOwnerPage, onError }

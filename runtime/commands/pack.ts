@@ -14,6 +14,7 @@ import { setMessageReaction } from '../message-reactions.ts'
 import { routineLeadershipReports } from '../routine-page-reports.ts'
 import { agentInteract, assignPageLead, embedPoll, operatorRoom, pageInteract } from '../page-interactions.ts'
 import { readOwnerReportPage } from '../owner-report-page.ts'
+import { readHandoffOwnerPage } from '../workshop/owner-handoffs.ts'
 import {enableParallelIssueBuilds,retryIssueBuild} from '../issue-batches.ts'
 import { buildersAppId,issueBuilderLead,issueBuilderMessage,issueBuildersView } from '../issue-builder-view.ts'
 import { addNativeReviewProof,reviewBots,setIssueReviewBots,setIssueReviewsRequired } from '../issue-autonomy.ts'
@@ -147,11 +148,18 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   }
   if (action === 'ownerPageRead' || action === 'ownerPageAsk') {
     const scope = a.ownerPageDeviceRead === true ? { thread: uid(a.thread) } : undefined
-    const page = readOwnerReportPage(p, z.string().regex(/^[\da-f]{48}$/u).parse(a.id), scope)
+    const id = z.string().regex(/^[\da-f]{48}$/u).parse(a.id)
+    let home = p, page = readOwnerReportPage(p, id, scope)
+    // Paired devices stay scoped to their own conversation.
+    // The hand-off fallback only reads. Follow-up questions stay in the Pack that owns the Page.
+    if (!page && !scope && action === 'ownerPageRead' && rt.workshop && rt.workshop !== p) {
+      page = readHandoffOwnerPage(p, rt.workshop, id)
+      home = rt.workshop
+    }
     if (!page) throw Error('This owner Page is unavailable.')
-    const dialogue = await pageInteract(p,a.id,{ownerPage:true,scope},
+    const dialogue = await pageInteract(home,id,{ownerPage:true,scope},
       action === 'ownerPageAsk' ? {action:'ask',text:a.text,key:a.key} : {action:'read'},
-      request=>answerPage(p,rt.broker,request))
+      request=>answerPage(home,rt.broker,request))
     return {...page,...dialogue}
   }
   if (action === 'telegramOwnerMessage' || action === 'telegramOwnerReplies' || action === 'telegramOwnerAnswer') {
