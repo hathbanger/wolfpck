@@ -127,6 +127,27 @@ export const teamTools = {
     ),
     z.object({ code: str, plan: denPlan }),
   ),
+  'team.access': defineTool(
+    tool(
+      'Team',
+      'Pack',
+      'propose',
+      'Pack Alpha only. When tools are switched off in this Pack, show the owner one card that lists them with a single button to open them all. Leave settings empty to list everything that is off, or name the tools the work needs, with an agent for a setting that is off for one agent. The owner’s tap opens exactly those settings and continues this conversation. Nothing opens on proposal. Use workshop.permissions for sign-in problems, other people’s access, other Packs, or a tool that is on but still fails.',
+      {
+        settings: z
+          .array(
+            z.strictObject({
+              tool: z.string().trim().min(1).max(160),
+              agent: z.string().trim().min(1).max(120).optional(),
+            }),
+          )
+          .min(1)
+          .max(200)
+          .optional(),
+      },
+    ),
+    z.object({ settings: z.array(z.string()), alreadyOpen: z.array(z.string()) }),
+  ),
   'team.hire': defineTool(
     tool(
       'Team',

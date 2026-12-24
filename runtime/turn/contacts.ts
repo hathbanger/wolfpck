@@ -12,6 +12,7 @@ import { turnAttachments } from '../chat-uploads.ts'
 import { issueContextForTask } from '../issue-chat-context.ts'
 import { linkedMessageContextForTask } from '../intake-links.ts'
 import { permissionsRequestGuidance } from '../workshop/permissions-cases.ts'
+import { accessGuidance } from '../access-proposals.ts'
 import { operatorReplyGuidance } from '../operator-lane.ts'
 import { roomJobContext } from '../watering-work.ts'
 import { mergeRecheckContext } from '../merge-rechecks.ts'
@@ -171,7 +172,8 @@ export function readContacts(
           : principal.permissionsRole === 'observer'
             ? '\nUse workshop.permissions inspect with the blocked resource ID to check this assignment’s tool access locally. For a disabled grant use request with only that ID to bring in Latch, then status. Keep the brief private and resume here after the grant changes.'
             : principal.permissionsRole === 'owner' || principal.permissionsRole === 'alpha'
-              ? permissionsRequestGuidance
+              ? (principal.packCapacityAlpha && principal.ownerPeople ? accessGuidance : '') +
+                permissionsRequestGuidance
               : '') +
         (operatorLane ? operatorReplyGuidance(operatorLane) : '') +
         roomJobContext(p, t.root) +

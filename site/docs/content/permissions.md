@@ -17,6 +17,8 @@ Agents act through tools, and the server checks every call. A tool an agent hasn
 3. **Your accounts.** GitHub and other services apply the permissions you already have.
 4. **Receipts.** Every call is recorded with its outcome.
 
+Tools switched off in a Pack? Ask its Alpha to open them. You get one card that lists what is off, with one button that opens it all.
+
 Blocked and don't know why? Ask **Latch**. To open or close a tool yourself, send Latch or Chief a line like this:
 
 ```text

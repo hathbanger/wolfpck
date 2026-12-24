@@ -1,6 +1,7 @@
 import { alreadyUnanswered, evidenceIsNotTheirs, startedByAgent, wentUnanswered } from '../../unanswered-questions.ts'
 import type { ToolHandler } from './index.ts'
 import { recordedQuestionAnswers } from '../../deck-question-reconciliation.ts'
+import { proposeAccess } from '../../access-proposals.ts'
 import { proposeDen } from '../../dens.ts'
 import { capacityHire, capacityHiringEnabled } from '../../pack-capacity-hire.ts'
 import { packSecondContacts } from '../../command-center-home.ts'
@@ -198,6 +199,16 @@ async function teamDenTool(inv: InvokeState): Promise<'settled' | void> {
   return 'settled'
 }
 
+async function teamAccessTool(inv: InvokeState): Promise<'settled' | void> {
+  const { p, c, a, result } = inv
+  const draft = proposeAccess(p, c, a)
+  result.data = draft
+  result.summary = draft.settings.length
+    ? 'Nothing is open yet. Your reply will show the exact list with one button that opens it all and continues this chat. Say in a sentence what the access is for. Do not repeat the list or add other steps for the owner.'
+    : 'Those tools are already on, so there is nothing to open. If one still fails, the cause is something else.'
+  return 'settled'
+}
+
 async function teamHireTool(inv: InvokeState): Promise<'settled' | void> {
   const { p, c, a, result } = inv
   const hire = capacityHire(p, c, { skill: a.skill, name: a.name, role: a.role })
@@ -284,6 +295,7 @@ export const teamHandlers = {
   'team.therapy_submit': therapyTool,
   'team.leave_message': teamLeaveMessageTool,
   'team.ask_owner': teamAskOwnerTool,
+  'team.access': teamAccessTool,
   'team.den': teamDenTool,
   'team.hire': teamHireTool,
   'team.consult': teamConsultTool,

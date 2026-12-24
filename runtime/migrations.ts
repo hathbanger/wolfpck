@@ -6,6 +6,14 @@ export type Migration = {
 }
 
 export const migrations: Record<string, Migration> = {
+  'access-proposals': {
+    up(p) {
+      p.db.exec(`create table access_proposals(code text primary key, task text not null references tasks on delete cascade,
+        alpha text not null references agents, thread text not null references threads, settings text not null,
+        created integer not null, opened integer)`)
+      p.db.exec('create index access_proposals_task on access_proposals(task)')
+    },
+  },
   'check-receipts': {
     up(p) {
       p.db.exec(`create table check_receipts(invocation text primary key references kit_activity on delete cascade, command text not null,

@@ -4,6 +4,16 @@ For symbol navigation, structural edits, library documentation, browser tests an
 
 Open **Workspace tools → Toolkit**. Tools shows a live overview. Expand a capability to inspect or test it. Choosing a homebase starts shared search and repository graph indexing in the background. Removing its source turns off automatic enrollment for that homebase. **Index homebase** enables it again. Wolfpack keeps approved sources current. The agent selector sets the membership used for tests and memory browsing. **Settings** has independent Pack enablement and agent permissions. The agent’s right sidebar shows inherited operations, effective access, the active chat backend and recent activity. A new member receives the current Pack configuration on its first turn.
 
+## Open everything that is switched off
+
+Ask a Pack's Alpha in your own chat to open permissions, for example `Open every permission in this Pack`. The Alpha uses `team.access` to show one card with the exact tools that are off and who they are off for. **Open all and continue** opens those settings and hands your tap back to the Alpha, so the work picks up again.
+
+- A card opens only what it lists. Nothing opens when it is shown, and a tool you close afterwards cannot be reopened by an older card. Cards expire after seven days.
+- It covers tools switched off in that Pack, for the whole Pack or one agent. It does not sign in to a service, change another Pack or grant a person access.
+- Only the current Alpha can show a card, and only the signed-in owner can use it. Scheduled and read-only work cannot.
+
+Run `node --test tests/access-proposals.test.ts` for the rules. After the desktop build, `node scripts/access-desktop-proof.ts` checks the card, the tap and the continued chat.
+
 ## Open and close routes with Latch
 
 From a signed-in owner chat with Chief or Latch, send a standalone instruction using the exact Toolkit IDs, agent and Pack. For example, send `Open routes pack.query, pack.schema for Rook in Widgets`. To remove one, send `Close route pack.query for Rook in Widgets`. You can use IDs for members and Packs with ambiguous names. Enabled extension tools and mounted source IDs also work.

@@ -1,3 +1,4 @@
+import { withoutCardCode } from '../card-approval'
 import { ChatReply } from '../ChatReply'
 import type { Row } from '../cards'
 import { Button } from '../Button'
@@ -57,7 +58,7 @@ export function textContent({
   const pictured = files?.body.files.some((f: Row) => f.type?.startsWith('image/'))
   return (
     <ChatReply
-      text={e.body.text}
+      text={e.author === 'owner' ? withoutCardCode(String(e.body.text)) : e.body.text}
       mentions={e.author === 'owner' ? e.body.mentions : undefined}
       full={!!council}
       initiallyExpanded={!liveTask && e.body.defaultView === 'full'}

@@ -13,6 +13,7 @@ const commonWords = new Set([
 
 const phrases: Partial<Record<ToolId, string[]>> = {
   'assignment.brief': ['assigned', 'assignment instructions', 'assigned work'],
+  'team.access': ['open permissions', 'enable tools', 'turn on access', 'full permissions', 'tool is disabled', 'permission denied'],
   'team.den': ['create den', 'ideate a crew', 'spin up another den', 'add wolves', 'propose a wolf'],
   'team.consult': ['coordinate a consultation', 'consult a teammate', 'delegate to a teammate', 'ask a specialist'],
   'connections.send': ['send telegram message', 'message a contact', 'send slack dm', 'send through connected agent'],

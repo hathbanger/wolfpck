@@ -22,6 +22,7 @@ import {cancelFailedAssignment, requestConversationCancellation, steerConversati
 import { workshopIdentity } from '../workshop/workspace.ts'
 import { messageAppSelection, saveMessageSelection } from '../apps/runtime.ts'
 import { continueOwnerGoal, namedOwnerGoal, registerOwnerGoal } from '../durable-goals.ts'
+import { accessApproval, openAccess } from '../access-proposals.ts'
 import { acceptDen, addressDen, bindDenMessage, denApproval } from '../dens.ts'
 import { isReleaseGoalCommand, releaseGoalCommand } from '../release-goals.ts'
 import { wateringRecall } from '../watering-recall.ts'
@@ -237,11 +238,12 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         const text=rt.str(a.text)
         bindDenMessage(p,key,thread,text,den?.id)
         const approval = denApproval.exec(text)
-        if (approval) {
+        const access = accessApproval.exec(text)
+        if (approval || access) {
           if (slack || p===rt.workshop || p.id===commandCenterPack || a.connectedOwner!==true || a.den!==undefined ||
               a.draft || a.recipient || a.groupRecipient || a.appSelection || a.replyTo || a.copiedQuote || a.incomingShare || a.linkedMessage)
             throw Error('Approve this proposal directly in the Alpha’s personal owner chat.')
-          return acceptDen(p,thread,key,text,approval[1])
+          if (approval) return acceptDen(p,thread,key,text,approval[1])
         }
         if (isReleaseGoalCommand(text)) {
           if (slack || a.connectedOwner !== true || a.draft || a.recipient || a.groupRecipient || a.appSelection)
@@ -291,6 +293,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         const slackOrigin = () => p.one(`select id from events where thread in (?,?) and author='owner' and kind='text'
           and (id=? or json_extract(body,'$.requestKey')=?)`, thread, home, key, key).id
         if (prior) return slack ? slackOrigin() : prior.result
+        const opened = access ? openAccess(p,thread,access[1]) : undefined
         if (a.draft) {
           const source = p.one(
             "select e.body,t.root,th.root active_root from events e join tasks t on t.id=e.task join threads th on th.id=e.thread where e.id=? and e.thread=? and e.kind='text'",
@@ -361,7 +364,8 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
             ? undefined
             : replyTo,
           copiedQuote: intakeMessage(p,a.linkedMessage) ?? copiedChatQuote.optional().parse(a.copiedQuote),
-        },!!selected || !!images?.length || !!forwards?.length || !!files?.length || !!connectedReply)
+        },!!selected || !!images?.length || !!forwards?.length || !!files?.length || !!connectedReply || !!access)
+        if (opened) p.event(thread,null,'system','text',{text:opened})
         if (slack && a.slackOwnerDM === true)
           p.run("update events set body=json_set(body,'$.slackOwnerDM',1) where id=?",slackOrigin())
         if (forwards?.length || files?.length) saveSlackForwards(p,slackOrigin(),forwards,files)

@@ -147,6 +147,7 @@ const readOnlyBlockedTools = new Set<ToolId>([
   'slack.post',
   'work.artifact_publish',
   'team.den',
+  'team.access',
   'team.hire',
   'team.therapy_open',
   'team.therapy_turn',
@@ -276,7 +277,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (c.workshopModelReview && !modelReviewTools.has(t)) return false
   if (c.readOnlyScope === 'task' && readOnlyBlockedTools.has(t)) return false
   if (c.teammateChoiceReview && !teammateReviewTools.has(t)) return false
-  if (t === 'team.den')
+  if (t === 'team.den' || t === 'team.access')
     return c.ownerPeople === true && !c.telegramOwnerRepository && !c.chiefStaff && sessionAllows(c, 'team.hire')
   if (t === 'team.hire')
     return (

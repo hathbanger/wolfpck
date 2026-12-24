@@ -16,6 +16,7 @@ import { noticeToolLimit } from '../job-budget-renewals.ts'
 import { access } from '../toolkit/host.ts'
 import { randomUUID as uuid } from 'node:crypto'
 import { submittedWorkBrief } from '../work-brief.ts'
+import { accessPreview } from '../access-proposals.ts'
 import { denPreview } from '../dens.ts'
 import { requestedWolfpage, saveWolfpage } from '../wolfpage.ts'
 import {
@@ -253,16 +254,24 @@ export function settleTurn(
       const savedWorking = composeWorking ? agentWorking(p, t, segment, result.text.trim()) : undefined
       const actions = personal && toolkitAllowed ? replyActions(p, t.id, ch.id, t.owner, segment) : {}
       if (chiefReview) guardChiefSummaryOrigin(p, t.id)
-      const den = principal.packCapacityAlpha && principal.ownerPeople ? denPreview(p, t.id) : undefined
+      const proposal =
+        principal.packCapacityAlpha && principal.ownerPeople
+          ? (denPreview(p, t.id) ?? accessPreview(p, t.id, result.text))
+          : undefined
       const delivery =
-        !den && ownerPageEligible && !savedWorking && !draft ? ownerReportDelivery(p, reportTask) : undefined
+        !proposal && ownerPageEligible && !savedWorking && !draft ? ownerReportDelivery(p, reportTask) : undefined
       const needsPage =
         delivery &&
         delivery.format !== 'chat' &&
         (delivery.format === 'page' || delivery.format === 'public' || substantialOwnerOutput(result.text))
       const actionBlocked = 'replyBlocked' in actions && actions.replyBlocked === true
       const typed =
-        wolfpage && !den && !savedWorking && !draft && !actionBlocked && requestedWolfpage(p, reportTask) === wolfpage
+        wolfpage &&
+        !proposal &&
+        !savedWorking &&
+        !draft &&
+        !actionBlocked &&
+        requestedWolfpage(p, reportTask) === wolfpage
           ? saveWolfpage(p, reportTask, wolfpage, result.text)
           : undefined
       const page =
@@ -301,7 +310,7 @@ export function settleTurn(
         ...(workForTask(p, t.id) ? {} : conversationDelivery(p, t.id)),
         ...(t.conversationRevision && { executionRevision: t.conversationRevision }),
         ...actions,
-        ...den,
+        ...proposal,
         ...(savedWorking ? { workingSaved: savedWorking } : {}),
         ...(followup?.answer && (!grouped || replies.length) ? { source: followup.answer } : {}),
         ...(grouped ? { sources: replies.map((r) => r.answer) } : {}),

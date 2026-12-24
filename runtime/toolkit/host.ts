@@ -57,7 +57,7 @@ import { namedTeammates,ownerCommandText } from '../consultation.ts'
 import { safeProviderErrors } from '../provider-errors.ts'
 import { nativeWindowObservation,scheduledWorkWatchDescription,scheduledWorkWatchInput,toolAudience,toolSpec,toolOutput,isCoreTool,packTools } from './contracts.ts'
 import { requestsWindowPilot } from '../browser-intent.ts'
-import { toolGrantDenial } from './access.ts'
+import { openToolAccess, toolGrantDenial } from './access.ts'
 import { basename,isAbsolute,join,normalize } from 'node:path'
 import { storedWorkspace } from '../pack-config.ts'
 import { stat } from 'node:fs/promises'
@@ -1502,7 +1502,7 @@ export function summary(p: Pack, member?: string, prospective = false) {
     } else if (t.category === 'Project' && id!=='builders.list' && id!=='builders.retry') {
       const check=connectionRecord(p.rows('select tool,health,detail from kit_integrations where tool=?',id)[0])
       state = !storedWorkspace(p).homebase ? (id === 'github.issue_update' ? 'use a GitHub URL' : 'setup required') : id==='project.context' || check?.health==='ok' ? 'ready' : check?.health==='failed' ? 'failed' : check?.health==='setup_required' ? 'setup required' : 'check connection'
-    } else if (t.category === 'Team' && id !== 'team.den' && id !== 'routine.chat' && id !== 'chat.suggest_actions') {
+    } else if (t.category === 'Team' && id !== 'team.den' && id !== 'team.access' && id !== 'routine.chat' && id !== 'chat.suggest_actions') {
       if (members.length < (prospective ? 1 : 2)) state = 'needs teammate'
       else if (
         (member || prospective) &&
@@ -1910,11 +1910,7 @@ export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<an
       if (!isCoreTool(resource) && !extensionTool(resource))
         p.one('select id from kit_sources where id=?', resource)
       if (yes)
-        p.run(
-          'delete from kit_denials where resource=? and member=?',
-          resource,
-          a.member,
-        )
+        openToolAccess(p, resource, String(a.member))
       else
         p.run(
           'insert or ignore into kit_denials values(?,?)',
@@ -1923,7 +1919,7 @@ export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<an
         )
     } else {
       toolId(resource)
-      if (yes) p.run('delete from kit_disabled where tool=?', resource)
+      if (yes) openToolAccess(p, resource)
       else p.run('insert or ignore into kit_disabled values(?)', resource)
     }
     if (!yes && resource==='routine.chat')

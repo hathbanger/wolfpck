@@ -123,3 +123,9 @@ export function migrateNestedSourceLineage(p: Pack) {
     }
   }
 }
+
+/** Switch a tool or source on for one agent, or a tool on for the whole Pack. */
+export function openToolAccess(p: Pack, resource: string, member?: string) {
+  if (member) p.run('delete from kit_denials where resource=? and member=?',resource,member)
+  else p.run('delete from kit_disabled where tool=?',resource)
+}
