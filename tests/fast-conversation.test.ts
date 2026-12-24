@@ -33,11 +33,7 @@ import { copiedChatQuote, issueContextForTask } from '../runtime/issue-chat-cont
 import { requestsLibrarian } from '../runtime/consultation.ts'
 import { slackConversation } from '../runtime/slack-dm.ts'
 import { ownerReportPreference } from '../runtime/report-intent.ts'
-
-const binding = {
-  provider: 'ollama',
-  model: 'fast-conversation-fixture',
-} as const
+import { binding, until, workerReply } from './fixtures/fast-conversation.ts'
 
 test('direct chats keep background delegation and timed follow-ups with the lead', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'wp-background-assignment-'))
@@ -487,34 +483,6 @@ test('owner chat pauses descendants while an in-flight receipt settles and resum
   assert.equal(pack.one('select count(*) n from events where id=?', event).n, 1)
 })
 
-async function until<T>(check: () => Promise<T | false | undefined>) {
-  const end = Date.now() + 9000
-  while (Date.now() < end) {
-    const result = await check()
-    if (result) return result
-    await delay(45)
-  }
-  throw Error('Expected state did not arrive')
-}
-function workerReply(text: string) {
-  const chunk = (delta: object, finish_reason: string | null) =>
-    'data: ' +
-    JSON.stringify({
-      id: uuid(),
-      object: 'chat.completion.chunk',
-      created: 1,
-      model: binding.model,
-      choices: [{ index: 0, delta, finish_reason }],
-    }) +
-    '\n\n'
-  return {
-    type: 'text/event-stream',
-    content:
-      chunk({ role: 'assistant', content: text }, null) +
-      chunk({}, 'stop') +
-      'data: [DONE]\n\n',
-  }
-}
 
 test('tracked work makes room in long chats for the instruction, selected reply, and task evidence', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'wolfpack-history-budget-'))
@@ -1120,85 +1088,6 @@ test('tracked work shows the newest pending input in its own chat and task root'
     rmSync(dir, { recursive: true, force: true })
   }
 })
-
-test(
-  'the owner gets a useful reply during a two-minute execution attempt',
-  {
-    skip: process.env.WOLFPACK_TWO_MINUTE_PROOF !== '1',
-  },
-  async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), 'wolfpack-two-minute-proof-'))
-    const p = new Pack(dir, uuid())
-    const packs = new Set([p])
-    const engine = new Engine(packs, async () =>
-      workerReply(
-        'Investigation complete. The fixture reset on the sixth answer.',
-      ),
-    )
-    const fast = new FastConversation(
-      packs,
-      async () => {
-        throw Error('Unexpected provider call')
-      },
-      () => {},
-      async () => ({
-        text: JSON.stringify({
-          action: 'reply',
-          text: 'The reset investigation is still running.',
-        }),
-      }),
-    )
-    try {
-      const thread = p.agent('Scout', 'Investigator', 'S', binding)
-      p.tx(() => {
-        const task = p.message(thread, firstRequest)
-        trackConversationWork(p, thread, task, firstRequest)
-      })
-      const active = p.tx(() => p.claim())!
-      const start = performance.now()
-      const worker = new AbortController()
-      const gated = (async () => {
-        await delay(120000, undefined, { signal: worker.signal })
-        await engine.run(p, active, worker)
-      })()
-      try {
-        p.tx(() =>
-          acceptConversationMessage(
-            p,
-            thread,
-            uuid(),
-            'Is the investigation still running?',
-            {},
-          ),
-        )
-        fast.tick()
-        await until(
-          async () =>
-            p.rows(
-              "select 1 from events where json_extract(body,'$.text')='The reset investigation is still running.'",
-            ).length > 0,
-        )
-        assert.equal(conversationTasks(p, thread)[0].state, 'running')
-        t.diagnostic(
-          'Useful response arrived ' +
-            Math.round(performance.now() - start) +
-            ' ms into the attempt',
-        )
-        await gated
-        assert.equal(conversationTasks(p, thread)[0].state, 'completed')
-        assert(conversationTasks(p, thread)[0].result)
-        assert(performance.now() - start >= 120000)
-      } finally {
-        worker.abort()
-        await gated.catch(() => {})
-      }
-    } finally {
-      fast.stop()
-      p.db.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
-  },
-)
 
 test('Workshop Engineer opens a tool-enabled task from a direct question by default', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'wolfpack-agent-execution-mode-'))

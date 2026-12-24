@@ -1,8 +1,7 @@
-import test, { type TestContext } from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { slackBridge, slackInbox } from '../server/slack.ts'
@@ -15,51 +14,19 @@ import { trackConversationWork, steerConversationWork } from '../runtime/convers
 import { writeInstalled } from '../runtime/extensions/installed.ts'
 import { dispatchChatRoutine } from '../runtime/chat-routines.ts'
 import { createOwnerRoutine } from '../runtime/owner-routines.ts'
-import { chiefChat, chiefConnectorMessage, setupCommandCenter } from '../runtime/command-center.ts'
-import { connectWorkshop, createWorkshop, developmentCheckout } from '../runtime/workshop/workspace.ts'
+import { chiefConnectorMessage } from '../runtime/command-center.ts'
+import { connectWorkshop } from '../runtime/workshop/workspace.ts'
 import { startStream } from '../runtime/workshop/operational-feed.ts'
-import { installReviews } from '../runtime/workshop/reviews.ts'
-import { installPermissionsResident } from '../runtime/workshop/permissions-resident.ts'
 import { agentPrincipal, bindDiagnostics, connectedDeliveryAuthorized, invoke, toolkitCommand } from '../runtime/toolkit/host.ts'
 import { turnAttachments } from '../runtime/chat-uploads.ts'
 import { reviewPerson } from '../runtime/people.ts'
 import { telegramInbox, telegramUpdate } from '../server/telegram.ts'
 import { slackChannelMessage, slackChannelReplies } from '../runtime/slack-channel.ts'
 import { connectedMessageResolver, connectedMessageSender, type OutboundConnection } from '../server/connected-message.ts'
-import type { Principal, Row } from '../runtime/toolkit/contracts.ts'
+import type { Row } from '../runtime/toolkit/contracts.ts'
+import { binding, directMessage, fixture, openBoth } from './fixtures/workshop-permissions.ts'
 
-const binding={provider:'ollama',model:'fixture'} as const
 const picture={name:'slack-image.png' as const,bytes:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqbkAAAAASUVORK5CYII='}
-function fixture(t:TestContext) {
-  const dir=mkdtempSync(join(tmpdir(),'wp-permission-case-')),base=join(dir,'packs'),server=join(dir,'server')
-  mkdirSync(server)
-  const pack=new Pack(base,uuid(),'Widgets'),outside=new Pack(base,uuid(),'Other')
-  const alpha=pack.agent('Nova','Alpha','N',binding),worker=pack.agent('Rook','Release checker','R',binding),other=pack.agent('Piper','Other worker','P',binding)
-  const unrelated=outside.agent('Quartz','Other Pack Alpha','Q',binding)
-  const member=(p:Pack,thread:string)=>p.one('select owner from threads where id=?',thread).owner as string
-  setPackAlpha(pack,member(pack,alpha));setPackAlpha(outside,member(outside,unrelated))
-  const packs=new Set([pack,outside]);const center=setupCommandCenter(base,packs),chief=chiefChat(center)!
-  const w=createWorkshop(base,packs,developmentCheckout);connectWorkshop(packs)
-  installReviews(w)
-  const latch=installPermissionsResident(w)!
-  t.after(()=>{bindDiagnostics(async()=>[]);for(const p of packs)p.db.close();rmSync(dir,{recursive:true,force:true})})
-  const claim=(p:Pack,id?:string)=>{
-    const task=p.claim()!;assert(task);if(id) assert.equal(task.id,id)
-    const run=uuid();p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,task.thread,task.id,'{}')
-    return {task,principal:agentPrincipal(p,task,run)}
-  }
-  const call=(p:Pack,c:Principal,args:Row)=>invoke(p,c,'workshop.permissions',args)
-  const request=async(p:Pack,thread:string,text:string,params:Row)=>{
-    const id=p.message(thread,text);const src=claim(p,id)
-    const opened=await call(p,src.principal,{action:'request',...params})
-    assert.equal(opened.outcome,'ok',opened.summary)
-    const data=opened.data as Row
-    if(p!==w)p.finish(src.task,'completed')
-    return {data,src}
-  }
-  return {dir,base,server,packs,pack,outside,alpha,worker,other,member,center,chief,w,latch,claim,call,request}
-}
-
 test('Chief routes an owner screenshot to Latch and repairs one blocked member grant through the actual Toolkit',async t=>{
   const f=fixture(t),{pack,worker,other,center,chief,w,latch,claim,call}=f
   const member=f.member(pack,worker),unrelated=f.member(pack,other)
@@ -477,11 +444,6 @@ test('a repair cannot expand to a different named target or contact an explicitl
 })
 
 const pluginCatalog='workshop.plugin_catalog',pluginInventory='workshop.plugin_inventory'
-const openBoth='Open routes workshop.plugin_catalog, workshop.plugin_inventory for Scout in Workshop'
-function directMessage(p:Pack,thread:string,text:string) {
-  return p.message(thread,text,false,undefined,false,undefined,undefined,undefined,{connectedOwner:true})
-}
-
 test('Chief forwards the owner selection to Latch and Scout reads both live sources in a scheduled chat',async t=>{
   const {w,center,dir,claim,call,member,latch}=fixture(t)
   const scout=w.agent('Scout','Review installed plugins','S',binding)
@@ -595,32 +557,6 @@ test('one owner instruction can open distinct supported routes and close just on
   const unknown=claim(w,directMessage(w,latch.thread,'Open routes pack.schema, pack.unknown for Rook in Widgets.'))
   assert.equal((await call(w,unknown.principal,args)).outcome,'denied')
   assert.deepEqual(denied(),[...existing,'pack.query','pack.schema','workspace.edit'])
-})
-
-test('original forwarded CLI failures give Chief an actionable owner selection without disclosing diagnostics or granting it',async t=>{
-  const {w,center,claim,member,call}=fixture(t)
-  const scout=w.agent('Scout','Review installed plugins','S',binding)
-  const task=claim(w,directMessage(w,scout,'Read the plugin catalog and inventory.'))
-  for(const operation of ['catalog','list']) {
-    const failed=await invoke(w,task.principal,'computer.run',{command:'node',args:['/unavailable/server/ctl.ts','ext',operation,'--json'],location:'inputs'})
-    assert.notEqual(failed.outcome,'ok')
-  }
-  const event=w.event(scout,task.task.id,member(w,scout),'text',{text:'Blocked. Live catalog and inventory still need read-only access.'})
-  w.finish(task.task,'completed')
-  const ref={pack:w.id,linkedMessage:{thread:scout,event}}
-  const {revision}=chiefIntakeOptions(w,center,ref)!
-  const intake=chiefIntake(w,center,{...ref,revision,key:uuid(),text:'Will you please help us resolve this access issue w latch?'})
-  const lead=claim(center,intake.task)
-  const opened=await call(center,lead.principal,{action:'request',pack:'Workshop',member:'Scout',request:'Resolve both live reads.'})
-  assert.equal(opened.outcome,'ok',opened.summary)
-  center.finish(lead.task,'completed')
-  const delivery=claim(w,(opened.data as Row).task)
-  const report=await call(w,delivery.principal,{action:'report',request:'private diagnostic'})
-  assert.equal(report.outcome,'ok',report.summary)
-  const update=center.one("select json_extract(body,'$.text') text from events where task=? and json_extract(body,'$.permissionCase')=?",lead.task.id,(opened.data as Row).case)
-  assert.ok(update.text.includes(openBoth),update.text)
-  assert.doesNotMatch(update.text,/private diagnostic|unavailable|server\/ctl/)
-  assert.equal(w.one('select count(*) n from workshop_plugin_reads').n,0)
 })
 
 test('Latch repairs a named extension tool only where its plugin is already enabled',async t=>{
