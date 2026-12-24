@@ -9,6 +9,7 @@ import test from 'node:test'
 import { exited, launch, serverEnv } from './fixtures/wolfpackd.ts'
 
 const ctl = join(import.meta.dirname, '../server/ctl.ts')
+const longReply = 'Outcome: The zebra inventory stopped.\n\n' + Array.from({ length: 200 }, (_, i) => 'stripe' + i).join(' ') + '\n\nBlocker: the count is still open.'
 
 async function scriptedOllama(t: { after: (fn: () => unknown) => void }) {
   const read = async (req: IncomingMessage) => {
@@ -42,7 +43,7 @@ async function scriptedOllama(t: { after: (fn: () => unknown) => void }) {
       const last = text((body.messages ?? []).findLast((m: { role: string }) => m.role === 'user'))
       if (body.response_format?.type === 'json_object')
         return send(res, body, JSON.stringify(/please build/i.test(last) ? { action: 'work' } : { action: 'reply', text: 'Pong from the fixture.' }))
-      return send(res, body, 'Built it: parser handles empty input.')
+      return send(res, body, /zebra inventory/i.test(last) ? longReply : 'Built it: parser handles empty input.')
     }
     res.writeHead(404).end()
   })
@@ -116,6 +117,43 @@ test('wolfpackctl drives a Pack end to end: chat --wait, tasks, trace, groups, p
   const missing = await cli('chat', '--pack', 'Harness', '--agent', 'Nobody', '--text', 'hi')
   assert.equal(missing.code, 1)
   assert.match(missing.stderr, /No agent "Nobody"/)
+})
+
+test('wolfpackctl prints a Page-backed reply in full from chat --wait, snapshot and trace', { timeout: 120_000 }, async t => {
+  const ollama = await scriptedOllama(t)
+  const root = mkdtempSync(join(tmpdir(), 'wolfpack-ctl-page-'))
+  const server = launch(root, { ...serverEnv, WOLFPACK_OLLAMA_URL: ollama })
+  t.after(async () => {
+    server.child.kill('SIGTERM')
+    await exited(server.child)
+    rmSync(root, { recursive: true, force: true })
+  })
+  await server.listening
+  const exec = (file: string, args: string[]) => new Promise<{ stdout: string; stderr: string }>((resolve, reject) =>
+    execFile(file, args, { encoding: 'utf8', timeout: 100_000 }, (error, stdout, stderr) =>
+      error ? reject(Error(stderr || error.message)) : resolve({ stdout, stderr })))
+  const cli = (...args: string[]) => exec(process.execPath, [ctl, '--root', root, ...args])
+  const json = async (...args: string[]) => JSON.parse((await cli('--json', ...args)).stdout)
+
+  await cli('pack', 'create', '--name', 'Harness')
+  await cli('agent', 'create', '--pack', 'Harness', '--name', 'Ada', '--role', 'Counts.', '--provider', 'ollama', '--model', 'fixture')
+  const ask = ['chat', '--pack', 'Harness', '--agent', 'Ada', '--text', 'Please build the zebra inventory in plain text', '--wait', '--timeout', '90']
+  const sent = await json(...ask)
+  assert.equal(sent.reply, longReply)
+  assert.equal(sent.pages.length, 1)
+  assert.equal(JSON.stringify(sent.messages).includes('#owner-page/'), false)
+
+  const snapshot = await json('snapshot', '--pack', 'Harness', '--only', 'events', '--history', 'full')
+  const shown = snapshot.events.find((e: { body: { pageCommand?: string } }) => e.body.pageCommand)
+  assert.equal(shown.body.text, longReply)
+  assert.equal((await json('trace', sent.task, '--pack', 'Harness')).reply, longReply)
+
+  const printed = JSON.parse((await exec('/bin/sh', ['-c', sent.pages[0].command])).stdout)
+  assert.equal(printed.result, longReply)
+
+  const plain = await cli(...ask)
+  assert.equal(plain.stdout.trim(), longReply)
+  assert.match(plain.stderr, /ownerPageRead/)
 })
 
 test('wolfpackctl chat finds the Workshop by name or id, while other commands keep the project Pack list', { timeout: 120_000 }, async t => {

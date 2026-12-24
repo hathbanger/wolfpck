@@ -64,12 +64,14 @@ export async function terminalChat(p: Pack, thread: string, raw: unknown, comman
   const initial = input.after === undefined
   const messages = p.rows(`select e.rowid seq, e.id, case when e.author='owner' and json_extract(e.body,'$.lane')='operator' then 'operator'
     else coalesce(a.name, e.author) end author, json_extract(e.body,'$.text') text,
-    json_extract(e.body,'$.conversationTurn') turn, json_extract(e.body,'$.lane') lane, json_extract(e.body,'$.operator') operator
+    json_extract(e.body,'$.conversationTurn') turn, json_extract(e.body,'$.lane') lane, json_extract(e.body,'$.operator') operator,
+    json_extract(e.body,'$.ownerPage') ownerPage
     from events e left join agents a on a.id=e.author
     where e.thread=? and e.rowid>? and e.kind in ('text','outcome','error') and json_type(e.body,'$.text')='text'
       and not exists(select 1 from hidden_messages m where m.event=e.id)
     order by e.rowid ` + (initial ? 'desc limit 3' : 'asc limit 50'), thread, input.after ?? 0)
   if (initial) messages.reverse()
+  for (const message of messages) if (message.ownerPage === null) delete message.ownerPage
   return { agent, pack: p.one('select name from pack').name, messages, questions: p.rows(questions + ' order by c.rowid', thread), tasks:conversationTasks(p,thread).slice(0,20).map(task => ({ ...task,
       resultText: task.result ? p.rows("select json_extract(body,'$.text') text from events where id=?", task.result)[0]?.text : undefined,
       ...rootProgress(p, thread, task) })),

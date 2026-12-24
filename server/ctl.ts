@@ -88,7 +88,8 @@ const help = `wolfpackctl: operate a running wolfpackd
   tasks cancel|steer <task id> --pack … (--agent … | --thread …) [--text <text|@file>] [--as <label>]
                       List, follow, cancel or redirect the work in a personal chat.
   trace <task id> --pack <id|name>
-                      Print the task's execution trace as JSON.
+                      Print the task's execution trace and last reply as JSON.
+                      chat --wait, snapshot and trace print a Page-backed reply in full.
   group list|create|message --pack <id|name> [--members <a,b,…>] [--title <t>] [--group <title|id>] [--text …]
   snapshot --pack <id|name> [--only <key,key>] [--history window|list|full]
                       Print the Pack read model the desktop renders, as JSON: recent history per chat by default,

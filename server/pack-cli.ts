@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { runtimeCommands, shellCommands } from '../runtime/command-surface.ts'
 import { roleFor } from './roles.ts'
 import {
@@ -26,6 +27,7 @@ export type PackFlags = AgentFlags & {
   search?: string
   limit?: string
   before?: string
+  root?: string
 }
 
 export type Client = { call: Call; events: (signal: AbortSignal) => Promise<Response> }
@@ -35,7 +37,7 @@ type Task = {
   openWork?: number; result?: string | null; resultText?: string | null; rootResult?: string | null; rootResultText?: string | null
   pendingInput?: string | null; deliveryState?: string | null; deliveryDetail?: string | null; updatePayload?: { detail?: string }
 }
-type Message = { seq: number; id?: string; author: string; text: string; turn?: string | null }
+type Message = { seq: number; id?: string; author: string; text: string; turn?: string | null; ownerPage?: string }
 type Question = { id: string; version: number; question: string; agent: string }
 type ChatView = { pack: string; agent: string; messages: Message[]; questions: Question[]; tasks: Task[]; turns: { id: string; state: string }[] }
 
@@ -186,6 +188,27 @@ function changes(client: Client, pack: string) {
   }
 }
 
+// A long reply is stored in chat as a link to the owner's Page. Outside agents cannot click it.
+const pageLink = /\[Open the full (?:result on your Wolfpack Page|report on Wolfpack Pages)\]\((?:#owner-page\/([\da-f]{48})|[^)\s]+)\)\.$/
+const unverifiedPublic = 'Full public publication could not be verified.'
+const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+
+async function readReplyPage(call: Call, pack: string, root: string | undefined, text: unknown, page?: unknown) {
+  if (typeof text !== 'string') return
+  const link = pageLink.exec(text)
+  const id = typeof page === 'string' ? page : link?.[1]
+  if (!link || !id) return
+  try {
+    const saved = await command(call, 'ownerPageRead', { pack, id })
+    const print = [shellQuote(process.execPath), shellQuote(fileURLToPath(new URL('./ctl.ts', import.meta.url))),
+      ...(root ? ['--root', shellQuote(root)] : []), 'run', 'ownerPageRead', '--pack', pack, '--arg', 'id=' + id].join(' ')
+    const warning = text.startsWith(unverifiedPublic) ? unverifiedPublic + '\n\n' : ''
+    return { id, text: warning + String(saved.result), command: print }
+  } catch (error) {
+    console.error(`Could not read the Page for a reply: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 export function chatOutcome(id: string, view: ChatView): { code: number; text?: string; settle?: boolean } | undefined {
   const task = view.tasks.find(t => t.id === id || t.origin === id)
   if (task) {
@@ -251,10 +274,24 @@ async function runChat(client: Client, flags: PackFlags) {
       const result = view && chatOutcome(tracked, view)
       if (result && !(result.settle && ++quiet < 3)) {
         const replies = view!.messages.filter(m => m.author !== 'owner' && m.author !== 'operator')
-        const reply = result.text ?? replies.at(-1)?.text ?? null
+        const pages: { id: string; command: string }[] = []
+        const expanded = new Map<string, string>()
+        const expand = async (text: string, ownerPage?: string) => {
+          const page = await readReplyPage(call, pack.id, flags.root, text, ownerPage)
+          if (!page) return
+          expanded.set(text, page.text)
+          pages.push({ id: page.id, command: page.command })
+          return page.text
+        }
+        for (const message of replies) message.text = (await expand(message.text, message.ownerPage)) ?? message.text
+        let reply: string | null | undefined = result.text === undefined ? undefined : expanded.get(result.text)
+        if (reply === undefined && result.code === exitCodes.done && result.text !== undefined) reply = await expand(result.text)
+        reply ??= result.text ?? replies.at(-1)?.text ?? null
         const task = view!.tasks.find(t => t.id === tracked || t.origin === tracked)?.id ?? null
-        output(flags, { pack: pack.id, thread, key, accepted: tracked, task, code: result.code, reply, messages: view!.messages, questions: view!.questions },
+        output(flags, { pack: pack.id, thread, key, accepted: tracked, task, code: result.code, reply, messages: view!.messages, questions: view!.questions, ...(pages.length && { pages }) },
           result.code === exitCodes.done ? reply ?? '' : `${result.text}${replies.length ? '\n' + replies.map(m => `${m.author}: ${m.text}`).join('\n') : ''}`)
+        // stderr keeps stdout to the reply itself.
+        if (!flags.json) for (const page of pages) console.error(`This reply is also a Page. Print it with: ${page.command}`)
         return result.code
       }
       if (!result) quiet = 0
@@ -439,6 +476,11 @@ export async function runPackCommand(client: Client, name: string, argv: string[
     const snapshot = await command(call, 'snapshot', { pack: pack.id, history })
     const keys = flags.only?.split(',').map(k => k.trim()).filter(Boolean)
     const view = keys ? Object.fromEntries(keys.map(k => [k, snapshot[k]])) : snapshot
+    for (const event of view.events ?? []) {
+      if (event.author === 'owner') continue
+      const page = await readReplyPage(call, pack.id, flags.root, event.body?.text, event.body?.ownerPage)
+      if (page) event.body = { ...event.body, text: page.text, pageCommand: page.command }
+    }
     console.log(JSON.stringify(view, null, flags.json ? 0 : 2))
     return 0
   }
@@ -488,7 +530,12 @@ export async function runPackCommand(client: Client, name: string, argv: string[
     if (argv.length !== 1) throw Error('Usage: wolfpackctl trace <task id> --pack <id|name>')
     const pack = resolvePack(await command(call, 'packs', {}), flags.pack)
     const trace = await command(call, 'taskTrace', { pack: pack.id, task: argv[0] })
-    console.log(JSON.stringify(trace, null, flags.json ? 0 : 2))
+    const snapshot = await command(call, 'snapshot', { pack: pack.id, history: 'full' }, 60_000)
+    const owner = snapshot.tasks?.find((t: { id: string }) => t.id === argv[0])?.owner
+    const last = snapshot.events?.findLast((e: { task: string; author: string; kind: string; body?: { text?: unknown } }) =>
+      e.task === argv[0] && e.kind === 'text' && (owner ? e.author === owner : !['owner', 'system'].includes(e.author)) && typeof e.body?.text === 'string')
+    const page = last && await readReplyPage(call, pack.id, flags.root, last.body.text, last.body.ownerPage)
+    console.log(JSON.stringify({ ...trace, ...(last && { reply: page?.text ?? last.body.text }), ...(page && { pageCommand: page.command }) }, null, flags.json ? 0 : 2))
     return 0
   }
   if (name === 'group') return runGroup(call, argv, flags)
