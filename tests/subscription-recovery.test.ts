@@ -114,6 +114,26 @@ test('started work moves to the next plan with its receipts, and stays put while
   }
 })
 
+test('a teammate that has not started moves to the next plan while another teammate is mid-command',t=>{
+  const {p,thread,member}=packFixture(t)
+  t.after(()=>p.db.close())
+  setRecoveryPolicy(p,member,policy)
+  assert.equal(noteSubscriptionQuota(p,member,primary,quota),true)
+  const busy=p.message(thread,'Push the synthetic fix.',true), root=p.one('select root from tasks where id=?',busy).root
+  const record=(task:string,outcome:string)=>{
+    const run=uuid()
+    p.run("insert into segments(id,thread,task,manifest,binding) values(?,?,?,'{}',?)",run,thread,task,JSON.stringify(primary))
+    p.run("insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome) values(?,'agent',?,'','',?,?,'computer.run','computer',1,1,null,?)",uuid(),member,run,root,outcome)
+  }
+  record(busy,'running')
+  const waiting=p.task(root,member,thread,'Review the synthetic fix.')
+  assert.equal(recoveryForTask(p,{id:busy,root,owner:member},primary),undefined)
+  assert.deepEqual(recoveryForTask(p,{id:waiting,root,owner:member},primary),{kind:'use',binding:fallback})
+  const started=p.task(root,member,thread,'Test the synthetic fix.')
+  record(started,'running')
+  assert.equal(recoveryForTask(p,{id:started,root,owner:member},primary),undefined)
+})
+
 test('a Codex limit one wolf reaches covers every wolf and Codex model on the host, including new hires',t=>{
   const {p,member}=packFixture(t)
   t.after(()=>p.db.close())

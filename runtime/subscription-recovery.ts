@@ -121,11 +121,22 @@ export function cleanRecoveryTask(p: Pack, task: { id: string; root: string }) {
     union all select 1 from segments s join tasks t on t.id=s.task where t.root=? and json_extract(s.binding,'$.provider') in ('antigravity','codex-local')
     limit 1`, task.root, task.root, task.root, task.id, task.root, task.root, task.root, task.root).length
 }
+// A job that has not called a tool, sent anything or asked for a decision has nothing to reconcile, whatever its
+// teammates on the same request are doing.
+function untouchedTask(p: Pack, task: string) {
+  return !p.rows(`select 1 from operations where task=?
+    union all select 1 from kit_activity k join segments s on s.id=k.run where s.task=?
+    union all select 1 from conversation_deliveries where task=?
+    union all select 1 from cards where task=? and state='pending'
+    union all select 1 from segments where task=? and json_extract(binding,'$.provider') in ('antigravity','codex-local')
+    limit 1`, task, task, task, task, task).length
+}
 // Started work may continue on the next plan once every recorded action has a
 // known result: the new session receives those results. An action that may
 // still be landing, an open decision or an untracked host-tool session keeps it
 // in place. Gemini sessions only have Wolfpack's own tools, so they are tracked.
 export function movableRecoveryTask(p: Pack, task: { id: string; root: string }) {
+  if (untouchedTask(p, task.id)) return true
   if (conversationHasUnconfirmedEffects(p, task.root)) return false
   return !p.rows(`select 1 from operations o join tasks t on t.id=o.task where t.root=? and o.state='pending'
     union all select 1 from cards c join tasks t on t.id=c.task where t.root=? and c.state='pending'
