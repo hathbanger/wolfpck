@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { type Pack } from '../store.ts'
 import { scrub, KitError, envelope, type Principal, type Row, type ToolId } from './contracts.ts'
+import { clipSummary } from '../extensions/registry.ts'
 import { vaultCitation } from './sources.ts'
 import { recordSourceFailure } from './source-recovery.ts'
 import { access, active, checkHostAction, consultInputHint, queued, rememberHealth, running } from './host.ts'
@@ -478,7 +479,8 @@ export function explainFailure(inv: InvokeState, e: unknown) {
       c.session,
     )
   if (result.outcome === 'stale' && recordSourceFailure(p, c, key, t, e))
-    result.summary +=
+    result.summary =
+      clipSummary(result.summary, 440) +
       ' To wait for this approved homebase, use team.ask_owner with sourceBlocker set to this invocation ID.'
   result.data = null
   result.artifacts = []
@@ -488,6 +490,8 @@ export function explainFailure(inv: InvokeState, e: unknown) {
 
 export function settleInvocation(inv: InvokeState) {
   const { p, c, key, input, result, settings, tool: t } = inv
+  // An over-long error must reach the agent, not fail the job that made the call.
+  result.summary = clipSummary(result.summary)
   const prConnection =
     t === 'github.pull_request' &&
     (result.outcome === 'ok' ||

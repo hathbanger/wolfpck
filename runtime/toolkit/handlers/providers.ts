@@ -1,7 +1,7 @@
 import type { ToolHandler } from './index.ts'
 import { runIntegration } from '../integrations.ts'
 import { storedConnector,diagnostics } from '../host.ts'
-import { extensionSummary,extensionTool } from '../../extensions/registry.ts'
+import { clipSummary,extensionTool } from '../../extensions/registry.ts'
 import { sentryMcp } from '../sentry-mcp.ts'
 import { digest as hashCodingInput } from '../coding/local.ts'
 import { randomUUID } from 'node:crypto'
@@ -66,7 +66,7 @@ export async function extensionCallTool(inv: InvokeState): Promise<void> {
       const out = await run.spec.run(inv.a,extensionToolContext(inv.p,inv.c,t,inv.signal))
       access(inv.p,inv.c,t)
       inv.result.data = out.data
-      inv.result.summary = extensionSummary(out.summary)
+      inv.result.summary = clipSummary(out.summary)
       if (out.provenance) inv.result.provenance = out.provenance
       if (out.outcome === 'failed') inv.result.outcome = 'failed'
     }

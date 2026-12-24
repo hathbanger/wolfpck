@@ -202,14 +202,14 @@ export type ExtensionToolEntry = { extension: LoadedExtension; id: string; spec:
 const toolCache = new Map<string, ExtensionToolEntry>()
 onExtensionsChanged(() => toolCache.clear())
 
-export const extensionSummaryLimit = 600
+export const summaryLimit = 600
 
-export function extensionSummary(text: string) {
+export function clipSummary(text: string, limit = summaryLimit) {
   const value = String(text ?? '')
-  if (value.length <= extensionSummaryLimit) return value
+  if (value.length <= limit) return value
   let out = ''
   for (const ch of value) {
-    if (out.length + ch.length > extensionSummaryLimit - 1) break
+    if (out.length + ch.length > limit - 1) break
     out += ch
   }
   return out.trimEnd() + '…'
