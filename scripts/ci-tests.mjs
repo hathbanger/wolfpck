@@ -9,9 +9,16 @@ import { globalSetup, globalTeardown } from '../tests/fixtures/pack-template-set
 
 // Timings affect priority only. The caller supplies every path to execute.
 const estimates = new Map([
-  ['tests/terminal-chat-cli.test.ts', 95000],
-  ['tests/slack.test.ts', 90000],
-  ['tests/integrations.test.ts', 45000],
+  ['tests/slack-questions.test.ts', 34000],
+  ['tests/terminal-chat-follow.test.ts', 31000],
+  ['tests/server-recovery.test.ts', 28000],
+  ['tests/slack-delivery.test.ts', 27000],
+  ['tests/integrations.test.ts', 24000],
+  ['tests/slack-media.test.ts', 24000],
+  ['tests/terminal-chat-input.test.ts', 24000],
+  ['tests/terminal-chat-cli.test.ts', 23000],
+  ['tests/terminal-chat-delivery.test.ts', 21000],
+  ['tests/server.test.ts', 21000],
   ['tests/server-handoff.test.ts', 18000],
   ['tests/desktop-connection.test.ts', 15000],
   ['tests/backup-worker.test.ts', 14000],

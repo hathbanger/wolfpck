@@ -14,6 +14,7 @@ const serverTests = new Set([
   'tests/server-hardening.test.ts',
   'tests/server-handoff.test.ts',
   'tests/server-supervision.test.ts',
+  'tests/server-recovery.test.ts',
   'tests/server.test.ts',
 ])
 const server = (path) => path.startsWith('server/') || serverTests.has(path)

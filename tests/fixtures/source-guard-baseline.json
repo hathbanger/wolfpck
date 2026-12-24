@@ -26,7 +26,8 @@
   "plugin-catalog.test.ts": 2,
   "reconnect-load.test.ts": 2,
   "runtime-service-boundary.test.ts": 2,
-  "server.test.ts": 12,
+  "server-recovery.test.ts": 3,
+  "server.test.ts": 9,
   "stop-reply-icon.test.ts": 2,
   "work-follow-ups.test.ts": 3
 }
