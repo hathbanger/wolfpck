@@ -4,6 +4,8 @@ import { createHash, randomBytes, randomUUID as uuid } from 'node:crypto'
 import { z } from 'zod'
 import { limits, type Pack } from './store.ts'
 import { publicBase } from './pages.ts'
+import { storedWorkspace } from './pack-config.ts'
+import { buildRepository, existingWorktree, memberWorktree, memberWorktreeName, WorktreeBlocked } from './build-worktrees.ts'
 import { touchVolatile } from './volatile-state.ts'
 
 export const groupRoomSchema = `
@@ -554,9 +556,36 @@ function advanceRound(p: Pack, root: string): string | undefined {
     return
   }
   freshBuildAllowance(p, root)
-  const task = p.task(root, agent, r.thread, step.input)
+  const task = p.task(root, agent, r.thread, r.kind === 'build' && r.next > 0 ? buildTurnInput(p, r, step, agent) : step.input)
   p.run('update group_rounds set next=?,task=?,state=? where root=?', r.next + 1, task, r.next + 1 >= plan.length ? 'synthesizing' : 'running', root)
   return task
+}
+
+// Gives each builder a separate checkout, and tells the checkpoint where their commits are.
+function buildTurnInput(p: Pack, r: Record<string, any>, step: Step, agent: string) {
+  const roster = names(p, JSON.parse(r.members))
+  const root = roster.length > 1 ? buildRepository(storedWorkspace(p).homebase) : undefined
+  const member = roster.find((m) => m.id === agent)
+  if (!root || !member) return step.input
+  if (step.checkpoint) {
+    const branches = roster.flatMap((m) => {
+      const tree = existingWorktree(root, memberWorktreeName(m))
+      return tree ? [`${m.name}: branch ${tree.branch} in ${JSON.stringify(tree.path)}`] : []
+    })
+    if (!branches.length) return step.input
+    return `${step.input}\nMembers build in separate git worktrees. ${branches.join('; ')}. Before checking, run git merge --no-edit <branch> in the homebase for each. If a merge fails, run git merge --abort if it started, and name the command and reason in your reply. Report uncommitted work left in a worktree. Never copy files over another member’s work.`
+  }
+  try {
+    const tree = memberWorktree(root, memberWorktreeName(member))
+    const path = JSON.stringify(tree.path)
+    return `${step.input}\nYour own git worktree is ${path} (branch ${tree.branch}). Read, edit, test and commit only there (git -C ${path} ...). First run git -C ${path} merge --no-edit ${tree.base} to take in the homebase’s current commit. Uncommitted homebase files, such as a new PRD.md, are not in your worktree; read them from ${JSON.stringify(root)}. Commit your finished work so the checkpoint can merge it. Do not run git worktree add or make your own copy. If a command is blocked, name the command and the reason in your reply.`
+  } catch (error) {
+    if (!(error instanceof WorktreeBlocked)) throw error
+    const text = `Wolfpack couldn’t give ${member.name} a separate git worktree. Blocked command: ${error.command}. Reason: ${error.message}\n${member.name} works in the shared homebase instead.`
+    if (!p.rows("select 1 from events where thread=? and at>=? and json_extract(body,'$.text')=?", r.thread, r.at, text).length)
+      p.event(r.thread, null, 'system', 'outcome', { text })
+    return `${step.input}\n${text} Do not make your own copy of the repository.`
+  }
 }
 
 const finished = ['completed', 'failed', 'blocked', 'cancelled', 'interrupted']
