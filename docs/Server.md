@@ -275,6 +275,8 @@ wolfpackctl watering-hole close "$PAGE_ID" --pack Studio
 
 A follow-up waits until the Alpha and any teammates on that assignment finish, then starts the next turn. Follow-ups waiting together arrive together, in order. The receipt says `waiting: true`, and `read <task>` lists what is still waiting or could not be delivered. Until then nobody has read it, so use `--now` for a stop, a correction or a new limit: it delivers everything waiting and stops work in progress. Add `--wait` to `send`, `start` or `read <task>` to get the finished reply. It exits 0 when done, 3 when the Alpha needs an answer, 5 when the work stopped, 6 when a follow-up was not delivered and 124 after `--timeout` seconds (900 by default). A timeout cancels nothing.
 
+To tell a running job something without stopping it, use `send <task> --note`. The note arrives with the agent's next tool result. It is information only: it approves nothing and changes no permission, tool or merge check. If the turn ends before the note is confirmed delivered, it becomes a follow-up with the same request ID, so it can be seen twice but not lost. It waits while the job is paused or has a question open. `read <task>` shows each note as `waiting`, `attached`, `delivered` or `failed`. If the job is not running, `--note` is a plain send. Child tasks are refused.
+
 Closing revokes the room link and seats. Existing assignments remain in the Alpha’s own chat.
 
 ### Wolfplans, Wolfpolls and Page conversations

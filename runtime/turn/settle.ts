@@ -1,3 +1,4 @@
+import { confirmNotes } from '../watering-notes.ts'
 import { finishSwarmWorker } from '../swarm-state.ts'
 import { finishIncompleteSwarmWorker } from '../swarm-board.ts'
 import { finishOwnerGoalTurn, goalForTask } from '../durable-goals.ts'
@@ -102,6 +103,7 @@ export function settleTurn(
   } = plan
   p.tx(() => {
     p.guard(t)
+    if (hostReply === undefined) confirmNotes(p, t.id, segment)
     if (
       p.rows(
         `select 1 from kit_exposure x join kit_epoch e on x.member=e.member and x.resource=e.resource where x.context=? and x.epoch<e.epoch limit 1`,

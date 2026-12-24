@@ -61,6 +61,15 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create index watering_jobs_page on watering_jobs(page)')
     },
   },
+  'watering-notes': {
+    up(p) {
+      p.db.exec(`create table watering_notes(request text primary key, page text not null references watering_holes, sender text not null,
+        payload text not null, task text not null references tasks on delete cascade, thread text not null, member text not null,
+        operator text not null, text text not null, epoch integer not null, state text not null default 'waiting'
+        check(state in ('waiting','attached','delivered')), run text, followed integer not null default 0, created integer not null)`)
+      p.db.exec('create index watering_notes_task on watering_notes(task)')
+    },
+  },
   'watering-queue': {
     up(p) {
       p.db.exec(`create table watering_queue(page text not null references watering_holes, request text not null, sponsor text not null,

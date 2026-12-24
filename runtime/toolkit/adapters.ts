@@ -1,4 +1,5 @@
 import { jobBudgetSignal } from '../resource-budget.ts'
+import { takeNotes } from '../watering-notes.ts'
 import { isExternal } from './integrations.ts'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { z } from 'zod'
@@ -163,17 +164,30 @@ function metaFields() {
     { id: toolCall, description: metaDescriptions[toolCall], fields: modelSchema(z.toJSONSchema(toolCallInput)).properties },
   ]
 }
-function withJobBudget<T extends object>(p:Pack,c:Principal,provider:'managed' | 'native',result:T) {
+// Every model-facing result passes here. Host fields sit beside the tool's own
+// data, so output that imitates a note stays inside data or summary.
+function withHostFields<T extends object>(p:Pack,c:Principal,provider:'managed' | 'native',result:T,suspended:boolean) {
   const jobBudget = jobBudgetSignal(p,c,provider)
-  return jobBudget ? {...result,jobBudget} : result
+  // A turn that is about to suspend may never read this result.
+  const operatorNote = suspended ? undefined : takeNotes(p,c)
+  const note = operatorNote && {operatorNote}
+  // First so long output cannot bury it, and again last so the result cannot replace it.
+  return {...note, ...result, ...note, ...(jobBudget && {jobBudget})}
+}
+
+function watchSuspension(onConsult?: () => void) {
+  const turn = { suspended: false, consult: undefined as (() => void) | undefined }
+  if (onConsult) turn.consult = () => { turn.suspended = true; onConsult() }
+  return turn
 }
 
 export function piToolkit(
   p: Pack,
   c: Principal,
   signal: AbortSignal,
-  onConsult?: () => void,
+  onSuspend?: () => void,
 ): ToolDefinition[] {
+  const turn = watchSuspension(onSuspend), onConsult = turn.consult
   const tools = available(p, c, onConsult)
   const direct = taskDirectTools(tools, c.toolQuery)
   const meta: ToolDefinition[] = metaFields().filter(m => c.ownerExecution || direct.has(m.id)).map(m => ({
@@ -186,7 +200,7 @@ export function piToolkit(
         : await callTool(p, c, args, local ? AbortSignal.any([local, signal]) : signal, callId, onConsult)
       const {visualImage,...metadata} = result
       return {
-        content: [{ type: 'text', text: JSON.stringify(withJobBudget(p,c,'managed',metadata)) },
+        content: [{ type: 'text', text: JSON.stringify(withHostFields(p,c,'managed',metadata,turn.suspended)) },
           ...(visualImage ? [{type:'image' as const,data:visualImage,mimeType:'image/jpeg'}] : [])],
         details: { invocation: result.id },
       }
@@ -210,7 +224,7 @@ export function piToolkit(
           (id === 'team.consult' && result.outcome === 'waiting_for_authorization')) onConsult?.()
       const {visualImage,...metadata} = result
       return {
-        content: [{ type: 'text', text: JSON.stringify(withJobBudget(p,c,'managed',metadata)) },
+        content: [{ type: 'text', text: JSON.stringify(withHostFields(p,c,'managed',metadata,turn.suspended)) },
           ...(visualImage ? [{type:'image' as const,data:visualImage,mimeType:'image/jpeg'}] : [])],
         details: { invocation: result.id },
       }
@@ -221,8 +235,9 @@ export function accountToolkit(
   p: Pack,
   c: Principal,
   signal: AbortSignal,
-  onConsult?: () => void,
+  onSuspend?: () => void,
 ) {
+  const turn = watchSuspension(onSuspend), onConsult = turn.consult
   const entries = available(p, c, onConsult)
   const direct = taskDirectTools(entries, c.toolQuery)
   const tools = [...entries.map(({ id, d, schema }) => ({
@@ -240,14 +255,17 @@ export function accountToolkit(
     desktopImageStillShared: (image: DesktopImageReceipt, caller: AbortSignal) =>
       desktopImageStillShared(p,c,image,AbortSignal.any([signal,caller])),
     async call(id: string, input: unknown, callId?: string) {
-      if (id === toolFind) return withJobBudget(p,c,'native',findTools(p, c, direct, input, onConsult))
-      if (id === toolCall) return withJobBudget(p,c,'native',await callTool(p, c, input, signal, callId, onConsult))
+      if (id === toolFind) return withHostFields(p,c,'native',findTools(p, c, direct, input, onConsult),turn.suspended)
+      if (id === toolCall) {
+        const result = await callTool(p, c, input, signal, callId, onConsult)
+        return withHostFields(p,c,'native',result,turn.suspended)
+      }
       if (suspendsForTeam(id) && !onConsult)
         throw Error('Teammate consultation is unavailable on this turn.')
       const r = await invoke(p, c, toolId(id), input, signal, callId)
       if ((r.outcome === 'ok' && suspendsForTeam(id, r.data)) ||
           (id === 'team.consult' && r.outcome === 'waiting_for_authorization')) onConsult?.()
-      return withJobBudget(p,c,'native',r)
+      return withHostFields(p,c,'native',r,turn.suspended)
     },
   }
 }

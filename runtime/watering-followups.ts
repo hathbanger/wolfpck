@@ -1,5 +1,6 @@
 import { limits, type Pack } from './store.ts'
 import { applyTaskAmendment } from './conversation-work.ts'
+import { isNote, noteMarker, releaseNotes } from './watering-notes.ts'
 
 export type FollowUp = {
   request: string
@@ -43,7 +44,7 @@ export function deliverFollowUp(p: Pack, row: FollowUp) {
     member: row.member,
     revision: work.revision,
     mode: ['completed', 'blocked', 'interrupted'].includes(work.state) ? 'continue' : 'steer',
-    text: row.operator + '\n' + row.text,
+    text: row.operator + '\n' + (isNote(p, row.request) ? noteMarker(row.request) : row.text),
     origin: { pack: p.id, thread: row.thread, task: row.task, event: row.request },
   })
   p.run("update events set body=json_set(body,'$.wateringHole',1,'$.operator',?) where id=?", row.operator, event)
@@ -86,9 +87,20 @@ export const waitingFollowUps = (p: Pack, task: string) =>
 
 /** Delivers follow-ups whose assignment has come to rest. Those waiting together arrive together. */
 export function tickFollowUps(p: Pack) {
+  p.tx(() => releaseNotes(p))
   for (const { task } of p.rows('select distinct task from watering_followups where failed is null')) {
     if (openWork(p, task)) continue
-    for (const row of waitingFollowUps(p, task))
+    for (const row of waitingFollowUps(p, task)) {
+      // Information alone never resumes a paused job or retires a pending question or approval.
+      if (
+        isNote(p, row.request) &&
+        p.rows(
+          `select 1 from tasks where id=? and (state in ('waiting_for_input','waiting_for_approval')
+        or exists(select 1 from task_pauses where task=tasks.id))`,
+          row.task,
+        ).length
+      )
+        continue
       try {
         p.tx(() => deliverFollowUp(p, row))
       } catch (error) {
@@ -99,5 +111,6 @@ export function tickFollowUps(p: Pack) {
           row.request,
         )
       }
+    }
   }
 }

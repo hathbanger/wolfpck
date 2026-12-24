@@ -6,6 +6,7 @@ import {trackConversationWork} from './conversation-work.ts'
 import {scrub} from './credential-redaction.ts'
 import {pageRevision} from './page-work.ts'
 import {deliverFollowUp,holdFollowUp,openWork,waitingFollowUps,type FollowUp} from './watering-followups.ts'
+import {holdNote,noteStates,releaseNotes,type Note} from './watering-notes.ts'
 import {recordRoomJob,roomJobs,shareRoomResult,startablePost,workAhead} from './watering-work.ts'
 import {pageAccessFor,pageLinks,publishPage,revokePage} from './pages.ts'
 
@@ -43,7 +44,7 @@ const operation=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('close'),page:z.string().regex(/^[0-9a-f]{48}$/)}),
   z.strictObject({action:z.literal('read'),task:z.uuid()}),
   z.strictObject({action:z.literal('share'),task:z.uuid()}),
-  z.strictObject({action:z.literal('send'),key:z.uuid(),task:z.uuid().optional(),now:z.boolean().optional(),to:agentName.optional(),
+  z.strictObject({action:z.literal('send'),key:z.uuid(),task:z.uuid().optional(),now:z.boolean().optional(),note:z.boolean().optional(),to:agentName.optional(),
     as:z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/),text:z.string().trim().min(1).max(8000)}),
   z.strictObject({action:z.literal('start'),key:z.uuid(),post:z.string().regex(/^[0-9a-f]{64}$/),to:agentName.optional(),
     as:z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/),text:z.string().trim().min(1).max(2000)}),
@@ -93,6 +94,7 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       return {page,task:op.task,shared:true}
     }
     if (op.action==='read') {
+      releaseNotes(p,op.task)
       const delivered=p.rows(`select d.task,d.event,d.revision,t.state,t.thread,t.owner,a.name agent,w.applied,w.revision currentRevision,
           (select json_extract(e.body,'$.text') from events e where e.task=d.task and e.thread=t.thread and e.author=t.owner
             and e.kind='text' and e.rowid>(select rowid from events where id=d.event)
@@ -105,15 +107,24 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       if (!delivered && !held.length) throw Error('Assignment unavailable')
       const {owner,...row}=delivered ?? {...p.one('select t.id task,t.state,t.thread,t.owner,a.name agent from tasks t join agents a on a.id=t.owner where t.id=?',op.task),reply:null}
       const ahead=workAhead(p,op.task)
-      return {alpha:name,...row,openWork:openWork(p,op.task),...(ahead && {ahead}),...(held.length && {followUps:held})}
+      const notes=noteStates(p,op.task,page,sender)
+      return {alpha:name,...row,openWork:openWork(p,op.task),...(ahead && {ahead}),...(held.length && {followUps:held}),...(notes.length && {notes})}
     }
     if (scrub(op.text)!==op.text) throw Error('Remove sensitive material before sending')
     const payload=createHash('sha256').update(JSON.stringify([op.as,op.text,op.action==='send' ? op.task : 'start:'+op.post,...(op.to ? [op.to.toLowerCase()] : [])])).digest('hex')
+    if (op.action==='send' && op.note && (op.now || !op.task)) throw Error('A note needs the task of a running job and cannot be combined with --now')
     const prior=p.rows('select * from watering_deliveries where request=?',op.key)[0]
     const doer=(task:string)=>p.one('select t.thread,a.name agent from tasks t join agents a on a.id=t.owner where t.id=?',task) as {thread:string;agent:string}
     const receipt=(task:string,event:string,revision:number)=>{
       const ahead=workAhead(p,task)
       return {page,alpha:name,...doer(task),request:op.key,task,event,revision,...(ahead && {ahead})}
+    }
+    const noteReceipt=(note:Note)=>({page,alpha:name,...doer(note.task),request:op.key,task:note.task,
+      note:noteStates(p,note.task,page,sender).find(item=>item.request===op.key)!.state})
+    const noted=p.rows('select * from watering_notes where request=?',op.key)[0] as Note | undefined
+    if (noted) {
+      if (noted.sender!==sender || noted.page!==page || noted.payload!==payload || op.action!=='send' || !op.note) throw Error('Request changed')
+      return noteReceipt(noted)
     }
     if (prior) {
       if (prior.sender!==sender || prior.page!==page || prior.payload!==payload) throw Error('Request changed')
@@ -139,6 +150,8 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
     }
     if (task) {
       if (op.to) throw Error('A follow-up goes to the agent already doing the work')
+      if (op.action==='send' && op.note && p.rows('select 1 from tasks where id=? and parent is not null',task).length)
+        throw Error('A note goes to the job itself, not a child or teammate task')
       const own=p.rows(`select t.thread,t.owner member from tasks t where t.id=? and exists(
         select 1 from watering_deliveries d where d.task=t.id and d.page=? and d.sender=?)`,task,page,sender)[0] ?? {thread,member}
       // Only resume this operator’s own submissions or a pre-existing, explicitly
@@ -152,6 +165,13 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
         p.rows('select sender,page from watering_followups where task=? order by rowid limit 1',task)[0]
       if (first ? first.sender!==sender || first.page!==page : work.label!==op.as)
         throw Error('Use the original assignment and operator')
+      const running=op.action==='send' && op.note ? p.rows(`select epoch from tasks where id=? and state='running'
+        and not exists(select 1 from task_pauses where task=tasks.id)`,task)[0] : undefined
+      if (running) {
+        holdNote(p,{request:op.key,page,sender,payload,task,thread:own.thread,member:own.member,operator,text:op.text},running.epoch)
+        return noteReceipt(p.one('select * from watering_notes where request=?',op.key) as Note)
+      }
+      releaseNotes(p,task)
       holdFollowUp(p,{request:op.key,page,sender,payload,task,thread:own.thread,member:own.member,operator,text:op.text})
       return op.action==='send' && op.now || !openWork(p,task) ? deliverNow(task) : waitingReceipt(task)
     } else {
