@@ -160,3 +160,21 @@ test('retrying a garden round saves it once and a clean homebase offers no assig
   assert.throws(() => tendLibrary(p, { home, review: request.id, items: [0], action: 'keep' }), /Choose a recommendation/)
   await assert.rejects(codeGardenRound(p, now, { ...request, home: join(dir, 'other') }), /homebase changed/)
 })
+
+test('modules reached through path aliases, package exports and declaration companions are kept', () => {
+  const files = new Map(Object.entries({
+    'app/tsconfig.json': '{\n  // aliases\n  "compilerOptions": { "paths": { "@/*": ["./src/*"] } },\n}',
+    'app/src/main.test.ts': "import '@/lib/dock'\nimport '@acme/kit/deep/tide'\nimport '../../kit/probe.cjs'\n",
+    'app/src/lib/dock.ts': '',
+    'kit/package.json': JSON.stringify({ name: '@acme/kit', exports: { '.': './dist/front.js', './deep/*': { import: './src/deep/*.ts' } } }),
+    'kit/src/front.ts': '',
+    'kit/src/deep/tide.ts': '',
+    'kit/probe.cjs': '',
+    'kit/probe.d.cts': '',
+    'kit/wave.mjs': '',
+    'kit/src/reef.ts': "import '../wave.mjs'\n",
+    'kit/wave.d.mts': '',
+    'kit/src/deep/wreck.ts': '',
+  }))
+  assert.deepEqual(weeds(files).weeds.map((w) => w.path).sort(), ['kit/src/deep/wreck.ts', 'kit/src/reef.ts'])
+})

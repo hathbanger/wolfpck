@@ -38,7 +38,6 @@ console/views/performance.tsx
 console/views/spend.tsx
 console/views/wolfpack.tsx
 desktop/accessibility.cjs
-desktop/app-layout.cjs
 desktop/chrome-control.cjs
 desktop/desktop-proof.cjs
 desktop/desktop-request.cjs
@@ -1112,7 +1111,6 @@ ui/tool-presentation.ts
 ui/transcript-scroll.ts
 ui/triage-digest.ts
 ui/useMessageActions.tsx
-ui/useWolfFileTarget.ts
 ui/version-refresh.ts
 ui/version.ts
 ui/visible-interval.ts

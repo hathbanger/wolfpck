@@ -49,12 +49,100 @@ function specifiers(raw: string) {
   return [...raw.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['"]([^'"\n]+)['"]/gm)].map((m) => m[1])
 }
 
-function resolve(files: Map<string, string>, from: string, spec: string) {
-  if (!spec.startsWith('.')) return
-  const base = posix.normalize(posix.join(posix.dirname(from), spec))
+function moduleAt(files: Map<string, string>, base: string) {
   const stem = base.replace(/\.(?:[cm]?js|jsx)$/, '')
   const candidates = [base, ...['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'].map((e) => stem + e), ...['/index.ts', '/index.tsx', '/index.js'].map((e) => base + e)]
   return candidates.find((c) => files.has(c))
+}
+
+function json(raw = '') {
+  try {
+    return JSON.parse(raw.replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, '$1').replace(/,(\s*[}\]])/g, '$1'))
+  } catch {
+    return undefined
+  }
+}
+
+type Alias = { key: string; targets: string[] }
+
+function pathAliases(files: Map<string, string>, config: string, seen = new Set<string>()): Alias[] {
+  if (seen.has(config)) return []
+  seen.add(config)
+  const parsed = json(files.get(config))
+  const dir = posix.dirname(config)
+  const options = parsed?.compilerOptions
+  if (options?.paths)
+    return Object.entries(options.paths as Record<string, string[]>).map(([key, list]) => ({ key, targets: list.map((t) => posix.join(dir, options.baseUrl ?? '.', t)) }))
+  return [parsed?.extends ?? [], parsed?.references?.map((r: { path: string }) => r.path) ?? []]
+    .flat(2)
+    .flatMap((next: string) => pathAliases(files, posix.join(dir, next.endsWith('.json') ? next : next + '/tsconfig.json'), seen))
+}
+
+function wildcard(pattern: string, value: string) {
+  const [head, tail] = pattern.split('*')
+  if (tail === undefined) return value === pattern ? '' : undefined
+  return value.length >= head.length + tail.length && value.startsWith(head) && value.endsWith(tail) ? value.slice(head.length, value.length - tail.length) : undefined
+}
+
+const leaves = (value: unknown): string[] => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(leaves) : [])
+
+function packageExports(files: Map<string, string>) {
+  const found: { name: string; dir: string; key: string; targets: string[] }[] = []
+  for (const [path, raw] of files) {
+    if (posix.basename(path) !== 'package.json') continue
+    const parsed = json(raw)
+    if (!parsed?.exports) continue
+    const map = typeof parsed.exports === 'object' && Object.keys(parsed.exports).some((k) => k.startsWith('.')) ? parsed.exports : { '.': parsed.exports }
+    for (const [key, value] of Object.entries(map)) found.push({ name: parsed.name ?? '', dir: posix.dirname(path), key, targets: leaves(value) })
+  }
+  return found
+}
+
+function exported(files: Map<string, string>, dir: string, target: string) {
+  return moduleAt(files, posix.join(dir, target)) ?? moduleAt(files, posix.join(dir, target.replace(/^(?:\.\/)?(?:dist|build|lib)\//, 'src/').replace(/\.d(?=\.[cm]?ts$)/, '')))
+}
+
+function resolver(files: Map<string, string>) {
+  const packages = packageExports(files)
+  const configs = new Map<string, Alias[]>()
+  const aliasesFor = (from: string) => {
+    for (let dir = posix.dirname(from); ; dir = posix.dirname(dir)) {
+      const config = posix.join(dir, 'tsconfig.json')
+      if (files.has(config)) {
+        if (!configs.has(config)) configs.set(config, pathAliases(files, config))
+        return configs.get(config)!
+      }
+      if (dir === '.') return []
+    }
+  }
+  return (from: string, spec: string) => {
+    if (spec.startsWith('.')) return moduleAt(files, posix.normalize(posix.join(posix.dirname(from), spec)))
+    for (const { key, targets } of aliasesFor(from)) {
+      const rest = wildcard(key, spec)
+      if (rest === undefined) continue
+      for (const target of targets) {
+        const hit = moduleAt(files, posix.normalize(target.replace('*', rest)))
+        if (hit) return hit
+      }
+    }
+    for (const { name, dir, key, targets } of packages) {
+      const rest = name ? wildcard(posix.join(name, key), spec) : undefined
+      if (rest === undefined) continue
+      for (const target of targets) {
+        const hit = exported(files, dir, target.replace('*', rest))
+        if (hit) return hit
+      }
+    }
+  }
+}
+
+function published(files: Map<string, string>) {
+  return new Set(packageExports(files).flatMap(({ dir, targets }) => targets.filter((t) => !t.includes('*')).flatMap((t) => exported(files, dir, t) ?? [])))
+}
+
+function companion(files: Map<string, string>, path: string) {
+  const match = /^(.*)\.d\.([cm])ts$/.exec(path)
+  return !!match && files.has(`${match[1]}.${match[2]}js`)
 }
 
 function identifierCounts(files: Map<string, string>) {
@@ -69,14 +157,16 @@ function identifierCounts(files: Map<string, string>) {
 export function weeds(files: Map<string, string>, touch: (path: string) => Touch | undefined = () => undefined) {
   const modules = [...files.keys()].filter((path) => code.test(path))
   const importers = new Map(modules.map((m) => [m, 0]))
+  const resolve = resolver(files)
+  const outside = published(files)
   for (const m of modules)
     for (const spec of specifiers(files.get(m)!)) {
-      const target = resolve(files, m, spec)
+      const target = resolve(m, spec)
       if (target && target !== m && importers.has(target)) importers.set(target, importers.get(target)! + 1)
     }
   const found: Weed[] = []
   for (const path of modules) {
-    if (importers.get(path) || entry(path)) continue
+    if (importers.get(path) || entry(path) || outside.has(path) || companion(files, path)) continue
     const name = posix.basename(path)
     const stem = path.replace(/\.[^./]+$/, '')
     const mentions = [...files].filter(([other, raw]) => other !== path && (raw.includes(name) || raw.includes(stem))).length
@@ -95,7 +185,7 @@ export function weeds(files: Map<string, string>, touch: (path: string) => Touch
   const counts = identifierCounts(files)
   const dead: DeadExport[] = []
   for (const path of modules) {
-    if (pulled.has(path) || entry(path)) continue
+    if (pulled.has(path) || entry(path) || outside.has(path)) continue
     const raw = files.get(path)!
     for (const m of raw.matchAll(/^export\s+(?:declare\s+)?(?:async\s+)?(?:function\*?|const|let|class|type|interface|enum)\s+([A-Za-z_$][\w$]*)/gm)) {
       if (counts.get(m[1]) !== 1) continue
