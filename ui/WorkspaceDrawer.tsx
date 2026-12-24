@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import {
   Boxes,
+  Droplets,
   AppWindow,
   CalendarClock,
   KeyRound,
@@ -34,6 +35,7 @@ const destinations = [
   ['Task inbox', 'Watch updates routed to active work', Inbox],
   ['Tasks', 'Jobs and progress', ListChecks],
   ['Project library', 'Browse documents or ask the Librarian', LibraryBig],
+  ['Watering Hole', 'Talk with guests and other Packs', Droplets],
   ['Runbooks', 'Project procedures and run history', ScrollText],
   ['Knowledge', 'Project guide and shared notes', Notebook],
   ['Secrets', 'Credentials and access', KeyRound],

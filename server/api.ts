@@ -207,7 +207,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       try {
         const input = args && typeof args === 'object' ? args : {}
         // Set by this authenticated boundary, not by the requesting client.
-        if (action === 'wateringHole') {
+        if (action === 'wateringHole' || action === 'wateringHoleView') {
           input.wateringDevice = device.id
           input.wateringBase = d.publicUrl()
           res.setHeader('cache-control','no-store')

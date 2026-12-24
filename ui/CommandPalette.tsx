@@ -1,6 +1,6 @@
 import type { PackSnapshotView } from '../runtime/pack-snapshot'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import {
+import { Droplets,
   ArrowDown,
   ArrowUp,
   Search,
@@ -152,6 +152,7 @@ export function CommandPalette({
     add('library/browse','Browse documents','Librarian','Go to',<BookOpen />,()=>page('Project library','docs/'),'cards recipe box README project library')
     add('page/Runbooks','Runbooks','Workspace','Go to',<ScrollText />,()=>page('Runbooks'),'runbook procedure checklist run inputs schema retire')
     for (const [title, Icon, keywords] of [
+      ['Watering Hole', Droplets, 'shared room guests invite other packs conversation'],
       ['Command Center', ListChecks, 'chief of staff all packs routines outcomes librarian'],
       ['Dashboard', ListChecks, 'pack dashboard metrics analytics overview'],
       ['Network', UsersRound, 'relay network messages peers receipts delivery'],

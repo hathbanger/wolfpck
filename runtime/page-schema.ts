@@ -48,5 +48,8 @@ export const pageInput = {
   dataAsOf: z.iso.datetime({ offset: true }).optional(),
 }
 
-export const pageBody = z.strictObject(pageInput).refine(page => !(page.plan && page.poll), 'Choose one Page type.')
+/** What a Watering Hole is for. Set by the owner; it never changes the revision guests were admitted to. */
+export const roomTopic = z.strictObject({ name: line(60).optional(), about: z.string().trim().min(1).max(500).optional() })
+
+export const pageBody = z.strictObject({ ...pageInput, topic: roomTopic.optional() }).refine(page => !(page.plan && page.poll), 'Choose one Page type.')
 export type PageBody = z.infer<typeof pageBody>

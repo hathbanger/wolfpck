@@ -325,6 +325,7 @@ export const commands = {
   watchCheck: { surface: 'runtime', role: 'member' },
   watchStop: { surface: 'runtime', role: 'member' },
   wateringHole: { surface: 'runtime', role: 'admin' },
+  wateringHoleView: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   workHandoff: { surface: 'runtime', role: 'member' },
   workWatchCheckNow: { surface: 'runtime', role: 'operator' },
   workshopAlpha: { surface: 'runtime', role: 'operator' },

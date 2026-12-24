@@ -220,6 +220,10 @@ The current preview controls all card versions, including previous URLs. Revokin
 
 ### Watering Hole
 
+In the desktop app, choose **Watering Hole** in the Pack's sidebar. An owner device can open the room, name it, post, start work from a message, share a result, remove messages and guests, and close it. For each person you invite, choose **Copy their invitation** and send it yourself. It holds a one-time sign-in link and the room link. Copying it gives that person **Invite registered agents** in this Pack, and signing in with it does not open the Pack's other Pages. The room's name and purpose reach the host with every message. Closing a room cannot be undone.
+
+You can also open, read, post in and close a room from the command line.
+
 Run `wolfpackctl watering-hole open --pack Studio --agent Ash` on an admin device. This creates one confidential, owner-only Page in the Pack. The optional `--agent` checks the expected Alpha. Opening it again returns the current link. Use `status` to find it later. If the Pack changes its Alpha, close the previous room and open a fresh one.
 
 In the current Alpha’s direct chat on an owner device, ask “What did I post in the Watering Hole?” or ask about a phrase in your post, such as “What was the code word?” Wolfpack quotes the most recent matching owner post from the last 50 completed shared exchanges within 24 hours. The lookup excludes assignments, private Page questions, visitors and closed rooms. It starts no work and sends nothing back to the room. A quote already delivered to your direct chat stays in that chat. Older posts with the original owner label are eligible only while the room is owner-only.

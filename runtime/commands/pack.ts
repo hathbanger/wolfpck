@@ -55,6 +55,9 @@ import { reviewUpdates } from '../pack-inbox.ts'
 import { dispatchWatch, stopWatch, packWatchList, packPullRequestWatches, setPullRequestWatchPaused, setPullRequestWatchMerge } from '../github-watches.ts'
 import {connection} from '../management.ts'
 import { wateringHoleCommand } from '../watering-hole.ts'
+import { manageWateringHole, managesRoom, wateringHoleView } from '../watering-manage.ts'
+import { settleRoom } from '../watering-queue.ts'
+import { publicBase } from '../pages.ts'
 import { endHearing, openHearing } from '../council-hearing.ts'
 import { endGroupGuest, guestCall, guestPeerMessage, inviteGroupGuest, setGroupAppearance, setGroupArchived, setGroupFormat } from '../group-room.ts'
 import { dispatchRoutine, routineState, saveRoutine, pauseRoutine } from '../routines.ts'
@@ -106,14 +109,26 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     rt.host.notice(answerNotice(answer))
     return {event:answer.event,thread:answer.thread}
   }
-  if (action === 'wateringHole') {
+  if (action === 'wateringHole' || action === 'wateringHoleView') {
     if (p===rt.workshop || p.id===commandCenterPack) throw Error('Choose a regular Pack')
+    if (action === 'wateringHoleView') return wateringHoleView(p,a.wateringBase)
+    const settle=(page:string)=>void settleRoom(p,page,rt.pageAnswer(p)).catch(error=>
+      console.error('Watering Hole reply:',error instanceof Error ? error.message : 'unexpected error'))
+    if (managesRoom(a.operation?.action)) {
+      const page=z.string().regex(/^[\da-f]{48}$/u).parse(a.page)
+      const invite=manageWateringHole(p,page,a.operation)
+      if (a.operation.action==='retry') settle(page)
+      return invite ? {signIn:`${a.wateringBase ?? publicBase()}/invite/${invite.token}`,expires:invite.expires} : {page}
+    }
     if (a.operation?.action==='say' || a.operation?.action==='consult' || a.operation?.action==='read' && a.operation.task===undefined) {
       const room=wateringHoleCommand(p,{action:'status'},a.wateringDevice,a.wateringBase,a.expected)
       if (!room?.page || !('member' in room) || !room.member) throw Error('This Pack’s Watering Hole is closed')
       const guest=a.operation.action==='consult' ? rt.findPack(uid(a.operation.pack)) : undefined
       if (guest && (guest===rt.workshop || guest.id===commandCenterPack)) throw Error('Choose a project Pack')
-      return operatorRoom(p,room.page,room.member,a.wateringDevice,a.operation,rt.pageAnswer(p),guest)
+      const wait=a.wait!==false
+      const shared=await operatorRoom(p,room.page,room.member,a.wateringDevice,a.operation,rt.pageAnswer(p),guest,wait)
+      if (!wait) settle(room.page)
+      return shared
     }
     return wateringHoleCommand(p,a.operation,a.wateringDevice,a.wateringBase,a.expected)
   }

@@ -417,7 +417,8 @@ const contactFields = (db: DatabaseSync, id: unknown) => {
   return row && JSON.parse(row.fields) as PersonFields
 }
 
-export function createPersonInvite(root: string, person: string, now = Date.now()) {
+/** `guest` signs someone in without making them a member of any Pack. */
+export function createPersonInvite(root: string, person: string, now = Date.now(), guest = false) {
   return withDirectory(root, db => transaction(db, () => {
     const fields = contactFields(db, person)
     if (!fields) throw new DossierError('This person changed. Reload People.')
@@ -425,7 +426,7 @@ export function createPersonInvite(root: string, person: string, now = Date.now(
     const token = randomBytes(32).toString('base64url')
     const expires = now + inviteDays * 86_400_000
     db.prepare('insert into people_invites(id,token,person,pack,created,expires) values(?,?,?,?,?,?)')
-      .run(randomUUID(), inviteDigest(token), person, fields.memberships[0]?.pack ?? '', now, expires)
+      .run(randomUUID(), inviteDigest(token), person, guest ? '' : fields.memberships[0]?.pack ?? '', now, expires)
     return { token, expires, name: fields.name }
   }))
 }
@@ -569,6 +570,50 @@ export function planProfile(root:string,pack:string,v:DossierViewer,owner:boolea
     const membership=fields.memberships.find(m=>m.pack===pack)
     return {person,display:fields.name.split(/\s/)[0],grants:owner ? planGrants : membership?.plans ?? []}
   })
+}
+
+const guestAccount = (rule: string) =>
+  rule.startsWith('github:') ? { github: rule.slice(7) } : rule.includes('@') && !rule.startsWith('@') ? { email: rule } : undefined
+
+function guestContact(db: DatabaseSync, rule: string) {
+  const account = guestAccount(rule)
+  if (!account) return undefined
+  const saved = account.github ? rule : 'email:' + rule
+  return parseRows(db.prepare('select id,version,fields from people_contacts').all() as StoredPerson[]).find(person =>
+    person.accounts.some(a => a.toLowerCase() === saved) ||
+    person.memberships.some(m => (account.github ? m.github : m.email).toLowerCase() === (account.github ?? account.email)))
+}
+
+const hasClaimed = (db: DatabaseSync, person: string) => !!db.prepare(`select 1 from people_identities i join people_invites v
+  on i.person=v.person and i.subject=v.subject and i.provider=v.provider where i.person=? and v.claimed is not null`).get(person)
+
+/** Whether each named guest can already take part in this Pack's rooms. Organizations and domains are not one person. */
+export function guestReadiness(root: string, pack: string, rules: readonly string[]) {
+  if (!existsSync(pathFor(root))) return rules.map(rule => ({ rule, person: !!guestAccount(rule), ready: false }))
+  return withDirectory(root, db => rules.map(rule => {
+    const contact = guestContact(db, rule)
+    return { rule, person: !!guestAccount(rule), ...(contact && { name: contact.name }),
+      ready: !!contact && hasClaimed(db, contact.id) && !!contact.memberships.find(m => m.pack === pack)?.plans?.includes('agents') }
+  }))
+}
+
+/** Lets one named guest take part in this Pack's rooms. It opens none of the Pack's other Pages. */
+export function welcomeGuest(root: string, pack: string, rule: string, now = Date.now()) {
+  const account = guestAccount(rule)
+  if (!account) throw Error('Name one person by email or GitHub account.')
+  const { id, claimed } = withDirectory(root, db => transaction(db, () => {
+    const known = guestContact(db, rule)
+    const { id = randomUUID(), version = 0, ...fields } = known ??
+      { name: account.github ?? account.email!.split('@')[0], aliases: [], accounts: [], memberships: [] }
+    const membership: Membership = fields.memberships.find(m => m.pack === pack) ??
+      { pack, guest: true, context: '', email: account.email ?? '', telegram: '', github: account.github ?? '' }
+    const next = personFields.parse({ ...fields, memberships: [...fields.memberships.filter(m => m.pack !== pack),
+      { ...membership, plans: [...new Set([...membership.plans ?? [], 'agents'])] }] })
+    db.prepare(`insert into people_contacts values(?,?,?) on conflict(id) do update set version=excluded.version,fields=excluded.fields`)
+      .run(id, version + 1, JSON.stringify(next))
+    return { id, claimed: hasClaimed(db, id) }
+  }))
+  return claimed ? undefined : createPersonInvite(root, id, now, true)
 }
 
 export function claimedIdentities(root:string,pack?:string) {

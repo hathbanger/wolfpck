@@ -6,6 +6,7 @@ import {
   Check,
   House,
   Ticket,
+  Droplets,
   FolderOpen,
   Layers,
   LibraryBig,
@@ -579,6 +580,11 @@ export function Rail({
           aria-label="Runbooks" aria-current={page === 'Runbooks' ? 'page' : undefined}
           data-tip={wide ? undefined : 'Runbooks'} onClick={() => onPage('Runbooks')}>
           <ScrollText aria-hidden="true" />{wide && <span>Runbooks</span>}
+        </button>}
+        {pack && <button type="button" className={'rail-tool ' + (page === 'Watering Hole' ? 'selected' : '')}
+          aria-label="Watering Hole" aria-current={page === 'Watering Hole' ? 'page' : undefined}
+          data-tip={wide ? undefined : 'Watering Hole'} onClick={() => onPage('Watering Hole')}>
+          <Droplets aria-hidden="true" />{wide && <span>Watering Hole</span>}
         </button>}
         {hasIssueRemote && <button type="button" className={'rail-tool' + (page === 'Issues' ? ' selected' : '')}
           aria-label="Issues" aria-current={page === 'Issues' ? 'page' : undefined}

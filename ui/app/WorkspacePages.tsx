@@ -9,6 +9,7 @@ import { EditPack } from '../EditPack'
 import { RecommendedTeam } from '../RecommendedTeam'
 import { Toolkit } from '../Toolkit'
 import { Runbooks } from '../Runbooks'
+import { WateringHole } from '../WateringHole'
 import { ProjectLibrary } from '../ProjectLibrary'
 import { projectDocumentDraft } from '../project-document-draft'
 import { ProjectDocsBrowser } from '../ProjectDocs'
@@ -62,7 +63,7 @@ export function WorkspacePages({
   archives: TaskArchiveState
   presentation: PackPresentationState
 }) {
-  const { pack, data, page, thread, T, member, agents, connection, destination, E, agent, modal } = shell
+  const { pack, packs, data, page, thread, T, member, agents, connection, destination, E, agent, modal } = shell
   const { issueSource } = issues
   const { packDrafts, setPickerPack } = overlays
   const { S } = compose
@@ -220,6 +221,14 @@ export function WorkspacePages({
               (h: Row) => !h.surface && !data?.groups.some((g: Row) => g.id === h.id),
             )}
             openChat={nav}
+          />
+        ) : workspacePage === 'Watering Hole' ? (
+          <WateringHole
+            key={pack}
+            pack={pack}
+            packs={packs}
+            canManage={!connection.role || connection.role === 'admin'}
+            openChats={(id) => (id ? nav(id) : goWorkspace('Chats'))}
           />
         ) : workspacePage === 'Runbooks' ? (
           <Runbooks

@@ -5,6 +5,8 @@ import {packAlphaContacts} from './command-center-home.ts'
 import {trackConversationWork} from './conversation-work.ts'
 import {scrub} from './credential-redaction.ts'
 import {pageRevision} from './page-work.ts'
+import {audienceRule} from './page-access.ts'
+import {roomTopic} from './page-schema.ts'
 import {deliverFollowUp,holdFollowUp,openWork,waitingFollowUps,type FollowUp} from './watering-followups.ts'
 import {holdNote,noteStates,releaseNotes,type Note} from './watering-notes.ts'
 import {recordRoomJob,roomJobs,shareRoomResult,startablePost,workAhead} from './watering-work.ts'
@@ -39,7 +41,7 @@ export function wateringHoleFor(p:Pack,page:string,member:string) {
 const agentName=z.string().trim().min(1).max(80)
 
 const operation=z.discriminatedUnion('action',[
-  z.strictObject({action:z.literal('open')}),
+  z.strictObject({action:z.literal('open'),topic:roomTopic.optional(),invite:z.array(audienceRule).max(50).optional()}),
   z.strictObject({action:z.literal('status')}),
   z.strictObject({action:z.literal('close'),page:z.string().regex(/^[0-9a-f]{48}$/)}),
   z.strictObject({action:z.literal('read'),task:z.uuid()}),
@@ -66,6 +68,7 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
       revokePage(p,op.page)
       return {open:false}
     }
+    if (current && op.action==='open' && (op.topic || op.invite)) throw Error('This Pack already has an open Watering Hole')
     if (!current && op.action==='status') return {open:false}
     if (!current && op.action!=='open') throw Error('This Pack’s Watering Hole is closed')
     const {alpha,contacts}=packAlphaContacts(p)
@@ -74,11 +77,13 @@ export function wateringHoleCommand(p:Pack,input:unknown,device:string,base?:str
     const {member,thread,name}=alpha
     let page=current?.page as string | undefined
     if (!page) {
+      const {topic,invite=[]}=op.action==='open' ? op : {}
       page=publishPage(p,member,null,{
+        ...(topic && {topic}),
         title:'Watering Hole',confidential:true,
         summary:'A shared conversation with '+name+' and invited agents.',
         sections:[{heading:'Who can see this room?',body:'Everyone admitted to this Watering Hole can read its shared history. Share only material meant for the whole room. Personal questions and private assignments stay separate.'}],
-      },{mode:'signed-in',allow:[]}).token
+      },{mode:'signed-in',allow:invite}).token
       p.run('insert into watering_holes values(?,?,?,?)',page,member,thread,Date.now())
     }
     if (op.action==='status' || op.action==='open') {
