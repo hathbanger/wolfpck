@@ -17,7 +17,7 @@ const stamp = (s: string) =>
   })
 const displayBody = (text: string) =>
   text.replace(/\n*<!-- wolfpack:[a-f0-9-]+ -->\s*$/, '')
-function Markdown({
+export function Markdown({
   text,
   url,
   onError,

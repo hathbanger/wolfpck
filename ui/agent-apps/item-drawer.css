@@ -400,7 +400,25 @@
   padding: 9px var(--inset);
   flex-wrap: wrap;
 }
-.item-footer .button {
+.item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+.item-description {
+  min-width: 0;
+  font-size: 0.91rem;
+  line-height: 1.5;
+}
+.item-description pre,
+.item-description table {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+}
+.item-footer .button,
+.item-actions .button {
   font-size: 0.83rem;
   min-height: 32px;
   padding: 5px 10px;
@@ -419,7 +437,8 @@
     gap: 4px;
     padding-inline: 8px;
   }
-  .item-footer .button {
+  .item-footer .button,
+  .item-actions .button {
     font-size: 0.78rem;
     padding-inline: 6px;
   }

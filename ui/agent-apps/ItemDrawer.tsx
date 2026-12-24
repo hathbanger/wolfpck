@@ -29,6 +29,8 @@ import {
 } from '../../runtime/toolkit/evidence-url'
 import { message } from './useAgentApps'
 import { PullRequestChecks } from './PullRequestChecks'
+import { Markdown } from '../RepositoryIssueDetail'
+import { readIssueDescription, type IssueDescription } from './item-description'
 import './item-drawer.css'
 
 const readable = (value: string) => value.toLowerCase().replaceAll('_', ' ')
@@ -190,6 +192,19 @@ export function ItemDrawer({
       live = false
     }
   }, [pack, thread, url, revision])
+  const [description, setDescription] = useState<IssueDescription>()
+  useEffect(() => {
+    if (record?.kind !== 'Issue') return
+    let live = true
+    void readIssueDescription(pack, record.url, (name, args) =>
+      api.command(name, args),
+    ).then((next) => {
+      if (live) setDescription(next)
+    })
+    return () => {
+      live = false
+    }
+  }, [pack, record])
   function openLink(link: string) {
     void api
       .command('openEvidenceLink', { url: link })
@@ -217,6 +232,24 @@ export function ItemDrawer({
     ['Last seen', record?.lastSeen && displayTime(record.lastSeen)],
     ['Updated', record?.updated && displayTime(record.updated)],
   ].filter(([, value]) => value != null && value !== '')
+  // Issues read top to bottom like GitHub, with the actions under the title.
+  const issue = record?.kind === 'Issue'
+  const shown = description?.url === record?.url ? description : undefined
+  const actions = (
+    <>
+      <Button variant="default" onClick={() => discuss(url)}>
+        <MessageCircle size={14} />
+        Discuss in chat
+      </Button>
+      <Button
+        onClick={() => openLink(url)}
+        aria-label={'Open on ' + (github ? 'GitHub' : 'Sentry')}
+      >
+        <span className="item-provider-prefix">Open on </span>
+        {github ? 'GitHub' : 'Sentry'} <ArrowUpRight size={13} />
+      </Button>
+    </>
+  )
   return (
     <RightSidebar
       label={label + ' details'}
@@ -266,11 +299,12 @@ export function ItemDrawer({
                   </span>
                 )}
               </div>
+              {issue && <div className="item-actions">{actions}</div>}
               {github && <div className="item-pr-facts">
                 {kind === 'PR' && <span><GitBranch size={13}/>{record.baseBranch ? <>Into <b>{record.baseBranch}</b></> : 'Target branch unavailable'}</span>}
                 <span><MessageCircle size={13}/>{record.totalComments != null ? record.totalComments + (record.totalComments === 1 ? ' comment' : ' comments') : 'Comment count unavailable'}</span>
               </div>}
-              {record.summary &&
+              {!issue && record.summary &&
                 (kind === 'PR' && tracking ? (
                   <Disclosure title="Description">
                     <p>{record.summary}</p>
@@ -280,6 +314,31 @@ export function ItemDrawer({
                 ))}
             </section>
             <div className="item-content">
+              {issue && (
+                <section className="item-description" aria-label="Description">
+                  {!shown ? (
+                    <p className="item-hint" role="status">
+                      Loading description…
+                    </p>
+                  ) : 'unavailable' in shown ? (
+                    <>
+                      {record.summary && <p>{record.summary}</p>}
+                      <p className="item-hint">
+                        The full description could not be loaded here. Open it
+                        on GitHub.
+                      </p>
+                    </>
+                  ) : shown.body ? (
+                    <Markdown
+                      text={shown.body}
+                      url={record.url}
+                      onError={setError}
+                    />
+                  ) : (
+                    <p className="item-hint">No description</p>
+                  )}
+                </section>
+              )}
               {kind === 'PR' && tracking && (
                 <>
                   <PullRequestChecks
@@ -335,19 +394,7 @@ export function ItemDrawer({
           </p>
         )}
       </div>
-      <footer className="item-footer">
-        <Button variant="default" onClick={() => discuss(url)}>
-          <MessageCircle size={14} />
-          Discuss in chat
-        </Button>
-        <Button
-          onClick={() => openLink(url)}
-          aria-label={'Open on ' + (github ? 'GitHub' : 'Sentry')}
-        >
-          <span className="item-provider-prefix">Open on </span>
-          {github ? 'GitHub' : 'Sentry'} <ArrowUpRight size={13} />
-        </Button>
-      </footer>
+      {!issue && <footer className="item-footer">{actions}</footer>}
     </RightSidebar>
   )
 }
