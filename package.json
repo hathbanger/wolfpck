@@ -15,7 +15,7 @@
     "docs:deploy": "node site/docs/build.mjs && cd site/docs && npx wrangler deploy",
     "dev:watch": "node scripts/dev.ts --watch",
     "build": "node scripts/build-codex-guard.mjs && node scripts/build-vault.mjs && node scripts/build-desktop-app.mjs && vite build && vite build --config vite.council-watch.config.ts && node scripts/build-app-frame.mjs",
-    "test": "node --test-global-setup=./tests/fixtures/pack-template-setup.ts --import ./tests/fixtures/use-pack-template.ts --test tests/*.test.ts",
+    "test": "node scripts/test.mjs",
     "test:plugins": "for d in plugins/*/; do node server/ctl.ts ext test \"$d\" || exit 1; done",
     "test:server": "node --test-global-setup=./tests/fixtures/pack-template-setup.ts --import ./tests/fixtures/use-pack-template.ts --test tests/tap.test.ts tests/group-room.test.ts tests/server-supervision.test.ts tests/server-handoff.test.ts tests/server-update.test.ts tests/server.test.ts tests/server-recovery.test.ts tests/passkeys.test.ts tests/apple-app.test.ts tests/ios-sharing.test.ts tests/apns.test.ts tests/slack.test.ts tests/slack-questions.test.ts tests/slack-media.test.ts tests/slack-delivery.test.ts tests/telegram.test.ts tests/console-passkey.test.ts tests/browser-session.test.ts tests/boundaries.test.ts tests/key-custody.test.ts tests/host.test.ts tests/runtime-service-boundary.test.ts tests/council-seat.test.ts tests/interview-planner.test.ts tests/council-watch.test.ts tests/desktop-connection.test.ts tests/server-hardening.test.ts tests/pack-revisions.test.ts tests/server-events.test.ts tests/console.test.ts tests/console-engineer.test.ts tests/server-files.test.ts tests/ctl-agents.test.ts tests/ctl-pack.test.ts",
     "bench:server": "node scripts/bench-server.ts",

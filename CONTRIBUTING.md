@@ -189,7 +189,7 @@ In an authenticated owner personal chat or local terminal chat, send `/goal swar
 
 Use `/goal swarm status [task-id]` for the worker states and ordered finding receipt IDs, or `/goal swarm stop [task-id]` to cancel the root. Both commands default to the latest swarm in the current chat. Keep the notes scoped to the Pack objective; do not include private evidence the other participants cannot read. `node --test --test-force-exit tests/swarm.test.ts` exercises the terminal adapter, Engine, and receiving store using a scripted provider; it does not measure model quality.
 
-Run `npm run check` for the TypeScript check and `npm test` for the repository tests. For a quick iteration, use Node's test runner directly. For example, `node --test --test-name-pattern='a specialist receives' tests/toolkit.test.ts` exercises a handoff that carries an earlier reply and its source links.
+Run `npm run check` for the TypeScript check and `npm test` for the repository tests, or `npm test tests/one.test.ts` for chosen files. It uses the owner’s remote runner when one is installed and otherwise runs everything on your computer. For a quick iteration, use Node's test runner directly. For example, `node --test --test-name-pattern='a specialist receives' tests/toolkit.test.ts` exercises a handoff that carries an earlier reply and its source links.
 
 | Owner-visible change | Implementation to inspect | Verification to start with |
 | --- | --- | --- |
