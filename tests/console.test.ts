@@ -293,10 +293,12 @@ test('the usage API reports billed spend and API-equivalent value, and the price
   near(after.byPack[0].equivalent, after.totals.equivalent)
   assert.equal(after.budget.exceeded, true)
   near(after.budget.billedMonth, after.totals.billed)
+  // The gauge is sampled on a timer, so it can briefly report the value from before the rows existed.
   let gauge: { value?: number } | undefined
-  for (let i = 0; i < 50 && gauge?.value === undefined; i++) {
+  const sampled = () => Math.abs((gauge?.value ?? NaN) - after.totals.billed) < 1e-9
+  for (let i = 0; i < 50 && !sampled(); i++) {
     gauge = ((await (await get('/v1/console/overview')).json()).gauges as { name: string; value?: number }[]).find((g) => g.name === 'wolfpack.spend.billed_month_usd')
-    if (gauge?.value === undefined) await new Promise((r) => setTimeout(r, 100))
+    if (!sampled()) await new Promise((r) => setTimeout(r, 100))
   }
   near(gauge!.value!, after.totals.billed)
   const logs = await (await get('/v1/console/logs?contains=budget_exceeded')).json()
