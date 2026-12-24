@@ -113,5 +113,3 @@ export function telemetryStore(file: string, o: { keepSeconds?: number } = {}) {
 
   return { write, prune, totals, minutes, gaugeMinutes, rows, close: () => db.close() }
 }
-
-export type TelemetryStore = ReturnType<typeof telemetryStore>

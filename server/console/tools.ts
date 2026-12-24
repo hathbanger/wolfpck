@@ -177,8 +177,6 @@ export const tools: { name: string; description: string; schema: z.ZodTypeAny; h
   ),
 ]
 
-export type ConsoleTool = (typeof tools)[number]
-
 export const toolSchemas = () => tools.map((t) => ({
   name: t.name,
   description: t.description,
@@ -193,4 +191,3 @@ export async function callTool(name: string, input: unknown, d: ToolDeps, ctx: T
   if (!parsed.success) throw Error('Invalid input: ' + parsed.error.issues.map((i) => `${i.path.join('.') || 'input'} ${i.message}`).join('; '))
   return tool.handler(parsed.data, d, ctx)
 }
-

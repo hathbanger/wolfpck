@@ -8,11 +8,6 @@ import { extensionId, readManifest, resolveSettings } from './manifest.ts'
 import { readInstalled, versionDir } from './installed.ts'
 import { extensionCommand, extensionEnabledFor, extensionLinkAllowed, loadExtensions, loadedExtensions, setPackExtension } from './registry.ts'
 
-export const extensionActions = [
-  'extensionList', 'extensionInspect', 'extensionInstall', 'extensionUpdate', 'extensionRemove',
-  'extensionEnable', 'extensionPackEnable', 'extensionSettings', 'extensionLinkAllowed', 'extensionCall',
-] as const
-
 const source = z.string().trim().min(1).max(2000)
 const sha = z.string().regex(/^[a-f0-9]{64}$/)
 

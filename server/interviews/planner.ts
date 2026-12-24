@@ -7,7 +7,6 @@ const found = /BEGIN PROMPT\n([\s\S]*?)\nEND PROMPT/.exec(doc)?.[1].trim()
 if (!found) throw Error('docs/Council_Seat_Interview.md has no BEGIN PROMPT … END PROMPT block.')
 export const brief: string = found
 
-export const seatRoles = ['Architecture', 'Engineering delivery', 'Security & privacy', 'Legal & regulatory', 'Sourcing & org readiness', 'Product skeptic'] as const
 export const lengths = [15, 30, 45, 60, 90] as const
 export const limits = { roles: 6, role: 60, background: 4000, minMinutes: 10, maxMinutes: 120 }
 

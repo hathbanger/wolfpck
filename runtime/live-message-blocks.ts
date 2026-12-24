@@ -65,7 +65,6 @@ export const liveBlocks = z
       })
   })
 export type LiveBlock = z.infer<typeof liveBlocks>[number]
-export type LiveSource = z.infer<typeof source>
 export type LiveBlockView =
   | Exclude<LiveBlock, { kind: 'source' | 'section' }>
   | {

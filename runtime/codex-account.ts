@@ -939,44 +939,6 @@ async function runAccountStep(input: AccountInput, paths: string[]) {
 // Trusted Linux host entry only. Never stage a live Pack homebase or copy the
 // host login. The operator provisions this exclusive tree and signs in directly
 // to its disposable account directory. Nothing else is mounted from the home.
-export async function stagedLinuxAccountTurn(input: Pick<AccountInput, 'model' | 'system' | 'prompt' | 'signal' | 'deadline' | 'reserve' | 'opened'> & {
-  workspace: string
-  lock: string
-}) {
-  if (process.platform !== 'linux' || !isAbsolute(input.workspace) || !isAbsolute(input.lock))
-    throw Error('Staged Codex account turns require Linux and absolute staging and lock paths.')
-  const workspace = realpathSync(input.workspace)
-  const lockParent = realpathSync(dirname(input.lock))
-  const lock = join(lockParent, basename(input.lock))
-  const fromWorkspace = relative(workspace, lock)
-  if (!fromWorkspace.startsWith('../'))
-    throw Error('Keep the Codex membership lock outside the staged workspace.')
-  if (!existsSync(guardPath) || !lstatSync(join(workspace, 'codex')).isFile() ||
-      !lstatSync(join(workspace, 'account')).isDirectory() || !lstatSync(join(workspace, 'account/auth.json')).isFile())
-    throw Error('Build the native guard and provision the staged Codex executable and disposable login.')
-
-  input.signal.throwIfAborted()
-  const catalog = JSON.stringify(textOnlyCatalog(input.model))
-  const scratch = mkdtempSync(join(workspace, 'turn-'))
-  try {
-    writeFileSync(join(scratch, 'catalog.json'), catalog, { flag: 'wx', mode: 0o600 })
-    const home = '/workspace/' + basename(scratch)
-    const remainingMs = Math.ceil(input.deadline - performance.now())
-    if (remainingMs <= 0) throw new AccountDeadlineError()
-    input.reserve()
-    return await readAccountTurn(input, () => run({ backend: 'bubblewrap', workspace, access: 'write', network: 'online' }, {
-      argv: ['/usr/bin/env', 'HOME=' + home, 'CODEX_HOME=/workspace/account', '/workspace/codex',
-        ...accountFlags(input.model, home + '/catalog.json', home),
-        '-c', 'cli_auth_credentials_store="file"', '--cd', home, '--ephemeral', '-'],
-      guard: { file: guardPath, lock, timeoutMs: remainingMs },
-      launch: (file, args) => spawn(...lowPriority(file, args), {
-        cwd: '/', env: { PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
-      }),
-    }))
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-}
 
 async function readAccountTurn(input: Pick<AccountInput, 'signal' | 'prior' | 'opened' | 'system' | 'prompt' | 'teammates' | 'draftRecipient'>, launch: () => ReturnType<typeof spawnAccount>) {
   const { child, close } = runtimeChild(() => {

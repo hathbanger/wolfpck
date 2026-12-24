@@ -71,5 +71,3 @@ export function listFolder(roots: readonly string[], raw: unknown, kind: unknown
     entries,
   }
 }
-
-export const rootLabel = (root: string) => (root === homedir() ? 'Home' : basename(root))

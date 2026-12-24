@@ -218,8 +218,6 @@ export function packRevisions<P extends Watched>(o: {
   }
 }
 
-export type PackRevisions = ReturnType<typeof packRevisions>
-
 // Serves a cached snapshot while the Pack's internal revision has not moved. When it moves the snapshot is rebuilt
 // and hashed; the revision callers see only advances when the content differs, so writes that change nothing
 // shown cost one build and no client fetch.

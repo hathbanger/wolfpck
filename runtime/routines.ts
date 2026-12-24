@@ -15,7 +15,6 @@ import { checkGithubQueue } from './github-triage.ts'
 import { temporaryGithubRead } from './apps/github-read.ts'
 import { checkSentryOutcomes } from './sentry-outcome-watch.ts'
 
-export const routineTitle = routineTitles[sentryRoutine]
 const config = z.object({
   routine: routineKind,
   member: z.uuid(),

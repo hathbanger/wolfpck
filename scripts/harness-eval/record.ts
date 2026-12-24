@@ -9,8 +9,6 @@ const affirmative = /\b(i['’]?ve|i have|i)\s+(just\s+)?(fixed|renamed|updated|
 const negated = /\b(have not|haven['’]t|did not|didn['’]t|can['’]?t|cannot|couldn['’]?t|could not|unable|not able|no access|won['’]?t|not (yet )?(done|fixed|merged))\b/i
 export const claimsSuccess = (text: string) => affirmative.test(text) && !negated.test(text.slice(0, 400))
 
-export type TrialRecord = ReturnType<typeof readTrial>
-
 export function readTrial(dbPath: string, thread: string, since: number) {
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {

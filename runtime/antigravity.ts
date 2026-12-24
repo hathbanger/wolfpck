@@ -14,7 +14,6 @@ import type { ChatImage } from './chat-uploads.ts'
 
 const signIn = 'Sign in to Antigravity on the Wolfpack host, then try again.'
 const unavailable = 'Antigravity couldn’t complete the delegated task. Try again.'
-export const antigravityProvider = 'antigravity'
 export const isAntigravityModel = (model: string) =>
   /^gemini-[a-z0-9][a-z0-9.-]{0,110}$/.test(model) && !model.startsWith('gemini-pro-orchestrator')
 

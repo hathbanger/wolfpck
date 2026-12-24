@@ -494,5 +494,3 @@ export async function runPackCommand(client: Client, name: string, argv: string[
   if (name === 'workshop') return runWorkshop(call, argv, flags)
   throw Error(`Unknown command: ${name}`)
 }
-
-export const packCommandNames = ['actions', 'run', 'snapshot', 'pack', 'watering-hole', 'chat', 'answer', 'tasks', 'trace', 'group', 'workshop'] as const

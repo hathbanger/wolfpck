@@ -112,10 +112,6 @@ export function resetExtensions() {
   changed()
 }
 
-export function extensionsRoot() {
-  return current?.root
-}
-
 export async function loadExtensions(root: string, force = false) {
   const stamp = installedStamp(root)
   if (!force && current?.root === root && current.stamp === stamp) return [...loaded.values()]
