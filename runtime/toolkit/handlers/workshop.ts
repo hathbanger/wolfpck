@@ -38,7 +38,9 @@ export async function workshopOnboardTool(inv: InvokeState): Promise<void> {
       } else {
         if (!inv.a.homebase || !inv.a.crew) throw new KitError('failed','Include the homebase and the approved crew.')
         const binding = JSON.parse(inv.p.one('select t.binding from workshop_alpha a join threads t on t.id=a.thread').binding)
-        const built = await onboardBuild({product:inv.a.product,homebase:inv.a.homebase,crew:inv.a.crew,binding,brief:inv.a.prd})
+        const { portableRecoveryPolicy } = await import('../../subscription-recovery.ts')
+        const recovery = portableRecoveryPolicy(inv.p, inv.c.member, binding)
+        const built = await onboardBuild({product:inv.a.product,homebase:inv.a.homebase,crew:inv.a.crew,binding,brief:inv.a.prd,recovery})
         recordWorkshopBuild(inv.p, built.pack, built.group)
         inv.result.data = built
         inv.result.summary = 'Created the '+inv.a.product+' Pack with '+inv.a.crew.length+' agents and started their Build group chat.'

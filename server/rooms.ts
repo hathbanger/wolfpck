@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
 import { observeTap, type RecordTap } from './public-metrics.ts'
 import { HttpError, json, type Route } from './http.ts'
 import { roomAuth, roomInstructions, roomVerifier } from '../runtime/extensions/registry.ts'
@@ -43,6 +44,30 @@ export function agentKeyVerifier(): AgentVerifier {
   }
 }
 
+/** Rebuilds the request an agent signed, on the public origin it signed it for. */
+export async function signedRequest(req: IncomingMessage, url: URL, publicUrl: () => string) {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 65536) throw new HttpError(413, 'Request too large.')
+    chunks.push(chunk)
+  }
+  const raw = Buffer.concat(chunks)
+  const headers = new Headers()
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (value === undefined || name === 'host' || name === 'content-length' || name === 'connection' || tunnelHeaders.test(name)) continue
+    for (const v of Array.isArray(value) ? value : [value]) headers.append(name, v)
+  }
+  let origin: string
+  try {
+    origin = new URL(publicUrl()).origin
+  } catch {
+    throw new HttpError(503, 'This Wolfpack has no public HTTPS address.')
+  }
+  return { raw, headers, request: new Request(origin + url.pathname + url.search, { method: 'POST', headers, body: raw }) }
+}
+
 const path = /^\/v1\/rooms\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/
 
 export function roomRoutes(command: Command, publicUrl: () => string, verifier?: AgentVerifier, recordTap?: RecordTap): Route[] {
@@ -53,27 +78,8 @@ export function roomRoutes(command: Command, publicUrl: () => string, verifier?:
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end(roomHelp(`${publicUrl()}/v1/rooms/${pack}/${guest}`))
     }],
     ['POST', path, async (req, res, [pack, guest], url) => {
-      const chunks: Buffer[] = []
-      let size = 0
-      for await (const chunk of req) {
-        size += chunk.length
-        if (size > 65536) throw new HttpError(413, 'Request too large.')
-        chunks.push(chunk)
-      }
-      const raw = Buffer.concat(chunks)
-      const headers = new Headers()
-      for (const [name, value] of Object.entries(req.headers)) {
-        if (value === undefined || name === 'host' || name === 'content-length' || name === 'connection' || tunnelHeaders.test(name)) continue
-        for (const v of Array.isArray(value) ? value : [value]) headers.append(name, v)
-      }
-      let origin: string
-      try {
-        origin = new URL(publicUrl()).origin
-      } catch {
-        throw new HttpError(503, 'This Wolfpack has no public HTTPS address.')
-      }
+      const { request, raw, headers } = await signedRequest(req, url, publicUrl)
       const v = current()
-      const request = new Request(origin + url.pathname + url.search, { method: 'POST', headers, body: raw })
       const check = await observeTap(() => v.verify(request), request, 'groupChatSeats', v.protocol === 'tap' ? recordTap : undefined)
       if (!check.ok) throw new HttpError(check.code.endsWith('_unavailable') ? 503 : 401, v.failure?.(check.code, headers, 'POST') ?? `Authentication failed: ${check.code}.`)
       let body: unknown

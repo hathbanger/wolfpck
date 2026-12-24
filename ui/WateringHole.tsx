@@ -52,7 +52,7 @@ const markup = {
   },
   img: () => null,
 }
-const Prose = ({ text }: { text: string }) => (
+export const Prose = ({ text }: { text: string }) => (
   <div className="hole-prose">
     <Markdown skipHtml remarkPlugins={[remarkGfm]} components={markup}>
       {text}

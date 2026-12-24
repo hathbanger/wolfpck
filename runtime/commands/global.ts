@@ -25,6 +25,8 @@ import { installModelAdvisor } from '../workshop/model-advisor.ts'
 import { installReviews } from '../workshop/reviews.ts'
 import { installSkillTables } from '../workshop/skills.ts'
 import { latestWorkshopBuild, masonNewPackPrompt, workshopAlpha } from '../workshop/alpha.ts'
+import { setupRoomAgent, setupRoomCommand, setupRoomView } from '../workshop/setup-room.ts'
+import { answerSetupRoom } from '../fast-conversation.ts'
 import { connectWorkshop, createWorkshop, developmentCheckout, sourceCheckout, workshopIdentity } from '../workshop/workspace.ts'
 import { messageAppSelection, saveMessageSelection } from '../apps/runtime.ts'
 import { chiefReleaseGoalCommand } from '../chief-release-goals.ts'
@@ -232,6 +234,15 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
       if (selected) saveMessageSelection(center,thread,task,selected)
       return task
     }))
+  }
+  if (action === 'packSetupView') return setupRoomView(rt.workshop,a.setupBase)
+  if (action === 'packSetup' || action === 'hostedSetupAgent') {
+    if (!rt.workshop) await rt.handleCommand('workshopAlpha',{})
+    const workshop = rt.workshop!
+    const mason = (member: string,system: string,prompt: string) => answerSetupRoom(workshop,rt.broker,member,system,prompt)
+    // hostedSetupAgent is deliberately absent from runtimeCommands. Only the verified TAP route calls it.
+    return action === 'packSetup' ? setupRoomCommand(workshop,a.operation,mason,a.setupBase)
+      : setupRoomAgent(workshop,a.room,a.identity,a.operation,mason)
   }
   if (action === 'workshopInfo') return {id:rt.workshop?.id,thread:rt.workshop && workshopIdentity(rt.workshop)?.thread,checkout:sourceCheckout(developmentCheckout) ? developmentCheckout : ''}
   if (action === 'workshopLatestBuild') return rt.workshop ? latestWorkshopBuild(rt.workshop) : null

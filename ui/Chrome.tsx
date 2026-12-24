@@ -26,6 +26,7 @@ import {
   Search,
   Pin,
   PinOff,
+  Handshake,
 } from 'lucide-react'
 import { DenIcon, PackIcon } from './PackIcon'
 import { LeftMenuResize, type LeftMenuSize } from './LeftMenuResize'
@@ -524,6 +525,10 @@ export function Rail({
           <button onClick={() => modal('New Pack')}>
             <Layers />
             New Pack
+          </button>
+          <button onClick={() => modal('Set up with my agent')}>
+            <Handshake />
+            New Pack with my agent
           </button>
           <button disabled={!pack} onClick={() => modal('Add agent')}>
             <UserRoundPlus />

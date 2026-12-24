@@ -1,6 +1,7 @@
 import { connectedMessageResolver, connectedMessageSender } from './connected-message.ts'
 import { publicMetrics } from './public-metrics.ts'
 import { roomRoutes } from './rooms.ts'
+import { setupRoomRoutes } from './setup-rooms.ts'
 import { loadExtensions, roomVerifier, startExtensionServers } from '../runtime/extensions/registry.ts'
 import { slackBridge } from './slack.ts'
 import { telegramBridge } from './telegram.ts'
@@ -369,7 +370,7 @@ export async function startServer(o: ServerOptions) {
     viewers.ownerRoutes(host.command),
   ), ...frames.routes, ...rendererRoutes()], { telemetry: t, name: 'api' })
   const pages = pageStore(join(root, 'packs'))
-  handleSite = router([...metrics.routes, ...shareAssetRoutes(), ...interviewRoutes(interviews, turn, () => publicUrl, insight), ...pageRoutes(pages, () => publicUrl, insight, viewers, host.command, undefined, metrics.record), ...viewers.dossierRoutes(root), ...insight.routes, ...councilGuestRoutes(root), ...roomRoutes(host.command, () => publicUrl ?? '', undefined, metrics.record), ...appleAppRoutes(dir), ...watch.routes], { telemetry: t, name: 'public' })
+  handleSite = router([...metrics.routes, ...shareAssetRoutes(), ...interviewRoutes(interviews, turn, () => publicUrl, insight), ...pageRoutes(pages, () => publicUrl, insight, viewers, host.command, undefined, metrics.record), ...viewers.dossierRoutes(root), ...insight.routes, ...councilGuestRoutes(root), ...roomRoutes(host.command, () => publicUrl ?? '', undefined, metrics.record), ...setupRoomRoutes(host.command, () => publicUrl ?? '', undefined, metrics.record), ...appleAppRoutes(dir), ...watch.routes], { telemetry: t, name: 'public' })
   if (o.handoff) {
     const handoff = o.handoff
     void Promise.race([settled.promise, delay(30_000)]).then(() => {

@@ -175,7 +175,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       catch (e) { throw new HttpError(409, (e as Error).message) }
     },
   }
-  const pathActions = new Set(['previewPackWorkspace', 'createPack', 'editPack', 'workshopCreate', 'toolkitMount'])
+  const pathActions = new Set(['previewPackWorkspace', 'createPack', 'editPack', 'workshopCreate', 'toolkitMount', 'packSetup'])
   const runCommand = (commands: ReadonlySet<string>): AuthedHandler => async (req, res, _params, _url, device) => {
     try {
       const { action, args } = await readJson(req, 64_000_000)
@@ -211,6 +211,10 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
           input.wateringDevice = device.id
           input.wateringBase = d.publicUrl()
           res.setHeader('cache-control','no-store')
+        }
+        if (action === 'packSetup' || action === 'packSetupView') {
+          input.setupBase = d.publicUrl()
+          res.setHeader('cache-control', 'no-store')
         }
         if (action === 'packs') {
           // Shipped iPhones also request the plain directory during startup, without a client field.

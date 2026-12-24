@@ -772,6 +772,14 @@ export async function answerPage(p: Pack, broker: Broker, request: import('./pag
   return reply.text.slice(0,4000)
 }
 
+/** Mason’s side of a setup room. It plans only: no tools, and nothing here can create a Pack. */
+export async function answerSetupRoom(w: Pack, broker: Broker, member: string, system: string, prompt: string) {
+  const binding = bindingSchema.parse(JSON.parse(w.one('select binding from roster_agents where id=?', member).binding))
+  const reply = await answerPrivately(w, broker, 'page', { member, thread: crypto.randomUUID() }, binding, system, prompt)
+  if (reply.action !== 'reply') throw Error('Could not get a reply')
+  return reply.text
+}
+
 export async function answerTelegramDM(p: Pack, broker: Broker, args: unknown) {
   const request = z.object({
     member: z.uuid(),

@@ -17,6 +17,7 @@ const policySchema = z.strictObject({
   work: z.array(subscriptionAlternative).max(5),
 })
 type Policy = z.infer<typeof policySchema>
+export type RecoveryPolicy = Policy
 function parse(body: string | undefined): unknown {
   if (!body) return
   try { return JSON.parse(body) } catch { return }
@@ -63,6 +64,13 @@ function policyFor(p: Pack, member: string, preferred: Selection): Policy | unde
   const shared = Object.values(policies)
   return shared.find(policy => same(policy.primary, preferred)) ??
     shared.find(policy => policy.primary.provider === preferred.provider)
+}
+/** An agent’s backup order in a form another Pack’s new agent can use. Token Pass access belongs to one Pack. */
+export function portableRecoveryPolicy(p: Pack, member: string, preferred: Selection): Policy | undefined {
+  const policy = policyFor(p, member, preferred)
+  if (!policy || policy.primary.provider === 'vercel-token-pass') return
+  const portable = (order: Selection[]) => order.filter(({ provider }) => provider !== 'vercel-token-pass')
+  return { ...policy, chat: portable(policy.chat), work: portable(policy.work) }
 }
 function coolingDown(p: Pack, member: string, provider: string, now = Date.now()) {
   const until = p.one('select max(until) until from subscription_quota_cooldowns where provider=? and (member=? or ?)',

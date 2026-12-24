@@ -758,7 +758,8 @@ const roomTraffic = (action: string, args: Record<string, any>) => {
   const operation = args.operation?.action
   return action === 'wateringHole' ? ['status', 'read', 'say', 'consult'].includes(operation)
     : action === 'hostedPageInteract' ? ['read', 'discuss'].includes(operation)
-      : action === 'hostedAgentInteract' && ['read', 'say'].includes(operation)
+      : action === 'packSetup' ? operation === 'say'
+        : ['hostedAgentInteract', 'hostedSetupAgent'].includes(action) && ['read', 'say'].includes(operation)
 }
 // Answering only saves the reply and queues its task, which starts after the update.
 // An issue handoff runs at once, so it still waits.

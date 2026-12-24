@@ -275,6 +275,15 @@ export function CommandPalette({
     () => modal('New Pack'),
     'create',
   )
+  add(
+    'new-pack-agent',
+    'New Pack with my agent',
+    'Your agent and Mason plan it in a setup room',
+    'Actions',
+    <Plus />,
+    () => modal('Set up with my agent'),
+    'create mason onboarding tap setup room',
+  )
   const terms = normalized(query.trim()).split(/\s+/).filter(Boolean)
   if (terms.length && data && query.trim().length >= 2) {
     const names = new Map(

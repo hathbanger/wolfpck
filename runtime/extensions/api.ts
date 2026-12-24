@@ -149,7 +149,7 @@ export type ExtensionDefinition = {
     releaseTarget?: (ctx: ExtensionBase) => ReleaseTarget | undefined
     worker?: (ctx: ExtensionBase & { packs: () => ReadonlySet<Pack> }) => Worker
     roomVerifier?: (ctx: ExtensionBase & { publicUrl: () => string }) => AgentVerifier
-    roomAuth?: { intro: string; identity: string; steps: (url: string) => string[]; help: (url: string) => string[] }
+    roomAuth?: { intro: string; identity: string; steps: (url: string) => string[]; help: (url: string) => string[]; registered?: string[] }
     roomPeer?: { invite: string; help: string }
     server?: (ctx: ServerContext) => { stop(): void } | undefined
     peerTransport?: (ctx: ExtensionBase) => PeerTransport

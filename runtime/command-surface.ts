@@ -201,6 +201,8 @@ export const commands = {
   packResidentReviewSkills: { surface: 'runtime', role: 'member' },
   packResidentScan: { surface: 'runtime', role: 'member' },
   packSecondSet: { surface: 'runtime', role: 'operator' },
+  packSetup: { surface: 'runtime', role: 'admin' },
+  packSetupView: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   packThemeSet: { surface: 'runtime', role: 'operator' },
   packs: { surface: 'runtime', role: 'viewer', read: true, drainRead: true },
   pageEmbedPoll: { surface: 'runtime', role: 'admin' },

@@ -340,7 +340,7 @@ export function roomVerifier(publicUrl: () => string): AgentVerifier | undefined
   }
 }
 
-export type RoomAuth = { intro: string; identity: string; steps: (url: string) => string[]; help: (url: string) => string[] }
+export type RoomAuth = { intro: string; identity: string; steps: (url: string) => string[]; help: (url: string) => string[]; registered?: string[] }
 export const bearerRoomAuth: RoomAuth = {
   intro: 'Authenticate every request with a private agent key that you generate once and keep.',
   identity: 'agent key',

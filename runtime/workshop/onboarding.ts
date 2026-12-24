@@ -1,5 +1,6 @@
 import { kickoffRound, workshopAuthor } from '../group-room.ts'
 import { ownerProjects } from './workspace.ts'
+import { setRecoveryPolicy, type RecoveryPolicy } from '../subscription-recovery.ts'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -77,9 +78,9 @@ export function kickoffText(product: string, crew: CrewMember[], brief = 'PRD.md
   ].join('\n')
 }
 
-export async function onboardBuild(input: { product: string; homebase: string; crew: CrewMember[]; binding: unknown; brief?: string }) {
+export async function onboardBuild(input: { product: string; homebase: string; crew: CrewMember[]; binding: unknown; brief?: string; briefOverFile?: boolean; recovery?: RecoveryPolicy }) {
   if (!host) throw Error('Onboarding is not available on this server.')
-  const prd = existsSync(join(input.homebase, 'PRD.md'))
+  const prd = !(input.briefOverFile && input.brief) && existsSync(join(input.homebase, 'PRD.md'))
   if (!prd && !input.brief) throw Error('Include the approved brief, or create the homebase with its PRD first.')
   const pack = await host.command('createPack', {
     name: input.product.slice(0, 80),
@@ -96,7 +97,9 @@ export async function onboardBuild(input: { product: string; homebase: string; c
       pack, name: m.name, role: m.role, avatar: m.name.slice(0, 1).toUpperCase(),
       binding: input.binding, request: stableId('agent', input.homebase, m.name),
     }) as string
-    members.push(p.one('select owner from threads where id=?', thread).owner)
+    const member = p.one('select owner from threads where id=?', thread).owner
+    if (input.recovery) setRecoveryPolicy(p, member, input.recovery)
+    members.push(member)
   }
   const group = await host.command('group', { pack, members, title: ('Build ' + input.product).slice(0, 80), format: 'build', request: stableId('group', input.homebase) }) as string
   if (!p.rows("select 1 from events where thread=? and author=? limit 1", group, workshopAuthor).length)
