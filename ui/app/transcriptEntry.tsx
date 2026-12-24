@@ -29,6 +29,34 @@ import { handoffEntry } from './handoffEntry'
 import { entryFrame } from './entryFrame'
 import { entryContent } from './entryContent'
 
+export type TranscriptProps = {
+  shell: ShellState
+  gate: CenterGateState
+  overlays: OverlaysState
+  view: TranscriptViewState
+  compose: ComposerDraftState
+  navigation: NavigationState
+  links: ConversationLinksState
+  actions: ActionsState
+  sittings: CouncilRoomState
+  talk: ChatEventsState
+  work: ChatRoundsState
+  lineup: ChatTimelineEntriesState
+  folding: FoldHandoffsState
+  lanes: OperatorLanesState
+  pages: HistoryWindowState
+  agentApps: ChatAppsState
+  forwarding: ForwardingState
+  paging: TranscriptHistoryState
+  sender: SendMessageState
+  progress: ChatStatusState
+  decisions: DecisionCardsState
+  relays: RelayRecoveryState
+  agent: NonNullable<ShellState['agent']>
+  data: NonNullable<ShellState['data']>
+  ch: NonNullable<ShellState['ch']>
+}
+
 export function transcriptEntry({
   shell,
   gate,
@@ -57,35 +85,7 @@ export function transcriptEntry({
   agent,
   data,
   ch,
-}: {
-  shell: ShellState
-  gate: CenterGateState
-  overlays: OverlaysState
-  view: TranscriptViewState
-  compose: ComposerDraftState
-  navigation: NavigationState
-  links: ConversationLinksState
-  actions: ActionsState
-  sittings: CouncilRoomState
-  talk: ChatEventsState
-  work: ChatRoundsState
-  lineup: ChatTimelineEntriesState
-  folding: FoldHandoffsState
-  lanes: OperatorLanesState
-  pages: HistoryWindowState
-  agentApps: ChatAppsState
-  forwarding: ForwardingState
-  paging: TranscriptHistoryState
-  sender: SendMessageState
-  progress: ChatStatusState
-  decisions: DecisionCardsState
-  relays: RelayRecoveryState
-  visibleIndex: number
-  slot: Row
-  agent: NonNullable<ShellState['agent']>
-  data: NonNullable<ShellState['data']>
-  ch: NonNullable<ShellState['ch']>
-}) {
+}: TranscriptProps & { visibleIndex: number; slot: Row }) {
   const { member, pack } = shell
   const { sentMessages } = compose
   const { openReceipt } = links

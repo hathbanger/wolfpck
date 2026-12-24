@@ -25,7 +25,7 @@ import type { SendMessageState } from './useSendMessage'
 import type { DecisionCardsState } from './decisionCards'
 import type { CenterGateState } from './useCenterGate'
 import type { RelayRecoveryState } from './relayRecovery'
-import { transcriptEntry } from './transcriptEntry'
+import { transcriptEntry, type TranscriptProps } from './transcriptEntry'
 import { TranscriptTail } from './TranscriptTail'
 
 export function Transcript({
@@ -54,33 +54,7 @@ export function Transcript({
   agent,
   data,
   ch,
-}: {
-  shell: ShellState
-  gate: CenterGateState
-  overlays: OverlaysState
-  view: TranscriptViewState
-  compose: ComposerDraftState
-  navigation: NavigationState
-  links: ConversationLinksState
-  actions: ActionsState
-  sittings: CouncilRoomState
-  talk: ChatEventsState
-  work: ChatRoundsState
-  lineup: ChatTimelineEntriesState
-  folding: FoldHandoffsState
-  lanes: OperatorLanesState
-  pages: HistoryWindowState
-  agentApps: ChatAppsState
-  forwarding: ForwardingState
-  paging: TranscriptHistoryState
-  sender: SendMessageState
-  progress: ChatStatusState
-  decisions: DecisionCardsState
-  relays: RelayRecoveryState
-  agent: NonNullable<ShellState['agent']>
-  data: NonNullable<ShellState['data']>
-  ch: NonNullable<ShellState['ch']>
-}) {
+}: TranscriptProps) {
   const { thread, council } = shell
   const { scroll, followingLatest, follow, setTranscriptFollow, previousTop, composer } = view
   const { currentCouncilSettings, showCouncilPanel } = sittings

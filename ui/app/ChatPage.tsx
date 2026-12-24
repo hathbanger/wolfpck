@@ -34,6 +34,38 @@ import { CouncilSide, CouncilStage } from './CouncilStage'
 import { Transcript } from './Transcript'
 import { ComposerDock } from './ComposerDock'
 
+type ChatProps = {
+  shell: ShellState
+  gate: CenterGateState
+  issues: IssueSourceState
+  overlays: OverlaysState
+  view: TranscriptViewState
+  compose: ComposerDraftState
+  navigation: NavigationState
+  links: ConversationLinksState
+  pointing: PointSelectionState
+  attachments: FileDraftsState
+  actions: ActionsState
+  sittings: CouncilRoomState
+  room: GroupRoomStateState
+  talk: ChatEventsState
+  work: ChatRoundsState
+  lineup: ChatTimelineEntriesState
+  folding: FoldHandoffsState
+  lanes: OperatorLanesState
+  pages: HistoryWindowState
+  upcoming: UpcomingWorkState
+  agentApps: ChatAppsState
+  forwarding: ForwardingState
+  paging: TranscriptHistoryState
+  drafting: ComposerState
+  sender: SendMessageState
+  progress: ChatStatusState
+  decisions: DecisionCardsState
+  relays: RelayRecoveryState
+  data: NonNullable<ShellState['data']>
+}
+
 export function ChatPage({
   shell,
   gate,
@@ -64,37 +96,7 @@ export function ChatPage({
   decisions,
   relays,
   data,
-}: {
-  shell: ShellState
-  gate: CenterGateState
-  issues: IssueSourceState
-  overlays: OverlaysState
-  view: TranscriptViewState
-  compose: ComposerDraftState
-  navigation: NavigationState
-  links: ConversationLinksState
-  pointing: PointSelectionState
-  attachments: FileDraftsState
-  actions: ActionsState
-  sittings: CouncilRoomState
-  room: GroupRoomStateState
-  talk: ChatEventsState
-  work: ChatRoundsState
-  lineup: ChatTimelineEntriesState
-  folding: FoldHandoffsState
-  lanes: OperatorLanesState
-  pages: HistoryWindowState
-  upcoming: UpcomingWorkState
-  agentApps: ChatAppsState
-  forwarding: ForwardingState
-  paging: TranscriptHistoryState
-  drafting: ComposerState
-  sender: SendMessageState
-  progress: ChatStatusState
-  decisions: DecisionCardsState
-  relays: RelayRecoveryState
-  data: NonNullable<ShellState['data']>
-}) {
+}: ChatProps) {
   const { agent, ch } = shell
   const { goWorkspace, M } = navigation
   return (
@@ -184,39 +186,7 @@ export function ChatRoom({
   data,
   agent,
   ch,
-}: {
-  shell: ShellState
-  gate: CenterGateState
-  issues: IssueSourceState
-  overlays: OverlaysState
-  view: TranscriptViewState
-  compose: ComposerDraftState
-  navigation: NavigationState
-  links: ConversationLinksState
-  pointing: PointSelectionState
-  attachments: FileDraftsState
-  actions: ActionsState
-  sittings: CouncilRoomState
-  room: GroupRoomStateState
-  talk: ChatEventsState
-  work: ChatRoundsState
-  lineup: ChatTimelineEntriesState
-  folding: FoldHandoffsState
-  lanes: OperatorLanesState
-  pages: HistoryWindowState
-  upcoming: UpcomingWorkState
-  agentApps: ChatAppsState
-  forwarding: ForwardingState
-  paging: TranscriptHistoryState
-  drafting: ComposerState
-  sender: SendMessageState
-  progress: ChatStatusState
-  decisions: DecisionCardsState
-  relays: RelayRecoveryState
-  data: NonNullable<ShellState['data']>
-  agent: NonNullable<ShellState['agent']>
-  ch: NonNullable<ShellState['ch']>
-}) {
+}: ChatProps & { agent: NonNullable<ShellState['agent']>; ch: NonNullable<ShellState['ch']> }) {
   const { thread, pack, E, council } = shell
   const { composer, setTranscriptReport } = view
   const { draft, addPreviewToDraft } = compose
