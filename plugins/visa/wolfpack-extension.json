@@ -1,0 +1,16 @@
+{
+  "id": "visa",
+  "name": "Visa CLI",
+  "version": "1.0.0",
+  "description": "Give each agent its own Visa CLI profile: enrollment from a personal chat, readiness, quotes, Taskmarket and purchase reads.",
+  "wolfpack": ">=0.1.0",
+  "main": "index.ts",
+  "permissions": {
+    "network": ["app.visacli.sh", "auth.visacli.sh"],
+    "secrets": [],
+    "commands": ["visa-cli"],
+    "files": ["server/visa-profiles/"]
+  },
+  "settings": {},
+  "links": ["^https://app\\.visacli\\.sh/protected-agent\\?setupId=[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$"]
+}
