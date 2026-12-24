@@ -377,6 +377,19 @@ export function initializeCursor(w: Pack, p: Pack) {
   )
 }
 
+// Agent Apps report their own faults as input too, so an app receipt alone cannot
+// show that the agent can fix the call. Require the nested tool call it repeats.
+function correctable(p: Pack, invocation: string) {
+  return p.rows(
+    `select 1 from kit_activity a join toolkit_failures f on f.invocation=a.id
+      join kit_activity n on n.run=a.run and n.member=a.member and n.session=a.session and n.id!=a.id
+        and n.tool!=a.tool and n.at>=a.at and n.finished<=a.finished
+      join toolkit_failures g on g.invocation=n.id and g.kind='input' and g.detail=f.detail
+      where a.id=? and f.kind='input' limit 1`,
+    invocation,
+  ).length > 0
+}
+
 function investigate(w: Pack, p: Pack, event: Row) {
   const { seq, kind, subject, state, operation: source } = event
   const pack = p.id
@@ -386,6 +399,7 @@ function investigate(w: Pack, p: Pack, event: Row) {
   const appCall = kind === 'app-call'
   if (state === 'failed') {
     if (handoff) return observeHandoff(w, p, event)
+    if (appCall && correctable(p, event.reference)) return
     if (
       !w.run(
         'insert or ignore into dexter_open_operations values(?,?,?,?,?)',

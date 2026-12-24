@@ -119,9 +119,17 @@ export function checkProjectDirectoryScope(
   }
   return dir
 }
+const missingPath = (error: unknown) => ['ENOENT','ENOTDIR'].includes((error as NodeJS.ErrnoException)?.code ?? '')
 export async function projectDirectory(p: Pack,c: Principal,input: Row,resources: Set<string>) {
   const dir = checkProjectDirectoryScope(p,c,input,resources)
-  if ((await approvedRoot(p,dir))!==dir) deny()
+  const root = await approvedRoot(p,dir).catch(async error => {
+    if (!missingPath(error)) throw error
+    const mounted = await fs.stat(storedWorkspace(p).homebase).then(() => true, () => false)
+    throw mounted
+      ? new KitError('failed','This directory does not exist in the Pack homebase. Omit directory to use the homebase, or choose an existing subdirectory.')
+      : new KitError('setup_required','The Pack homebase is unavailable. Check that its folder still exists and is mounted.')
+  })
+  if (root!==dir) deny()
   if (checkProjectDirectoryScope(p,c,input,resources)!==dir) deny()
   return dir
 }
