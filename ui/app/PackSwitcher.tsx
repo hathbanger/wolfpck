@@ -1,3 +1,4 @@
+import { newPackModal } from '../PackSetup'
 import { PacksColumn } from '../PacksColumn'
 import type { DesktopNavigation } from '../api'
 import { commandCenterPack } from '../../runtime/command-center-id'
@@ -5,7 +6,6 @@ import { api } from '../cards'
 import type { ShellState } from './useShell'
 import type { PackDirectoryState } from './usePackDirectory'
 import type { MenusState } from './useMenus'
-import type { BuildArrivalState } from './useBuildArrival'
 import type { NavigationState } from './useNavigation'
 import type { CenterGateState } from './useCenterGate'
 import type { ConversationLinksState } from './useConversationLinks'
@@ -17,7 +17,6 @@ export function PackSwitcher({
   navigation,
   links,
   packList,
-  arrival,
 }: {
   shell: ShellState
   gate: CenterGateState
@@ -25,7 +24,6 @@ export function PackSwitcher({
   navigation: NavigationState
   links: ConversationLinksState
   packList: PackDirectoryState
-  arrival: BuildArrivalState
 }) {
   const { packs, pack, loading, canCreatePack, page, closeTools, setInspected, E, data, Page } = shell
   const { enterCenter } = gate
@@ -33,7 +31,6 @@ export function PackSwitcher({
   const { M, goWorkspace, selectPack } = navigation
   const { openWorkshop } = links
   const { refreshPackRail } = packList
-  const { newPackWithMason } = arrival
   return (
     <PacksColumn
       packs={packs}
@@ -41,7 +38,7 @@ export function PackSwitcher({
       loading={loading}
       refresh={refreshPackRail}
       resize={leftMenus.packs}
-      create={canCreatePack ? () => void newPackWithMason().catch(() => M('New Pack')) : undefined}
+      create={canCreatePack ? () => M(newPackModal) : undefined}
       commandCenterOpen={page === 'Command Center'}
       openCommandCenter={() =>
         void enterCenter(() => {

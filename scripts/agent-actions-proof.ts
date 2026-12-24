@@ -148,6 +148,7 @@ async function verify() {
     await button('Pack menu').click()
     await page.getByRole('button', { name: /^Switch Pack, current Pack/ }).click()
     await button('New Pack').click()
+    await page.getByRole('button', { name: /^Set it up manually/ }).click()
     const create = page.getByRole('dialog')
     await create.getByLabel('Name', { exact: true }).fill('Another Pack')
     await create.getByRole('button', { name: 'Create Pack' }).click()

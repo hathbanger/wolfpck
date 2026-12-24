@@ -26,7 +26,6 @@ import {
   Search,
   Pin,
   PinOff,
-  Handshake,
 } from 'lucide-react'
 import { DenIcon, PackIcon } from './PackIcon'
 import { LeftMenuResize, type LeftMenuSize } from './LeftMenuResize'
@@ -522,13 +521,9 @@ export function Rail({
         </div>
         {wide && pack && <div className="rail-rule rail-rule-compact" aria-hidden="true" />}
         <Popover label="Create" className="rail-create" trigger={<><Plus aria-hidden="true" />{wide && <span>Create</span>}</>}>
-          <button onClick={() => modal('New Pack')}>
+          <button onClick={() => modal('Start a Pack')}>
             <Layers />
             New Pack
-          </button>
-          <button onClick={() => modal('Set up with my agent')}>
-            <Handshake />
-            New Pack with my agent
           </button>
           <button disabled={!pack} onClick={() => modal('Add agent')}>
             <UserRoundPlus />
@@ -727,7 +722,7 @@ export function Rail({
                 </button>
                 <button
                   role="menuitem"
-                  onClick={() => choose(() => modal('New Pack'))}
+                  onClick={() => choose(() => modal('Start a Pack'))}
                 >
                   <Layers /> New Pack
                 </button>

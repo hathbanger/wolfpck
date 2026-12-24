@@ -1,156 +1,115 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Copy, FolderOpen, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowUp, Check, Copy, FolderOpen, PencilLine, Sparkles, UserRoundPlus, X } from 'lucide-react'
 import type { setupRoomView } from '../runtime/workshop/setup-room'
 import { api, type Row } from './cards'
 import { Button } from './Button'
-import { Dialog } from './Chrome'
+import { Dialog, Face } from './Chrome'
 import { Prose } from './WateringHole'
 import './pack-setup.css'
 
+export const newPackModal = 'Start a Pack'
 export const packSetupModal = 'Set up with my agent'
 type View = ReturnType<typeof setupRoomView>
 type Room = Extract<View, { open: true }>
 type Run = (operation: Row) => Promise<boolean>
+type OpenPack = (target: { pack: string; thread?: string }) => void
+type Panel = { room: Room; run: Run; busy: boolean }
 const explain = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const host = (url: string) => url.replace(/^https:\/\//, '')
+const names = new Intl.ListFormat('en', { type: 'conjunction' })
 
-function Start({ view, run, busy }: { view: View; run: Run; busy: boolean }) {
-  const [kind, setKind] = useState<'existing' | 'new'>('existing')
-  const [folder, setFolder] = useState('')
-  const [product, setProduct] = useState('')
-  const [goal, setGoal] = useState('')
-  const [error, setError] = useState('')
-  async function pick() {
-    setError('')
-    try {
-      const path = await api.command('pickHomebase')
-      if (path) setFolder(path)
-    } catch (error) {
-      setError(explain(error))
-    }
-  }
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    void run({ action: 'open', project: kind === 'existing' ? { kind, folder } : { kind, product, goal } })
-  }
+function Choose({ manually, withAgent, busy }: { manually: () => void; withAgent: () => void; busy: boolean }) {
   return (
-    <form className="setup-start" onSubmit={submit}>
-      <p>
-        Your agent knows the project. Mason knows how to build a Pack. They plan it together while you watch, and
-        nothing is created until you approve.
-      </p>
-      {view.unavailable && <p role="alert">{view.unavailable}</p>}
-      <fieldset>
-        <legend>What are you setting up?</legend>
-        <label>
-          <input type="radio" name="kind" checked={kind === 'existing'} onChange={() => setKind('existing')} />
-          An existing project
-        </label>
-        <label>
-          <input type="radio" name="kind" checked={kind === 'new'} onChange={() => setKind('new')} />
-          Something new
-        </label>
-      </fieldset>
-      {kind === 'existing' ? (
-        <div className="setup-folder">
-          <Button type="button" onClick={() => void pick()}>
-            <FolderOpen aria-hidden="true" /> {folder ? 'Change folder' : 'Choose folder'}
-          </Button>
-          <code>{folder || 'The folder on the computer that runs Wolfpack'}</code>
-        </div>
-      ) : (
-        <>
-          <label>
-            Name
-            <input required maxLength={80} value={product} onChange={(event) => setProduct(event.target.value)} />
-          </label>
-          <label>
-            What is it?
-            <textarea
-              required
-              rows={3}
-              maxLength={1000}
-              value={goal}
-              onChange={(event) => setGoal(event.target.value)}
-            />
-          </label>
-        </>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <Button
-        variant="default"
-        disabled={busy || !!view.unavailable || (kind === 'existing' ? !folder : !product.trim() || !goal.trim())}
-      >
-        Open setup room
-      </Button>
-    </form>
-  )
-}
-
-function Door({ room, run, busy }: { room: Room; run: Run; busy: boolean }) {
-  const [copied, setCopied] = useState(false)
-  if (room.agent)
-    return (
-      <section className="setup-door">
-        <h3>{room.agent.name} is at the door</h3>
-        <p>Check that this TAP key belongs to your agent. Only this key will be able to use the room.</p>
-        <dl>
-          <dt>TAP key</dt>
-          <dd>{room.agent.keyId}</dd>
-          <dt>Verified by</dt>
-          <dd>{room.agent.source.replace(/^https:\/\//, '')}</dd>
-        </dl>
-        <div className="setup-actions">
-          <Button
-            variant="default"
-            disabled={busy}
-            onClick={() => void run({ action: 'admit', room: room.room, fingerprint: room.agent!.fingerprint })}
-          >
-            Let it in
-          </Button>
-          <Button disabled={busy} onClick={() => void run({ action: 'refuse', room: room.room })}>
-            Not my agent
-          </Button>
-        </div>
-      </section>
-    )
-  return (
-    <section className="setup-door">
-      <h3>Give this to your agent</h3>
-      <p>
-        Paste it into Claude Code, Codex or another agent that has the project open. It signs in with its production TAP
-        key.
-      </p>
-      <pre tabIndex={0}>{room.prompt}</pre>
-      <div className="setup-actions">
-        <Button
-          variant="default"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(room.prompt)
-              setCopied(true)
-            } catch {
-              setCopied(false)
-            }
-          }}
-        >
-          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />} {copied ? 'Copied' : 'Copy prompt'}
-        </Button>
-        <span role="status">Waiting for your agent to arrive…</span>
+    <section className="setup-center setup-choose">
+      <h1>Create a Pack</h1>
+      <p>How would you like to build it?</p>
+      <div>
+        <button type="button" autoFocus disabled={busy} onClick={withAgent}>
+          <Sparkles aria-hidden="true" />
+          <strong>Build it with an agent</strong>
+          <span>Chat with Mason, or invite your own agent to handle the whole setup.</span>
+        </button>
+        <button type="button" disabled={busy} onClick={manually}>
+          <PencilLine aria-hidden="true" />
+          <strong>Set it up manually</strong>
+          <span>Pick a name and folder, then add agents yourself.</span>
+        </button>
       </div>
     </section>
   )
 }
 
-function Talk({ room, run, busy }: { room: Room; run: Run; busy: boolean }) {
+function Invitation({ room }: { room: Room }) {
+  const [copied, setCopied] = useState(false)
+  const [reading, setReading] = useState(false)
+  if (!room.prompt) return <p role="alert">{room.unavailable}</p>
+  const prompt = room.prompt
+  return (
+    <div className="setup-invitation">
+      <ol>
+        <li>Copy the invitation.</li>
+        <li>Paste it into Claude Code, Codex or any agent that has your project open.</li>
+        <li>Let it in when it knocks. It plans everything with Mason, and you approve the result.</li>
+      </ol>
+      <Button
+        variant="default"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(prompt)
+            setCopied(true)
+          } catch {
+            setReading(true)
+          }
+        }}
+      >
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+        {copied ? 'Copied' : 'Copy invitation'}
+      </Button>
+      <p className="setup-waiting" role="status">
+        {copied ? 'Waiting for your agent to knock…' : 'Your agent needs a registered production TAP key.'}
+      </p>
+      <button type="button" className="setup-link" aria-expanded={reading} onClick={() => setReading(!reading)}>
+        {reading ? 'Hide invitation' : 'Read the invitation'}
+      </button>
+      {reading && <pre tabIndex={0}>{prompt}</pre>}
+    </div>
+  )
+}
+
+function Door({ room, run, busy }: Panel) {
+  const agent = room.agent!
+  return (
+    <section className="setup-card" role="alertdialog" aria-label={`${agent.name} is at the door`}>
+      <h2>{agent.name} is at the door</h2>
+      <p>Is this your agent? Its key ID should match the one it told you.</p>
+      <dl>
+        <dt>Key ID</dt>
+        <dd>{agent.keyId}</dd>
+        <dt>Verified by</dt>
+        <dd>{host(agent.source)}</dd>
+      </dl>
+      <div className="setup-actions">
+        <Button
+          variant="default"
+          disabled={busy}
+          onClick={() => void run({ action: 'admit', room: room.room, fingerprint: agent.fingerprint })}
+        >
+          Let it in
+        </Button>
+        <Button disabled={busy} onClick={() => void run({ action: 'refuse', room: room.room })}>
+          Not my agent
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+function Composer({ room, run, busy }: Panel) {
   const [text, setText] = useState('')
+  const [error, setError] = useState('')
   const sending = useRef({ key: crypto.randomUUID(), text: '' })
-  const log = useRef<HTMLDivElement>(null)
-  const last = room.messages.at(-1)?.seq
-  useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [last, room.replying])
-  async function send(event?: FormEvent) {
-    event?.preventDefault()
+  async function send(event: { preventDefault: () => void }) {
+    event.preventDefault()
     const body = text.trim()
     if (!body || busy) return
     if (sending.current.text !== body) sending.current = { key: crypto.randomUUID(), text: body }
@@ -159,16 +118,74 @@ function Talk({ room, run, busy }: { room: Room; run: Run; busy: boolean }) {
       sending.current = { key: crypto.randomUUID(), text: '' }
     }
   }
+  async function choose() {
+    setError('')
+    try {
+      const folder = await api.command('pickHomebase')
+      if (folder) await run({ action: 'folder', room: room.room, folder })
+    } catch (error) {
+      setError(explain(error))
+    }
+  }
   return (
-    <section className="setup-talk" aria-label="Conversation">
-      <div className="setup-log" ref={log} role="log" tabIndex={0}>
-        {room.messages.map((message) => (
-          <article key={message.seq} data-from={message.author === 'Mason' ? 'mason' : 'project'}>
-            <strong>{message.author === 'Owner' ? 'You' : message.author}</strong>
-            <Prose text={message.text} />
+    <form className="setup-composer" onSubmit={send}>
+      {error && <p role="alert">{error}</p>}
+      <div>
+        <textarea
+          aria-label="Message Mason"
+          autoFocus
+          placeholder={room.messages.length < 2 ? 'Tell Mason what you want to build' : 'Message Mason'}
+          rows={1}
+          maxLength={8000}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) void send(event)
+          }}
+        />
+        <button type="submit" aria-label="Send" disabled={busy || !text.trim()}>
+          <ArrowUp aria-hidden="true" />
+        </button>
+      </div>
+      <button type="button" className="setup-link" title={room.folder ?? undefined} disabled={busy} onClick={choose}>
+        <FolderOpen aria-hidden="true" />
+        {room.folder ? room.folder.split('/').at(-1) : 'Choose a project folder'}
+      </button>
+    </form>
+  )
+}
+
+function Talk({ room, run, busy }: Panel) {
+  const log = useRef<HTMLDivElement>(null)
+  const last = room.messages.at(-1)?.seq
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight
+  }, [last, room.replying])
+  return (
+    <div className="setup-log" ref={log} role="log" tabIndex={0}>
+      <div>
+        {room.messages.map((message) => {
+          const mason = message.author === 'Mason'
+          return (
+            <article key={message.seq} data-from={mason ? 'mason' : 'project'}>
+              {mason && <Face agent={room.mason} />}
+              <div>
+                <strong>{message.author === 'Owner' ? 'You' : message.author}</strong>
+                <Prose text={message.text} />
+              </div>
+            </article>
+          )
+        })}
+        {room.replying && (
+          <article data-from="mason" role="status" aria-label="Mason is typing">
+            <Face agent={room.mason} busy />
+            <div className="setup-typing">
+              <i />
+              <i />
+              <i />
+            </div>
           </article>
-        ))}
-        {room.replying && <p className="setup-quiet">Mason is thinking…</p>}
+        )}
         {room.stuck && (
           <p role="alert">
             Mason couldn’t reply.{' '}
@@ -178,104 +195,82 @@ function Talk({ room, run, busy }: { room: Room; run: Run; busy: boolean }) {
           </p>
         )}
       </div>
-      {room.state === 'open' && !room.building && (
-        <form onSubmit={send}>
-          <textarea
-            aria-label="Add something"
-            placeholder="Add something they should know"
-            rows={2}
-            maxLength={8000}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) void send(event)
-            }}
-          />
-          <Button disabled={busy || !text.trim()}>Send</Button>
-        </form>
-      )}
-    </section>
+    </div>
   )
 }
 
-function Plan({
-  room,
-  run,
-  busy,
-  openPack,
-}: {
-  room: Room
-  run: Run
-  busy: boolean
-  openPack: (target: { pack: string; thread?: string }) => void
-}) {
-  const { plan } = room
-  if (!plan)
-    return (
-      <section className="setup-plan" aria-label="Plan">
-        <h3>The plan</h3>
-        <p className="setup-quiet">
-          Mason’s brief and the agents it suggests will appear here. You approve them before anything is created.
-        </p>
-      </section>
-    )
+function Plan({ room, run, busy }: Panel) {
+  const plan = room.plan!
   return (
     <section className="setup-plan" aria-label="Plan">
       <div>
-        <h3>{plan.product}</h3>
-        <p className="setup-quiet">
-          {room.project.kind === 'existing' ? room.project.folder : 'A new project folder is created with this brief'}
-        </p>
-        <h4>Agents</h4>
+        <small>Your plan</small>
+        <h2>{plan.product}</h2>
+        <p className="setup-quiet">{room.folder ?? 'In a new project folder'}</p>
+        <h3>The crew</h3>
         <ul>
           {plan.crew.map((agent) => (
             <li key={agent.name}>
               <strong>{agent.name}</strong>
               <p>{agent.role}</p>
-              <p>
-                <b>Starts with:</b> {agent.firstTask}
-              </p>
+              <p className="setup-quiet">Starts with: {agent.firstTask}</p>
             </li>
           ))}
         </ul>
-        <h4>Brief</h4>
+        <h3>The brief</h3>
         <Prose text={plan.brief} />
       </div>
       <footer>
-        {room.pack ? (
-          <Button
-            variant="default"
-            onClick={() => openPack({ pack: room.pack!, ...(room.thread && { thread: room.thread }) })}
-          >
-            Open {plan.product}
-          </Button>
-        ) : (
-          <>
-            <Button
-              variant="default"
-              disabled={busy || room.building || room.replying}
-              onClick={() => void run({ action: 'build', room: room.room, version: room.version })}
-            >
-              {room.building ? 'Building the Pack…' : 'Approve and build'}
-            </Button>
-            <small>Creates the Pack and its {plan.crew.length} agents, and starts their first tasks.</small>
-          </>
-        )}
+        <Button
+          variant="default"
+          disabled={busy || room.building || room.replying}
+          onClick={() => void run({ action: 'build', room: room.room, version: room.version })}
+        >
+          {room.building || busy ? 'Building your Pack…' : 'Approve and build'}
+        </Button>
+        <small>Nothing is created until you approve.</small>
       </footer>
     </section>
   )
 }
 
+function Ready({ room, run, openPack }: { room: Room; run: Run; openPack: OpenPack }) {
+  const plan = room.plan!
+  return (
+    <section className="setup-center setup-ready">
+      <Face agent={room.mason} />
+      <h1>{plan.product} is ready.</h1>
+      <p>{names.format(plan.crew.map(({ name }) => name))} are already at work.</p>
+      <Button
+        variant="default"
+        autoFocus
+        onClick={async () => {
+          await run({ action: 'close', room: room.room })
+          openPack({ pack: room.pack!, ...(room.thread && { thread: room.thread }) })
+        }}
+      >
+        Open {plan.product}
+      </Button>
+    </section>
+  )
+}
+
 export function PackSetup({
+  choosing,
+  manually,
   close,
   openPack,
 }: {
+  choosing: boolean
+  manually: () => void
   close: () => void
-  openPack: (target: { pack: string; thread?: string }) => void
+  openPack: OpenPack
 }) {
   const [view, setView] = useState<View>()
+  const [entered, setEntered] = useState(!choosing)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [inviting, setInviting] = useState(false)
   const [ending, setEnding] = useState(false)
   const latest = useRef(0)
   const load = useCallback(async () => {
@@ -287,87 +282,132 @@ export function PackSetup({
       if (ticket === latest.current) setError(explain(error))
     }
   }, [])
+  const run: Run = useCallback(
+    async (operation) => {
+      setBusy(true)
+      setError('')
+      try {
+        const next: View = await api.command('packSetup', { operation })
+        latest.current++
+        setView(next)
+        return true
+      } catch (error) {
+        setError(explain(error))
+        await load()
+        return false
+      } finally {
+        setBusy(false)
+      }
+    },
+    [load],
+  )
   useEffect(() => {
+    if (!entered) return
     let timer: number | undefined
     let stopped = false
     const next = async () => {
       if (!document.hidden) await load()
       if (!stopped) timer = window.setTimeout(next, 1500)
     }
-    void next()
+    void run({ action: 'open' }).then(() => {
+      if (!stopped) timer = window.setTimeout(next, 1500)
+    })
     return () => {
       stopped = true
       latest.current++
       window.clearTimeout(timer)
     }
-  }, [load])
-  const run: Run = async (operation) => {
-    setBusy(true)
-    setError('')
-    try {
-      const next: View = await api.command('packSetup', { operation })
-      latest.current++
-      setView(next)
-      return true
-    } catch (error) {
-      setError(explain(error))
-      await load()
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-  const inside = view?.open && (view.state === 'open' || view.state === 'built')
+  }, [entered, load, run])
+  const room = entered && view?.open ? view : undefined
+  const knocking = room?.door === 'knocking'
+  const fresh = !!room && room.door !== 'in' && room.messages.length < 2
+  const panel = room && { room, run, busy }
   return (
-    <Dialog label={packSetupModal} className="setup-dialog" close={close}>
-      <div className="modal setup-room" data-inside={!!inside}>
+    <Dialog label={room ? 'Build a Pack with Mason' : 'New Pack'} className="setup-screen" close={close}>
+      <div className="setup-room">
         <header>
-          <div>
-            <h2>{view?.open ? 'Setup room' : 'Set up a Pack with your agent'}</h2>
-            {view?.open && view.agent && inside && (
-              <p className="setup-quiet">
-                Mason and {view.agent.name} · verified by {view.agent.source.replace(/^https:\/\//, '')}
-              </p>
+          <div className="setup-actions">
+            {room &&
+              !room.built &&
+              !fresh &&
+              (ending ? (
+                <span className="setup-actions" role="group" aria-label="Start over">
+                  This clears the conversation.
+                  <Button
+                    autoFocus
+                    disabled={busy}
+                    onClick={async () => {
+                      if (await run({ action: 'close', room: room.room })) await run({ action: 'open' })
+                      setEnding(false)
+                    }}
+                  >
+                    Start over
+                  </Button>
+                  <Button variant="ghost" onClick={() => setEnding(false)}>
+                    Cancel
+                  </Button>
+                </span>
+              ) : (
+                <Button variant="ghost" onClick={() => setEnding(true)}>
+                  Start over
+                </Button>
+              ))}
+          </div>
+          <div className="setup-actions">
+            {room?.door === 'in' && !room.built && <span title={room.agent?.keyId}>{room.agent?.name} is here</span>}
+            {room && !fresh && !room.built && room.door === 'empty' && (
+              <Button aria-expanded={inviting} onClick={() => setInviting(!inviting)}>
+                <UserRoundPlus aria-hidden="true" /> Invite my agent
+              </Button>
+            )}
+            <Button variant="ghost" aria-label="Close" title="Close. The room stays open" onClick={close}>
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        </header>
+        {error && (
+          <p role="alert" className="setup-error">
+            {error}
+          </p>
+        )}
+        {!entered ? (
+          <Choose manually={manually} withAgent={() => setEntered(true)} busy={busy} />
+        ) : !room || !panel ? (
+          !error && <p role="status" className="setup-center" aria-label="Opening the room" />
+        ) : room.built ? (
+          <Ready room={room} run={run} openPack={openPack} />
+        ) : (
+          <div className="setup-body" data-plan={!!room.plan}>
+            <div className="setup-talk">
+              {fresh ? (
+                <section className="setup-center setup-hello">
+                  <Face agent={room.mason} />
+                  <h1>Hi, I’m Mason.</h1>
+                  <p>Invite your agent and we’ll handle the whole setup, or just tell me what you want to build.</p>
+                  {!knocking && <Invitation key={room.room} room={room} />}
+                </section>
+              ) : (
+                <Talk {...panel} />
+              )}
+              {!room.building && <Composer key={room.room} {...panel} />}
+            </div>
+            {room.plan && <Plan {...panel} />}
+            {(knocking || (inviting && !fresh && room.door === 'empty')) && (
+              <div className="setup-sheet">
+                {knocking ? (
+                  <Door {...panel} />
+                ) : (
+                  <section className="setup-card" aria-label="Invite my agent">
+                    <h2>Invite your agent</h2>
+                    <Invitation key={room.room} room={room} />
+                    <button type="button" className="setup-link" onClick={() => setInviting(false)}>
+                      Not now
+                    </button>
+                  </section>
+                )}
+              </div>
             )}
           </div>
-          {view?.open &&
-            (ending ? (
-              <span className="setup-actions" role="group" aria-label="Close room">
-                {view.state === 'built' ? 'Your agent leaves the room.' : 'This ends the conversation and its plan.'}
-                <Button
-                  autoFocus
-                  disabled={busy}
-                  onClick={async () => {
-                    if (await run({ action: 'close', room: view.room })) setEnding(false)
-                  }}
-                >
-                  Yes, close room
-                </Button>
-                <Button variant="ghost" onClick={() => setEnding(false)}>
-                  Cancel
-                </Button>
-              </span>
-            ) : (
-              <Button variant="ghost" onClick={() => setEnding(true)}>
-                Close room
-              </Button>
-            ))}
-          <Button variant="ghost" aria-label="Hide" title="Hide. The room stays open" onClick={close}>
-            <X aria-hidden="true" />
-          </Button>
-        </header>
-        {error && <p role="alert">{error}</p>}
-        {!view ? (
-          <p role="status">Loading…</p>
-        ) : !view.open ? (
-          <Start view={view} run={run} busy={busy} />
-        ) : inside ? (
-          <div className="setup-body">
-            <Talk room={view} run={run} busy={busy} />
-            <Plan room={view} run={run} busy={busy} openPack={openPack} />
-          </div>
-        ) : (
-          <Door key={view.room} room={view} run={run} busy={busy} />
         )}
       </div>
     </Dialog>

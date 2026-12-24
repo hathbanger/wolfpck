@@ -101,7 +101,7 @@ function App() {
   const attachments = useFileDrafts({ shell, overlays, view, compose, navigation })
   const commands = useCommandShortcut({ shell, overlays })
   const packList = usePackDirectory({ shell, feed, navigation })
-  const arrival = useBuildArrival({ shell, setup, navigation, packList })
+  useBuildArrival({ setup, navigation, packList })
   const actions = useActions({ shell, overlays, compose, feed, navigation })
   const sittings = useCouncilRoom({ shell, overlays, view, actions })
   const room = groupRoomState({ shell })
@@ -151,7 +151,7 @@ function App() {
     <div className={onboard?.stage === 'alpha' ? 'pack-shell onboarding-focus' : 'pack-shell'} data-pack-chat={packChat || undefined} data-mobile-nav-open={phoneMenu.open || undefined} onClick={phoneMenu.choose}
       style={{...(onboard?.stage === 'alpha' ? {} : leftMenus.style), ...packColorStyle(packColor), ...(packChat ? packChatStyle(packColor) : {})}} inert={connecting}>
       {phoneMenu.open && <button type="button" className="mobile-nav-backdrop" aria-label="Close navigation" onClick={phoneMenu.close} />}
-      <PackSwitcher shell={shell} gate={gate} menus={menus} navigation={navigation} links={links} packList={packList} arrival={arrival} />
+      <PackSwitcher shell={shell} gate={gate} menus={menus} navigation={navigation} links={links} packList={packList} />
     <div className={details || councilPanelOpen || groupPanelOpen || apps.current?.placement==='side' ? 'app with-details' : 'app'} ref={appRoot}>
       <PackRail shell={shell} pins={pins} issues={issues} overlays={overlays} menus={menus} navigation={navigation} wolfChat={wolfChat} attachments={attachments} commands={commands} actions={actions} paging={paging} />
       {drawer && <WorkspaceDrawer mode={drawer} page={page} pack={pack}

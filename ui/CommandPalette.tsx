@@ -272,13 +272,13 @@ export function CommandPalette({
     'Workspace',
     'Actions',
     <Plus />,
-    () => modal('New Pack'),
+    () => modal('Start a Pack'),
     'create',
   )
   add(
     'new-pack-agent',
-    'New Pack with my agent',
-    'Your agent and Mason plan it in a setup room',
+    'Build a Pack with an agent',
+    'Chat with Mason or invite your own agent',
     'Actions',
     <Plus />,
     () => modal('Set up with my agent'),

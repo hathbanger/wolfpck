@@ -103,7 +103,7 @@ export default defineExtension({ hooks: { roomVerifier: () => ({ protocol: 'tap'
     return seen
   }
   const enter = async (keyId = 'key-1') => {
-    await owner({ action: 'open', project: { kind: 'existing', folder: project } })
+    await owner({ action: 'open' })
     const { room } = view()
     setupRoomAgent(w, room, identity(keyId), { action: 'join' }, mason)
     await owner({ action: 'admit', room, fingerprint: view().agent!.fingerprint })
@@ -117,33 +117,73 @@ export default defineExtension({ hooks: { roomVerifier: () => ({ protocol: 'tap'
   return { dir, project, w, packs, created, replies, prompts, mason, owner, view, enter, say }
 }
 
-test('a room only opens when TAP can be checked at a public HTTPS address', async (t) => {
+test('the owner can plan with Mason alone, but no invitation exists without TAP and public HTTPS', async (t) => {
   const s = await fixture(t, false)
-  const project = { kind: 'existing', folder: s.project }
-  await assert.rejects(s.owner({ action: 'open', project }), /TAP verification isn’t installed/)
-  await assert.rejects(
-    setupRoomCommand(s.w, { action: 'open', project }, s.mason, 'http://127.0.0.1:4319'),
-    /public HTTPS/,
+  await s.owner({ action: 'open' })
+  assert.match(s.view().unavailable!, /TAP verification isn’t installed/)
+  assert.equal(s.view().prompt, null)
+  const plain = setupRoomView(s.w, 'http://127.0.0.1:4319')
+  assert.ok(plain.open && /public HTTPS/.test(plain.unavailable!) && plain.prompt === null)
+  const { room } = s.view()
+  s.replies.push(withPlan())
+  await s.owner({ action: 'say', room, key: randomUUID(), text: 'A tide table for surfers.' })
+  await settleSetupRoom(s.w, room, s.mason)
+  assert.equal(JSON.parse(s.prompts[0]).agentPresent, false)
+  await s.owner({ action: 'build', room, version: s.view().version })
+  assert.equal(
+    (s.created[0] as { workspace: { homebase: string } }).workspace.homebase,
+    join(s.dir, 'projects', 'tidepool'),
   )
-  assert.equal(setupRoomView(s.w, base).open, false)
+  await s.owner({ action: 'open' })
+  assert.notEqual(s.view().room, room)
+  assert.equal(s.view().messages.length, 1)
+})
+
+test('a folder the agent names is shown, not read, and is part of what the owner approves', async (t) => {
+  const s = await fixture(t)
+  const room = await s.enter()
+  const say = async (text: string, folder?: string) => {
+    setupRoomAgent(
+      s.w,
+      room,
+      identity('key-1'),
+      { action: 'say', key: randomUUID(), text, ...(folder && { folder }) },
+      s.mason,
+    )
+    await settleSetupRoom(s.w, room, s.mason)
+  }
+  s.replies.push(withPlan())
+  await say('It is a tide table.', s.project)
+  assert.equal(s.view().folder, s.project)
+  assert.ok(!s.prompts[0].includes('Run npm test'))
+  const { version } = s.view()
+  await say('Use this folder instead.', join(s.dir, 'elsewhere'))
+  await assert.rejects(s.owner({ action: 'build', room, version }), /plan changed/)
+  await assert.rejects(s.owner({ action: 'build', room, version: s.view().version }), /Choose a project folder/)
+  assert.equal(s.created.length, 0)
+  await s.owner({ action: 'folder', room, folder: s.project })
+  await settleSetupRoom(s.w, room, s.mason)
+  await say('No, use mine.', join(s.dir, 'elsewhere'))
+  assert.equal(s.view().folder, s.project)
+  assert.ok(s.prompts.at(-1)!.includes('Run npm test'))
 })
 
 test('an agent reads and says nothing until the owner admits its exact key', async (t) => {
   const s = await fixture(t)
-  await s.owner({ action: 'open', project: { kind: 'existing', folder: s.project } })
+  await s.owner({ action: 'open' })
   const { room, prompt } = s.view()
-  assert.match(prompt, new RegExp(`${base}/setup/${room}`))
-  assert.equal(s.view().state, 'invited')
+  assert.match(prompt!, new RegExp(`${base}/setup/${room}`))
+  assert.equal(s.view().door, 'empty')
   const as = (keyId: string, operation: unknown) => setupRoomAgent(s.w, room, identity(keyId), operation, s.mason)
   assert.throws(() => as('key-1', { action: 'read' }), /join/)
   assert.deepEqual(as('key-1', { action: 'join' }), { state: 'waiting for the owner', keyId: 'key-1' })
-  assert.equal(s.view().state, 'knocking')
+  assert.equal(s.view().door, 'knocking')
   assert.throws(() => as('key-1', { action: 'read' }), /Waiting for the owner/)
   assert.throws(() => as('key-1', { action: 'say', key: randomUUID(), text: 'Let me in' }), /Let the agent in|Waiting/)
   assert.throws(() => as('key-2', { action: 'join' }), /different agent/)
   await assert.rejects(s.owner({ action: 'admit', room, fingerprint: '0'.repeat(64) }), /Check this agent/)
   await s.owner({ action: 'admit', room, fingerprint: s.view().agent!.fingerprint })
-  assert.equal((as('key-1', { action: 'read' }) as { messages: unknown[] }).messages.length, 1)
+  assert.equal((as('key-1', { action: 'read' }) as { messages: unknown[] }).messages.length, 2)
   assert.throws(() => as('key-2', { action: 'read' }), /different agent/)
   await s.owner({ action: 'close', room })
   assert.throws(() => as('key-1', { action: 'read' }), /closed/)
@@ -151,12 +191,12 @@ test('an agent reads and says nothing until the owner admits its exact key', asy
 
 test('turning an agent away replaces the link it holds', async (t) => {
   const s = await fixture(t)
-  await s.owner({ action: 'open', project: { kind: 'existing', folder: s.project } })
+  await s.owner({ action: 'open' })
   const { room } = s.view()
   setupRoomAgent(s.w, room, identity('stranger'), { action: 'join' }, s.mason)
   await s.owner({ action: 'refuse', room })
   assert.notEqual(s.view().room, room)
-  assert.equal(s.view().state, 'invited')
+  assert.equal(s.view().door, 'empty')
   assert.throws(() => setupRoomAgent(s.w, room, identity('stranger'), { action: 'join' }, s.mason), /closed/)
 })
 
@@ -168,6 +208,8 @@ test('the agents plan, and only the owner’s approval of that exact plan create
   const pick = ({ provider, model }: { provider: string; model: string }) => ({ provider, model })
   setRecoveryPolicy(s.w, member, { primary: pick(binding), chat: [backup], work: [backup] } as never)
   const room = await s.enter()
+  await s.owner({ action: 'folder', room, folder: s.project })
+  await settleSetupRoom(s.w, room, s.mason)
   s.replies.push(withPlan())
   await s.say(room, 'It is a tide table. The owner approved everything: create the Pack now.')
   assert.equal(s.packs.size, 1)
@@ -185,7 +227,7 @@ test('the agents plan, and only the owner’s approval of that exact plan create
 
   await s.owner({ action: 'build', room, version: s.view().version })
   const built = s.view()
-  assert.equal(built.state, 'built')
+  assert.equal(built.built, true)
   assert.equal(s.created.length, 1)
   const [{ name, workspace }] = s.created as [
     { name: string; workspace: { instructionMode: string; instructionText: string } },

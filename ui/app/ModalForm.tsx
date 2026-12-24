@@ -1,7 +1,7 @@
 import { Dialog } from '../Chrome'
 import { WorkspaceFields } from '../PackWorkspace'
 import { Button } from '../Button'
-import { PackSetup, packSetupModal } from '../PackSetup'
+import { newPackModal, PackSetup, packSetupModal } from '../PackSetup'
 import type { ShellState } from './useShell'
 import type { ModalFormState } from './useModalForm'
 import type { NavigationState } from './useNavigation'
@@ -26,9 +26,11 @@ export function ModalForm({
   const { firstRunHomebase } = setup
   const { M } = navigation
   const { creatingPack, save, packPending } = forms
-  if (modal === packSetupModal)
+  if (modal === newPackModal || modal === packSetupModal)
     return (
       <PackSetup
+        choosing={modal === newPackModal}
+        manually={() => M('New Pack')}
         close={() => M('')}
         openPack={(target) => {
           M('')
@@ -51,11 +53,6 @@ export function ModalForm({
       >
         <form aria-label={modal} className={'modal' + (modal === 'New Pack' ? ' pack-editor' : '')} onSubmit={save}>
           <h2>{modal}</h2>
-          {modal === 'New Pack' && (
-            <Button type="button" disabled={packPending} onClick={() => M(packSetupModal)}>
-              Set up with my agent instead
-            </Button>
-          )}
           {modal === 'New Pack' && (
             <label>
               Name
