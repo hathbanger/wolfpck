@@ -73,6 +73,19 @@ export async function slackDmTool(inv: InvokeState): Promise<void> {
       }
     }
 
+export async function slackPostTool(inv: InvokeState): Promise<void> {
+      if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
+      const task = inv.p.rows('select task from segments where id=?',inv.c.run)[0]?.task
+      if (!task) throw new KitError('stale','This run is no longer active.')
+      const channel = String(inv.a.channel).replace(/^#/,''), text = String(inv.a.text)
+      const receipt = await broker('slackChannelPost',{pack:inv.p.id,...(inv.c.slackOwnerDM ? {scope:inv.c.slackOwnerDM} : {}),
+        input:{request:task,channel,text}},inv.signal)
+      if (receipt.failure) throw new KitError('failed',receipt.failure)
+      inv.result.data = receipt
+      inv.result.provenance = [receipt.permalink]
+      inv.result.summary = (receipt.duplicate ? 'This was already posted to #' : 'Slack posted the message to #')+channel+' · '+receipt.permalink
+    }
+
 export async function peopleLookupTool(inv: InvokeState): Promise<void> {
       const t = inv.tool as "people.invite" | "people.lookup" | "people.remember" | "people.suggest"
       const owner = inv.p.rows(`select e.id, json_extract(e.body,'$.text') text, m.name
@@ -185,6 +198,7 @@ export const peopleHandlers = {
   'slack.channel': slackChannelTool,
   'owner.notify': ownerNotifyTool,
   'slack.dm': slackDmTool,
+  'slack.post': slackPostTool,
   'people.invite': peopleLookupTool,
   'people.lookup': peopleLookupTool,
   'people.remember': peopleLookupTool,

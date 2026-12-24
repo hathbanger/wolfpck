@@ -45,6 +45,7 @@ export function outsideSource(tool: string, input: Row, plugin = false): Source 
 const always: Record<string, string> = {
   'agentmail.send': 'send',
   'slack.dm': 'send',
+  'slack.post': 'send',
   'owner.notify': 'send',
   'people.invite': 'send',
   'github.create_issue': 'publish',

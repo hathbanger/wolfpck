@@ -127,6 +127,7 @@ export function slackInbox(file: string, config: SlackConfig, pinnedUser?: strin
       request text primary key, channel text not null, ts text not null, root text not null,
       emoji text not null, summary text not null
     );
+    create table if not exists slack_channel_posts(event text not null, part integer not null, created integer not null, primary key(event,part));
     create table if not exists slack_dm_forwards(key text primary key, quotes text not null);
     create table if not exists slack_dm_images(key text primary key, files text not null);
     create table if not exists slack_dm_posts(event text primary key, created integer not null);
@@ -274,6 +275,16 @@ export function slackInbox(file: string, config: SlackConfig, pinnedUser?: strin
       return db.prepare('select ts from slack_channel_delivery where event=? and channel=? and part=0')
         .get(event,channel)?.ts as string | undefined
     },
+    channelPost(event: string, part: number) {
+      return db.prepare('select channel,ts from slack_channel_delivery where event=? and part=?')
+        .get(event,part) as {channel:string;ts:string} | undefined
+    },
+    reservePost(event: string, part: number) {
+      return db.prepare('insert or ignore into slack_channel_posts values(?,?,?)').run(event,part,Date.now()).changes===1
+    },
+    releasePost(event: string, part: number) {
+      db.prepare('delete from slack_channel_posts where event=? and part=?').run(event,part)
+    },
     hasChannelDelivery(event: string) {
       return !!db.prepare('select 1 from slack_channel_delivery where event=?').get(event)
     },
@@ -307,7 +318,7 @@ class SlackRejected extends Error {
 export function slackBridge(dir: string, command: Command, allowed: () => boolean, chief = false) {
   const name = chief ? 'chief-slack' : 'slack'
   const path = join(dir,name+'.json')
-  const unavailable = {outbound:undefined, ownerChannel:undefined, alertWatch:undefined, directMessage:undefined, resolveReportChannel:undefined, changed() {}, close() {}}
+  const unavailable = {outbound:undefined, ownerChannel:undefined, alertWatch:undefined, directMessage:undefined, channelPost:undefined, resolveReportChannel:undefined, changed() {}, close() {}}
   if (!existsSync(path)) return unavailable
   let config: SlackConfig, bot: string, app: string, pinnedUser: string | undefined
   const privateText = (file: string) => {
@@ -429,6 +440,56 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
       }
       throw error
     }
+  }
+  async function channelPost(args:Record<string,unknown>, signal:AbortSignal) {
+    const {scope,input} = z.object({
+      scope:z.object({team:configSchema.shape.team,home:z.uuid(),key:z.uuid(),origin:z.uuid()}).optional(),
+      input:z.object({request:z.uuid(),channel:z.string().trim().min(1).max(81),text:z.string().trim().min(1).max(3000)}),
+    }).parse(args)
+    const canSend = () => !chief && authorized && !closed && allowed() && !signal.aborted && args.pack===config.pack &&
+      (!scope || scope.team===config.team && scope.home===config.thread && inbox.ownerRequest(scope.key,scope.origin))
+    if (!canSend()) return {failure:'The Pack’s Slack connection is unavailable. Nothing was posted.'}
+    const wanted = input.channel.replace(/^#/,'')
+    const policy = config.channel
+    const isId = /^[CG](?=[A-Z]*\d)[A-Z0-9]{8,}$/.test(wanted)
+    const name = wanted.toLowerCase()
+    const known = [policy && {id:policy.id,name:policy.name},policy?.notes,
+      policy?.sentry && {id:policy.sentry.id,name:'alerts-'+policy.sentry.environment}].find(item=>item?.name===name)?.id
+    // The app cannot list channels without another scope, but Slack resolves a name it is given.
+    const target = isId ? wanted : known ?? '#'+name
+    const label = isId ? wanted : '#'+name
+    const event = 'post/'+sha(JSON.stringify([input.request,target,input.text]))
+    const link = (channel:string,ts:string) => 'https://app.slack.com/archives/'+channel+'/p'+ts.replace('.','')
+    const parts = slackReplyParts(input.text)
+    if (!parts.length) return {failure:'The message has no text to post.'}
+    let first = inbox.channelPost(event,0)
+    let posted = false
+    for (const [index,part] of parts.entries()) {
+      if (inbox.channelPost(event,index)) continue
+      if (!inbox.reservePost(event,index))
+        return {failure:'Slack never confirmed this same message in '+label+', so it may already be there. Check the channel before posting it again.'}
+      if (!canSend()) { inbox.releasePost(event,index); return {failure:'The Pack’s Slack connection changed. '+(first ? 'Only the first part was posted: '+link(first.channel,first.ts) : 'Nothing was posted.')} }
+      try {
+        const response = await api('chat.postMessage',bot,{channel:first?.channel ?? target,...(first && {thread_ts:first.ts}),
+          ...part,...slackPreviews(part),parse:'none',mrkdwn:false},8_000,signal)
+        const ts = String(response.ts), channel = String(response.channel)
+        if (!slackTimestamp.safeParse(ts).success || !slackChannelId.safeParse(channel).success || first && first.channel!==channel || (isId || known) && channel!==target)
+          throw Error('Slack receipt did not match the channel.')
+        inbox.channelDelivery(event,index,channel,ts)
+        first ??= {channel,ts}
+        posted = true
+      } catch (error) {
+        const partial = first ? ' Only part of it was posted: '+link(first.channel,first.ts) : ''
+        if (!(error instanceof SlackRejected))
+          return {failure:'Slack did not confirm the post in '+label+', so it may already be there. Check the channel before posting it again.'+partial}
+        inbox.releasePost(event,index)
+        if (error.code==='channel_not_found') return {failure:'Slack has no channel '+label+' that this app can see. Check the name, or invite the app to it if it is private.'}
+        if (error.code==='not_in_channel') return {failure:'The Slack app is not in '+label+'. Someone in the channel can add it with /invite.'}
+        if (error.code==='is_archived') return {failure:label+' is archived.'}
+        return {failure:'Slack refused the post ('+(error.code ?? 'unknown')+').'+partial}
+      }
+    }
+    return {channel:first!.channel,ts:first!.ts,permalink:link(first!.channel,first!.ts),duplicate:!posted}
   }
   const pausedFile = join(dir,name+'-alerts-paused.json')
   const alertsPaused = () => {
@@ -1136,5 +1197,5 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
   },2_000)
   timer.unref()
   void connect()
-  return { outbound, ownerChannel, alertWatch, directMessage, resolveReportChannel, changed(pack: string) { if (pack === config.pack) dirty = true }, close() { closed = true; clearInterval(timer); abort.abort(); socket?.close(); inbox.close() } }
+  return { outbound, ownerChannel, alertWatch, directMessage, channelPost, resolveReportChannel, changed(pack: string) { if (pack === config.pack) dirty = true }, close() { closed = true; clearInterval(timer); abort.abort(); socket?.close(); inbox.close() } }
 }

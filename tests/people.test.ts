@@ -245,10 +245,11 @@ test('an owner chat can create a teammate invite link and DM it on Slack, and th
   const calls: {op:string,args:Record<string,unknown>}[] = []
   bindDiagnostics(async (op,args)=>{
     calls.push({op,args})
+    if (op==='slackChannelPost') return {channel:'C0HATHBOT1',ts:'1700000000.000200',permalink:'https://app.slack.com/archives/C0HATHBOT1/p1700000000000200',duplicate:false}
     if (op!=='slackDirectMessage') throw Error('unexpected '+op)
     return (args.input as {to:string}).to==='nobody@example.test' ? {failure:'No active Slack member uses that email.'} : {user:'U0MATT0001',channel:'D0MATT0001',ts:'1700000000.000100'}
   })
-  async function run(text: string, tool: 'people.invite'|'slack.dm', args: unknown, owner = true) {
+  async function run(text: string, tool: 'people.invite'|'slack.dm'|'slack.post', args: unknown, owner = true) {
     const id = acceptConversationMessage(pack,thread,uuid(),text,{},true).id
     if (owner) pack.run("update events set body=json_set(body,'$.peopleOwner',1) where task=? and author='owner'",id)
     const row = pack.one('select * from tasks where id=?',id)
@@ -274,6 +275,12 @@ test('an owner chat can create a teammate invite link and DM it on Slack, and th
   await run(ask,'slack.dm',{to:'Matt Austin',text:'Second note'})
   assert.equal((calls.at(-1)!.args.input as {to:string}).to,'U0MATT0001')
 
+  const channel = {channel:'#HathBot',text:'**Report** https://pages.example.test/p/x'}
+  assert.equal((await run('Send this to HathBot channel','slack.post',channel,false)).outcome,'denied')
+  const posted = await run('Send this to HathBot channel','slack.post',channel)
+  assert.equal(posted.outcome,'ok',posted.summary)
+  assert.match(posted.summary,/Slack posted the message to #HathBot · https:\/\/app\.slack\.com/)
+  assert.equal(calls.at(-1)?.op,'slackChannelPost')
   const unknown = await run(ask,'slack.dm',{to:'Zed Nobody',text:'hi'})
   assert.equal(unknown.outcome,'failed')
   assert.match(unknown.summary,/No contact matches Zed Nobody/)

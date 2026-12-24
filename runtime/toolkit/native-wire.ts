@@ -31,7 +31,7 @@ const describedInputs = new Map(Object.entries(catalog).map(([id, tool]) =>
   ['pack_' + id.replaceAll('.', '_'), modelSchema(z.toJSONSchema(tool.input), true)]))
 const withFormats = (spec: (typeof specs)[number]) => ({ ...spec, inputSchema: describedInputs.get(spec.name) ?? spec.inputSchema })
 const scopedSpecs = new Map(
-  ['wolfplan.report', 'workshop.onboard', 'workshop.permissions', 'workshop.plugin_catalog', 'workshop.plugin_inventory', 'workshop.model_metrics', 'workshop.model_evaluation', 'chief.staff', 'connections.send', 'slack.channel', 'slack.alert_watch', 'slack.dm', 'owner.notify', 'computer.chrome', 'computer.window', 'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'team.therapy_list', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit'].map(id => [id, specs.find(tool => tool.name === 'pack_' + id.replaceAll('.', '_'))!] as const),
+  ['wolfplan.report', 'workshop.onboard', 'workshop.permissions', 'workshop.plugin_catalog', 'workshop.plugin_inventory', 'workshop.model_metrics', 'workshop.model_evaluation', 'chief.staff', 'connections.send', 'slack.channel', 'slack.alert_watch', 'slack.dm', 'slack.post', 'owner.notify', 'computer.chrome', 'computer.window', 'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'team.therapy_list', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit'].map(id => [id, specs.find(tool => tool.name === 'pack_' + id.replaceAll('.', '_'))!] as const),
 )
 export const toolFind = 'tools.find', toolCall = 'tools.call'
 // Native chats register tool schemas when a provider thread starts.

@@ -15,6 +15,7 @@ const phrases: Record<string, [string, string, string]> = {
   'pages.publish': ['Publishing the report', 'Published the report', 'Report publication'],
   'pages.list': ['Finding published reports', 'Found published reports', 'Report lookup'],
   'slack.dm': ['Sending a Slack message', 'Sent a Slack message', 'Slack message'],
+  'slack.post': ['Posting to Slack', 'Posted to Slack', 'Slack post'],
   'slack.channel': ['Posting to Slack', 'Posted to Slack', 'Slack post'],
   'team.leave_message': ['Sending a teammate a message', 'Sent a teammate a message', 'Teammate message'],
   'work.swarm_read': ['Reading shared findings', 'Read shared findings', 'Shared findings read'],

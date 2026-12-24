@@ -63,7 +63,7 @@ export function currentSlackOwnerDM(p: Pack,scope: NonNullable<Principal['slackO
   } catch { return false }
 }
 
-export const slackOwnerActionGuidance = '\nThe paired Slack DM can check the configured Sentry alert channel and add an emoji to its latest alert. For these requests, use slack.channel in tracked work and report the exact alert link and verified result. For project questions, use knowledge.librarian when the owner asks for the Librarian or needs that shared Pack knowledge; cite its source paths.'
+export const slackOwnerActionGuidance = '\nThe paired Slack DM can check the configured Sentry alert channel and add an emoji to its latest alert. For these requests, use slack.channel in tracked work and report the exact alert link and verified result. To send something to a channel, use slack.post in tracked work and link the post. For project questions, use knowledge.librarian when the owner asks for the Librarian or needs that shared Pack knowledge; cite its source paths.'
 
 /** Only owner messages cross between channels. Keep any assistant response, private note,
  * and draft in the conversation where it was produced. */

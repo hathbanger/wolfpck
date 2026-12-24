@@ -93,4 +93,23 @@ export const messagingTools = {
     },
     z.object({ to: z.string(), user: z.string(), channel: z.string(), ts: z.string() }),
   ),
+  'slack.post': defineTool(
+    {
+      ...tool(
+        'Connectors',
+        'Slack',
+        'channel message',
+        'Post a message in a Slack channel at the owner’s request, such as “send this to the hathbot channel”. The request is the go-ahead: post it, do not ask the owner to paste it. channel is the name the owner used (#hathbot) or a channel ID (C…); Slack finds it, so no lookup is needed first. Write the whole message in text as Markdown, with the title and link when sharing a report. Only post what the owner asked for. Confirm with the returned permalink.',
+        {
+          channel: z
+            .string()
+            .trim()
+            .regex(/^#?[\p{L}\p{N}_-]{1,80}$/u),
+          text: z.string().trim().min(1).max(3000),
+        },
+      ),
+      timeoutMs: 40000,
+    },
+    z.object({ channel: z.string(), ts: z.string(), permalink: z.url(), duplicate: z.boolean() }),
+  ),
 }
