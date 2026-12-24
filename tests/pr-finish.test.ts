@@ -515,7 +515,6 @@ test('a question is not a request to land the change an agent made while answeri
     'Is the sidebar update live?',
     'How do we fix this?',
     'Explain the change to the avatars.',
-    'The avatars look odd.',
     'I wonder if we should add dark mode',
     'Draft a plan to add dark mode',
     "Don't change anything, just tell me how to round them",
@@ -969,4 +968,52 @@ test('a reading cut short by a restart starts again, and one that ends without a
   assert.equal(state(), 'completed')
   assert.match(f.detail(), /Merging this is your decision/)
   assert.deepEqual(f.merges, [])
+})
+
+test('words that only hint at a fix are left to the agent in the chat, and questions never count', async (t) => {
+  for (const text of [
+    'Thiiid button',
+    'Dude I click this and it brings me here',
+    'the avatars look broken',
+    'The avatars look odd.',
+    'UGH the third one',
+  ]) {
+    const f = fixture(t)
+    assert.equal((await f.open(f.ask(text)))?.merging, true, text)
+    await f.reread()
+    assert.deepEqual(f.merges, [], text)
+    const wants = ownerWantsLanded(f.p, f.p.one('select t.* from pr_finish_watches x join tasks t on t.id=x.task'), {
+      repo: slug,
+      number: 42,
+    })
+    assert.equal(wants?.plain, false, text)
+  }
+  for (const text of [
+    'How do the avatars work?',
+    'why are the avatars square',
+    'Thanks!',
+    'nice',
+    'is it live yet?',
+    "Third button. Don't change anything.",
+    'Just look at the third button',
+    'I wonder if the avatars should be round',
+  ]) {
+    const f = fixture(t)
+    assert.ok(!ownerWantsLanded(f.p, f.ask(text), { repo: slug, number: 42 }), text)
+  }
+})
+
+test('“ship it to production” is not a branch, and a named branch still is', async (t) => {
+  for (const [words, lands] of [
+    ['ship it to production', true],
+    ['merge it to prod', true],
+    ['merge it into the release branch', false],
+    ['merge it into the production branch', false],
+    ['merge it into the live branch', false],
+    ['merge it to the production branch', false],
+    ['merge it into `production`', false],
+  ] as const) {
+    const f = fixture(t)
+    assert.equal((await f.open(f.ask('Round the avatars and ' + words)))?.merging, lands, words)
+  }
 })

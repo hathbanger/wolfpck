@@ -111,8 +111,8 @@ export function finishesPull(p: Pack, run: string, member: string, url: string) 
     repo: String(watch.repository).toLowerCase(),
     number: Number(watch.number),
   })
-  // Closing can be undone, so the request itself doesn't need the second reading that a merge gets.
-  return !!wants && wants.unclear <= Math.max(watch.heard, wants.asked)
+  // Closing can be undone, so a plain request doesn't need the second reading that a merge gets.
+  return !!wants && wants.unclear <= (wants.plain ? Math.max(watch.heard, wants.asked) : watch.heard)
 }
 
 // Words that might ask to wait are read by the agent in that same chat, so nothing the owner said there leaves it.
@@ -135,7 +135,7 @@ function hearOwner(p: Pack, w: Row, wants: OwnerWants) {
       w.url +
       ' is ready to merge by itself into ' +
       JSON.parse(w.snapshot).baseBranch +
-      '. Read what the owner asked for in this chat and everything they said since. Did any of it ask to hold this pull request, look at it first, change it, wait for a person or a date, land it on a different branch, or question whether it should land? If none of it did, call github.watch with action=merge_when_ready and this URL. If any of it did, or you are unsure, leave it open. Do not ask the owner a question. End with one sentence on what you decided and which words decided it.'
+      '. Read what the owner asked for in this chat and everything they said since, with any screenshots. Did they ask for what this pull request changes? A bug they reported counts, a question or a thought does not. Did any of it ask to hold this pull request, look at it first, change it, wait for a person or a date, land it on a different branch, or question whether it should land? If they asked for this change and nothing asked to wait, call github.watch with action=merge_when_ready and this URL. Otherwise, or if you are unsure, leave it open. Do not ask the owner a question. End with one sentence on what you decided and which words decided it.'
     const root = randomUUID()
     p.run('insert into roots(id,objective) values(?,?)', root, input)
     const listener = p.task(root, wants.member, wants.thread, input)

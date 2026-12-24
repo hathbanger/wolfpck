@@ -576,7 +576,35 @@ const harmless = (clause: string) => {
     .trim()
   return !plain || pleased.test(plain) || plainYes.test(plain) || progress.test(plain) || wholeRemark.test(plain)
 }
-export type OwnerWants = { event: string; thread: string; member: string; asked: number; unclear: number }
+// “Third button” beside a screenshot, or “I click this and it brings me here”, asks for a fix without saying so. The
+// agent in that chat decides what it meant. Questions, thoughts and thanks are never taken as a request.
+function mightAskForChange(text: string) {
+  if (noChange.test(unquoted(text))) return false
+  return clauses(ownWords(text)).some((clause) => {
+    const said = clause.replace(courtesy, '')
+    return (
+      !clause.endsWith('?') &&
+      !wantsAnswer.test(said) &&
+      !/^(?:look|read|see|watch|peek)\b/i.test(said) &&
+      !onlyThinking.test(said) &&
+      !harmless(clause)
+    )
+  })
+}
+const places = 'prod(?:uction)?|live|users|everyone|customers'
+const place = new RegExp(`^(?:${places})$`, 'i')
+const placeBranch = new RegExp(
+  String.raw`\binto\s+(?:the\s+)?[\x60"“']?(${places})\b|\b(${places})[\x60"”']?\s+branch\b`,
+  'gi',
+)
+export type OwnerWants = {
+  plain: boolean
+  event: string
+  thread: string
+  member: string
+  asked: number
+  unclear: number
+}
 
 // Where the owner lets finished pull requests land by themselves, their request for the work is the approval.
 // Returns nothing when nobody traceable asked for a change, or when the owner's words hold it. `unclear` is the position
@@ -588,7 +616,8 @@ export function ownerWantsLanded(p: Pack, task: Row, target: Ref): OwnerWants | 
   const request = ownerRequest(p, task, own)
   if (!request) return
   const said = [String(request.owner.text), ...request.updates.map((update) => update.text)].map(withoutPage)
-  if (!said.some(asksForChange)) return
+  const plain = said.some(asksForChange)
+  if (!plain && !said.some(mightAskForChange)) return
   const holds = (text: string, scope: 'request' | 'later' | 'separate' | 'elsewhere') =>
     clauses(namedPulls(text)).some((clause) => {
       if (aboutOthers(clause, target) || progress.test(clause.replace(/[\s.!]+$/, ''))) return false
@@ -610,7 +639,15 @@ export function ownerWantsLanded(p: Pack, task: Row, target: Ref): OwnerWants | 
   }
   if ([...said, ...request.steps].some((text) => requestedReadOnlyScope(text) || holds(text, 'request'))) return
   const branch = ownerMerge(p, task)?.scope.base
-  if (branch && watchedBase(p, target) !== branch) return
+  // “Ship it to production” names where it runs. “Into production” and “the production branch” name a branch.
+  const base = watchedBase(p, target)
+  if (
+    said.some((text) =>
+      [...text.matchAll(placeBranch)].some(([, into, named]) => (into ?? named).toLowerCase() !== base),
+    )
+  )
+    return
+  if (branch && !place.test(branch) && base !== branch) return
   for (const update of request.updates) {
     const before = unclear
     heard(withoutPage(update.text), update.position, (clause) => !harmless(clause))
@@ -654,6 +691,7 @@ export function ownerWantsLanded(p: Pack, task: Row, target: Ref): OwnerWants | 
   )
     return
   return {
+    plain,
     event: String(request.owner.id),
     thread: String(request.current.thread),
     member: String(request.current.owner),
