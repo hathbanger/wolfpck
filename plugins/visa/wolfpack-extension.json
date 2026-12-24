@@ -2,7 +2,7 @@
   "id": "visa",
   "name": "Visa CLI",
   "version": "1.0.0",
-  "description": "Give each agent its own Visa CLI profile: enrollment from a personal chat, readiness, quotes, Taskmarket and purchase reads.",
+  "description": "Give each agent its own Visa CLI profile: enrollment from a personal chat, readiness, quotes, Taskmarket and purchase reads. Visa CLI also signs requests with Trusted Agent Protocol (TAP); this plugin does not add that signing.",
   "wolfpack": ">=0.1.0",
   "main": "index.ts",
   "permissions": {

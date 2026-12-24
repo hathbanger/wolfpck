@@ -1,7 +1,8 @@
 {
-  "tagline": "Per-agent Visa CLI enrollment, readiness, quotes and purchase reads.",
+  "tagline": "Connect each agent to Visa CLI, home of Trusted Agent Protocol (TAP) signing. Adds readiness, quotes and purchase reads.",
   "tags": [
     "payments",
+    "tap",
     "commerce",
     "connectors"
   ]
