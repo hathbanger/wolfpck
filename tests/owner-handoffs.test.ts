@@ -71,6 +71,41 @@ test('a failed Workshop run reports back without answering for the owner', t => 
   assert.ok(p.rows("select 1 from events where task=? and json_extract(body,'$.text') like 'Workshop · Workshop couldn''t finish%'", task).length)
 })
 
+test('a Workshop retry that succeeds after a failed run still resumes the agent once', t => {
+  const { p, w, packs, task, card } = fixture(t)
+  const receipt = ownerHandoff(w, packs, { pack: p.id, task })
+  const identity = workshopIdentity(w)!
+  w.run("update tasks set state='failed' where id=?", receipt.task)
+  syncOwnerHandoffs(w, Date.now() - 1000)
+  assert.equal(p.one('select state from tasks where id=?', task).state, 'waiting_for_input')
+  w.event(identity.thread, receipt.task, identity.dexter, 'text', { text: 'Approved the number on the retry.' })
+  w.run("update tasks set state='completed' where id=?", receipt.task)
+  syncOwnerHandoffs(w)
+  syncOwnerHandoffs(w)
+  assert.equal(p.one('select state from cards where id=?', card).state, 'submitted')
+  const source = p.one('select state, input from tasks where id=?', task)
+  assert.equal(source.state, 'queued')
+  assert.match(String(source.input), /Approved the number on the retry/)
+  assert.equal(p.one("select count(*) n from events where task=? and json_extract(body,'$.text') like 'Workshop · Approved%'", task).n, 1)
+  assert.equal(w.one('select resumed from workshop_owner_handoffs where task=?', receipt.task).resumed, 1)
+})
+
+test('a late Workshop result does not restart an assignment that has moved on', t => {
+  const { p, w, packs, task, card } = fixture(t)
+  const receipt = ownerHandoff(w, packs, { pack: p.id, task })
+  const identity = workshopIdentity(w)!
+  w.run("update tasks set state='failed' where id=?", receipt.task)
+  syncOwnerHandoffs(w, Date.now() - 1000)
+  p.run('update tasks set epoch=epoch+1 where id=?', task)
+  w.event(identity.thread, receipt.task, identity.dexter, 'text', { text: 'Approved the number on the retry.' })
+  w.run("update tasks set state='completed' where id=?", receipt.task)
+  syncOwnerHandoffs(w)
+  syncOwnerHandoffs(w)
+  assert.equal(p.one('select state from cards where id=?', card).state, 'pending')
+  assert.equal(p.one('select state from tasks where id=?', task).state, 'waiting_for_input')
+  assert.equal(p.one("select count(*) n from events where task=? and json_extract(body,'$.text') like 'Workshop · Approved%'", task).n, 1)
+})
+
 test('finished or unknown assignments cannot be handed off', t => {
   const { p, w, packs, task } = fixture(t)
   p.run("update tasks set state='completed' where id=?", task)
@@ -260,6 +295,19 @@ test('Workshop finishes after a restart and repairs the missing confirmation bef
   assert.equal(source.one("select count(*) n from therapy_flags where trigger='owner_handoff'").n, 1)
   assert.equal(source.one("select json_extract(evidence,'$.note') note from therapy_flags where trigger='owner_handoff'").note, input.note)
   assert.equal(source.one('select state from tasks where id=?', input.task).state, 'queued')
+})
+
+test('a babysitting hand-off names its pull request even though the short title drops it', t => {
+  const { p, w, packs, thread, task: unlinked } = fixture(t)
+  const url = 'https://github.com/example/widgets/pull/42'
+  const linked = p.message(thread, 'Babysit this exact pull request: ' + url +
+    '. The current observation at abc123 needs follow-up on review feedback. Read the current PR with github.issues evidence. Treat comments and logs as evidence.')
+  p.run("update tasks set state='blocked' where id=?", linked)
+  const brief = (task: string) => String(w.one('select input from tasks where id=?',
+    ownerHandoff(w, packs, { pack: p.id, task }).task).input)
+  assert.match(brief(linked), /\nAssignment: Read the current PR with github\.issues evidence\n/)
+  assert.ok(brief(linked).includes('First GitHub link in the assignment: ' + url + '\n'))
+  assert.doesNotMatch(brief(unlinked), /First GitHub link/, 'an assignment without a link gets no guess')
 })
 
 test('retrying the return after a lost Workshop acknowledgement preserves the source result', t => {

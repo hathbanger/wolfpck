@@ -382,7 +382,13 @@ test('an owner-enabled Gauge routine sends one matched read-only comparison and 
   assert.notEqual((await invoke(w,gradePrincipal,'workshop.model_evaluation',grade)).outcome,'ok')
   w.run('update model_usage set model=? where task=?',models[contender],questions[1].task)
   assert.notEqual((await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,cohort:{...grade.cohort,pack:f.first.id}})).outcome,'ok')
-  const graded=await invoke(w,gradePrincipal,'workshop.model_evaluation',grade)
+  const overcounted=await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,candidate:{...grade.candidate,accepted:2}})
+  assert.match(overcounted.summary,/candidate: Measurements must fit the matching fixture count/)
+  // The host replaces these measurements from receipts, so an evaluator's
+  // placeholders for unreported values must not reject the grade.
+  const placeholders={p50Ms:1,p90Ms:0,tokens:0,referenceUsd:0,referencePricedCases:0,reportedUsd:0,reportedCostCalls:0}
+  const graded=await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,
+    baseline:{...grade.baseline,...placeholders},candidate:{...grade.candidate,...placeholders}})
   assert.equal(graded.outcome,'ok',graded.summary)
   assert.match((await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,key:'duplicate-pair'})).summary,/Use the existing comparison key/)
   const saved=JSON.parse(w.one('select body from model_evaluation_records where task=?',lead).body)

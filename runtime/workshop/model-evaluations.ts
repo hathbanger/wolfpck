@@ -42,25 +42,41 @@ export function recordModelEvaluation(w: Pack, task:string, raw:unknown, report?
     sourceEvent=w.rows(`select e.id from events e where e.task=? and e.thread=? and e.author='owner' and e.kind='text'
       and not exists(select 1 from hidden_messages h where h.event=e.id) order by e.rowid limit 1`,task,source.thread)[0]?.id
   }
-  const parsed=modelEvaluationInput.safeParse(raw)
+  const scheduled=isScheduledComparison(w,task)
+  const parsed=modelEvaluationInput.safeParse(scheduled ? withoutClaimedMeasurements(raw) : raw)
   if(!parsed.success) throw new KitError('failed','Correct the comparison ('+[...new Set(parsed.error.issues.map(issue=>
     issue.code==='custom' ? [...issue.path,issue.message].join(': ') : describeInputError(modelEvaluationInput,new z.ZodError([issue]),raw)))].join(' ').slice(0,600)+').')
   const input=parsed.data
   if(scrub(JSON.stringify(input))!==JSON.stringify(input)) throw new KitError('failed','Remove credential material from the evaluation.')
   installModelEvaluations(w)
-  verifyScheduledComparison(w,task,input)
+  if(scheduled) verifyScheduledComparison(w,task,input)
   w.run(`insert into model_evaluation_records values(?,?,?,?,?,?,?,?,?) on conflict(task,key,provenance) do update set report=excluded.report,segment=excluded.segment,source_event=excluded.source_event,body=excluded.body,updated=excluded.updated`,task,input.key,evaluator.member,report??null,segment!,sourceEvent??null,provenance,JSON.stringify(input),now)
   return {task,key:input.key,recordedAt:now}
+}
+
+function isScheduledComparison(w:Pack,task:string) {
+  return w.rows(`select 1 from chat_routine_ticks x join chat_routines r on r.id=x.routine
+    join events e on e.task=r.request_task and e.author='owner' and e.kind='text'
+    where x.task=? and json_extract(e.body,'$.modelEvaluationRoutine')=1`,task).length>0
+}
+
+// Scheduled comparisons take these values from receipts. An evaluator's
+// placeholders for them must not reject an otherwise valid grade.
+const receiptMeasurements=new Set(['p50Ms','p90Ms','tokens','referenceUsd','referencePricedCases','reportedUsd','reportedCostCalls'])
+function withoutClaimedMeasurements(raw:unknown):unknown {
+  if(!raw||typeof raw!=='object') return raw
+  const entry:Record<string,unknown>={...raw}
+  for(const name of ['baseline','candidate']) {
+    const sample=entry[name]
+    if(sample&&typeof sample==='object') entry[name]=Object.fromEntries(Object.entries(sample).filter(([field])=>!receiptMeasurements.has(field)))
+  }
+  return entry
 }
 
 // An owner-enrolled occurrence contributes the actual pair it just ran. The
 // evaluator grades the replies; identity, measurements and receipt coverage
 // come from the execution record, including failed provider attempts.
 function verifyScheduledComparison(w:Pack,task:string,input:Evaluation) {
-  const scheduled=w.rows(`select 1 from chat_routine_ticks x join chat_routines r on r.id=x.routine
-    join events e on e.task=r.request_task and e.author='owner' and e.kind='text'
-    where x.task=? and json_extract(e.body,'$.modelEvaluationRoutine')=1`,task).length
-  if(!scheduled) return
   const workers=w.rows(`select t.id,t.state,b.binding,c.answer from model_evaluation_workers b
     join tasks t on t.id=b.task join consultations c on c.child=t.id where t.parent=?`,task)
   if(workers.length!==2 || input.cases!==1 || input.cohort?.pack)

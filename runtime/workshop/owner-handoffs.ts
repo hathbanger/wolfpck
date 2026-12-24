@@ -33,6 +33,12 @@ function assignmentTitle(task: Row) {
   return (display.length >= 40 || !input ? display : input).slice(0, 240)
 }
 
+// The short title can drop the pull request or issue the work is about.
+function assignmentLink(task: Row, title: string) {
+  const url = String(task.input ?? '').match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/\d+\b/i)?.[0]
+  return url && !title.includes(url) ? url : undefined
+}
+
 function pendingQuestion(p: Pack, task: string) {
   const card = p.rows(`select id, version, scope from cards where task=? and kind='input' and state='pending' order by rowid desc limit 1`, task)[0]
   if (!card) return
@@ -112,9 +118,11 @@ export function ownerHandoff(w: Pack, packs: Iterable<Pack>, input: {
   const note = input.note ? scrub(input.note).slice(0, 1200) : undefined
   const packName = String(p.one('select name from pack').name)
   const title = assignmentTitle(source)
+  const link = assignmentLink(source, title)
   const brief = [
     `Owner hand-off ${id.slice(0, 8)}: The owner handed you a stuck assignment from ${source.member_name} in ${packName}. Take it over and resolve it.`,
     `Assignment: ${scrub(title)}`,
+    link ? `First GitHub link in the assignment: ${link}` : undefined,
     `State: ${source.state}`,
     question ? `${source.member_name} asked the owner: ${scrub(question.text)}` : undefined,
     !question && failure ? `Latest from ${source.member_name}: ${scrub(failure).slice(0, 1500)}` : undefined,
@@ -152,7 +160,10 @@ export function syncOwnerHandoffs(w: Pack, now = Date.now()) {
   if (!w.rows("select 1 from sqlite_master where type='table' and name='workshop_owner_handoffs'").length) return
   const identity = workshopIdentity(w)
   if (!identity) return
-  for (const row of w.rows(`select h.*, t.state from workshop_owner_handoffs h join tasks t on t.id=h.task where h.returned is null`)) {
+  // A failed run is returned at once. If its retry then succeeds, the newer reply still has to reach the source.
+  for (const row of w.rows(`select h.*, t.state from workshop_owner_handoffs h join tasks t on t.id=h.task where h.returned is null
+    or (h.resumed=0 and h.source_epoch is not null and t.state='completed' and exists(
+      select 1 from events e where e.task=h.task and e.author=? and e.kind='text' and e.at>h.returned))`, identity.dexter)) {
     if (!finished.has(String(row.state))) continue
     const p = workshopPack(w, String(row.source_pack))
     if (!p) continue
@@ -164,7 +175,7 @@ export function syncOwnerHandoffs(w: Pack, now = Date.now()) {
     // Confirm before answering the question or advancing the source epoch.
     confirmSource(p, row)
     const delivered = p.tx(() => {
-      const event = stableId(['owner-handoff-result', row.id, row.task])
+      const event = stableId([row.returned == null ? 'owner-handoff-result' : 'owner-handoff-late-result', row.id, row.task])
       const prior = p.rows("select json_extract(body,'$.resumed') resumed from events where id=?", event)[0]
       if (prior) return Boolean(prior.resumed)
       let resumed = false
