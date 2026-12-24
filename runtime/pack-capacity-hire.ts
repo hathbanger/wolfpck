@@ -28,7 +28,9 @@ export function setCapacityHiringPolicy(p: Pack, member: string, enabled: boolea
 export function capacityHire(p: Pack, c: Principal, input: {skill:string;name:string;role:string}) {
   return p.tx(() => {
     c.guard()
-    if (!c.packCapacityAlpha || packAlphaContacts(p).alpha?.member !== c.member ||
+    // Navigation can fall back to the only wolf in a Pack. That fallback cannot authorize a mutation.
+    const configuredAlpha = p.rows('select member from pack_alpha where singleton=1')[0]?.member
+    if (!c.packCapacityAlpha || configuredAlpha !== c.member || packAlphaContacts(p).alpha?.member !== c.member ||
         c.consultationScope && c.consultationScope.kind !== 'eligible')
       throw new KitError('denied','Only the current Pack Alpha can recruit against its verified capacity shortage.','context')
     if (!capacityHiringEnabled(p,c.member))
