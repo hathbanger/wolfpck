@@ -932,3 +932,5 @@ wolfpackctl run message --pack Studio --arg den="Daily UX" --arg key="$request" 
 - To set a routine for every current member, call `denRoutineCreate` as admin with `den` and `routine` containing `instruction`, `everyMinutes`, `firstAt` (Unix milliseconds) and optional `occurrences`. All personal schedules are created together. Use `routineState` to find them by Den ID and the usual personal schedule controls to pause or stop them. Existing schedules are independent of group chat availability.
 
 Run `node --test tests/dens.test.ts` for server coverage. After the desktop build, run `node scripts/den-desktop-proof.ts` to check the proposal, approval and sidebar in a disposable profile.
+
+Drag a Pack in the left rail to reorder it, or focus it and press Option+Up or Option+Down (Alt on other systems). Each app or browser keeps its own order, and new Packs appear last. After the desktop build, `node scripts/pack-order-desktop-proof.ts` checks dragging, the keys and the order after a restart.

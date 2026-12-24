@@ -70,6 +70,18 @@
   gap: 2px;
   margin-block-end: 3px;
 }
+.packs-list li[data-drop-edge] { position: relative; }
+.packs-list li[data-drop-edge]::before {
+  content: '';
+  position: absolute;
+  inset-inline: 3px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--blue);
+  pointer-events: none;
+}
+.packs-list li[data-drop-edge='before']::before { inset-block-start: 0; }
+.packs-list li[data-drop-edge='after']::before { inset-block-end: 0; }
 .packs-column button {
   border-radius: 7px;
   min-height: 34px;

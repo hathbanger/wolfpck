@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
 import { Hammer, PanelLeftClose, PanelLeftOpen, Plus, Radio, Settings2 } from 'lucide-react'
 import type { Row } from './cards'
 import { packColorStyle } from './appearance'
 import { PackIcon } from './PackIcon'
+import { movePack, orderPacks, readPackOrder, savePackOrder } from './pack-order'
 import { startVisibleInterval } from './visible-interval'
 import './packs-column.css'
 import { LeftMenuResize, type LeftMenuSize } from './LeftMenuResize'
@@ -27,6 +28,33 @@ export function PacksColumn({ packs, pack, loading, refresh, create, select, com
   const toggleLabel = expanded ? 'Collapse Packs rail' : 'Expand Packs rail'
   const [pending, setPending] = useState<Record<string, number>>({})
   const hasPacks = packs.length > 0
+  const [order, setOrder] = useState(() => readPackOrder())
+  const ordered = orderPacks(packs, order, p => p.id)
+  const list = useRef<HTMLUListElement>(null)
+  const dragged = useRef<string | undefined>(undefined)
+  const moved = useRef<string | undefined>(undefined)
+  const [drop, setDrop] = useState<{ id: string; after: boolean }>()
+  useLayoutEffect(() => {
+    if (!moved.current) return
+    const choice = list.current?.querySelector<HTMLButtonElement>(`[data-pack-choice="${CSS.escape(moved.current)}"]`)
+    moved.current = undefined
+    choice?.focus({ preventScroll: true })
+    choice?.scrollIntoView({ block: 'nearest' })
+  }, [order])
+  function place(id: string, target: string, after: boolean) {
+    const ids = ordered.map(p => p.id as string)
+    const next = movePack(ids, id, target, after)
+    if (next.every((other, index) => other === ids[index])) return
+    moved.current = id
+    savePackOrder(next)
+    setOrder(next)
+  }
+  function dropPoint(event: DragEvent<HTMLUListElement>) {
+    const row = (event.target as Element).closest<HTMLElement>('[data-pack-row]')
+    if (!row) return drop
+    const box = row.getBoundingClientRect()
+    return { id: row.dataset.packRow!, after: event.clientY > box.top + box.height / 2 }
+  }
   useEffect(() => {
     if (loading) return
     let active = true
@@ -65,10 +93,44 @@ export function PacksColumn({ packs, pack, loading, refresh, create, select, com
     </button>
     <div className="packs-list">
       {loading && !hasPacks && <small className={expanded ? undefined : 'sr-only'} role="status">Loading…</small>}
-      <ul>
-        {packs.map(p => <li key={p.id}>
+      <ul ref={list}
+        onDragOver={event => {
+          if (!dragged.current) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+          const next = dropPoint(event)
+          if (next?.id !== drop?.id || next?.after !== drop?.after) setDrop(next)
+        }}
+        onDragLeave={event => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrop(undefined)
+        }}
+        onDrop={event => {
+          const id = dragged.current
+          const next = dropPoint(event)
+          dragged.current = undefined
+          setDrop(undefined)
+          if (!id) return
+          event.preventDefault()
+          if (next) place(id, next.id, next.after)
+        }}>
+        {ordered.map((p, index) => <li key={p.id} data-pack-row={p.id}
+          data-drop-edge={drop?.id === p.id && dragged.current !== p.id ? (drop?.after ? 'after' : 'before') : undefined}>
           <button type="button" className="packs-choice" style={packColorStyle(p.colorTheme)} data-pack-choice={p.id}
             aria-label={p.name} aria-current={p.id === pack ? 'true' : undefined} title={p.name}
+            draggable aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+            onDragStart={event => {
+              dragged.current = p.id
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('application/x-wolfpack-pack', p.id)
+            }}
+            onDragEnd={() => { dragged.current = undefined; setDrop(undefined) }}
+            onKeyDown={event => {
+              if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+              event.preventDefault()
+              const after = event.key === 'ArrowDown'
+              const target = ordered[index + (after ? 1 : -1)]
+              if (target) place(p.id, target.id, after)
+            }}
             onClick={() => { if (p.id !== pack) select(p.id) }}>
             <PackIcon name={p.icon} size={22} color={p.colorTheme && p.colorTheme !== 'neutral' ? 'var(--pack-accent)' : undefined} />
             {expanded && <span>{p.name}</span>}
