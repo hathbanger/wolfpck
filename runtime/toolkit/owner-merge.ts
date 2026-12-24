@@ -129,6 +129,8 @@ function postponed(text: string) {
   return [...clauses(text).flatMap((clause) => refsMatching(clause, setAside)), ...refsMatching(unquoted(text), putOff)]
 }
 
+const putsOff = (clause: string) => refsMatching(unquoted(clause), putOff).length > 0
+
 // A message that is only “Stop.” or “Abort” holds whatever was approved before it.
 const stopWord = String.raw`(?:stop|abort|cancel|halt|pause|hold(?: on| off| up| it)?|wait(?: up)?|never ?mind|nvm|(?:hold off|back off) on (?:it|that|this)|scratch (?:that|it)|forget (?:it|that)|(?:actually|on second thoughts?|wait)[\s,]+(?:no|nope|nah|don['’]?t(?!\s+(?:stop|abort|cancel|halt|pause|hold|wait)))|(?:i )?(?:take (?:it|that) back|changed my mind))`
 const bareStop = new RegExp(
@@ -400,7 +402,7 @@ function answered(answer: string, question: string) {
 
 // Rebuilt from stored events on every use, so cancelling, hiding or steering the
 // original request also ends what each delegate may do.
-export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
+function ownerRequest(p: Pack, task: Row, own = typed) {
   const steps: string[] = []
   const chain = [String(task.id)]
   let current = task
@@ -424,15 +426,15 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
         and not exists(select 1 from groups where id=h.id)
         and (json_extract(e.body,'$.slackOwnerDM')=1 or not exists(select 1 from slack_conversations where thread=h.id))
         and not exists(select 1 from hidden_messages where event=e.id)
-        and ${typed}
+        and ${own}
       order by e.rowid limit 1`,
     current.id,
   )[0]
   if (!owner) return
   const updates = p
     .rows(
-      `select i.text,null question,e.rowid position from conversation_instructions i join events e on e.id=i.event where i.task=?
-        union all select json_extract(e.body,'$.text'),coalesce(json_extract(c.scope,'$.question'),''),e.rowid
+      `select i.text,null question,e.rowid position,e.thread,e.id event from conversation_instructions i join events e on e.id=i.event where i.task=?
+        union all select json_extract(e.body,'$.text'),coalesce(json_extract(c.scope,'$.question'),''),e.rowid,e.thread,e.id
           from events e join cards c on c.id=json_extract(e.body,'$.request') and c.task=e.task
           where e.task in (select value from json_each(?)) and e.author='owner' and e.kind='text' and not exists(select 1 from hidden_messages where event=e.id)
         order by position`,
@@ -441,12 +443,229 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
     )
     .map((row) => ({
       position: Number(row.position),
+      thread: String(row.thread),
+      event: String(row.event),
       // A bare “no” or “don't” sent to working agents takes the request back. On a card it only answers that card.
       text:
         row.question === null
           ? withoutPage(String(row.text)).replace(bareNo, 'Stop.')
           : answered(withoutPage(String(row.text)), String(row.question)),
     }))
+  const later = p.rows(
+    `select e.rowid position,json_extract(e.body,'$.text') text,e.task task from events e where e.thread=? and e.rowid>? and e.author='owner'
+      and e.kind='text' and e.id not in (select value from json_each(?))
+      and not exists(select 1 from hidden_messages where event=e.id) and ${typed}`,
+    current.thread,
+    owner.position,
+    // Words added to another task in this chat still count. Only what was already read above is left out.
+    JSON.stringify(updates.map((update) => update.event)),
+  )
+  return { owner, current, steps, updates, later }
+}
+
+// Asking for a change is not always asking for it to land. These words keep the last step with the owner. Waiting for
+// them by mistake costs a click, and landing work they wanted to see first can't be taken back, so unclear words wait.
+const prNoun = String.raw`(?:prs?|pull requests?|branch(?:es)?)`
+const prThing = String.raw`(?:it|this|that|these|those|them|#\d+|(?:(?:the|this|that|my|your|these|those|every|both|all)\s+)?(?:[\w-]+\s+){0,3}${prNoun})`
+const looks = String.raw`(?:seen?|look\w*|review\w*|check\w*|tr(?:y|ied)|test\w*|approv\w*|ok(?:ay)?|sa(?:y|id)|sign\w*|confirm\w*|read|back|decid\w*|g[ai]ve)`
+const keepsForOwner = new RegExp(
+  [
+    String.raw`\b(?:hold|pause|park|freeze)(?:\s+(?:off|on|onto|up))*\s+${prThing}\b|\bhold off\b|^(?:please\s+)?wait\b`,
+    String.raw`\b(?:leave|keep)\s+${prThing}\s+(?:\w+\s+){0,2}?(?:open|unmerged|parked|pending|on hold|in draft|up(?! to)|for (?:me|us|now|later|review|my)|as is|alone|there|until|till)\b`,
+    String.raw`\bunmerged\b|\b(?:just|only)\s+(?:\w+\s+){0,2}?(?:(?:an?|the)\s+)?(?:${prNoun}|draft)\b`,
+    String.raw`\b(?:i['’]?ll|i will|let me(?! know)|i['’]?d (?:like|love|prefer|want) to|i (?:want|need|would like|plan|prefer|have) to|i (?:can|should|must|wanna|gotta)|for me to|so (?:that )?i can)\s+(?:\w+\s+){0,3}?(?:review\w*|merge|land|approve|decide|verify|(?:look|check|see|test|try|read|take|handle|finish|do)\b(?=[^.!?\n]*\b(?:it|this|that|them|these|those|first|before|over|diff|changes|${prNoun})\b|[^.!?\n]*#\d))`,
+    String.raw`\b(?:until|till|unless|before|after|once|when|if|as soon as)\s+(?:i|we)(?:['’](?:ve|m|re)| have| am| had)?\s+(?:\w+\s+)?${looks}\b`,
+    String.raw`\b(?:as|open|make|publish|leave|keep|in)\s+(?:(?:it|this|them|that)\s+)?(?:(?:as|in)\s+)?(?:a\s+)?draft\b|\bdraft ${prNoun}\b`,
+    String.raw`\b(?:for|needs?|want|get) (?:my|our) (?:review|approval|eyes|ok)\b|\b(?:my|our) (?:call|decision)\b|\bshow me (?:it|first|before|the ${prNoun})\b|\bby me first\b`,
+    String.raw`\b(?:prototype|mock-?ups?|proof of concept|poc)\b`,
+  ].join('|'),
+  'i',
+)
+// “Ask me before you send the email” is about the email.
+const elsewhere =
+  /\b(?:before|until|unless)\s+(?:you|we|they|it|any\w*)\s+(?:\w+\s+)?(?:send|post|e-?mail|pay|buy|spend|book|invite|call|deploy|releas|publish|delet|announc)\w*/i
+const aboutLanding = new RegExp(String.raw`${mergeVerb.source}|\b${prNoun}\b|#\d`, 'i')
+// “Leave the merge to me” and “don't let it go live yet” name the landing and a reason to wait, in any order.
+const landingWord = new RegExp(
+  String.raw`\b(?:merg\w*|land(?:s|ed|ing)?|ship(?:s|ped|ping)?|go(?:es|ing)? (?:live|in|out)|${prNoun})\b`,
+  'i',
+)
+const caution =
+  /\b(?:not|no|never|nothing|don['’]?t|do not|won['’]?t|can['’]?t|cannot|shouldn['’]?t|isn['’]?t|without|leave|left|wait\w*|yet|later|first|hold\w*|stop\w*|until|till|unless|before|to me|for me|with me|myself|my|careful|slow)\b/i
+const cautious = (clause: string) =>
+  (landingWord.test(clause) && caution.test(clause.replace(machineGate, ' '))) ||
+  /\bwait(?:ing|s)?\s+(?:for|on|until|till)\b(?![^.!?\n]*\b(?:ci|checks?|tests?|green)\b)/i.test(clause)
+// After the request, a short reply such as “hang on”, “not so fast” or “stop the avatar work” is about the work under way.
+const reined =
+  /^(?:(?:please|pls|ok(?:ay)?|actually|hey|yo|no|and|but|so|hmm+|um+)[\s,]+)*(?:stop|cancel|park|pause|drop|kill|scrap|shelve|abandon|forget|undo|revert|hold|wait|hang|sit)\b/i
+const shortCaution =
+  /\b(?:hang|hold|wait|stop|pause|sit|easy|whoa|slow|careful|undo|revert|cancel|not|no|nope|don['’]?t|yet|later|first)\b/i
+const reinsIn = (clause: string) =>
+  !pleased.test(clause.replace(/[\s.!]+$/, '')) &&
+  !progress.test(clause) &&
+  (reined.test(clause) || (clause.split(/\s+/).length <= 8 && shortCaution.test(clause)))
+
+function keepsOpen(clause: string) {
+  if (elsewhere.test(clause) && !aboutLanding.test(clause)) return forbids(clause)
+  return refuses(clause) || keepsForOwner.test(clause) || cautious(clause)
+}
+
+// “PR 42” and “#42” mean the same, and a number that opens a line is not a list marker.
+const namedPulls = (text: string) =>
+  text
+    .replace(/\b(?:prs?|pull requests?)\s+#?([1-9]\d{0,8})\b/gi, '#$1')
+    .replace(/(?<![\w/#])#([1-9]\d{0,8})\b/g, 'PR #$1')
+
+// Another pull request's number excuses a sentence only when holding that one is all it says. “Don't merge #41” leaves
+// #42 alone. “Don't merge until #41 is in” and “hold #41 and the avatar change” do not.
+const onlyHolds = new RegExp(
+  String.raw`^(?:(?:please|pls|ok(?:ay)?|and|but|also)[\s,]+)*(?:(?:do not|don['’]?t|never)\s+(?:merge|land|ship)|hold(?: off)?(?: on)?|pause|park|skip|leave|keep|let me (?:review|see|check|test|read|look at))\s+(?:(?:the|prs?|pull requests?|both)\s+)*${refList}(?:\s+(?:yet|please|for now|open|alone|out|first|for me|for my review))*$`,
+  'i',
+)
+const onlyWaits = new RegExp(
+  String.raw`^(?:prs?\s+)?${refList}\s+(?:(?:can|should|must|will|has to|needs to)\s+(?:wait|hold|stay open)|stays? open|(?:is )?on hold)(?:\s+(?:please|for now))*$`,
+  'i',
+)
+function aboutOthers(clause: string, target: Ref) {
+  const refs = refsIn(clause)
+  if (!refs.length || refs.some((ref) => same(ref, target))) return false
+  const plain = shortLinks(clause).replace(/[\s.!]+$/, '')
+  return onlyHolds.test(plain) || onlyWaits.test(plain)
+}
+
+const changes = String.raw`(?:fix|add|make|change|build|implement|create|update|remove|delete|drop|rename|replace|move|improve|clean|polish|refactor|redesign|rework|rewrite|write|swap|switch|turn|enable|disable|support|handle|stop|keep|show|hide|raise|lower|round|animate|wire|hook|ship|merge|land|finish|complete|continue|resume|solve|repair|resolve|restore|revert|upgrade|bump|migrate|convert|port|extend|simplify|speed|reduce|increase|let|put|get|use|set|open|close|address|tackle|take over|remember|own|work on)`
+const wantsChange = new RegExp(String.raw`\b${changes}\b`, 'i')
+const courtesy =
+  /^(?:(?:please|pls|hey|yo|hi|ok(?:ay)?|so|and|also|then|now|just|\w+,)\s+|(?:can|could|will|would) (?:you|u|we|ya)\s+(?:please\s+)?)+/i
+const wantsAnswer =
+  /^(?:i wonder|i['’]?m (?:wondering|curious|thinking)|wondering|curious|maybe|don['’]?t|do not|never|no|draft|sketch|explain|tell|show me|give me|list|summari[sz]e|research|investigate|look into|find|figure out|check|audit|review|compare|describe|think|plan|propose|what|why|how|is|are|was|were|does|do (?:you|we|i)|did|should|who|where|when|which|can|could|would|has|have (?:you|we|they|i)|any)\b/i
+const thenChange = new RegExp(String.raw`\b(?:and|then)\s+(?:(?:please|also|then|just)\s+)*${changes}\b`, 'i')
+const goAhead =
+  /^have\b|\b(?:let['’]?s|go ahead|do (?:it|so|that|both|all)|approved?|(?:i|we) (?:want|need)(?! to (?:know|understand|learn|discuss|talk|ask)))\b/i
+
+const noChange =
+  /\b(?:don['’]?t|do not|without|no need to) (?:chang|touch|edit|modif|build|implement)\w*\b(?! (?:the|how|what|when)\b)|\bno (?:code|changes?|edits?)\b/i
+const onlyThinking =
+  /\b(?:if|whether) (?:we|i|you|it|they) (?:should|could|can|might)\b|\b(?:plan|proposal|spec|outline|options|ideas?|estimate) (?:for|to|on|of|about)\b/i
+
+// A question can lead an agent to open a pull request. Answering it was asked for, landing the change was not.
+function asksForChange(text: string) {
+  if (noChange.test(unquoted(text))) return false
+  if (agrees.test(text)) return true
+  return clauses(ownWords(text)).some((clause) => {
+    const asked = clause.replace(courtesy, '')
+    if (wantsAnswer.test(asked)) return thenChange.test(asked)
+    if ((clause.endsWith('?') && asked === clause) || onlyThinking.test(asked)) return false
+    return wantsChange.test(asked) || goAhead.test(asked)
+  })
+}
+
+// No list of words covers everything an owner might say after asking, so only three things are passed over: thanks, a
+// plain question about progress, and approval to land. The agent in that chat reads the rest before anything lands.
+const pleased =
+  /^(?:thanks?(?: you)?|ty|thx|love (?:it|this|that)|nice|sweet|cool|great|awesome|perfect|amazing|beautiful|brilliant|good (?:job|work|stuff)|well done|no (?:worries|problem|rush)|not bad|(?:it |this |that )?looks? (?:great|good|nice|amazing|perfect)|ok(?:ay)? cool|(?:yes|yep|yeah|sure|ok(?:ay)?)[\s,]+(?:please|thanks?|go ahead|do it)|haha|lol|yay|woo+)(?:[\s,]+(?:thanks?|thank you|man|so much|work|job|team|everyone|cool|great))*$/i
+const subject = String.raw`(?:(?:it|this|that|(?:the )?(?:pr|pull request))|(?:prs?\s+)?#\d+)`
+const progress = new RegExp(
+  String.raw`^(?:(?:what['’]?s|what is) the (?:status|progress|latest)(?: (?:on|of|for|with) ${subject})?|how(?:['’]?s| is) ${subject} (?:going|coming|coming along|looking)|(?:is|did|has|was) ${subject} (?:been )?(?:live|done|merged|merge|finished|deployed|landed|land)(?: yet)?|any updates?)\s*\?*$`,
+  'i',
+)
+const harmless = (clause: string) => {
+  const plain = shortLinks(clause)
+    .replace(cheer, ' ')
+    .replace(/[\s.!]+$/, '')
+    .trim()
+  return !plain || pleased.test(plain) || plainYes.test(plain) || progress.test(plain) || wholeRemark.test(plain)
+}
+export type OwnerWants = { event: string; thread: string; member: string; asked: number; unclear: number }
+
+// Where the owner lets finished pull requests land by themselves, their request for the work is the approval.
+// Returns nothing when nobody traceable asked for a change, or when the owner's words hold it. `unclear` is the position
+// of their newest message that might ask to wait. The agent in that chat reads everything up to it before anything lands.
+// A merge the owner approves in plain words goes through ownerMerge instead and needs no second reading.
+export function ownerWantsLanded(p: Pack, task: Row, target: Ref): OwnerWants | undefined {
+  // Handing over a stuck assignment is the owner's own act, even though the brief quotes agents.
+  const own = typed.replace("json_extract(e.body,'$.ownerHandoff') is null and ", '')
+  const request = ownerRequest(p, task, own)
+  if (!request) return
+  const said = [String(request.owner.text), ...request.updates.map((update) => update.text)].map(withoutPage)
+  if (!said.some(asksForChange)) return
+  const holds = (text: string, scope: 'request' | 'later' | 'separate' | 'elsewhere') =>
+    clauses(namedPulls(text)).some((clause) => {
+      if (aboutOthers(clause, target) || progress.test(clause.replace(/[\s.!]+$/, ''))) return false
+      // What starts its own pull request, or comes from another chat, has to name this one to hold it outright.
+      const named = refsIn(clause).some((ref) => same(ref, target))
+      if (scope === 'elsewhere' && !named) return false
+      if (scope === 'separate' && !named) return false
+      return forbids(clause) || keepsOpen(clause) || putsOff(clause) || (scope !== 'request' && reinsIn(clause))
+    })
+  // The request itself always gets that reading, so no wording of it can land a pull request alone.
+  const asked = Number(request.owner.position)
+  let unclear = asked
+  const heard = (text: string, position: number, check: (clause: string) => boolean) => {
+    // Quoted words may be the owner's own or someone else's. Symbols alone, such as 👎, are an answer too.
+    const symbols = !clauses(text).length && !!text.replace(cheer, '').trim()
+    if (symbols || unquoted(text) !== text) unclear = Math.max(unclear, position)
+    if (clauses(namedPulls(text)).some((clause) => !aboutOthers(clause, target) && check(clause)))
+      unclear = Math.max(unclear, position)
+  }
+  if ([...said, ...request.steps].some((text) => requestedReadOnlyScope(text) || holds(text, 'request'))) return
+  const branch = ownerMerge(p, task)?.scope.base
+  if (branch && watchedBase(p, target) !== branch) return
+  for (const update of request.updates) {
+    const before = unclear
+    heard(withoutPage(update.text), update.position, (clause) => !harmless(clause))
+    // An answer given in a teammate's chat can't be read from this one.
+    if (unclear !== before && update.thread !== request.current.thread) return
+  }
+  for (const row of request.later) {
+    const text = withoutPage(String(row.text)).replace(quotedWord, ' ')
+    // “Open it as a draft” beside a new request is about the pull request that request opened.
+    const opened = row.task
+      ? p.rows(
+          `select x.url from consultation_pr_targets x join tasks t on t.id=x.task
+            where x.opened=1 and t.root=(select root from tasks where id=?)`,
+          row.task,
+        )
+      : []
+    const separate = opened.some(({ url }) => {
+      const link = githubItemLink(String(url))
+      return link?.kind === 'PR' && !same(link, target)
+    })
+    if (holds(text, separate ? 'separate' : 'later')) return
+    heard(withoutPage(String(row.text)), Number(row.position), (clause) => !harmless(clause))
+  }
+  // Naming it counts wherever the owner says it. The agent in this chat can't read those words, so doubt holds.
+  const elsewhereSaid = p.rows(
+    `select json_extract(e.body,'$.text') text from events e where e.rowid>? and e.thread!=? and e.author='owner' and e.kind='text'
+      and e.body like ? and not exists(select 1 from hidden_messages where event=e.id) and ${typed}`,
+    request.owner.position,
+    request.current.thread,
+    '%' + target.number + '%',
+  )
+  const doubted = (text: string) =>
+    clauses(namedPulls(text)).some(
+      (clause) => refsIn(clause).some((ref) => same(ref, target)) && !harmless(clause.replace(/^PR (?=#\d)/, '')),
+    )
+  if (
+    elsewhereSaid.some((row) => {
+      const text = withoutPage(String(row.text)).replace(quotedWord, ' ')
+      return holds(text, 'elsewhere') || doubted(text)
+    })
+  )
+    return
+  return {
+    event: String(request.owner.id),
+    thread: String(request.current.thread),
+    member: String(request.current.owner),
+    asked,
+    unclear,
+  }
+}
+
+export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
+  const request = ownerRequest(p, task)
+  if (!request) return
+  const { owner, current, steps, updates, later } = request
   const selected = owner.selected ? (JSON.parse(owner.selected) as { source?: string; url?: string }) : undefined
   const scope = mergeScope(
     [String(owner.text), ...updates.map((update) => update.text)],
@@ -457,14 +676,6 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
   // “Do not merge” sent as a new message in the same chat stops work that is already under way.
   // A yes the owner gave after that message settles it, for the pull requests the yes named.
   const approvedAt = scope.approved ? updates[scope.approved - 1].position : Number(owner.position)
-  const later = p.rows(
-    `select e.rowid position,json_extract(e.body,'$.text') text from events e where e.thread=? and e.rowid>? and e.author='owner'
-      and e.kind='text' and (e.task is null or e.task!=?) and json_extract(e.body,'$.addedInstruction') is null
-      and not exists(select 1 from hidden_messages where event=e.id) and ${typed}`,
-    current.thread,
-    owner.position,
-    current.id,
-  )
   for (const row of later) {
     const text = withoutPage(String(row.text)).replace(quotedWord, ' ')
     const settled = Number(row.position) < approvedAt

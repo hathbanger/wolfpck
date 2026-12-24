@@ -1,3 +1,4 @@
+import { finishPolicy, setFinishPolicy } from '../apps/pr-finish.ts'
 import { adoptReviewReadyWatch, reviewReadyPolicy, setReviewReadyPolicy } from '../apps/watch-review-ready.ts'
 import { slackChannelInput } from '../slack-attachments.ts'
 import { setPackAlpha, setPackSecond } from '../command-center-home.ts'
@@ -439,6 +440,12 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'repositoryIssueOptions') return repositoryIssueOptions(p,a)
   if (action === 'repositoryIssueDetail') return repositoryIssueDetail(p,a)
   if (action === 'repositoryIssues') return repositoryIssues(p,a)
+  if (action === 'prFinishSettings' || action === 'prFinishSave') {
+    const policy = action === 'prFinishSave'
+      ? await setFinishPolicy(p, z.boolean().parse(a.enabled), AbortSignal.timeout(10000))
+      : finishPolicy(p)
+    return policy ? {repository:policy.repository} : null
+  }
   if (action === 'reviewReadyAdopt') return adoptReviewReadyWatch(p,z.string().url().max(350).parse(a.target),AbortSignal.timeout(20000))
   if (action === 'reviewReadySettings' || action === 'reviewReadySave') {
     const policy = action === 'reviewReadySave'

@@ -1,3 +1,4 @@
+import { finishPolicy,ownerSetsMerge } from './apps/pr-finish.ts'
 import { assessReviewReady, reviewOnlyWatch, reviewReadyPolicy, reviewReadyWatch } from './apps/watch-review-ready.ts'
 import { projectLookup } from './toolkit/project.ts'
 import { recordManagedPRWait } from './apps/managed-pr-wait.ts'
@@ -350,6 +351,7 @@ export function setPullRequestWatchMerge(p: Pack, id: string, revision: string, 
         throw new KitError('denied','Access to this watch changed.')
       enableWatchMerge(p, id, observed.baseBranch, observed.draft)
     } else p.run('delete from watch_merge where watch=?', id)
+    ownerSetsMerge(p, id, enabled)
     return true
   })
 }
@@ -653,6 +655,8 @@ function confirmChatWatchMerge(p: Pack, task: Row, w: Row, ownerEvent: string, h
   if (previous) return {id:w.id,ids:[w.id],text:p.rows('select 1 from watch_merge where watch=?',w.id).length ? previous.detail : 'Merge when ready has since been turned off for '+label+'.',...pinned}
   if (!state.baseBranch) throw new KitError('stale','GitHub did not verify the target branch.')
   enableWatchMerge(p,w.id,state.baseBranch,state.draft)
+  // The owner named this pull request, so the rules for landing it unasked no longer apply.
+  ownerSetsMerge(p,w.id,true)
   if (head || w.thread !== task.thread || w.member !== task.owner) recordMergeRequest(p,w.id,task.thread,task.owner,ownerEvent,head)
   // Install consent first so optional CI failures do not enqueue a repair.
   setCare(p,w,state,true)
@@ -1261,7 +1265,7 @@ export async function runWatchCheck(
         }
         const reviewsRequired = issueReviewsRequired(p,w.repository)
         const blockers = policy ? mergeBlockers(evidence,policy.base,request,state.reviewers,
-          reviewsRequired ? repositoryReviewBots(p,w.repository,!!batchWatchLead(p,w.id,startingConsent)) : []) : []
+          reviewsRequired ? repositoryReviewBots(p,w.repository,!!batchWatchLead(p,w.id,startingConsent) || !!finishPolicy(p,w.repository)) : []) : []
         if (observationOnly && policy) observedMergeStatus = blockers.join(' · ') || (t.observationDuringWork
           ? 'Waiting for the watcher’s current task to finish'
           : 'Waiting for the current repair to finish')

@@ -35,6 +35,16 @@ export const migrations: Record<string, Migration> = {
         status text not null check(status in ('done','blocked','skipped')),detail text not null,segment text not null,at integer not null,primary key(work,step))`)
     },
   },
+  'pr-finish': {
+    up(p) {
+      p.db.exec(`create table pr_finish_policy(id integer primary key check(id=1), consent text not null,
+        repository text not null collate nocase, homebase text not null)`)
+      p.db.exec(`create table pr_finish_watches(watch text primary key references github_watches on delete cascade, task text,
+        consent text, head text, sensitive text, nudged text, finisher text, held integer not null default 0,
+        heard integer not null default 0, listener text, listening integer)`)
+      p.db.exec('create table pr_authors(url text not null collate nocase, member text not null, primary key(url,member)) without rowid')
+    },
+  },
   'restart-interruptions': {
     up(p) {
       p.db.exec(`create table restart_interruptions(task text not null references tasks, epoch integer not null,

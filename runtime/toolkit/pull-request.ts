@@ -1,3 +1,4 @@
+import { branchAuthor, rememberAuthor } from '../apps/pr-finish.ts'
 import { execGroup } from '../exec-group.ts'
 import { yieldToServer } from '../agent-priority.ts'
 import { enrollPublishedReview, policyForPublication } from '../apps/watch-review-ready.ts'
@@ -28,6 +29,7 @@ import { watchBuildOutput, type BuildOutput } from '../issue-builder-view.ts'
 import { githubItemLink } from './evidence-url.ts'
 import { appleDeveloperGit } from './host-executable.ts'
 import { assertCiCapacity } from './ci-backlog.ts'
+import { assertSeparateWork, knownPulls, type KnownPull } from './pr-overlap.ts'
 import { fixtureCases, FixtureBindDenied, fixturePins, fixtureRequestAllowed, hostedCheckRequired,
   registeredFixture, sameFixtureDenial, scopedFixtureTests } from './pr-hosted-fixture.ts'
 
@@ -567,6 +569,16 @@ export async function pullRequest(
     .digest('hex')
     .slice(0, 20)
   if (!currentPR) result.branch = 'wolfpack/' + key
+  if (action==='open' && c.actor==='agent' && !publisher) {
+    let known: KnownPull[] = []
+    try {
+      known = await knownPulls(repo,async (query,owner,name)=>JSON.parse(await run(gh,['api','--hostname','github.com','graphql','-f','query='+query,'-f','o='+owner,'-f','r='+name])))
+    } catch { signal.throwIfAborted() }
+    await check()
+    assertSeparateWork({title:input.title,files:input.edits?.map((edit:Row)=>edit.path) ?? [],branch:result.branch,known,separateFrom:input.separateFrom,
+      sameJob:p.rows(`select distinct x.url from consultation_pr_targets x join tasks t on t.id=x.task
+        where x.opened=1 and x.home_repo=1 and t.root=(select t.root from segments s join tasks t on t.id=s.task where s.id=?)`,c.run).map(row=>row.url)})
+  }
   const publication = action==='open' || action==='update' ? repo.toLowerCase()+'/'+result.branch : undefined
   let ownsPublication = false
   let savedEdits: string | undefined
@@ -901,6 +913,7 @@ export async function pullRequest(
       await check()
       let acknowledged = false
       try {
+        rememberAuthor(p,target!.url,c.member)
         await git('push', '--force-with-lease=' + ref + ':' + sha, 'origin', 'HEAD:' + ref)
         acknowledged = true
       } catch {
@@ -984,6 +997,7 @@ export async function pullRequest(
       if (await targetRevision(base) !== sha)
         throw new KitError('stale','The target branch changed during verification. Inspect the new base before publishing.')
       note('pushing',await git('rev-parse','HEAD'))
+      rememberAuthor(p,branchAuthor(repo,result.branch),c.member)
       await git('push', '--force-with-lease=' + ref + ':', publisher?.remote ?? 'origin', 'HEAD:' + ref)
     }
     await check()

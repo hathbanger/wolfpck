@@ -1,3 +1,5 @@
+import { rememberAuthor } from '../../apps/pr-finish.ts'
+import { finishOpened, finishRequested } from '../../apps/pr-finish-watch.ts'
 import { projectContextTool } from './knowledge.ts'
 import type { ToolHandler } from './index.ts'
 import { createIssue } from '../create-issue.ts'
@@ -37,7 +39,8 @@ export async function githubWatchTool(inv: InvokeState): Promise<void> {
         inv.result.summary=data.confirmation
       } else {
         const merge = inv.a.action === 'merge_when_ready' && inv.c.ownerMerge && !inv.c.readOnlyTask && !inv.c.externalConversation && !inv.c.telegramGuestLevel && inv.a.target
-          ? await requestDelegatedMerge(inv.p,inv.c,inv.a.target,inv.signal) : undefined
+          ? await requestDelegatedMerge(inv.p,inv.c,inv.a.target,inv.signal)
+          : inv.a.action === 'merge_when_ready' && inv.a.target ? finishRequested(inv.p,inv.c,inv.a.target) : undefined
         const data = merge ? {...mergedWatches(inv.p,merge.ids),confirmation:String(merge.text)} : await manageWatches(inv.p,inv.c,inv.a,(number,expectedRepository) =>
           projectLookup(inv.p,inv.c,'github.issues',{number,expectedRepository},inv.signal,undefined,inv.projectResources),guard,Date.now(),inv.projectResources)
         if (inv.a.action!=='stop') inv.projectResources.add('github.issues')
@@ -97,8 +100,16 @@ export async function githubPullRequestTool(inv: InvokeState): Promise<void> {
       inv.result.data=data
       if (['open','inspect','update'].includes(inv.a.action ?? 'inspect') && data.url)
         rememberReviewTarget(inv.p,inv.c,data.url,data.revision,inv.a.action==='open',true)
+      if ((inv.a.action==='open' || inv.a.action==='update') && data.url) rememberAuthor(inv.p,data.url,inv.c.member)
       inv.result.provenance=[data.url || 'https://github.com/'+data.repository+'/tree/'+data.revision]
       inv.result.summary=data.url?'Pull request · '+data.url:'Inspected '+data.repository+' at '+data.base
+      if (inv.a.action==='open' && data.url && !('babysitting' in data)) {
+        const followed = await finishOpened(inv.p,inv.c,data.url,inv.signal,inv.projectResources).catch(error=>{
+          inv.signal.throwIfAborted()
+          console.error('Could not follow '+data.url+':',error instanceof Error ? error.message : error)
+        })
+        if (followed) inv.result.summary += followed.merging ? ' · Babysitting it, and it merges when its checks pass' : ' · Babysitting it'
+      }
       if ('babysitting' in data && data.babysitting) {
         inv.result.summary += data.babysitting.care ? ' · Review-only Babysitting active' : ' · Babysitting blocked: '+data.babysitting.blocker
         if (!data.babysitting.care) inv.result.outcome = 'failed'

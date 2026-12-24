@@ -693,3 +693,13 @@ test('talking about merging does not ask for one', () => {
     assert.equal(mergeScope([text]), undefined, text)
   assert.ok(mergeScope(['Please merge or ship #42']))
 })
+
+test('“do not merge” added to other work in the same chat stops a delegate too', async (t) => {
+  const run = await chain(t, 'Have Tally review #42 and merge it')
+  assert.ok(ownerMerge(run.p, run.tally.task))
+  const other = run.p.message(run.thread, 'Darken the header')
+  const text = 'do not merge #42'
+  run.p.event(run.thread, other, 'owner', 'text', { text, addedInstruction: true })
+  const scope = ownerMerge(run.p, run.tally.task)?.scope
+  assert.ok(!scope || !mergeTarget(scope, { number: 42 }))
+})

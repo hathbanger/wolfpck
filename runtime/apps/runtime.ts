@@ -1,3 +1,4 @@
+import { ownerSetsMerge } from './pr-finish.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -1298,6 +1299,7 @@ function dispatch(v: View, a: Row) {
         access(p,c,'github.pull_request')
         enableWatchMerge(p,r.watchId,a.base,r.draft)
       } else p.run('delete from watch_merge where watch=?',r.watchId)
+      ownerSetsMerge(p,r.watchId,a.enabled)
       return receipt(v,app,version,a.requestId,op,{enabled:a.enabled})
     }
     if (a.action === 'Discuss') return { context: selection.context }

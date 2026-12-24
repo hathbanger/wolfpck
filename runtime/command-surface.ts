@@ -213,6 +213,8 @@ export const commands = {
   peopleInvite: { surface: 'runtime', role: 'admin' },
   peopleReview: { surface: 'runtime', role: 'admin' },
   personalChat: { surface: 'runtime', role: 'member' },
+  prFinishSave: { surface: 'runtime', role: 'admin' },
+  prFinishSettings: { surface: 'runtime', role: 'viewer', read: true },
   previewAgentInstruction: { surface: 'runtime', role: 'viewer', read: true },
   previewPackWorkspace: { surface: 'runtime', role: 'operator' },
   profile: { surface: 'runtime', role: 'member' },

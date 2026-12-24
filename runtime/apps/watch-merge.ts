@@ -14,7 +14,8 @@ import {
   repository,
 } from '../toolkit/github-repository.ts'
 import { KitError, scrub, type Principal, type Row } from '../toolkit/contracts.ts'
-import { authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueReviewsRequired,repositoryReviewBots,reviewBots,waitForBatchReview } from '../issue-autonomy.ts'
+import { finishHold,finishPolicy } from './pr-finish.ts'
+import { authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueReviewsRequired,repositoryReviewBots,reviewBots,waitForBatchReview,waitForFinishReview } from '../issue-autonomy.ts'
 
 const sha = /^[a-f0-9]{40}$/
 const connections = {
@@ -583,7 +584,7 @@ export async function checkWatchMerge(
     }
     const reviewsRequired = issueReviewsRequired(p,w.repository)
     const blockers = mergeBlockers(e, policy.base, sentinelRequest(p,w.id,e.pr.headRefOid),state.reviewers,
-      reviewsRequired ? repositoryReviewBots(p,w.repository,!!lead) : [])
+      reviewsRequired ? repositoryReviewBots(p,w.repository,!!lead || !!finishPolicy(p,w.repository)) : [])
     const queued = () => p.rows(`select r.task from issue_batch_reviews r join tasks t on t.id=r.task
       where r.watch=? and r.head=? and t.state='queued' order by r.task`,w.id,state.head).map(row=>row.task).join(',')
     const previousQueue = evidenceOnly ? queued() : ''
@@ -595,6 +596,12 @@ export async function checkWatchMerge(
       return 'review_queued' as const
     }
     if (review) blockers.push(review)
+    if (!blockers.length && !(lead && reviewsRequired)) {
+      const hold = await finishHold(p,w,policy.consent,state.head,e.requiredChecks,await createApi(slug, signal),
+        (reviewer,files) => waitForFinishReview(p,w,state.head,policy.consent,e.comments,reviewer,files,lead),lead)
+      guard()
+      if (hold) blockers.push(hold)
+    }
     if (blockers.length) {
       record(blockers.join(' · '))
       return false
@@ -651,6 +658,9 @@ export async function checkWatchMerge(
   } catch (error) {
     signal.throwIfAborted()
     if (evidenceOnly) return false
+    // The owner sees a short retry note. Keep the cause, or a broken check looks like a slow one.
+    if (!(error instanceof GithubWriteRejected || error instanceof MergeHold))
+      console.error('Merge check for '+w.url+':',error instanceof Error ? error.message : error)
     record(
       error instanceof GithubWriteRejected || error instanceof MergeHold
         ? error.message

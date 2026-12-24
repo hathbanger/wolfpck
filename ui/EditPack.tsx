@@ -135,6 +135,31 @@ function ProjectDetails({
   )
 }
 
+function FinishPullRequests({ pack }: {pack:string}) {
+  const [repository,setRepository] = useState<string|null>()
+  const [busy,setBusy] = useState(false)
+  const [error,setError] = useState('')
+  useEffect(()=>{
+    let live=true
+    api.command('prFinishSettings',{pack}).then(value=>{if(live)setRepository(value?.repository ?? null)}).catch(e=>{if(live)setError(cleanError(e))})
+    return ()=>{live=false}
+  },[pack])
+  async function save(enabled:boolean) {
+    setBusy(true);setError('')
+    try {setRepository((await api.command('prFinishSave',{pack,enabled}))?.repository ?? null)}
+    catch (e) {setError(cleanError(e))} finally {setBusy(false)}
+  }
+  return <section className="pack-management-card">
+    <header><h2>Finish pull requests automatically</h2></header>
+    <p>When you ask an agent for a change, its pull request is watched, fixed and merged once the required checks pass. Sensitive code, such as sign-in, permissions and database changes, needs a teammate’s review first. Say “leave it for me to review” to keep one open.</p>
+    {repository===undefined ? <p role="status">{error || 'Reading setting…'}</p> : <>
+      <p role="status">{repository ? 'On for '+repository : 'Off'}</p>
+      <footer><Button disabled={busy} onClick={()=>void save(!repository)}>{repository ? 'Turn off' : 'Turn on'}</Button></footer>
+      {error && <p role="alert">{error}</p>}
+    </>}
+  </section>
+}
+
 type ReadySettings = {repository:string;preChecks:string[];postChecks:string[];advisoryChecks?:string[]}
 function ReviewReadySettings({ pack }: {pack:string}) {
   const [policy,setPolicy] = useState<ReadySettings|null>()
@@ -372,6 +397,7 @@ export function EditPack({
           <CodingTools key={pack+':coding'} pack={pack}/>
           <PackIntegrations key={pack} pack={pack} agents={data.agents}/>
           <details className="pack-management-card connection-details"><summary>Connect an external assistant</summary><AssistantConnection key={pack+':assistant'} pack={pack}/></details>
+          <FinishPullRequests key={pack+':pr-finish'} pack={pack}/>
           <ReviewReadySettings key={pack+':review-ready'} pack={pack}/>
           <ProjectDetails
             key={pack + current.workspace.homebase}

@@ -1,3 +1,4 @@
+import { finishesPull } from '../apps/pr-finish.ts'
 import { checkReadOnlyAction, readOnlyEffects } from './contracts.ts'
 import { slackGithubAuthor } from '../slack-github-app.ts'
 import { resolveReviewThread } from './review-thread.ts'
@@ -90,7 +91,7 @@ async function postedComment(
 
 function authorizesDraftRetirement(p: Pack, c: Principal, draft: string, replacement: string) {
   if (!c.privateAccess || c.goalRecipient || c.scheduled || c.care || readOnlyEffects(c) || c.monitorAssist) return false
-  if (c.actor === 'owner') return true
+  if (c.actor === 'owner' || finishesPull(p, c.run, c.member, draft)) return true
   const ownerRequest = p.rows(`select t.input from segments s join tasks t on t.id=s.task
     join events e on e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
     join active_threads h on h.id=t.thread and h.peer is null
@@ -103,9 +104,10 @@ function authorizesDraftRetirement(p: Pack, c: Principal, draft: string, replace
   return urls.has(draft) && urls.has(replacement)
 }
 
-function confirmedClosedIssues(pr: Row, repo: string): string[] {
+function confirmedClosedIssues(pr: Row, repo: string, optional = false): string[] {
   const refs = pr.closingIssuesReferences
   const nodes = refs?.nodes
+  if (optional && Array.isArray(nodes) && refs.totalCount === 0) return []
   if (!Array.isArray(nodes) || !nodes.length || refs.totalCount !== nodes.length)
     throw new KitError('conflict', 'GitHub must confirm all linked issues before retiring the draft.')
   return nodes.map((node: Row) => {
@@ -114,6 +116,19 @@ function confirmedClosedIssues(pr: Row, repo: string): string[] {
       throw new KitError('conflict', 'Every linked issue must be closed in the Pack repository.')
     return issue.url
   })
+}
+
+// Without a linked issue to compare, the replacement has to have changed every file this one does, and merged later.
+async function coversPull(api: (path: string) => Promise<any>, number: number, replacement: number) {
+  const files = async (pull: number) => {
+    const rows = await api('pulls/' + pull + '/files?per_page=100')
+    if (!Array.isArray(rows) || rows.length >= 100)
+      throw new KitError('conflict', 'This pull request is too large to compare. Leave it open and name its replacement.')
+    return rows.map((row: Row) => String(row.filename)).filter((file) => !file.startsWith('.changeset/'))
+  }
+  const [mine, theirs, open, merged] = [await files(number), new Set(await files(replacement)), await api('pulls/' + number), await api('pulls/' + replacement)]
+  if (!mine.length || mine.some((file) => !theirs.has(file)) || !(Date.parse(merged.merged_at) > Date.parse(open.created_at)))
+    throw new KitError('conflict', 'That merged pull request does not cover every file this one changes. Leave this one open and say what is left.')
 }
 
 export function checkIssueUpdateScope(p: Pack,c: Principal,a: Row) {
@@ -235,21 +250,23 @@ export async function updateIssue(
         throw new KitError('conflict', 'GitHub must confirm the replacement is merged into this repository’s default branch.')
       if (draft.headRefOid !== a.revision)
         throw new KitError('stale', 'The draft head changed. Recheck its current work before retiring it.')
-      const closedIssues = confirmedClosedIssues(draft, link.repo)
-      const delivered = new Set(confirmedClosedIssues(merged, link.repo))
+      const finishing = finishesPull(p, c.run, c.member, link.url)
+      const closedIssues = confirmedClosedIssues(draft, link.repo, finishing)
+      const delivered = new Set(confirmedClosedIssues(merged, link.repo, finishing && !closedIssues.length))
       if (closedIssues.some(issue => !delivered.has(issue)))
         throw new KitError('conflict', 'The merged replacement must cover every linked issue on the draft.')
       const receipt = { url:link.url, replacement:replacement.url, revision:a.revision, closedIssues, comment:null, text:null }
       await check()
       if (draft.state === 'CLOSED') return {...receipt,status:'already closed',updated:String(draft.updatedAt)}
-      if (draft.state !== 'OPEN' || draft.isDraft !== true)
+      if (draft.state !== 'OPEN' || (draft.isDraft !== true && !finishing))
         throw new KitError('conflict', 'The pull request must still be an open draft.')
       if (draft.updatedAt !== a.updated)
         throw new KitError('stale', 'Read the current draft again before retiring it.')
       const pull = 'pulls/' + number
+      if (finishing && !closedIssues.length) await coversPull(api, number, replacement.number)
       const current = await api(pull)
       if (current.html_url?.toLowerCase() !== link.url || current.head?.sha !== a.revision ||
-          current.updated_at !== a.updated || current.draft !== true || current.state !== 'open' ||
+          current.updated_at !== a.updated || (current.draft !== true && !finishing) || current.state !== 'open' ||
           current.base?.ref !== base || current.base?.repo?.full_name?.toLowerCase() !== link.repo)
         throw new KitError('stale', 'The draft changed after verification. Read it again before retiring it.')
       await check()

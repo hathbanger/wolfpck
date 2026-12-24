@@ -60,6 +60,7 @@ import { taskInboxView } from './task-inbox.ts'
 import { desktopMessages } from './desktop-messages.ts'
 import { ownerNotificationAllowed } from './notification-policy.ts'
 import { recoverWatches, resumeWatchReads, dispatchWatch, chatMergeStatuses } from './github-watches.ts'
+import { dispatchFinishSweep } from './apps/pr-finish-watch.ts'
 import {startManagement} from './management.ts'
 import { hearingSnapshot } from './council-hearing.ts'
 import { archivedGroups, onBuildProgress, groupRoomSnapshot } from './group-room.ts'
@@ -944,6 +945,7 @@ const indexTimer = setInterval(() => {
       void syncSlackReportRequests(p).catch(()=>console.error('Slack report registration failed.'))
     dispatchReleaseGoal(p)
     dispatchWatch(p)
+    dispatchFinishSweep(p)
     try {
       syncExistingConversationLiveMessages(p)
       if (p!==workshop && p!==commandCenter) scanPackResident(p)

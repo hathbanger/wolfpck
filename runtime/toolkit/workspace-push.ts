@@ -1,3 +1,4 @@
+import { branchAuthor, rememberAuthor } from '../apps/pr-finish.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { branchPattern, environment, ghBin, projectDirectory, repository } from './github-repository.ts'
@@ -55,6 +56,8 @@ export async function pushBranch(p: Pack, c: Principal, input: Row, signal: Abor
     return { pullRequest: link }
   }
   if (remote === sha) return { repo, branch, remoteBranch: target, sha, previous: remote, created: false, forced: false, url: 'https://github.com/' + repo + '/tree/' + target, unchanged: true, ...await openPr() }
+  // Recorded first: a push can land even when a later step fails, and its author must not review it.
+  rememberAuthor(p, branchAuthor(repo, target), c.member)
   await git('push', '--porcelain', ...(force ? ['--force-with-lease=refs/heads/' + target + ':' + remote] : []), url, sha + ':refs/heads/' + target)
   const after = (await git('ls-remote', '--heads', url, 'refs/heads/' + target)).split(/\s+/)[0] ?? ''
   if (after !== sha) throw new KitError('unknown', 'GitHub did not report ' + target + ' at ' + sha.slice(0, 12) + ' after the push. Check the branch before retrying.')

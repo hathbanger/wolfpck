@@ -302,6 +302,8 @@ function waitForReviewPhase(p:Pack,lead:Row,watch:Row,head:string,reviewer:Row,p
       mergeRecheck ? 'The watcher verified that all applicable GitHub merge conditions are clear for this exact commit and target branch. Check that the existing proof still applies before recording your own acceptance verdict.' : '',
       lead.closingIssue ? 'It is an existing PR linked to '+lead.closingIssue+
         '. Read its earlier reviews and proof receipts. Reuse evidence that applies to this issue, head, and current base. Recheck missing or stale evidence.' : '',
+      lead.finish ? (lead.finish.files.length ? 'This pull request changes sensitive code: '+lead.finish.files.join(', ')+'. ' : 'This pull request is very large. ')+
+        'It merges by itself once you record ready, so check that it does what its description says, that it does not widen access, approval or data loss, and that existing data still works.' : '',
       phase==='builder' ? 'You are the lead builder reviewing a fast builder’s work before triage.' : '',
       'Independently inspect the issue acceptance criteria and files changed.',
       isolatedChecks ? 'The previous managed review already ran these isolated checks on this exact head: '+isolatedChecks+
@@ -319,13 +321,18 @@ function waitForReviewPhase(p:Pack,lead:Row,watch:Row,head:string,reviewer:Row,p
     return reviewer.name+' is verifying this commit'
 }
 
+// A pull request from a chat has no backlog run behind it. Its review uses the same scoped assignment and verdict.
+export function waitForFinishReview(p:Pack,watch:Row,head:string,consent:string,comments:Row[],reviewer:Row,files:string[],lead?:Row) {
+  return p.tx(()=>waitForReviewPhase(p,{id:'',closingIssue:null,...lead,finish:{files}},watch,head,reviewer,'triage',consent,comments,{githubConditionsMet:true}))
+}
+
 function queueBatchRepair(p:Pack,lead:Row,watch:Row,head:string,finding:string,reviewer:string) {
   const prior=p.rows(`select t.state from issue_batch_repairs r join tasks t on t.id=r.task
     where r.watch=? and r.head=?`,watch.id,head).at(0)
-  if (prior && ['queued','running'].includes(prior.state)) return 'A builder is addressing Tally’s finding'
+  if (prior && ['queued','running'].includes(prior.state)) return 'A builder is addressing '+reviewer+'’s finding'
   if (prior || p.rows('select task from issue_batch_repairs where watch=? limit 2',watch.id).length>=2)
     return reviewer+'’s review · '+finding
-  const builder=p.rows(`select a.id,h.id thread from serial_issue_batches s join roster_agents a on a.id=s.builder
+  const builder=!lead.id ? {id:watch.member,thread:watch.thread} : p.rows(`select a.id,h.id thread from serial_issue_batches s join roster_agents a on a.id=s.builder
     join app_threads h on h.owner=a.id and h.peer is null where s.batch=? and a.id!=?
     and h.id not in(select id from groups)
     and not exists(select 1 from kit_denials where member=a.id and resource in ('github.issues','github.pull_request'))
@@ -337,7 +344,7 @@ function queueBatchRepair(p:Pack,lead:Row,watch:Row,head:string,finding:string,r
   p.run('insert into roots(id,objective) values(?,?)',root,input)
   const task=p.task(root,builder.id,builder.thread,input)
   p.run('insert into issue_batch_repairs values(?,?,?)',watch.id,head,task)
-  return 'Sent '+reviewer+'’s finding to the lead builder'
+  return 'Sent '+reviewer+'’s finding to '+(!lead.id ? 'the agent watching this pull request' : 'the lead builder')
 }
 
 export function archiveIssueBatchReviews(p:Pack,watch:string,legacyConsent?:string,task?:string) {
@@ -352,10 +359,11 @@ function reviewForRun(p:Pack,c:Principal) {
   return p.rows(`select r.*,w.url,w.status,w.snapshot,m.consent from issue_batch_reviews r join segments s on s.task=r.task
     join tasks t on t.id=r.task and t.owner=? and t.state='running'
     join github_watches w on w.id=r.watch join watch_merge m on m.watch=w.id
-    join serial_issue_batch_watches b on b.watch=w.id and b.consent=m.consent join tasks lead on lead.id=b.batch
+    left join serial_issue_batch_watches b on b.watch=w.id and b.consent=m.consent left join tasks lead on lead.id=b.batch
     left join issue_batch_existing_prs a on a.batch=b.batch and a.watch=b.watch and a.consent=b.consent
     left join issue_batch_review_scopes scoped on scoped.task=r.task
-    where s.id=? and s.thread=? and lead.state='waiting_for_teammate'
+    where s.id=? and s.thread=? and (lead.state='waiting_for_teammate'
+      or exists(select 1 from pr_finish_watches f where f.watch=w.id and f.consent=m.consent and f.consent=scoped.consent))
     and ((scoped.consent is null and a.issue is null) or (scoped.consent=m.consent and scoped.issue is a.issue))`,c.member,c.run,c.session)[0]
 }
 
