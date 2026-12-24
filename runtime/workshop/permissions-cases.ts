@@ -105,7 +105,7 @@ function install(w:Pack) {
   );`)
   // The resident and first case schema may already have been deployed. Preserve existing receipts.
   const columns=new Set(w.rows('pragma table_info(workshop_permission_cases)').map(column=>column.name))
-  const additions:Record<string,string>={target_resource:'text',target_routes:'text',target_kind:'text',target_change:'text',target_invocation:'text',target_scope:'text',target_guest_user:'text',target_guest_scope:'text',contact_authorized:'integer not null default 0'}
+  const additions:Record<string,string>={target_resource:'text',target_routes:'text',target_kind:'text',target_change:'text',target_invocation:'text',target_scope:'text',target_guest_user:'text',target_guest_scope:'text',contact_authorized:'integer not null default 0',reported_resource:'text',reported_member:'text'}
   for (const [name,definition] of Object.entries(additions)) {
     if (!columns.has(name)) w.db.exec(`alter table workshop_permission_cases add column ${name} ${definition}`)
   }
@@ -315,7 +315,7 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
     let assigned=task.id
     if (role!=='resident') {
       const brief=['Permission case '+id,'Request from '+p.one('select name from pack').name+(role==='alpha'?' Alpha':self?' agent':' owner'),self && !selection ? '' : scrub(original),
-        'Specific request: '+scrub(instruction),selection && mode==='repair' ? 'The signed-in owner selected these exact routes. Call workshop.permissions repair once without resource to apply the entire selection. A local grant still needs a successful member invocation for proof.' : '', 'Inspect the actual affected Pack and permission. '+(mode==='repair'?'Repair authorized access, verify and contact the affected person when requested.':'Inspect only and report the blocker.')].filter(Boolean).join('\n\n')
+        'Specific request: '+scrub(instruction),selection && mode==='repair' ? 'The signed-in owner selected these exact routes. Call workshop.permissions repair once without resource to apply the entire selection. A local grant still needs a successful member invocation for proof.' : '', 'Inspect the actual affected Pack and permission. '+(mode==='repair'?'Repair authorized access, verify and contact the affected person when requested.':'Inspect only and report the blocker.'),'With report, pass the blocked resource and member when you know them so the requester’s update names them.'].filter(Boolean).join('\n\n')
       w.run('insert into roots(id,objective,read_only_scope) values(?,?,?)',id,brief,mode==='inspect'?'task':null)
       assigned=w.task(id,resident.member,resident.thread,brief)
       const origin=w.event(resident.thread,assigned,'system','text',{text:brief,permissionCase:id})
@@ -381,8 +381,8 @@ function suggestedPluginRoutes(w:Pack,row:Row) {
   if (!p || p===w) return
   let source
   try {source=chiefIntakeSource(p,[w],{event:row.source_event})} catch {return}
-  const failures=w.rows(`select a.name,i.input from events e join active_agents a on a.id=e.author
-    join segments s on s.task=e.task and s.thread=e.thread join kit_activity k on k.run=s.id and k.member=e.author
+  const failures=w.rows(`select a.name,i.input,t.state from events e join active_agents a on a.id=e.author
+    join segments s on s.task=e.task and s.thread=e.thread join tasks t on t.id=s.task join kit_activity k on k.run=s.id and k.member=e.author
     join toolkit_failure_inputs i on i.invocation=k.id where e.id=? and e.thread=? and e.author=?
     and k.tool='computer.run' and k.outcome in ('denied','failed')`,source.event,source.thread,row.target_member)
   const commands=new Set(failures.flatMap(({input})=>{
@@ -397,20 +397,81 @@ function suggestedPluginRoutes(w:Pack,row:Row) {
   if (!routes.length) return
   const name=failures[0].name
   const member=/^[a-z][a-z0-9_-]*$/i.test(name)?name:row.target_member
-  return 'The plugin CLI read failed. To authorize the read-only tools, send Chief or Latch this message.\n\nOpen routes '+routes.join(', ')+' for '+member+' in Workshop'
+  const ask=' To authorize the read-only tools, send Chief or Latch this message.\n\nOpen routes '+routes.join(', ')+' for '+member+' in Workshop'
+  // As below, task progress stays out of the key so the same suggestion is not reposted.
+  return {key:'The plugin CLI read failed.'+ask,text:'The plugin CLI read failed. '+taskProgress(failures[0].state)+ask}
 }
 
+function taskProgress(state:string|undefined) {
+  if (!state) return 'Whether the affected task continued is not recorded.'
+  const known:Record<string,string>={running:'is still running',queued:'is queued to continue',completed:'has finished, which does not show that the blocked action ran',blocked:'stopped as blocked',cancelled:'was cancelled',failed:'failed'}
+  return 'The affected task '+(known[state]??'is '+state.replaceAll('_',' '))+'.'
+}
+
+/** Name what Latch reports on a case opened without an operation. It never narrows or widens what the case may repair. */
+function recordReportedOperation(w:Pack,row:Row,target:Pack,a:Row) {
+  if (row.target_routes || row.target_resource || row.target_kind==='telegram_guest' || !a.resource) return
+  const members=a.member ? target.rows('select id from active_agents where id=? or name=? collate nocase',a.member,a.member) : []
+  if (a.member && (members.length!==1 || row.target_member && row.target_member!==members[0].id)) return
+  if (!packTools(target).some(([id])=>id===a.resource) && !target.rows('select 1 from kit_sources where id=?',a.resource).length) return
+  w.run('update workshop_permission_cases set reported_resource=?,reported_member=? where id=?',a.resource,members[0]?.id??null,row.id)
+}
+
+/** Requester-safe facts from the case and the affected Pack's records. Never quote the private blocker or failure detail. */
+function blockedFacts(w:Pack,row:Row) {
+  const target=row.target_pack ? workshopPack(w,row.target_pack) : undefined
+  const memberId=row.target_member??row.reported_member
+  const member=target && memberId ? target.rows('select id,name from active_agents where id=?',memberId)[0] : undefined
+  const named=row.target_resource??row.reported_resource
+  const resources:string[]=row.target_routes ? selectedRoutes(row).map(route=>route.resource) : named ? [named] : []
+  let action=resources.join(', '), reason='not recorded', packDisabled=false, failure:Row|undefined
+  if (row.target_kind==='telegram_guest') action='Telegram guest access'
+  else if (target && resources.length && (!memberId || member)) {
+    for (const resource of resources) {
+      const own=['requester','observer'].includes(row.authority) && row.source_pack===row.target_pack ? row.source_task : null
+      const hits=!member ? [] : target.rows(`select f.kind,t.state,s.task from kit_activity k left join toolkit_failures f on f.invocation=k.id
+        left join segments s on s.id=k.run left join tasks t on t.id=s.task
+        where k.tool=? and k.member=? and k.outcome in ('denied','setup_required') and (k.id=? or ? is null and k.at<=? and (? is null or s.task=?))
+        order by k.at desc`,resource,member.id,row.target_invocation,row.target_invocation,row.created,own,own)
+      // Without a pinned call, denials from several tasks cannot say which one this case is about.
+      const hit:Row|undefined=new Set(hits.map(x=>x.task)).size<2 ? hits[0]
+        : {kind:hits.every(x=>x.kind===hits[0].kind) ? hits[0].kind : null}
+      failure??=hit
+      let grant:ReturnType<typeof toolGrant>
+      try {grant=toolGrant(target,member?.id,resource)} catch {continue}
+      const source=target.rows('select label,owner from kit_sources where id=?',resource)[0]
+      if (source) action=source.owner ? 'a private source' : 'the '+source.label+' source'
+      packDisabled=!!grant.packDisabled
+      reason=grant.packDisabled ? 'it is turned off for the whole Pack'
+        : grant.memberDenied ? 'it is turned off for '+member!.name
+        : grant.ownerRequired ? 'the owner has not approved this read'
+        : grant.sourceState && grant.sourceState!=='ready' ? 'the source is '+grant.sourceState
+        : hit?.kind==='dependency' ? 'its setup is incomplete'
+        : hit?.kind==='context' ? 'it is not allowed in that task’s context'
+        : 'the grant is on now, and no other cause is recorded'
+      if (resources.length>1) reason='for '+resource+', '+reason
+      if (!grant.enabled) break
+    }
+  }
+  // A self-access request comes from the affected task itself.
+  const state=failure?.state ?? (['requester','observer'].includes(row.authority)
+    ? workshopPack(w,row.source_pack)?.rows('select state from tasks where id=?',row.source_task)[0]?.state : undefined)
+  return {text:'Blocked action: '+(action ? action+(member?' for '+member.name:'') : 'not recorded')+'. Reason: '+reason+'.',progress:taskProgress(state),packDisabled}
+}
+
+// The key leaves out task progress, so a task changing state does not repost the same block.
 function blockerStatus(w:Pack,row:Row,assigned:boolean,notification?:Row) {
   const suggestion=!assigned && row.mode==='repair' && !notification && suggestedPluginRoutes(w,row)
   if (suggestion) return suggestion
-  const mode=row.mode
-  const next=assigned ? 'Workshop engineering has an assignment for this blocker.'
-    : mode==='inspect' ? 'Inspection only. If a fix is needed, ask the Workshop Alpha to assign it.'
-    : 'The permission case is blocked. Ask Latch to review the next step.'
+  const facts=blockedFacts(w,row)
+  const next=assigned ? 'Workshop engineering has an assignment for this blocker. No action is needed from you.'
+    : row.mode==='inspect' ? 'Inspection only. If you want it fixed, ask the Workshop Alpha to assign it. Otherwise no action is needed.'
+    : facts.packDisabled ? 'The permission case is blocked. Your next step: turn this on for the Pack, or send a separate Pack-wide request.'
+    : 'The permission case is blocked. Your next step: ask Latch to review what still blocks it.'
   const delivery=!notification ? 'No retry message was sent.'
     : notification.state==='sent' ? 'The retry message was delivered.'
     : 'Retry message delivery is unconfirmed.'
-  return next+' '+delivery
+  return {key:[facts.text,next,delivery].join(' '),text:[facts.text,facts.progress,next,delivery].join(' ')}
 }
 
 function caseReceipt(w:Pack,row:Row,internal=true) {
@@ -421,7 +482,7 @@ function caseReceipt(w:Pack,row:Row,internal=true) {
   const escalation=w.rows('select e.task,e.reason,t.state from workshop_permission_escalations e join tasks t on t.id=e.task where e.case_id=?',row.id)[0]
   const sent=w.rows('select * from workshop_permission_notifications where case_id=?',row.id)[0]
   const retry=sent && retryReceipt(w,row,sent)
-  return {case:row.id,task:row.task,state:task?.state??'unavailable',pack:row.target_pack,mode:row.mode,authority:row.authority,request:row.request,...(row.target_routes && {routes:selectedRoutes(row).map(route=>route.resource),member:row.target_member}),repairs,blocker:row.blocker ? (internal ? row.blocker : blockerStatus(w,row,!!escalation,sent)) : undefined,
+  return {case:row.id,task:row.task,state:task?.state??'unavailable',pack:row.target_pack,mode:row.mode,authority:row.authority,request:row.request,...(row.target_routes && {routes:selectedRoutes(row).map(route=>route.resource),member:row.target_member}),repairs,blocker:row.blocker ? (internal ? row.blocker : blockerStatus(w,row,!!escalation,sent).text) : undefined,
     ...(escalation && {escalation:internal ? escalation : {task:escalation.task,state:escalation.state}}),
     ...(sent && {notification:{recipient:sent.recipient,state:sent.state,receipt:sent.receipt,reference:sent.reference,reason:sent.reason,retryObserved:!!retry,retry}})}
 }
@@ -781,7 +842,11 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
       w.run('insert into workshop_permission_escalations values(?,?,?)',row.id,assigned,reason)
       w.run('update workshop_permission_cases set blocker=? where id=?',reason,row.id)
     })
-    sourceUpdate(w,row,'engineering','Workshop engineering received an assignment to investigate the permission blocker.')
+    recordReportedOperation(w,row,target,a)
+    const escalated=w.one('select * from workshop_permission_cases where id=?',row.id)
+    const status=blockerStatus(w,escalated,true,w.rows('select state from workshop_permission_notifications where case_id=?',row.id)[0])
+    // The same key as report, so a later report of this block does not post it twice.
+    sourceUpdate(w,escalated,'blocker/'+status.key,status.text)
     return caseReceipt(w,w.one('select * from workshop_permission_cases where id=?',row.id))
   }
   if (a.action==='report') {
@@ -790,8 +855,11 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
     w.run('update workshop_permission_cases set blocker=? where id=?',reason,row.id)
     const assigned=w.rows('select 1 from workshop_permission_escalations where case_id=?',row.id).length>0
     const notification=w.rows('select state from workshop_permission_notifications where case_id=?',row.id)[0]
-    const status=blockerStatus(w,row,assigned,notification)
-    sourceUpdate(w,row,'blocker/'+status,status)
+    recordReportedOperation(w,row,target,a)
+    // Reassigning row here would drop its type narrowing in the escalation closure above.
+    const reported=w.one('select * from workshop_permission_cases where id=?',row.id)
+    const status=blockerStatus(w,reported,assigned,notification)
+    sourceUpdate(w,reported,'blocker/'+status.key,status.text)
     return caseReceipt(w,w.one('select * from workshop_permission_cases where id=?',row.id))
   }
   if (a.action==='inspect') {

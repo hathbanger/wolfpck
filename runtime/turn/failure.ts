@@ -7,6 +7,7 @@ import { obsoleteConversationAttempt, switchWaitingConversationWork } from '../c
 import { recordTaskInbox, supersededReview } from '../task-inbox.ts'
 import { finishBehaviorDecision, recordUnreportedCare } from '../apps/watch-care.ts'
 import { JobBudgetError } from '../store.ts'
+import { freshBuildAllowance } from '../group-room.ts'
 import { CodexRpcTimeout } from '../codex.ts'
 import { AccountDeadlineError, IncompleteAccountTurn } from '../account-errors.ts'
 import { AntigravityQuotaError } from '../antigravity.ts'
@@ -103,6 +104,7 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
           reason: 'subscription-quota',
           text: 'Subscription allowance reached. Continuing this assignment on ' + next.model + '.',
         })
+        freshBuildAllowance(p, t.root)
         p.finish(t, 'queued', false)
         return
       }
@@ -187,7 +189,8 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         return
       }
       const failure = budgetLimit
-        ? new JobBudgetError().message
+        ? ([e, controller.signal.reason].find((error): error is JobBudgetError => error instanceof JobBudgetError)
+            ?.message ?? new JobBudgetError().message)
         : e instanceof Error
           ? e.message.slice(0, 240)
           : 'Run failed'

@@ -381,6 +381,8 @@ async function visualTaskReply(input: Reply, stillShared: CheckImageShare, unava
 type Task = Pick<Parameters<typeof accountTurn>[0],
   'signal' | 'model' | 'system' | 'prompt' | 'images' | 'toolkit' |
   'packDir' | 'owner' | 'thread' | 'deadline' | 'remainingRequests' | 'reserve' | 'opened' | 'effort'>
+  // The host's description of the budget that ran out.
+  & { exhausted?: () => Error }
 export async function claudeCodeTask(input: Task) {
   const id = randomUUID()
   const previous: { response: string; receipt: string; visualObservation?: string }[] = []
@@ -445,7 +447,7 @@ export async function claudeCodeNativeTask(input: Task) {
   const admission = Promise.withResolvers<boolean>()
   const bridge = await providerMcp(input.toolkit, input.signal, () => {
     if ((input.remainingRequests?.() ?? Infinity) <= 0)
-      throw Error('The remaining model request budget has been used.')
+      throw input.exhausted?.() ?? Error('The remaining model request budget has been used.')
     input.reserve()
   }, async () => {
     if (!await admission.promise) throw Error('Claude Code could not confirm the scoped Wolfpack tool connection.')

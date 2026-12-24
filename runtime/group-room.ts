@@ -529,6 +529,13 @@ function buildMoment(p: Pack) {
   try { buildProgress?.(p) } catch {}
 }
 
+// A Build is one job with many turns. Each turn, including one moved to another model, starts with
+// the request allowance planning had instead of what earlier turns left.
+export function freshBuildAllowance(p: Pack, root: string) {
+  p.run(`update roots set request_limit=max(request_limit,cast((requests+?+budget_windows-1)/budget_windows as integer))
+    where id=? and request_limit is not null and exists(select 1 from group_rounds where root=roots.id and kind='build')`, limits.requests, root)
+}
+
 function advanceRound(p: Pack, root: string): string | undefined {
   const r = p.rows('select * from group_rounds where root=?', root)[0]
   if (!r || r.state === 'done') return
@@ -546,6 +553,7 @@ function advanceRound(p: Pack, root: string): string | undefined {
     p.run("update group_rounds set state='done' where root=?", root)
     return
   }
+  freshBuildAllowance(p, root)
   const task = p.task(root, agent, r.thread, step.input)
   p.run('update group_rounds set next=?,task=?,state=? where root=?', r.next + 1, task, r.next + 1 >= plan.length ? 'synthesizing' : 'running', root)
   return task

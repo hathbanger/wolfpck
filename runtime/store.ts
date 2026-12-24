@@ -98,8 +98,8 @@ import { packEnvelope as envelope,type PackEnvelope as Envelope } from './pack-e
 import { observeSleep,sleepGapsAfter } from './awake-clock.ts'
 type Row = Record<string, any>
 export class JobBudgetError extends Error {
-  constructor() {
-    super('This task reached its model-call or runtime budget. Continue it with a fresh allowance.')
+  constructor(reached?: string) {
+    super(['This task reached its model-call or runtime budget.', reached, 'Continue it with a fresh allowance.'].filter(Boolean).join(' '))
   }
 }
 export const limits = {
@@ -1836,6 +1836,13 @@ export class Pack {
       this.sleepSeq = gap.seq
     }
   }
+  // Says which budget ran out. `held` requests are kept back for the lead agent.
+  budgetError(root: string, held = 0) {
+    const r = this.one('select requests,budget_windows*request_limit cap,budget_windows*? ms from roots where id=?', limits.computeMs, root)
+    if (r.cap === null || r.requests < r.cap - held) return new JobBudgetError(`This job used its ${r.ms / 60_000} minutes of runtime.`)
+    const kept = r.requests < r.cap ? `; the other ${r.cap - r.requests} are held for the lead agent` : ''
+    return new JobBudgetError(`This job used ${r.requests} of its ${r.cap} model requests${kept}.`)
+  }
   reserve(t: Row, native = false) {
     this.guard(t)
     this.settleSleep()
@@ -1855,7 +1862,7 @@ export class Pack {
         limits.computeMs,
       ).changes
     )
-      throw new JobBudgetError()
+      throw this.budgetError(t.root, Number(Boolean(parallelChild)))
   }
   finish(t: Row, state: string, settleSwarmWake = true) {
     this.settleSleep()

@@ -54,6 +54,7 @@ export async function runClaude(turn: Turn, plan: TurnReady) {
           ? Infinity
           : p.one('select budget_windows*request_limit-requests remaining from roots where id=?', t.root).remaining -
             (consultation ? 2 : 0),
+      exhausted: () => p.budgetError(t.root, consultation ? 2 : 0),
       reserve: () => {
         checkSources()
         p.reserve(t, true)

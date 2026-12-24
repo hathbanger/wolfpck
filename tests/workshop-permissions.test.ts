@@ -221,8 +221,8 @@ test('Latch reports one receipt-based status per blocker to the original Slack t
   const scopes=new Map<string,Parameters<typeof slackChannelMessage>[1]>()
   try {
     for (const [mode,ts,status] of [
-      ['inspect','120.456','Latch · Inspection only. If a fix is needed, ask the Workshop Alpha to assign it. No retry message was sent.'],
-      ['repair','130.456','Latch · The permission case is blocked. Ask Latch to review the next step. No retry message was sent.'],
+      ['inspect','120.456','Latch · Blocked action: not recorded. Reason: not recorded. Whether the affected task continued is not recorded. Inspection only. If you want it fixed, ask the Workshop Alpha to assign it. Otherwise no action is needed. No retry message was sent.'],
+      ['repair','130.456','Latch · Blocked action: not recorded. Reason: not recorded. Whether the affected task continued is not recorded. The permission case is blocked. Your next step: ask Latch to review what still blocks it. No retry message was sent.'],
     ]) {
       const scope={team:config.team,thread:alpha,channel:channel.id,root:ts,app:channel.app,user:'UOWNER'}
       const incoming={...scope,ts,text:'Fix the blocked tool permission.'}
