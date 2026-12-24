@@ -33,8 +33,13 @@ export function mobileWork(projects: readonly Pack[], deck: (DeckItem & { pack: 
     const source = p?.rows(
       `select t.epoch,t.parent,t.state,t.thread, c.id card,c.task questionTask,c.version,c.scope,
       (select e.id from events e where e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
-       and not exists(select 1 from hidden_messages m where m.event=e.id) order by e.rowid limit 1) event
+       and not exists(select 1 from hidden_messages m where m.event=e.id) order by e.rowid limit 1) event,
+      (select e.id from events e where e.task=t.id and e.thread=? and (e.kind in ('error','upload')
+         or e.kind='text' and trim(json_extract(e.body,'$.text'))!='')
+       and coalesce(json_extract(e.body,'$.lane'),'')<>'operator' and not context_expired(json_extract(e.body,'$.segment'))
+       and not exists(select 1 from hidden_messages m where m.event=e.id) order by e.rowid desc limit 1) latest
       from tasks t left join cards c on c.id=? and c.state='pending' where t.id=? and not expired_task(t.id) and ${visibleChat}`,
+      item.thread,
       item.question?.card ?? null,
       item.task,
     )[0]
@@ -54,7 +59,11 @@ export function mobileWork(projects: readonly Pack[], deck: (DeckItem & { pack: 
       agent: item.agent.name,
       task: item.task,
       thread: item.thread,
-      event: item.event ?? (item.thread === source.thread ? source.event : undefined),
+      // Stopped work has no card to open: land where it stopped, or the chat opens at an unrelated unread message.
+      event:
+        item.event ??
+        (item.question ? undefined : source.latest) ??
+        (item.thread === source.thread ? source.event : undefined),
       title: item.question?.text || item.ask || 'Review assignment',
       detail: item.question?.context || item.reason,
       at: item.at,
