@@ -10,6 +10,7 @@ import { JobBudgetError } from './store.ts'
 import { publicIssueHandoffAllowed } from './public-issue-handoff.ts'
 import { settleWaitingTeams } from './parallel-consultations.ts'
 import { randomUUID as uuid } from 'node:crypto'
+import { scrub } from './credential-redaction.ts'
 import { join } from 'node:path'
 import { Pack,limits,digest } from './store.ts'
 import { canSendTeamNote,dispatchTeamMessages } from './team-messages.ts'
@@ -35,6 +36,9 @@ import { settleTurn } from './turn/settle.ts'
 import { runSpecialJob } from './turn/special-job.ts'
 export type Broker = (op: string, args: Record<string, any>, signal?: AbortSignal) => Promise<any>
 type Row = Record<string, any>
+const reportTurnFault = (error: unknown) =>
+  console.error('Task failure could not be recorded:', scrub(error instanceof Error ? error.stack ?? error.message : 'unexpected error').slice(0, 1000))
+
 export class Engine {
   readonly deploymentSteering = new DeploymentSteering()
   readonly ownerTasks = ownerTasks
@@ -279,7 +283,7 @@ export class Engine {
         if (buildBatch) syncIssueBatchLiveMessage(p,buildBatch)
         const abort = new AbortController()
         this.active.set(t, { p, t, abort })
-        void this.run(p, t, abort)
+        void this.run(p, t, abort).catch(error => reportTurnFault(error))
       }
     }
   }
@@ -373,7 +377,12 @@ export class Engine {
       if (!reply) return
       settleTurn(turn, { ...context, ...reply })
     } catch (e) {
-      failTurn(turn, selection, e)
+      try { failTurn(turn, selection, e) }
+      catch (fault) {
+        // One task that cannot record its failure must not stop the server for every Pack.
+        reportTurnFault(fault)
+        p.tx(() => p.finish(t, 'blocked'))
+      }
     } finally {
       selection.timeout.clear()
       this.active.delete(t)

@@ -30,7 +30,13 @@ export function finishBehaviorDecision(p: Pack, task: Row) {
     p.run("update watch_care set disposition=null,note=null,next_work=0 where task=?",task.id)
     return false
   }
-  if (!p.rows("select 1 from cards where task=? and state='pending' and kind='input'",task.id).length)
+  const asked = p.rows("select 1 from cards where task=? and state='pending' and kind='input'",task.id).length
+  if (!asked && !p.canAskInput(task)) {
+    // This work has used its questions. Hold it with the note and look again later.
+    p.run("update watch_care set disposition='waiting',next_work=? where task=?",Date.now()+6*3600000,task.id)
+    return false
+  }
+  if (!asked)
     p.card(task,'input',{question:'PR #'+care.number+' · '+care.note,behaviorDecision:true,
       watchScope:managedPRScope(p,care,observed)})
   if (task.state === 'running') p.finish(task,'waiting_for_input')
@@ -188,7 +194,9 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
     }
     return
   }
-  if (care.disposition === 'needs_decision' && care.task && finishBehaviorDecision(p,p.one('select * from tasks where id=?',care.task))) return
+  if (care.disposition === 'needs_decision' && care.task &&
+      (finishBehaviorDecision(p,p.one('select * from tasks where id=?',care.task)) ||
+        p.rows("select 1 from watch_care where watch=? and disposition='waiting'",w.id).length)) return
   const open: WatchThread[] = s.openThreads ?? []
   const handoffs = open.filter(t => t.disposition === 'access')
   const actionable = open.filter(t => t.disposition !== 'access')

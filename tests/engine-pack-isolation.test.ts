@@ -77,3 +77,21 @@ test('finishing one attempt leaves a peer with the same task ID running and stop
   engine.stopTaskAttempts(peer, ids)
   assert.equal(other.signal.aborted, true)
 })
+
+test('a task whose failure cannot be recorded is blocked without stopping the server', async (t) => {
+  const { engine, started } = fixture(t, 1, 1)
+  const errors = t.mock.method(console, 'error', () => {})
+  engine.tick()
+  const [[p, task, controller]] = started
+  const finish = p.finish.bind(p)
+  let failures = 0
+  p.finish = (...args) => {
+    if (!failures++) throw Error('Root input round limit reached')
+    return finish(...args)
+  }
+  await Engine.prototype.run.call(engine, p, task, controller)
+  assert.equal(failures, 2)
+  assert.equal(p.one('select state from tasks where id=?', task.id).state, 'blocked')
+  assert.equal(engine.active.size, 0)
+  assert.match(String(errors.mock.calls.at(-1)?.arguments[1]), /round limit/)
+})

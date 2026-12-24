@@ -2068,15 +2068,14 @@ export class Pack {
     }
     this.run("update tasks set state='queued' where id=? and state='waiting_for_input'",card.task)
   }
+  canAskInput(t: Row) {
+    return this.one(
+      "select count(*) n from cards c join tasks t on t.id=c.task where t.root=? and c.kind='input'",
+      t.root,
+    ).n < limits.clarifications
+  }
   card(t: Row, kind: string, scope: Record<string, unknown>) {
-    if (
-      this.one(
-        'select count(*) n from cards c join tasks t on t.id=c.task where t.root=? and c.kind=?',
-        t.root,
-        kind,
-      ).n >= limits.clarifications &&
-      kind === 'input' && !scope.assignmentQuestion
-    )
+    if (kind === 'input' && !scope.assignmentQuestion && !this.canAskInput(t))
       throw Error('Root input round limit reached')
     const id = uuid()
     this.run(
