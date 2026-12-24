@@ -50,3 +50,17 @@ test('previews stay off when Pages have no public https address', (t) => {
   useBase(t, 'http://127.0.0.1:4111')
   assert.equal(slackPreviews({ text: 'http://127.0.0.1:4111/p/' + 'a1'.repeat(24) }).unfurl_links, false)
 })
+
+test('a channel an agent mentions shows by name, and people or whole-channel pings stay plain text', () => {
+  const [part] = slackReplyParts(
+    'Posted to **<#C0CT814AAET>** and <#C0CT814AAEU|general>.\n\n- See <#C0CT814AAET>\n\nNot `<#C0CT814AAET>`, <!channel> or <@U0CRN92GG2K>',
+  )
+  const found = JSON.stringify(part.blocks)
+  assert.equal(found.match(/"type":"channel"/g)?.length, 3)
+  assert.match(found, /\{"type":"channel","channel_id":"C0CT814AAET","style":\{"bold":true\}\}/)
+  assert.match(found, /"channel_id":"C0CT814AAEU"/)
+  assert.match(found, /"text":"<#C0CT814AAET>","style":\{"code":true\}/)
+  assert.doesNotMatch(found, /"type":"(?:user|broadcast)"/)
+  assert.match(part.text, /Posted to <#C0CT814AAET> and <#C0CT814AAEU>\./)
+  assert.match(part.text, /&lt;!channel&gt; or &lt;@U0CRN92GG2K&gt;/)
+})

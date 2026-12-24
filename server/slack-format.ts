@@ -23,6 +23,24 @@ const richText = (...elements: RichElement[]): RichText => ({ type: 'rich_text',
 const plain = (elements: Inline[]) => elements.map(element => element.text).join('')
 const escapeSlackText = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
+// An agent repeats a channel the way Slack wrote it. Naming a channel notifies nobody,
+// unlike <@member> and <!channel>, which stay plain text.
+function nameChannels(blocks: Block[]): Block[] {
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.flatMap((item) => {
+      const node = item as Partial<Inline> | null
+      if (node?.type !== 'text' || node.style?.code || !node.text?.includes('<#')) return [visit(item)]
+      return node.text.split(/(<#[CG][A-Z0-9]{8,}(?:\|[^<>]*)?>)/).filter(Boolean).map((text) => {
+        const id = /^<#([CG][A-Z0-9]{8,})(?:\|[^<>]*)?>$/.exec(text)?.[1]
+        return id ? { type: 'channel', channel_id: id, ...(node.style && { style: node.style }) } : { ...node, text }
+      })
+    })
+    if (!value || typeof value !== 'object' || (value as Element).type === 'rich_text_preformatted') return value
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]))
+  }
+  return visit(blocks) as Block[]
+}
+
 function linkUrls(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(linkUrls)
   if (!value || typeof value !== 'object') return []
@@ -193,5 +211,8 @@ export function slackReplyParts(markdown: string) {
     appendElement(blocks, piece.element)
   }
   if (text) parts.push({ text: escapeSlackText(text), blocks })
-  return parts
+  return parts.map((part) => ({
+    text: part.text.replace(/&lt;(#[CG][A-Z0-9]{8,})(?:\|[^&]*)?&gt;/g, '<$1>'),
+    blocks: nameChannels(part.blocks),
+  }))
 }
