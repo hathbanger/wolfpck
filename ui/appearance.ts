@@ -28,6 +28,31 @@ export function selectedTheme(mode: ColorMode, stored: string | null): Theme {
   return palettes.find(([id, , group]) => id === stored && group === mode)?.[0] ?? mode
 }
 
+export type PaletteChoices = Record<'light' | 'dark', Theme>
+export type Appearance = { theme: Theme; choices: PaletteChoices }
+
+/** The palette System shows in each mode. `last` covers preferences saved before each mode had one. */
+export function paletteChoices(
+  light: string | null,
+  dark: string | null,
+  last: string | null,
+): PaletteChoices {
+  return { light: selectedTheme('light', light ?? last), dark: selectedTheme('dark', dark ?? last) }
+}
+
+export function shownTheme({ theme, choices }: Appearance, osDark: boolean): Theme {
+  return theme === 'system' ? choices[osDark ? 'dark' : 'light'] : theme
+}
+
+/** System toggles; a palette picked while it is on only changes that mode's choice. */
+export function pickTheme(current: Appearance, value: Theme, osDark: boolean): Appearance {
+  const { theme, choices } = current
+  const mode = colorMode(value)
+  if (mode === 'system')
+    return { theme: theme === 'system' ? shownTheme(current, osDark) : 'system', choices }
+  return { theme: theme === 'system' ? theme : value, choices: { ...choices, [mode]: value } }
+}
+
 /** Scoped accents only; text and message surfaces keep the owner's appearance. */
 export function packColorStyle(value: unknown): CSSProperties {
   const color = packColors.find(option => option.id === value)

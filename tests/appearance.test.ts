@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { packColors } from '../runtime/pack-colors.ts'
-import { colorMode, packChatPalette, packChatStyle, palettes, paletteTokens, selectedTheme } from '../ui/appearance.ts'
+import { colorMode, packChatPalette, packChatStyle, paletteChoices, palettes, paletteTokens, pickTheme, selectedTheme, shownTheme } from '../ui/appearance.ts'
 
 test('native iOS color palettes and wolf geometry match the desktop source', () => {
   const script = fileURLToPath(new URL('../scripts/sync-ios-appearance.ts', import.meta.url))
@@ -28,6 +28,32 @@ test('restores the saved palette only for its matching native appearance mode', 
   assert.equal(selectedTheme('dark', 'removed'), 'dark')
   assert.equal(selectedTheme('light', null), 'light')
   assert.equal(selectedTheme('system', 'midnight'), 'system')
+})
+
+test('System shows the palette chosen for each OS mode and stays on when one changes', () => {
+  let state = { theme: 'system' as const, choices: paletteChoices(null, null, 'system') }
+  state = pickTheme(pickTheme(state, 'mint', false), 'ember', false) as typeof state
+  assert.equal(shownTheme(state, false), 'mint')
+  assert.equal(shownTheme(state, true), 'ember')
+  assert.deepEqual(pickTheme(state, 'sky', true), {
+    theme: 'system',
+    choices: { light: 'sky', dark: 'ember' },
+  })
+})
+
+test('with System off an explicit palette overrides the OS mode', () => {
+  const on = { theme: 'system' as const, choices: paletteChoices('mint', 'ember', null) }
+  const off = pickTheme(on, 'system', true)
+  assert.equal(off.theme, 'ember')
+  const light = pickTheme(off, 'rose', true)
+  assert.equal(shownTheme(light, true), 'rose')
+  assert.deepEqual(light.choices, { light: 'rose', dark: 'ember' })
+  assert.equal(pickTheme(light, 'system', true).theme, 'system')
+})
+
+test('a palette saved before per-mode choices carries over to its mode', () => {
+  assert.deepEqual(paletteChoices(null, null, 'mint'), { light: 'mint', dark: 'dark' })
+  assert.deepEqual(paletteChoices('sky', null, 'ember'), { light: 'sky', dark: 'ember' })
 })
 
 function luminance(hex: string) {

@@ -26,7 +26,18 @@ import { PackIcon } from './PackIcon'
 import { Button } from './Button'
 import { api, type Row } from './cards'
 import './workspace.css'
-import { colorMode, palettes, paletteTokens, selectedTheme, packColorStyle, type Theme } from './appearance'
+import {
+  colorMode,
+  paletteChoices,
+  palettes,
+  paletteTokens,
+  pickTheme,
+  selectedTheme,
+  shownTheme,
+  packColorStyle,
+  type Appearance as AppearanceChoice,
+  type Theme,
+} from './appearance'
 import { packColors, type PackColor } from '../runtime/pack-colors.ts'
 import './appearance.css'
 import { ServerConnection } from './ServerConnection'
@@ -46,9 +57,39 @@ function applyPalette(theme: Theme) {
   })
 }
 
+let showing: AppearanceChoice | undefined
+let systemDark: MediaQueryList | undefined
+
+function osDark() {
+  if (!systemDark) {
+    systemDark = window.matchMedia('(prefers-color-scheme: dark)')
+    systemDark.addEventListener('change', () => {
+      if (showing) showAppearance(showing)
+    })
+  }
+  return systemDark.matches
+}
+
+function showAppearance(next: AppearanceChoice) {
+  showing = next
+  applyPalette(shownTheme(next, osDark()))
+}
+
+function savedAppearance(mode: Parameters<typeof selectedTheme>[0]): AppearanceChoice {
+  const last = localStorage.getItem(palettePreference)
+  return {
+    theme: selectedTheme(mode, last),
+    choices: paletteChoices(
+      localStorage.getItem(palettePreference + '-light'),
+      localStorage.getItem(palettePreference + '-dark'),
+      last,
+    ),
+  }
+}
+
 export function restoreAppearance() {
   void api.command('appearance').then(mode => {
-    applyPalette(selectedTheme(mode, localStorage.getItem(palettePreference)))
+    showAppearance(savedAppearance(mode))
   }).catch(() => {})
 }
 
@@ -90,14 +131,14 @@ function DesktopNotifications({ fail }: { fail: (message: string) => void }) {
 }
 
 export function Appearance({ fail }: { fail: (message: string) => void }) {
-  const [theme, setTheme] = useState<Theme | null>(null)
+  const [appearance, setAppearance] = useState<AppearanceChoice | null>(null)
   const [saving, save] = useState(false)
   useEffect(() => {
     let live = true
     api
       .command('appearance')
       .then((value) => {
-        if (live) setTheme(selectedTheme(value, localStorage.getItem(palettePreference)))
+        if (live) setAppearance(savedAppearance(value))
       })
       .catch((e) => {
         if (live) fail(e.message)
@@ -107,12 +148,16 @@ export function Appearance({ fail }: { fail: (message: string) => void }) {
     }
   }, [fail])
   async function choose(value: Theme) {
+    if (!appearance) return
+    const next = pickTheme(appearance, value, osDark())
     save(true)
     try {
-      await api.command('appearance', { theme: colorMode(value) })
-      localStorage.setItem(palettePreference, value)
-      applyPalette(value)
-      setTheme(value)
+      await api.command('appearance', { theme: colorMode(next.theme) })
+      localStorage.setItem(palettePreference, next.theme)
+      localStorage.setItem(palettePreference + '-light', next.choices.light)
+      localStorage.setItem(palettePreference + '-dark', next.choices.dark)
+      showAppearance(next)
+      setAppearance(next)
     } catch {
       fail('Couldn’t save your appearance preference.')
     } finally {
@@ -120,13 +165,16 @@ export function Appearance({ fail }: { fail: (message: string) => void }) {
     }
   }
   function option(value: Theme, label: string, Icon: typeof Sun) {
+    const selected = appearance?.theme === 'system'
+      ? value === 'system' || Object.values(appearance.choices).includes(value)
+      : appearance?.theme === value
     return (
-      <button type="button" key={value} aria-pressed={value === theme}
-        disabled={saving || !theme} onClick={() => void choose(value)}>
+      <button type="button" key={value} aria-pressed={selected}
+        disabled={saving || !appearance} onClick={() => void choose(value)}>
         <span className="theme-label">
           <Icon aria-hidden="true" />
           {label}
-          {theme === value && <Check aria-hidden="true" className="theme-check" />}
+          {selected && <Check aria-hidden="true" className="theme-check" />}
         </span>
       </button>
     )
