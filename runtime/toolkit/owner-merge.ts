@@ -23,6 +23,11 @@ const undecided =
 const polite = /^(?:please |hey |ok(?:ay)? |\w+, )?(?:(?:can|could|will|would) you|(?:can|could) we please)\b/i
 const refusal =
   /\b(?:do not|don['’]?t|never|not|hold(?: off)?|stop|no|without|cancel)\b[^.!?\n,;]{0,60}\b(?:merg\w*|land\w*|ship\w*)\b/i
+// “Merge nothing” is an order to hold. “Merge nothing else” only limits the request beside it.
+const mergeNothing = /\b(?:merge|land|ship) (?:nothing|none|neither)\b/i
+// “The rule covers merge, land or ship” lists the words. It does not ask for anything.
+const wordList =
+  /\b(?:merge|land|ship)(?:\s*[,/]\s*(?:merge|land|ship))*\s*,?\s+or\s+(?:merge|land|ship)\b(?!\s+(?:#|it\b|them\b|this\b|these\b|the\b|prs?\b))/gi
 const machineGate = /\b(?:until|unless|before)\b[^.!?\n]*\b(?:ci|checks?|tests?|reviews?|green|pass(?:es|ed)?)\b/i
 const ownerGate =
   /\b(?:after|until|unless|once|when|if|before) (?:i|we)(?:['’]ve| have)? (?:approve|confirm|say|check|review|look|sign|ok)|\b(?:ask|tell|ping|message|show) (?:me|us)\b[^.!?\n]*\b(?:before|first)\b|\b(?:check|confirm|clear (?:it|this)) with (?:me|us)\b|\brun (?:it|this|them) (?:by|past) (?:me|us)\b|\bmy (?:ok(?:ay)?|approval|go[- ]?ahead|sign[- ]?off|say[- ]so|confirmation)\b|\blet me (?:merge|land|ship)\b|\bnot yet\b/i
@@ -41,6 +46,11 @@ const codeWork =
   /\b(?:prs?|pull requests?|branch(?:es)?|refactor\w*|fix(?:es)?|patch(?:es)?|stack|commits?|code|bugs?|issues?|ci|(?:in)?to (?:main|master|staging|dev)|merge (?:(?:it|them|these|those) all|everything))\b/i
 const pasted =
   /\b(?:from|says?|said|wrote|writes|messages?|e-?mails?|comments?|issue|ticket|body|notes?|post|text|transcript|logs?|thread|reply|replies|description)\b[^.!?\n:]{0,60}:(?=\s)/i
+
+// Wolfpack for Chrome adds the page the owner shared, title included, after this marker. It is always last,
+// and a website's words can neither approve a merge nor hold one.
+const sharedPage = /^(?:The text between these markers[^\n]*\n)?--- shared from Chrome [\w-]+ ---$/m
+const withoutPage = (message: string) => message.split(sharedPage)[0]
 
 const quoted = '\u0001'
 const quotes = /```[\s\S]*?```|“[^”]*”|"(?:\\.|[^"\\])*"|^\s*>.*$/gm
@@ -84,17 +94,54 @@ function shortLinks(clause: string) {
 
 // Only the pull requests named as what to merge are held alone. “Do not merge until #7 is fixed” holds everything.
 const everything = /\b(?:anything|every\w*|nothing|any|all|none|others?|rest|whole|lot)\b/i
-const mergeObjects =
-  /\b(?:merg|land|ship)\w*\s+(?:(?:the|prs?|pull requests?|either|both)\s+)*(#\d+(?:(?:\s*,\s*|\s+)(?:(?:and|or|nor|prs?)\s+)*#\d+)*)/gi
-function heldBy(text: string) {
-  const clause = shortLinks(text)
-  if (everything.test(clause.replace(/\bat all\b/gi, ''))) return []
-  const objects = [...clause.matchAll(mergeObjects)].flatMap(([, named]) => refsIn(named))
-  return refsIn(text).filter((ref) => objects.some((object) => object.number === ref.number))
+const refList = String.raw`#\d+(?:(?:\s+(?:in)?to\s+[\w/-]+)?(?:\s*(?:[,&+–-]|→|->)\s*|\s+)\(?(?:(?:and|or|nor|also|then|plus|as well as|the|prs?|pull requests?)\s+)*#\d+\)?)*`
+const mergeObjects = new RegExp(
+  String.raw`\b(?:merg|land|ship)\w*\s+(?:(?:the|prs?|pull requests?|either|both|only|just)\s+)*(${refList})`,
+  'gi',
+)
+function refsMatching(text: string, pattern: RegExp) {
+  const named = [...shortLinks(text).matchAll(pattern)].flatMap(([, refs]) => refsIn(refs))
+  return refsIn(text).filter((ref) => named.some((match) => match.number === ref.number))
 }
+function heldBy(text: string) {
+  return everything.test(shortLinks(text).replace(/\bat all\b/gi, '')) ? [] : refsMatching(text, mergeObjects)
+}
+// “Merge #7 now that #42 is in” asks for #7 only. “Fix #42 and merge it, and merge #7” asks for both.
+const mergeNamedEarlier = /\b(?:merge|land|ship)\s+(?:it|them|this|that|these|those|both|all)\b(?!\s+(?:prs?\s+)?#)/i
+function askedFor(text: string) {
+  const objects = refsMatching(text, mergeObjects)
+  return objects.length && !mergeNamedEarlier.test(shortLinks(text)) ? objects : refsIn(text)
+}
+
+// “Merge #7, not #42” names #42 only to leave it out.
+const leftOut = new RegExp(
+  String.raw`\b(?:not|never|no|instead of|rather than|except(?: for)?|excluding|but|besides|without|skip(?:ping)?|leav(?:e|ing)(?: out)?|over|hold(?: off(?: on)?)?|ignor(?:e|ing)|pause|park|drop)\s+(?:(?:not|for|the|prs?|pull requests?|either|both)\s+)*(${refList})`,
+  'gi',
+)
+const setAside = new RegExp(
+  String.raw`^(?:(?:please|pls|no|ok(?:ay)?|actually|and|but)[\s,]+)*(?:hold(?: off(?: on)?)?|pause|skip|park|drop|leave(?: out)?)\s+(?:(?:the|prs?|pull requests?|both)\s+)*(${refList})`,
+  'gi',
+)
+const putOff =
+  /(#\d+)\s+(?:(?:can|should|must|will|has to|needs to)\s+(?:not|wait|hold|stay|sit|be held)\b|waits\b|(?:is\s+|stays\s+)?on hold\b|stays open\b|(?:is not|isn['’]?t|not)\s+(?:yet|ready|done|finished|approved|good|safe|now|for now)\b)/gi
+// “Hold #42” or “#42 can wait” holds that pull request even in a message that asks for nothing else.
+function postponed(text: string) {
+  return [...clauses(text).flatMap((clause) => refsMatching(clause, setAside)), ...refsMatching(unquoted(text), putOff)]
+}
+
+// A message that is only “Stop.” or “Abort” holds whatever was approved before it.
+const stopWord = String.raw`(?:stop|abort|cancel|halt|pause|hold(?: on| off| up| it)?|wait(?: up)?|never ?mind|nvm|(?:hold off|back off) on (?:it|that|this)|scratch (?:that|it)|forget (?:it|that)|(?:actually|on second thoughts?|wait)[\s,]+(?:no|nope|nah|don['’]?t(?!\s+(?:stop|abort|cancel|halt|pause|hold|wait)))|(?:i )?(?:take (?:it|that) back|changed my mind))`
+const bareStop = new RegExp(
+  String.raw`^(?:(?:please|pls|plz|no|nah|ok(?:ay)?|actually|hey|yo|oh|sorry)[\s,]+)*${stopWord}(?:[\s,]+(?:${stopWord}|it|this|that|now|please|pls|everything|all of it|the merge|merging|(?:for )?a (?:sec|second|bit|minute|min|moment)|for now|right there|there))*$`,
+  'i',
+)
+const bareNo = /^\s*(?:(?:no|nope|nah|do not|don['’]?t|let['’]?s not)\b[\s,.!]*)+$/i
+const decoration = /[^\p{L}\p{N}\s,'’]+/gu
 
 function forbids(text: string) {
   const clause = shortLinks(text)
+  if (bareStop.test(clause.replace(decoration, ' ').trim())) return true
+  if (mergeNothing.test(clause) && !/\b(?:nothing|none) else\b/i.test(clause)) return true
   return refusal.test(clause) && !machineGate.test(clause)
 }
 
@@ -111,8 +158,9 @@ function refuses(text: string) {
 }
 
 function asksToLand(text: string) {
-  const clause = shortLinks(text)
+  const clause = shortLinks(text).replace(wordList, ' ')
   return (
+    !mergeNothing.test(clause) &&
     !undecided.test(clause) &&
     (!clause.endsWith('?') || polite.test(clause)) &&
     (landing.test(clause) || asked.test(clause) || outcome.test(clause) || escorted.test(clause))
@@ -146,7 +194,8 @@ function targetIn(texts: string[]) {
   }
 }
 
-export function mergeScope(texts: string[], selected?: { url?: string }): Scope | undefined {
+export function mergeScope(messages: string[], selected?: { url?: string }): Scope | undefined {
+  const texts = messages.map(withoutPage)
   let scope: Scope | undefined
   const chosen = selected && githubItemLink(selected.url ?? '')
   for (const [index, text] of texts.entries()) {
@@ -161,8 +210,9 @@ export function mergeScope(texts: string[], selected?: { url?: string }): Scope 
     }
     const held = holds.flatMap(heldBy)
     const asks = parts.filter((clause) => own.has(clause) && !holds.includes(clause) && asksToLand(clause))
+    held.push(...asks.flatMap((clause) => refsMatching(clause, leftOut)), ...postponed(text))
     if (asks.length) {
-      const named = asks.flatMap(refsIn)
+      const named = asks.flatMap(askedFor)
       let refs = asks.every((clause) => refsIn(clause).length) ? named : refsIn([...own].join('\n'))
       if (!refs.length && text === texts[0] && selected) {
         if (chosen?.kind !== 'PR') continue
@@ -293,12 +343,13 @@ export function alreadyApprovedMerge(p: Pack, task: Row, question: string) {
   return urls as string[]
 }
 
-const agrees = /^\s*(?:yes|yep|yeah|yup|ok(?:ay)?|sure|approved?|go ahead|do it)\b[\s,.!:]*/i
+const agrees =
+  /^\s*(?:(?:yes|yep|yeah|yup|ok(?:ay)?|sure|approved?|go ahead|go for it|do it|lgtm|(?:ship|merge|land|send) it)\b|👍|✅|:\+1:|:thumbsup:|:white_check_mark:)(?:[\s,.!]|:(?=\s))*/iu
 
 // “End with 'merge' or 'do not merge'” asks for a word. It is not an order to hold anything.
 const quotedWord = /(?<!\w)'[^'\n]{1,60}'(?!\w)/g
 const plainYes =
-  /^(?:please|pls|plz|thanks?|thank you|ty|thx|now|right now|today|asap|yes|yep|yeah|yup|ok(?:ay)?|sure|approved?|go ahead|go for it|do it|do that|sounds good|looks good|lgtm|perfect|great|good|for me|that['’]?s fine|(?:when|once|if|after) (?:it['’]?s |its |the |all )*(?:ci|checks?|tests?|reviews?|green|ready)(?: (?:is|are|pass(?:es)?|green|done|ready))*)$/i
+  /^(?:please|pls|plz|thanks?|thank you|ty|thx|now|right now|today|asap|yes|yep|yeah|yup|ok(?:ay)?|sure|approved?|go|go ahead|go for it|do|please do|do it|do that|sounds good|looks good|lgtm|perfect|great|good|for me|that['’]?s fine|(?:when|once|if|after) (?:it['’]?s |its |the |all )*(?:ci|checks?|tests?|reviews?|green|ready)(?: (?:is|are|pass(?:es)?|green|done|ready))*)$/i
 const lead = String.raw`(?:(?:and|then|but|also|please|just|go ahead and|you can)\s+)*`
 const branch = String.raw`(?:in)?to (?:the )?[\w/-]+(?: branch)?`
 const sideRemark = String.raw`(?:(?:no|do not|don['’]?t|without|skip)\s+)?(?:(?:the|a|any)\s+)?(?:deploy|releas|publish|announc)\w*(?:\s+(?:it|this|that|the|site|app|docs|server|to|production|prod|staging|now|yet|after|afterwards|too|as well|please|today|[\w-]+(?:\.[\w-]+)+))*`
@@ -308,14 +359,29 @@ const wholeRemark = new RegExp(
   'i',
 )
 
+const onlyLeavesOut = new RegExp(
+  String.raw`^(?:(?:and|but)\s+)*(?:(?:not|skip|hold|ignore|leave(?: out)?|except(?: for)?)\s+(?:prs?\s+)?${refList}|${refList}\s+(?:can|should|must|will|has to)\s+(?:wait|hold))$`,
+  'i',
+)
+
+// Only friendly marks are ignored. Any other symbol, such as 👎 or ❌, leaves the answer unclear.
+const cheer =
+  /[👍✅☑✔🚀🎉🎊🥳🙏👌💯🔥🙌👏🤝🤘🤙💪🫡🙂😊😀😃😄😁😎😉😍🤩🤗✨⭐🌟❤💚💙💜🧡💛🖤🐺🫶]|[\u{1F3FB}-\u{1F3FF}\uFE0F\u200D]|:(?:\+1|thumbsup|white_check_mark|heavy_check_mark|rocket|tada|pray|ok_hand|slightly_smiling_face|smile|muscle|fire|100):|(?<!\S)[:;]-?[)D](?!\S)/gu
+
 // After the yes, every remaining piece has to be, from start to end, a pleasantry, a merge instruction or a remark
 // about a deploy or release. “Ok, scratch that” and “ok, deploy is broken” open like a yes, so anything else is not one.
-function staysYes(rest: string) {
-  return clauses(rest)
+function staysYes(rest: string, asked: Ref[]) {
+  return clauses(rest.replace(cheer, ' '))
     .flatMap((clause) => shortLinks(clause).split(/\s*[,;—–]\s*|\s+-\s+/))
     .map((piece) => piece.replace(/[\s.!]+$/, '').trim())
-    .filter((piece) => /[\p{L}\p{N}?]/u.test(piece))
-    .every((piece) => plainYes.test(piece) || wholeRemark.test(piece))
+    .filter((piece) => /[^\s\p{P}]|\?/u.test(piece))
+    .every(
+      (piece) =>
+        plainYes.test(piece) ||
+        wholeRemark.test(piece) ||
+        // “Merge #42, not #7” is still a clear yes to #42.
+        (onlyLeavesOut.test(piece) && !refsIn(piece).some((ref) => asked.some((named) => named.number === ref.number))),
+    )
 }
 
 // “Yes” to “Merge PR #42?” approves exactly what the question named. An answer that is neither a clear yes nor its own
@@ -324,16 +390,12 @@ function answered(answer: string, question: string) {
   const asked = question.trim().replace(/\?$/, '.')
   const single = /^(?:merge|land|ship)\b/i.test(asked) && !/\?|\bor\b|\n|[.!]\s/i.test(asked) && refsIn(asked).length
   if (!single) return answer
-  if (agrees.test(answer) && staysYes(answer.replace(agrees, ''))) return asked + '\n' + answer.replace(agrees, '')
-  if (clauses(answer).some((clause) => refsIn(clause).length && asksToLand(clause))) return answer
-  return (
-    'Do not merge ' +
-    refsIn(asked)
-      .map((ref) => '#' + ref.number)
-      .join(' and ') +
-    '.\n' +
-    answer
-  )
+  const named = refsIn(asked)
+  if (agrees.test(answer) && staysYes(answer.replace(agrees, ''), named))
+    return asked + '\n' + answer.replace(agrees, '')
+  if (staysYes(answer, named) && clauses(answer).some((clause) => refsIn(clause).length && asksToLand(clause)))
+    return answer
+  return 'Do not merge ' + named.map((ref) => '#' + ref.number).join(' and ') + '.\n' + answer
 }
 
 // Rebuilt from stored events on every use, so cancelling, hiding or steering the
@@ -379,7 +441,11 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
     )
     .map((row) => ({
       position: Number(row.position),
-      text: row.question === null ? String(row.text) : answered(String(row.text), String(row.question)),
+      // A bare “no” or “don't” sent to working agents takes the request back. On a card it only answers that card.
+      text:
+        row.question === null
+          ? withoutPage(String(row.text)).replace(bareNo, 'Stop.')
+          : answered(withoutPage(String(row.text)), String(row.question)),
     }))
   const selected = owner.selected ? (JSON.parse(owner.selected) as { source?: string; url?: string }) : undefined
   const scope = mergeScope(
@@ -399,13 +465,17 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
     owner.position,
     current.id,
   )
-  for (const row of later)
-    for (const clause of clauses(String(row.text).replace(quotedWord, ' ')).filter(forbids)) {
-      const refs = heldBy(clause)
-      const settled = Number(row.position) < approvedAt
-      if (!refs.length && !settled) return
-      held.push(...refs.filter((ref) => !settled || !scope.refs.some((named) => same(named, ref))))
-    }
+  for (const row of later) {
+    const text = withoutPage(String(row.text)).replace(quotedWord, ' ')
+    const settled = Number(row.position) < approvedAt
+    const orders = clauses(text).filter(forbids).map(heldBy)
+    if (!settled && orders.some((refs) => !refs.length)) return
+    held.push(
+      ...[...orders.flat(), ...postponed(text)].filter(
+        (ref) => !settled || !scope.refs.some((named) => same(named, ref)),
+      ),
+    )
+  }
   for (const step of steps) {
     if (requestedReadOnlyScope(step)) return
     for (const clause of clauses(step).filter(refuses)) {
