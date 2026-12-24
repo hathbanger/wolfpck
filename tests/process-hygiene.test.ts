@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -8,6 +9,7 @@ import { tempDir } from './fixtures/pack.ts'
 
 const pack = '11111111-1111-4111-8111-111111111111', done = '22222222-2222-4222-8222-222222222222', live = '33333333-3333-4333-8333-333333333333'
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+const running = (pid: number) => /^[^Z]/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim())
 
 test('ps elapsed times parse to seconds', () => {
   assert.equal(seconds('05'), 5)
@@ -56,11 +58,11 @@ test('a background process outliving its finished task is stopped, and one from 
   }
   const stray = await pid(done), kept = await pid(live)
   t.after(() => { for (const p of [stray, kept]) try { process.kill(p, 'SIGKILL') } catch { /* gone */ } })
-  assert.doesNotThrow(() => process.kill(stray, 0))
+  assert.equal(running(stray), true)
   const swept = await sweepProcesses((_p, root) => root === live, { minAge: 0 })
   assert.deepEqual(swept.groups.map(g => g.root), [done])
   await sleep(300)
-  assert.throws(() => process.kill(stray, 0))
-  assert.doesNotThrow(() => process.kill(kept, 0))
+  assert.equal(running(stray), false)
+  assert.equal(running(kept), true)
   assert.deepEqual(trackedGroups().map(g => g.root), [live])
 })

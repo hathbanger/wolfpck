@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
-import { tmpdir } from 'node:os'
+import { oneDeviceTmp } from './fixtures/one-device.ts'
 
 function fixture(t: TestContext) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(),'audit-lifecycle-'))); const id = 'fixture'; const path = join(home,'.build','ephemeral',id)
+  const home = realpathSync(mkdtempSync(join(oneDeviceTmp(),'audit-lifecycle-'))); const id = 'fixture'; const path = join(home,'.build','ephemeral',id)
   const git = (...args:string[]) => execFileSync('git',['-C',home,...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
   t.after(()=>rmSync(home,{recursive:true,force:true}))
   git('init','-b','main'); writeFileSync(join(home,'source'),'retain me');git('add','source');git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-m','initial')

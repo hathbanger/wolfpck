@@ -2,11 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, realpathSync, writeFileSync, mkdirSync, symlinkSync, linkSync, lstatSync, readlinkSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { oneDeviceTmp } from './fixtures/one-device.ts'
 import { inspectFootprints } from '../runtime/workshop/worktree-footprint.ts'
 
 test('sample does not count shared files, follow dependencies, or traverse protected checkouts', async t => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'audit-footprint-')))
+  const home = realpathSync(mkdtempSync(join(oneDeviceTmp(), 'audit-footprint-')))
   t.after(() => rmSync(home, {recursive:true, force:true}))
   const candidate = join(home, 'candidate'); mkdirSync(candidate)
   const active = join(home,'active'); mkdirSync(active)
