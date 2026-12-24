@@ -113,6 +113,11 @@ export function commandSetupError(useWorkspace = false) {
   if (!hostExecutable(['/usr/bin/bwrap'])) return 'Install Bubblewrap at /usr/bin/bwrap to run commands on temporary Linux inputs.'
 }
 
+export function finishedElsewhere(command: string, result: { stdout: string; stderr: string; exitCode: number }) {
+  const [out, diag] = [result.stdout, result.stderr].map((text) => cleanCommandOutput([Buffer.from(text)]))
+  return { command, ...previewCommandOutput(out, diag, 6000, 1500), exitCode: result.exitCode }
+}
+
 export async function runCommand(
   command: string,
   args: string[],

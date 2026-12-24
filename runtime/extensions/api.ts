@@ -138,6 +138,10 @@ export type PeerTransport = {
 export type ServerCommand = (action: string, args: Record<string, unknown>) => Promise<unknown>
 export type ServerContext = ExtensionBase & { command: ServerCommand; publicUrl: () => string }
 
+/** A test or type check an agent asked for in the homebase. `excluded` means it may not read every file there. */
+export type RemoteCheck = { root: string; command: string; args: string[]; excluded: boolean }
+export type RemoteCheckResult = { exitCode: number; stdout: string; stderr: string; where: string }
+
 export type ExtensionDefinition = {
   tools?: Record<string, ExtensionTool>
   migrations?: readonly ExtensionMigration[]
@@ -146,6 +150,8 @@ export type ExtensionDefinition = {
   hooks?: {
     prompt?: (c: Principal, ctx: ExtensionBase & { p: Pack; facts: Readonly<Record<string, unknown>> }) => string | undefined
     ownerIntents?: readonly OwnerIntent[]
+    /** Run a check on another computer. Return undefined to run it here, which is also what happens on any error. */
+    check?: (request: RemoteCheck, ctx: ExtensionBase & { p: Pack; signal: AbortSignal }) => Promise<RemoteCheckResult | undefined>
     releaseTarget?: (ctx: ExtensionBase) => ReleaseTarget | undefined
     worker?: (ctx: ExtensionBase & { packs: () => ReadonlySet<Pack> }) => Worker
     roomVerifier?: (ctx: ExtensionBase & { publicUrl: () => string }) => AgentVerifier

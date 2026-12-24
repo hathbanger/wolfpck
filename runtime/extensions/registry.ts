@@ -6,7 +6,7 @@ import { z } from 'zod'
 import type { Pack } from '../store.ts'
 import type {
   AgentVerifier, ConnectorScope, DraftPublisher, ExtensionBase, ExtensionDefinition, ExtensionTool, OwnerIntent, PeerTransport,
-  PrincipalGrant, ReleaseTarget, ServerContext, Settings, Worker,
+  PrincipalGrant, ReleaseTarget, RemoteCheck, RemoteCheckResult, ServerContext, Settings, Worker,
 } from './api.ts'
 import { readManifest, resolveSettings, type ExtensionManifest } from './manifest.ts'
 import { installedStamp, readInstalled, versionDir } from './installed.ts'
@@ -287,6 +287,20 @@ export function startOwnerIntent(p: Pack, request: { thread: string; key: string
   const started = intent.start({ ...intent.extension.base, p }, request)
   if (!started) throw Error(intent.unavailable)
   return started
+}
+
+export async function remoteCheck(p: Pack, request: RemoteCheck, signal: AbortSignal): Promise<RemoteCheckResult | undefined> {
+  for (const e of enabledExtensions(p)) {
+    const check = e.definition.hooks?.check
+    if (!check) continue
+    try {
+      const result = await check(request, { ...e.base, p, signal })
+      if (result) return result
+    } catch {
+      signal.throwIfAborted()
+      e.base.log('check.local', { extension: e.manifest.id })
+    }
+  }
 }
 
 export function releaseTarget(p: Pack): ReleaseTarget | undefined {

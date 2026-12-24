@@ -193,6 +193,7 @@ They run once per Pack, when the extension is first used there. Write idempotent
 | --- | --- |
 | `prompt(c, ctx)` | Extra guidance in the agent's system prompt. |
 | `ownerIntents` | Owner messages the extension handles directly (`matches`, `start`, `adminOnly`, `unavailable`). |
+| `check(request, { p, signal })` | An agent's test or type check in the homebase (`root`, `command`, `args`). Return the exit code and output to run it on another computer, or `undefined` to run it here. Errors also run it here. |
 | `worker({ packs })` | A background loop with `tick()`, `close()` and `inFlight`. |
 | `releaseTarget()` | The repository, health URL, smoke URL and evidence tool that release goals verify. |
 | `roomVerifier({ publicUrl })` | Verifies outside agents' requests to group chat seats. Without one, seats use a per-seat agent key. |

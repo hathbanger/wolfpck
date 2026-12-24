@@ -4,7 +4,8 @@ import { recordConversationDelivery } from '../../conversation-work.ts'
 import { verifyDesktop } from '../desktop-proof.ts'
 import { homeSource } from '../coding/local.ts'
 import { checkProjectDirectoryScope } from '../github-repository.ts'
-import { gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
+import { finishedElsewhere,gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
+import { remoteCheck } from '../../extensions/registry.ts'
 import { isCheck,projectFiles,recordCheck } from '../check-receipts.ts'
 import { commandLogKind,type CommandLog } from '../command-output.ts'
 import { runTerminal,type TerminalInput } from '../terminal.ts'
@@ -492,7 +493,10 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       }) : ''
       const check = !patch && inv.c.actor === 'agent' && workspace && isCheck(inv.a.command,inv.a.args ?? []) ? workspace : undefined
       const before = check && await projectFiles(check,inv.signal)
-      const data = miss
+      const elsewhere = check && !inv.a.stdin
+        ? await remoteCheck(inv.p,{root:check.root,command:inv.a.command,args:inv.a.args ?? [],excluded:check.excluded.length>0},inv.signal)
+        : undefined
+      const data = elsewhere ? finishedElsewhere(inv.a.command,elsewhere) : miss
         ? {command:'git',stdout:'',stderr:scrub(miss.hint!),exitCode:1,truncated:false,log:undefined}
         : patch
         ? await runCommand('git',['apply','--recount','--whitespace=nowarn','-'],diff,inv.signal,[],workspace)
@@ -517,7 +521,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       if (data.exitCode !== 0 && !noMatches) inv.result.outcome = 'failed'
       inv.result.summary = miss ? miss.message : (patch ? (data.exitCode === 0 ? 'Applied the patch' : 'Patch failed')
         : noMatches ? 'rg found no matches' : inv.a.command+' exited with code '+data.exitCode)
-        +(workspace?' in '+basename(workspace.root):'')+(data.truncated?' · output truncated':'')
+        +(workspace?' in '+basename(workspace.root):'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':'')
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??
         [process.platform === 'linux' ? 'Linux system PATH' : 'Desktop PATH']
     }
