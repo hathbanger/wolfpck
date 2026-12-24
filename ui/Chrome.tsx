@@ -4,7 +4,6 @@ import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } f
 import {
   Archive,
   Check,
-  House,
   Ticket,
   Droplets,
   FolderOpen,
@@ -28,7 +27,7 @@ import {
   Pin,
   PinOff,
 } from 'lucide-react'
-import { PackIcon } from './PackIcon'
+import { DenIcon, PackIcon } from './PackIcon'
 import { LeftMenuResize, type LeftMenuSize } from './LeftMenuResize'
 import chiefPortrait from './chief-of-staff.jpg'
 import { VersionTag } from './VersionTag'
@@ -507,7 +506,7 @@ export function Rail({
                     aria-controls={listId}
                     onClick={() => updateDen(toggleSidebarDen(layout, den.id))}
                   >
-                    <House aria-hidden="true" />
+                    <DenIcon size={wide ? 16 : 20} />
                     <span className="rail-agent-name">{den.name}</span>
                   </button>
                   <div id={listId} className="rail-den-reveal" inert={den.collapsed}>
@@ -535,7 +534,7 @@ export function Rail({
             event.currentTarget.closest('details')?.querySelector('summary')?.focus()
             setDenName('')
           }}>
-            <House aria-hidden="true" />
+            <DenIcon />
             Add Den
           </button>}
           <button
@@ -649,7 +648,7 @@ export function Rail({
               ) : menu.moveToDen ? (
                 layout.dens.filter((den) => den.id !== denOf(subject.id)).map((den) => (
                   <button key={den.id} role="menuitem" onClick={() => choose(() => placeWolf(subject.id, den.id))}>
-                    <House /> {den.name}
+                    <DenIcon size={15} /> {den.name}
                   </button>
                 ))
               ) : (
@@ -670,7 +669,7 @@ export function Rail({
                     disabled={!layout.dens.some((den) => den.id !== denOf(subject.id))}
                     onClick={() => setMenu({ ...menu, moveToDen: true })}
                   >
-                    <House /> Move to Den
+                    <DenIcon size={15} /> Move to Den
                   </button>
                   {denOf(subject.id) !== null && (
                     <button role="menuitem" onClick={() => choose(() => placeWolf(subject.id, null))}>

@@ -648,6 +648,7 @@ button.identity,
   font-weight: 580;
   color: var(--ink);
 }
+.rail.rail-wide .rail-den .pack-symbol-tinted { order: 1; }
 .rail.rail-wide :is(.rail-den, .rail-councils > summary) svg {
   order: 1;
   width: 14px;

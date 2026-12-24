@@ -72,6 +72,17 @@ try {
   const card = page.locator('.rail-den-group').filter({has:page.locator('.rail-den[title="Exercise each customer journey."]')})
   await expect(card).toBeVisible({timeout:12000})
   await expect(card.locator('[data-rail-wolf]')).toHaveCount(2)
+  const icon = card.locator('.rail-den .pack-symbol-tinted')
+  await expect(icon).toBeVisible()
+  const mask = await icon.evaluate(node => getComputedStyle(node).maskImage.slice(5, -2))
+  assert.match(mask, /-gi-hut\.svg$/)
+  assert.ok(await page.evaluate(src => new Promise(done => {
+    const image = new Image()
+    image.onload = () => done(true)
+    image.onerror = () => done(false)
+    image.src = src
+  }), mask))
+  if (process.env.DEN_PROOF_SHOT) await page.screenshot({ path: process.env.DEN_PROOF_SHOT })
   await card.getByRole('button',{name:'Chat with Lens',exact:true}).click()
   assert.equal(db.prepare('select * from dens').all().length,1)
   assert.equal(db.prepare('select * from den_members').all().length,2)

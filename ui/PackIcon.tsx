@@ -26,3 +26,6 @@ export function PackIcon({
     />
   )
 }
+export function DenIcon({ size = 16 }: { size?: number }) {
+  return <PackIcon name="GiHut" size={size} color="currentColor" />
+}
