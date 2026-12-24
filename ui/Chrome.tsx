@@ -14,7 +14,6 @@ import {
   Plus,
   Settings2,
   UsersRound,
-  MessageSquarePlus,
   Landmark,
   Mic,
   UserRoundPlus,
@@ -279,7 +278,6 @@ export function Rail({
   const councils = currentPackCouncilSittings(data?.pack.id, pack, data?.councils)
   const groupChats = sidebarGroupChats(data, pack, agents, page === 'Chats' ? thread : undefined)
   const groupChatListId = useId()
-  const groupChatReasonId = useId()
   const [collapsedGroupPacks, setCollapsedGroupPacks] = useState(() => new Set<string>())
   const groupsExpanded = !collapsedGroupPacks.has(pack)
   function toggleGroupChats(expanded: boolean) {
@@ -448,21 +446,7 @@ export function Rail({
               <span className="rail-group-loading-bars" aria-hidden="true" />
             </div>
           </div>
-        ) : !groupChats.length ? (
-          <div className="rail-den-group">
-            <button type="button" className="rail-den rail-group-action" disabled={!canCreateGroup}
-              aria-label="New group chat" title="New group chat"
-              aria-describedby={canCreateGroup ? undefined : groupChatReasonId}
-              onClick={() => {
-                toggleGroupChats(true)
-                modal('Create group')
-              }}>
-              <MessageSquarePlus aria-hidden="true" />
-              <span>{wide ? 'New group chat' : 'New chat'}</span>
-            </button>
-            {!canCreateGroup && <p id={groupChatReasonId} className="rail-group-status">{groupChatRequirement}</p>}
-          </div>
-        ) : (
+        ) : groupChats.length > 0 && (
           <div className="rail-den-group">
             <button type="button" className="rail-den rail-group-action rail-group-toggle" aria-label="Group chats" title="Group chats" aria-expanded={groupsExpanded}
               aria-controls={groupChatListId}
@@ -557,7 +541,11 @@ export function Rail({
           <button
             disabled={!canCreateGroup}
             aria-description={groupsReady && !canCreateGroup ? groupChatRequirement : undefined}
-            onClick={() => modal('Create group')}
+            title={groupsReady && !canCreateGroup ? groupChatRequirement : undefined}
+            onClick={() => {
+              toggleGroupChats(true)
+              modal('Create group')
+            }}
           >
             <UsersRound />
             New group chat
