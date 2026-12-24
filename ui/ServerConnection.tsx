@@ -77,13 +77,23 @@ export function ServerConnectionGate({ children }: { children: ReactNode }) {
 }
 
 const descriptions: Record<ConnectionStatus['state'], string> = {
-  embedded: 'Using the server on this Mac.',
-  managed: 'The server is configured by your launch environment.',
-  connecting: 'Connecting to your paired server…',
-  connected: 'Connected with an ordinary device credential. Desktop control operations are unavailable.',
-  offline: 'Server offline. Wolfpack will retry without starting an embedded server.',
-  pairing: 'Pair this desktop again with a fresh code from the server.',
+  embedded: 'Using the Wolfpack server running on this Mac.',
+  managed: 'Connected through your launch environment.',
+  connecting: 'Connecting to your paired Wolfpack server…',
+  connected: 'Connected to your Wolfpack server.',
+  offline: 'Server offline. Retrying automatically without starting a separate local server.',
+  pairing: 'Pair this device with a one-time code from your Wolfpack server.',
 }
+
+const stateLabels: Record<ConnectionStatus['state'], string> = {
+  embedded: 'Local',
+  managed: 'Managed',
+  connecting: 'Connecting',
+  connected: 'Connected',
+  offline: 'Offline',
+  pairing: 'Needs pairing',
+}
+
 export function ServerConnection() {
   const { state, url, role } = useConnection()
   const [address, setAddress] = useState(url ?? '')
@@ -102,32 +112,98 @@ export function ServerConnection() {
   }
   function pair(e: FormEvent) {
     e.preventDefault()
-    void submit(() => api.pairServer!(browser ? location.origin : address, code))
+    void submit(() => api.pairServer!(browser ? location.origin : address, code.trim().toUpperCase()))
   }
+
+  const pairForm = (
+    <form className="server-pair-form" onSubmit={pair}>
+      <p className="server-pair-hint">
+        Generate a one-time code on your Mac with <code>wolfpackctl pair</code> (or <code>node server/ctl.ts pair --role admin</code>).
+      </p>
+      {!browser && (
+        <label>
+          Server URL
+          <input
+            required
+            autoComplete="off"
+            type="url"
+            placeholder="https://your-mac.ts.net:4318"
+            value={address}
+            onChange={e => setAddress(e.target.value)}
+            disabled={busy}
+          />
+        </label>
+      )}
+      <label>
+        Pairing code
+        <input
+          className="server-code-input"
+          required
+          autoComplete="one-time-code"
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+          type="text"
+          inputMode="text"
+          placeholder="ABCD-1234"
+          maxLength={9}
+          value={code}
+          onChange={e => setCode(e.target.value.toUpperCase())}
+          disabled={busy}
+        />
+      </label>
+      <Button type="submit" variant="default" disabled={busy}>Pair server</Button>
+    </form>
+  )
+
   return <section className="server-connection" aria-label="Server connection">
-    <h2>Server connection</h2>
-    <p role="status">{browser && state === 'pairing' ? 'Pair this browser with a one-time code from the server.' : descriptions[state]}</p>
-    {state === 'connected' && role && <p>Device role {role}</p>}
-    {browser && state === 'connected' && api.addPasskey && passkeysAvailable() && <>
-      <Button type="button" disabled={busy} onClick={() => {
-        const name = window.prompt('Name this passkey', /iPhone|iPad|Android/.test(navigator.userAgent) ? 'My phone' : 'This browser')
-        if (name !== null) void submit(async () => { await api.addPasskey!(name.trim() || 'Passkey'); setAdded('Passkey added. Next time, sign in with it instead of a pairing code.') })
-      }}>Add a passkey for this device</Button>
-      {added && <p role="status">{added}</p>}
-    </>}
-    {url && <p className="server-address">{url}</p>}
+    <div className="server-connection-header">
+      <h2>Server connection</h2>
+      <span className={`server-state-pill state-${state}`}>{stateLabels[state]}</span>
+    </div>
+    <p className="server-connection-summary" role="status">
+      {browser && state === 'pairing' ? 'Pair this browser with a one-time code from your Wolfpack server.' : descriptions[state]}
+    </p>
+    {(url || (state === 'connected' && role)) && (
+      <dl className="server-meta">
+        {url && <>
+          <dt>Server</dt>
+          <dd className="server-address">{url}</dd>
+        </>}
+        {state === 'connected' && role && <>
+          <dt>Device role</dt>
+          <dd className="server-role">{role}</dd>
+        </>}
+      </dl>
+    )}
+    {browser && state === 'connected' && api.addPasskey && passkeysAvailable() && (
+      <div className="server-passkey-row">
+        <Button type="button" variant="default" disabled={busy} onClick={() => {
+          const name = window.prompt('Name this passkey', /iPhone|iPad|Android/.test(navigator.userAgent) ? 'My iPhone' : 'This browser')
+          if (name !== null) void submit(async () => { await api.addPasskey!(name.trim() || 'Passkey'); setAdded('Passkey added. Next time, sign in with Face ID or Touch ID instead of a pairing code.') })
+        }}>Add a passkey for this device</Button>
+        <p className="server-passkey-hint">Sign in next time with one-tap Face ID or Touch ID without needing a new code.</p>
+        {added && <p role="status">{added}</p>}
+      </div>
+    )}
     {state !== 'managed' && <>
-      {state !== 'connecting' && <form onSubmit={pair}>
-        <p>Run <code>wolfpackctl pair</code> on the server to get a one-time code.</p>
-        {!browser && <label>Server URL<input required autoComplete="off" type="url" placeholder="https://wolfpack.example.com" value={address} onChange={e => setAddress(e.target.value)} disabled={busy} /></label>}
-        <label>Pairing code<input required autoComplete="off" spellCheck={false} type="password" maxLength={9} value={code} onChange={e => setCode(e.target.value)} disabled={busy} /></label>
-        <Button type="submit" disabled={busy}>Pair server</Button>
-      </form>}
-      {browser && api.passkeySignIn && state !== 'connected' && state !== 'connecting' && (passkeysAvailable()
-        ? <Button type="button" disabled={busy} onClick={() => void submit(() => api.passkeySignIn!())}>Sign in with a passkey</Button>
-        : passkeyAddress() && <p>To sign in with a passkey, open <a href={passkeyAddress()!}>this page on localhost</a>.</p>)}
+      {browser && api.passkeySignIn && state !== 'connected' && state !== 'connecting' && (
+        <div className="server-passkey-signin">
+          {passkeysAvailable()
+            ? <Button type="button" variant="default" disabled={busy} onClick={() => void submit(() => api.passkeySignIn!())}>Sign in with a passkey</Button>
+            : passkeyAddress() && <p>To sign in with a passkey, open <a href={passkeyAddress()!}>this page on localhost</a>.</p>}
+        </div>
+      )}
+      {state !== 'connecting' && (
+        state === 'connected'
+          ? <details className="server-repair">
+              <summary>Pair with a new code</summary>
+              {pairForm}
+            </details>
+          : pairForm
+      )}
       {api.useEmbedded && state !== 'embedded' && <Button type="button" disabled={busy} onClick={() => void submit(() => api.useEmbedded!())}>Use embedded server</Button>}
     </>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p className="server-connection-error" role="alert">{error}</p>}
   </section>
 }

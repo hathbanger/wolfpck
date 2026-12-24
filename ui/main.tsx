@@ -28,6 +28,7 @@ import { useComposerDraft } from './app/useComposerDraft'
 import { usePackSnapshot } from './app/usePackSnapshot'
 import { useFirstRun } from './app/useFirstRun'
 import { useMenus } from './app/useMenus'
+import { usePhoneMenu } from './app/usePhoneMenu'
 import { useProjectChoice } from './app/useProjectChoice'
 import { useNavigation } from './app/useNavigation'
 import { useWolfChat } from './app/useWolfChat'
@@ -91,6 +92,7 @@ function App() {
   const feed = usePackSnapshot({ shell })
   const setup = useFirstRun({ shell })
   const menus = useMenus()
+  const phoneMenu = usePhoneMenu()
   const project = useProjectChoice()
   const navigation = useNavigation({ shell, builders, overlays, view, compose, feed, project })
   const wolfChat = useWolfChat({ shell, view, navigation })
@@ -146,8 +148,9 @@ function App() {
     <>
     {connecting && <ConnectModel model={onboard?.stage === 'connect' ? onboard.model : undefined} recheck={() => setOnboardCheck(value => value + 1)} />}
     <OpenItemContext.Provider value={page==='Chats' && agent && !ch?.peer && !group && !details ? apps.openItem : null}>
-    <div className={onboard?.stage === 'alpha' ? 'pack-shell onboarding-focus' : 'pack-shell'} data-pack-chat={packChat || undefined}
+    <div className={onboard?.stage === 'alpha' ? 'pack-shell onboarding-focus' : 'pack-shell'} data-pack-chat={packChat || undefined} data-mobile-nav-open={phoneMenu.open || undefined} onClick={phoneMenu.choose}
       style={{...(onboard?.stage === 'alpha' ? {} : leftMenus.style), ...packColorStyle(packColor), ...(packChat ? packChatStyle(packColor) : {})}} inert={connecting}>
+      {phoneMenu.open && <button type="button" className="mobile-nav-backdrop" aria-label="Close navigation" onClick={phoneMenu.close} />}
       <PackSwitcher shell={shell} gate={gate} menus={menus} navigation={navigation} links={links} packList={packList} arrival={arrival} />
     <div className={details || councilPanelOpen || groupPanelOpen || apps.current?.placement==='side' ? 'app with-details' : 'app'} ref={appRoot}>
       <PackRail shell={shell} pins={pins} issues={issues} overlays={overlays} menus={menus} navigation={navigation} wolfChat={wolfChat} attachments={attachments} commands={commands} actions={actions} paging={paging} />
@@ -160,7 +163,7 @@ function App() {
           const saved=await act('packIcon',{pack:pickerPack,icon});if(saved)await directory();return !!saved
         }}/></React.Suspense>}
       <main>
-        <TitleBar shell={shell} view={view} navigation={navigation} links={links} sittings={sittings} room={room} visiting={visiting} models={models} presentation={presentation} />
+        <TitleBar shell={shell} view={view} navigation={navigation} links={links} sittings={sittings} room={room} visiting={visiting} models={models} presentation={presentation} phoneMenu={phoneMenu} />
         <CouncilHeader shell={shell} overlays={overlays} compose={compose} navigation={navigation} actions={actions} sittings={sittings} />
         <PackNotices shell={shell} compose={compose} feed={feed} navigation={navigation} actions={actions} sender={sender} presentation={presentation} />
         {(pack === commandCenterPack && !centerAccess.chief) || (page === 'Command Center' && !centerAccess.home) ? null :

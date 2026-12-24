@@ -1,26 +1,148 @@
 .connection-recovery {
   margin: auto;
-  max-width: 32rem;
-  padding: 4rem 1.5rem 2rem;
+  max-width: 30rem;
+  padding: max(2.5rem, env(safe-area-inset-top) + 1.5rem) 1.25rem 2rem;
   overflow: auto;
   max-height: 100vh;
 }
 .server-connection {
   margin-block: 1.25rem;
   text-align: left;
+  display: grid;
+  gap: .85rem;
 }
-.server-connection form, .server-connection label {
+.server-connection-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.server-connection-header h2 {
+  margin: 0;
+}
+.server-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .2rem .6rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.server-state-pill::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--quiet);
+}
+.server-state-pill.state-connected::before,
+.server-state-pill.state-embedded::before,
+.server-state-pill.state-managed::before {
+  background: #2f9e44;
+}
+.server-state-pill.state-connecting::before,
+.server-state-pill.state-pairing::before {
+  background: #d97706;
+}
+.server-state-pill.state-offline::before {
+  background: #dc2626;
+}
+.server-connection-summary {
+  margin: 0;
+  color: var(--quiet);
+  line-height: 1.45;
+}
+.server-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .35rem .85rem;
+  margin: 0;
+  padding: .7rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.server-meta dt {
+  color: var(--quiet);
+  margin: 0;
+}
+.server-meta dd {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 500;
+}
+.server-role {
+  text-transform: capitalize;
+}
+.server-passkey-row {
+  display: grid;
+  gap: .4rem;
+  justify-items: start;
+}
+.server-passkey-hint,
+.server-pair-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--quiet);
+  line-height: 1.45;
+}
+.server-passkey-signin {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.server-connection form,
+.server-connection label {
   display: grid;
   gap: .4rem;
 }
 .server-connection form {
-  gap: .65rem;
-  margin-block: .75rem;
+  gap: .75rem;
+  margin-block: .25rem;
   justify-items: start;
 }
 .server-connection label {
   width: min(100%, 25rem);
+  font-size: 13px;
+  font-weight: 500;
+}
+.server-connection input {
+  min-height: 44px;
+  padding: .5rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface, transparent);
+  color: var(--ink);
+  font-size: 16px;
+}
+.server-code-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.server-repair {
+  padding-top: .25rem;
+}
+.server-repair > summary {
+  cursor: pointer;
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 500;
+  user-select: none;
+}
+.server-repair > summary:hover {
+  color: var(--ink);
 }
 .server-address {
   overflow-wrap: anywhere;
+}
+.server-connection-error {
+  margin: 0;
+  color: #dc2626;
+  font-size: 13px;
 }

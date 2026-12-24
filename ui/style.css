@@ -92,6 +92,7 @@ button svg,
 .app {
   position: relative;
   height: 100vh;
+  height: 100dvh;
   display: grid;
   --rail-width: 78px;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
@@ -110,7 +111,7 @@ button svg,
   display: flex;
   align-items: center;
   flex-direction: column;
-  padding: 0 9px 16px;
+  padding: 0 9px max(16px, env(safe-area-inset-bottom));
   gap: 5px;
 }
 .traffic-space {
@@ -1173,6 +1174,7 @@ button.identity,
   flex: none;
   flex-direction: column;
   margin-top: 10px;
+  padding-bottom: env(safe-area-inset-bottom);
   position: relative;
 }
 .chat-footer-rows {

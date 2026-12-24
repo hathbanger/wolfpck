@@ -37,7 +37,7 @@ declare global {
 const bridge = window.wolfpack as Window['wolfpack'] | undefined
 export const browser = !bridge
 export const serverUnreachableMessage = 'The server did not respond. Check the connection before retrying the action.'
-const session = browserSession('wolfpack.browser-device.v1')
+const session = browserSession('wolfpack.browser-device.v1', true)
 if (!browser || !window.isSecureContext) session.forget()
 
 async function request(path: `/v1/${string}`, body?: Row, signal?: AbortSignal) {

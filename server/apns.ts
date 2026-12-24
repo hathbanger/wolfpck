@@ -146,8 +146,10 @@ export function pushPayload(destination: Destination, avatarAllowed = false) {
 function provider(dir: string, connectTo: (authority: string) => ClientHttp2Session) {
   const config = join(dir, 'apns.json')
   if (!existsSync(config)) return
-  const { teamId, keyId } = JSON.parse(readFileSync(config, 'utf8'))
+  const { teamId, keyId, topic: configuredTopic } = JSON.parse(readFileSync(config, 'utf8'))
   if (!/^[A-Z0-9]{10}$/.test(teamId) || !/^[A-Z0-9]{10}$/.test(keyId)) throw Error('Invalid APNs key or team ID')
+  const apnsTopic = configuredTopic === undefined ? topic : configuredTopic
+  if (typeof apnsTopic !== 'string' || !/^[A-Za-z0-9.-]{3,155}$/.test(apnsTopic)) throw Error('Invalid APNs topic')
   const path = join(dir, 'apns-key.p8')
   if ((statSync(path).mode & 0o077) !== 0) throw Error('APNs key permissions must be private')
   const key = createPrivateKey(readFileSync(path))
@@ -179,7 +181,7 @@ function provider(dir: string, connectTo: (authority: string) => ClientHttp2Sess
       return new Promise<number>((resolve, reject) => {
         const request = session(registration.environment).request({
           ':method': 'POST', ':path': '/3/device/' + registration.token,
-          authorization: 'bearer ' + jwt(), 'apns-topic': topic, 'apns-push-type': 'alert',
+          authorization: 'bearer ' + jwt(), 'apns-topic': apnsTopic, 'apns-push-type': 'alert',
           'apns-collapse-id': payload.collapse, 'apns-expiration': String(Math.floor(Date.now() / 1000) + lifetimeSeconds),
           'content-type': 'application/json',
         })

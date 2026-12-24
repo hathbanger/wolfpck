@@ -357,7 +357,7 @@ export function AgentDetails({
           provider={current.provider}
         />
         <section>
-          <h4>Connections</h4>
+          <h4>Model &amp; grants</h4>
           <dl>
             <dt>Personal chat</dt>
             <dd>

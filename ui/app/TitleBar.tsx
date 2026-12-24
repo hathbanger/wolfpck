@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, Cpu, Folder, Landmark, PanelRight, Wrench } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Cpu, Folder, Landmark, Menu, PanelRight, Wrench } from 'lucide-react'
 import { GroupChatIcon } from '../GroupChatIcon'
 import { Face } from '../Chrome'
 import { Button } from '../Button'
@@ -24,6 +24,7 @@ export function TitleBar({
   visiting,
   models,
   presentation,
+  phoneMenu,
 }: {
   shell: ShellState
   view: TranscriptViewState
@@ -34,6 +35,7 @@ export function TitleBar({
   visiting: VisitsState
   models: ConversationModelState
   presentation: PackPresentationState
+  phoneMenu: { open: boolean; toggle: () => void }
 }) {
   const { agent, page, data, council, inspected, ch, pack, group, thread } = shell
   const { selectInspection } = view
@@ -47,6 +49,15 @@ export function TitleBar({
   return (
     (!desktopNotifications || returnToChief) && (
       <header className="titlebar">
+        <button
+          type="button"
+          className="mobile-nav-trigger"
+          aria-label={phoneMenu.open ? 'Close Packs and wolves' : 'Open Packs and wolves'}
+          aria-expanded={phoneMenu.open}
+          onClick={phoneMenu.toggle}
+        >
+          <Menu size={18} aria-hidden="true" />
+        </button>
         {(groupRoom || agent) && page === 'Chats' && <h1 className="sr-only">{groupRoom?.title ?? name}</h1>}
         {!desktopNotifications && (
           <div className={data?.workshop ? 'pack-title workshop-title' : 'pack-title'}>

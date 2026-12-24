@@ -64,43 +64,64 @@ export async function registerPasskey(authorization: string, name: string, role?
   return post('/v1/passkeys/register/verify', { flow, response: asJson(credential) }, headers)
 }
 
-// One tab's device session. Access tokens expire after minutes; the refresh token rotates on every use.
-// Concurrent requests that see an expired token share one refresh.
-export function browserSession(key: string) {
+// One tab's device session. With `keep`, the browser's tabs and its Home Screen app share it and it survives iOS closing them.
+// Access tokens expire after minutes. The refresh token rotates on every use, and the server revokes a device
+// that sends a spent one, so requests in a tab share one refresh and tabs take turns through a lock.
+export function browserSession(key: string, keep = false) {
+  const stores = keep ? (['localStorage', 'sessionStorage'] as const) : (['sessionStorage'] as const)
   const read = (): SessionTokens | null => {
-    try {
-      const raw = sessionStorage.getItem(key)
-      if (!raw) return null
-      if (!raw.startsWith('{')) return credentialPattern.test(raw) ? { access: raw } : null
-      const parsed = JSON.parse(raw)
-      return typeof parsed.access === 'string' ? parsed : null
-    } catch { return null }
+    for (const store of stores)
+      try {
+        const raw = globalThis[store].getItem(key)
+        if (!raw) continue
+        if (!raw.startsWith('{')) return credentialPattern.test(raw) ? { access: raw } : null
+        const parsed = JSON.parse(raw)
+        return typeof parsed.access === 'string' ? parsed : null
+      } catch {}
+    return null
   }
   let tokens = read()
   let refreshing: Promise<boolean> | null = null
   const save = (next: SessionTokens | null) => {
     tokens = next
-    try { next ? sessionStorage.setItem(key, JSON.stringify(next)) : sessionStorage.removeItem(key) } catch {}
+    let saved = false
+    for (const store of stores)
+      try {
+        if (!next || saved) globalThis[store].removeItem(key)
+        else {
+          globalThis[store].setItem(key, JSON.stringify(next))
+          saved = true
+        }
+      } catch {}
   }
+  // Another tab may have renewed the session since this one read it.
+  const adoptNewer = (spent: string) => {
+    const latest = read()
+    if (!latest || latest.access === spent) return false
+    tokens = latest
+    return true
+  }
+  const takeTurn = <T,>(run: () => Promise<T>): Promise<T> =>
+    typeof navigator !== 'undefined' && navigator.locks
+      ? (navigator.locks.request(key + '.refresh', run) as Promise<T>)
+      : run()
   const refresh = (spent: string) => {
     if (tokens && tokens.access !== spent) return Promise.resolve(true)
-    const token = tokens?.refresh
-    if (!token) return Promise.resolve(false)
-    refreshing ??= (async () => {
-      try {
-        const response = await fetch('/v1/devices/refresh', {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refresh: token }),
-          mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
-        })
-        if (response.status === 401) { if (tokens?.refresh === token) save(null); return false }
-        if (!response.ok) return false
-        const next = await response.json()
-        if (typeof next.access !== 'string' || typeof next.refresh !== 'string') return false
-        save({ access: next.access, refresh: next.refresh })
-        return true
-      } catch { return false }
-      finally { refreshing = null }
-    })()
+    refreshing ??= takeTurn(async () => {
+      if (adoptNewer(spent)) return true
+      const token = tokens?.refresh
+      if (!token) return false
+      const response = await fetch('/v1/devices/refresh', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refresh: token }),
+        mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store',
+      })
+      if (response.status === 401) { if (tokens?.refresh === token) save(null); return false }
+      if (!response.ok) return false
+      const next = await response.json()
+      if (typeof next.access !== 'string' || typeof next.refresh !== 'string') return false
+      save({ access: next.access, refresh: next.refresh })
+      return true
+    }).catch(() => false).finally(() => { refreshing = null })
     return refreshing
   }
   return {
@@ -120,6 +141,7 @@ export function browserSession(key: string) {
         if (response.status !== 401 || !access) return response
         const error = (await response.clone().json().catch(() => ({}))).error
         if (!retried && error === 'token_expired' && await refresh(access)) continue
+        if (!retried && error !== 'token_expired' && adoptNewer(access)) continue
         if (tokens?.access === access) save(null)
         return response
       }
