@@ -1,3 +1,4 @@
+import { KitError } from '../toolkit/contracts.ts'
 import { subscriptionBindingReady } from '../subscription-recovery.ts'
 import { failWorkWatchDelivery } from '../work-watches.ts'
 import { slackChannelTask } from '../slack-channel.ts'
@@ -21,6 +22,21 @@ import { nativeTurn } from '../codex-turn.ts'
 import { claudeCodeReply } from '../claude-code.ts'
 import type { Turn, TurnSelection } from './plan.ts'
 import { ReviewHeadChanged } from './review-head.ts'
+
+// The shortcut can lose a race with a watch or a GitHub read. The agent then takes the request like any other.
+async function quickMerge(p: Turn['p'], t: Turn['t'], signal: AbortSignal) {
+  try {
+    return await requestOwnerWatchMerge(p, t, signal)
+  } catch (e) {
+    if (
+      signal.aborted ||
+      !(e instanceof KitError) ||
+      e.outcome !== 'stale' ||
+      !e.message.startsWith('The PR watch changed')
+    )
+      throw e
+  }
+}
 
 export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
   const { engine, controller, p, t } = turn
@@ -132,8 +148,7 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
   }
   const buildChat = issueBuilderChatContext(p, t.id)
   const selectedReview = workshopOf(p) === p && reviewForTask(p, t.id)
-  const mergeReply =
-    !planAssignment && !selectedReview && !buildChat && (await requestOwnerWatchMerge(p, t, controller.signal))
+  const mergeReply = !planAssignment && !selectedReview && !buildChat && (await quickMerge(p, t, controller.signal))
   if (mergeReply) {
     p.tx(() => {
       p.guard(t)

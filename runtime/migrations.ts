@@ -41,6 +41,15 @@ export const migrations: Record<string, Migration> = {
         at integer not null, outcome text, primary key(task,epoch))`)
     },
   },
+  'self-continuations': {
+    up(p) {
+      p.db.exec(`create table self_continuations(task text not null references tasks, epoch integer not null, root text not null references roots,
+        kind text not null, at integer not null, primary key(task,epoch))`)
+      p.db.exec('create index self_continuations_root on self_continuations(root)')
+      p.db.exec('create table terminal_commands(invocation text primary key, root text not null, digest text not null, at integer not null)')
+      p.db.exec('create index terminal_commands_root on terminal_commands(root,digest)')
+    },
+  },
   'source-birth-identity': {
     up(p) {
       p.db.exec('alter table kit_sources add column birth text')

@@ -9,7 +9,7 @@ import { Engine } from '../runtime/engine.ts'
 import { Pack } from '../runtime/store.ts'
 import { packQuery, packSchema } from '../runtime/pack-query.ts'
 
-test('Engine goal turn rejects a worker claim, blocks visibly without a watch and closes on new scoped evidence after reopen', async t=>{
+test('Engine goal turn rejects a worker claim, goes back for its own evidence without a watch and closes on new scoped evidence after reopen', async t=>{
   const dir = mkdtempSync(join(tmpdir(),'owner-goal-assessment-')), packId = randomUUID()
   let p = new Pack(dir,packId,'Goal assessment')
   t.after(()=>{p.db.close();rmSync(dir,{recursive:true,force:true})})
@@ -65,9 +65,8 @@ test('Engine goal turn rejects a worker claim, blocks visibly without a watch an
   turn++
   await run()
   assert.equal(assessments,1)
-  assert.equal(p.one('select state from tasks where id=?',goal).state,'blocked')
+  assert.equal(p.one('select state from tasks where id=?',goal).state,'queued')
   assert.equal(goalForTask(p,goal)?.state,'waiting')
-  assert.equal(p.claim(),undefined)
   p.db.close();p = new Pack(dir,packId)
   const key = randomUUID()
   assert.equal(continueOwnerGoal(p,thread,goal,key,'Use a read of actual task rows, not a literal.'),goal)
@@ -76,7 +75,7 @@ test('Engine goal turn rejects a worker claim, blocks visibly without a watch an
   await run()
   assert.equal(assessments,2)
   assert.equal(workers,2)
-  assert.equal(p.one('select count(*) n from durable_goal_wakes where task=?',goal).n,1)
+  assert.equal(p.one('select count(*) n from durable_goal_wakes where task=?',goal).n,2)
   assert.equal(goalForTask(p,goal)?.state,'done')
   assert.equal(p.one('select state from tasks where id=?',goal).state,'completed')
   assert.equal(p.claim(),undefined)

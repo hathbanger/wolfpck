@@ -8,6 +8,7 @@ import { gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
 import { isCheck,projectFiles,recordCheck } from '../check-receipts.ts'
 import { commandLogKind,type CommandLog } from '../command-output.ts'
 import { runTerminal,type TerminalInput } from '../terminal.ts'
+import { noteTerminalCommand,repeatsCutOffCommand } from '../../self-continue.ts'
 import { lookupPeopleBindings } from '../../people.ts'
 import { chromeObservation as chromeObservationSchema,nativeWindowImage,nativeWindowObservation } from '../contracts.ts'
 import { basename,join,relative } from 'node:path'
@@ -39,6 +40,9 @@ import { access,running,broker,ownerRequest,requireDesktopProof,scrubWindowView,
 export async function computerTerminalTool(inv: InvokeState): Promise<void> {
       const t = inv.tool as "computer.terminal" | import("../contracts.ts").ExtensionToolId
       ownerRequest(inv.p,inv.c,'Ask for the command in your personal chat with this agent.')
+      if (repeatsCutOffCommand(inv.p,inv.c.root,inv.a))
+        throw new KitError('denied','This command was cut off earlier and may have worked. Inspect what it changes with another command or tool first, then repeat it only if it did not happen.')
+      noteTerminalCommand(inv.p,inv.key,inv.c.root,inv.a)
       const reply = await runTerminal({...(inv.a as TerminalInput), cwd:(inv.a as TerminalInput).cwd ?? storedWorkspace(inv.p).homebase ?? undefined}, inv.signal, undefined, {pack:inv.p.id, root:inv.c.root})
       inv.signal.throwIfAborted()
       access(inv.p,inv.c,t)

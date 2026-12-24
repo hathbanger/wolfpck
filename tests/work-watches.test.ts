@@ -450,7 +450,7 @@ test('identical GitHub reads and restart leave a work watch idle until a verifie
 })
 
 test('a watch receipt wakes the original owner goal once across restart; a verdict still needs current evidence', async t => {
-  const {registerOwnerGoal,finishOwnerGoalTurn,goalForTask,signalOwnerGoal} = await import('../runtime/durable-goals.ts')
+  const {registerOwnerGoal,finishOwnerGoalTurn,goalForTask,signalOwnerGoal,selfCheckLimit} = await import('../runtime/durable-goals.ts')
   const dir = mkdtempSync(join(tmpdir(),'owner-goal-wakeup-')), packId = randomUUID()
   let pack = new Pack(dir, packId, 'Owner Goal')
   t.after(() => { pack.db.close(); rmSync(dir,{recursive:true,force:true}) })
@@ -510,6 +510,11 @@ test('a watch receipt wakes the original owner goal once across restart; a verdi
   assert.equal(pack.one("select count(*) n from events where task=? and kind='goal_evidence'",id).n,1)
   assert.equal(goalForTask(pack,id)?.state,'waiting')
   pack.tx(() => pack.finish(resumed,finishOwnerGoalTurn(pack,id)))
+  for (let i=0;i<selfCheckLimit;i++) {
+    const check = pack.claim()!
+    assert.equal(check.id,id)
+    pack.tx(() => pack.finish(check,finishOwnerGoalTurn(pack,id)))
+  }
   assert.equal(pack.one('select state from tasks where id=?',id).state,'blocked')
   assert.equal(pack.claim(),undefined)
 })

@@ -52,7 +52,7 @@ test('branch pause fences a running attempt, preserves sibling work and admits a
 })
 
 test('receiving a tracked teammate result wakes the original goal once without treating it as completion', async t => {
-  const {registerOwnerGoal,finishOwnerGoalTurn,goalForTask} = await import('../runtime/durable-goals.ts')
+  const {registerOwnerGoal,finishOwnerGoalTurn,goalForTask,selfCheckLimit} = await import('../runtime/durable-goals.ts')
   const dir = mkdtempSync(join(tmpdir(),'wp-goal-receipt-')), packId = crypto.randomUUID()
   let p = new Pack(dir, packId, 'Goal receipt fixture')
   t.after(() => { p.db.close(); rmSync(dir,{recursive:true,force:true}) })
@@ -87,5 +87,11 @@ test('receiving a tracked teammate result wakes the original goal once without t
   assert.equal(goalForTask(p,id)?.state,'waiting')
   assert.equal(p.one('select count(*) n from durable_goal_wakes where task=?',id).n,1)
   p.tx(() => p.finish(resumed,finishOwnerGoalTurn(p,id)))
+  for (let i = 0; i < selfCheckLimit; i++) {
+    const check = p.claim()!
+    assert.equal(check.id,id)
+    p.tx(() => p.finish(check,finishOwnerGoalTurn(p,id)))
+  }
   assert.equal(p.claim(),undefined)
+  assert.equal(p.one('select state from tasks where id=?',id).state,'blocked')
 })

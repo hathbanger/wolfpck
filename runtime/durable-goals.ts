@@ -170,6 +170,23 @@ const liveProducer = `(
     where l.task=t.id and w.status!='done' and r.stopped=0 and r.thread=t.thread and r.member=t.owner)
 )`
 
+const selfChecking = `exists(select 1 from durable_goal_wakes w where w.task=t.id and w.consumed=0 and w.receipt like 'self-check:%')`
+
+// Before a goal waits on a person, its own agent gets two turns to produce the missing evidence.
+export const selfCheckLimit = 2
+export const selfCheckNote = 'Your goal is not verified yet and nothing is running that would prove it. Get the evidence yourself: '
+  + 'run the check, read the destination, or start a work.watch if the result needs time. Then cite the receipts. '
+  + 'If a criterion cannot be met or checked from here, say which one and why. Do not ask the owner to supply evidence you can read.'
+
+function selfCheck(p:Pack, task:string) {
+  // Only the owner writing again earns new turns. A teammate's reply or a watch does not, or two agents could keep a goal alive.
+  const used = p.one(`select count(*) n from durable_goal_wakes w where w.task=? and w.receipt like 'self-check:%'
+    and w.rowid>coalesce((select max(o.rowid) from durable_goal_wakes o join commands c on c.id=o.receipt where o.task=w.task),0)`,task).n
+  if (used>=selfCheckLimit) return false
+  const total = p.one("select count(*) n from durable_goal_wakes where task=? and receipt like 'self-check:%'",task).n
+  return !!signalOwnerGoal(p,task,'self-check:'+total,selfCheckNote)
+}
+
 function blockForEvidence(p:Pack, task:string, thread:string, epoch:number) {
   p.event(thread,task,'system','goal_wait_blocked',{epoch})
   p.event(thread,task,'system','error',{text:'Goal not yet verified, and no active evidence producer remains. '
@@ -181,7 +198,7 @@ export function recoverOwnerGoalWaits(p:Pack) {
     join roots r on r.id=t.root join durable_goals g on g.root=l.root
     where t.state='waiting_for_event' and r.cancelled=0 and g.state!='done' and not ${liveProducer}`)) {
     if (hasPendingOwnerGoalWake(p,t.id)) p.run("update tasks set state='queued' where id=?",t.id)
-    else {
+    else if (!selfCheck(p,t.id)) {
       blockForEvidence(p,t.id,t.thread,t.epoch)
       p.run("update tasks set state='blocked' where id=?",t.id)
     }
@@ -199,6 +216,7 @@ export function finishOwnerGoalTurn(p: Pack, task: string) {
   if (goal.state==='done') return 'completed'
   if (hasPendingOwnerGoalWake(p,task)) return 'queued'
   if (t.producer) return 'waiting_for_event'
+  if (selfCheck(p,task)) return 'queued'
   blockForEvidence(p,task,t.thread,t.epoch)
   return 'blocked'
 }
@@ -225,7 +243,7 @@ export function continueOwnerGoal(p:Pack, thread:string, task:string, key:string
     const goal = p.rows(`select 1 from durable_goal_tasks g join tasks t on t.id=g.task
       join roots r on r.id=t.root join app_threads h on h.id=t.thread and h.owner=t.owner
       where t.id=? and t.thread=? and h.peer is null and r.cancelled=0
-        and (t.state in ('waiting_for_event','interrupted') or t.state='blocked' and ${evidenceBlock})`,task,thread)[0]
+        and (t.state in ('waiting_for_event','interrupted') or t.state='blocked' and ${evidenceBlock} or t.state in ('queued','running') and ${selfChecking})`,task,thread)[0]
     if (!goal || !signalOwnerGoal(p,task,key,note))
       throw Error('This goal is not waiting for evidence in this chat.')
     p.run("update tasks set state='queued' where id=? and state='interrupted'",task)
@@ -240,6 +258,6 @@ export function namedOwnerGoal(p:Pack, thread:string, text:string) {
   const goals = ids.filter(id=>p.rows(`select 1 from durable_goal_tasks g join tasks t on t.id=g.task
     join roots r on r.id=t.root join durable_goals d on d.root=g.root join app_threads h on h.id=t.thread and h.owner=t.owner
     where t.id=? and t.thread=? and h.peer is null and r.cancelled=0 and d.state!='done'
-      and (t.state in ('waiting_for_event','interrupted') or t.state='blocked' and ${evidenceBlock})`,id,thread).length)
+      and (t.state in ('waiting_for_event','interrupted') or t.state='blocked' and ${evidenceBlock} or t.state in ('queued','running') and ${selfChecking})`,id,thread).length)
   return goals.length===1 ? goals[0] : undefined
 }

@@ -7,7 +7,7 @@ import { githubItemLink } from './evidence-url.ts'
 // An owner who asks for work to land has approved the merge. This reads that from the
 // owner's own words and follows every handoff back to them. No card or set phrase.
 type Ref = { repo?: string; number: number }
-type Scope = { open: boolean; refs: Ref[]; held: Ref[]; base?: string; head?: string }
+type Scope = { open: boolean; refs: Ref[]; held: Ref[]; base?: string; head?: string; approved?: number }
 export type OwnerMerge = { event: string; lead: Row; scope: Scope }
 
 const landing =
@@ -82,6 +82,17 @@ function shortLinks(clause: string) {
   return clause.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)[^\s,;)\]]*/gi, '#$1')
 }
 
+// Only the pull requests named as what to merge are held alone. “Do not merge until #7 is fixed” holds everything.
+const everything = /\b(?:anything|every\w*|nothing|any|all|none|others?|rest|whole|lot)\b/i
+const mergeObjects =
+  /\b(?:merg|land|ship)\w*\s+(?:(?:the|prs?|pull requests?|either|both)\s+)*(#\d+(?:(?:\s*,\s*|\s+)(?:(?:and|or|nor|prs?)\s+)*#\d+)*)/gi
+function heldBy(text: string) {
+  const clause = shortLinks(text)
+  if (everything.test(clause.replace(/\bat all\b/gi, ''))) return []
+  const objects = [...clause.matchAll(mergeObjects)].flatMap(([, named]) => refsIn(named))
+  return refsIn(text).filter((ref) => objects.some((object) => object.number === ref.number))
+}
+
 function forbids(text: string) {
   const clause = shortLinks(text)
   return refusal.test(clause) && !machineGate.test(clause)
@@ -138,17 +149,17 @@ function targetIn(texts: string[]) {
 export function mergeScope(texts: string[], selected?: { url?: string }): Scope | undefined {
   let scope: Scope | undefined
   const chosen = selected && githubItemLink(selected.url ?? '')
-  for (const text of texts) {
+  for (const [index, text] of texts.entries()) {
     if (requestedReadOnlyScope(text)) return
     const words = ownWords(text)
     const own = new Set(clauses(words))
     const parts = clauses(text)
     const holds = parts.filter((clause) => refuses(clause) || (asksToLand(clause) && waitsForSomeone(clause)))
-    if (holds.some((clause) => !refsIn(clause).length)) {
+    if (holds.some((clause) => !heldBy(clause).length)) {
       scope = undefined
       continue
     }
-    const held = holds.flatMap(refsIn)
+    const held = holds.flatMap(heldBy)
     const asks = parts.filter((clause) => own.has(clause) && !holds.includes(clause) && asksToLand(clause))
     if (asks.length) {
       const named = asks.flatMap(refsIn)
@@ -166,7 +177,14 @@ export function mergeScope(texts: string[], selected?: { url?: string }): Scope 
       }
       const before: Scope | undefined = scope
       const repeated = before?.base && refs.length && refs.every((ref) => before.refs.some((prior) => same(prior, ref)))
-      scope = { open: !refs.length, refs, held, base: bases[0] ?? (repeated ? before.base : undefined), head: heads[0] }
+      scope = {
+        open: !refs.length,
+        refs,
+        held,
+        base: bases[0] ?? (repeated ? before.base : undefined),
+        head: heads[0],
+        approved: index,
+      }
     } else if (scope) scope = { ...scope, held: [...scope.held, ...held] }
   }
   return scope
@@ -277,11 +295,45 @@ export function alreadyApprovedMerge(p: Pack, task: Row, question: string) {
 
 const agrees = /^\s*(?:yes|yep|yeah|yup|ok(?:ay)?|sure|approved?|go ahead|do it)\b[\s,.!:]*/i
 
-// “Yes” to “Merge PR #42?” approves exactly what the question named.
+// “End with 'merge' or 'do not merge'” asks for a word. It is not an order to hold anything.
+const quotedWord = /(?<!\w)'[^'\n]{1,60}'(?!\w)/g
+const plainYes =
+  /^(?:please|pls|plz|thanks?|thank you|ty|thx|now|right now|today|asap|yes|yep|yeah|yup|ok(?:ay)?|sure|approved?|go ahead|go for it|do it|do that|sounds good|looks good|lgtm|perfect|great|good|for me|that['’]?s fine|(?:when|once|if|after) (?:it['’]?s |its |the |all )*(?:ci|checks?|tests?|reviews?|green|ready)(?: (?:is|are|pass(?:es)?|green|done|ready))*)$/i
+const lead = String.raw`(?:(?:and|then|but|also|please|just|go ahead and|you can)\s+)*`
+const branch = String.raw`(?:in)?to (?:the )?[\w/-]+(?: branch)?`
+const sideRemark = String.raw`(?:(?:no|do not|don['’]?t|without|skip)\s+)?(?:(?:the|a|any)\s+)?(?:deploy|releas|publish|announc)\w*(?:\s+(?:it|this|that|the|site|app|docs|server|to|production|prod|staging|now|yet|after|afterwards|too|as well|please|today|[\w-]+(?:\.[\w-]+)+))*`
+const mergeOrder = String.raw`(?:squash[- ]?merge|merge|land|ship)(?:\s+(?:it|this|that|them|both|now|today|please|prs?|pull requests?|the|and|#\d+|when ready|${branch}))*`
+const wholeRemark = new RegExp(
+  `^${lead}(?:${sideRemark}|${mergeOrder}(?:\\s+(?:and|but|then)\\s+${lead}${sideRemark})?)$`,
+  'i',
+)
+
+// After the yes, every remaining piece has to be, from start to end, a pleasantry, a merge instruction or a remark
+// about a deploy or release. “Ok, scratch that” and “ok, deploy is broken” open like a yes, so anything else is not one.
+function staysYes(rest: string) {
+  return clauses(rest)
+    .flatMap((clause) => shortLinks(clause).split(/\s*[,;—–]\s*|\s+-\s+/))
+    .map((piece) => piece.replace(/[\s.!]+$/, '').trim())
+    .filter((piece) => /[\p{L}\p{N}?]/u.test(piece))
+    .every((piece) => plainYes.test(piece) || wholeRemark.test(piece))
+}
+
+// “Yes” to “Merge PR #42?” approves exactly what the question named. An answer that is neither a clear yes nor its own
+// request to merge a named pull request holds what the question named, even if an earlier message approved it.
 function answered(answer: string, question: string) {
   const asked = question.trim().replace(/\?$/, '.')
-  const single = /^(?:merge|land|ship)\b/i.test(asked) && !/\?|\bor\b|\n/i.test(asked) && refsIn(asked).length
-  return single && agrees.test(answer) ? asked + '\n' + answer.replace(agrees, '') : answer
+  const single = /^(?:merge|land|ship)\b/i.test(asked) && !/\?|\bor\b|\n|[.!]\s/i.test(asked) && refsIn(asked).length
+  if (!single) return answer
+  if (agrees.test(answer) && staysYes(answer.replace(agrees, ''))) return asked + '\n' + answer.replace(agrees, '')
+  if (clauses(answer).some((clause) => refsIn(clause).length && asksToLand(clause))) return answer
+  return (
+    'Do not merge ' +
+    refsIn(asked)
+      .map((ref) => '#' + ref.number)
+      .join(' and ') +
+    '.\n' +
+    answer
+  )
 }
 
 // Rebuilt from stored events on every use, so cancelling, hiding or steering the
@@ -308,7 +360,7 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
       where t.id=? and t.parent is null and t.state!='cancelled' and json_extract(e.body,'$.text')=t.input
         and r.read_only_scope is null and not context_expired(t.id)
         and not exists(select 1 from groups where id=h.id)
-        and not exists(select 1 from slack_conversations where thread=h.id)
+        and (json_extract(e.body,'$.slackOwnerDM')=1 or not exists(select 1 from slack_conversations where thread=h.id))
         and not exists(select 1 from hidden_messages where event=e.id)
         and ${typed}
       order by e.rowid limit 1`,
@@ -325,29 +377,39 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
       current.id,
       JSON.stringify(chain),
     )
-    .map((row) => (row.question === null ? String(row.text) : answered(String(row.text), String(row.question))))
+    .map((row) => ({
+      position: Number(row.position),
+      text: row.question === null ? String(row.text) : answered(String(row.text), String(row.question)),
+    }))
   const selected = owner.selected ? (JSON.parse(owner.selected) as { source?: string; url?: string }) : undefined
-  const scope = mergeScope([String(owner.text), ...updates], selected?.source === 'GitHub' ? selected : undefined)
+  const scope = mergeScope(
+    [String(owner.text), ...updates.map((update) => update.text)],
+    selected?.source === 'GitHub' ? selected : undefined,
+  )
   if (!scope) return
   const held: Ref[] = []
   // “Do not merge” sent as a new message in the same chat stops work that is already under way.
+  // A yes the owner gave after that message settles it, for the pull requests the yes named.
+  const approvedAt = scope.approved ? updates[scope.approved - 1].position : Number(owner.position)
   const later = p.rows(
-    `select json_extract(e.body,'$.text') text from events e where e.thread=? and e.rowid>? and e.author='owner'
+    `select e.rowid position,json_extract(e.body,'$.text') text from events e where e.thread=? and e.rowid>? and e.author='owner'
       and e.kind='text' and (e.task is null or e.task!=?) and json_extract(e.body,'$.addedInstruction') is null
       and not exists(select 1 from hidden_messages where event=e.id) and ${typed}`,
     current.thread,
     owner.position,
     current.id,
   )
-  for (const clause of later.flatMap((row) => clauses(String(row.text))).filter(forbids)) {
-    const refs = refsIn(clause)
-    if (!refs.length) return
-    held.push(...refs)
-  }
+  for (const row of later)
+    for (const clause of clauses(String(row.text).replace(quotedWord, ' ')).filter(forbids)) {
+      const refs = heldBy(clause)
+      const settled = Number(row.position) < approvedAt
+      if (!refs.length && !settled) return
+      held.push(...refs.filter((ref) => !settled || !scope.refs.some((named) => same(named, ref))))
+    }
   for (const step of steps) {
     if (requestedReadOnlyScope(step)) return
     for (const clause of clauses(step).filter(refuses)) {
-      const refs = refsIn(clause)
+      const refs = heldBy(clause)
       if (!refs.length) return
       held.push(...refs)
     }

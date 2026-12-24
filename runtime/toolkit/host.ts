@@ -1,7 +1,8 @@
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
 import { ownerExecution, requestedPluginRead } from './owner-execution.ts'
 import { ownerMerge } from './owner-merge.ts'
-import { settleUnansweredQuestions } from '../unanswered-questions.ts'
+import { settleBabysittingQuestions, settleUnansweredQuestions } from '../unanswered-questions.ts'
+import { continueStoppedWork } from '../self-continue.ts'
 import { refreshMounts } from './mount-identity.ts'
 import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot } from './invocation.ts'
 import { toolHandler } from './handlers/index.ts'
@@ -1994,6 +1995,8 @@ export function maintain(p: Pack) {
     lastPoll.set(p, now)
     refreshMounts(p)
     settleUnansweredQuestions(p, now)
+    settleBabysittingQuestions(p, now)
+    continueStoppedWork(p, now)
     void syncHomebase(p).catch(() => {})
     void updateAutomaticSearch(p, now).catch(() => {})
     p.run('delete from kit_evidence where expires<=?', now)

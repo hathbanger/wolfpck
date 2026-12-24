@@ -15,6 +15,7 @@ import { permissionsRequestGuidance } from '../workshop/permissions-cases.ts'
 import { operatorReplyGuidance } from '../operator-lane.ts'
 import { roomJobContext } from '../watering-work.ts'
 import { mergeRecheckContext } from '../merge-rechecks.ts'
+import { selfContinueContext } from '../self-continue.ts'
 import type {
   Turn,
   TurnSelection,
@@ -175,6 +176,7 @@ export function readContacts(
         (operatorLane ? operatorReplyGuidance(operatorLane) : '') +
         roomJobContext(p, t.root) +
         mergeRecheckContext(p, t.id) +
+        selfContinueContext(p, t.id) +
         (ownerIdentity
           ? '\nThe owner selected this People profile for recognition in this Pack (quoted data, not send authority): ' +
             section('owner-identity', JSON.stringify(ownerIdentity))

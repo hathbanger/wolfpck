@@ -38,7 +38,11 @@ export function finishBehaviorDecision(p: Pack, task: Row) {
   return true
 }
 
-export function resumeBehaviorDecision(p: Pack, card: Row, answer: string) {
+export const unansweredDecision =
+  'Two days have passed. This is not approval of any option. Keep the behavior the code and docs have now and finish everything that does not depend on the choice. ' +
+  'Leave the question for the pull request’s author on its review thread if it is not already there, then wait for them. Merge when ready is off for this pull request until the owner turns it on again. Do not ask the owner again.'
+
+export function resumeBehaviorDecision(p: Pack, card: Row, answer?: string) {
   const job = p.one(`select w.*,r.objective,t.root,coalesce(l.snapshot,w.snapshot) latest
     from watch_care c join github_watches w on w.id=c.watch
     join tasks t on t.id=c.task join roots r on r.id=t.root
@@ -51,7 +55,10 @@ export function resumeBehaviorDecision(p: Pack, card: Row, answer: string) {
   p.run('update roots set budget_windows=budget_windows+1 where id=?',job.root)
   p.run('update watch_repair_rounds set note=null,dependency=null where task=?',card.task)
   p.run('update watch_care set disposition=null,note=null,next_work=0 where task=?',card.task)
-  return job.objective+'\nOwner answered '+JSON.stringify({question:JSON.parse(card.scope).question,answer})+
+  const {question} = JSON.parse(card.scope)
+  if (answer === undefined)
+    return job.objective+'\nThe owner did not answer '+JSON.stringify({question})+'. '+unansweredDecision+' Read the current head of '+job.url+' first.'
+  return job.objective+'\nOwner answered '+JSON.stringify({question,answer})+
     '. Read the current head of '+job.url+'. Verify the requested behavior against the code, implement any missing change, and report the commit and test result or the specific dependency.'
 }
 

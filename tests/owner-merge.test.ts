@@ -425,3 +425,85 @@ test('asking to merge what is already approved is refused, and a new decision st
   assert.equal((await invoke(run.p, principal, 'team.ask_owner', question)).outcome, 'ok')
   assert.equal(cards(), 1)
 })
+
+test('a yes given after an older “do not merge” counts, and a review of another pull request does not block it', async (t) => {
+  const f = await chain(t, 'Make the plugin public')
+  const covered = () => {
+    const found = ownerMerge(f.p, f.lead.task)
+    return !!found && !!mergeTarget(found.scope, { number: 42 })
+  }
+  const say = (text: string) => f.p.event(f.thread, null, 'owner', 'text', { text })
+  const yes = (answer: string, question: string) => {
+    f.p.card(f.lead.task, 'input', { question, assignmentQuestion: true })
+    const { id } = f.p.one('select id from cards where task=? order by rowid desc limit 1', f.lead.task.id)
+    f.p.event(f.thread, f.lead.task.id, 'owner', 'text', { text: answer, request: id })
+  }
+  say('Review the docs. No edits, no merge.')
+  say("Fourth pass on #7. End with 'merge' or 'do not merge'.")
+  assert.equal(covered(), false)
+  yes('Yes, merge PR #42 into main and deploy the site', 'Merge PR #42 into main and publish it?')
+  assert.equal(covered(), true)
+  say("Fifth pass on #7. End with 'merge' or 'do not merge'.")
+  assert.equal(covered(), true)
+  say('Actually, do not merge #42 yet')
+  assert.equal(covered(), false)
+  yes('Merge #42', 'Merge #42 now?')
+  assert.equal(covered(), true)
+  for (const hold of [
+    '#7 broke prod. Do not merge anything.',
+    'Do not merge anything until #7 is fixed',
+    'Don’t merge anything, see #7',
+    'Do not merge #7 or any others',
+    'Don’t merge until #7 is fixed',
+    'Stop merging until #7 is fixed',
+  ]) {
+    say(hold)
+    assert.equal(covered(), false, hold)
+    yes('yes', 'Merge #42 now?')
+    assert.equal(covered(), true)
+  }
+  say('Do not merge #7 at all')
+  say('Do not merge #7 and #8 until #42 is out')
+  assert.equal(covered(), true)
+  yes('ok, nvm', 'Merge #42 now?')
+  assert.equal(covered(), false)
+})
+
+test('an answer that opens like a yes but takes it back is not an approval', async (t) => {
+  for (const [question, answer, expected] of [
+    ['Merge #42?', "ok, don't", false],
+    ['Merge #42?', 'ok wait', false],
+    ['Merge #42?', 'sure, no', false],
+    ['Merge #42?', 'ok, nvm', false],
+    ['Merge #42?', 'sure, scratch that', false],
+    ['Merge #42?', 'ok, abort', false],
+    ['Merge #42?', 'yes, I changed my mind', false],
+    ['Merge #42?', 'yes — kidding', false],
+    ['Merge #42?', 'yes, changed my mind about the release', false],
+    ['Merge #42?', 'yeah what breaks if we do?', false],
+    ['Merge #42?', 'ok?', false],
+    ['Merge #42?', 'yes, not yet — deploy first', false],
+    ['Merge #42?', 'ok, check with me first, then deploy', false],
+    ['Merge #42?', 'ok, deploy is broken', false],
+    ['Merge #42?', 'yes, release is blocked so abort', false],
+    ['Merge #42?', 'yes, merge broke prod last time', false],
+    ['Merge #42?', 'Yes, merge it and deploy the wolfpck.app site.', true],
+    ['Merge #42?', 'yes, but not until I look', false],
+    ['Merge #42?', 'Yes please, thanks!', true],
+    ['Merge #42?', 'sure, once checks pass', true],
+    ['Merge #42 into main?', 'Yes, merge #42 into main and deploy the site', true],
+    ['Merge #42?', 'ok, close it instead', false],
+    ['Merge #42 is failing review. Close it instead?', 'yes', false],
+    ['Merge #42?', 'yes', true],
+    ['Merge #42?', 'yep merge', true],
+    ['Merge #42 into main?', 'Yes. No deploy.', true],
+    ['Merge #42 into main?', 'Yes, merge it but do not deploy', true],
+  ] as const) {
+    const f = await chain(t, 'Review the importer')
+    f.p.card(f.lead.task, 'input', { question, assignmentQuestion: true })
+    const { id } = f.p.one('select id from cards where task=?', f.lead.task.id)
+    f.p.event(f.thread, f.lead.task.id, 'owner', 'text', { text: answer, request: id })
+    const found = ownerMerge(f.p, f.lead.task)
+    assert.equal(!!found && !!mergeTarget(found.scope, { number: 42 }), expected, question + ' ' + answer)
+  }
+})

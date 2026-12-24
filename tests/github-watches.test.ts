@@ -1,4 +1,5 @@
 import { checkForWake } from '../server/wake.ts'
+import { settleBabysittingQuestions } from '../runtime/unanswered-questions.ts'
 import { setPackPolling, packPolling, pollDelay } from '../runtime/apps/watch-policy.ts'
 import { githubRead, GithubReadError } from '../runtime/apps/github-read.ts'
 import { feedbackNote } from '../runtime/apps/pr-observation.ts'
@@ -1096,6 +1097,18 @@ test('matching completed CI repair reports switch evidence sources and then veri
     assert.notEqual(job().id,t.id)
     assert.equal(job().state,'queued')
     p.db.exec('rollback to chore; release chore')
+    // Two days without an answer hands the choice to the author, once, and never reads as a yes.
+    p.db.exec('savepoint unanswered')
+    p.run("insert or ignore into watch_merge(watch,consent,base,detail) values(?,'consent','main','')",w.id)
+    p.run("update cards set scope=json_remove(scope,'$.watchScope') where task=?",t.id)
+    assert.equal(settleBabysittingQuestions(p,Date.now()+47*3600000),0)
+    assert.equal(settleBabysittingQuestions(p,Date.now()+49*3600000),1)
+    assert.equal(job().state,'queued')
+    assert.match(job().input,/The owner did not answer.*not approval of any option/s)
+    assert.doesNotMatch(job().input,/Owner answered/)
+    assert.equal(p.rows('select 1 from watch_merge where watch=?',w.id).length,0)
+    assert.equal(p.rows("select 1 from cards where task=? and state='pending'",t.id).length,0)
+    p.db.exec('rollback to unanswered; release unanswered')
     const answer='Use the default for an empty title.'
     p.run('update roots set requests=request_limit,ms=? where id=?',limits.computeMs,t.root)
     const input=resumeBehaviorDecision(p,cards[0],answer)

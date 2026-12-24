@@ -1,3 +1,4 @@
+import { resumeBehaviorDecision, unansweredDecision } from './apps/watch-care.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 import { limits, type Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
@@ -85,4 +86,35 @@ function settle(p: Pack, card: Row) {
   p.waitForTaskEvent(card.task, card.id)
   p.continueTaskFromEvent(card.task, card.id, unansweredContinuation, 'system')
   return 1
+}
+
+// A product choice on someone's pull request belongs to its author once the owner has passed on it.
+export function settleBabysittingQuestions(p: Pack, now = Date.now()) {
+  const asked = p.rows(
+    `select c.*,t.thread,max(e.at) at from cards c join tasks t on t.id=c.task join roots r on r.id=t.root
+      join events e on e.task=t.id and e.kind='card' and json_extract(e.body,'$.id')=c.id
+      where c.state='pending' and c.kind='input' and t.state='waiting_for_input' and r.cancelled=0
+        and json_extract(c.scope,'$.behaviorDecision')=1
+        and not exists(select 1 from cards x where x.task=t.id and x.id!=c.id and x.state='cancelled')
+      group by c.id having max(e.at)<?`,
+    now - answerWindows.owner,
+  )
+  let settled = 0
+  for (const card of asked)
+    try {
+      const step = p.db.isTransaction ? (run: () => void) => run() : (run: () => void) => p.tx(run)
+      step(() => {
+        const input = resumeBehaviorDecision(p, card)
+        // The open question was what kept this pull request from merging. Silence must not lift that.
+        p.run('delete from watch_merge where watch=(select watch from watch_care where task=?)', card.task)
+        p.run("update cards set state='cancelled' where id=?", card.id)
+        p.event(card.thread, card.task, 'system', 'task_continuation', { text: unansweredDecision })
+        p.run("update tasks set state='queued',input=? where id=?", input, card.task)
+      })
+      settled++
+    } catch {
+      // The pull request moved on. Babysitting rechecks it and replaces the question.
+      continue
+    }
+  return settled
 }

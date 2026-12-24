@@ -7,7 +7,7 @@ import { randomUUID as uuid } from 'node:crypto'
 import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { continueOwnerGoal, finishOwnerGoalTurn, ownerGoalContinuations,
-  registerOwnerGoal, signalOwnerGoal } from '../runtime/durable-goals.ts'
+  registerOwnerGoal, signalOwnerGoal, selfCheckLimit, selfCheckNote } from '../runtime/durable-goals.ts'
 import { jobToolAllowance } from '../runtime/job-budget-renewals.ts'
 
 function fixture(t:TestContext) {
@@ -29,6 +29,12 @@ function fixture(t:TestContext) {
 test('owner wakes survive both sides of claim, stay private, and ACK only the original batch',t=>{
   const f = fixture(t), {id,thread,other} = f
   f.finish(f.claim())
+  for (let i=0;i<selfCheckLimit;i++) {
+    assert.equal(f.state(),'queued')
+    const check = f.claim()
+    assert.equal(ownerGoalContinuations(f.p,id,check.epoch)[0].text,selfCheckNote)
+    f.finish(check)
+  }
   assert.equal(f.state(),'blocked')
   assert.throws(()=>continueOwnerGoal(f.p,other,id,uuid(),'private cross-chat'),/not waiting/)
   const key = uuid()
@@ -50,16 +56,18 @@ test('owner wakes survive both sides of claim, stay private, and ACK only the or
     assert.equal(ownerGoalContinuations(f.p,id,next.epoch).length,n)
     f.finish(next)
   }
+  for (let i=0;i<selfCheckLimit;i++) f.finish(f.claim())
   f.reopen() // successful turn and ACK committed
   assert.equal(f.p.claim(),undefined)
   assert.equal(f.state(),'blocked')
-  assert.equal(f.p.one('select count(*) n from durable_goal_wakes where task=? and consumed=1',id).n,18)
+  assert.equal(f.p.one('select count(*) n from durable_goal_wakes where task=? and consumed=1',id).n,18+2*selfCheckLimit)
   assert.equal(f.p.one('select count(*) n from tasks where root=?',f.root).n,1)
 })
 
 test('restart retains claimed evidence without automatically replaying an unconfirmed effect',t=>{
   const f=fixture(t)
   f.finish(f.claim())
+  for (let i=0;i<selfCheckLimit;i++) f.finish(f.claim())
   continueOwnerGoal(f.p,f.thread,f.id,uuid(),'Read back the effect')
   f.claim()
   const op=uuid()
@@ -68,14 +76,14 @@ test('restart retains claimed evidence without automatically replaying an unconf
   assert.equal(f.p.one('select state from operations where id=?',op).state,'unknown')
   assert.equal(f.state(),'interrupted')
   assert.equal(f.p.claim(),undefined)
-  assert.equal(f.p.one('select consumed from durable_goal_wakes where task=?',f.id).consumed,0)
+  assert.equal(f.p.one('select consumed from durable_goal_wakes where task=? and receipt not like \'self-check:%\' order by rowid desc limit 1',f.id).consumed,0)
   assert.throws(()=>f.p.retry(f.id,true),/Reconcile unconfirmed/)
   f.p.run("update operations set state='completed' where id=?",op)
   f.p.retry(f.id,true)
   const resumed=f.claim()
   assert.match(ownerGoalContinuations(f.p,f.id,resumed.epoch)[0].text,/Read back the effect/)
   f.finish(resumed)
-  assert.equal(f.p.one('select consumed from durable_goal_wakes where task=?',f.id).consumed,1)
+  assert.equal(f.p.one('select consumed from durable_goal_wakes where task=? and receipt not like \'self-check:%\' order by rowid desc limit 1',f.id).consumed,1)
 })
 
 test('authorized retry spends a fresh bounded model and Toolkit allowance on the same root',async t=>{
