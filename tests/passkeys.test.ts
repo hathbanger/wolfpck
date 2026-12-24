@@ -32,11 +32,12 @@ test('passkey sign-in refuses requests without an allowed origin and replayed or
   assert.deepEqual(await list.json(), [])
 })
 
-const browser = await chromium.launch().then((b) => b.close().then(() => true), () => false)
+const launch = () => chromium.launch().catch(() => chromium.launch({ channel: 'chrome' }))
+const browser = await launch().then((b) => b.close().then(() => true), () => false)
 test('an owner registers a passkey, signs a new browser in with it, and revoking it signs that browser out', { skip: !browser && 'Chromium is not installed' }, async (t) => {
   const s = await wolfpackd(t)
   const origin = s.url.replace('127.0.0.1', 'localhost')
-  const b = await chromium.launch()
+  const b = await launch()
   t.after(() => b.close())
   const page = await (await b.newContext()).newPage()
   const cdp = await page.context().newCDPSession(page)
@@ -112,7 +113,7 @@ test('an owner registers a passkey, signs a new browser in with it, and revoking
 test('a paired device adds its own passkey at its role, sign-in offers only this server’s passkeys, and revoking the device revokes them', { skip: !browser && 'Chromium is not installed' }, async (t) => {
   const s = await wolfpackd(t)
   const origin = s.url.replace('127.0.0.1', 'localhost')
-  const b = await chromium.launch()
+  const b = await launch()
   t.after(() => b.close())
   const page = await (await b.newContext()).newPage()
   const cdp = await page.context().newCDPSession(page)
