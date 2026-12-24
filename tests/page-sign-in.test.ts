@@ -86,7 +86,7 @@ async function serve(t: TestContext, interviewClient?: () => InterviewClient) {
         async r=>{assert.equal(r.member,member);assert.match(r.page,/Q4 launch/);return 'A private reply'})
     }
     if (action === 'grantPageAccess') return grantPageAccess(p, String(args.token), String(args.rule))
-    if (action === 'pageAccessRequested') return announceAccessRequest(p, String(args.token), String(args.who))
+    if (action === 'pageAccessRequested') return announceAccessRequest(p, String(args.token), String(args.who), args.name as string | undefined)
     if (action === 'setPageAccess') return setPageAccess(p, String(args.token), args.access)
     throw Error('unexpected ' + action)
   }
@@ -222,7 +222,7 @@ test('a GitHub viewer outside the audience can request access and the owner appr
   })
   const alerts = feed.collect(s.p)
   assert.equal(alerts.length, 1)
-  assert.match(alerts[0].body, /^guest@other\.dev asked to open “Q4 launch readiness”\. \[?Approve or decline/)
+  assert.match(alerts[0].body, /^guest@other\.dev asked to open “Q4 launch readiness”\. Reply “let guest@other\.dev in”, or \[?approve or decline/)
   assert.equal(alerts[0].attention, true)
   assert.notEqual(alerts[0].push, false)
   assert.ok(ownerNotificationAllowed(s.p, alerts[0]))

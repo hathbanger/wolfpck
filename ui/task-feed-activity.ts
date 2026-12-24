@@ -13,6 +13,7 @@ const phrases: Record<string, [string, string, string]> = {
   'team.consult': ['Contacting a teammate', 'Contacted a teammate', 'Teammate consultation'],
   'code.inspect': ['Inspecting the code', 'Inspected the code', 'Code inspection'],
   'pages.publish': ['Publishing the report', 'Published the report', 'Report publication'],
+  'pages.access': ['Checking Page access', 'Checked Page access', 'Page access'],
   'pages.list': ['Finding published reports', 'Found published reports', 'Report lookup'],
   'slack.dm': ['Sending a Slack message', 'Sent a Slack message', 'Slack message'],
   'slack.post': ['Posting to Slack', 'Posted to Slack', 'Slack post'],

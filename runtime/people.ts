@@ -626,19 +626,28 @@ export function claimedIdentities(root:string,pack?:string) {
     .all(pack ?? null,pack ?? null) as {person:string;provider:DossierViewer['provider'];subject:string}[])
 }
 
-/** The Packs whose member this signed-in account is: by a claimed invitation, or an email or GitHub login the owner saved for them. */
-export function memberPacks(root: string, viewer: DossierViewer & { emails?: string[] }): ReadonlySet<string> {
-  if (!existsSync(pathFor(root))) return new Set()
+/** People this signed-in account belongs to: by a claimed invitation, or an email or GitHub login the owner saved for them. */
+function memberPeople(root: string, viewer: DossierViewer & { emails?: string[] }) {
+  if (!existsSync(pathFor(root))) return []
   const emails = [viewer.email, ...(viewer.emails ?? [])].filter(Boolean).map(e => e!.toLowerCase())
   const login = viewer.provider === 'github' ? viewer.login?.toLowerCase() : undefined
   const claimed = new Set(claimedIdentities(root).filter(i => i.provider === viewer.provider && i.subject === viewer.subject).map(i => i.person))
   const people = withDirectory(root, db => parseRows(db.prepare('select id,version,fields from people_contacts').all() as StoredPerson[]))
-  return new Set(people.flatMap(person => {
+  return people.flatMap(person => {
     const added = person.memberships.filter(m => !m.guest)
     const known = claimed.has(person.id) || added.some(m =>
       !!m.email && emails.includes(m.email.toLowerCase()) || !!login && m.github.toLowerCase() === login)
-    return known ? added.map(m => m.pack) : []
-  }))
+    return known && added.length ? [{ name: person.name, aliases: person.aliases, packs: added.map(m => m.pack) }] : []
+  })
+}
+
+export function memberPacks(root: string, viewer: DossierViewer & { emails?: string[] }): ReadonlySet<string> {
+  return new Set(memberPeople(root, viewer).flatMap(person => person.packs))
+}
+
+/** Names the owner uses for this account in one Pack, saved name first. Leaves out names the account chose for itself, and short nicknames that read as ordinary words. */
+export function memberNames(root: string, pack: string, viewer: DossierViewer & { emails?: string[] }) {
+  return [...new Set(memberPeople(root, viewer).filter(person => person.packs.includes(pack)).flatMap(person => [person.name, ...person.aliases.filter(alias => alias.length > 3)]))]
 }
 
 export function linkedPlanAgent(root:string,person:string,fingerprint:string) {

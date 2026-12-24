@@ -191,6 +191,9 @@ export function viewerAuthStore(dir: string, masterKey: () => Buffer, now = () =
     decideRequest(id: string, decision: 'approved' | 'denied') {
       return Number(db.prepare('update requests set decided=?, decision=? where id=? and decided is null').run(now(), decision, id).changes) > 0
     },
+    reopenRequest(id: string) {
+      db.prepare("update requests set decided=null, decision=null where id=? and decision='approved'").run(id)
+    },
     pendingRequest(page: string, viewer: Viewer) {
       const r = db.prepare('select decided, decision from requests where page=? and provider=? and subject=?').get(page, viewer.provider, viewer.subject) as
         { decided: number | null; decision: string | null } | undefined

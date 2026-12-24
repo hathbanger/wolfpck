@@ -35,6 +35,7 @@ const phrases: Partial<Record<ToolId, string[]>> = {
   'slack.alert_watch': ['alerts-staging', 'sentry alert reactions', 'stop the emoji reactions', 'stop commenting on alerts', 'mute the alert watch', 'eyes reaction'],
   'slack.dm': ['slack dm', 'direct message', 'message on slack', 'send on slack', 'dm someone'],
   'slack.post': ['post to slack', 'send to channel', 'slack channel message', 'share in slack', 'post in channel'],
+  'pages.access': ['cannot open page', 'page access', 'locked out of a page', 'let someone in', 'approve access request', 'share page with'],
   'pages.list': ['old reports', 'published reports', 'recent reports'],
   'project.context': ['checkouts', 'working directory', 'project remotes'],
   'routine.chat': ['schedule every morning', 'schedule run', 'run every morning', 'schedule recurring', 'recurring reminder'],

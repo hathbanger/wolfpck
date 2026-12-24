@@ -165,6 +165,7 @@ export const readOnlyActions: Partial<Record<ToolId, readonly string[]>> = {
   'workshop.permissions': ['request', 'directory', 'cases', 'status', 'inspect', 'report'],
   'slack.channel': ['latest_alert'],
   'slack.alert_watch': ['status'],
+  'pages.access': ['check'],
   'apps.author': ['describe', 'preview'],
   'apps.improve': ['inspect'],
 }
@@ -408,6 +409,31 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       !c.goalRecipient &&
       !c.workHandoff
     )
+  if (t === 'pages.access')
+    return (
+      c.actor === 'agent' &&
+      ((c.privateAccess &&
+        (c.ownerPeople === true || !!c.slackOwnerDM) &&
+        (!c.externalConversation || !!c.slackOwnerDM)) ||
+        (c.externalConversation === true &&
+          c.slackProjectReader === true &&
+          (c.slackNotesOnly === true || !!c.slackOperator))) &&
+      !c.chiefStaff &&
+      !c.telegramOwnerRepository &&
+      !c.telegramGuestLevel &&
+      !c.scheduled &&
+      !c.council &&
+      !c.reviewId &&
+      !c.care &&
+      !c.monitorAssist &&
+      !c.goalRecipient &&
+      !c.workHandoff &&
+      !c.appDraft &&
+      !c.issueBuild &&
+      !c.batchReview &&
+      !c.batchRepair &&
+      !c.buildConversation
+    )
   if (t === 'connections.send')
     return (
       c.actor === 'agent' &&
@@ -514,7 +540,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       c.privateAccess &&
       (c.ownerPeople === true || !!c.slackOwnerDM) &&
       !c.chiefStaff &&
-      !c.externalConversation &&
+      (!c.externalConversation || (!!c.slackOwnerDM && (t === 'people.lookup' || t === 'people.invite'))) &&
       !c.telegramOwnerRepository &&
       !c.telegramGuestLevel &&
       !c.scheduled &&

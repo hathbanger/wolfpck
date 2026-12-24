@@ -203,6 +203,15 @@ The public port serves each page in three forms from the same stored content:
 
 The HTML lists both alternates in `<link rel="alternate">` and a `Link` header. Standard previews also include schema.org JSON-LD on the full Page. Pages carry `noindex` and a strict CSP (no external requests). By default anyone with a link can read a page, so the agent instructions keep credentials and uncleared material out. The exception is a report the owner requests in their own chat with an agent: the host makes that page owner-only and signed-in unless the owner authorised a public page or named readers. A page an agent publishes from quick-chat work has the Pack default. An operator session that needs to hand the owner a private page publishes it directly with `publishOwnerPage` (see [CLI.md](CLI.md)); that page is always owner-only. To limit a page to particular people, see [Signed-in pages](#signed-in-pages). The console's **Packs & data** view lists every page with **Copy link** and **Revoke**. A revoked page returns 404.
 
+### Let someone in from chat
+
+When someone can't open a Page, ask the agent in its chat, in your Slack DM, or by tagging it in its Slack channel. The `pages.access` tool reports who the Page opens for and who is waiting. To approve someone, say so in your own message: “let Goose in” or “fix this, Goose can't open it”. A link plus “fix this” only reports who is waiting. Only a plain request like these counts. With any other wording, the agent asks you to say “let NAME in”.
+
+- Names come from People, where you saved the person's email or GitHub login or they claimed your invitation. For any other account, use its exact email or `@login`. A name someone chose for themselves never counts.
+- Quoted lines, forwarded messages, other people's replies and the note on an access request can't approve anyone.
+- Approval adds that one account to that one Page. It doesn't change the Page's confidential setting. The agent's Pack must have published the Page.
+- Replies in a channel never include email addresses from the tool.
+
 ### Page previews
 
 In **Page settings → Link preview** (in a Watering Hole, **Work → Settings**), the signed-in owner can change the preview mode. **Confidential** also keeps Pack members out of a signed-in page unless you named them; other audience rules stay the same. A publisher can set `confidential` on `pages.publish` or ask for a confidential Wolfpoll or a non-confidential Wolfplan in chat.

@@ -74,14 +74,15 @@ export function grantPageAccess(p: Pack, token: string, rule: string) {
 }
 
 /** Tells the owner through the Pack's Alpha. The requester's own words stay on the approval screen, out of agent context. */
-export function announceAccessRequest(p: Pack, token: string, who: string) {
+export function announceAccessRequest(p: Pack, token: string, who: string, name?: string) {
   const page = p.rows('select title,member from pages where token=? and revoked is null', token)[0]
   if (!page) return false
   const from = notificationAlphaChat(p) ?? packAlphaContacts(p).contacts.find((contact) => contact.member === page.member)
   if (!from) return false
   const account = who.replace(/[^\p{L}\p{N}@._+:-]/gu, '').slice(0, 120)
+  const known = name?.replace(/[^\p{L}\p{N}'’ .-]/gu, '').trim().slice(0, 80)
   p.event(from.thread, null, from.member, 'text', {
-    text: `${account} asked to open “${page.title}”. [Approve or decline](${publicBase()}/#requests)`,
+    text: `${known ? `${known} (${account})` : account} asked to open “${page.title}”. Reply “let ${known || account} in”, or [approve or decline](${publicBase()}/#requests)`,
     pageAccessRequest: token,
   })
   return true

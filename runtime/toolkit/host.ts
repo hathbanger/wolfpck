@@ -699,7 +699,7 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
   if (!isCoreTool(t) && !extensionEnabledFor(p,t.split('.',1)[0]))
     throw new KitError('denied',t+' is not enabled for this Pack.','grant')
   if (input) checkHostAction(c,t,input)
-  if((isCoding(t) || t === 'slack.channel' || t === 'slack.post' || t === 'connections.send' || t === 'desktop.app' || t === 'computer.terminal' || t === 'computer.chrome' || t === 'computer.window' || !!extensionTool(t)?.spec.newestRunOnly) && c.actor==='agent' && !p.rows('select 1 from segments s where s.id=? and s.thread=? and not exists(select 1 from segments later where later.task=s.task and later.thread=s.thread and later.rowid>s.rowid)',c.run,c.session).length)
+  if((isCoding(t) || t === 'slack.channel' || t === 'slack.post' || t === 'pages.access' || t === 'connections.send' || t === 'desktop.app' || t === 'computer.terminal' || t === 'computer.chrome' || t === 'computer.window' || !!extensionTool(t)?.spec.newestRunOnly) && c.actor==='agent' && !p.rows('select 1 from segments s where s.id=? and s.thread=? and not exists(select 1 from segments later where later.task=s.task and later.thread=s.thread and later.rowid>s.rowid)',c.run,c.session).length)
     throw new KitError('stale','A newer run owns this task. Use its current tool session.')
   if (!sessionAllows(c, t)) {
     if (t === 'team.consult') {

@@ -443,7 +443,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
       case 'grantPageAccess':
         return grantPageAccess(p, z.string().regex(/^[a-f0-9]{48}$/).parse(a.token), audienceRule.parse(a.rule))
       case 'pageAccessRequested':
-        return announceAccessRequest(p, z.string().regex(/^[a-f0-9]{48}$/).parse(a.token), rt.str(a.who, 320))
+        return announceAccessRequest(p, z.string().regex(/^[a-f0-9]{48}$/).parse(a.token), rt.str(a.who, 320), a.name === undefined ? undefined : rt.str(a.name, 200))
       case 'packPageAccess':
         return { access: 'access' in a ? setPackPageAccess(p, a.access ?? null) : packPageAccess(p) ?? null }
       case 'taskFeedActivity': {

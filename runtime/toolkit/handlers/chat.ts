@@ -1,16 +1,18 @@
 import type { ToolHandler } from './index.ts'
 import { agentLiveMessage } from '../../live-messages.ts'
 import { manageChatRoutines } from '../../chat-routines.ts'
-import { listPages } from '../../pages.ts'
+import { listPages, pageAccessFor, pageLinks } from '../../pages.ts'
+import { slackChannelTask, slackPairedOwner } from '../../slack-channel.ts'
+import { currentSlackOwnerDM } from '../../slack-dm.ts'
 import { claimsSetupChange } from '../../reply-actions.ts'
 import {
 KitError
 } from '../contracts.ts'
 import { agentPageAccess,packPageAccess,publishPage } from '../../pages.ts'
-import { describeAccess,effectiveAccess } from '../../page-access.ts'
+import { describeAccess,effectiveAccess,openToMembers } from '../../page-access.ts'
 import { requestedWolfpage } from '../../wolfpage.ts'
 import { ownerReportDelivery } from '../../owner-report-page.ts'
-import { type InvokeState } from '../host.ts'
+import { broker,type InvokeState } from '../host.ts'
 
 export async function pagesPublishTool(inv: InvokeState): Promise<void> {
       const t = inv.tool
@@ -81,10 +83,39 @@ async function routineChatTool(inv: InvokeState) {
         r.status==='scheduled' ? 'Scheduled every '+r.everyMinutes+' minutes'+(r.occurrences?' for '+r.occurrences+' occurrences':'')+'. Next due '+new Date(r.nextAt).toISOString()+'. Wolfpack must be running.' : 'This routine has already '+r.status+'.'
 }
 
+async function pagesAccessTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+  const task = p.rows('select t.id,t.root,t.parent,t.thread from tasks t join segments s on s.task=t.id where s.id=?', c.run)[0]
+  if (c.slackOwnerDM && !currentSlackOwnerDM(p, c.slackOwnerDM)) throw new KitError('denied', 'The Slack owner pairing changed. Ask again.')
+  if (!task || task.parent) throw new KitError('denied', 'Only the agent the owner asked can use Page access.')
+  const channel = c.externalConversation && !c.slackOwnerDM ? slackChannelTask(p, task.root) : undefined
+  const messages: string[] = channel ? (channel.task === task.id && slackPairedOwner(p, channel.scope) ? [channel.text] : [])
+    : p.rows(`select json_extract(body,'$.text') text from events where task=? and thread=? and author='owner' and kind='text'
+        and (json_extract(body,'$.peopleOwner')=1 or json_extract(body,'$.slackOwnerDM')=1)`, task.id, task.thread).map((row) => String(row.text ?? ''))
+  if (!messages.length) throw new KitError('denied', 'Page access needs a direct request from the owner.')
+  if (!broker) throw new KitError('setup_required', 'Page sign-in is unavailable.')
+  const token = String(a.page).match(/[a-f0-9]{48}(?![a-f0-9])/)![0]
+  const page = p.rows("select title,json_extract(body,'$.confidential') confidential from pages where token=? and revoked is null", token)[0]
+  if (!page) throw new KitError('failed', 'This Pack did not publish that Page, or it was taken down. The Pack that published it can check it.')
+  if (a.action === 'approve' && !a.request) throw new KitError('failed', 'Check the Page first, then approve with the request it lists.')
+  const said = messages.map((text) => text.replace(/^\s*(?:>>>|&gt;&gt;&gt;)[\s\S]*/m, '').replace(/^\s*(?:>|&gt;).*$/gm, '')).join('\n').slice(0, 40_000)
+  c.guard()
+  const answer = await broker('pageAccess', { pack: p.id, page: token, action: a.action, request: a.request, said, shared: !!channel }, inv.signal)
+  if (answer.failure) throw new KitError('failed', answer.failure)
+  const current = pageAccessFor(p, token)
+  const opensFor = current.mode === 'link' ? 'Public: anyone with the link.' :
+    page.confidential ? 'Confidential: only people added by name. Being in the Pack is not enough.' :
+    openToMembers(current, page.confidential) ? 'Everyone in the Pack, plus anyone added by name.' : 'Only people added by name.'
+  result.data = { url: pageLinks(token).url, opensFor, waiting: answer.waiting, ...(answer.approved && { approved: answer.approved }) }
+  result.summary = answer.approved ? `${answer.approved} can open the Page now.` :
+    `${opensFor} ${answer.waiting.length ? `Waiting: ${answer.waiting.map((r: { who: string }) => r.who).join(', ')}.` : 'Nobody is waiting.'}`
+}
+
 export const chatHandlers = {
   'chat.live_message': chatLiveMessageTool,
   'pages.publish': pagesPublishTool,
   'pages.list': pagesListTool,
+  'pages.access': pagesAccessTool,
   'chat.suggest_actions': chatSuggestActionsTool,
   'routine.chat': routineChatTool,
 } satisfies Record<string, ToolHandler>

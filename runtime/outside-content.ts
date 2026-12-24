@@ -63,6 +63,7 @@ const always: Record<string, string> = {
 }
 const byAction: Record<string, Record<string, string>> = {
   'connections.send': { send: 'send' },
+  'pages.access': { approve: 'access' },
   'desktop.app': { send: 'send', press: 'interact', fill: 'interact' },
   'computer.chrome': { click: 'interact', type: 'interact', key: 'interact' },
   'computer.window': { press: 'interact', type: 'interact', key: 'interact', click: 'interact' },

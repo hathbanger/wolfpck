@@ -2,11 +2,12 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { HttpError, json, readJson, sse, type Req, type Res, type Route } from '../http.ts'
 import { dossierInterviewer, interviewLimits, type InterviewClient } from './dossier-interview.ts'
-import { allows, audienceRule, matchesRule, type PageAccess, type Viewer } from '../../runtime/page-access.ts'
+import { allows, audienceRule, matchesRule, viewerEmails, type PageAccess, type Viewer } from '../../runtime/page-access.ts'
 import { authorizeUrl, completeSignIn, defaultEndpoints, jwksCache, SignInError, type Endpoints } from './providers.ts'
+import { firstName, namedBy } from './named.ts'
 import { watchScreen } from './watch.ts'
 import { decisionScreen, deniedScreen, dossierScreen, errorScreen, interviewScreen, type Nudge, homeScreen, requestedScreen, signedOutScreen, signInScreen, viewerBadge } from './screens.ts'
-import { memberPacks, planProfile, adoptViewer, claimPersonInvite, dossierInterview, DossierError, profileNudge, saveDossierInterview, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
+import { memberNames, memberPacks, planProfile, adoptViewer, claimPersonInvite, dossierInterview, DossierError, profileNudge, saveDossierInterview, editSelfDossier, personForViewer, selfDossier } from '../../runtime/people.ts'
 import type { Medal } from '../../runtime/watering-wall.ts'
 import { authConfig, providers, type Provider, type ViewerAuthStore } from './store.ts'
 
@@ -118,14 +119,50 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
   async function decide(id: string, decision: 'approved' | 'denied') {
     const request = store.request(id)
     if (!request || request.decided) throw new HttpError(404, 'No open request')
+    const v = request.viewer
+    const rule = v.email ?? (v.login ? `github:${v.login}` : undefined)
     if (decision === 'approved') {
-      const v = request.viewer
-      const rule = v.email ?? (v.login ? `github:${v.login}` : undefined)
       if (!rule) throw new HttpError(400, 'This account has no email or GitHub login to allow.')
       if (!run) throw new HttpError(503, 'Wolfpack is still starting. Try again.')
-      await run('grantPageAccess', { pack: request.pack, token: request.page, rule })
     }
-    store.decideRequest(id, decision)
+    // Settle the decision first, so a decline and an approval at the same moment cannot both take effect.
+    if (!store.decideRequest(id, decision)) throw new HttpError(404, 'No open request')
+    if (decision !== 'approved') return
+    try { await run!('grantPageAccess', { pack: request.pack, token: request.page, rule }) }
+    catch (error) {
+      store.reopenRequest(id)
+      throw error
+    }
+  }
+
+  const knownNames = (pack: string, v: Viewer) => {
+    try { return dossierRoot ? memberNames(dossierRoot, pack, v) : [] }
+    catch { return [] }
+  }
+
+  /** Page access for an agent acting on the owner's own message. `said` is that message, never quoted or thread text. */
+  async function agentAccess(raw: unknown) {
+    const a = z.object({ pack: z.uuid(), page: z.string().regex(/^[a-f0-9]{48}$/), action: z.enum(['check', 'approve']),
+      request: z.uuid().optional(), said: z.string().max(40_000), shared: z.boolean() }).parse(raw)
+    const waiting = store.requests().filter((r) => r.page === a.page && r.pack === a.pack).map((r) => {
+      const names = knownNames(a.pack, r.viewer)
+      return { request: r.id, at: r.at, member: names.length > 0, named: namedBy(a.said, a.page, names, r.viewer),
+        person: names[0], firsts: names.map((name) => firstName(name).toLowerCase()),
+        who: names.find((name) => a.said.toLowerCase().includes(name.toLowerCase())) ?? (a.shared && names[0] ? firstName(names[0]) : names[0]) ?? (r.viewer.login && '@' + r.viewer.login) ?? (a.shared ? 'an account I don’t recognize' : r.viewer.email ?? 'an unknown account') }
+    })
+    const people = waiting.map(({ request, who, member, at }) => ({ request, who, member, since: new Date(at).toISOString() }))
+    if (a.action === 'check') return { waiting: people }
+    const match = waiting.find((r) => r.request === a.request)
+    if (!match) return { failure: 'That request is not waiting on this Page. Check the Page again and use a request it lists.' }
+    if (!match.named) return { failure: `The owner’s message does not clearly ask to let ${match.who} in, so nothing changed. Ask the owner to reply “let ${match.who} in”.` }
+    if (match.named === 'by one name' && waiting.some((r) => r.request !== match.request && r.person !== match.person && r.firsts.some((first) => match.firsts.includes(first))))
+      return { failure: `More than one person waiting goes by that name. Ask the owner for the full name.` }
+    try { await decide(match.request, 'approved') }
+    catch (error) {
+      if (error instanceof HttpError) return { failure: error.message }
+      throw error
+    }
+    return { approved: match.who, waiting: people.filter((r) => r.request !== match.request) }
   }
 
   function home(req: Req, res: Res) {
@@ -298,7 +335,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
       const before = store.pendingRequest(page.token, v)
       store.requestAccess(page.token, page.pack, v, form.get('note')?.trim() || undefined)
       if (before !== 'pending' && before !== 'denied')
-        void run?.('pageAccessRequested', { pack: page.pack, token: page.token, who: v.email ?? v.login ?? 'Someone' })
+        void run?.('pageAccessRequested', { pack: page.pack, token: page.token, who: v.email ?? (v.login ? '@' + v.login : 'Someone'), ...(knownNames(page.pack, v)[0] && { name: knownNames(page.pack, v)[0] }) })
           .catch(() => console.error('Could not tell the owner about a page access request.'))
       html(res, 200, (n) => requestedScreen(n, v))
     }]
@@ -500,7 +537,7 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
     const v=session?.viewer
     if (v && canOpen(page,v)) return { viewer:v, owner:isOwner(v), session:session.id }
   }
-  return { pageOpens: store.pageOpens, recordPageOpen: store.recordPageOpen, viewer, gate, participant, attach, watchRoutes, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
+  return { agentAccess, pageOpens: store.pageOpens, recordPageOpen: store.recordPageOpen, viewer, gate, participant, attach, watchRoutes, publicRoutes, requestRoute, helloRoutes, ownerRoutes, dossierRoutes, summary }
 }
 
 export type ViewerAuth = ReturnType<typeof viewerAuth>
