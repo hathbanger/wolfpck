@@ -51,6 +51,10 @@ export function textContent({
   const { events, messageFiles, latestReply } = talk
   const { auditThread, apps, homebaseAuditApp } = agentApps
   const { recoverableMessage } = relays
+  const files = messageFiles.get(e.id)
+  const attached = files && <ChatAttachments event={files} pack={pack} addText={addPreviewToDraft} />
+  // Pictures read as part of the message, so they follow its text.
+  const pictured = files?.body.files.some((f: Row) => f.type?.startsWith('image/'))
   return (
     <ChatReply
       text={e.body.text}
@@ -124,15 +128,14 @@ export function textContent({
             <Button onClick={() => void openChiefIntakeSource(e.id)}>Open original message</Button>
           )}
           {!!e.watch_observation && <small className="forwarded-by">Watch update · {displayTime(e.at)}</small>}
-          {messageFiles.has(e.id) && (
-            <ChatAttachments event={messageFiles.get(e.id)!} pack={pack} addText={addPreviewToDraft} />
-          )}
+          {!pictured && attached}
           {e.body.forwardedFrom && (
             <small className="forwarded-by">Forwarded from {member(e.body.forwardedFrom)?.name ?? 'teammate'}</small>
           )}
         </>
       }
     >
+      {pictured && attached}
       {e.author !== 'owner' && !ch?.peer && !data?.groups.some((g: Row) => g.id === thread) && (
         <ReplyActions
           key={e.id}

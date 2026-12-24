@@ -426,29 +426,37 @@ export function ChatAttachments({
           )
           .slice(0, 6000)
       : null
+  const isImage = (f: Row) => !!f.type?.startsWith('image/')
+  const images = event.body.files.filter(isImage).length
+  const file = (f: Row, i: number) => (
+    <button
+      key={`${pack}:${event.id}:${f.hash}:${i}`}
+      className={isImage(f) ? 'sent-image-file' : undefined}
+      onClick={() => {
+        load(null)
+        fail('')
+        select(f)
+      }}
+    >
+      {isImage(f) ? (
+        <SentImage pack={pack} event={event} hash={f.hash} name={f.name} />
+      ) : (
+        <Paperclip size={17} />
+      )}
+      <span>
+        {f.name}
+        <small>{size(f.size)}</small>
+      </span>
+    </button>
+  )
   return (
     <div className="attachments">
-      {event.body.files.map((f: Row, i: number) => (
-        <button
-          key={`${pack}:${event.id}:${f.hash}:${i}`}
-          className={f.type?.startsWith('image/') ? 'sent-image-file' : undefined}
-          onClick={() => {
-            load(null)
-            fail('')
-            select(f)
-          }}
-        >
-          {f.type?.startsWith('image/') ? (
-            <SentImage pack={pack} event={event} hash={f.hash} name={f.name} />
-          ) : (
-            <Paperclip size={17} />
-          )}
-          <span>
-            {f.name}
-            <small>{size(f.size)}</small>
-          </span>
-        </button>
-      ))}
+      {images > 1 && (
+        <div className="sent-images" data-remainder={images % 3}>
+          {event.body.files.map((f: Row, i: number) => isImage(f) && file(f, i))}
+        </div>
+      )}
+      {event.body.files.map((f: Row, i: number) => !(images > 1 && isImage(f)) && file(f, i))}
       {sendStored && !event.task && !event.body.captionEvent && (
         <button disabled={sending} onClick={async () => {
           setSending(true)
