@@ -1,5 +1,6 @@
 import type { ToolHandler } from './index.ts'
-import { type Row } from '../contracts.ts'
+import { toolId, type Row } from '../contracts.ts'
+import { mergeRequestRefusal } from '../../github-watches.ts'
 import { checkAction } from '../host.ts'
 import {
 KitError
@@ -61,7 +62,10 @@ export async function toolkitListTool(inv: InvokeState): Promise<void> {
 async function toolkitCheckTool(inv: InvokeState) {
   const { p, c, a, signal, result } = inv
       const {verifiedSourceBlock,...checked} = await checkAction(p,c,a,signal)
-      result.data=checked
+      const unapproved = ['available','ready'].includes(checked.status) && toolId(a.tool)==='github.watch' &&
+        a.input?.action==='merge_when_ready' && typeof a.input.target==='string'
+        ? mergeRequestRefusal(p,c,a.input.target) : undefined
+      result.data=unapproved ? {status:'needs_input',reason:unapproved} : checked
       if (verifiedSourceBlock) result.provenance=[verifiedSourceBlock]
       result.summary=(result.data as Row).reason.slice(0,600)
 }

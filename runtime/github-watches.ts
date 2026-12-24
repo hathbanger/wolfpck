@@ -636,6 +636,22 @@ export async function requestDelegatedMerge(p: Pack, c: Principal, wanted: strin
   },() => p.guard(running))
 }
 
+const mergeNotCovered = 'The owner’s request does not cover merging this PR. If they named other PRs, use one of those. If they did not ask for a merge, finish the rest and ask one question naming the PR. For a PR they did name, check its number or URL and retry.'
+
+// Lets toolkit.check give the refusal merge_when_ready would give, without starting a watch or reading GitHub.
+export function mergeRequestRefusal(p: Pack, c: Principal, wanted: string) {
+  const ref = target(wanted)
+  if (c.ownerMerge && mergeTarget(c.ownerMerge,{repo:ref.repository?.toLowerCase(),number:ref.number})) return
+  const task = p.rows('select t.* from segments s join tasks t on s.task=t.id where s.id=? and s.thread=? and t.owner=?',c.run,c.session,c.member)[0]
+  const request = task && chatMergeInstruction(p,task)
+  if (!request) return mergeNotCovered
+  if (request.batch) return
+  const named = request.explicit ? request.names.map(name=>target(name)) : [singleChatMergeTarget(request)].flatMap(one=>
+    one ? [{number:one.number,repository:one.repo}] : [])
+  return named.some(one=>one.number===ref.number && (!one.repository || !ref.repository || one.repository.toLowerCase()===ref.repository.toLowerCase()))
+    ? undefined : mergeNotCovered
+}
+
 function matchesWatch(w: Row, ref: ReturnType<typeof target>) {
   return w.number===ref.number && (!ref.repository || w.repository.toLowerCase()===ref.repository.toLowerCase())
 }
@@ -773,7 +789,7 @@ export async function manageWatches(
     access(p,c,'github.pull_request')
     const task = p.one('select t.* from segments s join tasks t on s.task=t.id where s.id=? and s.thread=? and t.owner=?',c.run,c.session,c.member)
     const confirmation = requestChatWatchMerge(p,task,a.target)
-    if (!confirmation) throw new KitError('failed','The owner’s request does not cover merging this PR. If they named other PRs, use one of those. If they did not ask for a merge, finish the rest and ask one question naming the PR. For a PR they did name, check its number or URL and retry.')
+    if (!confirmation) throw new KitError('failed',mergeNotCovered)
     return {watches:confirmation.ids.map(id=>view(currentWatch(p,id))),truncated:false,confirmation:confirmation.text,
       ...('expectedHead' in confirmation && confirmation.expectedHead ? {expectedHead:confirmation.expectedHead} : {})}
   }

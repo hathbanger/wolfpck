@@ -370,11 +370,22 @@ const onlyLeavesOut = new RegExp(
 const cheer =
   /[👍✅☑✔🚀🎉🎊🥳🙏👌💯🔥🙌👏🤝🤘🤙💪🫡🙂😊😀😃😄😁😎😉😍🤩🤗✨⭐🌟❤💚💙💜🧡💛🖤🐺🫶]|[\u{1F3FB}-\u{1F3FF}\uFE0F\u200D]|:(?:\+1|thumbsup|white_check_mark|heavy_check_mark|rocket|tada|pray|ok_hand|slightly_smiling_face|smile|muscle|fire|100):|(?<!\S)[:;]-?[)D](?!\S)/gu
 
+// The commas in “merge #1, #2 and #3 into dev” separate pull requests, not remarks. A list that runs into other
+// words, such as “merge #1, #2 can wait”, is left alone.
+const mergeList = new RegExp(
+  String.raw`\b(?:merge|land|ship)\s+(?:(?:the|prs?|pull requests?)\s+)*${refList}(?=\s*(?:$|[.!]|(?:in)?to\b))`,
+  'gi',
+)
+
 // After the yes, every remaining piece has to be, from start to end, a pleasantry, a merge instruction or a remark
 // about a deploy or release. “Ok, scratch that” and “ok, deploy is broken” open like a yes, so anything else is not one.
 function staysYes(rest: string, asked: Ref[]) {
   return clauses(rest.replace(cheer, ' '))
-    .flatMap((clause) => shortLinks(clause).split(/\s*[,;—–]\s*|\s+-\s+/))
+    .flatMap((clause) =>
+      shortLinks(clause)
+        .replace(mergeList, (list) => list.replaceAll(',', ' '))
+        .split(/\s*[,;—–]\s*|\s+-\s+/),
+    )
     .map((piece) => piece.replace(/[\s.!]+$/, '').trim())
     .filter((piece) => /[^\s\p{P}]|\?/u.test(piece))
     .every(
