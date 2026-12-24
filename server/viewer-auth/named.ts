@@ -39,6 +39,7 @@ export function letIn(message: string, token: string) {
   // Only a link to the Page being approved means “this page”. Any other link is about something else.
   const text = message
     .replace(/[’‘]/g, "'")
+    .replace(/<mailto:([^|>\s]+)(?:\|[^>]*)?>/g, '$1')
     .replace(/<?https?:\/\/[^\s>]*[^\s>.,!?)]>?/g, (link) =>
       new RegExp(`/p/${token}(?![a-f0-9])`).test(link) ? ' this page ' : ' another-link ',
     )

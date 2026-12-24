@@ -96,7 +96,7 @@ function fixture(t: TestContext) {
   return { root, p, thread, member, auth, viewers, page, allowed, chat, save }
 }
 const waitingOf = (result: { data?: unknown }) =>
-  (result.data as { waiting: { request: string; who: string; member: boolean }[] }).waiting
+  (result.data as { waiting: { request: string; who: string; member: boolean; ownerReply?: string }[] }).waiting
 
 test('the owner can find out why someone is locked out and let them in by name', async (t) => {
   const f = fixture(t)
@@ -126,7 +126,7 @@ test('a stranger using a teammate’s name is not let in by that name', async (t
   f.save('Goose', 'goose@example.test')
   f.auth.requestAccess(f.page.token, f.p.id, stranger)
   const [waiting] = waitingOf(await f.chat('Goose is locked out', { action: 'check' }))
-  assert.deepEqual([waiting.who, waiting.member], ['@goose', false])
+  assert.deepEqual([waiting.who, waiting.member, waiting.ownerReply], ['@goose', false, 'let @goose in'])
   const refused = await f.chat('let Goose in', { action: 'approve', request: waiting.request })
   assert.equal(refused.outcome, 'failed')
   assert.match(refused.summary, /let @goose in/)
@@ -254,6 +254,7 @@ test('only a plain request to let that exact person in counts', () => {
     `let Sam into https://pages.example.test/p/${token}`,
     `https://pages.example.test/p/${token} fix this. Sam can't open it`.replace(' fix', '\nfix'),
     'let Sam in 🙏',
+    'let <mailto:reed@example.test|reed@example.test> in',
     'let Sam in :pray:',
     'share this with Sam',
     'let reed@example.test in',

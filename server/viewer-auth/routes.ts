@@ -150,7 +150,8 @@ export function viewerAuth(store: ViewerAuthStore, o: { publicUrl: () => string 
         person: names[0], firsts: names.map((name) => firstName(name).toLowerCase()),
         who: names.find((name) => a.said.toLowerCase().includes(name.toLowerCase())) ?? (a.shared && names[0] ? firstName(names[0]) : names[0]) ?? (r.viewer.login && '@' + r.viewer.login) ?? (a.shared ? 'an account I don’t recognize' : r.viewer.email ?? 'an unknown account') }
     })
-    const people = waiting.map(({ request, who, member, at }) => ({ request, who, member, since: new Date(at).toISOString() }))
+    const people = waiting.map(({ request, who, member, at }) => ({ request, who, member, since: new Date(at).toISOString(),
+      ...(!who.startsWith('an ') && { ownerReply: `let ${who} in` }) }))
     if (a.action === 'check') return { waiting: people }
     const match = waiting.find((r) => r.request === a.request)
     if (!match) return { failure: 'That request is not waiting on this Page. Check the Page again and use a request it lists.' }
