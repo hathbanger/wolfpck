@@ -52,6 +52,7 @@ type Snapshot = {
   reviews: number
   review: string
   mergeable: string
+  conflicted?: boolean
   ci: string
   draft: boolean
   linked: string[]
@@ -186,9 +187,9 @@ function changes(a: Snapshot, b: Snapshot) {
   if (a.review !== b.review && b.review !== 'CHANGES_REQUESTED')
     parts.push(plain(b.review) || 'review decision cleared')
   parts.push(...feedbackChanges(a,b).messages)
-  if (b.mergeable === 'CONFLICTING' && a.mergeable !== b.mergeable)
+  if (b.mergeable === 'CONFLICTING' && a.mergeable !== b.mergeable && !a.conflicted)
     parts.push('merge conflicts need resolution')
-  if (a.mergeable === 'CONFLICTING' && b.mergeable === 'MERGEABLE')
+  if ((a.mergeable === 'CONFLICTING' || a.conflicted) && b.mergeable === 'MERGEABLE')
     parts.push('merge conflicts resolved')
   if (a.linked.join() !== b.linked.join())
     parts.push(
@@ -197,6 +198,12 @@ function changes(a: Snapshot, b: Snapshot) {
         : 'closing PR link removed',
     )
   return parts.join(' · ')
+}
+function canRepair(p: Pack, member: string) {
+  try {
+    access(p,ownerPrincipal(p,member),'github.pull_request')
+    return true
+  } catch { return false }
 }
 function view(row: Row) {
   const state: Snapshot = JSON.parse(row.snapshot)
@@ -982,6 +989,7 @@ export async function manageWatches(
   if (!alreadyManaged || a.care === true) configureWatch(p,saved.id,a,now)
   if (a.care === true) setCare(p,saved,state,true,now)
   else if (status === 'finished') suspendCare(p,saved.id)
+  if (a.care === false && !alreadyManaged) p.run('insert or ignore into watch_passive values(?)',saved.id)
   if(state.providerId)p.run('update watch_details set provider_id=?,repository_id=? where watch=?',state.providerId,state.repositoryId??null,saved.id)
   // Rereading an active watch answers with current evidence. The background
   // poll retains its comparison point so it can still report pending changes.
@@ -1338,6 +1346,9 @@ export async function runWatchCheck(
         return
       }
       const now=Date.now(),d=watchPolicy(p,w.id),previous=JSON.parse(w.snapshot)
+      // GitHub can report UNKNOWN between two readings of one conflict.
+      const wasConflicted = previous.mergeable === 'CONFLICTING' || !!previous.conflicted
+      if (state && state.mergeable !== 'MERGEABLE' && wasConflicted) state.conflicted = true
       if (deckObservation && state?.head === deckObservation.head && !failure && observationRead) {
         p.run("update segments set manifest=json_set(manifest,'$.deckObservation.receipt',?) where id=?", observationRead, seg)
       }
@@ -1407,6 +1418,11 @@ export async function runWatchCheck(
       const consent = mergeConsent()
       if (consent && consent !== startingConsent && status === 'watching')
         p.run('update github_watches set next_at=? where id=?',now,w.id)
+      // A routine conflict is the watching agent's repair, unless alerts were chosen explicitly.
+      if (state && !failure && status === 'watching' && d.policy === 'milestones' && !careRecord(p,w.id) &&
+          state.mergeable === 'CONFLICTING' && !wasConflicted &&
+          !p.rows('select 1 from watch_passive where watch=?',w.id).length && canRepair(p,w.member))
+        setCare(p,{...w,status,snapshot:JSON.stringify(state)},state,true,now)
       const managed = !!careRecord(p,w.id)
       const feedback = state && feedbackChanges(previous,state)
       if (managed && state) {
@@ -1432,7 +1448,7 @@ export async function runWatchCheck(
         const blocker = state && (
           ['FAILURE','ERROR','CANCELLED'].includes(state.ci) && (previous.ci !== state.ci || previous.head !== state.head) ? 'checks' :
           state.review === 'CHANGES_REQUESTED' && previous.review !== state.review ? 'review' :
-          state.mergeable === 'CONFLICTING' && previous.mergeable !== state.mergeable ? 'conflict' : undefined
+          state.mergeable === 'CONFLICTING' && !wasConflicted ? 'conflict' : undefined
         )
         const blocked = !!failure || !!blocker
         if(!managed && inserted.changes && blocked && state)assistBlocker(p,{...w,snapshot:JSON.stringify(state)},d,stamp,now)

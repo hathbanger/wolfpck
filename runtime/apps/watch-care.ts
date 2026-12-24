@@ -335,12 +335,14 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
 export function setCare(p: Pack, w: Row, state: Row, enable: boolean, now = Date.now()) {
   if (state.kind !== 'pull_request') return
   if (!enable) {
+    p.run('insert or ignore into watch_passive values(?)',w.id)
     suspendCare(p,w.id)
     p.run('delete from watch_care where watch=?',w.id)
     inheritWatchPolling(p,w.id,false,now)
     return
   }
   if (state.state !== 'OPEN' || w.status !== 'watching') return
+  p.run('delete from watch_passive where watch=?',w.id)
   const first = p.run('insert or ignore into watch_care(watch) values(?)',w.id)
   if (first.changes) inheritWatchPolling(p,w.id,true,now)
   if (first.changes && state.providerId && state.repositoryId)

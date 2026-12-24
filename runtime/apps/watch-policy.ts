@@ -59,6 +59,7 @@ export function setPackPolling(p: Pack, minutes: number, now = Date.now()) {
 export function migrateWatchPolling(p: Pack) {
   p.db.exec('create table if not exists babysitting_polling(id integer primary key check(id=1), minutes integer not null check(minutes between 1 and 1440))')
   p.run('insert or ignore into babysitting_polling values(1,?)', babysittingMinutes)
+  p.db.exec('create table if not exists watch_passive(watch text primary key)')
   if (!p.rows('pragma table_info(watch_details)').some(r => r.name === 'custom_minutes')) {
     p.db.exec('alter table watch_details add column custom_minutes integer not null default 0')
     p.run('update watch_details set custom_minutes=1 where minutes!=?', watchMinutes)

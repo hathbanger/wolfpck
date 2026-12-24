@@ -40,7 +40,7 @@ function fixture(t: {after: (fn: () => void) => void}) {
   const start = async (number: number) => {
     item(number)
     const c = ownerPrincipal(state.p, member)
-    const result = await manageWatches(state.p, c, {action: 'start', target: '#' + number}, lookup, c.guard)
+    const result = await manageWatches(state.p, c, {action: 'start', target: '#' + number, care: false}, lookup, c.guard)
     return (result.watches[0] as {watchId?: string}).watchId!
   }
   const running = (task: string) => {
