@@ -8,7 +8,7 @@ import { imageExtension, uploadLimits } from '../runtime/upload-types.ts'
 import type { ConnectorImage } from '../runtime/chat-uploads.ts'
 import { commandCenterPack } from '../runtime/command-center-id.ts'
 import { log } from './http.ts'
-import { maxSlackForwards, maxSlackForwardText, slackForwardsInput, type SlackForwards } from '../runtime/slack-forwarding.ts'
+import { maxSlackForwards, maxSlackShares, maxSlackForwardText, slackForwardsInput, type SlackForwards } from '../runtime/slack-forwarding.ts'
 import { scrub } from '../runtime/toolkit/contracts.ts'
 import { slackPreviews, slackReplyParts } from './slack-format.ts'
 import { slackAttachmentLimit, slackAttachmentTextLimit, type SlackChannelInput } from '../runtime/slack-attachments.ts'
@@ -42,27 +42,36 @@ function requestKey(team: string, event: ReactionTarget) {
   return `${hash.slice(0,8)}-${hash.slice(8,12)}-4${hash.slice(13,16)}-8${hash.slice(17,20)}-${hash.slice(20,32)}`
 }
 
+// Slack puts a message quoted by a shared message in its children. Shared messages
+// come first, so a quote never displaces something the sender shared directly.
+function slackShares(attachments: unknown) {
+  const shared = (items: unknown): any[] => Array.isArray(items)
+    ? items.filter(item => item?.is_app_unfurl !== true && (item?.is_share === true || item?.is_msg_unfurl === true)) : []
+  const found: {item: any; quotedIn?: number}[] = shared(attachments).slice(0,maxSlackShares).map(item => ({item}))
+  for (let i = 0; i < found.length; i++)
+    for (const item of shared(found[i].item.children))
+      if (found.length < maxSlackForwards) found.push({item,quotedIn:i+1})
+  return found
+}
+
 function slackForwards(attachments: unknown) {
-  if (!Array.isArray(attachments)) return
-  const forwards = []
-  for (const item of attachments) {
-    if (item?.is_app_unfurl === true || (item?.is_share !== true && item?.is_msg_unfurl !== true)) continue
+  const forwards = slackShares(attachments).map(({item,quotedIn}) => {
     const text = scrub((typeof item.text === 'string' && item.text.trim()) ||
       (typeof item.fallback === 'string' && item.fallback.trim()) || '')
     const author = typeof item.author_name === 'string' ? scrub(item.author_name.trim()).slice(0,120) : undefined
     const fileIds = item.is_share===true && Array.isArray(item.files) ? slackFileIds({files:item.files},uploadLimits.count) : []
-    forwards.push({text:text.slice(0,maxSlackForwardText) || null, ...(author && {author}),
-      ...(fileIds.length && {fileIds}),
-      ...(text.length>maxSlackForwardText && {truncated:true as const})})
-    if (forwards.length===maxSlackForwards) break
-  }
+    return {text:text.slice(0,maxSlackForwardText) || null, ...(author && {author}),
+      ...(fileIds.length && {fileIds}), ...(quotedIn && {quotedIn}),
+      ...(text.length>maxSlackForwardText && {truncated:true as const})}
+  })
   return forwards.length ? forwards : undefined
 }
 
 function slackFileIds(event: any,limit=slackAttachmentLimit) {
   const uploads = Array.isArray(event.files) ? event.files : []
-  const shares = Array.isArray(event.attachments)
-    ? event.attachments.filter((item: any)=>item?.is_share===true && item?.is_app_unfurl!==true) : []
+  const shares = [...(Array.isArray(event.attachments) ? event.attachments : []),
+    ...slackShares(event.attachments).flatMap(({item,quotedIn}) => quotedIn ? [item] : [])]
+    .filter((item: any)=>item?.is_share===true && item?.is_app_unfurl!==true)
   return [...new Set<string>([...uploads,...shares.flatMap((item: any)=>Array.isArray(item.files) ? item.files : [])]
     .flatMap(file=>typeof file?.id==='string' && fileId.test(file.id) ? [file.id] : []))].slice(0,limit+1)
 }

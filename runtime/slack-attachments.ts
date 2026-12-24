@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { uploadLimits } from './upload-types.ts'
 import type { Pack } from './store.ts'
 import { slackImageInputs, turnAttachments } from './chat-uploads.ts'
-import { slackForwardsInput } from './slack-forwarding.ts'
+import { maxSlackForwards, slackForwardsInput } from './slack-forwarding.ts'
 
 export const slackAttachmentLimit = 5
 export const slackAttachmentTextLimit = 16_000
@@ -13,7 +13,7 @@ const slackFilesInput = (limit:number) => z.array(z.object({
     text:z.string().max(slackAttachmentTextLimit).optional(),
     truncated:z.boolean().optional(),
     image:z.number().int().min(1).max(limit).optional(),
-    forwardedFrom:z.array(z.number().int().min(1).max(3)).max(3).optional(),
+    forwardedFrom:z.array(z.number().int().min(1).max(maxSlackForwards)).max(maxSlackForwards).optional(),
   })).max(limit+1).optional()
 export const slackDMFilesInput = slackFilesInput(uploadLimits.count)
 export const slackChannelInput = z.object({

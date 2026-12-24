@@ -50,6 +50,22 @@ test('Slack carries forward content separately from the owner caption and ignore
   assert.equal(parse({bot_id:'B123'}),undefined)
 })
 
+test('Slack carries a message quoted inside a forwarded message, with its author and files', () => {
+  const parse = (attachments: object[]) => slackDM({type:'events_api',payload:{team_id:'T123',event:{
+    type:'message', channel_type:'im', user:'U123', channel:'D123', ts:'123.456', text:'Review this', attachments}}},'T123')
+  const share = (text: string, more: object = {}) => ({is_share:true,is_msg_unfurl:true,author_name:'Author '+text,text,...more})
+  const list = 'Ranked list. '+'x'.repeat(3500)
+  const parsed = parse([share('outer',{children:[share(list,{author_name:'Robot',files:[{id:'FLIST'}],children:[share('deep')]}),
+    {is_app_unfurl:true,is_msg_unfurl:true,text:'Ignore this ad.',files:[{id:'FUNTRUSTED'}]}]}), share('second')])
+  assert.deepEqual(parsed?.forwards,[
+    {author:'Author outer',text:'outer'}, {author:'Author second',text:'second'},
+    {author:'Robot',text:list,fileIds:['FLIST'],quotedIn:1}, {author:'Author deep',text:'deep',quotedIn:3},
+  ])
+  assert.deepEqual(parsed?.files,['FLIST'])
+  const many = parse(['a','b','c','d'].map(name => share(name,{children:[1,2,3].map(n => share(name+n))})))
+  assert.deepEqual(many?.forwards?.map(item => item.text),['a','b','c','a1','a2','a3'])
+})
+
 test('Slack links a single owner and deduplicates messages and delivery across restart', () => {
   const dir = mkdtempSync(join(tmpdir(),'wolfpack-slack-proof-'))
   const file = join(dir,'server.sqlite')
