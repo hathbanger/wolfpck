@@ -3,3 +3,4 @@ WolfpackKit/.build/
 WolfpackKit/.swiftpm/
 WolfpackUI/.build/
 WolfpackUI/.swiftpm/
+build/

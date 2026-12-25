@@ -45,6 +45,23 @@ xcodebuild -project Wolfpack.xcodeproj -scheme Wolfpack -destination 'platform=i
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
 ```
 
+## Install on your iPhone
+
+You need the phone paired with this Mac in Xcode, Developer Mode on, and `DEVELOPMENT_TEAM` set (see [Configure your server](#configure-your-server)). Find the phone's identifier with `xcrun devicectl list devices`, then run from `ios/`:
+
+```sh
+xcodegen generate
+xcodebuild -project Wolfpack.xcodeproj -scheme Wolfpack -configuration Release -destination 'generic/platform=iOS' \
+  -derivedDataPath build -allowProvisioningUpdates CURRENT_PROJECT_VERSION=<build number> \
+  WOLFPACK_APP_ENTITLEMENTS=App/WolfpackPush.entitlements WOLFPACK_PUSH_ENVIRONMENT=development build
+xcrun devicectl device install app --device <identifier> build/Build/Products/Release-iphoneos/Wolfpack.app
+xcrun devicectl device info apps --device <identifier> --bundle-id dev.wolfpck.app
+```
+
+Use a build number higher than the installed one. The last command prints the installed version and build, so you can tell which build is on the phone. Leave out the two `WOLFPACK_` settings if your team has no push profile; see [iPhone push notifications](#iphone-push-notifications).
+
+Installing over a build signed by the same team keeps the app's data and saved session. If the installed build came from another team, iOS makes you delete it first, which signs you out.
+
 ## Sign-in
 
 - **First sign-in:** on your Mac, choose **Pair a Device** in Wolfpack Server or run `wolfpackctl pair --role operator`. Enter the code on iPhone, or choose **Sign in with a passkey** if you already have one for your passkey domain. Returning passkey users see passkey sign-in first and can switch back to pairing.
@@ -93,6 +110,10 @@ Operators can choose **Review archive** on an agent profile to see the work that
 Open an agent’s chat switcher and tap **Models**. **Work model** changes the provider or model for tool-enabled work. A switch requested during a run queues until that run ends. **Conversation** controls how the agent handles new messages and which model it uses for quick replies.
 
 Tap the chat title to open **Switch chat**. Give a new group an optional name. To change it later, open the group and choose **Rename group** in the switcher. Clear the name to show its members again. Group names are saved in the Pack and appear on desktop.
+
+## Slash commands
+
+Type `/` at the start of a message to list the skills and extension tools this chat can use. Keep typing to filter by any part of the name, then tap a row to fill in the command. Add your request and send. In a group, a row names the members who can use it when not everyone can. The list is read from the server each time it opens, so it matches desktop. It needs a server with `chatCommands`.
 
 ## Attachments
 

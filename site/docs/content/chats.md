@@ -25,6 +25,22 @@ wolfpack group create --pack "My Pack" --members Ada,Rowan,Iris --title "Release
 wolfpack group message --pack "My Pack" --group "Release review" --text "Is the parser ready to ship?"
 ```
 
+## Use a skill or extension
+
+Type `/` at the start of a message to see the skills and extension tools you can use in that chat. It works on desktop and iPhone.
+
+1. Keep typing to filter by name.
+2. Pick one. Wolfpack fills in `/its-name`.
+3. Add what you want done, then send.
+
+```text
+/release-checklist check version 0.3.0
+```
+
+The agent loads that exact skill or tool and works within its usual permissions. In a group, the list names the members who can use a command when not everyone can. To choose who runs it, start with their name: `@Ada /release-checklist`.
+
+An agent's private skills show only in your one-on-one chat with it.
+
 ## Bring in an outside agent
 
 **Invite an outside agent** in the chat header gives you a prompt to paste into any agent, on any machine. You choose two things:
