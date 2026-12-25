@@ -6,7 +6,7 @@ import { z } from 'zod'
 import type { Pack } from '../store.ts'
 import type {
   AgentVerifier, ConnectorScope, DraftPublisher, ExtensionBase, ExtensionDefinition, ExtensionTool, OwnerIntent, PeerTransport,
-  PrincipalGrant, ReleaseTarget, RemoteCheck, RemoteCheckResult, ServerContext, Settings, Worker,
+  Principal, PrincipalGrant, ReleaseTarget, RemoteCheck, RemoteCheckResult, Row, ServerContext, Settings, Worker,
 } from './api.ts'
 import { readManifest, resolveSettings, type ExtensionManifest } from './manifest.ts'
 import { installedStamp, readInstalled, versionDir } from './installed.ts'
@@ -272,6 +272,38 @@ export function extensionPrompts(p: Pack, c: import('../toolkit/contracts.ts').P
     const text = e.definition.hooks?.prompt?.(c, { ...e.base, p, facts: c.ext?.[e.manifest.id] ?? {} })
     return text ? [text] : []
   }).join('')
+}
+
+export function hasMemoryReranker(p: Pack): boolean {
+  return enabledExtensions(p).some(e => Boolean(e.definition.hooks?.rerankMemories))
+}
+
+export function rerankMemories(p: Pack, c: Principal, query: string, candidates: Row[]): Row[] {
+  if (candidates.length === 0) return candidates
+  let current = candidates
+  for (const e of enabledExtensions(p)) {
+    const rerank = e.definition.hooks?.rerankMemories
+    if (!rerank) continue
+    try {
+      const ranked = rerank(query, current.map(r => ({ ...r })), { ...e.base, p, c })
+      if (!Array.isArray(ranked)) continue
+      const byKey = new Map(current.map(r => [`${r.id}:${r.version}`, r]))
+      const seen = new Set<string>()
+      const next: Row[] = []
+      for (const r of ranked) {
+        if (!r || typeof r !== 'object') continue
+        const key = `${r.id}:${r.version}`
+        const orig = byKey.get(key)
+        if (orig && !seen.has(key)) { seen.add(key); next.push(orig) }
+      }
+      if (ranked.length > 0 && next.length === 0) continue
+      current = next
+      if (current.length === 0) break
+    } catch (error) {
+      e.base.log('rerankMemories.failed', { message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return current
 }
 
 export function ownerIntent(p: Pack | undefined, text: unknown): (OwnerIntent & { extension: LoadedExtension }) | undefined {

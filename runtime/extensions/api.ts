@@ -149,6 +149,11 @@ export type ExtensionDefinition = {
   roleAliases?: Readonly<Record<string, string>>
   hooks?: {
     prompt?: (c: Principal, ctx: ExtensionBase & { p: Pack; facts: Readonly<Record<string, unknown>> }) => string | undefined
+    rerankMemories?: (
+      query: string,
+      candidates: readonly Row[],
+      ctx: ExtensionBase & { p: Pack; c: Principal },
+    ) => readonly Row[] | undefined
     ownerIntents?: readonly OwnerIntent[]
     /** Run a check on another computer. Return undefined to run it here, which is also what happens on any error. */
     check?: (request: RemoteCheck, ctx: ExtensionBase & { p: Pack; signal: AbortSignal }) => Promise<RemoteCheckResult | undefined>

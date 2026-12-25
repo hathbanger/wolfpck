@@ -1,6 +1,26 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Pack } from '../store.ts'
 import { deny, scrub, KitError, type Row, type Principal } from './contracts.ts'
+import { hasMemoryReranker, rerankMemories } from '../extensions/registry.ts'
+
+const MEMORY_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were',
+  'have', 'has', 'had', 'not', 'but', 'can', 'all', 'any', 'how', 'why',
+  'what', 'when', 'who', 'where', 'did', 'does', 'into', 'out', 'about',
+])
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&')
+}
+
+function memorySearchTokens(raw: string): string[] {
+  const words = raw.trim().split(/\s+/).filter(Boolean)
+  if (words.length < 2) return []
+  const all = [...new Set(raw.toLowerCase().match(/[a-z0-9][a-z0-9_.-]{2,}/g) ?? [])]
+  const meaningful = all.filter((t) => !MEMORY_STOP_WORDS.has(t))
+  return (meaningful.length > 0 ? meaningful : all).slice(0, 12)
+}
+
 export function memory(
   p: Pack,
   c: Principal,
@@ -14,12 +34,34 @@ export function memory(
   if (tool === 'memory.search') {
     if (a.version && !a.id) throw new KitError('failed','Select a memory to read a specific version.')
     const allowed = " and not exists(select 1 from kit_denials d where d.member in(select value from json_each(?)) and d.resource='memory/'||m.id)"
-    const query = '%' + (a.query ?? '').replace(/[\\%_]/g, '\\$&') + '%'
-    return p
+    const rawQuery = String(a.query ?? '')
+    const exactQuery = '%' + escapeLike(rawQuery) + '%'
+    const canRerank = !(a.id || a.version || a.history) && hasMemoryReranker(p)
+    const tokens = canRerank ? memorySearchTokens(rawQuery) : []
+    const matchClause = tokens.length > 0
+      ? '(' + tokens.map(() => "(v.title like ? escape '\\' or v.body like ? escape '\\')").join(' or ') + ')'
+      : "(v.title like ? escape '\\' or v.body like ? escape '\\')"
+    const matchArgs = tokens.length > 0
+      ? tokens.flatMap((t) => { const pat = '%' + escapeLike(t) + '%'; return [pat, pat] })
+      : [exactQuery, exactQuery]
+    const orderClause = tokens.length > 0
+      ? "(case when v.title like ? escape '\\' or v.body like ? escape '\\' then 1 else 0 end) desc, (" +
+        tokens.map(() => "(case when v.title like ? escape '\\' or v.body like ? escape '\\' then 1 else 0 end)").join(' + ') +
+        ') desc, v.at desc, v.version desc'
+      : 'v.at desc, v.version desc'
+    const orderArgs = tokens.length > 0 ? [exactQuery, exactQuery, ...matchArgs] : []
+    const limit = 10
+    const offset = Number(a.offset ?? 0)
+    const fetchLimit = canRerank ? offset + Math.max(limit * 5, 50) : limit
+    const fetchOffset = canRerank ? 0 : offset
+    const rows = p
       .rows(
         'select m.id,m.author,m.visibility,v.* from kit_memory m join kit_versions v on v.memory=m.id where ' +
           visible + allowed +
-          " and (? or v.version=m.head) and (? is null or v.version=?) and (? is not null or v.state='active') and (? is null or m.id=?) and (? is null or m.visibility=?) and (v.title like ? escape '\\' or v.body like ? escape '\\') order by v.at desc,v.version desc limit 10 offset ?",
+          " and (? or v.version=m.head) and (? is null or v.version=?) and (? is not null or v.state='active') and (? is null or m.id=?) and (? is null or m.visibility=?) and " +
+          matchClause +
+          ' order by ' + orderClause +
+          ' limit ? offset ?',
         ...args,
         JSON.stringify(c.audience),
         Number(!!a.id && (a.history === true || !!a.version)),
@@ -29,11 +71,15 @@ export function memory(
         a.id ?? null,
         a.visibility ?? null,
         a.visibility ?? null,
-        query,
-        query,
-        a.offset ?? 0,
+        ...matchArgs,
+        ...orderArgs,
+        fetchLimit,
+        fetchOffset,
       )
       .map((r) => ({ ...r, body: r.body.slice(0, a.id ? 6000 : 650) }))
+    return canRerank
+      ? rerankMemories(p, c, rawQuery, rows).slice(offset, offset + limit)
+      : rows
   }
   if (
     [a.title, a.body].some(

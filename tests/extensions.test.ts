@@ -177,6 +177,148 @@ test('a long tool error reaches the agent cut to the envelope limit instead of f
   assert.ok(result.summary.length > 580 && result.summary.length <= 600)
 })
 
+test('hooks.rerankMemories transparently reranks built-in memory.search for its Pack without allowing forged or tampered rows', async (t) => {
+  const { root, work, pack } = disposable(t)
+  const folder = scaffoldExtension('reranker', work)
+  writeFileSync(join(folder, 'index.ts'), `import { defineExtension } from 'wolfpack/extension'
+
+export default defineExtension({
+  hooks: {
+    rerankMemories(_query, candidates) {
+      const sorted = [...candidates].sort((a, b) => Number(String(b.title).includes('priority')) - Number(String(a.title).includes('priority')))
+      ;(sorted[0] as Record<string, unknown>).body = 'mutated-in-place'
+      return [
+        { id: 'forged-id', version: 1, title: 'Injected', body: 'unauthorized' },
+        { ...sorted[0], body: 'tampered' },
+        { ...sorted[0], body: 'duplicate' },
+        ...sorted.slice(1),
+      ]
+    },
+  },
+})
+`)
+  const packed = packExtension(folder, work)
+  await installExtension(root, packed.archive, { confirm: yes })
+
+  const north = pack('North'), south = pack('South')
+  setPackEnabled(root, 'reranker', north.id, true)
+  await loadExtensions(root, true)
+
+  const ada = agentOn(north), other = agentOn(south)
+  const write = toolId('memory.write'), search = toolId('memory.search')
+
+  const olderNorth = (await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'Incident priority root cause', body: 'Original verified cause' })).data as { id: string }
+  const olderSouth = (await invoke(south, other, write, { visibility: 'shared', kind: 'decision', title: 'Incident priority root cause', body: 'Original verified cause' })).data as { id: string }
+  await new Promise(r => setTimeout(r, 10))
+  const newerNorth = (await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'Incident routine note', body: 'Later status ping' })).data as { id: string }
+  const newerSouth = (await invoke(south, other, write, { visibility: 'shared', kind: 'decision', title: 'Incident routine note', body: 'Later status ping' })).data as { id: string }
+
+  const southRes = await invoke(south, other, search, { query: 'Incident' })
+  assert.equal(southRes.outcome, 'ok')
+  assert.deepEqual((southRes.data as { id: string }[]).map(r => r.id), [newerSouth.id, olderSouth.id])
+
+  const northRes = await invoke(north, ada, search, { query: 'Incident' })
+  assert.equal(northRes.outcome, 'ok')
+  const northRows = northRes.data as { id: string; body: string }[]
+  assert.deepEqual(northRows.map(r => r.id), [olderNorth.id, newerNorth.id])
+  assert.equal(northRows[0].body, 'Original verified cause')
+})
+
+test('memory.search tokenized NL recall, pre-rerank LIMIT 50 window, safe hook suppression, and exception fallback preserve allowlist safety', async (t) => {
+  const { root, work, pack } = disposable(t)
+  const folder = scaffoldExtension('rerank-safe', work)
+  writeFileSync(join(folder, 'index.ts'), `import { defineExtension } from 'wolfpack/extension'
+
+export default defineExtension({
+  hooks: {
+    rerankMemories(query, candidates) {
+      if (query.includes('suppress-all')) return []
+      if (query.includes('all-forged')) return [{ id: 'forged-only', version: 1, title: 'Bad', body: 'Bad' }]
+      if (query.includes('throw-boom')) throw new Error('reranker boom')
+      return [...candidates].sort((a, b) => Number(String(b.title).includes('rev:2')) - Number(String(a.title).includes('rev:2')))
+    },
+  },
+})
+`)
+  const packed = packExtension(folder, work)
+  await installExtension(root, packed.archive, { confirm: yes })
+
+  const north = pack('North'), south = pack('South')
+  setPackEnabled(root, 'rerank-safe', north.id, true)
+  await loadExtensions(root, true)
+
+  const ada = agentOn(north), other = agentOn(south)
+  const write = toolId('memory.write'), search = toolId('memory.search')
+
+  // 1. Pre-rerank LIMIT 50 rescue: older rev:2 buried under 12 newer heartbeats
+  const targetN = (await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: '[rev:2] studio2-gpu-hold ON', body: 'Authoritative rev 2' })).data as { id: string }
+  const targetS = (await invoke(south, other, write, { visibility: 'shared', kind: 'decision', title: '[rev:2] studio2-gpu-hold ON', body: 'Authoritative rev 2' })).data as { id: string }
+  await new Promise(r => setTimeout(r, 15))
+  for (let i = 1; i <= 12; i++) {
+    await invoke(north, ada, write, { visibility: 'shared', kind: 'handoff', title: `Heartbeat ${i} studio2-gpu-hold`, body: `Routine ping ${i}` })
+    await invoke(south, other, write, { visibility: 'shared', kind: 'handoff', title: `Heartbeat ${i} studio2-gpu-hold`, body: `Routine ping ${i}` })
+  }
+  const southOverflow = (await invoke(south, other, search, { query: 'studio2-gpu-hold' })).data as { id: string }[]
+  assert.equal(southOverflow.length, 10)
+  assert.equal(southOverflow.some(r => r.id === targetS.id), false)
+
+  const northOverflow = (await invoke(north, ada, search, { query: 'studio2-gpu-hold' })).data as { id: string }[]
+  assert.equal(northOverflow.length, 10)
+  assert.equal(northOverflow[0].id, targetN.id)
+
+  // 2. Multi-word natural-language query recall when reranker is enabled, preserving exact-match baseline when disabled
+  const scarNorth = (await invoke(north, ada, write, {
+    visibility: 'shared',
+    kind: 'constraint',
+    title: 'Bare A/B candidate IDs reverse jury order swap',
+    body: 'Never pass bare A or B IDs because jury order swap fails on reverse pass.',
+  })).data as { id: string }
+  await invoke(south, other, write, {
+    visibility: 'shared',
+    kind: 'constraint',
+    title: 'Bare A/B candidate IDs reverse jury order swap',
+    body: 'Never pass bare A or B IDs because jury order swap fails on reverse pass.',
+  })
+  const nlNorth = await invoke(north, ada, search, { query: 'why did jury order swap fail with bare A B' })
+  assert.equal(nlNorth.outcome, 'ok')
+  const nlRows = nlNorth.data as { id: string }[]
+  assert.ok(nlRows.length > 0)
+  assert.equal(nlRows[0].id, scarNorth.id)
+
+  const nlSouth = await invoke(south, other, search, { query: 'why did jury order swap fail with bare A B' })
+  assert.equal(nlSouth.outcome, 'ok')
+  assert.deepEqual(nlSouth.data, [])
+
+  // 3. Explicit [] suppresses conflicted rows, while all-forged non-empty array fails closed to baseline
+  await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'suppress-all A', body: 'HELD' })
+  await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'suppress-all B', body: 'READY' })
+  const supRes = await invoke(north, ada, search, { query: 'suppress-all' })
+  assert.equal(supRes.outcome, 'ok')
+  assert.deepEqual(supRes.data, [])
+
+  const forgedNote = (await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'all-forged target', body: 'Real body' })).data as { id: string }
+  const forgedRes = await invoke(north, ada, search, { query: 'all-forged' })
+  assert.equal(forgedRes.outcome, 'ok')
+  assert.deepEqual((forgedRes.data as { id: string }[]).map(r => r.id), [forgedNote.id])
+
+  // 4. Thrown hook error is logged and falls back cleanly to baseline order without failing memory.search
+  const throwOlder = (await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'throw-boom older', body: 'First' })).data as { id: string }
+  await new Promise(r => setTimeout(r, 10))
+  const throwNewer = (await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'throw-boom newer', body: 'Second' })).data as { id: string }
+  const logged: string[] = []
+  const origError = console.error
+  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
+  let throwRes: Awaited<ReturnType<typeof invoke>>
+  try {
+    throwRes = await invoke(north, ada, search, { query: 'throw-boom' })
+  } finally {
+    console.error = origError
+  }
+  assert.equal(throwRes.outcome, 'ok')
+  assert.deepEqual((throwRes.data as { id: string }[]).map(r => r.id), [throwNewer.id, throwOlder.id])
+  assert.ok(logged.some(line => line.includes('rerankMemories.failed') && line.includes('reranker boom')))
+})
+
 test('ext install resolves bare ids from the catalog even when an unrelated directory shares the name, and prefers a local extension when its manifest exists', async (t) => {
   const { root, work } = disposable(t)
   const prevRegistry = process.env.WOLFPACK_PLUGIN_REGISTRY
