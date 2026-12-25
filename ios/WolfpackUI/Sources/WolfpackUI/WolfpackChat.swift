@@ -2022,8 +2022,12 @@ public struct WolfpackChat: View {
             attachmentMessage(entry, attachments: attachments, caption: caption, delivery: delivery, palette: palette)
         case .outgoing(let text, let delivery):
             VStack(alignment: .trailing, spacing: 5) {
+                // Text selection has its own menu, so an unsent bubble turns it off to offer Delete.
                 bubble(entry, text: text, by: nil, palette: palette,
-                       received: delivery == .accepted)
+                       received: delivery == .accepted, selectable: !canDelete(delivery))
+                    .modifier(UnsentMessageMenu(enabled: canDelete(delivery), text: text,
+                                                copy: { copyMessage(.init(id: entry.id, sender: "You", text: text)) },
+                                                delete: { deleteUnsent(entry.id) }))
                 switch delivery {
                 case .sending:
                     Text("Sending…")
@@ -2613,7 +2617,7 @@ public struct WolfpackChat: View {
             let received = entry.received || delivery == .accepted
             if let caption, !caption.isEmpty {
                 bubble(entry, text: caption, by: nil, palette: palette,
-                       received: received, photos: photos)
+                       received: received, selectable: !canDelete(delivery), photos: photos)
             } else {
                 if received {
                     byline(nil, timestamp: entry.timestamp, palette: palette, received: true)
@@ -2640,6 +2644,9 @@ public struct WolfpackChat: View {
         .font(WolfpackType.font(13, relativeTo: .caption))
         .foregroundStyle(palette.quiet)
         .frame(maxWidth: .infinity, alignment: .trailing)
+        .modifier(UnsentMessageMenu(enabled: canDelete(delivery), text: caption ?? "",
+                                    copy: { copyMessage(.init(id: entry.id, sender: "You", text: caption ?? "")) },
+                                    delete: { deleteUnsent(entry.id) }))
     }
 
     private func queuedDelivery(_ entry: WolfpackChatEntry, paused: Bool, palette: WolfpackPalette) -> some View {
@@ -2921,6 +2928,34 @@ public struct WolfpackChat: View {
                 menuButton("Hide from chat", icon: "eye.slash") { changeMessageVisibility(quote.id, visible: false) }
                     .disabled(changingVisibility.contains(quote.id))
             }
+            if message.author == nil {
+                Text("Sent messages can’t be deleted.")
+                    .font(WolfpackType.font(13, relativeTo: .footnote))
+                    .foregroundStyle(palette.quiet)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+            }
+        }
+    }
+
+    private func canDelete(_ delivery: WolfpackChatEntry.Delivery?) -> Bool {
+        guard actions.discardQueuedSend != nil else { return false }
+        switch delivery {
+        case .failed?, .chooseTeammate?: return true
+        default: return false
+        }
+    }
+
+    private func deleteUnsent(_ id: String) {
+        guard let discard = actions.discardQueuedSend else { return }
+        Task {
+            do {
+                try await discard(id)
+            } catch {
+                let title = "Couldn’t delete message"
+                messageSaveFeedback = .init(message: id, title: title, icon: "exclamationmark.circle", failed: true)
+                UIAccessibility.post(notification: .announcement, argument: title)
+            }
         }
     }
 
@@ -3006,6 +3041,35 @@ public struct WolfpackChat: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct UnsentMessageMenu: ViewModifier {
+    let enabled: Bool
+    let text: String
+    let copy: () -> Void
+    let delete: () -> Void
+    @State private var confirming = false
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .contextMenu {
+                    if !text.isEmpty {
+                        Button("Copy", systemImage: "doc.on.doc", action: copy)
+                        ShareLink(item: text) { Label("Share…", systemImage: "square.and.arrow.up") }
+                    }
+                    Button("Delete", systemImage: "trash", role: .destructive) { confirming = true }
+                }
+                .confirmationDialog("Delete this unsent message?", isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Delete", role: .destructive, action: delete)
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This removes the copy on this device. It does not unsend anything Wolfpack already received.")
+                }
+        } else {
+            content
+        }
     }
 }
 

@@ -26,6 +26,13 @@ struct OutgoingMessage: Codable, Sendable {
 
     var displayText: String { recipient.map { "Ask " + $0.name + ": " + text } ?? text }
     var canEdit: Bool { transmissionStarted == false && (delivery == .waitingForConnection || delivery == .paused) }
+    var canDiscard: Bool {
+        switch delivery {
+        case .failed, .chooseTeammate: true
+        case .paused: canEdit
+        default: false
+        }
+    }
 }
 
 struct ChiefHandoffDraft: Codable, Sendable {

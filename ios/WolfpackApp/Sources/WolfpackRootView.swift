@@ -2347,8 +2347,8 @@ struct WolfpackRootView: View {
     }
 
     private func discardQueuedSend(_ id: String) async throws {
-        guard let message = outgoing.first(where: { $0.id == id }), message.canEdit,
-              message.delivery == .paused, reserveQueuedChange(message) else {
+        guard let message = outgoing.first(where: { $0.id == id }), message.canDiscard,
+              reserveQueuedChange(message) else {
             throw QueuedEditUnavailable()
         }
         defer { finishQueuedChange(message) }
