@@ -7,6 +7,10 @@ extension Pack {
         .init(id: id, name: title, icon: icon, paused: paused, colorTheme: colorTheme)
     }
 
+    public func withIcon(_ symbol: String) -> Self {
+        .init(id: id, name: name, icon: symbol, paused: paused, colorTheme: colorTheme)
+    }
+
     public func colored(_ color: String) -> Self {
         .init(id: id, name: name, icon: icon, paused: paused, colorTheme: color)
     }

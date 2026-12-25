@@ -400,7 +400,10 @@ struct MobileHomeView: View {
             ForEach(lively) { den in
                 PackDenCard(den: den, palette: palette, iconURL: iconURL(den.project), moving: visible && browsingPacks,
                             unread: { unread(den.id, $0) }, openingPhase: openingPhase(for:),
-                            openWolf: { wolf in
+                            openPack: {
+                                cancelOpening()
+                                openPack(den.id)
+                            }, openWolf: { wolf in
                                 selectChat(.wolf(den.id, wolf.id), name: wolf.contact.name, target: den.project.target(for: wolf.contact))
                             }, openLine: { line in
                                 selectChat(.packLine(den.id, line.id), name: line.agent, target: line.target)
@@ -417,7 +420,10 @@ struct MobileHomeView: View {
                         let row = ChatOpeningRow.alpha(den.id, den.project.alpha?.thread)
                         PackDenTile(den: den, palette: palette, iconURL: iconURL(den.project), caption: caption(den),
                                     unread: packUnread(den.project), phase: openingPhase(for: row),
-                                    open: { openAlpha(den.project) }) { packOptions(den.project) }
+                                    open: {
+                                        cancelOpening()
+                                        openPack(den.id)
+                                    }) { packOptions(den.project) }
                     }
                 }
             }
@@ -451,13 +457,14 @@ struct MobileHomeView: View {
 
     private func caption(_ den: PackDen) -> String {
         guard let alpha = den.project.alpha else {
-            return den.project.contacts?.isEmpty == false && canManage ? "Choose an Alpha" : "Open Pack"
+            return "Open Pack"
         }
         return alpha.name + (den.project.paused == true ? " · Paused" : "")
     }
 
     private func iconURL(_ pack: MobileNavigation.Project) -> URL? {
-        PackHome.iconURL(icon: pack.icon, server: client.config.api)
+        // The root's copy is updated as soon as an icon is saved; the directory catches up on its next load.
+        PackHome.iconURL(icon: cachedPacks.first(where: { $0.id == pack.id })?.icon ?? pack.icon, server: client.config.api)
     }
 
     private func packUnread(_ pack: MobileNavigation.Project) -> Int {
@@ -585,6 +592,9 @@ struct MobileHomeView: View {
 
     private func packOptions(_ pack: MobileNavigation.Project) -> some View {
         Menu {
+            if let alpha = pack.alpha {
+                Button("Chat with " + alpha.name, systemImage: "bubble.left") { openAlpha(pack) }
+            }
             if let contacts = pack.contacts, !contacts.isEmpty {
                 Button("All chats", systemImage: "bubble.left.and.bubble.right") {
                     cancelOpening()

@@ -318,6 +318,15 @@ struct WolfpackRootView: View {
                                  guard saved == color else { throw WolfpackError.invalidResponse }
                                  syncPackColor(saved, pack: pack.id)
                              } : nil,
+                             changeIcon: canCreatePack ? { icon in
+                                 let saved = try await workspaceCommand {
+                                     try await model.client.command("packIcon", [
+                                         "pack": .string(pack.id), "icon": .string(icon),
+                                     ], timeout: 12)
+                                 }
+                                 guard saved.bool == true else { throw WolfpackError.invalidResponse }
+                                 syncPackIcon(icon, pack: pack.id)
+                             } : nil,
                              canScheduleTasks: ["operator", "admin"].contains(session.device.role),
                              canAuthorizeMerges: ["operator", "admin"].contains(session.device.role),
                              refreshPack: {
@@ -805,6 +814,14 @@ struct WolfpackRootView: View {
     private func syncPackColor(_ color: String, pack id: String) {
         guard let index = packs.firstIndex(where: { $0.id == id }), packs[index].colorTheme != color else { return }
         let pack = packs[index].colored(color)
+        packs[index] = pack
+        if selectedPack?.id == id { selectedPack = pack }
+        if homePack?.id == id { homePack = pack }
+    }
+
+    private func syncPackIcon(_ icon: String, pack id: String) {
+        guard let index = packs.firstIndex(where: { $0.id == id }), packs[index].icon != icon else { return }
+        let pack = packs[index].withIcon(icon)
         packs[index] = pack
         if selectedPack?.id == id { selectedPack = pack }
         if homePack?.id == id { homePack = pack }

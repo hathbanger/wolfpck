@@ -61,6 +61,8 @@ struct PackHomeView: View {
     let openTask: (PackWorkItem) -> Void
     let canManagePack: Bool
     let changeColor: ((String) async throws -> Void)?
+    let changeIcon: ((String) async throws -> Void)?
+    @State private var choosingIcon = false
     @State private var changingColor = false
     @State private var colorError: String?
     let canScheduleTasks: Bool
@@ -174,6 +176,21 @@ struct PackHomeView: View {
         }
         .background(palette.canvas)
         .foregroundStyle(palette.ink)
+        .sheet(isPresented: $choosingIcon) {
+            if let changeIcon {
+                PackIconPicker(current: pack.icon, palette: palette,
+                               iconURL: { PackHome.iconURL(icon: $0, server: client.config.api) },
+                               save: changeIcon, close: { choosingIcon = false })
+            }
+        }
+    }
+
+    private var packIcon: some View {
+        PackHeaderIcon(url: PackHome.iconURL(icon: pack.icon, server: client.config.api))
+            .frame(width: 44, height: 44)
+            .background(palette.packAvatar(pack.colorTheme), in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line) }
+            .contentShape(Rectangle())
     }
 
     private var header: some View {
@@ -181,11 +198,13 @@ struct PackHomeView: View {
             if let parent = page.parent {
                 iconButton("Back to " + parent.rawValue, symbol: "chevron.left") { page = parent }
                     .accessibilityIdentifier("pack-home-back")
+            } else if changeIcon != nil {
+                Button { choosingIcon = true } label: { packIcon }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Change Pack icon")
+                    .accessibilityIdentifier("pack-home-icon")
             } else {
-                PackHeaderIcon(url: PackHome.iconURL(icon: pack.icon, server: client.config.api))
-                    .frame(width: 40, height: 40)
-                    .background(palette.packAvatar(pack.colorTheme), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line) }
+                packIcon
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(page.rawValue)

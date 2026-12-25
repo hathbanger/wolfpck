@@ -108,6 +108,7 @@ struct PackDenCard<Options: View>: View {
     let moving: Bool
     let unread: (String) -> Int
     let openingPhase: (ChatOpeningRow) -> ChatOpeningPhase?
+    let openPack: () -> Void
     let openWolf: (PackDen.Wolf) -> Void
     let openLine: (PackDen.Line) -> Void
     let showAll: () -> Void
@@ -118,16 +119,25 @@ struct PackDenCard<Options: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                PackHeaderIcon(url: iconURL, size: 22).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(den.project.name)
-                        .font(WolfpackType.font(18, relativeTo: .headline, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(den.status)
-                        .font(WolfpackType.font(13, relativeTo: .caption, weight: den.needs > 0 ? .semibold : .regular))
-                        .foregroundStyle(den.needs > 0 ? palette.packAccent(den.project.colorTheme) : palette.quiet)
+                Button(action: openPack) {
+                    HStack(spacing: 10) {
+                        PackHeaderIcon(url: iconURL, size: 22).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(den.project.name)
+                                .font(WolfpackType.font(18, relativeTo: .headline, weight: .semibold))
+                                .accessibilityAddTraits(.isHeader)
+                            Text(den.status)
+                                .font(WolfpackType.font(13, relativeTo: .caption, weight: den.needs > 0 ? .semibold : .regular))
+                                .foregroundStyle(den.needs > 0 ? palette.packAccent(den.project.colorTheme) : palette.quiet)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                Spacer(minLength: 0)
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the Pack page")
+                .accessibilityIdentifier("mobile-pack-card-" + den.id)
                 options
             }
             .padding(.leading, 16)
@@ -246,7 +256,7 @@ struct PackDenCard<Options: View>: View {
     }
 }
 
-/// A quiet Pack takes half the width; its Alpha is one tap away.
+/// A quiet Pack takes half the width; a tap opens its Pack page.
 struct PackDenTile<Options: View>: View {
     let den: PackDen
     let palette: WolfpackPalette
@@ -287,7 +297,8 @@ struct PackDenTile<Options: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .chatOpeningAccessibility(phase, unread: unread)
+        .chatOpeningAccessibility(nil, unread: unread)
+        .accessibilityHint("Opens the Pack page")
         .accessibilityIdentifier("mobile-alpha-" + den.id)
         .overlay(alignment: .topLeading) {
             PackHeaderIcon(url: iconURL, size: 18).padding(12).allowsHitTesting(false).accessibilityHidden(true)
