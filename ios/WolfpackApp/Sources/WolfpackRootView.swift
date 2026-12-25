@@ -1223,6 +1223,13 @@ struct WolfpackRootView: View {
                                        attachments: attachments, groupRecipient: recipient, mentions: mentions)
             }
         } else { tagging = nil }
+        let commands: WolfpackChat.Actions.Commands?
+        if maySend, !showingChatPreview, let thread = source?.id {
+            commands = .init(chat: pack.id + "/" + thread) {
+                guard selectedPack?.id == pack.id else { throw WolfpackError.invalidResponse }
+                return try await workspaceCommand { try await model.client.chatCommands(pack: pack.id, thread: thread) }
+            }
+        } else { commands = nil }
         let askPage: WolfpackChat.Actions.AskPage?
         let ownerPage: (@MainActor (String) async throws -> WolfpackOwnerPage)?
         if session.device.role == "admin", !isGroup, let source, source.peer == nil, source.surface == nil {
@@ -1406,7 +1413,8 @@ struct WolfpackRootView: View {
                                            quote: quote, attachments: attachments, groupRecipient: recipient)
                 } : nil,
             groupRoom: isGroup && !showingChatPreview ? groupRoomActions(pack: pack.id, thread: timeline.thread?.id) : nil,
-            tagging: tagging
+            tagging: tagging,
+            commands: commands
         )
     }
 

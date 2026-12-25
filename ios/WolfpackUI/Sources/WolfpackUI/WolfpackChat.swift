@@ -300,6 +300,17 @@ public struct WolfpackChat: View {
             }
         }
         let tagging: Tagging?
+        /// Reads what `/` can invoke in one chat. `chat` changes when the conversation does.
+        public struct Commands {
+            let chat: String
+            let load: @MainActor () async throws -> [SlashCommand]
+
+            public init(chat: String, load: @escaping @MainActor () async throws -> [SlashCommand]) {
+                self.chat = chat
+                self.load = load
+            }
+        }
+        let commands: Commands?
 
         public init(
             selectMember: @escaping (WolfpackMember) -> Void,
@@ -352,10 +363,12 @@ public struct WolfpackChat: View {
             renameGroup: ((WolfpackChatGroup, String) async throws -> Void)? = nil,
             sendToGroupMember: ((String, [WolfpackChatAttachment], WolfpackChatEntry.Quote?, WolfpackMember) async throws -> Void)? = nil,
             groupRoom: WolfpackGroupRoomActions? = nil,
-            tagging: Tagging? = nil
+            tagging: Tagging? = nil,
+            commands: Commands? = nil
         ) {
             self.groupRoom = groupRoom
             self.tagging = tagging
+            self.commands = commands
             self.selectMember = selectMember
             self.markRead = markRead
             self.rememberReading = rememberReading
@@ -2701,6 +2714,12 @@ public struct WolfpackChat: View {
                     composerDraft.tag(member, at: query)
                 } close: { closedMention = query.start }
             }
+            if let query = slashQuery, let commands = actions.commands {
+                SlashCommandPicker(query: query, load: commands.load, palette: palette) { command in
+                    composerDraft.text = SlashCommands.insertion(command)
+                }
+                .id(commands.chat)
+            }
             composer(palette)
         }
         .padding(4)
@@ -2713,6 +2732,11 @@ public struct WolfpackChat: View {
         // The chat stack already ends at the home-indicator or keyboard safe area.
         .padding(.bottom, UIDevice.current.userInterfaceIdiom == .phone ? 0 : 7)
         .frame(maxWidth: 846)
+    }
+
+    private var slashQuery: String? {
+        guard canSend, composerFocused, !savingDraft else { return nil }
+        return SlashCommands.query(in: composerDraft.text)
     }
 
     private func taggable(_ query: AgentMentions.Query) -> [WolfpackMember] {

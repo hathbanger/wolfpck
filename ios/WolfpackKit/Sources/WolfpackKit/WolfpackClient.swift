@@ -269,6 +269,10 @@ public actor WolfpackClient {
         public let quote: Quote
     }
 
+    public func chatCommands(pack: String, thread: String) async throws -> [SlashCommand] {
+        try decode([SlashCommand].self, from: try await command(.chatCommands, ["pack": .string(pack), "thread": .string(thread)]))
+    }
+
     public func chiefIntakeOptions(pack: String, thread: String, event: String) async throws -> ChiefIntakePreview? {
         do {
             let value = try await command("chiefIntakeOptions", ["pack": .string(pack),
