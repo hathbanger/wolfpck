@@ -107,7 +107,7 @@ export const limits = {
   pack: 8,
   membership: 1,
   children: 8,
-  depth: 2,
+  depth: 12,
   messages: 40,
   requests: 24,
   clarifications: 2,

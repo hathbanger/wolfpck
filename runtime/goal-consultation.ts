@@ -7,6 +7,7 @@ import { registeredModelEvaluator } from './workshop/model-evaluations.ts'
 import { publishedReviewTarget } from './pr-review-handoff.ts'
 import { deferredDelivery } from './relay-memory.ts'
 import { bindingSchema, limits, type Pack } from './store.ts'
+import { chainMembers, handoffChain } from './toolkit/owner-chain.ts'
 import { envelopeTextLimit } from './pack-envelope.ts'
 import { assignableTools } from './extensions/registry.ts'
 import { consultationReplies, implementationIssue, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
@@ -403,24 +404,31 @@ export function routineAllowsIssueWork(origin: Row, name: string) {
   )
 }
 
-// A specialist may obtain a dependency for a first-level work handoff. Bind
-// the next request to the delivered assignment and resume that same task.
+// A specialist may hand on part of a received assignment. Bind the next request
+// to the delivered assignment and resume that same task. Past the first link the
+// whole chain back to the owner's message is rebuilt and checked.
 export function dependencyTurn(p: Pack, id: string) {
-  const task = p.rows(`select t.*,lead.owner sender,lead.input original,a.name,delivery.id request,
+  const depth = Number(p.rows('select depth from tasks where id=?', id)[0]?.depth ?? 0)
+  const chain = depth > 1 && depth < limits.depth ? handoffChain(p, id) : undefined
+  if (depth < 1 || depth > 1 && !chain) return
+  const task = p.rows(`select t.*,lead.owner sender,first.input original,first.id origin,a.name,delivery.id request,
       json_extract(origin.body,'$.chiefAssignment') chiefOrigin
     from tasks t join active_agents a on a.id=t.owner join tasks lead on lead.id=t.parent
+    join tasks first on first.id=coalesce(?,lead.id)
     join work_handoffs w on w.child=t.id
     join active_threads h on h.id=t.thread and h.peer=lead.owner
     join events delivery on delivery.task=t.id and delivery.thread=t.thread and delivery.author=lead.owner
       and delivery.kind='text' and json_extract(delivery.body,'$.workBrief')=1
-    join events origin on origin.id=w.request and (origin.task=lead.id or
+    join events origin on origin.id=coalesce(?,w.request) and (origin.task=first.id or
       (origin.author='system' and json_extract(origin.body,'$.chiefAssignment')=lead.root))
       and (origin.author='owner' or (origin.author='system' and (origin.kind='routine_handoff' or
         json_extract(origin.body,'$.chiefAssignment')=lead.root)))
-    where t.id=? and t.state='running' and t.depth=1 and (lead.state='waiting_for_teammate' or exists(select 1 from background_assignments b where b.lead=lead.id and b.child=t.id))
+    where t.id=? and t.state='running' and (lead.state='waiting_for_teammate' or exists(select 1 from background_assignments b where b.lead=lead.id and b.child=t.id))
     and not exists(select 1 from consultations where continuation=t.id)
-    and not exists(select 1 from kit_denials where member=lead.owner and resource='team.consult')`, id)[0]
-  if (task && (task.chiefOrigin ? chiefConsultation(p,task.parent) : consultationBrief(task.original, '')) &&
+    and not exists(select 1 from kit_denials where member=lead.owner and resource='team.consult')`,
+    chain?.lead ?? null, chain?.links.at(-1)?.request ?? null, id)[0]
+  if (task) task.participants = chain ? chainMembers(p, id) : [task.sender]
+  if (task && (task.chiefOrigin ? chiefConsultation(p,task.origin) : consultationBrief(task.original, '')) &&
       !/\b(?:only (?:ask|contact|consult)|(?:ask|contact|consult) only)\b/i.test(task.original)) return task
 }
 
@@ -616,11 +624,12 @@ export function prepareConsultation(
       args.issueTarget ||
       args.reviewTarget ||
       args.success ||
-      !['revision', 'fact', 'constraint', 'review'].includes(args.focus))
+      !['revision', 'fact', 'constraint', 'review'].includes(args.focus) &&
+        !(args.focus === 'implement' && dependency && c.ownerExecution && !c.readOnlyTask && !c.ownerRestraint))
   )
     throw new KitError(
       'denied',
-      'Choose one teammate and request a dependency from the shared assignment. Call team.consult with member, topic, and focus (revision, fact, constraint, or review). The current assignment supplies the context.', undefined, 'request-context',
+      'Choose one teammate and request a dependency from the shared assignment. Call team.consult with member, topic, and focus (revision, fact, constraint, or review, or implement for a change the owner asked for). The current assignment supplies the context.', undefined, 'request-context',
     )
   const ownerChat = !dependency && !build && !appDraft && !c.scheduled
   if (task.teammateAlternatives && (args.mode !== 'assign' || specs.length !== 1 || args.deliveryText))
@@ -730,7 +739,7 @@ export function prepareConsultation(
       topic = passage
       quoted = true
     }
-    if ((!quoted && !issueWork) || dependency && (member.id===dependency.sender || !consultationBrief(topic, task.name)))
+    if ((!quoted && !issueWork) || dependency && (dependency.participants.includes(member.id) || !consultationBrief(topic, task.name)))
       throw new KitError('denied', 'Quote an exact passage from the assignment this teammate can access.' +
         (ownerChat && !groupMembers && !delivery && !spec.sentryIssue && !spec.reviewTarget
           ? ' If the whole owner request applies, set useOwnerRequest=true and omit topic.' : ''), undefined, 'topic-not-shared')

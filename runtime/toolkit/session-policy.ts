@@ -55,6 +55,8 @@ export type Principal = {
   chiefOfStaffHandoff?: { name: string; alpha: string; alphaMember: string }
   notifyAlpha?: boolean
   ownerExecution?: boolean
+  // The owner, or a step on the way here, limited changes for this work.
+  ownerRestraint?: boolean
   ownerMerge?: import('./owner-merge.ts').OwnerMerge['scope']
   pluginRead?: (resource: string) => string | undefined
   permissionsRole?: import('../workshop/permissions-cases.ts').PermissionsRole
@@ -344,7 +346,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
         !c.workHandoff &&
         c.audience.length === 1 &&
         c.audience[0] === c.member) ||
-        (!!c.ownerExecution && !!c.workHandoff && c.audience.length === 2)) &&
+        (!!c.ownerExecution && !!c.workHandoff && c.audience.length >= 2)) &&
       !!c.pluginRead?.(t)
     )
   if (t === 'workshop.model_evaluation')
@@ -744,6 +746,9 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       return false
     if (t === 'desktop.app' && c.xBrowserHandoff) return true
     if (t === 'computer.window' && !c.windowPilot) return false
+    // The owner's directive reaches a worker's command line through its checked chain.
+    if (t === 'computer.terminal' && c.ownerExecution && c.workHandoff)
+      return !c.readOnlyTask && !c.ownerRestraint && !c.publicIssueOnly
     return c.privateAccess && !c.goalRecipient && !c.workHandoff && (t === 'desktop.app' || !c.readOnlyTask)
   }
   if (t === 'desktop.verify') return hasWorkspaceSession(c) && (!c.scheduled || !!c.workHandoff || !!c.ownerExecution)

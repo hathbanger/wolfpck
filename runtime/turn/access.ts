@@ -144,7 +144,7 @@ export function grantAccess(
         ? teammateDirectory(p, t.owner).filter((m) => m.id === namedDelegate)
         : dependency
           ? permittedTeammates('team.consult')
-              .filter((m) => m.id !== dependency.sender)
+              .filter((m) => !dependency.participants.includes(m.id))
               .map((m) => ({ ...m, specialties: '', ownership: '', examples: [] }))
           : []
   const availableTeammates =
@@ -177,7 +177,7 @@ export function grantAccess(
                       : namedDelegate && canContact
                         ? member.id === namedDelegate
                         : dependency
-                          ? member.id !== dependency.sender
+                          ? !dependency.participants.includes(member.id)
                           : false),
             ),
           }

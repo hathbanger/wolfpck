@@ -36,11 +36,11 @@ sourceUnavailable,
 mountedRoot,
 readFile
 } from '../sources.ts'
-import { access,running,broker,ownerRequest,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
+import { access,running,broker,ownerCommand,ownerRequest,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
 
 export async function computerTerminalTool(inv: InvokeState): Promise<void> {
       const t = inv.tool as "computer.terminal" | import("../contracts.ts").ExtensionToolId
-      ownerRequest(inv.p,inv.c,'Ask for the command in your personal chat with this agent.')
+      ownerCommand(inv.p,inv.c,'Ask for the command in your personal chat with this agent.')
       if (repeatsCutOffCommand(inv.p,inv.c.root,inv.a))
         throw new KitError('denied','This command was cut off earlier and may have worked. Inspect what it changes with another command or tool first, then repeat it only if it did not happen.')
       noteTerminalCommand(inv.p,inv.key,inv.c.root,inv.a)

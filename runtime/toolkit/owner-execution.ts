@@ -2,6 +2,7 @@ import { routineOwnerOrigin } from '../chat-routines.ts'
 import { chiefAssignmentOrigin } from '../command-center.ts'
 import type { Pack } from '../store.ts'
 import type { Row } from './contracts.ts'
+import { handoffChain } from './owner-chain.ts'
 
 export type OwnerExecution = {
   event: string
@@ -33,23 +34,11 @@ export function privateOwnerRequest(p: Pack, task: string) {
 // Reconstruct the chain from the receiving Pack on each use. A handoff can narrow
 // the request. It cannot turn a teammate's question into an owner instruction.
 export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExecution | undefined {
-  const child =
-    task.parent &&
-    p.rows(
-      `select w.request, child.input, e.kind, e.body from work_handoffs w
-    join tasks child on child.id=w.child and child.input=w.question
-    join tasks lead on lead.id=child.parent and lead.root=child.root and lead.parent is null
-    join events e on e.id=w.request and e.task=lead.id and e.thread=lead.thread
-    where child.id=? and lead.id=? and not exists(select 1 from hidden_messages where event=e.id)
-      and not exists(select 1 from kit_disabled where tool='team.consult')
-      and not exists(select 1 from kit_denials where member in (lead.owner,child.owner) and resource='team.consult')
-      and not exists(select 1 from public_issue_handoffs h where h.child=child.id)
-      and not exists(select 1 from model_evaluation_workers where task=child.id)`,
-      task.id,
-      task.parent,
-    )[0]
-  if (task.parent && !child) return
-  const lead = task.parent || task.id
+  const chain = task.parent ? handoffChain(p, task.id) : { lead: String(task.id), links: [] }
+  if (!chain) return
+  const lead = chain.lead
+  // The first handoff is the one that answers the owner's message.
+  const child = chain.links.at(-1)
   // Rebuild the same scope on a fresh claim, including after a process restart.
   // Never send the lead's private steering to a teammate or a permission case.
   const scope = (event: string, instructions: string[], delegated = true): OwnerExecution => ({
@@ -58,15 +47,14 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
     delegated,
     updates: p.rows(
       `select event,revision,text from conversation_instructions
-       where task in (?, ?, (select task from events where id=?)) order by rowid`,
-      task.id,
-      lead,
+       where task in (select value from json_each(?)) or task=(select task from events where id=?) order by rowid`,
+      JSON.stringify([lead, ...chain.links.map((link) => link.id)]),
       event,
     ) as OwnerExecution['updates'],
   })
   // The host quotes the selected excerpt when compiling a teammate's question.
-  // It can only restrict what the independently checked original requested.
-  const step = child ? [String(child.input).match(/“([^“”]+)”/u)?.[1] ?? child.input] : []
+  // Every link can only restrict what the independently checked original requested.
+  const step = chain.links.map((link) => String(link.input).match(/“([^“”]+)”/u)?.[1] ?? String(link.input)).reverse()
   if (scheduled) {
     const origin = routineOwnerOrigin(p, lead, child ? 'team.consult' : '')
     if (!origin) return
@@ -83,6 +71,18 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
   const chief = chiefAssignmentOrigin(p, lead)
   if (chief?.signedOwner && (!child || chief.event === child.request))
     return scope(chief.event, [chief.original, chief.request, ...step])
+}
+
+// A delegated command line can change anything, so any limit on changes in the owner's words,
+// a later correction or a handoff step holds it back. "Without changing anything else" still
+// asks for the change itself. Unclear wording is treated as a limit.
+const restraint =
+  /\b(?:without|do not|don['’]?t|must not|should not|shouldn['’]?t|never|not|no|avoid)\s+(?:[\w’']+\s+){0,3}?(?:chang|modif|edit|touch|alter|updat|delet|remov|writ|install|restart|deploy|fix|repair)\w*(?![^.!?\n]{0,30}\b(?:else|other)\b)|\b(?:chang|modif|edit|touch|alter)\w*\s+nothing\b(?!\s+else)|\bread[- ]only\b|\b(?:just|only)\s+(?:a\s+)?look\b|\blook(?:ing)?[- ]only\b|\bhands[- ]off\b/iu
+
+export function restrainsChanges(execution: OwnerExecution) {
+  return [...execution.instructions, ...execution.updates.map((update) => update.text)].some((text) =>
+    restraint.test(text),
+  )
 }
 
 // Only a complete, affirmative request can confer a temporary plugin read.

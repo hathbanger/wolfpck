@@ -290,7 +290,12 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
   const mode=a.mode==='inspect' || readOnlyEffects(c) || !intent.mayRepair ? 'inspect' : 'repair'
   const target=a.pack ? exactPack(w,a.pack) : role==='alpha' ? p : undefined
   if (role==='alpha' && target!==p) return fail('An Alpha can request permission repairs only for its own Pack. The instance owner can route a cross-Pack case through Chief or Latch.')
-  const affectedMember=a.member && target ? memberOf(target,a.member)?.id : null
+  let affectedMember=a.member && target ? memberOf(target,a.member)?.id : null
+  // A first look at someone the owner did not name leaves the case open for the agent they did.
+  if (a.action==='inspect' && affectedMember && namesAnother(target!,role==='alpha'?original+'\n'+instruction:original,affectedMember)) {
+    affectedMember=null
+    a={...a,resource:undefined,kind:undefined,invocation:undefined}
+  }
   const targetKind=a.kind??(a.resource?'tool':undefined)
   const targetResource=targetKind==='telegram_guest'?'telegram.guest_access':a.resource
   if (targetResource && targetKind==='tool') {
@@ -488,6 +493,10 @@ function caseReceipt(w:Pack,row:Row,internal=true) {
 }
 
 function caseDirective(row:Row) {return row.authority==='alpha'?row.original+'\n'+row.request:row.original}
+function namesAnother(target:Pack,directive:string,member:string) {
+  const named=target.rows('select id,name from active_agents').filter(agent=>namedRecipient(directive,agent.id)||namedRecipient(directive,agent.name))
+  return named.length>0 && !named.some(agent=>agent.id===member)
+}
 /** A named team used to route the request is not the affected Pack. */
 function affectedPackMention(directive:string,name:string) {
   const escaped=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
@@ -530,7 +539,9 @@ function bindTarget(w:Pack,row:Row,a:Row) {
   if (!sourceCaseValid(w,row)) return fail('The original owner or Alpha permission request is no longer active.')
   const target=a.pack ? exactPack(w,a.pack) : row.target_pack ? exactPack(w,row.target_pack) : undefined
   if (!target) return fail('Choose the affected Pack from directory.')
-  if ((row.target_pack && row.target_pack!==target.id) || row.authority==='alpha' && row.source_pack!==target.id)
+  // Latch already sees every Pack in an owner case's directory. Looking elsewhere never moves the case.
+  const looking=a.action==='inspect' && a.kind!=='telegram_guest' && row.authority==='owner'
+  if ((row.target_pack && row.target_pack!==target.id && !looking) || row.authority==='alpha' && row.source_pack!==target.id)
     return fail('This case is bound to the affected Pack. Open a separate authorized case for a different Pack.')
   w.run('update workshop_permission_cases set target_pack=? where id=? and target_pack is null',target.id,row.id)
   return target
@@ -553,7 +564,10 @@ function bindMember(w:Pack,row:Row,target:Pack,value:string|undefined) {
 }
 
 function pinOperation(w:Pack,row:Row,a:Row,kind:string,resource:string,member?:string) {
-  if (row.target_kind && row.target_kind!==kind || row.target_resource && row.target_resource!==resource)
+  // A repair may restore a further tool for the same agent. corroborateTool has already
+  // required a recorded refusal of that tool. Turning access off stays with the named tool.
+  const further=furtherTool(row,kind,resource) && !!member && a.action==='repair' && a.enabled!==false
+  if (row.target_kind && row.target_kind!==kind || row.target_resource && row.target_resource!==resource && !further)
     return fail('This case is bound to a different permission operation.')
   if (a.scope==='pack' && (row.target_member || member)) return fail('This case is scoped to an individual agent.')
   if (kind==='tool' && !member && a.action==='repair' && row.target_scope!=='pack') return fail('Identify the affected agent or open an explicit Pack-wide permission case.')
@@ -562,16 +576,23 @@ function pinOperation(w:Pack,row:Row,a:Row,kind:string,resource:string,member?:s
     const prior=JSON.parse(row.target_change), next=JSON.parse(desired)
     if (prior.enabled!==next.enabled || prior.level!==null && prior.level!==next.level) return fail('This case is bound to a different permission change.')
   }
-  if (a.invocation && row.target_invocation && a.invocation!==row.target_invocation) return fail('This case is bound to a different blocked invocation.')
+  if (a.invocation && row.target_invocation && a.invocation!==row.target_invocation &&
+      !grantFailures(workshopPack(w,row.target_pack)!,resource,member).some(f=>f.id===a.invocation))
+    return fail('This case is bound to a different blocked invocation.')
   w.run(`update workshop_permission_cases set target_kind=coalesce(target_kind,?),target_resource=coalesce(target_resource,?),
     target_change=coalesce(?,target_change),target_invocation=coalesce(target_invocation,?) where id=?`,kind,resource,desired,a.invocation??null,row.id)
 }
 
+function furtherTool(row:Row,kind:string,resource:string) {
+  return kind==='tool' && row.target_kind!=='telegram_guest' && !!row.target_resource && row.target_resource!==resource
+}
+
 function failureEvidence(w:Pack,row:Row,target:Pack,resource:string,member:string|undefined,verify:VerifyPermission,repairAt:number) {
   const failures=grantFailures(target,resource,member)
-  const selected=row.target_invocation ? failures.find(f=>f.id===row.target_invocation) : failures[0]
+  const further=furtherTool(row,'tool',resource)
+  const selected=row.target_invocation && !further ? failures.find(f=>f.id===row.target_invocation) : failures[0]
   if (!selected) return {state:'grant_only',reason:'No matching blocked invocation was recorded. The original operation is awaiting a retry.'}
-  if (!row.target_invocation && !row.target_routes) w.run('update workshop_permission_cases set target_invocation=? where id=? and target_invocation is null',selected.id,row.id)
+  if (!row.target_invocation && !row.target_routes && !further) w.run('update workshop_permission_cases set target_invocation=? where id=? and target_invocation is null',selected.id,row.id)
   if (selected.kind!=='grant') return {state:'blocked',invocation:selected.id,kind:selected.kind,reason:selected.detail??'The recorded failure is outside the local grant.'}
   return verify(target,resource,member,selected.id,repairAt)
 }
@@ -660,7 +681,11 @@ async function repairCase(w:Pack,row:Row,c:Principal,a:Row,target:Pack,change:Re
   const prior=w.rows('select * from workshop_permission_repairs where id=?',id)[0]
   const matches=(state:Row)=>member ? state.memberDenied!==enabled && (!enabled || !state.ownerRequired) : state.packDisabled!==enabled
   if (selected && (enabled || !matches(before)) && selected.epoch!==routeEpoch(target,member!.id,resource)) return fail('Access changed after this request. Ask the owner for a fresh route selection.')
-  if (!selected && !matches(before)) corroborateTool(w,row,target,resource,member,before)
+  // Evidence for a further tool is that tool's own recorded refusal.
+  // Without one the case stays on its own tool, even when there is nothing to change.
+  const further=furtherTool(row,kind,resource)
+  const evidence={...row,target_invocation:a.invocation ?? (further ? null : row.target_invocation)}
+  if (!selected && (!matches(before) || further && prior?.state!=='verified')) corroborateTool(w,evidence,target,resource,member,before)
   if (!selected) pinOperation(w,row,a,kind,resource,member?.id)
   if (prior?.state==='verified' && matches(before)) return {repair:id,verified:true,summary:prior.summary,before:JSON.parse(prior.before_state),after:before,verification:prior.verification&&JSON.parse(prior.verification)}
   w.run('insert or ignore into workshop_permission_repairs(id,case_id,kind,pack,subject,resource,desired,before_state,after_state,state,summary,guest_user,guest_scope,created) values(?,?,?,?,?,?,?,?,null,\'pending\',null,null,null,?)',id,row.id,kind,target.id,subject,resource,desired,JSON.stringify(before),Date.now())
@@ -864,8 +889,8 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
   }
   if (a.action==='inspect') {
     if (row.authority==='observer') {
-      if (a.resource!==row.target_resource || a.kind==='telegram_guest') return fail('Inspect only this case’s tool.')
-      const member=bindMember(w,row,target,a.member)!
+      if (!a.resource || a.kind==='telegram_guest') return fail('Choose a tool to inspect in this Pack.')
+      const member=memberOf(target,a.member??row.target_member)!
       return {case:row.id,agent:member.name,resource:a.resource,grant:toolGrant(target,member.id,a.resource)}
     }
     if (a.kind==='telegram_guest') {
@@ -879,10 +904,13 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
       return {case:row.id,person:guest.recipient,agent:guest.agent,permission:guest.after}
     }
     if (!a.resource) return {case:row.id,routes:packTools(target).map(([id])=>id).filter(id=>!isPluginRead(id)||target===w),pack:target.one('select name from pack').name,agents:target.rows('select id,name from active_agents order by name'),sources:target.rows('select id,label,state from kit_sources where owner is null')}
-    const member=bindMember(w,row,target,a.member)
+    // Looking is open across the Packs this case may read. Only a first look at an agent the
+    // request can mean settles who the case is about; a repair still has to match the request.
+    const home=target.id===row.target_pack
+    const seen=memberOf(target,a.member??(home ? row.target_member??undefined : undefined))
+    const member=seen && home && !row.target_member && row.target_scope!=='pack' && !namesAnother(target,caseDirective(row),seen.id)
+      ? bindMember(w,row,target,seen.id) : seen
     const grant=toolGrant(target,member?.id,a.resource)
-    if (row.target_routes && !selectedRoutes(row).some(route=>route.resource===a.resource)) return fail('Inspect only the selected routes.')
-    if (!row.target_routes && (row.target_resource || row.target_kind==='telegram_guest' || a.invocation)) pinOperation(w,row,a,'tool',a.resource,member?.id)
     return {case:row.id,agent:member?.name,resource:a.resource,grant,failures:grantFailures(target,a.resource,member?.id)}
   }
   if (a.action==='repair' && row.target_routes && !a.resource) {

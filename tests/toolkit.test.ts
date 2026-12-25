@@ -3683,7 +3683,8 @@ test('a specialist obtains a revision through another teammate, who asks the own
     const engineer=(nested.data as Row).child
     assert.match(deliver(engineer,'question').text,/commit, checkout or identifiable build/)
     const work=turn(engineer)
-    assert.equal(dependencyTurn(f.p,engineer),undefined)
+    // The second worker can pass it on, but never back to anyone already on the chain.
+    assert.deepEqual([...dependencyTurn(f.p,engineer)!.participants].sort(),[scribe,scout,rivet].sort())
     const answers=['Verify release 27.1','Verify release 27.2']
     const context = '**Both release candidates are available.** Scout can start as soon as you pick one.'
     const pending=await invoke(f.p,work.c,'team.ask_owner',{question:'Which release should Scout verify?',context,answers,nextStep:'I will identify the commit for Scout.'})

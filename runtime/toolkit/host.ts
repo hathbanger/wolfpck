@@ -1,7 +1,8 @@
 import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
-import { ownerExecution, requestedPluginRead } from './owner-execution.ts'
+import { ownerExecution, requestedPluginRead, restrainsChanges } from './owner-execution.ts'
+import { chainMembers } from './owner-chain.ts'
 import { ownerMerge } from './owner-merge.ts'
 import { settleBabysittingQuestions, settleUnansweredQuestions } from '../unanswered-questions.ts'
 import { continueStoppedWork } from '../self-continue.ts'
@@ -453,7 +454,7 @@ export function agentPrincipal(
     }
     if (!execution || !isPluginRead(resource) || !requestedPluginRead(execution,resource)) return
     const chain = ['task',execution.event]
-    for (const member of new Set([c.owner, ...(handoff ? [handoff.lead] : [])])) {
+    for (const member of new Set([c.owner, ...(handoff ? [handoff.lead] : []), ...(c.parent ? chainMembers(p,c.id) : [])])) {
       const current = pluginReadGrant(p,member,resource)
       if (current) { chain.push(current); continue }
       if (routeEpoch(p,member,resource)!==0) return
@@ -517,6 +518,7 @@ export function agentPrincipal(
     workshopAvailable: !!workshopOf(p),
     permissionsRole: execution?.delegated && workshopOf(p) ? 'observer' : permissionsRole(p,task),
     ownerExecution: !!execution,
+    ownerRestraint: !!execution && restrainsChanges(execution),
     ownerMerge: !telegram && !c.grouped && !schedule && !care && !issueBuild && !batchReview && !batchRepair ? ownerMerge(p,c)?.scope : undefined,
     pluginRead,
     reviewApps: workshopOf(p) === p && !!p.rows("select 1 from improvement_reviews r join dexter_review_access a on a.task=r.task where r.task=? and json_array_length(r.snapshot,'$.apps')>0",c.id).length,
@@ -551,6 +553,7 @@ export function agentPrincipal(
         c.owner,
         ...(buildLead ? [buildLead] : []),
         ...(handoff ? [handoff.lead] : []),
+        ...(c.parent ? chainMembers(p,c.id) : []),
         ...(c.peer ? [c.peer] : []),
         ...(c.grouped
           ? JSON.parse(
@@ -796,6 +799,21 @@ export function ownerRequest(p: Pack, c: Principal, denied = 'Send the request f
 }
 
 export type DesktopImageReceipt = { tool: 'computer.window' | 'computer.chrome'; invocation: string; ref: string }
+
+// A command needs an owner message in this chat, or a directive that reached this
+// task through Chief or a teammate. The guard rebuilds that chain at the time of use.
+export function ownerCommand(p: Pack, c: Principal, denied: string) {
+  const here = p.rows(`select 1 from segments s join events e on e.task=s.task and e.thread=s.thread
+    where s.id=? and s.thread=? and e.author='owner' and e.kind='text' limit 1`, c.run, c.session).length
+  if (here || !c.ownerExecution) return ownerRequest(p,c,denied)
+  c.guard()
+  // Read the directive again: the owner may have added a limit since this turn started.
+  const task = p.rows('select t.* from segments s join tasks t on t.id=s.task where s.id=? and s.thread=?', c.run, c.session)[0]
+  const execution = task && ownerExecution(p, task, !!c.scheduled)
+  if (!execution) throw new KitError('denied', denied, 'context')
+  if (restrainsChanges(execution))
+    throw new KitError('denied', 'The owner limited changes for this work, so its command line is off here. Use an inspection tool or return the finding.', 'context')
+}
 
 export async function desktopImageStillShared(p: Pack, c: Principal, image: DesktopImageReceipt, signal: AbortSignal) {
   access(p,c,image.tool)
