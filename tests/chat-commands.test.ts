@@ -15,6 +15,7 @@ import {
   setPackExtension,
 } from '../runtime/extensions/registry.ts'
 import { chatCommands, commandNote } from '../runtime/chat-commands.ts'
+import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 
 test('chat commands follow the conversation, grants and extensions', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'chat-commands-'))
@@ -55,6 +56,20 @@ test('chat commands follow the conversation, grants and extensions', async (t) =
     const root = String(p.one('select root from tasks where id=?', task).root)
     assert.match(commandNote(p, thread, root, owner(thread)), /skill "shared-check"/)
   }
+
+  const send = (thread: string, text: string) => acceptConversationMessage(p, thread, randomUUID(), text, {})
+  for (const [thread, text] of [
+    [gpt, '/shared-check'],
+    [gpt, '/gale-only which step is first?'],
+    [room, '/shared-check @Gale please'],
+  ]) {
+    const sent = send(thread, text)
+    assert.equal(sent.worker, true, text + ' starts a task, because a quick reply cannot load a skill')
+    const task = p.one('select root,owner from tasks where id=?', sent.id)
+    assert.match(commandNote(p, thread, String(task.root), String(task.owner)), /Load it with skills\.read/, text)
+  }
+  for (const text of ['/gale-only', '/tmp is full', 'try /shared-check later'])
+    assert.equal(send(claude, text).worker, false, text + ' stays an ordinary message')
 
   registerExtensionResolver()
   const uptime = await importExtension(join(import.meta.dirname, '..', 'plugins', 'uptime'))

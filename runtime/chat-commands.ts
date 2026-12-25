@@ -59,6 +59,12 @@ function chosen(text: unknown) {
   return name && !reserved.includes(name.toLowerCase()) ? name : undefined
 }
 
+/** A quick reply cannot load a skill or call an extension, so a chosen command always starts a task. */
+export function choosesCommand(p: Pack, thread: string, text: string) {
+  const name = chosen(text)
+  return !!name && chatCommands(p, thread).some((command) => command.id === name)
+}
+
 export function commandNote(p: Pack, thread: string, root: string, member: string) {
   const name = chosen(
     p.rows(

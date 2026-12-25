@@ -1,3 +1,4 @@
+import { choosesCommand } from './chat-commands.ts'
 import { nextRecoveryBinding, noteSubscriptionQuota } from './subscription-recovery.ts'
 import type { CopiedChatQuote } from './issue-chat-context.ts'
 import { mentionedPeople } from './people.ts'
@@ -156,6 +157,7 @@ export function acceptConversationMessage(
     !fastConversationEnabled() ||
     usesAntigravity(p,thread) ||
     /^\/goal\s/i.test(text) ||
+    choosesCommand(p, thread, text) ||
     requestsDesktopApp(text) ||
     (options.peopleOwner && /\bdens?\b/i.test(text) && isPersonalAgentChat(p,thread)) ||
     permissionWorkIntent(p,thread,text) ||
