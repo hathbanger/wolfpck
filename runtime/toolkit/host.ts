@@ -42,6 +42,7 @@ import { retireSerena } from './coding/serena.ts'
 import { decideEdit } from './coding/edits.ts'
 import { stopChatRoutine } from '../chat-routines.ts'
 import { assignedReviewInput,checkIssueUpdateScope } from './issue-update.ts'
+import { checkHandoffHomebase, scopedDescription } from './assignment-limits.ts'
 import { checkProjectDirectoryScope,projectDirectory,type RepositoryProvider } from './github-repository.ts'
 import { commandSetupError } from './computer.ts'
 import { describeInputError } from './input-errors.ts'
@@ -825,13 +826,14 @@ export function toolPresentation(c: Principal, id: string, d: {input:z.ZodType;d
   if (id === 'work.watch' && c.workWatch)
     return {input:scheduledWorkWatchInput,description:scheduledWorkWatchDescription}
   const input = id === 'github.issue_update' && c.prReview ? assignedReviewInput(c.prReview) : d.input
+  const description = scopedDescription(c, id, d.description)
   const scopeActions = (c.readOnlyScope === 'task' || id==='github.issue_update' && c.workHandoff && c.ownerExecution && !c.prReview) && (readOnlyActions[id as ToolId] ?? extensionTool(id)?.spec.readOnlyActions)
   if (scopeActions && input instanceof z.ZodObject) {
     const action = id === 'github.issue_update' && c.prReview ? z.literal('diff') : z.enum([...scopeActions])
     const scoped = input.extend({action: input.shape.action.isOptional() ? action.optional() : action})
-    return {...d,input:scoped}
+    return {...d,description,input:scoped}
   }
-  return {...d,input}
+  return {...d,description,input}
 }
 
 export function discover(p: Pack, c: Principal) {
@@ -975,6 +977,7 @@ export function consultInputHint(c: Principal, error: z.ZodError) {
 // arguments, including the host-owned destination normalization, without provider calls.
 export function checkHostAction(c: Principal, t: ToolId, a: Row) {
   checkReadOnlyAction(c,t,a)
+  if (t === 'team.consult') checkHandoffHomebase(c, a)
   if (t==='github.issue_update' && c.workHandoff && c.ownerExecution && !c.prReview && !['inspect','diff'].includes(a.action ?? 'inspect'))
     throw new KitError('denied','Return the evidence to the lead for publication, or use the assigned review workflow.','context')
   if (c.authenticatedIssue && t === 'github.issue_update' &&

@@ -1,5 +1,6 @@
 import { workWatchContext } from '../work-watches.ts'
 import { sessionAllows } from '../toolkit/contracts.ts'
+import { assignmentLimits } from '../toolkit/assignment-limits.ts'
 import { issueQueueReplyGuidance } from '../issue-batches.ts'
 import { workshopOf } from '../workshop/workspace.ts'
 import { handoffRecoveryHint } from '../workshop/routine-handoffs.ts'
@@ -125,6 +126,7 @@ export function writeInstructions(
       !!(ch.peer && t.parent),
     ) +
     (group ? councilContext(p, ch.id, t.owner, t.id) + groupRoomContext(p, ch.id, t.owner) : '') +
+    assignmentLimits(principal) +
     (groupCheckIn
       ? '\nThis is a read-only group check-in. Members in the room: ' +
         JSON.stringify(roster.filter((member) => groupMembers!.includes(member.id)).map(({ name }) => name)) +
