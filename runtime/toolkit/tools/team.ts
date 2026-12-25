@@ -153,7 +153,7 @@ export const teamTools = {
       'Team',
       'Pack',
       'hire',
-      'Pack Alpha: hire one specialist from a verified shortage if owner-enabled. Inherit the selected model and both agents’ access restrictions. Retries reuse the hire.',
+      'Pack Alpha: add the one new member the owner’s current message directly names (“Add Muse”), without a Den or shortage. Otherwise hire one specialist from a verified shortage if owner-enabled. Access restrictions are inherited. Retries reuse the hire.',
       {
         skill: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/u),
         name: z
@@ -165,7 +165,7 @@ export const teamTools = {
         role: z.string().trim().min(10).max(1200),
       },
     ),
-    z.object({ member: str, name: str, thread: str, skill: str, shortage: str, reused: z.boolean() }),
+    z.object({ member: str, name: str, thread: str, skill: str, shortage: str.optional(), reused: z.boolean() }),
   ),
   'team.consult': defineTool(
     tool(

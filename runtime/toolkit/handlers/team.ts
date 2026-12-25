@@ -3,6 +3,7 @@ import type { ToolHandler } from './index.ts'
 import { recordedQuestionAnswers } from '../../deck-question-reconciliation.ts'
 import { proposeAccess } from '../../access-proposals.ts'
 import { proposeDen } from '../../dens.ts'
+import { ownerNamedHire, withOwnerHireHint } from '../../owner-named-hire.ts'
 import { capacityHire, capacityHiringEnabled } from '../../pack-capacity-hire.ts'
 import { packSecondContacts } from '../../command-center-home.ts'
 import {
@@ -211,7 +212,8 @@ async function teamAccessTool(inv: InvokeState): Promise<'settled' | void> {
 
 async function teamHireTool(inv: InvokeState): Promise<'settled' | void> {
   const { p, c, a, result } = inv
-  const hire = capacityHire(p, c, { skill: a.skill, name: a.name, role: a.role })
+  const input = { skill: a.skill, name: a.name, role: a.role }
+  const hire = ownerNamedHire(p, c, input) ?? withOwnerHireHint(p, c, input.name, () => capacityHire(p, c, input))
   const member = { id: hire.member, name: hire.name }
   if (!c.consultationMembers?.some((m) => m.id === hire.member))
     c.consultationMembers = [...(c.consultationMembers ?? []), member]
