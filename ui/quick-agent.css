@@ -13,8 +13,18 @@
 .quick-agent:not(:has(.quick-agent-panel)) {
   right: calc(anchor(--agent-app-sidebar left, 0px) + 20px);
 }
+/* Sit above the composer, however tall it has grown. */
+.chat-composer-dock {
+  anchor-name: --chat-composer-dock;
+}
 .quick-agent.in-chat {
-  bottom: 76px;
+  bottom: calc(anchor(--chat-composer-dock top, 68px) + 8px);
+}
+/* A dropped photo opens the chat as a tall panel on the right. */
+.quick-agent .quick-agent-panel.docked {
+  height: calc(100dvh - 200px);
+  min-height: 240px;
+  max-height: none;
 }
 /* Leave docked controls inside the sidebar reachable when the launcher is closed. */
 .app.with-details:has(> .right-sidebar) > .quick-agent:not(:has(> .quick-agent-panel)) {

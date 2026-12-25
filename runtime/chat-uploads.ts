@@ -108,13 +108,18 @@ export function attachFiles(p: Pack, input: Record<string, unknown>, onAccept?: 
 // Older file-only messages and files attached from a workspace page are saved without a turn.
 export function sendStoredAttachment(p: Pack, a: Record<string, unknown>) {
   const thread = uid(a.thread as string), event = uid(a.event as string)
+  const caption = z.string().trim().max(16000).optional().parse(a.caption) ?? ''
   return p.tx(() => {
     const row = p.one("select e.task,e.body from events e join active_threads h on h.id=e.thread where e.id=? and e.thread=? and e.kind='upload' and e.author='owner'", event, thread)
     if (row.task) return row.task
     if (JSON.parse(row.body).captionEvent) throw Error('This upload already has a message.')
-    const task = p.message(thread, reviewRequest + ' Review this saved attachment without using tools or taking external actions.', false, undefined, false, 'only')
+    const task = p.message(thread, caption || reviewRequest + ' Review this saved attachment without using tools or taking external actions.', false, undefined, false, caption ? 'caption' : 'only')
     p.run('update events set task=? where id=? and thread=?', task, event, thread)
-    if (process.env.WOLFPACK_FAST_CONVERSATION !== '0') trackConversationWork(p,thread,task,reviewRequest,event)
+    if (caption) {
+      const owner = p.one("select id from events where task=? and thread=? and author='owner' and kind='text' order by rowid desc limit 1", task, thread)
+      p.run("update events set body=json_set(body,'$.captionEvent',?) where id=? and thread=?", owner.id, event, thread)
+    }
+    if (process.env.WOLFPACK_FAST_CONVERSATION !== '0') trackConversationWork(p,thread,task,caption || reviewRequest,event)
     return task
   })
 }

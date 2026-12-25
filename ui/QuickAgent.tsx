@@ -7,10 +7,8 @@ import { attachmentProblem, DraftAttachments, encodeAttachments } from './FileUp
 import { attachmentType } from '../runtime/upload-types'
 import { pointRecipientThread } from './point-recipient'
 import type { PinnedWolfChat } from './pinned-wolves'
+import { acceptsAvatarDrop } from './quick-drop'
 import './quick-agent.css'
-
-// Keep the contextual Send to agent panel, but hide the standalone shortcut for now.
-const showFloatingQuickAgent = false
 
 export type AgentMessageLink = {
   thread: string
@@ -80,6 +78,11 @@ export function QuickAgent({
   const message = useRef<HTMLTextAreaElement>(null)
   const [capturing, setCapturing] = useState(false)
   const [sending, setSending] = useState(false)
+  // A photo dropped on the avatar is saved to the chat at once; Send then sends that saved copy.
+  const [upload, setUpload] = useState<{ key: string; thread: string; files: File[]; saved: boolean }>()
+  const uploading = useRef(false)
+  const [docked, setDocked] = useState(false)
+  useEffect(() => { if (!open) setDocked(false) }, [open])
   const [receipt, setReceipt] = useState('')
   const [error, setError] = useState('')
   const [previewDismissed, setPreviewDismissed] = useState(false)
@@ -172,8 +175,40 @@ export function QuickAgent({
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [open, chiefRestoreOpen, sending, capturing, point, discardPoint, suspended])
+  async function dropOnAvatar(files: File[]) {
+    const busy = dispatching.current || uploading.current || capturing || !!chiefAttempt
+    if (!agent || !thread || !acceptsAvatarDrop(files, busy)) return
+    const next = [...images, ...files]
+    setSelected(agent.id)
+    setDocked(true)
+    setOpen(true)
+    setReceipt('')
+    setPreviewDismissed(true)
+    const problem = attachmentProblem(next)
+    if (problem) return setError(problem)
+    const started = { key: crypto.randomUUID(), thread: thread.id, files: next }
+    uploading.current = true
+    setImages(next)
+    setError('')
+    setUpload({ ...started, saved: false })
+    try {
+      await api.command('attachFiles', {
+        pack,
+        thread: started.thread,
+        key: started.key,
+        files: await encodeAttachments(next),
+      })
+      setUpload({ ...started, saved: true })
+      sent()
+    } catch (error) {
+      setUpload(undefined)
+      setError((error as Error).message)
+    } finally {
+      uploading.current = false
+    }
+  }
   function addImages(files: File[]) {
-    if (!files.length || sending || chiefAttempt) return
+    if (!files.length || sending || uploading.current || chiefAttempt) return
     const next = [...images, ...files]
     const problem = attachmentProblem(next)
     if (problem) return setError(problem)
@@ -233,7 +268,7 @@ export function QuickAgent({
   }
   async function send(event: FormEvent) {
     event.preventDefault()
-    if (dispatching.current || chiefDelivered || (choseChief ? !openChief || chiefReading || !chiefPreview && !chiefAttempt : !agent || !thread) ||
+    if (dispatching.current || uploading.current || chiefDelivered || (choseChief ? !openChief || chiefReading || !chiefPreview && !chiefAttempt : !agent || !thread) ||
         (!chiefAttempt && !draft.trim() && !images.length && !link && !point)) return
     dispatching.current = true
     setSending(true)
@@ -281,7 +316,9 @@ export function QuickAgent({
         if (mounted.current) await finishChief(request.key,accepted)
         return
       }
-      if (attachments.length)
+      if (!linkedMessage && !point && upload?.saved && upload.files === images && upload.thread === thread!.id)
+        await api.command('sendStoredAttachment', { pack, thread: upload.thread, event: upload.key, caption: text })
+      else if (attachments.length)
         await api.command('attachFiles', {
           ...args,
           caption: text,
@@ -291,6 +328,7 @@ export function QuickAgent({
       else await api.command('message', { ...args, text })
       setDraft('')
       setImages([])
+      setUpload(undefined)
       discardLink?.()
       discardPoint?.()
       setReceipt(thread!.id)
@@ -315,7 +353,7 @@ export function QuickAgent({
     >
       {showPanel && (
         <section
-          className={'quick-agent-panel' + (point ? ' point-chat-panel' : '')}
+          className={'quick-agent-panel' + (point ? ' point-chat-panel' : '') + (docked ? ' docked' : '')}
           id="quick-agent-panel"
           aria-label={point ? 'Point & Chat' : undefined}
           data-quick-agent-drop
@@ -413,10 +451,13 @@ export function QuickAgent({
             {!!chiefAttempt?.request.files?.length && <p>
               {chiefAttempt.request.files.map(file=>file.name).join(', ')}
             </p>}
+            {upload && upload.files === images && (
+              <p role="status">{upload.saved ? 'Uploaded. Not sent yet.' : 'Uploading…'}</p>
+            )}
             {!chiefAttempt && images.length > 0 && (
               <DraftAttachments
                 files={images}
-                busy={sending || !!chiefAttempt}
+                busy={sending || upload?.saved === false || !!chiefAttempt}
                 remove={(index) => {
                   setImages((files) => files.filter((_, i) => i !== index))
                   setError('')
@@ -466,7 +507,7 @@ export function QuickAgent({
               <Button
                 variant="default"
                 type="submit"
-                disabled={(choseChief ? !openChief || chiefReading || !chiefPreview && !chiefAttempt : !agent || !thread) || sending ||
+                disabled={(choseChief ? !openChief || chiefReading || !chiefPreview && !chiefAttempt : !agent || !thread) || sending || upload?.saved === false ||
                   (!chiefAttempt && !draft.trim() && !images.length && !link && !point)}
               >
                 <CircleArrowUp size={16} /> {sending ? 'Sending…' : chiefAttempt ? 'Retry same send' : 'Send'}
@@ -493,7 +534,7 @@ export function QuickAgent({
           ))}
         </div>
       )}
-      {showFloatingQuickAgent && !showPins && !capturing && agent && (
+      {!point && !capturing && agent && (
         <div
           className="quick-agent-launcher"
           onPointerEnter={() => setPreviewDismissed(false)}
@@ -504,8 +545,21 @@ export function QuickAgent({
             aria-expanded={open}
             aria-controls="quick-agent-panel"
             aria-describedby={!open && !previewDismissed ? 'quick-agent-preview' : undefined}
+            data-quick-agent-drop
+            onDragOver={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault()
+              event.dataTransfer.dropEffect = 'copy'
+            }}
+            onDrop={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault()
+              if (Array.from(event.dataTransfer.items).some((item) => item.webkitGetAsEntry?.()?.isDirectory)) return
+              void dropOnAvatar(Array.from(event.dataTransfer.files))
+            }}
             onFocus={() => setPreviewDismissed(false)}
             onClick={() => {
+              setDocked(false)
               setPreviewDismissed(true)
               setOpen((value) => !value)
             }}
@@ -521,7 +575,7 @@ export function QuickAgent({
               </div>
             </div>
           )}
-          {!open && !previewDismissed && (
+          {!open && !showPins && !previewDismissed && (
             <div className="quick-agent-roster" role="group" aria-label="Quick message recipients">
               {agents.map((member) => (
                 <button
