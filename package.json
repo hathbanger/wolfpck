@@ -105,7 +105,7 @@
     "mdast-util-gfm": "3.1.0",
     "micromark-extension-gfm": "3.0.0",
     "pdfkit": "0.21.0",
-    "playwright-core": "1.66.0",
+    "playwright-core": "1.66.1",
     "prettier-runtime": "npm:prettier@3.9.6",
     "quickjs-wasi": "3.10.0",
     "react": "19.3.1",
