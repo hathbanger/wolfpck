@@ -9,7 +9,9 @@ import { Pack } from '../runtime/store.ts'
 import { packTools, sessionAllows, toolId } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, discover, invoke } from '../runtime/toolkit/host.ts'
 import { installExtension, listExtensions, packExtension, removeExtension, scaffoldExtension, setPackEnabled, setServerEnabled, updateExtension } from '../runtime/extensions/install.ts'
+import { addRegistry, catalogEntries, writeCatalog } from '../runtime/extensions/catalog.ts'
 import { loadExtensions, resetExtensions } from '../runtime/extensions/registry.ts'
+import { runExtensionCommand } from '../server/ext-cli.ts'
 
 function disposable(t: import('node:test').TestContext) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'wolfpack-ext-')))
@@ -173,4 +175,83 @@ test('a long tool error reaches the agent cut to the envelope limit instead of f
   assert.equal(result.outcome, 'failed')
   assert.match(result.summary, /^Provider refused\. detail .*…$/)
   assert.ok(result.summary.length > 580 && result.summary.length <= 600)
+})
+
+test('ext install resolves bare ids from the catalog even when an unrelated directory shares the name, and prefers a local extension when its manifest exists', async (t) => {
+  const { root, work } = disposable(t)
+  const prevRegistry = process.env.WOLFPACK_PLUGIN_REGISTRY
+  const prevCwd = process.cwd()
+  process.env.WOLFPACK_PLUGIN_REGISTRY = ''
+  t.after(() => {
+    process.chdir(prevCwd)
+    if (prevRegistry === undefined) delete process.env.WOLFPACK_PLUGIN_REGISTRY
+    else process.env.WOLFPACK_PLUGIN_REGISTRY = prevRegistry
+  })
+
+  const catalogSrc = join(work, 'catalog-src')
+  mkdirSync(catalogSrc)
+  const catalogPlugin = scaffoldExtension('orc', catalogSrc)
+  const catalogFile = join(work, 'catalog.json')
+  writeCatalog(catalogFile, 'Test catalog', catalogEntries([catalogPlugin]))
+  addRegistry(root, catalogFile)
+
+  const unrelatedCwd = join(work, 'cwd-unrelated')
+  mkdirSync(join(unrelatedCwd, 'orc'), { recursive: true })
+  writeFileSync(join(unrelatedCwd, 'orc', 'README.md'), 'not an extension\n')
+  process.chdir(unrelatedCwd)
+  assert.equal(await runExtensionCommand(root, ['install', 'orc'], { yes: true }), 0)
+  const fromCatalog = listExtensions(root)
+  assert.equal(fromCatalog.length, 1)
+  assert.equal(fromCatalog[0].id, 'orc')
+  assert.equal(fromCatalog[0].version, '0.1.0')
+  assert.equal(fromCatalog[0].source, catalogPlugin)
+
+  const localRoot = join(work, 'local-root')
+  mkdirSync(join(localRoot, 'packs'), { recursive: true })
+  addRegistry(localRoot, catalogFile)
+  const localCwd = join(work, 'cwd-local')
+  mkdirSync(localCwd)
+  const localPlugin = scaffoldExtension('orc', localCwd)
+  const localManifest = join(localPlugin, 'wolfpack-extension.json')
+  writeFileSync(localManifest, readFileSync(localManifest, 'utf8').replace('"0.1.0"', '"0.9.0"'))
+  process.chdir(localCwd)
+  assert.equal(await runExtensionCommand(localRoot, ['install', 'orc'], { yes: true }), 0)
+  const fromLocal = listExtensions(localRoot)
+  assert.equal(fromLocal.length, 1)
+  assert.equal(fromLocal[0].id, 'orc')
+  assert.equal(fromLocal[0].version, '0.9.0')
+  assert.equal(fromLocal[0].source, localPlugin)
+})
+
+test('ext test validates definitions and SQLite migrations before running unit tests', async (t) => {
+  const { root, work } = disposable(t)
+
+  const badTool = scaffoldExtension('badtool', work)
+  writeFileSync(join(badTool, 'index.ts'), readFileSync(join(badTool, 'index.ts'), 'utf8').replace("'badtool.hello'", "'wrong.tool'"))
+  writeFileSync(join(badTool, 'test', 'hello.test.ts'), "import assert from 'node:assert/strict'\nimport test from 'node:test'\ntest('must not run', () => { assert.fail('unit tests ran despite bad tool prefix') })\n")
+  await assert.rejects(runExtensionCommand(root, ['test', badTool], {}), /must start with "badtool\."/)
+
+  const badSql = scaffoldExtension('badsql', work)
+  writeFileSync(
+    join(badSql, 'index.ts'),
+    readFileSync(join(badSql, 'index.ts'), 'utf8').replace('tools: {', "migrations: [{ id: '001_broken', sql: 'CREAT TABL broken (id text)' }],\n  tools: {"),
+  )
+  writeFileSync(join(badSql, 'test', 'hello.test.ts'), "import assert from 'node:assert/strict'\nimport test from 'node:test'\ntest('must not run', () => { assert.fail('unit tests ran despite invalid migration SQL') })\n")
+  await assert.rejects(runExtensionCommand(root, ['test', badSql], {}), /migration 001_broken failed.*syntax error/i)
+
+  const goodMig = scaffoldExtension('goodmig', work)
+  const ranMarker = join(goodMig, 'ran.txt')
+  writeFileSync(
+    join(goodMig, 'index.ts'),
+    readFileSync(join(goodMig, 'index.ts'), 'utf8').replace('tools: {', "migrations: [{ id: '001_init', sql: 'create table if not exists goodmig_items(id text primary key, note text not null);' }],\n  tools: {"),
+  )
+  writeFileSync(
+    join(goodMig, 'test', 'hello.test.ts'),
+    readFileSync(join(goodMig, 'test', 'hello.test.ts'), 'utf8').replace(
+      "assert.equal(result.summary, 'Hello, Ada.')",
+      `assert.equal(result.summary, 'Hello, Ada.')\n  const { writeFileSync } = await import('node:fs')\n  writeFileSync(${JSON.stringify(ranMarker)}, 'ok')`,
+    ),
+  )
+  assert.equal(await runExtensionCommand(root, ['test', goodMig], {}), 0)
+  assert.equal(readFileSync(ranMarker, 'utf8'), 'ok')
 })

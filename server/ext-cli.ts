@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline/promises'
@@ -10,6 +12,8 @@ import {
 import { readInstalled, versionDir } from '../runtime/extensions/installed.ts'
 import { extensionIdPattern, readManifest } from '../runtime/extensions/manifest.ts'
 import { addRegistry, readCatalog, registries, removeRegistry, resolvePlugin } from '../runtime/extensions/catalog.ts'
+import { importExtension, setPackExtension } from '../runtime/extensions/registry.ts'
+import { Pack } from '../runtime/store.ts'
 
 type Flags = { yes?: boolean; sha256?: string; force?: boolean; pack?: string; all?: boolean; purge?: boolean; out?: string; dir?: string; json?: boolean }
 
@@ -29,6 +33,34 @@ const confirmWith = (flags: Flags) => async (i: Inspection) => {
 function one(args: string[], name: string) {
   if (args.length !== 1) throw Error(`Usage: wolfpackctl ext ${name} <${name === 'pack' || name === 'test' ? 'folder' : name === 'install' ? 'id|source' : 'id'}>`)
   return args[0]
+}
+
+async function preflightExtension(folder: string) {
+  const ext = await importExtension(folder, { others: [] })
+  const migrations = ext.definition.migrations ?? []
+  if (migrations.length) {
+    const temp = mkdtempSync(join(tmpdir(), 'wolfpack-ext-test-'))
+    let pack: Pack | undefined
+    try {
+      pack = new Pack(temp, randomUUID(), 'ext-test')
+      setPackExtension(pack, ext.manifest.id, true)
+      pack.tx(() => {
+        for (const m of migrations) {
+          try {
+            pack!.db.exec(m.sql)
+            pack!.run('insert into ext_migrations(extension,id,at) values(?,?,?)', ext.manifest.id, m.id, Date.now())
+          } catch (error) {
+            throw Error(`Extension ${ext.manifest.id} migration ${m.id} failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+          }
+        }
+      })
+    } finally {
+      pack?.db.close()
+      rmSync(temp, { recursive: true, force: true })
+    }
+  }
+  const tools = Object.keys(ext.definition.tools ?? {}).length
+  console.log(`Validated ${ext.manifest.id} ${ext.manifest.version} (${tools} ${tools === 1 ? 'tool' : 'tools'}, ${migrations.length} ${migrations.length === 1 ? 'migration' : 'migrations'}).`)
 }
 
 export async function runExtensionCommand(root: string, argv: string[], flags: Flags): Promise<number> {
@@ -58,7 +90,7 @@ export async function runExtensionCommand(root: string, argv: string[], flags: F
     }
     case 'install': {
       let target = one(args, 'install'), pinned = flags.sha256
-      if (extensionIdPattern.test(target) && !existsSync(target)) {
+      if (extensionIdPattern.test(target) && !existsSync(join(target, 'wolfpack-extension.json'))) {
         const plugin = await resolvePlugin(root, target)
         if (pinned && pinned !== plugin.sha256) throw Error(`The catalog lists ${plugin.id} ${plugin.version} as ${plugin.sha256}, not ${pinned}. Nothing changed.`)
         console.log(`${plugin.name} ${plugin.version} from ${plugin.registry}`)
@@ -135,11 +167,15 @@ export async function runExtensionCommand(root: string, argv: string[], flags: F
     }
     case 'test': {
       const folder = resolve(one(args, 'test'))
+      await preflightExtension(folder)
       const tests = join(folder, 'test')
       const files = existsSync(tests) ? readdirSync(tests).filter(f => f.endsWith('.test.ts') || f.endsWith('.test.mjs')).map(f => join(tests, f)) : []
       if (!files.length) throw Error(`No tests in ${tests}.`)
       const register = join(import.meta.dirname, '../runtime/extensions/register.ts')
-      const run = spawnSync(process.execPath, ['--import', pathToFileURL(register).href, '--test', ...files], { stdio: 'inherit' })
+      const env = { ...process.env }
+      delete env.NODE_TEST_CONTEXT
+      delete env.NODE_TEST_WORKER_ID
+      const run = spawnSync(process.execPath, ['--import', pathToFileURL(register).href, '--test', ...files], { stdio: 'inherit', env })
       return run.status ?? 1
     }
   }
