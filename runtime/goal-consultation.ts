@@ -537,6 +537,15 @@ const fillerWords = new Set('about also anyone anything before does from have in
 const contentWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
   .filter(word => !fillerWords.has(word)).map(word => word.replace(/s$/u, '')))
 
+// A topic offered as the owner's words must be words of the current request.
+function staleOrChangedQuote(p: Pack, brief: string, task: Row, leads: string, topic: string) {
+  const quotation = /^\s*["“]([^"“”]+)["”]\s*$/u.exec(topic)
+  if (quotation) return !brief.includes(quotation[1])
+  return topic.trim().split(/\s+/u).length >= 4 && !!p.rows(`select 1 from events where thread=? and author='owner'
+    and kind='text' and id!=? and coalesce(task,'') not in (select value from json_each(?))
+    and instr(json_extract(body,'$.text'),?) limit 1`, task.thread, task.request, leads, topic).length
+}
+
 // The one passage a paraphrase refers to. The rest of the owner's message stays with the lead.
 export function matchingPassage(brief: string, wording: string) {
   const wanted = contentWords(wording)
@@ -729,16 +738,25 @@ export function prepareConsultation(
     }
     const replyId = issue && lookup ? undefined : spec.replyId
     let quoted = topic && /[\p{L}\p{N}]/u.test(topic) && (task.scheduledModelEvaluation || allowedText.some(text=>text?.includes(topic)))
-    // The lead's own wording never becomes the topic: the owner's matching passage does, and the wording travels as a note.
+    // Unquoted wording is the lead's brief and travels as a note. The owner's matching passage only scopes the
+    // handoff: it is never copied into the teammate's assignment.
     let movedTopic: string | undefined
     const passage = !quoted && !issueWork && !dependency && !build && !delivery && !spec.sentryIssue && !spec.reviewTarget
       ? matchingPassage(String(brief), topic || spec.note || '') : undefined
     const replaced = !!passage
     if (replaced) {
+      if (staleOrChangedQuote(p, String(brief), task, leads, topic || spec.note || ''))
+        throw new KitError('denied', 'That topic is presented as the owner’s words but does not match the current request. ' +
+          'No handoff was created. Quote the current request exactly, or write your own brief without quotation marks.',
+          undefined, 'topic-not-shared')
       movedTopic = topic
       topic = passage
       quoted = true
-    }
+    } else if (issueWork && !quoted && topic && !githubItemLink(topic)) movedTopic = topic
+    // A bare yes names no work, so neither it nor wording matched against it can become an assignment.
+    if (!replyId && !issueWork && !dependency && !build && !delivery && !spec.sentryIssue && !spec.reviewTarget &&
+        /^(?:yes|yesh|yep|yeah|yup|ok(?:ay)?|sure|go ahead|do it)[\s.!]*$/iu.test(String(brief).trim()))
+      throw new KitError('denied', 'Your brief was not delivered: the owner’s message is only a yes, which names no work. Attach the chat reply they said yes to as replyId, or do the work yourself. Do not ask them to repeat it.', undefined, 'topic-not-shared')
     if ((!quoted && !issueWork) || dependency && (dependency.participants.includes(member.id) || !consultationBrief(topic, task.name)))
       throw new KitError('denied', 'Quote an exact passage from the assignment this teammate can access.' +
         (ownerChat && !groupMembers && !delivery && !spec.sentryIssue && !spec.reviewTarget
@@ -758,11 +776,16 @@ export function prepareConsultation(
     if (note && scrub(note) !== note)
       throw new KitError('failed', 'Remove credentials from your note or wording and retry.', undefined, 'invalid-input')
     const notices = [
-      movedTopic && 'topic was not an exact quote, so the owner’s closest passage is the topic and your wording is in note: “'+topic+'”',
+      movedTopic && 'topic was not an exact quote, so your wording was sent in note as the brief.',
       movedSuccess && 'success was not an exact quote, so it moved to note.',
     ].filter(Boolean) as string[]
     // A note is lead-written text, so it follows the same sharing rule as other coordination.
+    // A handoff that would arrive without the lead's brief is refused. A filed issue or an exact quote
+    // is a brief of its own, so unshareable success criteria alone are only left out.
     if (note && !mayPublishCoordination(p, c, [task.owner, member.id])) {
+      if (!issueWork && (spec.note || movedTopic))
+        throw new KitError('denied', 'Your brief was not delivered: this run holds material that teammate may not receive. ' +
+          'Retry with an exact passage of the assignment as topic and no note.', undefined, 'topic-not-shared')
       note = undefined
       notices.push('note was not shared: this run holds material that teammate may not receive.')
     }
@@ -797,7 +820,8 @@ export function prepareConsultation(
     const explicitQa = ownerChat && !background && !replyId && !spec.answerAs && (focus === 'fact' || focus === 'review') ?
       assignableTools(p,c).find(tool => !tool.assign.refuse?.test(brief) &&
         new RegExp(String.raw`^(?:please\s+)?(?:ask|tell|have)\s+@?${qaRecipient}\s+(?:to\s+)?(?:use|run|call)\s+\x60?${tool.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\x60?(?=$|[\s.,!?])`, 'iu').test(brief)) : undefined
-    const readOnly = !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly)
+    const readOnly = !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly) ||
+      replaced && (explicitlyReadOnly(topic!) || explicitlyReadOnly(String(brief)))
     let criteria = success ?? (chief && spec.useOwnerRequest
       ? 'Return the worker’s actual deliverables and evidence. The Pack lead already owns the selection and assignment receipt. Overall completion check: '+chief.criteria
       : usefulResult[focus])
@@ -814,6 +838,8 @@ export function prepareConsultation(
     } else if (sentry) {
       criteria = 'Return the current Sentry evidence for this issue, the action it supports, and any uncertainty.'
       question = 'Independently verify the Sentry issue in shared evidence. Read its URL with sentry.issues and assess it against the owner’s triage request: “'+topic+'”. If the issue reference has become unavailable, report the missing access.'
+    } else if (replaced && !explicitQa) {
+      question = member.name + ', the brief for this ' + focus + ' assignment is in the lead’s wording below. Do that work within your current permissions and report to ' + task.name + '.'
     } else if (explicitQa) {
       criteria = explicitQa.assign.criteria
       question = explicitQa.assign.question.replaceAll('{lead}',task.name)+' The owner asked: “'+topic+'”'
@@ -880,6 +906,8 @@ export function prepareConsultation(
           replyId,
           spec.contextReplyId,
           review || undefined,
+          // The passage is no longer in the question, so it still tells assignments apart.
+          ...(replaced ? [topic] : []),
         ]),
       )
       .digest('hex')
@@ -913,6 +941,8 @@ export function prepareConsultation(
     const assigned = !background && p.rows('select 1 from background_assignments where lead in (select value from json_each(?)) and fingerprint=?',leads,fingerprint).length
     if (asked || assigned)
       throw new KitError('conflict','That handoff was already sent. Use its result, or quote the next step and attach the relevant reply.')
+    if (prior && replaced && p.rows("select json_extract(body,'$.note') note from events where task=? and kind='lead_note'", prior.child)[0]?.note !== note)
+      throw new KitError('conflict','Your new wording was not delivered: that teammate already has this assignment with an earlier brief.')
     return {
       fingerprint,
       prior,
