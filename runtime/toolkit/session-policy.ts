@@ -93,7 +93,8 @@ export type Principal = {
   consultationMembers?: ReadonlyArray<{ id: string; name: string }>
   // Diagnostic context prepared before grants filter the offered recipient directory.
   consultationScope?:
-    | { kind: 'restricted' | 'context' | 'answered' }
+    | { kind: 'restricted'; block?: import('../goal-consultation.ts').SharingBlock }
+    | { kind: 'context' | 'answered' }
     | {
         kind: 'eligible'
         members: ReadonlyArray<{ id: string; name: string }>

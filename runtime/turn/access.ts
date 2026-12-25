@@ -1,3 +1,4 @@
+import { chiefAssignmentOrigin } from '../command-center.ts'
 import { senderScope } from '../operator-lane.ts'
 import { activeIssueBuild, consultedIssueBuild } from '../issue-builder-view.ts'
 import { type Principal } from '../toolkit/contracts.ts'
@@ -6,6 +7,7 @@ import { teammateDirectory } from '../teammate-profile.ts'
 import {
   backlogReviewTurn,
   chiefConsultation,
+  consultationBlock,
   consultationBrief,
   dependencyTurn,
   groupConsultationRoster,
@@ -43,6 +45,7 @@ export function grantAccess(
     handoffContinuation,
     delegation,
     canShareBrief,
+    brief: assignedBrief,
     scheduledModelComparison,
     agent,
     publicIssueOnly,
@@ -124,6 +127,12 @@ export function grantAccess(
     (chiefAssignment
       ? chiefHandoff?.brief
       : (scheduledModelComparison?.instruction ?? consultationBrief(t.input, agent.name)))
+  const chiefOrigin = chiefAssignment ? chiefAssignmentOrigin(p, t.id) : undefined
+  const sharingBlock =
+    (!canShareBrief && assignedBrief ? consultationBlock(assignedBrief, agent.name) : undefined) ??
+    (chiefAssignment
+      ? ((chiefOrigin && consultationBlock(chiefOrigin.original, 'Chief')) ?? 'chief')
+      : consultationBlock(t.input, agent.name))
   const dependency =
     toolkitAllowed && !publicIssueOnly && !followup && briefForPeer ? dependencyTurn(p, t.id) : undefined
   const buildReview = toolkitAllowed ? backlogReviewTurn(p, t.id) : undefined
@@ -172,7 +181,9 @@ export function grantAccess(
                           : false),
             ),
           }
-        : { kind: contactContext ? 'restricted' : 'context' }
+        : contactContext
+          ? { kind: 'restricted', block: sharingBlock }
+          : { kind: 'context' }
   const namedHolders = canContact && !group && !reviewLaunch ? handoffCandidates(t.input, roster, agent.name) : []
   const handoffMembers = namedHolders.length
     ? permittedTeammates('team.leave_message').filter((m) => namedHolders.some((holder) => holder.id === m.id))

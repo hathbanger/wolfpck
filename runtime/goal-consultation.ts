@@ -38,6 +38,17 @@ import {
 const restricted =
   /\b(?:private|privately|confidential|secret|credential|password|off the record|between us|solo|alone|yourself|on your own|independently|no tools|without (?:using )?tools|without (?:asking|contacting|messaging|consulting|help|sharing)|no (?:contact|consultation|outreach|teammates?)|(?:do not|don['’]?t|never) (?:ask|contact|consult|involve|share|send|tell|use tools|reach out|message|talk to|loop in)|unless|only if|wait until|when i approve|after (?:my|i) (?:approval|approve)|hypothetical|pretend|roleplay|example (?:of|request)|hold off|until (?:i|we) (?:say|ask|approve)|no need to (?:ask|contact)|without (?:my|our) approval)\b/iu
 
+export type SharingBlock = 'solo' | 'privacy' | 'contact' | 'condition' | 'example' | 'transcript' | 'draft' | 'credential' | 'empty' | 'chief'
+
+// Each entry names the kind of wording that stops a handoff. The kinds are fixed
+// text: the denial never repeats what the owner wrote.
+const restrictedKinds: ReadonlyArray<[SharingBlock, RegExp]> = [
+  ['privacy', /^(?:private|privately|confidential|secret|credential|password|off the record|between us)$/iu],
+  ['solo', /^(?:solo|alone|yourself|on your own|independently|no tools|without (?:using )?tools|(?:do not|don['’]?t|never) use tools)$/iu],
+  ['condition', /^(?:unless|only if|wait until|when i approve|after |hold off|until |without (?:my|our) approval)/iu],
+  ['example', /^(?:hypothetical|pretend|roleplay|example )/iu],
+]
+
 const transcriptReference = /\btranscripts?\b/iu
 const transcriptComponent = /\btranscript(?=[ \t-]+(?:cach(?:e|ing)|diff(?:ing|s)?|hydration|layout|loading|paginat(?:ion|ing)|parsing|projection|refresh(?:es)?|render(?:er|ing)?|reuse|routing|scroll(?:ing)?|search|serialization|sorting|stor(?:age|ing)|sync(?:ing)?|virtualization)\b)/giu
 const transcriptSourceFile = /(^|[\s(`'"“])((?:\/?[\w.-]+\/)+[\w.-]*?)\btranscript\b(?=[\w.-]*\.(?:[cm]?[jt]sx?|swift|rs|py)(?![\w/-]|\.[\w.-]))/giu
@@ -78,6 +89,15 @@ const usefulResult = {
 // The question uses a passage from the owner assignment. Reply attachments
 // travel as references and are resolved for each specialist in the work brief.
 export function consultationBrief(raw: string, agent: string) {
+  return shareableBrief(raw, agent).brief
+}
+
+// Names why consultationBrief refused the same text, for the denial message.
+export function consultationBlock(raw: string, agent: string): SharingBlock | undefined {
+  return shareableBrief(raw, agent).block
+}
+
+function shareableBrief(raw: string, agent: string): { brief?: string; block?: SharingBlock } {
   const text = ownerCommandText(raw, agent)
   const swarm = swarmCriteria(text)
   const scope = text
@@ -92,6 +112,13 @@ export function consultationBrief(raw: string, agent: string) {
     .replace(/\bthen (?:check|review|verify) (?:it|the (?:plan|draft|proposal|result)) yourself\b/giu, '')
     // Independence belongs to the named recipient in this clause.
     .replace(/(\bask\s+@?[\p{L}][\p{L}\p{N}_-]*(?:\s+[\p{L}][\p{L}\p{N}_-]*){0,2}\s+to\s+)independently\b/giu, '$1')
+    // The same holds when the owner assigns the work to someone by name. The name must be
+    // capitalised or tagged, so "you have to independently review it" stays with the agent,
+    // and a refusal earlier in the sentence ("do not have Robin ...") stays a refusal.
+    .replace(/(?<!\b(?:[Dd]o not|[Dd]on['’]?t|[Nn]ever|[Nn]ot|[Cc]annot|[Cc]an['’]?t|[Ww]ithout|[Aa]void)\b[^.!?\n]*)(\b(?:(?:[Aa]ssign|[Gg]et|[Tt]ell)\s+(?:@[\p{L}]|(?!(?:I|You|It|This|That|Them|Me|Us)\b)\p{Lu})[\p{L}\p{N}_-]*\s+to|[Hh]ave\s+(?:@[\p{L}]|(?!(?:I|You|We|They|It|This|That|Them|Me|Us)\b)\p{Lu})[\p{L}\p{N}_-]*)\s+)independently\b/gu, '$1')
+    // A whole sentence that only keeps secrets out of the work limits its content.
+    // Naming a person, or any other object, leaves the restriction in place.
+    .replace(/(^|[.!?\n]\s*)(?:please )?(?:do not|don['’]t|never) (?:share|send) (?:any )?(?:secrets?|credentials?|passwords?|tokens?)(?:(?:, | or | and |, or )(?:secrets?|credentials?|passwords?|tokens?))*(?=$|[.!?\n])/gimu, '$1')
     // "Do not review it yourself" asks for a handoff. Only the word naming the agent is
     // replaced, so any other restriction in the sentence still applies.
     .replace(/((?:^|[.!?,;:\n]\s*|\b(?:and|but|please)\s+)(?:do not|don['’]t|never)\s+(?!mind\b|worry\b|bother\b)(?:(?!\b(?:and|but|then|just|instead|so|until|unless|if|when|because)\b)[^.!?,;:\n]){1,80}?)\b(?:yourself|alone|on your own|solo)\b/giu, '$1directly')
@@ -106,19 +133,24 @@ export function consultationBrief(raw: string, agent: string) {
   // individual worker results do not revoke that authorization.
   const swarmSolo = /(?:^|[.!?]\s+)(?:please\s+)?(?:work|operate|handle (?:this|it)|do (?:this|it|the work)|complete (?:this|it|the work))\s+(?:solo|alone|by yourself|on your own|independently)\b/iu
   const permissionScope = swarm ? scope.replace(/\b(?:solo|alone|yourself|on your own|independently)\b/giu,'') : scope
-  if (swarm && swarmSolo.test(swarm) || restricted.test(permissionScope) || referencesTranscriptMaterial(scope) || wantsQuestionDraft(text) || scrub(text) !== text)
-    return
+  if (swarm && swarmSolo.test(swarm)) return { block: 'solo' }
+  const wording = restricted.exec(permissionScope)?.[0]
+  if (wording) return { block: restrictedKinds.find(([, kind]) => kind.test(wording))?.[0] ?? 'contact' }
+  if (referencesTranscriptMaterial(scope)) return { block: 'transcript' }
+  if (wantsQuestionDraft(text)) return { block: 'draft' }
+  if (scrub(text) !== text) return { block: 'credential' }
   if (
     /\b(?:ask no one|no questions|keep (?:it|this) to yourself|without (?:involving|telling|looping in) anyone)\b/iu.test(
       text,
     )
   )
-    return
+    return { block: 'contact' }
   const marked =
     /^(?:\/goal\s+|(?:(?:our|my|your) )?(?:goal|objective|assignment)(?:\s*:\s*|\s+is (?:to )?))/iu.exec(
       text,
     )
-  return (swarm ?? (marked ? text.slice(marked[0].length) : text)).trim() || undefined
+  const brief = (swarm ?? (marked ? text.slice(marked[0].length) : text)).trim()
+  return brief ? { brief } : { block: 'empty' }
 }
 
 // Offer creation only for an owner-addressed, original message. This operation has

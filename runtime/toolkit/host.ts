@@ -1,3 +1,5 @@
+import type { SharingBlock } from '../goal-consultation.ts'
+import { sharingDenial } from '../watering-refusals.ts'
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
 import { ownerExecution, requestedPluginRead } from './owner-execution.ts'
 import { ownerMerge } from './owner-merge.ts'
@@ -668,10 +670,24 @@ function consultationGrantError(p: Pack, c: Principal) {
     return new KitError('denied','A participant in this assignment lacks the team.consult grant. Continue directly if possible, or ask the owner to check the participants’ Toolkit access.','grant','tool-grant-required')
 }
 
+const freshRequest = 'The owner can send a new request that names the teammate and the work, such as “Assign Robin to review the release notes”, '
+const sharingBlocks: Record<SharingBlock, string> = {
+  solo: 'Blocked by: wording that asks for solo work, such as “yourself”, “alone”, “independently” or “without tools”. ' + freshRequest + 'without that wording.',
+  privacy: 'Blocked by: wording about private or secret material, such as “private”, “confidential”, “credential” or “password”. ' + freshRequest + 'and leaves the private material out.',
+  contact: 'Blocked by: an instruction not to contact, tell, send to or share with someone. ' + freshRequest + 'without that instruction.',
+  condition: 'Blocked by: a condition or approval step, such as “unless”, “only if”, “wait until” or “hold off”. ' + freshRequest + 'once the condition is settled.',
+  example: 'Blocked by: wording that marks the request as an example, hypothetical or roleplay. ' + freshRequest + 'as a real instruction.',
+  transcript: 'Blocked by: a reference to transcript material. ' + freshRequest + 'without the transcript.',
+  draft: 'Blocked by: a request to draft a question instead of sending it. ' + freshRequest + 'as an assignment.',
+  credential: 'Blocked by: text that looks like a credential. ' + freshRequest + 'without the credential.',
+  empty: 'Blocked by: no work described in the request. ' + freshRequest + 'in one message.',
+  chief: 'Blocked by: no usable owner request behind this Chief assignment. ' + freshRequest + 'to Chief or directly in this Pack.',
+}
+
 function consultationContextError(p: Pack, c: Principal) {
   const scope = c.consultationScope
   if (scope?.kind === 'restricted')
-    return new KitError('denied','The current request cannot be shared with a teammate. Continue directly within its scope, or ask for a new shareable instruction if a handoff is essential.','context','request-context')
+    return new KitError('denied',sharingDenial + (scope.block ? ' ' + sharingBlocks[scope.block] : ''),'context','request-context')
   if (scope?.kind === 'answered')
     return new KitError('denied','The group check-in has already received a contribution. Use the existing response.','context','request-context')
   if (scope?.kind !== 'eligible' || c.consultationMembers?.length) return

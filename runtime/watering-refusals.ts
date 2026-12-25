@@ -6,6 +6,9 @@ import { catalog, isCoreTool } from './toolkit/contracts.ts'
 // string is what gets printed. A tool is named only if it is in the built-in catalog.
 const quote = 'Quote an exact passage from the assignment this teammate can access.'
 
+export const sharingDenial =
+  'The current request cannot be shared with a teammate. Continue directly within its scope, or ask for a new shareable instruction if a handoff is essential.'
+
 export const refusalReasons = [
   'Access is unavailable for this membership.',
   'This workspace changed. Reindex the source and retry.',
@@ -25,7 +28,7 @@ export const refusalReasons = [
   'No qualified candidate is currently offered and granted for this assignment. No work was queued.',
   'Teammate consultation is disabled for this Pack. The owner can enable team.consult in Toolkit settings.',
   'Your membership lacks the team.consult grant in this Pack. Continue directly if possible, or ask the owner to enable it for your membership.',
-  'The current request cannot be shared with a teammate. Continue directly within its scope, or ask for a new shareable instruction if a handoff is essential.',
+  sharingDenial,
   'No teammate was offered for this run. Use the current owner assignment or start a fresh turn if membership access changed.',
   ...Object.keys(catalog).map((tool) => `The selected teammate lacks the ${tool} grant in this Pack.`),
   // Reading GitHub
@@ -88,6 +91,8 @@ const shapes: [RegExp, string][] = [
 ]
 const fixedReason = (detail: string, tool: string) => {
   if (reasons.has(detail)) return detail
+  // A shared room must not learn which kind of private wording stopped a handoff.
+  if (detail.startsWith(sharingDenial + ' Blocked by: ')) return sharingDenial
   const input = detail.match(/^Correct [\w.]+ input \((\w*)/)
   if (!input) return shapes.find(([shape]) => shape.test(detail))?.[1] ?? 'other'
   // Print a field only when the built-in tool's own schema has it.
