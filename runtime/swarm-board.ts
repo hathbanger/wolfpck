@@ -89,7 +89,9 @@ export function swarmBoard(p: Pack, c: Principal, tool: 'work.swarm_read'|'work.
   const audience = [...new Set([...c.audience,...roster.map(peer=>String(peer.member))])]
   if (!mayPublishCoordination(p,c,audience)) throw new KitError('denied','This run includes private, revoked, or unavailable evidence for this board.')
   const {key,body} = input
-  if (scrub(body)!==body || Buffer.byteLength(body)>1000) throw new KitError('denied','Remove credentials and keep the finding at most 1000 bytes.')
+  if (scrub(body)!==body) throw new KitError('denied','Remove credentials from the finding.')
+  const bytes = Buffer.byteLength(body)
+  if (bytes>1000) throw new KitError('denied',`body is ${bytes} bytes and the limit is 1000. Accented letters, symbols and emoji use more than one byte. Shorten it or post the rest under another key.`)
   const mentions = [...new Set<string>(input.mentions ?? [])].sort()
   const recipients = mentions.map(member=>roster.find(peer=>peer.member===member && peer.role==='worker' && peer.task!==task))
   if (recipients.some(peer=>!peer)) throw new KitError('denied','Mention only other workers on this board, by their exact member IDs.')

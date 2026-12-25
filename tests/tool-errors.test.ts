@@ -10,7 +10,7 @@ import { catalog } from '../runtime/toolkit/contracts.ts'
 import { describeInputError } from '../runtime/toolkit/input-errors.ts'
 import { githubLimitError, spentGithubLimit } from '../runtime/toolkit/github-limit.ts'
 import { githubRepositoryApi } from '../runtime/toolkit/github-repository.ts'
-import { dynamicTools } from '../runtime/toolkit/native-wire.ts'
+import { dynamicTools, sessionDynamicTools } from '../runtime/toolkit/native-wire.ts'
 import { describeFault } from '../runtime/toolkit/tool-fault.ts'
 
 function rejection(tool: keyof typeof catalog, input: Record<string, unknown>) {
@@ -50,6 +50,41 @@ test('a field with its own check says what it expects', () => {
   const unlabelled = z.object({ id: z.string().refine(() => false, { message: 'private message' }) })
   const parsed = unlabelled.safeParse({ id: 'x' })
   assert.equal(describeInputError(unlabelled, parsed.error!), 'id does not match the documented input')
+})
+
+test('an error names the format and the received length', () => {
+  const format =
+    /key expects 1-60 lowercase letters, digits or hyphens, starting with a letter or digit, such as q9-latency/
+  assert.match(rejection('work.swarm_post', { key: 'Q9: private', body: 'x' }), format)
+  assert.doesNotMatch(rejection('work.swarm_post', { key: 'Q9: private', body: 'x' }), /private/)
+  assert.match(
+    rejection('work.swarm_post', { key: 'q9', body: 'x'.repeat(912) }),
+    /body exceeds the limit of 700 characters \(sent 912\)/,
+  )
+  assert.match(
+    rejection('telegram.guest_access', { action: 'status', handle: 'a private' }),
+    /handle expects the documented format/,
+  )
+  assert.doesNotMatch(rejection('telegram.guest_access', { action: 'status', handle: 'a private' }), /private/)
+})
+
+test('a swarm key is normalized without losing its bounds', () => {
+  const key = (value: string) => catalog['work.swarm_post'].input.parse({ key: value, body: 'x' }).key
+  assert.deepEqual([key('Q9'), key(' S9 '), key('q9')], ['q9', 's9', 'q9'])
+  assert.equal(catalog['work.swarm_post'].input.safeParse({ key: '-q9', body: 'x' }).success, false)
+  assert.equal(catalog['work.swarm_post'].input.safeParse({ key: 'a'.repeat(61), body: 'x' }).success, false)
+  assert.equal(catalog['work.swarm_post'].input.safeParse({ key: 'q9', body: 'x'.repeat(701) }).success, false)
+})
+
+test('models see the swarm key and body rules before they post', () => {
+  const [tool] = sessionDynamicTools({ tools: [{ id: 'work.swarm_post' }] })
+  const properties = tool.inputSchema.properties as Record<string, { description?: string; maxLength?: number }>
+  assert.match(
+    properties.key.description ?? '',
+    /1-60 lowercase letters, digits or hyphens, starting with a letter or digit, such as q9-latency/,
+  )
+  assert.match(properties.body.description ?? '', /700 characters/)
+  assert.equal(properties.body.maxLength, 700)
 })
 
 test('models see a plain description of formats the host enforces', () => {

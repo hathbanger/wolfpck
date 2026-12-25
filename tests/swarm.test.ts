@@ -122,7 +122,12 @@ test(`terminal swarm isolates private history and recovers a mention ${mentionBe
     if (task!.owner===a && aTurns===2) {
       assert.equal(input.binding.model,binding.model)
       await call('pack_work_swarm_post',{key:'outsider',body:'not shared',mentions:[randomUUID()]},'denied')
-      const posted = await call('pack_work_swarm_post',{key:'first',body:clueA,mentions:[b]})
+      await call('pack_work_swarm_post',{key:'outsider',body:'é'.repeat(600)},'denied')
+      assert.match(p.one('select f.detail from toolkit_failures f join kit_activity k on k.id=f.invocation order by k.rowid desc limit 1').detail,/body is 1200 bytes and the limit is 1000/)
+      assert.equal(p.one('select count(*) n from swarm_notes').n,0)
+      const posted = await call('pack_work_swarm_post',{key:'First',body:clueA,mentions:[b]})
+      const retried = await call('pack_work_swarm_post',{key:'first',body:clueA,mentions:[b]})
+      assert.deepEqual([retried.id,retried.reused],[posted.id,true])
       assert.deepEqual(posted.wakes,[{member:b,status:'skipped_other_wait'}])
       assert.equal(p.one('select state from tasks where id=?',secondTask()).state,'waiting_for_event')
       p.continueTaskFromEvent(secondTask(),token,'Exact unrelated event')

@@ -17,6 +17,11 @@ function fieldPath(schema: Row, path: PropertyKey[]) {
   return label || 'input'
 }
 
+function slugMeaning(pattern = '') {
+  const slug = /\^\[a-z0-9\]\[a-z0-9-\]\{0,(\d+)\}\$/.exec(pattern)
+  return slug && `1-${Number(slug[1]) + 1} lowercase letters, digits or hyphens, starting with a letter or digit, such as q9-latency`
+}
+
 // Zod messages and unknown key names can contain rejected input. Describe only schema facts.
 export function describeInputError(schema: z.ZodType, error: z.ZodError, input?: unknown) {
   const shape = z.toJSONSchema(schema,{unrepresentable:'any'})
@@ -36,7 +41,7 @@ export function describeInputError(schema: z.ZodType, error: z.ZodError, input?:
           ? ' characters' + (typeof value === 'string' ? ' (sent ' + value.length + ')' : '') : issue.origin === 'array' ? ' items' : '')
       }
       case 'too_small': return field + ' requires at least ' + issue.minimum
-      case 'invalid_format': return field + ' expects ' + (formatMeaning(issue) ?? (issue.format === 'regex' ? 'the documented format' : issue.format + ' format'))
+      case 'invalid_format': return field + ' expects ' + (formatMeaning(issue) ?? (issue.format === 'regex' ? slugMeaning(issue.pattern) ?? 'the documented format' : issue.format + ' format'))
       case 'unrecognized_keys': {
         const known = issue.path.length ? [] : Object.keys(shape.properties ?? {})
         return field + ' contains unexpected fields' + (known.length && known.length <= 14 ? '; it accepts ' + known.join(', ') : '')
