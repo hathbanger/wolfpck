@@ -218,10 +218,24 @@ function view(row: Row) {
     checked: row.checked,
     next: row.status === 'watching' ? row.next_at : null,
     error: row.error,
+    ...(row.merge_base && {
+      mergeWhenReady: {
+        target: row.merge_base,
+        // A reason recorded for an earlier commit, or before a failed read, may no longer be true.
+        ...(row.status === 'watching' &&
+          state.state === 'OPEN' &&
+          !row.error &&
+          row.merge_head === state.head && { waitingFor: row.merge_detail }),
+      },
+    }),
   }
 }
 function currentWatch(p: Pack, id: string) {
-  return p.one('select w.*,d.minutes from github_watches w left join watch_details d on d.watch=w.id where w.id=?', id)
+  return p.one(
+    `select w.*,d.minutes,m.base merge_base,m.detail merge_detail,m.head merge_head from github_watches w
+      left join watch_details d on d.watch=w.id left join watch_merge m on m.watch=w.id where w.id=?`,
+    id,
+  )
 }
 export function packWatchList(p: Pack, limit = 100) {
   return p
@@ -419,7 +433,7 @@ export function chatMergeStatuses(p: Pack, watch: string | null = null) {
       r.base ? 'Merge when ready' : 'Merge when ready off'
     const text = r.state === 'MERGED' ? 'This pull request merged.' :
       r.state === 'CLOSED' ? 'This pull request closed without merging.' :
-      !active ? 'Babysitting is '+monitoring.toLowerCase()+'.' :
+      !active ? 'Babysitting is '+monitoring.toLowerCase()+'.'+(r.status==='stopped' && r.error ? ' '+r.error : '') :
       r.error ? 'GitHub refresh delayed. Showing the last confirmed state.' :
       !r.base ? 'Merge when ready is off for this pull request.' :
       r.mergeHead === r.head && r.detail ? r.detail : 'Checking merge requirements.'
@@ -797,7 +811,8 @@ export async function manageWatches(
     throw new KitError('denied','A teammate can be assigned when starting a watch.')
   if (a.action === 'list') {
     const rows = p.rows(
-      `select w.*,d.minutes from github_watches w left join watch_details d on d.watch=w.id where (? is null or w.id=?) and
+      `select w.*,d.minutes,m.base merge_base,m.detail merge_detail,m.head merge_head from github_watches w
+        left join watch_details d on d.watch=w.id left join watch_merge m on m.watch=w.id where (? is null or w.id=?) and
         (member=? or exists(select 1 from watch_subscribers u join threads h on u.thread=h.id where u.watch=w.id and h.owner=?)
           or exists(select 1 from watch_care j join tasks worker on worker.id=j.task where j.watch=w.id and worker.id=? and worker.owner=?))
         and status='watching' and not exists
