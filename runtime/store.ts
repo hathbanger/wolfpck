@@ -1010,7 +1010,11 @@ export class Pack {
     if (group || attachment) {
       const council = group ? councilRecipients(this, thread, text) : undefined
       const addressed = withoutTagMarks(text, foreground?.mentions)
-      const target = group && !council && !groupRecipient && directMention(this, thread, addressed)
+      // "/command @Name" addresses that member too; any other name stays ordinary text.
+      const afterCommand = /^\/[a-z0-9][a-z0-9._-]*\s+(@([^\s]+)(?=\s|$).*)/is.exec(addressed)
+      const named = !!afterCommand && this.rows('select id from active_agents where name=? collate nocase', afterCommand[2]!)
+        .filter((a) => members.includes(a.id)).length === 1
+      const target = group && !council && !groupRecipient && directMention(this, thread, named ? `${afterCommand![1]} ` : addressed)
       const matches = council
         ? council.map((id) => ({ id }))
         : target

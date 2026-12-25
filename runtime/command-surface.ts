@@ -46,6 +46,7 @@ export const commands = {
   cancel: { surface: 'runtime', role: 'member' },
   cancelCard: { surface: 'runtime', role: 'member' },
   cancelSwitch: { surface: 'runtime', role: 'member' },
+  chatCommands: { surface: 'runtime', role: 'viewer', read: true },
   chatRoutineControl: { surface: 'runtime', role: 'operator' },
   chatRoutineStop: { surface: 'runtime', role: 'member' },
   chiefConnectorReplies: { surface: 'internal', drainRead: true },

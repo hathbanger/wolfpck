@@ -25,6 +25,7 @@ import { DraftTray } from './DraftTray'
 import { AttachMenu } from './AttachMenu'
 import { MentionPicker } from './MentionPicker'
 import { useMentionPicker } from './useMentionPicker'
+import { SlashPicker, useSlashPicker } from './SlashPicker'
 
 export function ComposerDock({
   shell,
@@ -79,6 +80,7 @@ export function ComposerDock({
   const { droppingToChat, editRejectedAttachment, composerValue } = drafting
   const { submit } = sender
   const picker = useMentionPicker({ shell, view, compose, readOnly: !!pendingFile })
+  const slash = useSlashPicker({ pack: shell.pack, thread, draft, setDraft, readOnly: !!pendingFile })
   return (
     <div className="chat-composer-dock">
       <ComposerStatus
@@ -144,6 +146,7 @@ export function ComposerDock({
             agentApps={agentApps}
           />
           <MentionPicker picker={picker} />
+          <SlashPicker slash={slash} />
           <AttachMenu
             shell={shell}
             issues={issues}
@@ -187,7 +190,7 @@ export function ComposerDock({
             onSelect={(e) => picker.track(e.currentTarget)}
             onBlur={picker.close}
             onKeyDown={(e) => {
-              if (picker.keyDown(e)) return
+              if (slash.keyDown(e) || picker.keyDown(e)) return
               if (e.key === 'Escape' && replyDraft && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 setReplyDraft()

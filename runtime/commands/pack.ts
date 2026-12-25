@@ -39,6 +39,7 @@ import { previewReview, submitReview, decide } from '../workshop/reviews.ts'
 import { improvementsState } from '../workshop/activity.ts'
 import { crewFeed, crewKinds } from '../workshop/crew-feed.ts'
 import { skillCatalog, inspectVersion, releaseSkill, portableSkill } from '../workshop/skills.ts'
+import { chatCommands } from '../chat-commands.ts'
 import { sourceCheckout, workshopIdentity, workshopPacks } from '../workshop/workspace.ts'
 import { appsCommand, messageAppSelection, saveMessageSelection, startPullRequestWatch } from '../apps/runtime.ts'
 import { githubLinkStates } from '../github-link-states.ts'
@@ -232,6 +233,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'ownerInputState') return ownerInputState(p)
   if (action === 'saveOwnerInput') return saveOwnerInput(p, a.entry)
   if (action === 'importOwnerInputs') return importOwnerInputs(p, a.entries)
+  if (action === 'chatCommands') return chatCommands(p, uid(a.thread))
   if (action === 'agentSkills') {
     const member = uid(a.member)
     p.one('select id from active_agents where id=?', member)
