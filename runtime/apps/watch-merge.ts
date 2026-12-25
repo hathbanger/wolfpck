@@ -197,9 +197,10 @@ export function recurringReviewFiles(threads: Row[], reports: ReportFinding[] = 
 }
 
 const descriptionHold = 'PR description asks to hold the merge'
+const checklist = /^ {0,3}(?:#{1,6} +|\*\*|__)?before (?:(?:marking|making) (?:(?:it|this) )?ready|merg(?:e|ing)\b|landing\b|(?:it|this) (?:merges|lands|is merged)\b)/i
 function asksToHoldMerge(body: unknown) {
   if (typeof body !== 'string') return false
-  let fence = ''
+  let fence = '', gated = false
   for (const line of body.split(/\r?\n/)) {
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
     if (marker) {
@@ -207,7 +208,12 @@ function asksToHoldMerge(body: unknown) {
       else if (marker[0] === fence[0] && marker.length >= fence.length) fence = ''
       continue
     }
-    if (!fence && /^ {0,3}(?:[-+] |\* )?(?:\*\*|__)?(?:(?:draft|partial|wip)\b[^.!?;]*[.!?;]\s+)?(?:do not|don['’]t) merge\b/i.test(line)) return true
+    if (fence) continue
+    // An unticked box under “Before marking ready” is work its author says must come first.
+    if (checklist.test(line) && /^ {0,3}(?:#|\*\*|__)|:\s*$/.test(line)) gated = true
+    else if (/^ {0,3}#{1,6} /.test(line)) gated = false
+    if (gated && /^\s*[-+*] \[ \] /.test(line)) return true
+    if (/^ {0,3}(?:[-+] |\* )?(?:\*\*|__)?(?:(?:draft|partial|wip)\b[^.!?;]*[.!?;]\s+)?(?:do not|don['’]t) merge\b/i.test(line)) return true
   }
   return false
 }

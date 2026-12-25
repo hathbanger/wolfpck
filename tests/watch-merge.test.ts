@@ -1690,3 +1690,15 @@ test('the configured builder can run an automatic conflict repair while Tally re
   p.run('delete from watch_merge where watch=?',watch.id)
   assert.throws(worker.guard,/Access is unavailable/)
 })
+
+test('unticked boxes under a before-merging heading hold the merge, and other open boxes do not', () => {
+  const blocked = (body: string) => {
+    const e = ready()
+    e.pr.body = body
+    return mergeBlockers(e, base).includes('PR description asks to hold the merge')
+  }
+  for (const body of ['## Before marking ready\n- [ ] Build the iOS app', '**Before merging:**\n\n* [ ] Try it on a phone', '### Before this lands\n- [x] Tests\n- [ ] Migration rehearsal'])
+    assert.equal(blocked(body), true, body)
+  for (const body of ['## Before marking ready\n- [x] Build the iOS app', '## Before merging\n- [x] Done\n\n## Later\n- [ ] Dark mode', '## Verification\n- [ ] Full suite', '```\n## Before merging\n- [ ] Example\n```', 'Before merging branches, Git compares them.\n- [ ] Follow-up'])
+    assert.equal(blocked(body), false, body)
+})
