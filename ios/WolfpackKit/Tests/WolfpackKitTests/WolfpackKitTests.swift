@@ -516,6 +516,26 @@ final class WolfpackKitTests: XCTestCase {
         }
     }
 
+    func testAnswerIsSentAgainAfterADroppedConnectionButNotAfterARejection() async throws {
+        let (client, _) = client(SessionTokens(access: access("a"), refresh: "r1"))
+        _ = try await client.unlock()
+        StubProtocol.handler = { _ in StubProtocol.requests.count == 1 ? (502, Data("<html>".utf8)) : (200, self.json(["result": NSNull()])) }
+        try await client.answerInput(pack: "p", card: "c", version: 1, answer: "Yes")
+        XCTAssertEqual(StubProtocol.requests.count, 2)
+        XCTAssertEqual(body(StubProtocol.requests[0]) as NSDictionary, body(StubProtocol.requests[1]) as NSDictionary)
+
+        StubProtocol.requests = []
+        StubProtocol.handler = { _ in (400, self.json(["error": "This question is already closed."])) }
+        do {
+            try await client.answerInput(pack: "p", card: "c", version: 1, answer: "Yes")
+            XCTFail("a rejection is reported")
+        } catch {
+            XCTAssertEqual(error as? WolfpackError, .server(status: 400, code: "This question is already closed."))
+        }
+        XCTAssertEqual(StubProtocol.requests.count, 1)
+        XCTAssertEqual(WolfpackError.server(status: 502, code: "HTTP 502").localizedDescription, "The connection to the server dropped. Try again.")
+    }
+
     func testBase64URLAndPasskeyJSON() {
         let bytes = Data([0xfb, 0xff, 0x00, 0x10])
         XCTAssertEqual(Base64URL.encode(bytes), "-_8AEA")

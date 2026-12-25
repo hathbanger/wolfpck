@@ -760,6 +760,7 @@ const roomTraffic = (action: string, args: Record<string, any>) => {
   return action === 'wateringHole' ? ['status', 'read', 'say', 'consult'].includes(operation)
     : action === 'hostedPageInteract' ? ['read', 'discuss'].includes(operation)
       : action === 'packSetup' ? operation === 'say'
+      : action === 'personalChat' ? operation === 'read'
         : ['hostedAgentInteract', 'hostedSetupAgent'].includes(action) && ['read', 'say'].includes(operation)
 }
 // Answering only saves the reply and queues its task, which starts after the update.

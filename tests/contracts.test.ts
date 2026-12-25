@@ -315,7 +315,8 @@ test('selected versions and a single waiting-task continuation survive a duplica
   assert.throws(() => p.tx(() => p.choice(c, 1, ' ', true)))
   const choice = scope.options[1]
   p.tx(() => p.choice(c, 1, choice.id, false))
-  assert.throws(() => p.tx(() => p.choice(c, 1, choice.id, false)))
+  p.tx(() => p.choice(c, 1, choice.id, false))
+  assert.throws(() => p.tx(() => p.choice(c, 1, scope.options[0].id, false)), /already closed/)
   assert.equal(
     p.one('select count(*) n from events where kind=?', 'decision').n,
     1,

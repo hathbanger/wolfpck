@@ -11,7 +11,9 @@ public enum WolfpackError: Error, Equatable, LocalizedError {
         case .signedOut: return "Sign in to Wolfpack again."
         case .unreachable: return "The server did not respond. Check the connection and try again."
         case .invalidResponse: return "The server sent a response this app does not understand."
-        case .server(_, let code): return Self.messages[code] ?? code
+        case .server(let status, let code):
+            if Self.connectionDropped(status), code == "HTTP \(status)" { return "The connection to the server dropped. Try again." }
+            return Self.messages[code] ?? code
         }
     }
 
@@ -27,10 +29,15 @@ public enum WolfpackError: Error, Equatable, LocalizedError {
         switch self {
         case .unreachable: true
         case .server(let status, let code):
-            status == 408 || (502...504).contains(status) ||
+            Self.connectionDropped(status) ||
                 (status == 400 && code == "The server is finishing active work for an update. Try again after it reconnects.")
         default: false
         }
+    }
+
+    /// A gateway or tunnel between the phone and the server answered instead of the server.
+    private static func connectionDropped(_ status: Int) -> Bool {
+        status == 408 || (502...504).contains(status) || (520...524).contains(status) || status == 530
     }
 
     static let messages = [
@@ -728,10 +735,10 @@ public actor WolfpackClient {
 
     public func submitDesignDecision(pack: String, decision: PackDesignDecision, answer: PackDesignDecision.Answer) async throws {
         let value = answer.wireValue
-        _ = try await command("choice", [
+        try await sendAnswer("choice", [
             "pack": .string(pack), "id": .string(decision.id), "version": .number(Double(decision.version)),
             "answer": .string(value.text), "custom": .bool(value.custom),
-        ], timeout: 12)
+        ])
     }
 
     public func createDesignReview(pack: String, thread: String, request: String,
@@ -963,9 +970,22 @@ public actor WolfpackClient {
     }
 
     public func answerInput(pack: String, card: String, version: Int, answer: String) async throws {
-        _ = try await command("answerInput", [
+        try await sendAnswer("answerInput", [
             "pack": .string(pack), "id": .string(card), "version": .number(Double(version)), "answer": .string(answer),
         ])
+    }
+
+    /// The server accepts a repeat of a saved answer, so a dropped connection can be tried again.
+    private func sendAnswer(_ action: String, _ args: [String: JSONValue]) async throws {
+        for pause in [1, 3] {
+            do {
+                _ = try await command(action, args, timeout: 12)
+                return
+            } catch let error as WolfpackError where error.canRetryMessageOnReconnect {
+                try await Task.sleep(for: .seconds(pause))
+            }
+        }
+        _ = try await command(action, args, timeout: 12)
     }
 
     public func handOffAssignment(pack: String, attempt: WorkshopAttempt, note: String?) async throws {

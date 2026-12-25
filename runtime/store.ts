@@ -2111,7 +2111,20 @@ export class Pack {
     this.event(t.thread, t.id, t.owner, 'card', { id, ...(scope.assignmentQuestion===true && {ownerQuestion:true,notifyOwner:t.thread===scope.originThread,text:scope.question}) })
     return id
   }
+  // A client that never saw the reply sends the same answer again. It is already saved.
+  repeatsAnswer(id: string, kind: 'input' | 'choice', version: number, answer: string, custom?: boolean) {
+    const saved = this.rows(
+      "select answer from cards where id=? and kind=? and version=? and state='submitted'",
+      id,
+      kind,
+      version,
+    )[0]
+    if (!saved?.answer) return false
+    const decision = JSON.parse(saved.answer)
+    return decision.answer === answer && (custom === undefined || decision.custom === custom)
+  }
   choice(id: string, version: number, answer: string, custom: boolean) {
+    if (this.repeatsAnswer(id, 'choice', version, answer, custom)) return
     const c = this.one(
       "select * from cards where id=? and kind='choice' and version=?",
       id,

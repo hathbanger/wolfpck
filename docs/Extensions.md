@@ -30,7 +30,7 @@ Install only code you trust, the same way you would treat an editor plugin.
 | `ext registry [list \| add <url\|file> \| remove <url\|file>]` | Manage the catalogs `ext catalog` and `ext install <id>` read. |
 | `ext install <id\|source> [--yes] [--sha256 <hex>] [--force]` | An id installs from your catalogs with its hash pinned. Otherwise install from a folder, a `.tgz`, an `https://` tarball or `git+https://…#ref`. Installing the same version and contents again does nothing. `--sha256` pins the expected tree hash. `--force` replaces the same version with different contents. |
 | `ext list [--json]` | Installed extensions, versions, hashes, enabled state and the Packs using them. |
-| `ext enable <id> [--pack <uuid> \| --all]` | No flag: enable server-wide. `--pack`: enable for one Pack. `--all`: enable for every Pack that has not turned it off. |
+| `ext enable <id> [--pack <uuid> \| --all]` | No flag: enable server-wide. `--pack`: enable for one Pack; an extension that is off server-wide stays off until you enable it there. `--all`: enable for every Pack that has not turned it off. |
 | `ext disable <id> [--pack <uuid> \| --all]` | The reverse. Disabling server-wide unloads it everywhere. |
 | `ext settings <id> key=value …` | Save settings. Settings are server-wide. |
 | `ext update <id> [--yes]` | Fetch from the recorded source. Shows permission changes and asks again. |

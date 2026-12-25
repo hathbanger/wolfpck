@@ -558,6 +558,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         return
       }
       case 'answerInput': {
+        if (p.repeatsAnswer(uid(a.id), 'input', z.number().int().parse(a.version), rt.str(a.answer, 2000))) return
         const c = p.one(
           "select c.*,t.thread from cards c join tasks t on c.task=t.id join roots r on t.root=r.id where c.id=? and c.kind='input' and c.state='pending' and c.version=? and t.state='waiting_for_input' and r.cancelled=0",
           uid(a.id),

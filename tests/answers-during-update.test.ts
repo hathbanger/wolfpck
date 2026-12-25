@@ -36,9 +36,23 @@ test(
     })
     assert.equal(drain.status, 200)
 
+    const listed = (await command('personalChat', { pack: id, thread, operation: { action: 'read' } })).questions
+    assert.deepEqual(
+      new Set(listed.map((question: { id: string }) => question.id)),
+      new Set([typed, assigned, dismissed, handoff, chat].map((job) => job.card)),
+      'a chat lists every question it is waiting on, even during an update',
+    )
     await command('answerInput', { pack: id, id: typed.card, version: 1, answer: 'Yes for both' })
+    await command('answerInput', { pack: id, id: typed.card, version: 1, answer: 'Yes for both' })
+    assert.equal(
+      p.one("select count(*) n from events where json_extract(body,'$.request')=?", typed.card).n,
+      1,
+      'repeating a saved answer records it once',
+    )
     await command('answerInput', { pack: id, id: assigned.card, version: 1, answer: 'The first' })
     await command('choice', { pack: id, id: picked.card, version: 1, answer: 'Mine', custom: true })
+    await command('choice', { pack: id, id: picked.card, version: 1, answer: 'Mine', custom: true })
+    await assert.rejects(command('choice', { pack: id, id: picked.card, version: 1, answer: 'Other', custom: true }))
     await command('cancelCard', { pack: id, id: dismissed.card, version: 1 })
     await command('personalChat', {
       pack: id,
