@@ -4,7 +4,7 @@ import type { DraftPublisher, Principal, Row } from '../toolkit/contracts.ts'
 import type { PackEnvelope } from '../pack-envelope.ts'
 
 export { z }
-export { KitError, deny, scrub, readOnlyEffects, type DraftPublisher, type Principal, type Row } from '../toolkit/contracts.ts'
+export { KitError, deny, scrub, readOnlyEffects, mayEditWorkspace, type DraftPublisher, type Principal, type Row } from '../toolkit/contracts.ts'
 export { hostExecutable, hostPathExecutable } from '../toolkit/host-executable.ts'
 export { githubItemLink } from '../toolkit/evidence-url.ts'
 export { storedWorkspace } from '../pack-config.ts'

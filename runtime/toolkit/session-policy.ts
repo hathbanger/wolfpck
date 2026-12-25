@@ -245,6 +245,8 @@ const teammateReviewTools = new Set<ToolId>([
 
 const modelReviewTools = new Set<ToolId>(['toolkit.list', 'toolkit.check'])
 
+export const mayEditWorkspace = (c: Principal) => sessionAllows(c, 'workspace.edit')
+
 export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (
     c.planWork &&

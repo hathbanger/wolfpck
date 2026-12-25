@@ -97,7 +97,7 @@ export function toolOutput(id: ToolId): z.ZodType {
   if (!e) throw Error('Unknown toolkit operation.')
   return e.spec.output
 }
-export { toolAudience, explicitlyReadOnly, readOnlyActions, checkReadOnlyAction, readOnlyEffects, hasWorkspaceSession, sessionAllows } from './session-policy.ts'
+export { toolAudience, explicitlyReadOnly, readOnlyActions, checkReadOnlyAction, readOnlyEffects, hasWorkspaceSession, mayEditWorkspace, sessionAllows } from './session-policy.ts'
 export type { DraftPublisher, Principal } from './session-policy.ts'
 export type Row = Record<string, any>
 export const envelope = z.strictObject({
