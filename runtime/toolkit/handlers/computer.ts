@@ -7,6 +7,7 @@ import { checkProjectDirectoryScope } from '../github-repository.ts'
 import { finishedElsewhere,gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
 import { remoteCheck } from '../../extensions/registry.ts'
 import { isCheck,projectFiles,recordCheck } from '../check-receipts.ts'
+import { webkitBlocker } from '../webkit-check.ts'
 import { commandLogKind,type CommandLog } from '../command-output.ts'
 import { runTerminal,type TerminalInput } from '../terminal.ts'
 import { noteTerminalCommand,repeatsCutOffCommand } from '../../self-continue.ts'
@@ -512,16 +513,20 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
           for (const file of inv.a.files) checkIndexedFile(inv.p,inv.c,source,file.path,file.hash,inv.projectResources)
         }
       }
+      // The saved log keeps more than the preview, which can cut the launch error out.
+      const output = (data.log?.stdout ?? data.stdout)+'\n'+(data.log?.stderr ?? data.stderr)
+      const webkit = patch ? undefined : webkitBlocker(inv.a.command,output)
       if (check) recordCheck(inv.p,inv.key,{root:check.root,command:inv.a.command,args:inv.a.args ?? [],exitCode:data.exitCode,
-        output:data.stdout+'\n'+data.stderr,before,after:before && await projectFiles(check,inv.signal)})
+        output,before,after:before && await projectFiles(check,inv.signal)})
       const {log,...preview} = data
       const noMatches = !patch && inv.a.command === 'rg' && data.exitCode === 1
       inv.result.data = {...preview, location: workspace ? 'workspace' : 'inputs', writable: !workspace?.readOnly,
-        ...(noMatches && {noMatches:true}),...(!patch ? inv.saveCommandLog(log) : {})}
-      if (data.exitCode !== 0 && !noMatches) inv.result.outcome = 'failed'
-      inv.result.summary = miss ? miss.message : (patch ? (data.exitCode === 0 ? 'Applied the patch' : 'Patch failed')
+        ...(noMatches && {noMatches:true}),...(!patch ? inv.saveCommandLog(log) : {}),
+        ...(webkit && {unverified:{step:webkit.step,reason:webkit.reason,note:webkit.note}})}
+      if (webkit || data.exitCode !== 0 && !noMatches) inv.result.outcome = 'failed'
+      inv.result.summary = (webkit ? webkit.summary+' ' : '')+(miss ? miss.message : (patch ? (data.exitCode === 0 ? 'Applied the patch' : 'Patch failed')
         : noMatches ? 'rg found no matches' : inv.a.command+' exited with code '+data.exitCode)
-        +(workspace?' in '+basename(workspace.root):'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':'')
+        +(workspace?' in '+basename(workspace.root):'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':''))
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??
         [process.platform === 'linux' ? 'Linux system PATH' : 'Desktop PATH']
     }

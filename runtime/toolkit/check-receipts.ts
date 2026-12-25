@@ -3,6 +3,7 @@ import { contextExpired } from '../source-context.ts'
 import { permitsSharedEvidence } from '../work-handoffs.ts'
 import { gitDirectories, runCommand, type CommandWorkspace } from './computer.ts'
 import { scrub, type Row } from './contracts.ts'
+import { webkitBlocker } from './webkit-check.ts'
 
 const runners = new Set([
   'pytest',
@@ -98,7 +99,13 @@ export function recordCheck(
     invocation,
     command.slice(0, 400),
     check.root,
-    check.exitCode !== 0 ? 'failed' : settled && !ranNothing ? 'passed' : 'unverified',
+    webkitBlocker(check.command, check.output)
+      ? 'unverified'
+      : check.exitCode !== 0
+        ? 'failed'
+        : settled && !ranNothing
+          ? 'passed'
+          : 'unverified',
     settled ? check.after! : null,
   )
 }
