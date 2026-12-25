@@ -403,9 +403,17 @@ export function mentionedPeople(root: string, pack: string, text: string, limit 
       .map(f => ({ kind: f.kind, value: f.value, ...(f.detail ? { detail: f.detail } : {}), source: f.sourceLabel ?? f.source, at: new Date(f.at).toISOString().slice(0, 10) })) }))
 }
 
+// The fact has to belong to a named person. "We gotta work on the harness" is a request, not news about someone.
+const factSubject = String.raw`(?<![\p{L}\p{N}_@])(?!(?:It|This|That|There|Here|He|She|They|We|You|I|What|Which|Who|Nothing|Everything|Something)(?![\p{L}]))(?:\p{Lu}[\p{L}'’-]*|@[A-Za-z0-9_-]{2,})`
+const factPatterns = [
+  String.raw`${factSubject}['’]s (?:work )?(?:birthday|b-?day|anniversary|time ?zone)\b`,
+  String.raw`\b(?:[Bb]irthday|[Aa]nniversary) (?:is )?(?:for|of|to) ${factSubject}`,
+  String.raw`\b[Mm]y (?:birthday|anniversary|time ?zone) is\b`,
+  String.raw`${factSubject}(?:['’]s)? (?:(?:is|was|has|also|now|just|recently|got|been) ){0,3}(?:reports to|moved to|joined|promoted|prefers|works (?:on|in|at|from)|based in|lives in)\b`,
+  String.raw`${factSubject}(?: is|['’]s) (?:now )?(?:working (?:on|in|at|from)|(?:our|the|a|an) (?:new )?[a-z]+ (?:lead|manager|engineer|designer|pm|director|vp|head))\b`,
+].map(pattern => new RegExp(pattern, 'u'))
 export function personFactStatement(text: string) {
-  return /\b(?:birthday|b-?day|anniversary|time ?zone|reports? to|moved to|joined|promoted|prefers|works? (?:on|in|at|from)|based in|lives in|is (?:now )?(?:our|the|a|an) [a-z]+ (?:lead|manager|engineer|designer|pm|director|vp|head))\b/i.test(text) &&
-    /(?:^|[^.!?]\s)\p{Lu}[\p{L}'’-]+|@[a-z0-9_-]{2,}/u.test(text)
+  return factPatterns.some(pattern => pattern.test(text))
 }
 
 export class DossierError extends Error {}

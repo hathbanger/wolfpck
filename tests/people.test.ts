@@ -186,6 +186,13 @@ test('dossier facts save with their source, supersede single values, defer confl
   assert.equal(personFactStatement('Sam’s birthday is March 3'),true)
   assert.equal(personFactStatement('Priya moved to the payments team'),true)
   assert.equal(personFactStatement('Run the tests again'),false)
+  for (const fact of ['Sam works on billing','Priya is our design lead','@dana just joined','Jordan now reports to Sam','My time zone is Pacific'])
+    assert.equal(personFactStatement(fact),true,fact)
+  for (const request of [
+    'Bro we gotta work on the harness. This agent is not very useful.',
+    'Come up with a plan page for adding and running the new tool. It should deploy on merge',
+    'This works on my machine','Add a time zone setting','Fix the birthday picker in Settings','Keep working on it',
+  ]) assert.equal(personFactStatement(request),false,request)
 
   const binding = {provider:'ollama',model:'fixture'} as const
   const thread = pack.agent('Summit','Lead','S',binding)
