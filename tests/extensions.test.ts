@@ -9,6 +9,7 @@ import { Pack } from '../runtime/store.ts'
 import { packTools, sessionAllows, toolId } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, discover, invoke } from '../runtime/toolkit/host.ts'
 import { installExtension, listExtensions, packExtension, removeExtension, scaffoldExtension, setPackEnabled, setServerEnabled, updateExtension } from '../runtime/extensions/install.ts'
+import { readInstalled } from '../runtime/extensions/installed.ts'
 import { addRegistry, catalogEntries, writeCatalog } from '../runtime/extensions/catalog.ts'
 import { loadExtensions, resetExtensions } from '../runtime/extensions/registry.ts'
 import { runExtensionCommand } from '../server/ext-cli.ts'
@@ -175,6 +176,74 @@ test('a long tool error reaches the agent cut to the envelope limit instead of f
   assert.equal(result.outcome, 'failed')
   assert.match(result.summary, /^Provider refused\. detail .*…$/)
   assert.ok(result.summary.length > 580 && result.summary.length <= 600)
+})
+
+test('setPackEnabled does not implicitly re-enable a server-disabled extension or resurrect other Packs', async (t) => {
+  const hasHello = (p: Pack) => packTools(p).some(([id]) => id === 'demo.hello')
+
+  // Case 1: allPacks: true + server disabled -> setPackEnabled for Pack A must keep server disabled and preserve allPacks
+  {
+    const { root, work, pack } = disposable(t)
+    const folder = scaffoldExtension('demo', work)
+    await installExtension(root, folder, { confirm: yes })
+    const packA = pack('Alpha'), packB = pack('Beta')
+
+    setServerEnabled(root, 'demo', true, true)
+    setServerEnabled(root, 'demo', false)
+    setPackEnabled(root, 'demo', packA.id, true)
+    await loadExtensions(root, true)
+
+    assert.equal(readInstalled(root).demo.enabled, false)
+    assert.equal(readInstalled(root).demo.allPacks, true)
+    assert.deepEqual(listExtensions(root).map(e => [e.id, e.enabled, e.allPacks, e.packs]), [['demo', false, true, []]])
+    assert.equal(hasHello(packA), false)
+    assert.equal(hasHello(packB), false)
+
+    // Explicit server-wide re-enable activates with preserved allPacks intent
+    setServerEnabled(root, 'demo', true)
+    await loadExtensions(root, true)
+    assert.equal(readInstalled(root).demo.enabled, true)
+    assert.equal(readInstalled(root).demo.allPacks, true)
+    assert.equal(hasHello(packA), true)
+    assert.equal(hasHello(packB), true)
+  }
+
+  // Case 2: prior explicit Pack B override + server disabled -> setPackEnabled for Pack A must not resurrect Pack B
+  {
+    const { root, work, pack } = disposable(t)
+    const folder = scaffoldExtension('demo', work)
+    await installExtension(root, folder, { confirm: yes })
+    const packA = pack('Alpha'), packB = pack('Beta'), packC = pack('Gamma')
+
+    setPackEnabled(root, 'demo', packB.id, true)
+    setServerEnabled(root, 'demo', false)
+
+    const lines: string[] = []
+    const origLog = console.log
+    console.log = (...args: unknown[]) => lines.push(args.map(String).join(' '))
+    try {
+      assert.equal(await runExtensionCommand(root, ['enable', 'demo'], { pack: packA.id }), 0)
+    } finally {
+      console.log = origLog
+    }
+    assert.ok(lines.includes('Note: demo is disabled server-wide; run "wolfpackctl ext enable demo" when ready to activate it.'))
+
+    await loadExtensions(root, true)
+    assert.equal(readInstalled(root).demo.enabled, false)
+    assert.equal(readInstalled(root).demo.allPacks, false)
+    assert.deepEqual(listExtensions(root).map(e => [e.id, e.enabled, e.packs]), [['demo', false, []]])
+    assert.equal(hasHello(packA), false)
+    assert.equal(hasHello(packB), false)
+    assert.equal(hasHello(packC), false)
+
+    // Case 3: explicit server-wide re-enable activates Pack A and Pack B, while leaving Pack C disabled
+    setServerEnabled(root, 'demo', true)
+    await loadExtensions(root, true)
+    assert.equal(readInstalled(root).demo.enabled, true)
+    assert.equal(hasHello(packA), true)
+    assert.equal(hasHello(packB), true)
+    assert.equal(hasHello(packC), false)
+  }
 })
 
 test('hooks.rerankMemories transparently reranks built-in memory.search for its Pack without allowing forged or tampered rows', async (t) => {

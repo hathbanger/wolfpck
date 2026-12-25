@@ -120,6 +120,8 @@ export async function runExtensionCommand(root: string, argv: string[], flags: F
       else if (flags.all) setServerEnabled(root, id, on ? true : readInstalled(root)[id]?.enabled ?? false, on)
       else setServerEnabled(root, id, on)
       console.log(`${on ? 'Enabled' : 'Disabled'} ${id}${flags.pack ? ` for Pack ${flags.pack}` : flags.all ? ' for every Pack' : ' on this server'}.`)
+      if (flags.pack && on && !readInstalled(root)[id]?.enabled)
+        console.log(`Note: ${id} is disabled server-wide; run "wolfpackctl ext enable ${id}" when ready to activate it.`)
       return 0
     }
     case 'update': {

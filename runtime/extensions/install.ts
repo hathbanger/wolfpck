@@ -246,7 +246,6 @@ export function setPackEnabled(root: string, id: string, pack: string, enabled: 
     db.prepare(`insert into pack_extensions(id,enabled,at) values(?,?,?)
       on conflict(id) do update set enabled=excluded.enabled, at=excluded.at`).run(r.id, Number(enabled), Date.now())
   } finally { db.close() }
-  if (enabled && !r.enabled) setServerEnabled(root, id, true)
 }
 
 export function saveSettings(root: string, id: string, values: Record<string, unknown>) {
