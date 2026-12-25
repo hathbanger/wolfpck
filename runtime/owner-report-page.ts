@@ -78,10 +78,17 @@ export function matchingPublicReportPage(p: Pack, task: Task, result: string) {
 }
 
 export function ownerPageOutcome(full: string) {
-  const line = /^Outcome: ([^\n]{1,260})\n(?:\n|#)/u.exec(full)?.[1]?.trim()
-  // Exact excerpt only; use a neutral link if the result lacks a short safe line.
-  return line && !/[#<>`\[\]@]/u.test(line) && !/https?:/iu.test(line) && line.split(/\s+/u).length <= 45
-    ? line.replace(/([^.!?])$/u,'$1.') + ' ' : ''
+  const line = /^Outcome: ([^\n]+)\n(?:\n|#)/u.exec(full)?.[1]
+    ?.replace(/\[([^\[\]\n]+)\]\([^()\s]+\)/gu, '$1').replace(/`([^`\n]*)`/gu, '$1').trim()
+  if (!line) return ''
+  // Quote whole leading sentences only, and stop at the first that is too long or unsafe to show in chat.
+  let excerpt = ''
+  for (const sentence of line.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}#])/u)) {
+    const next = excerpt ? excerpt + ' ' + sentence : sentence
+    if (next.length > 260 || next.split(/\s+/u).length > 45 || /[<>`\[\]@]|#(?!\d)|https?:/iu.test(sentence)) break
+    excerpt = next
+  }
+  return excerpt && excerpt.replace(/([^.!?])$/u,'$1.') + ' '
 }
 
 /** Use in the same guarded transaction as the outcome and task completion. */
@@ -100,6 +107,8 @@ export function readOwnerReportPage(p: Pack, id: string, deviceScope?: { thread:
   // Chief's private connector bridge persists the pinned owner's identity on
   // the source event. Device reads can trust that provenance in Command Center.
   // Publication authorization still uses ownerReportAuthorized separately.
+  // Only the owner's hand-off action writes ownerHandoff, and only Workshop has its table.
+  const handoffs = Number(p.rows("select 1 from sqlite_master where type='table' and name='workshop_owner_handoffs'").length > 0)
   return p.rows(`select r.id,r.task,r.root,r.source,r.segment,r.result,r.created
     from owner_report_pages r join tasks t on t.id=r.task and t.root=r.root
     join events e on e.id=r.source and e.task=t.id and e.thread=t.thread and e.author='owner'
@@ -108,12 +117,13 @@ export function readOwnerReportPage(p: Pack, id: string, deviceScope?: { thread:
     where r.id=? and not exists(select 1 from groups where id=h.id)
       and (? is null or (t.thread=? and e.kind='text' and (
         json_extract(e.body,'$.ownerReportAuthorized')=1 or json_extract(e.body,'$.peopleOwner')=1 or
-        (?=1 and json_type(e.body,'$.chiefConnector')='text'))))
+        (?=1 and json_type(e.body,'$.chiefConnector')='text') or
+        (?=1 and json_type(e.body,'$.ownerHandoff')='text'))))
       and not context_expired(s.id)
       and not expired_task(t.id)
       and not exists(select 1 from hidden_messages where event in (e.id,r.recovered_event))
       and not exists(select 1 from events receipt join hidden_messages hidden on hidden.event=receipt.id
-        where receipt.task=r.task and receipt.author=t.owner and json_extract(receipt.body,'$.ownerPage')=r.id)`, id, deviceScope?.thread ?? null, deviceScope?.thread ?? null, Number(p.id===commandCenterPack))[0]
+        where receipt.task=r.task and receipt.author=t.owner and json_extract(receipt.body,'$.ownerPage')=r.id)`, id, deviceScope?.thread ?? null, deviceScope?.thread ?? null, Number(p.id===commandCenterPack), handoffs)[0]
 }
 
 export function ownerPageCopyIntent(text: string) {

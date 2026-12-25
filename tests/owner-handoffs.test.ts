@@ -8,6 +8,7 @@ import { therapyBoard } from '../runtime/agent-therapy.ts'
 import { directAnswer } from '../runtime/answer-notifications.ts'
 import { packCommands } from '../runtime/commands/pack.ts'
 import type { RuntimeContext } from '../runtime/commands/context.ts'
+import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { saveOwnerReportPage } from '../runtime/owner-report-page.ts'
 import { Pack } from '../runtime/store.ts'
 import { ownerHandoff, syncOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
@@ -55,6 +56,38 @@ test('a Page link handed back from Workshop opens from the source chat for the d
   await assert.rejects(read(p, { ownerPageDeviceRead: true, thread }), /unavailable/, 'paired devices gain no cross-Pack read')
   p.run("insert into hidden_messages select id from events where task=? and json_extract(body,'$.text')=?", task, posted)
   await assert.rejects(read(p), /unavailable/, 'removing the message removes the way in')
+})
+
+test('the owner’s paired device opens a hand-off result in Dexter’s chat', async t => {
+  const { p, w, packs, task } = fixture(t)
+  const identity = workshopIdentity(w)!
+  const receipt = ownerHandoff(w, packs, { pack: p.id, task })
+  const dexter = w.one('select * from tasks where id=?', receipt.task)
+  const origin = String(w.one("select id from events where task=? and author='owner'", receipt.task).id), segment = uuid()
+  w.run('insert into segments(id,thread,task) values(?,?,?)', segment, identity.thread, receipt.task)
+  const id = saveOwnerReportPage(w, { id: receipt.task, thread: identity.thread, owner: identity.dexter, root: String(dexter.root) }, segment, origin, 'The full result.')!
+  const read = (thread: string) => packCommands({ workshop: w } as unknown as RuntimeContext, w, 'ownerPageRead', { id, thread, ownerPageDeviceRead: true })
+  assert.equal((await read(identity.thread)).result, 'The full result.')
+  await assert.rejects(read(uuid()), /unavailable/, 'another conversation cannot open it')
+  w.run("update events set body=json_remove(body,'$.ownerHandoff') where id=?", origin)
+  await assert.rejects(read(identity.thread), /unavailable/, 'an unmarked source stays closed')
+})
+
+test('a message the owner types runs before hand-offs already waiting for Dexter', t => {
+  const { p, w, packs, task, thread } = fixture(t)
+  const identity = workshopIdentity(w)!
+  const second = p.message(thread, 'Check the second release')
+  p.run("update tasks set state='blocked' where id=?", second)
+  const handoffs = [task, second].map(id => ownerHandoff(w, packs, { pack: p.id, task: id }).task)
+  const typed = w.tx(() => acceptConversationMessage(w, identity.thread, uuid(), 'These pages do not work. Fix the links.',
+    { peopleOwner: true, connectedOwner: true, fresh: true }))
+  const order: string[] = []
+  for (let next = w.claim(); next; next = w.claim()) {
+    order.push(String(next.id))
+    const claimed = next
+    w.tx(() => w.finish(claimed, 'completed'))
+  }
+  assert.deepEqual(order, [typed.id, ...handoffs])
 })
 
 test('handing off a stuck assignment gives Workshop the question and note, flags therapy, and is idempotent', t => {

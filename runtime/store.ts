@@ -1801,6 +1801,18 @@ export class Pack {
           where reviewer.owner=t.owner and reviewer.state='queued' and root.cancelled=0
           and coalesce(pending.mergeable,'')!='CONFLICTING' and reviewer.thread in (select id from active_threads)
           and not exists(select 1 from switches where thread=reviewer.thread)))
+      then 1
+      -- A message the owner typed goes before this agent's queued hand-offs and automated work.
+      when t.epoch=0 and t.parent is null
+        and not exists(select 1 from events e where e.task=t.id and e.kind='text' and e.author='owner'
+          and json_extract(e.body,'$.ownerHandoff') is null)
+        and exists(select 1 from tasks pending join roots root on root.id=pending.root
+          join active_threads h on h.id=pending.thread and h.owner=pending.owner and h.peer is null
+          join events e on e.task=pending.id and e.thread=pending.thread and e.kind='text' and e.author='owner'
+          where pending.owner=t.owner and pending.state='queued' and pending.parent is null and root.cancelled=0
+          and h.id not in (select id from groups)
+          and not exists(select 1 from switches where thread=pending.thread)
+          and json_extract(e.body,'$.peopleOwner')=1 and json_extract(e.body,'$.ownerHandoff') is null)
       then 1 else 0 end,t.rowid limit 1`,
       JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack)[0]
     if (!t) return

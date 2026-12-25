@@ -11,7 +11,7 @@ import { trackConversationWork } from '../runtime/conversation-work.ts'
 import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { Engine } from '../runtime/engine.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
-import { captureOwnerReportReply, ownerReportDelivery, ownerReportDirective, ownerReportReceiptOnly, readOwnerReportPage } from '../runtime/owner-report-page.ts'
+import { captureOwnerReportReply, ownerPageOutcome, ownerReportDelivery, ownerReportDirective, ownerReportReceiptOnly, readOwnerReportPage } from '../runtime/owner-report-page.ts'
 import { packQuery } from '../runtime/pack-query.ts'
 import { listPages, publishOwnerPage, publishPage } from '../runtime/pages.ts'
 import { reportNotifications } from '../runtime/report-notifications.ts'
@@ -509,4 +509,14 @@ test('an operator publishes an owner-only page directly, whatever the Pack defau
   assert.throws(()=>publishOwnerPage(p,uuid(),body),/Name an agent in this Pack/)
   assert.throws(()=>publishOwnerPage(p,member,{title:'No sections'}))
   assert.equal(commandSpec('publishOwnerPage')?.role,'operator')
+})
+
+test('a long outcome keeps its leading sentences instead of posting a bare link', () => {
+  const rest = '\n\nDetails.'
+  assert.equal(ownerPageOutcome('Outcome: The upload can crash the CLI. ' + 'More detail about it here. '.repeat(20).trim() + rest).startsWith('The upload can crash the CLI. '), true)
+  assert.equal(ownerPageOutcome('Outcome: PR #42 is already merged into `staging`.' + rest), 'PR #42 is already merged into staging. ')
+  assert.equal(ownerPageOutcome('Outcome: Fixed in [draft PR #7](https://example.com/7). See https://example.com/x for more.' + rest), 'Fixed in draft PR #7. ')
+  assert.equal(ownerPageOutcome('Outcome: Ask @casey about it.' + rest), '')
+  assert.equal(ownerPageOutcome('Outcome: ' + 'word '.repeat(60).trim() + '.' + rest), '')
+  assert.equal(ownerPageOutcome('No outcome line.' + rest), '')
 })
