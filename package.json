@@ -95,7 +95,7 @@
     "@opentelemetry/semantic-conventions": "1.45.0",
     "@playwright/test": "1.66.1",
     "@radix-ui/react-slot": "1.5.3",
-    "@sentry/mcp-server": "0.51.0",
+    "@sentry/mcp-server": "4.9.0",
     "@simplewebauthn/server": "^14.2.0",
     "class-variance-authority": "0.7.1",
     "d3-force": "^3.0.0",
