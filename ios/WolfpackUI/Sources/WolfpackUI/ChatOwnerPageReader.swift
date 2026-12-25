@@ -38,7 +38,7 @@ struct ChatOwnerPageReader: View {
             Divider()
             if let document {
                 ScrollView {
-                    WolfpackMarkdown(blocks: document, palette: palette, lazy: true)
+                    WolfpackMarkdown(blocks: document, palette: palette, eager: true)
                         .frame(maxWidth: 680, alignment: .leading)
                         .padding(18)
                         .frame(maxWidth: .infinity, alignment: .top)

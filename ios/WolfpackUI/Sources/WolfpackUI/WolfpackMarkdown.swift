@@ -9,20 +9,25 @@ public struct WolfpackMarkdown: View {
     private let chat: Bool
     private let selectable: Bool
     private let lazy: Bool
+    private let eager: Bool
 
+    /// Pass `eager` when other content follows in the same scroll view. A lazy stack only
+    /// estimates its height, so that content can be drawn over the last lines.
     public init(blocks: [LibraryMarkdown.Block], palette: WolfpackPalette, chat: Bool = false,
-                selectable: Bool = true, lazy: Bool = false, image: ((URL) async -> UIImage?)? = nil) {
+                selectable: Bool = true, lazy: Bool = false, eager: Bool = false,
+                image: ((URL) async -> UIImage?)? = nil) {
         self.blocks = blocks
         self.palette = palette
         self.chat = chat
         self.selectable = selectable
         self.lazy = lazy
+        self.eager = eager
         self.image = image
     }
 
     public var body: some View {
         Group {
-            if chat && !lazy {
+            if eager || (chat && !lazy) {
                 VStack(alignment: .leading, spacing: 8) { rows }
             } else {
                 LazyVStack(alignment: .leading, spacing: 9) { rows }
