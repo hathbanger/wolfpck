@@ -35,7 +35,7 @@ extension PackPageView {
                          caption: members.isEmpty ? "No wolves yet" : "\(working.count) working · \(waiting.count) waiting",
                          lines: active.map { "\($0.member.name) · \($0.title)" })
             work = .init(count: total,
-                         caption: total == 0 ? "No open work" : "\(active.count) in progress · \(queued) queued",
+                         caption: PackPage.workCaption(active: active.count, waiting: attention.count, queued: queued),
                          lines: (attention + active).map(\.title), attention: !attention.isEmpty)
             inbox = .init(count: needs.count + updates.count,
                           caption: needs.isEmpty && updates.isEmpty ? "Nothing new" : "\(needs.count) to decide",

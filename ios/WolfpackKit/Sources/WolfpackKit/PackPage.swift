@@ -41,6 +41,16 @@ public enum PackPage {
         public func failing() -> Load { .failed(last: reading, checked: checked) }
     }
 
+    /// The Pack's card counts these, so its page must too. Nil until the home feed has been read.
+    public static func asks(_ work: MobileWork?, pack: String) -> [MobileWork.Decision]? {
+        work.map { $0.decisions.filter { $0.pack == pack } }
+    }
+
+    public static func workCaption(active: Int, waiting: Int, queued: Int) -> String {
+        if active + waiting + queued == 0 { return "No open work" }
+        return "\(active) in progress" + (waiting > 0 ? " · \(waiting) waiting" : "") + " · \(queued) queued"
+    }
+
     public static func headline(working: [String], needsYou: Int, queued: Int, paused: Bool) -> String {
         var parts: [String] = []
         if paused { parts.append("Paused") }

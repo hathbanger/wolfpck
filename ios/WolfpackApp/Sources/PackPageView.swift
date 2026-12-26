@@ -33,6 +33,7 @@ struct PackPageView: View {
 
     @State private var loads: [Source: PackPage.Load] = [:]
     @State private var updated: Date?
+    @State private var asks: [MobileWork.Decision]?
     @State private var refresh = 0
     @Environment(\.scenePhase) private var scene
     @Environment(\.dynamicTypeSize) private var textSize
@@ -70,6 +71,7 @@ struct PackPageView: View {
         .task(id: scene == .active ? refresh : -1) {
             guard scene == .active else { return }
             await withTaskGroup(of: Void.self) { group in
+                group.addTask { await followAsks() }
                 for source in Source.allCases where source != .external || openExternalConversations != nil {
                     group.addTask { await follow(source) }
                 }
@@ -106,7 +108,7 @@ struct PackPageView: View {
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
             if let pulse {
-                Text(PackPage.headline(working: pulse.working.map(\.name), needsYou: pulse.needs.count,
+                Text(PackPage.headline(working: pulse.working.map(\.name), needsYou: needTitles(pulse).count,
                                        queued: pulse.queued, paused: paused))
                     .font(WolfpackType.font(16, relativeTo: .body, weight: .medium))
                     .multilineTextAlignment(.center)
@@ -174,14 +176,16 @@ struct PackPageView: View {
     // MARK: Sections
 
     @ViewBuilder private func needsYou(_ pulse: Pulse?) -> some View {
-        if let pulse, !pulse.needs.isEmpty {
-            Button { open(.inbox) } label: {
+        let titles = needTitles(pulse)
+        if !titles.isEmpty {
+            // Stopped assignments are not in the Inbox; Pack work lists them.
+            Button { open(titles.count > (pulse?.needs.count ?? 0) ? .work : .inbox) } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(pulse.needs.count == 1 ? "Needs you" : "Needs you · \(pulse.needs.count)")
+                    Text(titles.count == 1 ? "Needs you" : "Needs you · \(titles.count)")
                         .font(WolfpackType.font(18, relativeTo: .headline, weight: .semibold))
                         .foregroundStyle(palette.accent)
-                    ForEach(pulse.needs.prefix(3)) { item in
-                        Text(item.title).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+                    ForEach(Array(titles.prefix(3).enumerated()), id: \.offset) { _, title in
+                        Text(title).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
                     }
                 }
                 .padding(14)
@@ -269,6 +273,26 @@ struct PackPageView: View {
     }
 
     private func load(_ source: Source) -> PackPage.Load { loads[source] ?? .loading }
+
+    private func needTitles(_ pulse: Pulse?) -> [String] {
+        asks?.map(\.title) ?? pulse?.needs.map(\.title) ?? []
+    }
+
+    /// The same feed the Pack cards read. A failed read keeps the last answer.
+    private func followAsks() async {
+        while !Task.isCancelled {
+            do {
+                let home = try await client.commandCenterHome(admin: openExternalConversations != nil,
+                                                              activityFeed: true, workFeed: true)
+                guard !Task.isCancelled else { return }
+                asks = PackPage.asks(home.mobileWork, pack: pack.id)
+            } catch WolfpackError.signedOut {
+                if !Task.isCancelled { await signedOut() }
+                return
+            } catch {}
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+        }
+    }
 
     private func follow(_ source: Source) async {
         while !Task.isCancelled {

@@ -12,6 +12,19 @@ final class PackPageTests: XCTestCase {
         XCTAssertNotEqual(ready.failing(), ready)
     }
 
+    func testAsksMatchThePackCardAndWorkAddsUp() throws {
+        let work = try JSONDecoder().decode(MobileWork.self, from: Data("""
+        {"finished":[],"decisions":[
+          {"id":"1","pack":"a","packName":"A","agent":"Juniper","task":"t","thread":"h","title":"Which page?","detail":"","state":"waiting_for_input","at":2},
+          {"id":"2","pack":"a","packName":"A","agent":"Wren","task":"u","thread":"i","title":"Review icons","detail":"","state":"blocked","at":1},
+          {"id":"3","pack":"b","packName":"B","agent":"Ash","task":"v","thread":"j","title":"Publish?","detail":"","state":"blocked","at":1}]}
+        """.utf8))
+        XCTAssertEqual(PackPage.asks(work, pack: "a")?.map(\.title), ["Which page?", "Review icons"])
+        XCTAssertNil(PackPage.asks(nil, pack: "a"))
+        XCTAssertEqual(PackPage.workCaption(active: 1, waiting: 2, queued: 0), "1 in progress · 2 waiting · 0 queued")
+        XCTAssertEqual(PackPage.workCaption(active: 0, waiting: 0, queued: 0), "No open work")
+    }
+
     func testHeadline() {
         XCTAssertEqual(PackPage.headline(working: [], needsYou: 0, queued: 0, paused: false), "All quiet right now")
         XCTAssertEqual(PackPage.headline(working: ["Kestrel"], needsYou: 1, queued: 0, paused: false),
