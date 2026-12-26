@@ -36,8 +36,9 @@ export function memory(
     const allowed = " and not exists(select 1 from kit_denials d where d.member in(select value from json_each(?)) and d.resource='memory/'||m.id)"
     const rawQuery = String(a.query ?? '')
     const exactQuery = '%' + escapeLike(rawQuery) + '%'
-    const canRerank = !(a.id || a.version || a.history) && hasMemoryReranker(p)
-    const tokens = canRerank ? memorySearchTokens(rawQuery) : []
+    const searching = !(a.id || a.version || a.history)
+    const canRerank = searching && hasMemoryReranker(p)
+    const tokens = searching ? memorySearchTokens(rawQuery) : []
     const matchClause = tokens.length > 0
       ? '(' + tokens.map(() => "(v.title like ? escape '\\' or v.body like ? escape '\\')").join(' or ') + ')'
       : "(v.title like ? escape '\\' or v.body like ? escape '\\')"
@@ -47,9 +48,11 @@ export function memory(
     const orderClause = tokens.length > 0
       ? "(case when v.title like ? escape '\\' or v.body like ? escape '\\' then 1 else 0 end) desc, (" +
         tokens.map(() => "(case when v.title like ? escape '\\' or v.body like ? escape '\\' then 1 else 0 end)").join(' + ') +
+        ') desc, (' +
+        tokens.map(() => "(case when v.title like ? escape '\\' then 1 else 0 end)").join(' + ') +
         ') desc, v.at desc, v.version desc'
       : 'v.at desc, v.version desc'
-    const orderArgs = tokens.length > 0 ? [exactQuery, exactQuery, ...matchArgs] : []
+    const orderArgs = tokens.length > 0 ? [exactQuery, exactQuery, ...matchArgs, ...tokens.map((t) => '%' + escapeLike(t) + '%')] : []
     const limit = 10
     const offset = Number(a.offset ?? 0)
     const fetchLimit = canRerank ? offset + Math.max(limit * 5, 50) : limit

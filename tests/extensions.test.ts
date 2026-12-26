@@ -335,19 +335,19 @@ export default defineExtension({
   assert.equal(northOverflow.length, 10)
   assert.equal(northOverflow[0].id, targetN.id)
 
-  // 2. Multi-word natural-language query recall when reranker is enabled, preserving exact-match baseline when disabled
+  // 2. Multi-word natural-language queries find the memory with or without a reranker
   const scarNorth = (await invoke(north, ada, write, {
     visibility: 'shared',
     kind: 'constraint',
     title: 'Bare A/B candidate IDs reverse jury order swap',
     body: 'Never pass bare A or B IDs because jury order swap fails on reverse pass.',
   })).data as { id: string }
-  await invoke(south, other, write, {
+  const scarSouth = (await invoke(south, other, write, {
     visibility: 'shared',
     kind: 'constraint',
     title: 'Bare A/B candidate IDs reverse jury order swap',
     body: 'Never pass bare A or B IDs because jury order swap fails on reverse pass.',
-  })
+  })).data as { id: string }
   const nlNorth = await invoke(north, ada, search, { query: 'why did jury order swap fail with bare A B' })
   assert.equal(nlNorth.outcome, 'ok')
   const nlRows = nlNorth.data as { id: string }[]
@@ -356,7 +356,7 @@ export default defineExtension({
 
   const nlSouth = await invoke(south, other, search, { query: 'why did jury order swap fail with bare A B' })
   assert.equal(nlSouth.outcome, 'ok')
-  assert.deepEqual(nlSouth.data, [])
+  assert.equal((nlSouth.data as { id: string }[])[0].id, scarSouth.id)
 
   // 3. Explicit [] suppresses conflicted rows, while all-forged non-empty array fails closed to baseline
   await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'suppress-all A', body: 'HELD' })
