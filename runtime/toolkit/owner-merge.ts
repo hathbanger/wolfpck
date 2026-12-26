@@ -397,6 +397,32 @@ function staysYes(rest: string, asked: Ref[]) {
     )
 }
 
+// “Yes: merge #26 into dev, and Proof, review #27” answers a question about both. The merge it spells out
+// counts, limited to the question's branch, and the question's other pull requests stay unapproved.
+// When the question names several branches, the answer has to say which one it means.
+function namedInAnswer(answer: string, asked: string, named: Ref[]) {
+  if (!agrees.test(answer) || postponed(answer).length) return
+  const parts = clauses(answer)
+  const waiting = (clause: string) => refuses(clause) || (asksToLand(clause) && waitsForSomeone(clause))
+  const refs = parts.filter((clause) => asksToLand(clause) && !waiting(clause)).flatMap(askedFor)
+  const blocked = (clause: string) => {
+    const held = heldBy(clause)
+    return !held.length || held.some((ref) => refs.some((one) => same(one, ref)))
+  }
+  if (!refs.length || !refs.every((ref) => named.some((one) => same(one, ref)))) return
+  if (parts.filter(waiting).some(blocked)) return
+  const list = (some: Ref[]) => some.map((ref) => '#' + ref.number).join(' and ')
+  const left = named.filter((ref) => !refs.some((one) => same(one, ref)))
+  const bases = targetIn(parts).bases.length ? [] : targetIn([asked]).bases
+  if (bases.length > 1) return
+  const [base] = bases
+  return (
+    (left.length ? 'Do not merge ' + list(left) + '.\n' : '') +
+    (base ? 'Merge ' + list(refs) + ' into ' + base + '.\n' : '') +
+    answer
+  )
+}
+
 // “Yes” to “Merge PR #42?” approves exactly what the question named. An answer that is neither a clear yes nor its own
 // request to merge a named pull request holds what the question named, even if an earlier message approved it.
 function answered(answer: string, question: string) {
@@ -408,6 +434,8 @@ function answered(answer: string, question: string) {
     return asked + '\n' + answer.replace(agrees, '')
   if (staysYes(answer, named) && clauses(answer).some((clause) => refsIn(clause).length && asksToLand(clause)))
     return answer
+  const own = namedInAnswer(answer, asked, named)
+  if (own) return own
   return 'Do not merge ' + named.map((ref) => '#' + ref.number).join(' and ') + '.\n' + answer
 }
 

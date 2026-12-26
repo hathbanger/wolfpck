@@ -23,8 +23,59 @@ export function rememberReviewTarget(p: Pack, c: Principal, url: string, head: u
     target.url,head,+opened,+homeRepo,c.run,c.session)
 }
 
+// What the owner answered on this task's own question cards. Agents can't write these events.
+// A later “stop” or “don't” in the chat takes the answer back.
+function ownerAnswers(p: Pack, task: Row) {
+  return p.rows(`select json_extract(e.body,'$.text') text,e.rowid position,e.thread from events e
+    join cards c on c.id=json_extract(e.body,'$.request') and c.task=e.task and c.state='submitted'
+    where e.task=? and e.author='owner' and e.kind='text' and not exists(select 1 from hidden_messages where event=e.id)`,task.id)
+    .filter(row => !withheld.test(row.text) && !p.rows(`select json_extract(body,'$.text') text from events
+      where rowid>? and thread in (?,?) and author='owner' and kind='text'`,row.position,row.thread,task.thread)
+      .some(later => withheld.test(String(later.text))))
+    .map(row => String(row.text))
+}
+const withheld = /^\s*(?:no|nope|nah)\b|\b(?:if|unless|until|never|not|don['’]?t|stop|cancel|wait|hold|skip|hypothetical|pretend|without posting|instead of|(?:once|after|when|before) (?:i|we))\b/i
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// Lets a lead quote a recorded answer to a teammate that answer names.
+export function ownerAnswersNaming(p: Pack, task: Row, member: string) {
+  const name = new RegExp('(?<![\\p{L}\\p{N}])' + literal(member) + '(?![\\p{L}\\p{N}])','iu')
+  return ownerAnswers(p, task).filter(text => name.test(text))
+}
+
+// The whole owner request includes what they later answered about this teammate, with links to the
+// home repository PRs that answer gives them.
+export function ownerRequestFor(p: Pack, task: Row, member: string, brief: string) {
+  const answers = ownerAnswersNaming(p, task, member)
+  if (!answers.length) return brief
+  const named = new RegExp('(?<![\\p{L}\\p{N}])' + literal(member) + '(?![\\p{L}\\p{N}])[^]*','iu')
+  const numbers = answers.flatMap(text => text.split(/(?<=[.!?])\s+|\n/))
+    .flatMap(sentence => [...(sentence.match(named)?.[0] ?? '').matchAll(/#([1-9]\d*)\b/g)].map(match => Number(match[1])))
+  const links = p.rows('select url from consultation_pr_targets where task=? and home_repo=1',task.id)
+    .map(row => String(row.url)).filter(url => numbers.includes(githubItemLink(url)!.number))
+  return [brief,...answers.map(text => 'The owner later answered: ' + text),...links].join('\n\n')
+}
+
+// “Proof, review PR #27 and PR #28 and post the reviews” covers those two reviews by Proof.
+function answeredReviews(p: Pack, task: Row, member: string) {
+  const ref = String.raw`(?:(?:prs?|pull requests?)\s+)?(?:#[1-9]\d*|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*)(?!\d)`
+  const refs = `(${ref}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)${ref})*)`
+  const post = String.raw`(?:post|publish|submit|leave)\s+(?:(?:a|the|both|their|your|formal|github|pr)\s+)*reviews?`
+  const asked = new RegExp(String.raw`(?:^|[.!?,;:\n]\s*|\b(?:and|then|please|ask|have|get|tell|let)\s+)@?` + literal(member) +
+    String.raw`\s*[:,]?\s+(?:to\s+)?(?:please\s+)?(?:review\s+${refs}\s*,?\s+(?:and|then)\s+${post}\b|${post}\s+(?:on|for|of)\s+${refs})`,'giu')
+  return ownerAnswers(p, task).flatMap(text => [...text.replace(/"[^"]*"|“[^”]*”|`[^`]*`/gu, ' ').matchAll(asked)])
+    .flatMap(match => (match[1] ?? match[2]).match(/#\d+|https:\S+?\/pull\/\d+/gi) ?? []).map(one => one.toLowerCase())
+}
+
 export function publishedReviewTarget(p: Pack, task: Row, member: string, selected?: string) {
   if (!requestsPublishedReview(task.input, member)) {
+    const wanted = selected && githubItemLink(selected)
+    const named = wanted ? answeredReviews(p, task, member) : []
+    const known = wanted && p.rows('select * from consultation_pr_targets where task=? and url=?',task.id,wanted.url)[0]
+    if (wanted && (named.includes(wanted.url.toLowerCase()) || named.includes('#'+wanted.number) && (!known || known.home_repo))) {
+      if (known) return known as {url:string;head:string}
+      throw new KitError('failed','Inspect the owner-named PR using github.issue_update or github.pull_request on this turn, then retry.')
+    }
     if (selected) throw new KitError('denied','The owner must ask this specialist to publish a PR review.', undefined, 'approval-required')
     return
   }

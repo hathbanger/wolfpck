@@ -8,7 +8,7 @@ import { failedCheck, summarizeChecks } from './apps/pr-observation.ts'
 import { externalEvidenceUrl, githubItemLink } from './toolkit/evidence-url.ts'
 import { asksDecision, carePresentation, careRecord, observeCare, setCare, suspendCare } from './apps/watch-care.ts'
 import { checkWatchMerge, enableWatchMerge, recordMergeRequest, mergeBlockers, readMergeEvidence, recurringReviewFiles, rememberReportFindings, reviewersForHead, type ReportFinding, type WatchReviewers } from './apps/watch-merge.ts'
-import { archiveIssueBatchReviews,authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueBatchHasOtherWork,issueReviewsRequired,repositoryReviewBots } from './issue-autonomy.ts'
+import { archiveIssueBatchReviews,authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueBatchHasOtherWork,issueReviewsRequired,repositoryReviewBots, reviewSetupStep } from './issue-autonomy.ts'
 import { temporaryGithubRead } from './apps/github-read.ts'
 import { approveHeldWorkflows } from './apps/workflow-approval.ts'
 import { repository } from './toolkit/github-repository.ts'
@@ -1297,6 +1297,7 @@ export async function runWatchCheck(
         const reviewsRequired = issueReviewsRequired(p,w.repository)
         const blockers = policy ? mergeBlockers(evidence,policy.base,request,state.reviewers,
           reviewsRequired ? repositoryReviewBots(p,w.repository,!!batchWatchLead(p,w.id,startingConsent) || !!finishPolicy(p,w.repository)) : []) : []
+        blockers.push(...reviewSetupStep(p,w.repository,blockers,state.reviewers ?? {}))
         if (observationOnly && policy) observedMergeStatus = blockers.join(' · ') || (t.observationDuringWork
           ? 'Waiting for the watcher’s current task to finish'
           : 'Waiting for the current repair to finish')

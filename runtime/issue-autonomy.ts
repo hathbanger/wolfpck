@@ -78,6 +78,18 @@ export function repositoryReviewBots(p:Pack,repository:string,batch=false):Reado
   return saved ? JSON.parse(saved.reviewers) : batch ? [] : reviewBots
 }
 
+// A required bot that never reviewed this PR may not be installed, so say what the owner can do.
+export function reviewSetupStep(p:Pack,repository:string,blockers:string[],reviewers:Partial<Record<ReviewBot,Row>>) {
+  const absent=reviewBots.filter(bot=>blockers.includes(bot+' clearance pending') &&
+    !reviewers[bot]?.pending && !reviewers[bot]?.previousReviewAt && !reviewers[bot]?.previousFindingsAt)
+  if (!absent.length) return []
+  const queue=p.rows(`select 1 from issue_batches b join serial_issue_batches s on s.batch=b.task
+    where b.repository=? collate nocase limit 1`,repository).length
+  const them=absent.length>1 ? 'them' : 'it'
+  return [`No ${absent.join(' or ')} review has started on this PR. If ${repository} does not use ${them}, install ${them} on GitHub`+
+    (queue ? ' or clear “Require a separate review” in the Issue queue' : '. This Pack has no Issue queue for the repository, so there is no setting here to turn the requirement off')]
+}
+
 export function issueReviewsRequired(p:Pack,repository:string) {
   return !p.rows('select 1 from repository_review_opt_out where repository=?',repository).length
 }

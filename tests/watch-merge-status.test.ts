@@ -129,7 +129,10 @@ test('the watch status names a missing approval and does not claim success', asy
 test('the watch status names review bots that the merge policy still requires', async (t) => {
   const f = fixture(t, true)
   assert.equal(await f.poll(), false)
-  assert.equal((await f.status()).mergeWhenReady?.waitingFor, 'Sentinel clearance pending · Sentry clearance pending')
+  const waiting = (await f.status()).mergeWhenReady?.waitingFor ?? ''
+  assert.match(waiting, /^Sentinel clearance pending · Sentry clearance pending · No Sentinel or Sentry review/)
+  assert.match(waiting, /install them/)
+  assert.match(waiting, /no Issue queue/)
   assert.equal(f.writes(), 0)
 })
 

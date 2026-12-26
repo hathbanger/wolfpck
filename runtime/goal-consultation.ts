@@ -4,7 +4,7 @@ import { rememberSources, sourcesFor } from './source-context.ts'
 import { handoffKey } from './workshop/operational-feed.ts'
 import { routineHandoffOrigin } from './chat-routines.ts'
 import { registeredModelEvaluator } from './workshop/model-evaluations.ts'
-import { publishedReviewTarget } from './pr-review-handoff.ts'
+import { ownerAnswersNaming, ownerRequestFor, publishedReviewTarget } from './pr-review-handoff.ts'
 import { deferredDelivery } from './relay-memory.ts'
 import { bindingSchema, limits, type Pack } from './store.ts'
 import { chainMembers, handoffChain } from './toolkit/owner-chain.ts'
@@ -706,6 +706,7 @@ export function prepareConsultation(
     )
     if (groupMembers && !groupMembers.includes(member.id))
       throw new KitError('denied', 'Choose a teammate from this group conversation.')
+    if (spec.useOwnerRequest && topic === brief) topic = ownerRequestFor(p,task,member.name,brief)
     if (build && member.id!==build.reviewer)
       throw new KitError('denied','Use member='+build.reviewerName+' for this build’s dependency question.',undefined,'request-context')
     const published = (dependency || build) && spec.focus==='review' ? p.rows(
@@ -716,7 +717,7 @@ export function prepareConsultation(
     if (build && !published && topic!==build.issue)
       throw new KitError('denied','Use topic='+build.issue+' for the issue, or use focus=review with the URL of the verified PR opened by this build.')
     const shared = dependency ? workBrief(p,task.id,member.id) : undefined
-    const allowedText = dependency ? [shared?.question,shared?.criteria,shared?.attachedReply?.text,shared?.contextReply?.text,...(shared?.evidence.map(e=>e.id) ?? []),published?.url] : [brief,published?.url]
+    const allowedText = dependency ? [shared?.question,shared?.criteria,shared?.attachedReply?.text,shared?.contextReply?.text,...(shared?.evidence.map(e=>e.id) ?? []),published?.url] : [brief,published?.url,...(spec.useOwnerRequest ? [topic] : []),...(ownerChat ? ownerAnswersNaming(p,task,member.name) : [])]
     if (spec.issueTarget && spec.focus !== 'implement')
       throw new KitError('failed', 'Use issueTarget with focus=implement.', undefined, 'invalid-input')
     const lookup = !spec.useOwnerRequest && spec.replyId && !offeredReplies.has(spec.replyId) ? spec.replyId : undefined

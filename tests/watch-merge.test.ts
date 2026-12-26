@@ -769,7 +769,7 @@ test('a fast PR goes to Bolt before Tally and a requested repair goes back to Bo
   clear(claimReview(thread),next)
   setIssueReviewBots(p,batch,['Sentry'])
   assert.equal(await poll(),false)
-  assert.equal(p.one('select detail from watch_merge').detail,'Sentry clearance pending')
+  assert.match(p.one('select detail from watch_merge').detail,/^Sentry clearance pending · No Sentry review has started.*“Require a separate review” in the Issue queue$/)
   setIssueReviewBots(p,batch,[])
   assert.equal(await poll(),true)
   assert.equal(merges,1)
