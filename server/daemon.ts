@@ -82,6 +82,10 @@ const version = build.version
 const listen = (server: Server, port: number, host: string) =>
   new Promise<number>((ok, bad) => server.once('error', bad).listen(port, host, () => ok((server.address() as AddressInfo).port)))
 
+export function allowsExtensionServers(publicUrl: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return publicUrl.startsWith('https://') || env.WOLFPACK_ALLOW_LOCAL_EXTENSION_SERVERS === '1'
+}
+
 export async function startServer(o: ServerOptions) {
   log('start')
   const root = resolve(o.root)
@@ -397,7 +401,9 @@ export async function startServer(o: ServerOptions) {
     publicUrl = t.url ?? publicUrl
   }
   process.env.WOLFPACK_PAGE_BASE = publicUrl
-  const rooms = publicUrl.startsWith('https://') ? startExtensionServers({ command: host.command, publicUrl: () => publicUrl }) : undefined
+  const rooms = allowsExtensionServers(publicUrl)
+    ? startExtensionServers({ command: host.command, publicUrl: () => publicUrl })
+    : undefined
   const info = { pid: process.pid, ...(supervisorPid && { supervisor: supervisorPid }), ...(cluster.isWorker && { primary: process.ppid }), version, commit: build.commit, dirty: build.dirty, port, publicPort, publicUrl, root }
   writeFileSync(join(dir, 'server.json'), JSON.stringify(info), { mode: 0o600 })
   log('listening', { port, publicPort })

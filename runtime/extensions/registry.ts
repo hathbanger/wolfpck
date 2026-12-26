@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import type { Pack } from '../store.ts'
 import type {
-  AgentVerifier, ConnectorScope, DraftPublisher, ExtensionBase, ExtensionDefinition, ExtensionTool, OwnerIntent, PeerTransport,
+  AgentVerifier, BoardMessage, ConnectorScope, DraftPublisher, ExtensionBase, ExtensionDefinition, ExtensionTool, OwnerIntent, PeerTransport,
   Principal, PrincipalGrant, ReleaseTarget, RemoteCheck, RemoteCheckResult, Row, ServerContext, Settings, Worker,
 } from './api.ts'
 import { readManifest, resolveSettings, type ExtensionManifest } from './manifest.ts'
@@ -304,6 +304,24 @@ export function rerankMemories(p: Pack, c: Principal, query: string, candidates:
     }
   }
   return current
+}
+
+export function notifyBoardMessage(p: Pack, msg: BoardMessage): void {
+  const frozen = Object.freeze({ ...msg })
+  for (const e of enabledExtensions(p)) {
+    const hook = e.definition.hooks?.onBoardMessage
+    if (!hook) continue
+    try {
+      const pending = hook(frozen, { ...e.base, p })
+      if (pending && typeof (pending as Promise<void>).then === 'function') {
+        void Promise.resolve(pending).catch(error => {
+          e.base.log('onBoardMessage.failed', { message: error instanceof Error ? error.message : String(error) })
+        })
+      }
+    } catch (error) {
+      e.base.log('onBoardMessage.failed', { message: error instanceof Error ? error.message : String(error) })
+    }
+  }
 }
 
 export function ownerIntent(p: Pack | undefined, text: unknown): (OwnerIntent & { extension: LoadedExtension }) | undefined {

@@ -12,6 +12,9 @@ import { installExtension, listExtensions, packExtension, removeExtension, scaff
 import { readInstalled } from '../runtime/extensions/installed.ts'
 import { addRegistry, catalogEntries, writeCatalog } from '../runtime/extensions/catalog.ts'
 import { loadExtensions, resetExtensions } from '../runtime/extensions/registry.ts'
+import { registerOwnerGoal } from '../runtime/durable-goals.ts'
+import { swarmBoard } from '../runtime/swarm-board.ts'
+import { allowsExtensionServers } from '../server/daemon.ts'
 import { runExtensionCommand } from '../server/ext-cli.ts'
 
 function disposable(t: import('node:test').TestContext) {
@@ -465,4 +468,119 @@ test('ext test validates definitions and SQLite migrations before running unit t
   )
   assert.equal(await runExtensionCommand(root, ['test', goodMig], {}), 0)
   assert.equal(readFileSync(ranMarker, 'utf8'), 'ok')
+})
+
+test('allowsExtensionServers keeps HTTPS-only default unless WOLFPACK_ALLOW_LOCAL_EXTENSION_SERVERS=1', () => {
+  assert.equal(allowsExtensionServers('https://pack.example.com', {}), true)
+  assert.equal(allowsExtensionServers('http://127.0.0.1:4100', {}), false)
+  assert.equal(allowsExtensionServers('http://100.64.0.12:4100', {}), false)
+  assert.equal(allowsExtensionServers('http://127.0.0.1:4100', { WOLFPACK_ALLOW_LOCAL_EXTENSION_SERVERS: '0' }), false)
+  assert.equal(allowsExtensionServers('http://127.0.0.1:4100', { WOLFPACK_ALLOW_LOCAL_EXTENSION_SERVERS: 'true' }), false)
+  assert.equal(allowsExtensionServers('http://127.0.0.1:4100', { WOLFPACK_ALLOW_LOCAL_EXTENSION_SERVERS: '1' }), true)
+  assert.equal(allowsExtensionServers('http://100.64.0.12:4100', { WOLFPACK_ALLOW_LOCAL_EXTENSION_SERVERS: '1' }), true)
+})
+
+test('hooks.onBoardMessage fires read-only after swarm_post commits, respects Pack isolation, skips retries, and fails open', async (t) => {
+  const { root, work, pack } = disposable(t)
+
+  const seenPath = join(work, 'board-seen.jsonl')
+  const observer = scaffoldExtension('board-obs', work)
+  writeFileSync(
+    join(observer, 'index.ts'),
+    `import { appendFileSync } from 'node:fs'
+import { defineExtension } from 'wolfpack/extension'
+
+export default defineExtension({
+  hooks: {
+    onBoardMessage(msg, ctx) {
+      const frozen = Object.isFrozen(msg)
+      const persisted = ctx.p.rows('select id, body from swarm_notes where id=?', msg.id).length === 1
+      appendFileSync(${JSON.stringify(seenPath)}, JSON.stringify({ ...msg, frozen, persisted }) + '\\n')
+    },
+  },
+})
+`,
+  )
+
+  const faulty = scaffoldExtension('board-bad', work)
+  writeFileSync(
+    join(faulty, 'index.ts'),
+    `import { defineExtension } from 'wolfpack/extension'
+
+export default defineExtension({
+  hooks: {
+    onBoardMessage(msg) {
+      if (msg.text.includes('throw-sync')) throw new Error('sync observer failure')
+      if (msg.text.includes('reject-async')) return Promise.reject(new Error('async observer failure'))
+    },
+  },
+})
+`,
+  )
+
+  await installExtension(root, observer, { confirm: yes })
+  await installExtension(root, faulty, { confirm: yes })
+
+  const north = pack('North'), south = pack('South')
+  setPackEnabled(root, 'board-obs', north.id, true)
+  setPackEnabled(root, 'board-bad', north.id, true)
+  await loadExtensions(root, true)
+
+  const swarmAgent = (p: Pack) => {
+    const home = p.agent('Coordinator', 'Coordinate swarm', 'C', { provider: 'ollama', model: 'qwen3:8b' })
+    const taskId = p.tx(() => {
+      const id = p.message(home, '/goal swarm: Share verified board findings.')
+      registerOwnerGoal(p, id, '/goal swarm: Share verified board findings.')
+      return id
+    })
+    const task = p.claim()!
+    assert.equal(task.id, taskId)
+    const run = randomUUID()
+    p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", run, home, task.id)
+    return agentPrincipal(p, task, run)
+  }
+
+  const northLead = swarmAgent(north)
+  const southLead = swarmAgent(south)
+
+  const logged: string[] = []
+  const origError = console.error
+  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
+  try {
+    const first = swarmBoard(north, northLead, 'work.swarm_post', { key: 'k1', body: 'throw-sync finding' }) as { id: string; reused: boolean }
+    assert.equal(first.reused, false)
+
+    // Idempotent retry must NOT re-fire onBoardMessage
+    const retry = swarmBoard(north, northLead, 'work.swarm_post', { key: 'k1', body: 'throw-sync finding' }) as { id: string; reused: boolean }
+    assert.equal(retry.id, first.id)
+    assert.equal(retry.reused, true)
+
+    // Rejected post (over 1000 bytes) must NOT commit or fire onBoardMessage
+    assert.throws(() => swarmBoard(north, northLead, 'work.swarm_post', { key: 'k-big', body: 'x'.repeat(1001) }))
+
+    // Async rejection must fail open without blocking or causing an unhandled rejection
+    const second = swarmBoard(north, northLead, 'work.swarm_post', { key: 'k2', body: 'reject-async finding' }) as { id: string; reused: boolean }
+    assert.equal(second.reused, false)
+
+    // South Pack does not have board-obs enabled -> must NOT receive hook events
+    const southPost = swarmBoard(south, southLead, 'work.swarm_post', { key: 's1', body: 'south isolated finding' }) as { id: string; reused: boolean }
+    assert.equal(southPost.reused, false)
+
+    await new Promise(r => setTimeout(r, 25))
+  } finally {
+    console.error = origError
+  }
+
+  const events = readFileSync(seenPath, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(events.length, 2)
+  assert.equal(events[0].packId, north.id)
+  assert.equal(events[0].author, northLead.member)
+  assert.equal(events[0].text, 'throw-sync finding')
+  assert.equal(events[0].frozen, true)
+  assert.equal(events[0].persisted, true)
+  assert.equal(typeof events[0].created, 'number')
+  assert.equal(events[1].packId, north.id)
+  assert.equal(events[1].text, 'reject-async finding')
+  assert.ok(logged.some(line => line.includes('onBoardMessage.failed') && line.includes('sync observer failure')))
+  assert.ok(logged.some(line => line.includes('onBoardMessage.failed') && line.includes('async observer failure')))
 })

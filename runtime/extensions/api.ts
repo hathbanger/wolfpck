@@ -138,6 +138,8 @@ export type PeerTransport = {
 export type ServerCommand = (action: string, args: Record<string, unknown>) => Promise<unknown>
 export type ServerContext = ExtensionBase & { command: ServerCommand; publicUrl: () => string }
 
+export type BoardMessage = Readonly<{ packId: string; id: string; author: string; text: string; created: number }>
+
 /** A test or type check an agent asked for in the homebase. `excluded` means it may not read every file there. */
 export type RemoteCheck = { root: string; command: string; args: string[]; excluded: boolean }
 export type RemoteCheckResult = { exitCode: number; stdout: string; stderr: string; where: string }
@@ -154,6 +156,7 @@ export type ExtensionDefinition = {
       candidates: readonly Row[],
       ctx: ExtensionBase & { p: Pack; c: Principal },
     ) => readonly Row[] | undefined
+    onBoardMessage?: (msg: BoardMessage, ctx: ExtensionBase & { p: Pack }) => void | Promise<void>
     ownerIntents?: readonly OwnerIntent[]
     /** Run a check on another computer. Return undefined to run it here, which is also what happens on any error. */
     check?: (request: RemoteCheck, ctx: ExtensionBase & { p: Pack; signal: AbortSignal }) => Promise<RemoteCheckResult | undefined>

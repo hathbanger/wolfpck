@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { notifyBoardMessage } from './extensions/registry.ts'
 import { activeCoordinationTask, coordinationResources, exposeCoordination, mayPublishCoordination } from './job-coordination.ts'
 import { contextExpired, reconcileSources, rememberSources, sourcesFor } from './source-context.ts'
 import type { Pack } from './store.ts'
@@ -96,7 +97,7 @@ export function swarmBoard(p: Pack, c: Principal, tool: 'work.swarm_read'|'work.
   const recipients = mentions.map(member=>roster.find(peer=>peer.member===member && peer.role==='worker' && peer.task!==task))
   if (recipients.some(peer=>!peer)) throw new KitError('denied','Mention only other workers on this board, by their exact member IDs.')
   const encoded = JSON.stringify(mentions)
-  return p.tx(()=>{
+  const created = p.tx(()=>{
     const prior = p.rows(`select ${boardColumns},wakes from swarm_notes where root=? and task=? and key=?`,root,task,key)[0]
     if (prior) {
       if (!noteReadable(p,c,prior) || prior.body!==body || prior.mentions!==encoded)
@@ -121,6 +122,10 @@ export function swarmBoard(p: Pack, c: Principal, tool: 'work.swarm_read'|'work.
     p.run('update swarm_notes set wakes=? where id=?',JSON.stringify(wakes),id)
     return { id,seq,reused:false,wakes }
   })
+  if (!created.reused) {
+    notifyBoardMessage(p, { packId: p.id, id: created.id, author: c.member, text: body, created: Date.now() })
+  }
+  return created
 }
 
 export function swarmReadyForAssessment(p: Pack, c: Principal) {
