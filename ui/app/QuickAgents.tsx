@@ -59,8 +59,9 @@ export function QuickAgents({
           }}
         />
       )}
-      {data && !modal && !palette && !removing && !uploads && (
+      {data && (
         <>
+          {/* Stays mounted behind dialogs, so typed text survives opening one. */}
           <QuickAgent
             key={pack}
             pack={pack}
@@ -71,13 +72,13 @@ export function QuickAgents({
             openPinnedChat={openWolfChat}
             chat={page === 'Chats'}
             link={intakeLink?.pack === pack ? intakeLink : undefined}
-            suspended={!!point}
+            suspended={!!point || !!modal || !!palette || !!removing || !!uploads}
             discardLink={() => setIntakeLink(undefined)}
             jump={nav}
             sent={() => void refresh()}
             openChief={centerAccess.chief && pack !== commandCenterPack ? openCenterChat : undefined}
           />
-          {point && (
+          {point && !modal && !palette && !removing && !uploads && (
             <QuickAgent
               key={point.id}
               pack={pack}

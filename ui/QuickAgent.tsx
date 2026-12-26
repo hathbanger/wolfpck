@@ -81,8 +81,6 @@ export function QuickAgent({
   // A photo dropped on the avatar is saved to the chat at once; Send then sends that saved copy.
   const [upload, setUpload] = useState<{ key: string; thread: string; files: File[]; saved: boolean }>()
   const uploading = useRef(false)
-  const [docked, setDocked] = useState(false)
-  useEffect(() => { if (!open) setDocked(false) }, [open])
   const [receipt, setReceipt] = useState('')
   const [error, setError] = useState('')
   const [previewDismissed, setPreviewDismissed] = useState(false)
@@ -180,7 +178,6 @@ export function QuickAgent({
     if (!agent || !thread || !acceptsAvatarDrop(files, busy)) return
     const next = [...images, ...files]
     setSelected(agent.id)
-    setDocked(true)
     setOpen(true)
     setReceipt('')
     setPreviewDismissed(true)
@@ -353,7 +350,7 @@ export function QuickAgent({
     >
       {showPanel && (
         <section
-          className={'quick-agent-panel' + (point ? ' point-chat-panel' : '') + (docked ? ' docked' : '')}
+          className={'quick-agent-panel' + (point ? ' point-chat-panel' : '')}
           id="quick-agent-panel"
           aria-label={point ? 'Point & Chat' : undefined}
           data-quick-agent-drop
@@ -559,7 +556,6 @@ export function QuickAgent({
             }}
             onFocus={() => setPreviewDismissed(false)}
             onClick={() => {
-              setDocked(false)
               setPreviewDismissed(true)
               setOpen((value) => !value)
             }}

@@ -20,11 +20,53 @@
 .quick-agent.in-chat {
   bottom: calc(anchor(--chat-composer-dock top, 68px) + 8px);
 }
-/* A dropped photo opens the chat as a tall panel on the right. */
-.quick-agent .quick-agent-panel.docked {
-  height: calc(100dvh - 200px);
-  min-height: 240px;
+/* An open chat is a right side panel: the app moves over and the avatar keeps its corner. */
+:root {
+  --quick-agent-side-width: min(365px, 100vw);
+}
+.app:has(> .quick-agent > .quick-agent-panel:not(.point-chat-panel)) {
+  margin-right: var(--quick-agent-side-width);
+}
+.quick-agent:has(> .quick-agent-panel:not(.point-chat-panel)) {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--quick-agent-side-width);
+  grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: stretch;
+  gap: 0;
+  background: var(--surface, Canvas);
+  border-left: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+.quick-agent > .quick-agent-panel:not(.point-chat-panel) {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: quick-agent-slide 200ms ease-out;
+}
+.quick-agent:has(> .quick-agent-panel:not(.point-chat-panel)) > .quick-agent-launcher {
+  justify-self: end;
+  margin: 8px 20px 20px;
+}
+@keyframes quick-agent-slide {
+  from {
+    transform: translateX(100%);
+  }
+}
+/* Too narrow to sit beside the page: the panel covers it instead. */
+@media (max-width: 760px) {
+  .app:has(> .quick-agent > .quick-agent-panel:not(.point-chat-panel)) {
+    margin-right: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quick-agent > .quick-agent-panel:not(.point-chat-panel) {
+    animation: none;
+  }
 }
 /* Leave docked controls inside the sidebar reachable when the launcher is closed. */
 .app.with-details:has(> .right-sidebar) > .quick-agent:not(:has(> .quick-agent-panel)) {
