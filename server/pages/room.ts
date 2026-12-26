@@ -7,24 +7,30 @@ const style = `
 ${wateringPalette}
 *{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
 html,body{height:100%;margin:0}
-body{display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 372px;background:var(--ground);color:var(--ink);font:16px/1.55 "Instrument Sans",ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+body{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);height:100dvh;background:var(--ground);color:var(--ink);font:16px/1.55 "Instrument Sans",ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
 h1,h2,h3,p{margin:0;text-wrap:pretty}a{color:var(--link)}
 button,.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 15px;border-radius:999px;border:1px solid var(--rule);background:transparent;color:inherit;font:inherit;font-size:15px;font-weight:600;text-decoration:none;cursor:pointer;transition:background .18s,transform .18s cubic-bezier(.2,.8,.2,1)}
 button:hover:enabled,.button:hover{background:color-mix(in srgb,var(--teal) 12%,transparent)}button:active{transform:scale(.97)}button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:3px solid var(--coral);outline-offset:2px}
 .send,.send:hover:enabled{background:var(--coral);border-color:transparent;color:var(--coral-ink)}.send:hover:enabled{background:var(--coral-hover)}
 textarea,input{font:inherit;color:inherit;background:var(--ground);border:1px solid var(--rule);border-radius:12px;padding:10px 12px;width:100%}
-.masthead{grid-column:1/-1;position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;gap:16px;min-height:112px;padding:14px max(20px,env(safe-area-inset-right,0px)) 14px max(20px,env(safe-area-inset-left,0px));color:var(--hero-ink)}
-.scene{position:absolute;right:0;top:-45px;width:617px;height:240px;z-index:-1;-webkit-mask:linear-gradient(90deg,transparent,#000 45%);mask:linear-gradient(90deg,transparent,#000 45%)}.masthead:before{content:"";position:absolute;inset:0;z-index:-1;background:var(--sky-a)}
-.masthead .back{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:50%;color:inherit;text-decoration:none;font-size:22px;background:color-mix(in srgb,var(--hero-ink) 9%,transparent)}
-.masthead h1{font-size:clamp(25px,3vw,36px);line-height:1.05;letter-spacing:-.04em}
-.masthead p{font-size:15px;margin-top:4px}
-#live:before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:var(--coral)}#live.off:before{background:transparent;border:2px solid currentColor}
-#toggle{display:none;margin-left:auto;background:var(--ground);color:var(--ink);border:0}
-#talk{position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
-.lanes{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:12px clamp(16px,4vw,48px);border-bottom:1px solid var(--rule)}
-.lanes button{flex:none;border-color:transparent}.lanes [aria-selected=true],.lanes [aria-selected=true]:hover:enabled{background:var(--ink);color:var(--ground)}
-.lane{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--rule) transparent;padding:26px clamp(16px,4vw,48px) 30px}
+.bar{position:fixed;z-index:6;top:max(10px,env(safe-area-inset-top,0px));left:max(10px,env(safe-area-inset-left,0px));display:flex;align-items:center;gap:8px}
+#toggle{position:relative;width:44px;height:44px;padding:0;background:color-mix(in srgb,var(--ground) 72%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+#toggle svg{width:26px;height:26px;transition:opacity .2s,transform .35s cubic-bezier(.16,1,.3,1)}#toggle .wolfpack-mark-shape{fill:currentColor}
+#toggle:before{content:"×";position:absolute;font-size:28px;font-weight:400;line-height:1;opacity:0;transform:rotate(-90deg);transition:opacity .2s,transform .35s cubic-bezier(.16,1,.3,1)}
+.show-rail #toggle svg{opacity:0;transform:rotate(90deg) scale(.6)}.show-rail #toggle:before{opacity:1;transform:none}
+#toggle[data-waiting]:not([data-waiting=""]):after{content:"";position:absolute;top:1px;right:1px;width:10px;height:10px;border-radius:50%;background:var(--coral)}
+#live,body:has(#composer[data-mode=private]) .bar:after,body:has(#composer[data-mode=code]) .bar:after{padding:4px 12px;border-radius:999px;background:var(--tile);border:1px solid var(--rule);font-size:13px;font-weight:600}
+body:has(#composer[data-mode=private]) .bar:after{content:"Only you"}body:has(#composer[data-mode=code]) .bar:after{content:"Code"}
+#live:not(.off){position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.head{position:relative;isolation:isolate;overflow:hidden;margin:0 -22px;padding:84px 22px 18px;color:var(--hero-ink)}.head:before{content:"";position:absolute;inset:0;z-index:-1;background:var(--sky-a)}
+.scene{position:absolute;right:-20px;top:-20px;width:494px;height:192px;z-index:-1;-webkit-mask:linear-gradient(90deg,transparent,#000 60%);mask:linear-gradient(90deg,transparent,#000 60%)}
+.head h1{font-size:30px;line-height:1.05;letter-spacing:-.04em}.head p{font-size:15px;margin-top:6px}
+#talk{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0}#talk:before{content:"";position:absolute;z-index:1;inset:0 8px auto 0;height:calc(env(safe-area-inset-top,0px) + 66px);background:linear-gradient(var(--ground) 30%,transparent);pointer-events:none}
+.lanes{display:flex;flex-direction:column;gap:2px;margin:14px -8px 0}
+.lanes button{justify-content:flex-start;min-height:48px;border-color:transparent;font-size:18px}.lanes [aria-selected=true],.lanes [aria-selected=true]:hover:enabled{background:var(--ink);color:var(--ground)}
+.back{display:flex;align-items:center;min-height:44px;margin:2px 0 18px;padding-bottom:12px;border-bottom:1px solid var(--rule);font-weight:600;color:var(--quiet);text-decoration:none}
+.lane{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--rule) transparent;padding:calc(env(safe-area-inset-top,0px) + 68px) clamp(16px,4vw,48px) 24px}
 .lane>div{max-width:780px;margin-inline:auto}
 .day,.fresh-line{display:flex;align-items:center;gap:14px;margin:26px 0 18px;font-size:14px;font-weight:600;color:var(--quiet)}
 .day:before,.day:after,.fresh-line:after{content:"";flex:1;height:1px;background:var(--rule)}
@@ -36,7 +42,7 @@ textarea,input{font:inherit;color:inherit;background:var(--ground);border:1px so
 .face.person{background:var(--coral);color:var(--coral-ink)}.face.alpha{background:var(--teal);color:var(--teal-ink)}
 .face svg{width:25px;height:25px}.face .wolfpack-mark-shape{fill:currentColor}
 .name{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 9px;font-size:14px;color:var(--quiet)}.name strong{font-size:16px;color:var(--ink)}
-.reply .body{padding:13px 17px;margin-top:5px;border-radius:5px 20px 20px 20px;background:var(--reply)}
+.reply .body{margin-top:3px}
 .prose>*{margin:0}.prose>*+*{margin-top:10px}.prose ul,.prose ol{padding-left:22px}.prose li+li{margin-top:4px}
 .prose pre{overflow-x:auto;padding:12px;border-radius:10px;background:var(--ground);font-size:14px}.prose code{font:.9em ui-monospace,SFMono-Regular,monospace;overflow-wrap:anywhere}.prose table{display:block;overflow-x:auto;border-collapse:collapse}.prose :is(th,td){padding:6px 10px;border-bottom:1px solid var(--rule);text-align:left}
 .prose :is(h1,h2,h3){font-size:17px;line-height:1.35}.prose blockquote{margin-left:0;padding-left:14px;border-left:2px solid var(--rule);color:var(--quiet)}
@@ -48,7 +54,9 @@ textarea,input{font:inherit;color:inherit;background:var(--ground);border:1px so
 .wet{opacity:.72}.wet.b{opacity:.46}.wet.c{opacity:.22}
 .tools{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0 0 45px}
 .tools button{min-height:36px;padding:0 11px;border-color:transparent;font-size:14px;color:var(--quiet)}.tools button:hover:enabled{color:var(--ink)}
-@media (hover:hover){.exchange .tools .quiet{opacity:0}.exchange:is(:hover,:focus-within) .tools .quiet{opacity:1}}
+.tools button:not([aria-expanded]){max-height:0;min-height:0;overflow:hidden;opacity:0;transform:translateY(-6px);transition:max-height .28s cubic-bezier(.16,1,.3,1),opacity .2s,transform .28s cubic-bezier(.16,1,.3,1)}
+.exchange:is(.lit,:focus-within) .tools button{max-height:44px;min-height:44px;opacity:1;transform:none}
+@media (hover:hover){.exchange:hover .tools button{max-height:44px;min-height:44px;opacity:1;transform:none}}
 .work{margin:14px 0 0 51px;padding:18px;border-radius:20px;background:var(--teal);color:var(--teal-ink)}
 .work .state{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:14px}.work h3{font-size:19px;line-height:1.3;letter-spacing:-.015em;margin-top:9px}
 .track{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:13px}.track i{height:6px;border-radius:6px;background:color-mix(in srgb,var(--teal-ink) 24%,transparent)}.track .on{background:var(--sand)}.track .now{animation:breathe 1.8s ease-in-out infinite}
@@ -71,15 +79,18 @@ details form{display:grid;gap:12px;margin-top:10px}label{display:grid;gap:5px;fo
 .patch .add{background:color-mix(in srgb,var(--teal) 17%,transparent)}.patch .del{background:color-mix(in srgb,var(--coral) 19%,transparent)}.patch .hunk{color:var(--quiet);padding:9px 14px 3px;display:block}
 @media (max-width:640px){.changes button{grid-template-columns:58px minmax(0,1fr)}.changes .when{grid-column:2}.patch>div{grid-template-columns:46px 16px max-content}}
 #jump{position:absolute;left:50%;bottom:calc(100% + 12px);transform:translateX(-50%);background:var(--ink);color:var(--ground);border:0;box-shadow:0 8px 24px rgb(5 35 42/.3);white-space:nowrap}
-.dock{position:relative;padding:10px clamp(16px,4vw,48px) max(16px,env(safe-area-inset-bottom,0px))}
-#composer{max-width:780px;margin:auto;padding:12px 12px 10px 17px;border-radius:26px;background:var(--tile);border:2px solid var(--rule);transition:border-color .18s,background .18s}
+.dock{position:relative;padding:6px 10px max(10px,env(safe-area-inset-bottom,0px))}
+#composer{display:flex;flex-wrap:wrap;align-items:flex-end;column-gap:8px;max-width:780px;margin:auto;padding:5px 5px 5px 18px;border-radius:26px;background:var(--tile);border:1px solid var(--rule);transition:border-color .18s,background .18s}
 #composer:focus-within{border-color:var(--teal)}#composer[data-mode=private]{border-style:dashed;border-color:var(--link)}#composer[data-mode=work]{border-color:var(--sand-edge)}
-#context{font-size:14px;color:var(--quiet);padding-bottom:6px;display:flex;gap:10px;align-items:start;justify-content:space-between}#context button{min-height:32px;padding:0 10px;font-size:14px}
-#text{display:block;border:0;background:transparent;padding:5px 0;resize:none;max-height:34vh;min-height:36px;outline:0;font-size:17px;line-height:1.45}
-.under{display:flex;align-items:center;gap:12px;justify-content:space-between;font-size:14px;color:var(--quiet)}
-#starters{display:flex;gap:8px;max-width:780px;margin:0 auto 10px;overflow-x:auto;scrollbar-width:none}#starters button{flex:none;background:var(--ground);font-size:14px}
+#context{flex-basis:100%;font-size:14px;color:var(--quiet);padding:6px 0;display:flex;gap:10px;align-items:start;justify-content:space-between}#context button{min-height:32px;padding:0 10px;font-size:14px}
+#text{display:block;flex:1;width:0;border:0;background:transparent;padding:9px 0;resize:none;max-height:34vh;min-height:44px;outline:0;font-size:17px;line-height:1.45}
+#go{min-width:44px;min-height:44px}#composer:not([data-mode=work]) #go{width:44px;padding:0;font-size:0}#composer:not([data-mode=work]) #go:after{content:"↑";content:"↑" / "";font-size:22px;line-height:1}
+.under{flex-basis:100%;display:flex;align-items:center;gap:12px;justify-content:space-between;font-size:13px;color:var(--quiet);max-height:0;opacity:0;overflow:hidden;transition:max-height .3s cubic-bezier(.16,1,.3,1),opacity .2s}#composer:focus-within .under,#composer[data-mode=private] .under,.under:has(#count:not(:empty)){max-height:48px;opacity:1;padding-bottom:4px}
+#starters{display:flex;gap:8px;max-width:780px;margin:0 auto;overflow-x:auto;scrollbar-width:none;max-height:0;opacity:0;transform:translateY(10px);transition:max-height .3s cubic-bezier(.16,1,.3,1),opacity .2s,transform .3s cubic-bezier(.16,1,.3,1),margin .3s}#starters button{flex:none;background:var(--ground);font-size:14px}.dock:focus-within #starters{max-height:52px;opacity:1;transform:none;margin-bottom:8px}
 #notice{max-width:780px;margin:0 auto;padding:6px 18px 0;font-size:14px}#notice:empty{display:none}
-#rail{min-height:0;overflow-y:auto;border-left:1px solid var(--rule);background:var(--tile);padding:24px 22px 40px;scrollbar-width:thin;overflow-wrap:anywhere}
+#rail{position:fixed;z-index:4;inset:0 auto 0 0;width:min(400px,100%);overflow-y:auto;overscroll-behavior:contain;background:var(--tile);padding:0 22px max(32px,env(safe-area-inset-bottom,0px));scrollbar-width:thin;overflow-wrap:anywhere;visibility:hidden;clip-path:circle(0 at 32px 32px);transition:clip-path .45s cubic-bezier(.4,0,.2,1),visibility 0s .45s}
+.show-rail #rail{visibility:visible;clip-path:circle(160% at 32px 32px);transition-delay:0s}
+.show-rail #rail>*{animation:arrive .45s cubic-bezier(.16,1,.3,1) both}.show-rail #rail>:nth-child(2){animation-delay:.07s}.show-rail #rail>:nth-child(3){animation-delay:.11s}.show-rail #rail>:nth-child(n+4){animation-delay:.15s}
 #rail section{padding-bottom:26px;margin-bottom:24px;border-bottom:1px solid var(--rule)}#rail section:last-child{border:0}
 #rail h2{font-size:22px;line-height:1.15;letter-spacing:-.03em;margin-bottom:12px}#rail h3{font-size:16px}
 #rail p+p{margin-top:8px}.note{font-size:14px;color:var(--quiet)}
@@ -91,14 +102,11 @@ details form{display:grid;gap:12px;margin-top:10px}label{display:grid;gap:5px;fo
 #medals{list-style:none;margin:0;padding:0;display:grid;gap:13px}#medals a{display:grid;grid-template-columns:58px 1fr;gap:12px;align-items:center;color:inherit;text-decoration:none;font-weight:600;font-size:15px;line-height:1.3}#medals a:hover{text-decoration:underline}
 #medals span{display:grid;place-items:center;width:58px;height:58px;border-radius:50%;border:4px double var(--sand-edge);background:var(--sand);color:var(--sand-ink);font-size:13px;font-weight:700}
 .poll button{justify-content:space-between;width:100%;margin-top:7px;border-radius:12px}.poll [aria-pressed=true]{border-color:var(--teal);background:var(--reply)}
-#shade{display:none}
+#shade{display:none}.show-rail #shade{display:block;position:fixed;inset:0;z-index:3;background:rgb(5 25 31/.5);border:0;border-radius:0}
 @keyframes arrive{from{opacity:0;transform:translateY(12px)}}@keyframes breathe{50%{opacity:.35}}@keyframes pond{from{transform:scale(.15);opacity:1}to{transform:scale(1);opacity:0}}
-@media (max-width:960px){body{grid-template-columns:minmax(0,1fr)}#toggle{display:inline-flex}
-#rail{position:fixed;z-index:4;inset:auto 0 0;max-height:82svh;border:0;border-radius:26px 26px 0 0;box-shadow:0 -12px 50px rgb(5 35 42/.35);padding-bottom:max(30px,env(safe-area-inset-bottom,0px));visibility:hidden;transform:translateY(102%);transition:transform .35s cubic-bezier(.16,1,.3,1),visibility 0s .35s}
-.show-rail #rail{visibility:visible;transform:none;transition-delay:0s}.show-rail #shade{display:block;position:fixed;inset:0;z-index:3;background:rgb(5 25 31/.5);border:0;border-radius:0}}
-@media (max-width:640px){.masthead{min-height:92px;gap:11px;padding-block:10px}.scene{width:494px;height:192px;top:-36px;right:38px;-webkit-mask:linear-gradient(90deg,transparent 20%,#000 60%,#000 86%,transparent);mask:linear-gradient(90deg,transparent 20%,#000 60%,#000 86%,transparent)}.masthead p span:last-child{display:none}.lanes{padding-block:8px}.lane{padding-top:16px}.work{margin-left:0}.tools{margin-left:40px}.hint{display:none}.under{justify-content:flex-end}.dock{padding-inline:8px;padding-bottom:max(8px,env(safe-area-inset-bottom,0px))}}
+@media (max-width:640px){.work{margin-left:0}.tools{margin-left:40px}.hint{display:none}}
 @media (prefers-reduced-motion:reduce){*,:before{animation:none!important;transition:none!important}}
-@media print{body{display:block;overflow:visible}#rail,.dock,.lanes,.tools,.scene{display:none!important}.lane{overflow:visible}}
+@media print{body{display:block;overflow:visible;height:auto}#rail,.bar,.dock,.tools{display:none!important}.lane{overflow:visible}}
 `
 
 /** Owner-only progress. A waiting assignment gets one heartbeat a minute, not a line per poll. */
@@ -551,7 +559,9 @@ function stop(status) {
   outbox.length = 0
   nodes.clear()
   drawUpdates(undefined)
+  rail(false)
   byId('rail').replaceChildren()
+  byId('toggle').hidden = true
   const again = make('a', status === 403 ? 'Sign in again' : 'All Watering Holes', 'button')
   again.href = status === 403 ? '/auth/signin?next=' + encodeURIComponent('/p/' + token) : '/watering-holes'
   const closed = blank(status === 403 ? 'Your access ended' : 'This room is closed', status === 403 ? 'Sign in again, or ask the Pack owner for access.' : 'The Pack owner closed it.')
@@ -563,7 +573,7 @@ function stop(status) {
   changes = []
   lanes.room.firstElementChild.replaceChildren(closed)
   text.value = ''
-  document.querySelector('.dock').hidden = document.querySelector('.lanes').hidden = true
+  document.querySelector('.dock').hidden = true
   byId('live').className = 'off'
   byId('live').textContent = 'Closed'
 }
@@ -661,7 +671,7 @@ function drawRail() {
     return item
   }))
   const waitingFor = (state.wateringUpdates?.decisions.length ?? 0) + (state.room?.name && !state.room.active ? 1 : 0)
-  byId('toggle').textContent = waitingFor ? 'Work · ' + waitingFor + ' for you' : 'Work'
+  byId('toggle').dataset.waiting = waitingFor || ''
   drawSeat()
   drawPolls()
   byId('settings').hidden = !state.canPreview
@@ -720,12 +730,22 @@ byId('copy-link').onclick = async event => {
 }
 function rail(open) {
   document.body.classList.toggle('show-rail', open)
+  byId('talk').inert = open
   byId('toggle').setAttribute('aria-expanded', String(open))
+  byId('toggle').setAttribute('aria-label', open ? 'Close room menu' : 'Open room menu')
   if (open) byId('rail').focus()
   else byId('toggle').focus()
 }
 byId('toggle').onclick = () => rail(!document.body.classList.contains('show-rail'))
 byId('shade').onclick = () => rail(false)
+// A tap or click on a view also puts the panel away. Arrow keys leave it open.
+for (const tab of document.querySelectorAll('.lanes button')) tab.addEventListener('click', event => { if (event.detail) rail(false) })
+// Keep the keyboard up while a starter or Post is tapped.
+byId('starters').onpointerdown = byId('go').onpointerdown = event => event.preventDefault()
+// Tapping a message shows its actions.
+for (const lane of [byId('room'), byId('private')]) lane.addEventListener('click', event => {
+  if (!event.target.closest('a,button,summary') && !String(getSelection())) event.target.closest('.exchange')?.classList.toggle('lit')
+})
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && document.body.classList.contains('show-rail')) rail(false) })
 
 // Code that came out of this room. The page only draws text; it never runs or fetches it.
@@ -869,14 +889,17 @@ export function roomHtml(page: Page & { room: string }, nonce: string, viewer: s
   const pack = esc(page.room)
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <link rel="icon" href="/share-assets/wolfpack-mark-v5.png" type="image/png"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 ${tags}<style nonce="${nonce}">${style}</style></head><body data-pack="${pack}">
-<header class="masthead">${wateringScene}<a class="back" href="/watering-holes" aria-label="All Watering Holes">←</a><div><h1>${pack}</h1><p><span id="live" class="off" role="status">Connecting</span> <span>· ${esc(page.topic?.name ?? 'Watering Hole')} hosted by ${esc(page.author)}</span></p></div><button id="toggle" type="button" aria-controls="rail" aria-expanded="false">Work</button></header>
-<main id="talk"><div class="lanes" role="tablist" aria-label="Conversation"><button id="tab-room" type="button" role="tab" aria-controls="room" aria-selected="true">The room</button><button id="tab-private" type="button" role="tab" aria-controls="private" aria-selected="false" tabindex="-1">Just the host and you</button><button id="tab-code" type="button" role="tab" aria-controls="code" aria-selected="false" tabindex="-1" hidden>Code</button></div>
-<div class="talk-lanes lane" id="room" role="tabpanel" aria-labelledby="tab-room" tabindex="0"><div role="log" aria-live="polite"></div></div><div class="lane" id="private" role="tabpanel" aria-labelledby="tab-private" tabindex="0" hidden><div role="log" aria-live="polite"></div></div><div class="lane" id="code" role="tabpanel" aria-labelledby="tab-code" tabindex="0" hidden><div></div></div>
+<header class="bar"><button id="toggle" type="button" aria-controls="rail" aria-expanded="false" aria-label="Open room menu">${wolfpackBrandMark}</button><span id="live" class="off" role="status">Connecting</span></header>
+<main id="talk"><div class="talk-lanes lane" id="room" role="tabpanel" aria-labelledby="tab-room" tabindex="0"><div role="log" aria-live="polite"></div></div><div class="lane" id="private" role="tabpanel" aria-labelledby="tab-private" tabindex="0" hidden><div role="log" aria-live="polite"></div></div><div class="lane" id="code" role="tabpanel" aria-labelledby="tab-code" tabindex="0" hidden><div></div></div>
 <div class="dock"><button id="jump" type="button" hidden></button><div id="starters" hidden><button type="button" data-text="Catch me up on this room: what was decided, what’s still open, and what needs someone?">Catch me up</button><button type="button" data-text="What merged most recently, and what does it change?">What shipped?</button><button type="button" data-text="Which open pull requests are ready to merge, and what is blocking the rest?">What’s blocked?</button></div>
-<form id="composer" data-mode="room"><div id="context" hidden></div><textarea id="text" rows="1" maxlength="2000" placeholder="Message the room" aria-label="Message the room"></textarea><div class="under"><span><span id="audience">Everyone in the room sees this</span><span class="hint"> · Shift+Enter for a new line</span></span><span id="count" role="status"></span><button class="send" id="go" disabled>Post</button></div></form><p id="notice" role="status"></p></div></main>
+<form id="composer" data-mode="room"><div id="context" hidden></div><textarea id="text" rows="1" maxlength="2000" placeholder="Message the room" aria-label="Message the room"></textarea><button class="send" id="go" disabled>Post</button><div class="under"><span><span id="audience">Everyone in the room sees this</span><span class="hint"> · Shift+Enter for a new line</span></span><span id="count" role="status"></span></div></form><p id="notice" role="status"></p></div></main>
 <button id="shade" type="button" aria-label="Close work panel"></button>
-<aside id="rail" aria-label="Work and people" tabindex="-1">
+<aside id="rail" aria-label="Room menu" tabindex="-1">
+<div class="head">${wateringScene}<h1>${pack}</h1><p>${esc(page.topic?.name ?? 'Watering Hole')} hosted by ${esc(page.author)}</p></div>
+<div class="lanes" role="tablist" aria-label="Conversation"><button id="tab-room" type="button" role="tab" aria-controls="room" aria-selected="true">The room</button><button id="tab-private" type="button" role="tab" aria-controls="private" aria-selected="false" tabindex="-1">Just the host and you</button><button id="tab-code" type="button" role="tab" aria-controls="code" aria-selected="false" tabindex="-1" hidden>Code</button></div>
+<a class="back" href="/watering-holes">← All Watering Holes</a>
 <section id="assignment" hidden><h2>Current work</h2><dl></dl></section>
 <section id="wp-watering-updates" aria-label="Private assignment updates" hidden><h2>Progress, only you</h2><div id="wp-watering-decisions" role="alert"></div><div id="wp-watering-activity" role="log" aria-live="polite" tabindex="0"></div><p id="wp-watering-heartbeat" class="note" role="status" hidden></p></section>
 <section id="agent" hidden><h2>Your agent</h2><div id="seat"></div></section>
