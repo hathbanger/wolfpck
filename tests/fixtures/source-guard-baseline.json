@@ -7,7 +7,7 @@
   "den-gate.test.ts": 2,
   "harness-eval.test.ts": 2,
   "ios-added-instruction.test.ts": 10,
-  "ios-bottom-spacing.test.ts": 24,
+  "ios-bottom-spacing.test.ts": 19,
   "ios-chat-header.test.ts": 4,
   "ios-chat-profile-swipe.test.ts": 23,
   "ios-chat-swipes.test.ts": 57,

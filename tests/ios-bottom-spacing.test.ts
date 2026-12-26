@@ -8,14 +8,8 @@ const nav = readFileSync(new URL('../ios/WolfpackApp/Sources/PushMenuWorkspace.s
 const root = readFileSync(new URL('../ios/WolfpackApp/Sources/WolfpackRootView.swift', import.meta.url), 'utf8')
 
 // These are source-wiring checks. Keyboard animation and actual hit testing need an iPhone.
-test('Chats and Work use a compact accessible full-width bar with a continuous bottom surface', () => {
-  const bar = home.slice(home.indexOf('private var tabBar:'), home.indexOf('private func reload('))
-  assert.match(home, /if canManage \{ tabBar \}/)
-  assert.match(bar, /HStack\(spacing: 0\) \{\s*tabButton\(\.chats,[^\n]+\n\s+tabButton\(\.work,/)
-  assert.match(home, /@ScaledMetric\(relativeTo: \.caption2\) private var tabIconSize/)
-  assert.match(bar, /\.background\(palette.surface, ignoresSafeAreaEdges: \[\]\)/)
-  assert.match(bar, /\.frame\(maxWidth: \.infinity, minHeight: 46\)[\s\S]*?\.contentShape\(Rectangle\(\)\)/)
-  assert.match(bar, /\.accessibilityAddTraits\(selected \? \.isSelected : \[\]\)/)
+test('Chats has no bottom tab bar and keeps a continuous bottom surface', () => {
+  assert.doesNotMatch(home, /tabBar|tabButton/)
   assert.match(root, /menuBottomSurface: canCreatePack \? palette.surface : nil/)
   assert.match(nav, /let visibleMenuWidth = home \? width : max\(0, min\(width, reveal\)\)/)
   assert.match(nav, /\.clipped\(\)\s*\.background\(alignment: \.bottomLeading\) \{[\s\S]*?Color.clear.frame\(width: visibleMenuWidth, height: 1\)[\s\S]*?menuBottomSurface.ignoresSafeArea\(\.container, edges: \.bottom\)/)

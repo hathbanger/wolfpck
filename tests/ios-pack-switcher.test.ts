@@ -69,7 +69,7 @@ test('Chats lists all Packs, opens their current Alpha directly and retains the 
   assert.match(home, /Button\(action: createPack\)/)
   assert.match(home, /accessibilityIdentifier\("mobile-all-chats"\)/)
   assert.match(home, /ForEach\(groups\) \{ group in[\s\S]*?selectGroup\(project, group\)/)
-  assert.match(home, /accessibilityIdentifier\("mobile-tab-" \+ choice\.rawValue\.lowercased\(\)\)/)
+  assert.match(home, /if tab == \.chats && canManage \{[\s\S]*?tab = \.work[\s\S]*?\.accessibilityLabel\("Activity"\)\s*\.accessibilityIdentifier\("mobile-open-activity"\)/)
 })
 
 test('Settings owns the staged theme and confirmed sign-out; Retry restarts the existing watch', () => {

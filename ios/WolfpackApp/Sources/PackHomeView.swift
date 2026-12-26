@@ -37,13 +37,13 @@ struct PackHomeView: View {
             default: .overview
             }
         }
-
-        static let moreTools: [Self] = [.inbox, .babysitting, .issues, .network, .routines, .runbooks, .councils]
     }
 
     let pack: WolfpackKit.Pack
     let client: WolfpackClient
     let snapshot: PackSnapshot?
+    /// A cached chat list is not the whole Pack, so the page treats it as not loaded yet.
+    let partial: Bool
     let members: [WolfpackMember]
     let palette: WolfpackPalette
     let reconnecting: Bool
@@ -381,42 +381,21 @@ struct PackHomeView: View {
     }
 
     private var overview: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(spacing: 0) {
-                    settingRow("Team", icon: Page.team.symbol) { page = .team }
-                    divider
-                    settingRow("Pack work", icon: Page.work.symbol) { page = .work }
-                    divider
-                    settingRow("Ask Librarian", icon: "books.vertical", action: openLibrarian)
-                        .accessibilityIdentifier("pack-home-librarian")
-                }
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
-                DisclosureGroup {
-                    VStack(spacing: 0) {
-                        ForEach(Page.moreTools, id: \.self) { item in
-                            divider
-                            settingRow(item.rawValue, icon: item.symbol) { page = item }
-                        }
-                        if let openExternalConversations {
-                            divider
-                            settingRow("External conversations", icon: "bubble.left.and.bubble.right",
-                                       action: openExternalConversations)
-                        }
-                    }
-                } label: {
-                    Text("More pack tools")
-                        .font(WolfpackType.font(16, relativeTo: .headline, weight: .semibold))
-                        .frame(minHeight: 44)
-                }
-                .padding(.horizontal, 14)
-                .tint(palette.quiet)
-            }
-            .padding(16)
-            .frame(maxWidth: 552)
-            .frame(maxWidth: .infinity)
-        }
-        .refreshable { await refreshPack() }
+        PackPageView(pack: pack, client: client, snapshot: partial ? nil : snapshot, members: members,
+                     palette: palette, offline: reconnecting, paused: paused,
+                     chooseIcon: changeIcon == nil ? nil : { choosingIcon = true },
+                     open: { page = $0 },
+                     openWolf: { id in
+                         if let thread = snapshot.flatMap({ personalThreads(in: $0)[id]?.id }) {
+                             openTeamChat(thread, nil)
+                         } else {
+                             teamProfile = id
+                             page = .team
+                         }
+                     },
+                     openLibrarian: openLibrarian, openExternalConversations: openExternalConversations,
+                     signedOut: signedOut, refreshPack: refreshPack)
+            .id(pack.id)
     }
 
     private var divider: some View {

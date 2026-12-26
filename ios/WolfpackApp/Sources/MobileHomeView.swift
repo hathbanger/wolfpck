@@ -51,7 +51,6 @@ struct MobileHomeView: View {
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
-    @ScaledMetric(relativeTo: .caption2) private var tabIconSize: CGFloat = 19
 
     private struct ChatOpening {
         let id = UUID()
@@ -93,7 +92,6 @@ struct MobileHomeView: View {
                                           return true
                                       }, signedOut: signedOut, visible: visible, peoplePending: $peoplePending)
             }
-            if canManage { tabBar }
         }
         .background(palette.canvas.ignoresSafeArea())
         .foregroundStyle(palette.ink)
@@ -191,10 +189,40 @@ struct MobileHomeView: View {
                 .accessibilityLabel("Back to conversation")
                 .accessibilityIdentifier("mobile-close-navigation")
             }
+            if tab == .work {
+                Button {
+                    cancelOpening()
+                    tab = .chats
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(palette.accent)
+                .accessibilityLabel("Back to Chats")
+                .accessibilityIdentifier("mobile-activity-back")
+            }
             Text(tab.rawValue)
                 .font(WolfpackType.font(32, relativeTo: .largeTitle, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
+            if tab == .chats && canManage {
+                Button {
+                    guard canNavigate() else { return }
+                    cancelOpening()
+                    searchFocused = false
+                    tab = .work
+                } label: {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 21, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(palette.accent)
+                .accessibilityLabel("Activity")
+                .accessibilityIdentifier("mobile-open-activity")
+            }
             if tab == .chats {
                 Button {
                     guard canNavigate() else { return }
@@ -817,48 +845,6 @@ struct MobileHomeView: View {
 
     private var divider: some View {
         Rectangle().fill(palette.line).frame(height: 1).padding(.leading, 73).accessibilityHidden(true)
-    }
-
-    private var tabBar: some View {
-        HStack(spacing: 0) {
-            tabButton(.chats, icon: "bubble.left.and.bubble.right")
-            tabButton(.work, icon: "waveform.path.ecg")
-        }
-        .padding(.top, 8)
-        .background(palette.surface, ignoresSafeAreaEdges: [])
-        .overlay(alignment: .top) {
-            Rectangle().fill(palette.line.opacity(0.65)).frame(height: 1)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func tabButton(_ choice: MobileHomeTab, icon: String) -> some View {
-        let selected = tab == choice
-        return Button {
-            searchFocused = false
-            cancelOpening()
-            tab = choice
-        } label: {
-            VStack(spacing: 2) {
-                Image(systemName: icon)
-                    .font(.system(size: tabIconSize, weight: selected ? .semibold : .regular))
-                    .frame(height: tabIconSize + 2)
-                    .accessibilityHidden(true)
-                Text(choice.rawValue)
-                    .font(WolfpackType.font(11, relativeTo: .caption2, weight: selected ? .semibold : .medium))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .foregroundStyle(selected ? palette.accent : palette.quiet)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("mobile-tab-" + choice.rawValue.lowercased())
     }
 
     private func isWorking(_ target: CommandCenterHome.Target?) -> Bool {

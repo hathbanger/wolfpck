@@ -271,7 +271,8 @@ struct WolfpackRootView: View {
             if packHomeFromChatProfile, let pack = selectedPack, homePack?.id == pack.id {
                 chatAgentProfile(pack)
             } else if let pack = homePack, selectedPack?.id == pack.id {
-                PackHomeView(pack: pack, client: model.client, snapshot: snapshot, members: members,
+                PackHomeView(pack: pack, client: model.client, snapshot: snapshot, partial: showingChatPreview,
+                             members: members,
                              palette: palette,
                              reconnecting: streamUnavailable || reconnecting,
                              retrying: retryingConnection, retry: retryWatch, close: closePackHome,
