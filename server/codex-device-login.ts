@@ -39,7 +39,7 @@ async function ownerTerminalLogin(root: string, home = serverCodexHome(root)): P
   if (!process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY || !isAbsolute(root) || !isAbsolute(home))
     return 'failed'
   process.umask(0o077)
-  const binary = installedBinary()
+  const binary = await installedBinary()
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const privatePath = (path: string, dir: boolean, mode: number) => {
     const info = lstatSync(path)

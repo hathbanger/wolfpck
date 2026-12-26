@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { EventEmitter, once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,6 +9,11 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { codexGuardProofPolicy, run } from '../runtime/sandbox.ts'
 import { CodexRpcTimeout, codexServer } from '../runtime/codex.ts'
+import {
+  guardedCodexVersion,
+  resetInstalledBinaryCacheForTest,
+  verifyInstalledBinaryPath,
+} from '../runtime/codex-account.ts'
 
 test('native guard preserves membership contention and releases after exit, disconnect or timeout', {
   skip: process.env.WOLFPACK_CODEX_GUARD_PROOF !== '1', timeout: 15000,
@@ -91,4 +96,62 @@ test('a slow Codex thread opens from the original RPC and a timed-out turn is se
     await timedOut
     assert.deepEqual(requests.map(r => r.method), ['thread/start', 'thread/resume', 'turn/start'])
   } finally { await app.close() }
+})
+
+test('codex binary verification stays off the event loop, deduplicates concurrent probes, and invalidates on binary change', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wp-codex-bin-'))
+  const bin = join(dir, 'codex')
+  // Mach-O 64-bit little-endian magic (0xfeedfacf -> bytes cffaedfe).
+  writeFileSync(bin, Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x00, 0x00, 0x00, 0x00]))
+  resetInstalledBinaryCacheForTest()
+  try {
+    let probes = 0
+    let timerTicks = 0
+    const interval = setInterval(() => { timerTicks += 1 }, 10)
+    try {
+      const slowProbe = async () => {
+        probes += 1
+        await delay(60)
+        return `codex-cli ${guardedCodexVersion}\n`
+      }
+      // Concurrent callers share one async probe and never stall the event loop.
+      const [a, b] = await Promise.all([
+        verifyInstalledBinaryPath(bin, slowProbe),
+        verifyInstalledBinaryPath(bin, slowProbe),
+      ])
+      assert.equal(a, bin)
+      assert.equal(b, bin)
+      assert.equal(probes, 1)
+      assert.ok(timerTicks >= 2, `expected event loop to keep ticking during probe, saw ${timerTicks} ticks`)
+    } finally {
+      clearInterval(interval)
+    }
+
+    // Subsequent calls against the unchanged binary hit the stat-keyed cache.
+    assert.equal(await verifyInstalledBinaryPath(bin, async () => {
+      probes += 1
+      return `codex-cli ${guardedCodexVersion}`
+    }), bin)
+    assert.equal(probes, 1)
+
+    // Updating the binary invalidates the cache and triggers a fresh verification.
+    writeFileSync(bin, Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x01, 0x02, 0x03, 0x04, 0x05]))
+    utimesSync(bin, new Date(Date.now() + 2000), new Date(Date.now() + 2000))
+    assert.equal(await verifyInstalledBinaryPath(bin, async () => {
+      probes += 1
+      return `codex-cli ${guardedCodexVersion}`
+    }), bin)
+    assert.equal(probes, 2)
+
+    // Failed probes are never cached so recovery succeeds immediately.
+    writeFileSync(bin, Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x09]))
+    await assert.rejects(
+      verifyInstalledBinaryPath(bin, async () => 'codex-cli 0.0.0'),
+      /requires the tested native Codex/,
+    )
+    assert.equal(await verifyInstalledBinaryPath(bin, async () => `codex-cli ${guardedCodexVersion}`), bin)
+  } finally {
+    resetInstalledBinaryCacheForTest()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

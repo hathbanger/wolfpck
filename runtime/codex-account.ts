@@ -9,7 +9,7 @@ import { suspendsForTeam } from './toolkit/adapters.ts'
 import type { DesktopImageReceipt } from './toolkit/host.ts'
 import type { ChatImage } from './chat-uploads.ts'
 // The account and its refresh lifecycle belong to the installed Codex client.
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
   realpathSync,
@@ -90,7 +90,70 @@ const disabled = [
 ]
 export const guardedCodexVersion = '0.177.4'
 
-export function installedBinary() {
+type VerifiedBinaryCache = {
+  key: string
+  promise: Promise<string>
+}
+
+let verifiedBinaryCache: VerifiedBinaryCache | null = null
+
+function probeCodexVersion(bin: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      bin,
+      ['--version'],
+      {
+        env: { PATH: '/usr/bin:/bin' },
+        encoding: 'utf8',
+        timeout: 3500,
+      },
+      (error, stdout) => {
+        if (error) reject(error)
+        else resolve(stdout)
+      },
+    )
+  })
+}
+
+export function resetInstalledBinaryCacheForTest() {
+  verifiedBinaryCache = null
+}
+
+export async function verifyInstalledBinaryPath(
+  bin: string,
+  probeVersion: (binary: string) => Promise<string> = probeCodexVersion,
+): Promise<string> {
+  const info = statSync(bin)
+  const key = `${bin}\0${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`
+  if (verifiedBinaryCache?.key === key) return verifiedBinaryCache.promise
+  const pending = (async () => {
+    const fd = openSync(bin, 'r'),
+      magic = Buffer.alloc(4)
+    try {
+      readSync(fd, magic, 0, 4, 0)
+    } finally {
+      closeSync(fd)
+    }
+    if (
+      magic.toString('hex') !== 'cffaedfe' ||
+      (await probeVersion(bin)).trim() !== `codex-cli ${guardedCodexVersion}`
+    )
+      throw Error(
+        `Codex account chat requires the tested native Codex ${guardedCodexVersion} executable.`,
+      )
+    return bin
+  })()
+  const entry: VerifiedBinaryCache = { key, promise: pending }
+  verifiedBinaryCache = entry
+  try {
+    return await pending
+  } catch (error) {
+    if (verifiedBinaryCache === entry) verifiedBinaryCache = null
+    throw error
+  }
+}
+
+export async function installedBinary(): Promise<string> {
   if (
     process.platform !== 'darwin' ||
     process.arch !== 'arm64' ||
@@ -116,25 +179,7 @@ export function installedBinary() {
       bin = join(dirname(nativePackage), 'vendor/aarch64-apple-darwin/bin/codex')
     }
   }
-  const fd = openSync(bin, 'r'),
-    magic = Buffer.alloc(4)
-  try {
-    readSync(fd, magic, 0, 4, 0)
-  } finally {
-    closeSync(fd)
-  }
-  if (
-    magic.toString('hex') !== 'cffaedfe' ||
-    execFileSync(bin, ['--version'], {
-      env: { PATH: '/usr/bin:/bin' },
-      encoding: 'utf8',
-      timeout: 3500,
-    }).trim() !== `codex-cli ${guardedCodexVersion}`
-  )
-    throw Error(
-      `Codex account chat requires the tested native Codex ${guardedCodexVersion} executable.`,
-    )
-  return bin
+  return verifyInstalledBinaryPath(bin)
 }
 function accountHome() {
   const home = process.env.WOLFPACK_CODEX_ACCOUNT_HOME
@@ -146,7 +191,7 @@ export async function accountReadiness(): Promise<'ready' | 'sign-in' | 'unavail
   const configured = process.env.WOLFPACK_CODEX_ACCOUNT_HOME
   if (!configured || !isAbsolute(configured)) return 'unavailable'
   let binary: string
-  try { binary = installedBinary() } catch { return 'unavailable' }
+  try { binary = await installedBinary() } catch { return 'unavailable' }
   if (!existsSync(join(configured, 'auth.json'))) return 'sign-in'
   const app = codexServer(binary, tmpdir(), tmpdir(), [
     '-c', 'cli_auth_credentials_store="file"', '--disable', 'plugins', '--disable', 'hooks',
@@ -164,7 +209,7 @@ export async function accountReadiness(): Promise<'ready' | 'sign-in' | 'unavail
   }
 }
 async function accountSession() {
-  const binary = installedBinary(),
+  const binary = await installedBinary(),
     home = accountHome()
   const app = codexServer(
     binary,
@@ -374,7 +419,7 @@ export function accountAppServerAvailable() {
 export async function accountAppServerTurn(input: AccountInput) {
   const toolkit = input.toolkit
   if (!toolkit || (input.prior && !nativeId.test(input.prior))) throw Error('Invalid Codex toolkit session')
-  const bin = installedBinary()
+  const bin = await installedBinary()
   const session = await accountSession()
   const selected = session.models.find(m=>m.id===input.model)
   if (!selected) throw Error('This model is unavailable for your Codex account.')
@@ -409,7 +454,7 @@ export async function accountAppServerTurn(input: AccountInput) {
 // The same text-only conversation as ceremonyTurn, through the app server so the
 // reply can be read while it is written. It has no tools and keeps no session.
 export async function liveConversationTurn(input: AccountInput & { whisper: NonNullable<AccountInput['whisper']> }) {
-  const bin = installedBinary()
+  const bin = await installedBinary()
   const [session, models] = await Promise.all([accountSession(), conversationAccountModels()])
   if (!models.some(m=>m.id===input.model)) throw Error('This model is unavailable for your Codex account.')
   const {profile, lock, dir} = accountStorage(input)
@@ -859,7 +904,7 @@ function spawnAccount(input: AccountInput, bin: string, profile: string, lock: s
 async function runAccountStep(input: AccountInput, paths: string[]) {
   if ((input.prior && !nativeId.test(input.prior)) || (input.seed && !nativeId.test(input.seed)))
     throw Error('Invalid native checkpoint')
-  const bin = installedBinary()
+  const bin = await installedBinary()
   const models = await (input.ceremony === 'conversation' ? conversationAccountModels() : accountModels())
   const selected = models.find((m) => m.id === input.model)
   if (!selected)
