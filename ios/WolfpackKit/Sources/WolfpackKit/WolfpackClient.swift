@@ -1249,7 +1249,9 @@ public actor WolfpackClient {
             do { (value, response, data) = try await run(access) } catch is CancellationError { throw CancellationError() } catch { throw WolfpackError.unreachable }
             guard (response as? HTTPURLResponse)?.statusCode == 401 else { return (value, response) }
             let code = data.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }?["error"]?.string
-            if !retried, code == "token_expired" {
+            // Another request may have renewed the login while this one was in flight.
+            let renewed = tokens != nil && tokens?.access != access
+            if !retried, code == "token_expired" || renewed {
                 try await refresh(spent: access)
                 continue
             }

@@ -4,6 +4,7 @@ import XCTest
 final class StubProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, Data))?
     nonisolated(unsafe) static var requests: [URLRequest] = []
+    nonisolated(unsafe) static var delay: ((Int, Data) -> TimeInterval)?
     static let lock = NSLock()
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -19,7 +20,14 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             request.httpBody = data
         }
         let (status, body) = Self.lock.withLock { Self.requests.append(request); return Self.handler!(request) }
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+        if let wait = Self.delay?(status, body), wait > 0 {
+            DispatchQueue.global().asyncAfter(deadline: .now() + wait) { self.deliver(request.url!, status, body) }
+        } else {
+            deliver(request.url!, status, body)
+        }
+    }
+    private func deliver(_ url: URL, _ status: Int, _ body: Data) {
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -151,6 +159,33 @@ final class WolfpackKitTests: XCTestCase {
         let results = try await [one, two, three]
         XCTAssertEqual(results.map { $0.first?.name }, ["Wolfpack", "Wolfpack", "Wolfpack"])
         XCTAssertEqual(StubProtocol.requests.filter { $0.url!.path == "/v1/devices/refresh" }.count, 1)
+        let saved = try await store.load(reason: "")
+        XCTAssertEqual(saved, SessionTokens(access: access("b"), refresh: "r2"))
+    }
+
+    func testRequestRefusedAfterAnotherRenewedTheLoginRetriesInsteadOfSigningOut() async throws {
+        let (c, store) = client(SessionTokens(access: access("a"), refresh: "r1"))
+        let late = self.json(["error": "unauthorized"])
+        var refused = 0
+        StubProtocol.delay = { _, body in body == late ? 0.5 : 0 }
+        defer { StubProtocol.delay = nil }
+        StubProtocol.handler = { request in
+            if request.url!.path == "/v1/devices/refresh" {
+                return (200, self.json(["access": self.access("b"), "refresh": "r2", "expiresIn": 900]))
+            }
+            if request.value(forHTTPHeaderField: "Authorization") == "Bearer " + self.access("b") {
+                return (200, self.json(["result": []]))
+            }
+            refused += 1
+            return (401, refused == 1 ? self.json(["error": "token_expired"]) : late)
+        }
+        _ = try await c.unlock()
+        async let one = c.packs()
+        async let two = c.packs()
+        _ = try await (one, two)
+        XCTAssertEqual(refused, 2)
+        let signedIn = await c.isSignedIn
+        XCTAssertTrue(signedIn)
         let saved = try await store.load(reason: "")
         XCTAssertEqual(saved, SessionTokens(access: access("b"), refresh: "r2"))
     }

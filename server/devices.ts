@@ -92,7 +92,8 @@ export function devices(file: string, now = Date.now, o: DeviceOptions = {}) {
   function issue(device: string, family = randomUUID(), familyCreated = now()): Session {
     const access = secret(),
       refresh = secret()
-    db.prepare('delete from access_tokens where expires <= ?').run(now())
+    // A spent token must keep answering "expired", not "unknown", for as long as its device could still renew.
+    db.prepare('delete from access_tokens where expires <= ?').run(now() - refreshIdle)
     db.prepare('insert into access_tokens (token_hash, device, expires) values (?, ?, ?)').run(hash(access), device, now() + accessTtl)
     db.prepare('insert into refresh_tokens (token_hash, device, family, created, family_created) values (?, ?, ?, ?, ?)').run(hash(refresh), device, family, now(), familyCreated)
     return { access, refresh, expiresIn: Math.round(accessTtl / 1000) }
