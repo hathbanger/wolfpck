@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Hammer, PanelLeftClose, PanelLeftOpen, Plus, Radio, Settings2 } from 'lucide-react'
+import { Hammer, PanelLeftClose, PanelLeftOpen, Plus, Settings2 } from 'lucide-react'
 import type { Row } from './cards'
 import { packColorStyle } from './appearance'
-import { PackIcon } from './PackIcon'
+import { CommandCenterIcon, PackIcon } from './PackIcon'
 import { movePack, orderPacks, readPackOrder, savePackOrder } from './pack-order'
 import { startVisibleInterval } from './visible-interval'
 import './packs-column.css'
@@ -91,6 +91,18 @@ export function PacksColumn({ packs, pack, loading, refresh, create, select, com
       {expanded ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
       {expanded && <span>Packs</span>}
     </button>
+    <button type="button" className="packs-create packs-command-center" aria-label="Command Center" title="Command Center"
+      aria-current={commandCenterOpen ? 'page' : undefined} onClick={openCommandCenter}>
+      <CommandCenterIcon size={22} />
+      {expanded && <span>Command Center</span>}
+    </button>
+    <button type="button" className="packs-create packs-workshop" aria-label="Workshop" title="Workshop"
+      aria-current={workshopOpen ? 'page' : undefined} onClick={workshop}
+      aria-description={workshopNews ? workshopNews + ' new Workshop releases' : undefined}>
+      <Hammer size={16} aria-hidden="true" />
+      {expanded && <span>Workshop</span>}
+      {workshopNews > 0 && <span className="packs-badge" aria-hidden="true">{workshopNews > 99 ? '99+' : workshopNews}</span>}
+    </button>
     <div className="packs-list">
       {loading && !hasPacks && <small className={expanded ? undefined : 'sr-only'} role="status">Loading…</small>}
       <ul ref={list}
@@ -149,18 +161,6 @@ export function PacksColumn({ packs, pack, loading, refresh, create, select, com
       <Plus size={16} aria-hidden="true" />
       {expanded && <span>New Pack</span>}
     </button>}
-    <button type="button" className="packs-create packs-command-center" aria-label="Command Center" title="Command Center"
-      aria-current={commandCenterOpen ? 'page' : undefined} onClick={openCommandCenter}>
-      <Radio size={19} aria-hidden="true" />
-      {expanded && <span>Command Center</span>}
-    </button>
-    <button type="button" className="packs-create packs-workshop" aria-label="Workshop" title="Workshop"
-      aria-current={workshopOpen ? 'page' : undefined} onClick={workshop}
-      aria-description={workshopNews ? workshopNews + ' new Workshop releases' : undefined}>
-      <Hammer size={16} aria-hidden="true" />
-      {expanded && <span>Workshop</span>}
-      {workshopNews > 0 && <span className="packs-badge" aria-hidden="true">{workshopNews > 99 ? '99+' : workshopNews}</span>}
-    </button>
     <button type="button" className="packs-create packs-settings" aria-label="App Settings" title="App Settings"
       aria-current={settingsOpen ? 'page' : undefined} disabled={!openSettings} onClick={openSettings}>
       <Settings2 size={16} aria-hidden="true" />

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Inbox, Layers, MessagesSquare, Radio, UserRound } from 'lucide-react'
+import { ArrowUpRight, Inbox, Layers, MessagesSquare, UserRound } from 'lucide-react'
 import { CommandCenterCost } from './CommandCenterCost'
 import { ExternalConversations } from './ExternalConversations'
 import { useExternalForwardAttempts } from './ServerConnection'
 import { PeopleDirectory } from './PeopleDirectory'
-import { PackIcon } from './PackIcon'
+import { CommandCenterIcon, PackIcon } from './PackIcon'
 import { Button } from './Button'
 import { Dialog } from './Chrome'
 import { api } from './api'
@@ -77,7 +77,7 @@ export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }:
     <section className="command-center panel" aria-labelledby="command-center-title">
       <header className="command-center-header">
         <div className="command-center-title">
-          <span className="command-center-icon"><Radio size={25} aria-hidden="true"/></span>
+          <span className="command-center-icon"><CommandCenterIcon size={32} /></span>
           <h1 id="command-center-title">Command Center</h1>
         </div>
         {canUseChief && <button className="command-center-primary" disabled={!data || settingUpChief} onClick={()=>void chief()}>

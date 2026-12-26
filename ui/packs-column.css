@@ -60,6 +60,8 @@
 }
 .packs-list {
   min-height: 0;
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 6px;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -131,7 +133,7 @@
 }
 .packs-column > button { flex: none; }
 .packs-toggle { border: 1px solid var(--line); font-weight: 650; }
-.packs-column > .packs-command-center { margin-block-start: auto; }
+.packs-column > .packs-settings { margin-block-start: auto; }
 .packs-column > .packs-workshop { position: relative; }
 :is(.packs-command-center, .packs-workshop, .packs-settings)[aria-current] {
   background: color-mix(in srgb, var(--rail) 84%, var(--blue));

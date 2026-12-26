@@ -65,11 +65,22 @@ async function drag(page: Page, from: string, to: string, edge: 'before' | 'afte
   await expect(page.locator('[data-drop-edge]')).toHaveCount(0)
 }
 
+async function railOrder(page: Page) {
+  const labels = await page
+    .locator('#packs-rail button')
+    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')!))
+  assert.deepEqual(labels.slice(1, 3), ['Command Center', 'Workshop'])
+  assert.deepEqual(labels.slice(3, 6), await names(page))
+  assert.equal(labels.at(-1), 'App Settings')
+}
+
 let app = await launch()
 try {
   let page = await app.firstWindow()
   await expect(page.locator('[data-pack-choice]')).toHaveCount(3, { timeout: 30000 })
   const [a, b, c] = await names(page)
+  await railOrder(page)
+  if (process.env.PACK_RAIL_SHOTS) await page.screenshot({ path: process.env.PACK_RAIL_SHOTS + '-narrow.png' })
   const current = () =>
     page
       .locator('[data-pack-choice][aria-current="true"]')
@@ -79,6 +90,8 @@ try {
   await shows(page, [c, a, b])
   assert.deepEqual(await current(), open)
   await page.getByRole('button', { name: 'Expand Packs rail', exact: true }).click()
+  await railOrder(page)
+  if (process.env.PACK_RAIL_SHOTS) await page.screenshot({ path: process.env.PACK_RAIL_SHOTS + '-wide.png' })
   await drag(page, c, b, 'after')
   await shows(page, [a, b, c])
   for (const [key, order] of [
@@ -97,7 +110,18 @@ try {
   await shows(page, [a, c, b])
   await page.locator(`[data-pack-choice][aria-label="${b}"]`).click()
   await expect(page.locator(`[data-pack-choice][aria-label="${b}"]`)).toHaveAttribute('aria-current', 'true')
-  console.log('Verified Pack drag in both rail widths, keyboard moves, and order after restart.')
+  await page.getByRole('button', { name: 'Command Center', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Command Center', exact: true })).toBeVisible({ timeout: 15000 })
+  if (process.env.PACK_RAIL_SHOTS) await page.screenshot({ path: process.env.PACK_RAIL_SHOTS + '-center.png' })
+  if (process.env.PACK_RAIL_SHOTS) {
+    await page.locator(`[data-pack-choice][aria-label="${b}"]`).click()
+    await page.locator('#workspace-toggle').click()
+    await expect(page.locator('.workspace-link').filter({ hasText: 'Command Center' })).toBeVisible()
+    await page.screenshot({ path: process.env.PACK_RAIL_SHOTS + '-tools.png' })
+  }
+  console.log(
+    'Verified Command Center and Workshop above the Packs, Pack drag in both rail widths, keyboard moves, and order after restart.',
+  )
 } finally {
   await app.close()
   rmSync(profile, { recursive: true, force: true })

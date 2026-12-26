@@ -22,10 +22,10 @@ import {
   LibraryBig,
 } from 'lucide-react'
 import type { Row } from './cards'
-import { PackIcon } from './PackIcon'
+import { CommandCenterIcon, PackIcon } from './PackIcon'
 
 const destinations = [
-  ['Command Center', 'Chief and routine outcomes across Packs', Radio],
+  ['Command Center', 'Chief and routine outcomes across Packs', CommandCenterIcon],
   ['Dashboard', 'Pack activity and analytics', LayoutDashboard],
   ['Chats', 'Conversations in this Pack', MessagesSquare],
   ['Network', 'Peers, traffic and receipts', Radio],
