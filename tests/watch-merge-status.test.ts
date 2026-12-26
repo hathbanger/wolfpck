@@ -139,9 +139,10 @@ test('the watch status names review bots that the merge policy still requires', 
   const f = fixture(t, true)
   assert.equal(await f.poll(), false)
   const waiting = (await f.status()).mergeWhenReady?.waitingFor ?? ''
-  assert.match(waiting, /^Sentinel clearance pending · Sentry clearance pending · No Sentinel or Sentry review/)
-  assert.match(waiting, /install them/)
+  assert.match(waiting, /^Sentinel clearance pending · No Sentinel review has started/)
+  assert.match(waiting, /install it/)
   assert.match(waiting, /no Issue queue/)
+  assert.doesNotMatch(waiting, /Sentry/)
   assert.equal(f.writes(), 0)
 })
 

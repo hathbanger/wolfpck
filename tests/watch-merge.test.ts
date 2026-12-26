@@ -16,7 +16,7 @@ import {
   rememberReportFindings,
   reviewersForHead,
 } from '../runtime/apps/watch-merge.ts'
-import { requestSentinelReview, requestSentryReview, sentinelRequest, usesSentinelLabel } from '../runtime/apps/watch-rereview.ts'
+import { requestSentinelReview, sentinelRequest, usesSentinelLabel } from '../runtime/apps/watch-rereview.ts'
 import { reportedActionsIncident } from '../runtime/apps/required-checks.ts'
 import { carePresentation, observeCare } from '../runtime/apps/watch-care.ts'
 import { openWatchThreads, recordThreadDecision, remainingReviewThreads } from '../runtime/apps/watch-threads.ts'
@@ -767,10 +767,11 @@ test('a fast PR goes to Bolt before Tally and a requested repair goes back to Bo
   clear(claimReview(builderThread),next)
   assert.equal(await poll(),false)
   clear(claimReview(thread),next)
-  setIssueReviewBots(p,batch,['Sentry'])
+  setIssueReviewBots(p,batch,['Sentinel'])
   assert.equal(await poll(),false)
-  assert.match(p.one('select detail from watch_merge').detail,/^Sentry clearance pending · No Sentry review has started.*“Require a separate review” in the Issue queue$/)
-  setIssueReviewBots(p,batch,[])
+  assert.match(p.one('select detail from watch_merge').detail,/^Sentinel clearance pending · No Sentinel review has started.*“Require a separate review” in the Issue queue$/)
+  // Sentry no longer reviews pull requests, so a requirement saved before that never holds a merge.
+  p.run('update repository_merge_reviewers set reviewers=?','["Sentry"]')
   assert.equal(await poll(),true)
   assert.equal(merges,1)
 })
@@ -989,8 +990,6 @@ test('merge checks the target branch, resolved conversations and both independen
   assert.deepEqual(mergeBlockers(e,base,undefined,undefined,['Sentinel','Sentry']), [])
   e.reviewThreads[0].comments.nodes[0].originalCommit={oid:'d'.repeat(40)}
   assert.deepEqual(mergeBlockers(e,base,undefined,undefined,['Sentinel','Sentry']),['1 open Sentry finding'])
-  e.contexts=e.contexts.filter(r=>r.name!=='Seer Code Review')
-  assert.equal(reviewersForHead(e).Sentry.previousFindingsAt,'d'.repeat(40))
   const plain = ready()
   plain.comments = []
   plain.contexts = plain.contexts.filter(check => !['Review: Sentinel','Seer Code Review'].includes(check.name))
@@ -1325,62 +1324,6 @@ jobs:
     assert.match(blockers().join(' '),/no Sentinel review run after two requests/)
     state.requiredChecks.sentinelRunMissing=false
     assert.deepEqual(blockers(),['Sentinel clearance pending'])
-    const oldFinding={open:null,previousFindingsAt:'c'.repeat(40)}
-    state.reviewers.Sentry=oldFinding
-    const requests:string[]=[]
-    const sentryApi=async()=>async(route:string,method='GET',body?:Record<string,unknown>)=>{
-      if(method==='POST'){requests.push(String(body?.body));return {id:42}}
-      return {node_id:'p',head:{sha:current,repo:{full_name:slug}},state:'open',draft:false}
-    }
-    const seer=(comments:Array<{body:string}> = [],resolvedRevisions:string[]=[])=>requestSentryReview(p,c,w,state,pr,comments,new AbortController().signal,
-      {createApi:sentryApi,resolveRepo:async()=>slug,resolvedRevisions})
-    await seer()
-    assert.equal(requests.length,0)
-    w.snapshot=JSON.stringify({...state})
-    await seer([{body:'@sentry review\n'+head}])
-    assert.equal(requests.length,0)
-    Object.assign(state,{requiredChecks:{head,checks:[{name:'Build',state:'FAILURE'}],workflows:[]}})
-    await seer()
-    assert.equal(requests.length,0)
-    Object.assign(state,{headObservedAt:Date.now(),requiredChecks:{head,checks:[{name:'Build',state:'IN_PROGRESS'}],workflows:[]}})
-    await seer()
-    assert.equal(requests.length,0)
-    Object.assign(state,{requiredChecks:{head,checks:[{name:'Build',state:'SUCCESS'}],workflows:[]}})
-    state.reviewers.Sentinel.open=1
-    await seer()
-    assert.equal(requests.length,0)
-    state.reviewers.Sentinel.open=0
-    p.run("insert into watch_events(watch,stamp,detail,at) values(?,?,'Previous request',?)",w.id,'sentry-request:'+pr.baseRefOid,Date.now()-60000)
-    await seer()
-    assert.equal(requests.length,0)
-    assert.ok(state.reviewers.Sentry.nextRequestAt>Date.now())
-    await seer([],['d'.repeat(40)])
-    assert.equal(requests.length,0)
-    await seer([],[pr.baseRefOid])
-    assert.equal(requests.length,1)
-    t.mock.timers.tick(30*60000)
-    await seer()
-    await seer()
-    assert.equal(requests.length,1)
-    assert.ok(requests[0].includes(head))
-    assert.equal(p.rows('select * from watch_merge').length,0)
-    p.run('insert into watch_merge(watch,consent,base,detail) values(?,?,?,?)',w.id,'owner',base,'Reviewing')
-    current='e'.repeat(40)
-    state.head=current
-    state.reviewers.Sentinel={open:null,previousFindingsAt:head}
-    state.reviewers.Sentry={open:null,previousFindingsAt:head}
-    state.requiredChecks={head:current,base,checks:[{name:'Build',state:'SUCCESS'}],workflows:[]}
-    w.snapshot=JSON.stringify(state)
-    await seer()
-    assert.equal(requests.length,1)
-    state.requiredChecks.complete=true
-    await seer()
-    assert.equal(requests.length,2)
-    state.requiredChecks.workflowApprovals={runs:[{name:'Review: Sentinel',approval:true,sentinelReview:true,url:'https://github.com/example/demo/actions/runs/101'}]}
-    await seer()
-    await seer()
-    assert.equal(requests.length,2)
-    assert.ok(requests[1].includes(current))
   } finally {p.db.close();rmSync(dir,{recursive:true,force:true})}
 })
 test('only an enabled watch can send a merge for the observed SHA and revocation during a read prevents delivery', async () => {

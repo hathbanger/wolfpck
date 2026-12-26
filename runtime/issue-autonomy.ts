@@ -53,7 +53,8 @@ export function authorizesExistingIssuePR(input: string, base: string) {
   return request?.finish==='closed' && request.serial===true && request.base===base
 }
 
-export const reviewBots = ['Sentinel','Sentry'] as const
+// Sentry ended pull request reviews on December 8, 2026, so nothing can wait for one.
+export const reviewBots = ['Sentinel'] as const
 type ReviewBot = typeof reviewBots[number]
 type Phase = 'builder' | 'triage'
 
@@ -76,7 +77,8 @@ export function migrateIssueBuildWorkflow(p:Pack) {
 // A repository waits only for the review bots saved for it.
 export function repositoryReviewBots(p:Pack,repository:string):ReadonlyArray<ReviewBot> {
   const saved=p.rows('select reviewers from repository_merge_reviewers where repository=? collate nocase',repository)[0]
-  return saved ? JSON.parse(saved.reviewers) : []
+  const names:string[]=saved ? JSON.parse(saved.reviewers) : []
+  return reviewBots.filter(bot=>names.includes(bot))
 }
 
 // A required bot that never reviewed this PR may not be installed, so say what the owner can do.

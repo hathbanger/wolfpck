@@ -240,7 +240,7 @@ export async function assessReviewReady(p: Pack, c: Principal, w: Row, r: Row, s
     .filter(check=>policy.postChecks.includes(check.name) && (pendingCheck(check.state)||check.state==='EXPECTED')).map(check=>check.name)
   const blockers = reviewReadyBlockers(e,policy,state.draft)
   for (const [name,reviewer] of Object.entries(state.reviewers ?? {}) as [string,{open:number|null;pending?:boolean}][]) {
-    const configured = policy.postChecks.includes(name==='Sentinel'?'Review: Sentinel':'Seer Code Review')
+    const configured = name==='Sentinel' && policy.postChecks.includes('Review: Sentinel')
     if (reviewer.open !== null && reviewer.open>0) blockers.push(`${name} has ${reviewer.open} unresolved findings`)
     else if (!state.draft && (reviewer.pending || configured && reviewer.open!==0)) blockers.push(`${name} clearance pending`)
   }

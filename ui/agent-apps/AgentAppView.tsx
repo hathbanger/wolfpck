@@ -521,6 +521,7 @@ export function AgentAppView({
           <div className="watch-reviewers" aria-label="Reviewer status">
           {(['Sentinel','Sentry'] as const).map(name=>{
             const count=mergePolicy.reviewers?.[name]?.open
+            if (name==='Sentry' && !count) return null
             const deferred=mergePolicy.reviewers?.[name]?.deferredThread
             if (deferred && count==null) return <span key={name}><strong>{name}</strong> <button className="watch-workflow-link"
               onClick={()=>void run(async()=>{await api.command('openEvidenceLink',{url:deferred})})}>Deferred behind open thread ↗</button></span>

@@ -272,7 +272,7 @@ export function mergeBlockers(e: MergeEvidence, target: string, request?: Row, o
   return blockers
 }
 
-type Reviewer = { open: number | null; links: string[]; deferredThread?: string; findings?: ReportFinding[]; signature?: string; previousFindingsAt?: string; previousReviewAt?: string; pending?: boolean; startedAt?: string; nextRequestAt?: number }
+type Reviewer = { open: number | null; links: string[]; deferredThread?: string; findings?: ReportFinding[]; signature?: string; previousFindingsAt?: string; previousReviewAt?: string; pending?: boolean; startedAt?: string }
 export type WatchReviewers = { Sentinel: Reviewer; Sentry: Reviewer }
 export function reviewersForHead(e: MergeEvidence): WatchReviewers {
   const { pr, contexts, reviewThreads } = e
@@ -362,7 +362,6 @@ export function reviewersForHead(e: MergeEvidence): WatchReviewers {
     Sentry: { open: sentryOpen || (cleared ? 0 : null),
       ...(seer && seer.status!=='COMPLETED' && {pending:true,startedAt:seer.startedAt}),
       ...(prior && {previousReviewAt:threadHead(prior)}),
-      ...(!seer && prior && {previousFindingsAt:threadHead(prior)}),
       links: linksFor(unresolved.map(t => t.comments.nodes[0].url)) },
   }
 }

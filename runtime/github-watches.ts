@@ -12,7 +12,7 @@ import { archiveIssueBatchReviews,authorizesExistingIssuePR,endedBatchMerge,issu
 import { temporaryGithubRead } from './apps/github-read.ts'
 import { approveHeldWorkflows } from './apps/workflow-approval.ts'
 import { repository } from './toolkit/github-repository.ts'
-import { guardReview, requestSentinelReview, requestSentryReview, sentinelRequest } from './apps/watch-rereview.ts'
+import { guardReview, requestSentinelReview, sentinelRequest } from './apps/watch-rereview.ts'
 import { openWatchThreads, recordThreadDecision, type WatchThread } from './apps/watch-threads.ts'
 import { watchPolicy, configureWatch, assistBlocker, pollDelay, watchMinutes } from './apps/watch-policy.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -1329,10 +1329,6 @@ export async function runWatchCheck(
           if (Sentinel.open === null && !Sentinel.pending && !request && state.requiredChecks?.sentinelRunMissing &&
               (Sentinel.previousFindingsAt || (Sentinel.previousReviewAt && (policy || Sentry.previousReviewAt))))
             Sentinel.deferredThread=blockedThread.url
-          if (Sentry.open === null && Sentry.previousFindingsAt && !Sentry.pending &&
-              !p.rows('select 1 from watch_events where watch=? and stamp=?',w.id,'sentry-request:'+state.head).length &&
-              !evidence.comments.some(n=>/^@sentry review\b/im.test(n.body) && n.body.includes(state!.head)))
-            Sentry.deferredThread=blockedThread.url
         }
         const reviewsRequired = issueReviewsRequired(p,w.repository)
         const requiredBots = reviewsRequired ? repositoryReviewBots(p,w.repository) : []
@@ -1344,29 +1340,17 @@ export async function runWatchCheck(
         if (observationOnly && policy && !wasDraft &&
             await checkWatchMerge(p,c,w,state,signal,evidence,undefined,resolveRepo) === 'review_queued')
           observedMergeStatus = undefined
-        // Release the comment cooldown only when GitHub accepts this head and
-        // a new Sentry review is the owner's sole remaining merge requirement.
-        const reviewAfterFix = blockers.length === 1 && blockers[0] === 'Sentry clearance pending'
-          ? evidence.reviewThreads.filter(t => t.isResolved && t.comments?.nodes?.[0]?.author?.__typename === 'Bot'
-              && t.comments.nodes[0].author.login === 'sentry')
-            .map(t => t.comments.nodes[0].originalCommit?.oid ?? t.comments.nodes[0].commit?.oid)
-          : []
         const required = requiredEntries(state.requiredChecks)
         const reviewPolicy = reviewReady && !state.draft ? reviewReadyPolicy(p) : null
         const refreshes=observationOnly ? [] : await Promise.allSettled([
           requiredBots.includes('Sentinel') || reviewPolicy?.postChecks.includes('Review: Sentinel') || required.some(check=>/\bsentinel\b/i.test(check.name))
             ? requestSentinelReview(p,c,w,state,evidence.pr,signal) : undefined,
-          requiredBots.includes('Sentry') || reviewPolicy?.postChecks.includes('Seer Code Review') || required.some(check=>/\b(?:sentry|seer)\b/i.test(check.name))
-            ? requestSentryReview(p,c,w,state,evidence.pr,evidence.comments,signal,{resolvedRevisions:reviewAfterFix}) : undefined,
         ])
         signal.throwIfAborted()
         c.guard()
-        for (const [i,result] of refreshes.entries()) {
-          if (result.status==='fulfilled') continue
-          const reviewer=i===0?'Sentinel':'Sentry'
+        if (refreshes[0]?.status==='rejected')
           p.run('insert or ignore into watch_events(watch,stamp,detail,at) values(?,?,?,?)',w.id,
-            reviewer+'-delay:'+state.head,reviewer+' review request delayed · checking again on the next poll',Date.now())
-        }
+            'Sentinel-delay:'+state.head,'Sentinel review request delayed · checking again on the next poll',Date.now())
       }
       if (reviewReady) {
         readyResult = await assessReady(p,c,w,reviewReady,state,evidence,signal,observationOnly,resolveRepo)

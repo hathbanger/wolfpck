@@ -269,7 +269,7 @@ export function IssueBatchCard({
         {!supervisor && batch?.repository && batch.reviewsRequired !== false && (
           <fieldset>
             <legend>Required bot reviews for {batch.repository}</legend>
-            {['Sentinel','Sentry'].map(bot=>(
+            {['Sentinel'].map(bot=>(
               <label key={bot}>
                 <input type="checkbox" checked={batch.reviewBots.includes(bot)}
                   onChange={event=>void act('issueBatchReviewBots',{batch:batch.batch,
