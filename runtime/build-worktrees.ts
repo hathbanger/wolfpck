@@ -113,12 +113,12 @@ export function existingWorktree(root: string, name: string) {
   }
 }
 
-export function memberWorktree(root: string, name: string) {
+export function memberWorktree(root: string, name: string, start?: string) {
   const parent = join(root, '.worktrees')
   const path = join(parent, name)
   const branch = 'build/' + name
   const add = `git worktree add .worktrees/${name}`
-  const base = step('git rev-parse --verify HEAD', () => hostGit(root, ['rev-parse', '--verify', 'HEAD']))
+  const base = start ?? step('git rev-parse --verify HEAD', () => hostGit(root, ['rev-parse', '--verify', 'HEAD']))
   step(add, () => {
     refuseLink(parent)
     refuseLink(path)

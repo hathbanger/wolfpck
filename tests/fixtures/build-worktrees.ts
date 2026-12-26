@@ -12,7 +12,7 @@ import { Pack } from '../../runtime/store.ts'
 export const git = (cwd: string, ...args: string[]) =>
   execFileSync(gitBinary(), ['-c', 'user.name=Owner', '-c', 'user.email=owner@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
 
-export function fixture(t: TestContext) {
+export function fixture(t: TestContext, setup?: (home: string, dir: string) => void) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'wp-build-trees-')))
   // The space checks that paths handed to members are quoted.
   const home = join(dir, 'home base')
@@ -22,6 +22,7 @@ export function fixture(t: TestContext) {
   writeFileSync(join(home, '.env.example'), 'NAME=\n')
   git(home, 'add', '.')
   git(home, 'commit', '-qm', 'init')
+  setup?.(home, dir)
   const p = new Pack(join(dir, 'packs'), randomUUID(), 'Build Pack')
   t.after(() => {
     p.db.close()
