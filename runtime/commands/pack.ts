@@ -55,7 +55,7 @@ import { controlOwnerRoutine, createOwnerRoutine, createDenRoutines } from '../o
 import { settleSlackReport, slackReportConnector, slackReportDestination, slackReportJobs, slackReportOutcome, slackReportQueue } from '../slack-report-routines.ts'
 import { githubRoutine, sentryRoutine } from '../routine-kinds.ts'
 import { reviewUpdates } from '../pack-inbox.ts'
-import { dispatchWatch, stopWatch, packWatchList, packPullRequestWatches, setPullRequestWatchPaused, setPullRequestWatchMerge } from '../github-watches.ts'
+import { dispatchWatch, pollSlotOpensAt, stopWatch, packWatchList, packPullRequestWatches, setPullRequestWatchPaused, setPullRequestWatchMerge } from '../github-watches.ts'
 import {connection} from '../management.ts'
 import { wateringHoleCommand } from '../watering-hole.ts'
 import { manageWateringHole, managesRoom, wateringHoleView } from '../watering-manage.ts'
@@ -375,7 +375,10 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'chatRoutineStop') {stopChatRoutine(p,uid(a.id));return true}
   if (action === 'watchStop') {stopWatch(p,uid(a.id));return true}
   if (action === 'watchCheck') {
-    const task=dispatchWatch(p,Date.now(),uid(a.id))
+    const now=Date.now()
+    const task=dispatchWatch(p,now,uid(a.id))
+    const opens=task ? undefined : pollSlotOpensAt(p,now,true)
+    if (opens) throw Error(`This Pack has used its GitHub checks for the hour. Try again in ${Math.max(1,Math.ceil((opens-now)/60000))} min.`)
     if (!task) throw Error('This watch already has a check pending, is stopped, or the Pack is paused.')
     return task
   }

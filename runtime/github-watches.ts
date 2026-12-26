@@ -26,6 +26,9 @@ import { attachWakeSignals, recoverWakeSignals, settleWakeSignals, signalObserve
 import { wakeWorkWatchesFromGitHub } from './work-watches.ts'
 
 const hourlyPollBudget = 180
+// Approved merges and checks the owner asks for can use these after routine checks spend the hourly budget.
+const priorityPolls = 30
+const approvedMerge = 'exists(select 1 from watch_merge m where m.watch=w.id)'
 
 type Note = {id:string;url:string;by:string;at:string;mine:boolean;emptyReview?:boolean}
 type Snapshot = {
@@ -1060,21 +1063,27 @@ export async function manageWatches(
   return {watches:[{...view({...currentWatch(p,saved.id),snapshot:JSON.stringify(state),checked:now,error:null}),watchId:saved.id,watcher:p.one('select name from agents where id=?',member).name,care:!!careRecord(p,saved.id)}],truncated:false}
   })
 }
+// Returns when the next check can start, or nothing when one can start now.
+// The Nth most recent dispatch leaves the rolling window exactly one hour later.
+export function pollSlotOpensAt(p: Pack, now: number, priority: boolean): number | undefined {
+  const [cutoff] = p.rows('select at from watch_attempts where at>? order by at desc limit 1 offset ?',
+    now-3600000, hourlyPollBudget+(priority ? priorityPolls : 0)-1)
+  return cutoff && cutoff.at+3600000
+}
 export function dispatchWatch(p: Pack, now = Date.now(), id?: string) {
   if (p.one('select paused from pack').paused) return
   p.run("update github_watches set status='paused',generation=generation+1 where status='watching' and member not in(select id from active_agents)")
   const w = p.rows(
-    `select w.*,h.root from github_watches w join active_threads h on h.id=w.thread,pack
+    `select w.*,h.root,${approvedMerge} merging from github_watches w join active_threads h on h.id=w.thread,pack
     where pack.paused=0 and w.status='watching' and ${id ? 'w.id=?' : 'w.next_at<=?'} and not exists
     (select 1 from github_watch_checks x join tasks t on t.id=x.task where x.watch=w.id and x.generation=w.generation and t.state in ('queued','running'))
-    order by w.next_at, w.checked, w.id limit 1`,
+    order by merging desc, w.next_at, w.checked, w.id limit 1`,
     id ?? now,
   )[0]
   if (!w) return
-  // The Nth most recent dispatch leaves the rolling window exactly one hour later.
-  const [cutoff] = p.rows('select at from watch_attempts where at>? order by at desc limit 1 offset ?', now-3600000, hourlyPollBudget-1)
-  if (cutoff) {
-    if (w.next_at <= now) p.run('update github_watches set next_at=? where id=?', cutoff.at+3600000, w.id)
+  const opens = pollSlotOpensAt(p, now, !!id || !!w.merging)
+  if (opens) {
+    if (w.next_at <= now) p.run('update github_watches set next_at=? where id=?', opens, w.id)
     return
   }
   return p.tx(() => {
@@ -1145,12 +1154,14 @@ export function prunePollTasks(p: Pack, keep = 20, limit = 25) {
   return stale.length
 }
 // Spread periodic reads over the hour if the Pack requests more than its shared budget.
-function periodicPollDelay(p: Pack, minutes: number, desired: number) {
+// Approved merges share their own checks, so a Pack with many watches does not leave one waiting for hours.
+function periodicPollDelay(p: Pack, watch: string, minutes: number, desired: number) {
+  const merging = p.one(`select count(*) n,coalesce(sum(w.id=?),0) own from github_watches w where w.status='watching' and ${approvedMerge}`, watch)
   const {requested} = p.one(`select coalesce(sum(60.0/coalesce(d.minutes,?)),0) requested
     from github_watches w left join watch_details d on d.watch=w.id where w.status='watching'`, watchMinutes)
-  return requested > hourlyPollBudget
-    ? Math.max(desired, Math.ceil(minutes * 60000 * requested / hourlyPollBudget))
-    : desired
+  if (requested <= hourlyPollBudget) return desired
+  const spread = Math.ceil(minutes * 60000 * requested / hourlyPollBudget)
+  return Math.max(desired, merging.own ? Math.min(spread, Math.ceil(3600000 * merging.n / priorityPolls)) : spread)
 }
 function reviewPollDelay(state: Snapshot | undefined, delay: number, now: number) {
   const pending = Object.values(state?.reviewers ?? {}).filter(r => r.pending)
@@ -1458,7 +1469,7 @@ export async function runWatchCheck(
       }
       const errors=failure?d.errors+1:0
       const delay = pollDelay(d.minutes,errors,failure)
-      const nextDelay = failure ? delay : periodicPollDelay(p,d.minutes,reviewPollDelay(state,delay,now))
+      const nextDelay = failure ? delay : periodicPollDelay(p,w.id,d.minutes,reviewPollDelay(state,delay,now))
       p.run('update watch_details set attempt=?,errors=? where watch=?',now,errors,w.id)
       const status = halt
         ? 'stopped'

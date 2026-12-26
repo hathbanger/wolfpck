@@ -1303,6 +1303,22 @@ test('managed PR polling inherits the Pack setting across migration, overrides a
     // Four one-minute PRs plus two slower watches exceed the Pack budget.
     assert.ok(next_at-checked >= 84000 && next_at-checked < 90000)
 
+    // Twenty more one-minute PRs push routine checks to minutes apart. An approved merge keeps a two-minute check.
+    for (let number=7;number<27;number++) await watch(number,{care:true})
+    const nextCheck = async () => {
+      const poll = dispatchWatch(p,Date.now(),schedule(1).id)!
+      p.run("update tasks set state='running',epoch=epoch+1,started=? where id=?",Date.now(),poll)
+      await runWatchCheck(p,p.one('select * from tasks where id=?',poll),new AbortController().signal,
+        async () => ({id:'poll',outcome:'ok',summary:'OK',data:lookup(1),next:null,artifacts:[],provenance:[]}))
+      const row = p.one('select checked,next_at from github_watches where number=1')
+      return row.next_at-row.checked
+    }
+    const routineDelay = await nextCheck()
+    p.run("insert into watch_merge(watch,consent,base,detail) values(?,?,'main','Checking')",schedule(1).id,randomUUID())
+    const mergeDelay = await nextCheck()
+    assert.ok(routineDelay > 400000, String(routineDelay))
+    assert.ok(mergeDelay >= 120000 && mergeDelay < 130000, String(mergeDelay))
+
   } finally {
     p.db.close()
     rmSync(dir,{recursive:true,force:true})
