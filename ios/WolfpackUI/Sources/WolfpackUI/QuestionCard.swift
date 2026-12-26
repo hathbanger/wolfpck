@@ -1,4 +1,5 @@
 import SwiftUI
+import WolfpackKit
 
 public struct WolfpackChatQuestion: Equatable, Sendable {
     public let id: String
@@ -46,10 +47,13 @@ struct QuestionCard: View {
 
     @State private var draft = ""
     @State private var showsDraft = false
+    @State private var showsDetails = false
     @State private var inFlight: Request?
     @State private var failure: (request: Request, message: String)?
     @State private var stopped = false
     @FocusState private var editing: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.openURL) private var openURL
 
     private var resolution: String? {
         if question.recordedAnswer != nil { return "Answer recorded" }
@@ -58,30 +62,38 @@ struct QuestionCard: View {
 
     private var draftAnswer: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var repositories: Set<String> {
+        GitHubReferences.repositories(in: [question.text, question.context, question.nextStep].compactMap { $0 } + question.answers)
+    }
+
+    private var mapsAnswers: Bool { question.answers != question.answerLabels }
+
+    private var collapsible: Bool {
+        let context = question.context ?? ""
+        return context.count > 100 || context.contains(where: \.isNewline) || mapsAnswers || question.nextStep?.isEmpty == false
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Label(resolution ?? "Needs your answer",
                   systemImage: resolution == nil ? "questionmark.bubble" : "checkmark.circle")
                 .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
                 .foregroundStyle(palette.accent)
-            Text(question.text)
-                .font(WolfpackType.font(18, relativeTo: .headline, weight: .semibold))
+            Text(linked(question.text))
+                .font(WolfpackType.font(15, relativeTo: .headline, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             if let answer = question.recordedAnswer {
-                Text(answer)
-                    .foregroundStyle(palette.quiet)
-                    .fixedSize(horizontal: false, vertical: true)
+                detail(answer)
             } else if resolution == nil {
                 // The agent's context can contain the exact targets or consequences of a choice.
-                if let context = question.context, !context.isEmpty { detail(context) }
-                if submit != nil { answerControls }
-                if stop != nil && question.canStop {
-                    let title = question.packMessageBody ? "Cancel message" : "Stop assignment"
-                    actionButton(title, symbol: "xmark.circle", action: .stop, secondary: true) {
-                        perform(.init(action: .stop, title: title, answer: nil))
-                    }
+                if let context = question.context, !context.isEmpty {
+                    detail(context)
+                        .lineLimit(collapsible && !showsDetails ? 2 : nil)
                 }
+                if collapsible { detailsSection }
+                if submit != nil { answerControls }
+                secondaryControls
                 if let failure {
                     Text("Couldn’t confirm: \(failure.request.title). \(failure.message)")
                         .foregroundStyle(palette.ink)
@@ -92,18 +104,16 @@ struct QuestionCard: View {
                         .accessibilityHint(failure.request.title)
                         .disabled(inFlight != nil)
                 }
-                if question.answers != question.answerLabels {
-                    DisclosureGroup("Decision details") {
-                        ForEach(Array(question.answers.enumerated()), id: \.offset) { index, answer in
-                            detail(question.answerLabels[index] + ": " + answer)
-                        }
-                    }
-                }
-                if let nextStep = question.nextStep, !nextStep.isEmpty { detail(nextStep) }
             }
         }
         .font(WolfpackType.font(14, relativeTo: .body))
         .foregroundStyle(palette.ink)
+        .tint(palette.accent)
+        .environment(\.openURL, OpenURLAction { link in
+            guard LibraryDocumentRoute.webLink(link) else { return .discarded }
+            openURL(link)
+            return .handled
+        })
         .chatCardSurface(palette, maxWidth: 560)
         .onChange(of: showsDraft) { _, shown in editing = shown }
         .onChange(of: draft) { _, _ in
@@ -111,8 +121,45 @@ struct QuestionCard: View {
         }
     }
 
+    @ViewBuilder private var detailsSection: some View {
+        if showsDetails {
+            if mapsAnswers {
+                ForEach(Array(question.answers.enumerated()), id: \.offset) { index, answer in
+                    detail(question.answerLabels[index] + ": " + answer)
+                }
+            }
+            if let nextStep = question.nextStep, !nextStep.isEmpty { detail(nextStep) }
+        }
+        Button { showsDetails.toggle() } label: {
+            Label(showsDetails ? "Less" : "Details", systemImage: showsDetails ? "chevron.up" : "chevron.down")
+                .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                .foregroundStyle(palette.accent)
+                .frame(minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var secondaryControls: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(alignment: .top, spacing: 6))
+        return layout {
+            if submit != nil && !(showsDraft || question.packMessageBody || question.answers.isEmpty) {
+                actionButton("Write answer", symbol: "pencil", action: .write, secondary: true) {
+                    showsDraft = true
+                }
+            }
+            if stop != nil && question.canStop {
+                let title = question.packMessageBody ? "Cancel message" : "Stop assignment"
+                actionButton(title, symbol: "xmark.circle", action: .stop, secondary: true) {
+                    perform(.init(action: .stop, title: title, answer: nil))
+                }
+            }
+        }
+    }
+
     private var answerControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(question.answers.enumerated()), id: \.offset) { index, answer in
                 let title = question.answerLabels[index]
                 actionButton(title, symbol: "arrow.right", action: .choice(index)) {
@@ -132,10 +179,6 @@ struct QuestionCard: View {
                     send(draftAnswer, title: title, action: .send)
                 }
                 .disabled(draftAnswer.isEmpty || draftAnswer.utf16.count > 2000)
-            } else {
-                actionButton("Write a different answer", symbol: "pencil", action: .write, secondary: true) {
-                    showsDraft = true
-                }
             }
             if question.answers.isEmpty && question.canStop && !question.packMessageBody {
                 let title = "Continue where possible"
@@ -180,9 +223,14 @@ struct QuestionCard: View {
         .disabled(inFlight != nil)
     }
 
+    private func linked(_ text: String) -> AttributedString {
+        let markdown = GitHubReferences.markdown(text, repositories: repositories)
+        return (try? AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+
     private func detail(_ text: String) -> some View {
-        Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-             ?? AttributedString(text))
+        Text(linked(text))
             .foregroundStyle(palette.quiet)
             .fixedSize(horizontal: false, vertical: true)
     }

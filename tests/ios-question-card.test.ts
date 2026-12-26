@@ -9,7 +9,7 @@ const presentation = read('WolfpackKit/Sources/WolfpackKit/PackOwnerQuestion.swi
 
 // Wiring checks: Dynamic Type, VoiceOver and the slow/failing request need the native app.
 test('the question precedes optional context and vertically wrapping controls; free text is visible by default', () => {
-  assert.match(card, /Label\(resolution[\s\S]*?Text\(question\.text\)[\s\S]*?if let context = question\.context[\s\S]*?answerControls/)
+  assert.match(card, /Label\(resolution[\s\S]*?Text\(linked\(question\.text\)\)[\s\S]*?if let context = question\.context[\s\S]*?answerControls/)
   assert.match(card, /if showsDraft \|\| question\.packMessageBody \|\| question\.answers\.isEmpty/)
   assert.match(card, /Text\(title\)[\s\S]*?\.fixedSize\(horizontal: false, vertical: true\)/)
   assert.match(card, /configuration\.isPressed/)
