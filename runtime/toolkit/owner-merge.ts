@@ -181,7 +181,7 @@ function targetIn(texts: string[]) {
   const bases = asks.flatMap((clause) =>
     [
       ...clause.matchAll(
-        /\b(?:merg\w*|land|ship)\b[^.!?\n]*?\b(?:into\s+(?:the\s+)?|to\s+(?=`?[\w/.-]+`?(?:\s+branch)?\s*(?:$|[,;.!?])))`?([\w/-]+(?:\.[\w/-]+)*)/gi,
+        /\b(?:merg\w*|land|ship)\b[^.!?\n]*?\b(?:into\s+(?:the\s+)?|to\s+(?=`?[\w/.-]+`?(?:\s+branch)?\s*(?:$|[,;.!?])|`?(?:main|master|staging|dev|develop)`?\s))`?([\w/-]+(?:\.[\w/-]+)*)/gi,
       ),
     ].map(([, base]) => base),
   )
@@ -196,8 +196,37 @@ function targetIn(texts: string[]) {
   }
 }
 
+// Owners also write “merge 15487” or “resolve convos on 15487 and merge it”. A plain number counts only where
+// it can be nothing but a pull request, so “merge 3 PRs” and “fix the 404” still name none.
+const plainNumber = String.raw`([1-9]\d{2,8})`
+const numberEnds = String.raw`(?=\s*(?:$|[;,!?)]|\.(?!\d))|\s+(?:(?:in)?to|and|or|then|but|not|once|when|after|if|please|now|today)\b)`
+const plainRefs = [
+  String.raw`\b((?:prs?|pull requests?)\s+)([1-9]\d{0,8})${numberEnds}`,
+  String.raw`\b((?:merge|merging|land|landing|ship|shipping)\s+(?:(?:the|just|only)\s+)*)${plainNumber}${numberEnds}`,
+  String.raw`\b((?:convos?|conversations?|comments?|threads?|feedback|reviews?|findings|checks?|conflicts?)\s+(?:on|for|of)\s+)${plainNumber}${numberEnds}`,
+  String.raw`\b((?:hold(?: off)?(?: on)?|skip|pause|park|drop|ignore|not|except(?: for)?|without|leave(?: out)?)\s+)${plainNumber}${numberEnds}`,
+  String.raw`(^|[\s(])${plainNumber}(?=\s+(?:(?:can|should|must|has to|needs to)\s+(?:not|wait|hold|stay|sit)|waits|(?:is |stays )?on hold)\b)`,
+].map((pattern) => new RegExp(pattern, 'gim'))
+const plainListed = new RegExp(
+  String.raw`(#\d+(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|&)\s+))${plainNumber}${numberEnds}`,
+  'gim',
+)
+const unclearNumber =
+  /\b(?:merge|merging|land|landing|ship|shipping)\s+(?:(?:the|just|only|prs?|pull requests?)\s+)*\d/i
+function plainNumbers(message: string) {
+  // A message that also holds something back keeps its widest reading: it holds everything it might mean.
+  if (clauses(message).some(refuses)) return message
+  let text = plainRefs.reduce((words, pattern) => words.replace(pattern, '$1#$2'), message)
+  for (let before = ''; before !== text;) {
+    before = text
+    text = text.replace(plainListed, '$1#$2')
+  }
+  // “Resolve convos on 15487 and merge 42” must not approve #15487.
+  return unclearNumber.test(text) ? message : text
+}
+
 export function mergeScope(messages: string[], selected?: { url?: string }): Scope | undefined {
-  const texts = messages.map(withoutPage)
+  const texts = messages.map((message) => plainNumbers(withoutPage(message)))
   let scope: Scope | undefined
   const chosen = selected && githubItemLink(selected.url ?? '')
   for (const [index, text] of texts.entries()) {

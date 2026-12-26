@@ -438,7 +438,8 @@ test('the owner can move a notify-only PR watch to the named merge agent without
     return task
   }
   const managed = claim(42)
-  await assert.rejects(requestOwnerWatchMerge(p,managed,AbortSignal.timeout(5000),read),/already has a managed or paused watch/)
+  // A babysat watch keeps its holder; the owner's approval only turns on merging there.
+  assert.match(String((await requestOwnerWatchMerge(p,managed,AbortSignal.timeout(5000),read))?.text),/PR #42.* into `main`/)
   assert.equal(p.one('select member from github_watches where number=42').member,boltId)
   p.finish(managed,'completed')
 

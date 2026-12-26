@@ -608,8 +608,19 @@ export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSi
     } else {
       const isNotification = watch.status === 'watching' && !careRecord(p,watch.id) &&
         !watchPolicy(p,watch.id).assist && !p.rows('select 1 from watch_merge where watch=?',watch.id).length
-      if (!isNotification)
-        throw new KitError('failed','This PR already has a managed or paused watch. Use its existing merge workflow.')
+      if (!isNotification) {
+        // A teammate already looks after this PR. The owner's approval turns on merging in that watch, which keeps
+        // its holder, repairs and checks. A paused watch or an existing merge setting is never changed here.
+        if (watch.status !== 'watching')
+          throw new KitError('failed','This PR’s watch is paused. Resume it before requesting a merge.')
+        if (p.rows('select 1 from watch_merge where watch=?',watch.id).length)
+          throw new KitError('failed','Merge when ready is already set on this PR’s watch. Use its existing merge workflow.')
+        if (JSON.parse(watch.snapshot).providerId !== state.providerId)
+          throw new KitError('stale','The watched pull request changed. Recheck it before requesting a merge.')
+        p.run('insert or ignore into watch_subscribers values(?,?)',watch.id,task.thread)
+        transferred = confirmChatWatchMerge(p,task,watch,request.ownerEvent,request.head,state)
+        return {watches:[view(currentWatch(p,watch.id))],truncated:false}
+      }
       const now = Date.now()
       p.run('insert or ignore into watch_subscribers values(?,?)',watch.id,watch.thread)
       p.run('delete from watch_subscribers where watch=? and thread=?',watch.id,task.thread)
