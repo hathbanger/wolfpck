@@ -8,6 +8,7 @@ import { listFolder, PathPolicyError, withRemotePaths } from '../runtime/path-po
 import type { appFrames } from './app-frames.ts'
 import { fileDownloadRoutes } from './file-downloads.ts'
 import { commandError } from '../runtime/host.ts'
+import { fullAccess, setFullAccess } from '../runtime/full-access.ts'
 import { runtimeCommands, shellCommands } from '../runtime/command-surface.ts'
 import { ownerIntent } from '../runtime/extensions/registry.ts'
 import type { backups } from './backup.ts'
@@ -169,6 +170,8 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
   const serverCommands: Record<string, (args: Record<string, unknown>) => unknown> = {
     interviewList: () => listInterviews(),
     interviewCreate: createInterview,
+    fullAccess: () => fullAccess(),
+    fullAccessSet: (a) => setFullAccess(a.enabled),
     serverUpdate: () => updates().status(),
     serverUpdateCheck: () => updates().check(),
     serverUpdateRun: async () => {
@@ -193,6 +196,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         audited(device, 'command.denied', { action, need: roleFor(action, args?.pack) })
         deny(403, `This device's role (${device.role}) cannot run ${action}`)
       }
+      if (!control && action === 'fullAccessSet') deny(403, 'Turn full access on or off in the Wolfpack app on the Mac that runs the server.')
       const write = !control && !readCommands.has(action)
       const serverCommand = Object.hasOwn(serverCommands, action) ? serverCommands[action] : undefined
       if (serverCommand) {

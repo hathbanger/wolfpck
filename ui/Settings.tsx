@@ -3,6 +3,7 @@ import { displayTime } from './display-time'
 import { WorkspaceSummary } from './PackWorkspace'
 import { AgentMailSettings } from './AgentMailSettings'
 import { HostPermissions } from './HostPermissions'
+import { FullAccess } from './FullAccess'
 import { ExtensionsSettings } from './ExtensionsSettings'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -441,6 +442,7 @@ export function Settings({
             <section>
               <h2>Computer</h2>
               <HostPermissions />
+              <FullAccess />
             </section>
             <section>
               <h2>Email</h2>

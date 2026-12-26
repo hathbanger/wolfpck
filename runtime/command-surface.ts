@@ -129,6 +129,8 @@ export const commands = {
   firstRun: { surface: 'shell', role: 'member' },
   firstRunChecklist: { surface: 'shell', role: 'member' },
   form: { surface: 'runtime', role: 'member' },
+  fullAccess: { surface: 'runtime', role: 'viewer', read: true },
+  fullAccessSet: { surface: 'runtime', role: 'admin' },
   githubLinkStates: { surface: 'runtime', role: 'viewer', read: true },
   githubSignal: { surface: 'shell', role: 'member' },
   githubTriageAction: { surface: 'runtime', role: 'operator' },

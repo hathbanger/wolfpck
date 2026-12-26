@@ -61,6 +61,7 @@ import { councilWatch } from './council/watch.ts'
 import { appleAppRoutes } from './apple-app.ts'
 import { buildInfo } from '../runtime/version.ts'
 import { hostPermissions, registerHostPermissions } from '../runtime/host-permissions.ts'
+import { registerFullAccess } from '../runtime/full-access.ts'
 import { usageTaps, type UsageEvent } from '../runtime/model-usage.ts'
 import { handoffClient, type HandoffClient } from './supervisor.ts'
 
@@ -409,6 +410,7 @@ export async function startServer(o: ServerOptions) {
   log('listening', { port, publicPort })
   const permissions = hostPermissions({ helper: serverHelper, file: join(dir, 'permissions.json') })
   registerHostPermissions(permissions)
+  registerFullAccess(join(dir, 'full-access.json'))
   if (serverHelper) void permissions.start().then(
     (p) => log('permissions', p.supported ? { missing: p.missing } : { supported: false }),
     () => log('permissions.failed'),

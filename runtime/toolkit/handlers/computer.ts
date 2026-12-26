@@ -1,4 +1,5 @@
 import type { ToolHandler } from './index.ts'
+import { fullAccessRun } from '../../full-access.ts'
 import { listCommands } from '../computer.ts'
 import { recordConversationDelivery } from '../../conversation-work.ts'
 import { verifyDesktop } from '../desktop-proof.ts'
@@ -463,7 +464,9 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
           }
           const writable = canEditWorkspace(inv.p,inv.c)
           if (patch && !writable) deny()
-          workspace = {root,excluded,readOnly:!writable,...(writable && {gitDirs:await gitDirectories(root)})}
+          // Path limits on this agent cannot be enforced without the sandbox, so they keep it on.
+          const full = !patch && writable && !excluded.length && fullAccessRun(inv.p,inv.c)
+          workspace = {root,excluded,readOnly:!writable,...(writable && {gitDirs:await gitDirectories(root)}),...(full && {full})}
         } else {
           for (const file of inv.a.files) {
             const indexed = await readFile(inv.p,inv.c,source,file.path,file.hash,inv.projectResources)
@@ -494,7 +497,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       }) : ''
       const check = !patch && inv.c.actor === 'agent' && workspace && isCheck(inv.a.command,inv.a.args ?? []) ? workspace : undefined
       const before = check && await projectFiles(check,inv.signal)
-      const elsewhere = check && !inv.a.stdin
+      const elsewhere = check && !inv.a.stdin && !workspace?.full
         ? await remoteCheck(inv.p,{root:check.root,command:inv.a.command,args:inv.a.args ?? [],excluded:check.excluded.length>0},inv.signal)
         : undefined
       const data = elsewhere ? finishedElsewhere(inv.a.command,elsewhere) : miss
@@ -526,7 +529,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       if (webkit || data.exitCode !== 0 && !noMatches) inv.result.outcome = 'failed'
       inv.result.summary = (webkit ? webkit.summary+' ' : '')+(miss ? miss.message : (patch ? (data.exitCode === 0 ? 'Applied the patch' : 'Patch failed')
         : noMatches ? 'rg found no matches' : inv.a.command+' exited with code '+data.exitCode)
-        +(workspace?' in '+basename(workspace.root):'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':''))
+        +(workspace?' in '+basename(workspace.root):'')+(workspace?.full?' with full access':'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':''))
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??
         [process.platform === 'linux' ? 'Linux system PATH' : 'Desktop PATH']
     }

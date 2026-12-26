@@ -9,6 +9,7 @@ import { catalog, KitError } from './contracts.ts'
 import { cleanCommandOutput, previewCommandOutput, type CommandLog } from './command-output.ts'
 import { quietGit } from '../process-hygiene.ts'
 import { hostExecutable } from './host-executable.ts'
+import { fullAccessEnv, ownerDirectories } from '../full-access.ts'
 
 const commandName = /^[a-zA-Z0-9_][a-zA-Z0-9_+.@-]{0,119}$/
 const directories = () => [
@@ -65,7 +66,7 @@ export async function listCommands(
   }
 }
 
-export type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[] }
+export type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[]; full?: boolean }
 
 let identity: Promise<Record<string, string>> | undefined
 function gitIdentity() {
@@ -138,7 +139,7 @@ export async function runCommand(
   const linux = process.platform === 'linux'
   let file = linux ? linuxExecutable(command) : undefined
   if (!linux) {
-    for (const dir of directories()) {
+    for (const dir of [...directories(), ...(workspace?.full ? ownerDirectories() : [])]) {
       file = await executable(dir, command)
       if (file) break
     }
@@ -170,9 +171,10 @@ export async function runCommand(
     }
     signal.throwIfAborted()
     const git = workspace && !workspace.readOnly ? await gitIdentity() : {}
+    const full = !linux && !!workspace?.full
     const policy: string | LinuxPolicy = linux
       ? { backend: 'bubblewrap', workspace: scratch, access: 'write', network: 'offline' }
-      : commandPolicy(file, scratch, workspace, true)
+      : full ? '' : commandPolicy(file, scratch, workspace, true)
     return await new Promise<{
       command: string
       stdout: string
@@ -185,11 +187,9 @@ export async function runCommand(
         signal,
         AbortSignal.timeout(catalog['computer.run'].timeoutMs),
       ])
-      const child = run(policy, {
-        argv: [file!, ...args],
-        launch: (command, argv) => spawn(command, argv, {
+      const launch = (command: string, argv: string[]) => spawn(command, argv, {
           cwd: workspace?.root ?? scratch,
-          env: {
+          env: full ? fullAccessEnv(directories(), scratch) : {
             HOME: scratch,
             TMPDIR: scratch,
             ...(existsSync('/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk') ? {
@@ -209,8 +209,8 @@ export async function runCommand(
           },
           detached: true,
           stdio: 'pipe',
-        }),
       })
+      const child = full ? launch(file!, args) : run(policy, { argv: [file!, ...args], launch })
       yieldToServer(child)
       const stdout: Buffer[] = [],
         stderr: Buffer[] = []
