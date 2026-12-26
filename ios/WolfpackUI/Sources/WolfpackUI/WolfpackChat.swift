@@ -502,8 +502,10 @@ public struct WolfpackChat: View {
     @State private var designReview: DesignReviewDraft?
     @State private var openingQueuedEdit = false
     @State private var chatMenu: ChatMenu?
+    @State private var afterMessageMenu: (() -> Void)?
     @State private var teammateDraft: TeammateDraft?
     @State private var handoffQuote: WolfpackChatEntry.Quote?
+    @State private var handoffRecipient: String?
     @State private var instructionTarget: TaskInstructionTarget?
     @Binding private var showsMembers: Bool
     @Binding private var showsPackPicker: Bool
@@ -817,6 +819,7 @@ public struct WolfpackChat: View {
             if let quote = handoffQuote, let handoff = actions.handoff {
                 TeammateQuestion(members: actions.handoffRecipients, question: "", linkedMessage: quote, palette: palette,
                                  prepareChief: actions.prepareChiefHandoff.map { prepare in { try await prepare(quote) } },
+                                 recipient: handoffRecipient,
                                  close: { handoffQuote = nil }) { text, recipient in
                     guard try await handoff(quote, text, recipient) else { return false }
                     sendFeedback += 1
@@ -959,7 +962,11 @@ public struct WolfpackChat: View {
                 }
             }
         })
-        .modifier(ChatMenuOverlay(active: $chatMenu, palette: palette) { menu in
+        .modifier(ChatMenuOverlay(active: $chatMenu, palette: palette, dismissed: {
+            let action = afterMessageMenu
+            afterMessageMenu = nil
+            action?()
+        }) { menu in
             menuContents(menu, palette: palette)
         })
         .background {
@@ -2928,29 +2935,58 @@ public struct WolfpackChat: View {
                         .accessibilityLabel("React with " + emoji.label)
                     }
                 }
+                .frame(maxWidth: .infinity)
                 Rectangle().fill(palette.line).frame(height: 1)
             }
-            if canSend {
-                menuButton("Reply", icon: "arrowshape.turn.up.left") { prepareReply(to: quote) }
-            }
-            if canSend && actions.handoff != nil && (!actions.handoffRecipients.isEmpty || actions.prepareChiefHandoff != nil) {
-                menuButton("Send to agent", icon: "paperplane") {
-                    composerFocused = false
-                    handoffQuote = quote
+            let tiles = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+            tiles {
+                if canSend {
+                    menuButton("Reply", icon: "arrowshape.turn.up.left", tile: true) { prepareReply(to: quote) }
+                }
+                if canSend && actions.handoff != nil && (!actions.handoffRecipients.isEmpty || actions.prepareChiefHandoff != nil) {
+                    menuButton("Send to agent", icon: "paperplane", tile: true) {
+                        composerFocused = false
+                        handoffRecipient = nil
+                        handoffQuote = quote
+                    }
+                }
+                if actions.setSavedMessage != nil {
+                    let saved = savedMessageIDs.contains(quote.id)
+                    menuButton(saved ? "Remove saved message" : "Save message",
+                               icon: saved ? "bookmark.slash" : "bookmark", tile: true) {
+                        toggleSavedMessage(quote.id)
+                    }
+                    .disabled(changingSavedMessages.contains(quote.id))
                 }
             }
-            if actions.setSavedMessage != nil {
-                let saved = savedMessageIDs.contains(quote.id)
-                menuButton(saved ? "Remove saved message" : "Save message", icon: saved ? "bookmark.slash" : "bookmark") {
-                    toggleSavedMessage(quote.id)
+            if canSend && actions.handoff != nil && !actions.handoffRecipients.isEmpty {
+                MessageTeammateRow(members: actions.handoffRecipients, palette: palette) { member in
+                    afterMessageMenu = {
+                        composerFocused = false
+                        handoffRecipient = member.id
+                        handoffQuote = quote
+                    }
+                    chatMenu = nil
                 }
-                .disabled(changingSavedMessages.contains(quote.id))
             }
-            menuButton("Copy message", icon: "doc.on.doc") { copyMessage(quote) }
-            menuButton("Select text", icon: "text.cursor") { openContent = .message(message) }
+            VStack(spacing: 0) {
+                menuButton("Copy message", icon: "doc.on.doc") { copyMessage(quote) }
+                menuButton("Select text", icon: "text.cursor") { openContent = .message(message) }
+                ShareLink(item: quote.text) {
+                    Label("Share…", systemImage: "square.and.arrow.up")
+                        .font(WolfpackType.font(15, relativeTo: .body))
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .background(palette.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
             if actions.setMessageVisibility != nil, visibilityEligibleIDs.contains(quote.id) {
                 menuButton("Hide from chat", icon: "eye.slash") { changeMessageVisibility(quote.id, visible: false) }
                     .disabled(changingVisibility.contains(quote.id))
+                    .background(palette.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
             }
             if message.author == nil {
                 Text("Sent messages can’t be deleted.")
@@ -3053,16 +3089,36 @@ public struct WolfpackChat: View {
         }
     }
 
-    private func menuButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func menuButton(_ title: String, icon: String, tile: Bool = false,
+                            action: @escaping () -> Void) -> some View {
         Button {
-            chatMenu = nil
-            action()
+            if case .message(_, _)? = chatMenu {
+                // Run after the sheet has gone, so the reader, picker or keyboard it opens can appear.
+                afterMessageMenu = action
+                chatMenu = nil
+            } else {
+                chatMenu = nil
+                action()
+            }
         } label: {
-            Label(title, systemImage: icon)
-                .font(WolfpackType.font(15, relativeTo: .body))
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            if tile {
+                VStack(spacing: 6) {
+                    Image(systemName: icon).font(.title3)
+                    Text(title)
+                        .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, minHeight: 72)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 .contentShape(Rectangle())
+            } else {
+                Label(title, systemImage: icon)
+                    .font(WolfpackType.font(15, relativeTo: .body))
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
     }
@@ -3122,18 +3178,29 @@ private enum ChatContentPreview {
     case design(PackDesignDecision, opened: PackDesignDecision.Variant, data: Data)
 }
 
+private struct ChatMessageSheet: Identifiable {
+    let id: String
+    let menu: ChatMenu
+}
+
 private struct ChatMenuOverlay<MenuContent: View>: ViewModifier {
     @Binding var active: ChatMenu?
     let palette: WolfpackPalette
+    let dismissed: () -> Void
     @ViewBuilder var menu: (ChatMenu) -> MenuContent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var messageSheet: ChatMessageSheet? {
+        guard let active, case .message(let message, _) = active else { return nil }
+        return ChatMessageSheet(id: message.quote.id, menu: active)
+    }
 
     func body(content: Content) -> some View {
         let isOpen = active != nil
         content
             .accessibilityHidden(isOpen)
             .overlay(alignment: .bottomLeading) {
-                if let active {
+                if let active, messageSheet == nil {
                     let importing = if case .composer = active { true } else { false }
                     Color.black.opacity(importing ? 0.59 : palette.dark ? 0.30 : 0.16)
                         .ignoresSafeArea()
@@ -3173,6 +3240,33 @@ private struct ChatMenuOverlay<MenuContent: View>: ViewModifier {
                 }
             }
             .animation(reduceMotion ? .easeOut(duration: 0.1) : .spring(response: 0.26, dampingFraction: 0.84), value: isOpen)
+            .sheet(item: Binding(get: { messageSheet }, set: { sheet in
+                if sheet == nil, messageSheet != nil { active = nil }
+            }), onDismiss: dismissed) { sheet in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text(title(sheet.menu))
+                                .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
+                                .foregroundStyle(palette.quiet)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 0)
+                            Button("Close actions", systemImage: "xmark") { active = nil }
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44)
+                        }
+                        menu(sheet.menu)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(16)
+                }
+                .foregroundStyle(palette.ink)
+                .tint(palette.accent)
+                .environment(\.colorScheme, palette.dark ? .dark : .light)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(palette.surface)
+            }
     }
 
     private func title(_ menu: ChatMenu) -> String {
@@ -3332,8 +3426,10 @@ private struct TeammateQuestion: View {
 
     init(members: [WolfpackMember], question: String, linkedMessage: WolfpackChatEntry.Quote? = nil,
          palette: WolfpackPalette, prepareChief: (@MainActor () async throws -> ChiefHandoff?)? = nil,
+         recipient: String? = nil,
          close: @escaping () -> Void, send: @escaping (String, WolfpackMember) async throws -> Bool) {
         self.members = members
+        _selected = State(initialValue: members.contains { $0.id == recipient } ? recipient : nil)
         self.linkedMessage = linkedMessage
         self.palette = palette
         self.close = close

@@ -20,6 +20,7 @@ import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url'
 import type { wateringHoleView } from '../runtime/watering-manage'
 import { api, type Row } from './cards'
 import { Button } from './Button'
+import { CodeBlock } from './CodeBlock'
 import { Dialog, Face } from './Chrome'
 import { displayTime } from './display-time'
 import { ownerInput, setOwnerInput } from './owner-inputs'
@@ -36,6 +37,7 @@ const speakerName = 'Pack owner'
 const draftKey = 'watering-hole-draft'
 const explain = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const markup = {
+  pre: CodeBlock,
   a: ({ href, children }: { href?: string; children?: ReactNode }) => {
     if (!externalEvidenceUrl(href)) return <>{children}</>
     const pull = children === href && href.match(/^https:\/\/github\.com\/[^/]+\/([^/]+)\/(?:pull|issues)\/(\d+)$/)

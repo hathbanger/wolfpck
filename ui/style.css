@@ -983,6 +983,29 @@ button.identity,
   overflow: auto;
   margin: 7px 0;
 }
+.code-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin: 7px 0;
+}
+.code-block > pre {
+  align-self: stretch;
+  margin: 0;
+}
+.code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
 .markdown code {
   font:
     0.9em ui-monospace,

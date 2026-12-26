@@ -1,4 +1,5 @@
 import { EvidenceLink } from './EvidenceLink'
+import { CodeBlock } from './CodeBlock'
 import { useId, useState, useMemo, useRef, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -122,6 +123,7 @@ export function ChatReply({
   actions.current = { openMemory, openOwnerPage, onError }
   const components = useMemo<Components>(
     () => ({
+      pre: CodeBlock,
       a: ({ href, children }) => {
         if (readOnly)
           return href && /^https:\/\//i.test(href)
