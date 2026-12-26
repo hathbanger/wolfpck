@@ -95,6 +95,21 @@
     right: auto;
   }
 }
+/* The closed avatar and pinned wolves get their own gutter, so no card or text sits under them:
+   20px from the edge, the 60px avatar, then 16px of space. Screens without an avatar get none.
+   .quick-agent-space holds it while a dialog hides the avatar, so the page does not shift. */
+@media (min-width: 761px) {
+  .app:has(> .quick-agent, > .quick-agent-space):not(:has(> .quick-agent > .quick-agent-panel:not(.point-chat-panel))) > main {
+    padding-right: 96px;
+  }
+}
+/* Beside a narrow right sidebar the avatar moves to the page's left corner, 12px in. */
+@media (min-width: 761px) and (max-width: 940px) {
+  .app.with-details:has(> .right-sidebar):has(> .quick-agent, > .quick-agent-space):not(:has(> .quick-agent > .quick-agent-panel:not(.point-chat-panel))) > main {
+    padding-right: 0;
+    padding-left: 88px;
+  }
+}
 .quick-agent-trigger {
   width: 60px;
   height: 60px;

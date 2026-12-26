@@ -341,7 +341,9 @@ export function QuickAgent({
   const canShowPanel = !(chiefAttempt && !openChief) && (!!point || !!(agent && thread) || !!chiefPreview || !!chiefAttempt)
   const showPanel = canShowPanel && !capturing && (open || chiefRestoreOpen)
   const showPins = !showPanel && !capturing && !!pinnedWolves?.length
-  if (suspended || (!canShowPanel && !showPins)) return null
+  if (!canShowPanel && !showPins) return null
+  // A dialog hides the avatar but keeps its gutter, so the page behind does not shift.
+  if (suspended) return <span className="quick-agent-space" hidden />
   const selectedQuote = choseChief ? chiefAttempt ? chiefAttempt.quote : chiefPreview?.quote ?? link : link
   return (
     <aside
