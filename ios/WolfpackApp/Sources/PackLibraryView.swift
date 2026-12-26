@@ -521,6 +521,10 @@ struct PackLibraryView: View {
                         answerNotes(notes, exchange: exchange.id)
                     }
                     ForEach(exchange.sources) { source in
+                        if source.paths.isEmpty {
+                            Label(source.title, systemImage: "book")
+                                .font(WolfpackType.font(13, relativeTo: .subheadline))
+                        }
                         ForEach(source.paths, id: \.self) { path in
                             NavigationLink(value: Route.document(.init(path: path))) {
                                 Label(source.paths.count == 1 ? source.title : path, systemImage: "book")
