@@ -53,6 +53,16 @@ test('the branch survives a full link and a later nudge about the same pull requ
   assert.equal(mergeScope([first, 'merge #43'])?.base, undefined)
 })
 
+test('“no merge it now” is read as an order to merge, with or without the comma', async (t) => {
+  for (const text of ['no merge #42 now', 'No merge #42 right now.', 'no, merge #42 now'])
+    assert.equal(covers([text], 42), true, text)
+  for (const text of ['no merge #42', 'No merge #42 yet', 'No merge #42 this week', 'no merging #42 now'])
+    assert.equal(covers(['Merge #42', text], 42) && covers([text], 42), false, text)
+  const run = await chain(t, 'Have Tally review #42 and merge it')
+  run.p.event(run.thread, null, 'owner', 'text', { text: 'no merge it now' })
+  assert.ok(await requestDelegatedMerge(run.p, run.lead.principal, url(42), AbortSignal.timeout(5000), lookup([])))
+})
+
 test('questions, reviews, holds and other pull requests are not approval', () => {
   for (const text of [
     'Review #42',

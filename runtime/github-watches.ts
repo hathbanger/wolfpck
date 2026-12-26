@@ -18,7 +18,7 @@ import { watchPolicy, configureWatch, assistBlocker, pollDelay, watchMinutes } f
 import { createHash, randomUUID } from 'node:crypto'
 import { allowedSources } from './toolkit/sources.ts'
 import { agentPrincipal, invoke, access, ownerPrincipal } from './toolkit/host.ts'
-import { mergeTarget, ownerMerge } from './toolkit/owner-merge.ts'
+import { commaAfterNo, mergeTarget, ownerMerge } from './toolkit/owner-merge.ts'
 import type { Pack } from './store.ts'
 import { KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
 import { observeTaskInbox } from './task-inbox.ts'
@@ -453,10 +453,11 @@ export function chatMergeStatuses(p: Pack, watch: string | null = null) {
 // Resolve a short, affirmative owner instruction against an actual watched PR.
 // Quoted source text, background tasks and other chats cannot supply consent.
 export function parseChatMergeIntent(text: string) {
-  const [first, ...more] = text.trim().split(/(?<=[.!?])\s+/)
+  const [first, ...more] = commaAfterNo(text.trim()).split(/(?<=[.!?])\s+/)
   if (more.length && /\b(?:do not|don['’]?t|never|hold off(?: on)?)\s+(?:merg|land)|\bonly (?:after|if|when|once)\b|\bunless\b|\buntil\b|\bnot yet\b|\bwait (?:for|until)\b|\bafter (?:i|we) (?:approve|confirm|say|check|review)/i.test(more.join(' '))) return
   const pinned = /\s+at\s+([a-f0-9]{40})(?=[\s.!?]|$)/i.exec(first)
   const instruction = first.replace(pinned?.[0] ?? /$^/,'').replace(/^(?:yo|hey|okay|ok|son)[ ,]+/i,'')
+    .replace(/^(?:no|nope|nah)\s*,\s*(?=merge\b)/i,'')
     .replace(/^(?:(?:can|could|would|will) you |i(?:'d like| want) you to )?(?:please )?(?:go ahead and )?(?:review and )?/i,'')
     .replace(/^merge when (?:it['’]s )?ready\s+([^\s.!?]+(?:\.[^\s.!?]+)*)((?:\s+(?:into|to)\s+[\w/-]+(?:\.[\w/-]+)*)?)/i,'merge $1$2 when ready')
     .replace(/^(merge \S+(?:\s+\S+)?\s+)to(\s+[\w/-]+(?:\.[\w/-]+)*)/i,'$1into$2')
@@ -718,7 +719,7 @@ function confirmChatWatchMerge(p: Pack, task: Row, w: Row, ownerEvent: string, h
   if (head || w.thread !== task.thread || w.member !== task.owner) recordMergeRequest(p,w.id,task.thread,task.owner,ownerEvent,head)
   // Install consent first so optional CI failures do not enqueue a repair.
   setCare(p,w,state,true)
-  const detail = 'Merge when ready is on for '+label+' into `'+state.baseBranch+'`. I’ll recheck the required checks and reviews before merging.'
+  const detail = 'Merge when ready is on for '+label+' into `'+state.baseBranch+'`. I’ll recheck the required checks and reviews before merging. I can’t skip them to merge it sooner.'
   p.run('insert into watch_events(watch,stamp,detail,at) values(?,?,?,?)',w.id,stamp,detail,Date.now())
   chatMergeStatuses(p,w.id)
   return {id:w.id,ids:[w.id],text:detail,...pinned}
@@ -813,6 +814,17 @@ export async function authorizeIssueBatchMerge(
     return confirmation
   })
 }
+
+const stopped = (p: Pack, r: Row) => ({
+  url: r.url,
+  status: 'stopped',
+  title: '',
+  summary: 'Stopped watching',
+  minutes: watchPolicy(p,r.id).minutes,
+  checked: r.checked,
+  next: null,
+  error: null,
+})
 
 export async function manageWatches(
   p: Pack,
@@ -929,6 +941,30 @@ export async function manageWatches(
     })
   }
   const ref = target(a.target)
+  // Stop also reaches the watches shared with this wolf that list shows it, from the owner's own chat.
+  if (a.action === 'stop' && c.privateAccess && !c.care && !c.scheduled && !c.monitorAssist && !c.goalRecipient) {
+    const shared = p.rows(
+      `select w.* from github_watches w where w.member!=? and w.status in ('watching','paused') and w.number=?
+        and (? is null or w.repository=? collate nocase)
+        and exists(select 1 from watch_subscribers u join threads h on u.thread=h.id where u.watch=w.id and h.owner=?)`,
+      c.member, ref.number, ref.repository ?? null, ref.repository ?? null, c.member,
+    )
+    const own = p.rows(
+      "select * from github_watches where member=? and status in ('watching','paused') and number=? and (? is null or repository=? collate nocase)",
+      c.member, ref.number, ref.repository ?? null, ref.repository ?? null,
+    )
+    if (shared.length) {
+      const rows = [...own, ...shared]
+      if (new Set(rows.map(r=>String(r.repository).toLowerCase())).size > 1)
+        throw new KitError('failed','This number is watched in multiple repositories. Use the full URL.')
+      for (const row of rows) {
+        const merging = c.actor==='agent' && p.rows('select 1 from watch_merge where watch=?',row.id).length>0
+        stopWatch(p,row.id)
+        if (merging) p.run('insert or replace into watch_agent_stops select id,generation,? from github_watches where id=?',c.root,row.id)
+      }
+      return {watches:rows.map(r=>stopped(p,r)),truncated:false}
+    }
+  }
   if (['stop','pause','resume','configure'].includes(a.action)) {
     const matches = p.rows(
       "select * from github_watches where member=? and status!='consolidated' and number=? and (? is null or repository=? collate nocase)",
@@ -958,16 +994,7 @@ export async function manageWatches(
       if(a.action!=='stop')return {watches:[view(currentWatch(p,row.id))],truncated:false}
     }
     return {
-      watches: matches.map((r) => ({
-        url: r.url,
-        status: 'stopped',
-        title: '',
-        summary: 'Stopped watching',
-        minutes: watchPolicy(p,r.id).minutes,
-        checked: r.checked,
-        next: null,
-        error: null,
-      })),
+      watches: matches.map(r=>stopped(p,r)),
       truncated: false,
     }
   }

@@ -621,6 +621,16 @@ test('personal watches persist, coalesce checks and notify only for changes, fai
       action: 'list',
     })
     assert.deepEqual(list.data, { watches: [], truncated: false })
+    const reviewer = ownerPrincipal(p, other)
+    p.run('insert into watch_subscribers values(?,?)', w.id, p.one('select id from threads where owner=?', other).id)
+    const stop = () => invoke(p, reviewer, 'github.watch', { action: 'stop', target: item.url })
+    type Watches = { watches: { status: string }[] }
+    assert.equal(((await invoke(p, reviewer, 'github.watch', { action: 'list' })).data as Watches).watches.length, 1)
+    assert.equal(((await stop()).data as Watches).watches[0]?.status, 'stopped')
+    assert.equal(packWatchList(p)[0].status, 'stopped')
+    p.run('delete from watch_subscribers where watch=?', w.id)
+    await start()
+    assert.deepEqual(((await stop()).data as Watches).watches, [])
     const shared = { ...c, privateAccess: false }
     assert(sessionAllows(shared, 'github.watch'))
     const care = {...c,care:{watch:w.id,url:item.url,task:c.root}}

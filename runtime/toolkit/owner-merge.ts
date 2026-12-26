@@ -87,9 +87,16 @@ function refsIn(text: string): Ref[] {
 
 const same = (a: Ref, b: Ref) => a.number === b.number && (!a.repo || !b.repo || a.repo === b.repo)
 
+// “No merge it now” answers “no” and then orders the merge. Without an object and a word like
+// “now”, as in “no merge yet” or “no merge this week”, it stays a hold.
+const unpunctuatedNo =
+  /^(\s*(?:no|nope|nah))\s+(?=(?:merge|land|ship) (?:it|them|this|that|(?:pr )?#\d+)(?: (?:right now|now|already|asap|please))+\s*[.!]*\s*$)/i
+export const commaAfterNo = (clause: string) => clause.replace(unpunctuatedNo, '$1, ')
+
 // The dots in a link would otherwise read as the end of the sentence.
 function shortLinks(clause: string) {
-  return clause.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)[^\s,;)\]]*/gi, '#$1')
+  const short = clause.replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)[^\s,;)\]]*/gi, '#$1')
+  return commaAfterNo(short)
 }
 
 // Only the pull requests named as what to merge are held alone. “Do not merge until #7 is fixed” holds everything.

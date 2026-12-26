@@ -262,3 +262,10 @@ test('a single pinned head never applies to several PRs', () => {
     'Merge all PRs at '+head+'.','Merge all open pull requests when ready at '+head+'.'])
     assert.equal(parseChatMergeIntent(text),undefined,text)
 })
+
+test('“no merge it now” turns merge when ready on, and “no merge it” alone does not', () => {
+  for (const text of ['no merge it now', 'No, merge it now'])
+    assert.equal(parseChatMergeIntent(text)?.command?.[1], 'it', text)
+  for (const text of ['no merge it', 'no merge it yet', 'no merge yet'])
+    assert.equal(parseChatMergeIntent(text), undefined, text)
+})
