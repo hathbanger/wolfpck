@@ -18,7 +18,7 @@ import { watchPolicy, configureWatch, assistBlocker, pollDelay, watchMinutes } f
 import { createHash, randomUUID } from 'node:crypto'
 import { allowedSources } from './toolkit/sources.ts'
 import { agentPrincipal, invoke, access, ownerPrincipal } from './toolkit/host.ts'
-import { commaAfterNo, mergeTarget, ownerMerge } from './toolkit/owner-merge.ts'
+import { commaAfterNo, mergeHeldBy, mergeTarget, ownerMerge } from './toolkit/owner-merge.ts'
 import type { Pack } from './store.ts'
 import { KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
 import { observeTaskInbox } from './task-inbox.ts'
@@ -681,18 +681,24 @@ export async function requestDelegatedMerge(p: Pack, c: Principal, wanted: strin
 
 const mergeNotCovered = 'The owner’s request does not cover merging this PR. If they named other PRs, use one of those. If they did not ask for a merge, finish the rest and ask one question naming the PR. For a PR they did name, check its number or URL and retry.'
 
+function mergeRefusal(p: Pack, task: Row | undefined, wanted: string) {
+  const ref = target(wanted)
+  const held = task && mergeHeldBy(p,task,{repo:ref.repository?.toLowerCase(),number:ref.number})
+  return held ? 'The owner’s request does not cover merging this PR. It names #'+ref.number+', but “'+held+'” reads as a reason not to merge it yet. If that sentence means something else, ask the owner one question naming the PR instead of retrying.' : mergeNotCovered
+}
+
 // Lets toolkit.check give the refusal merge_when_ready would give, without starting a watch or reading GitHub.
 export function mergeRequestRefusal(p: Pack, c: Principal, wanted: string) {
   const ref = target(wanted)
   if (c.ownerMerge && mergeTarget(c.ownerMerge,{repo:ref.repository?.toLowerCase(),number:ref.number})) return
   const task = p.rows('select t.* from segments s join tasks t on s.task=t.id where s.id=? and s.thread=? and t.owner=?',c.run,c.session,c.member)[0]
   const request = task && chatMergeInstruction(p,task)
-  if (!request) return mergeNotCovered
+  if (!request) return mergeRefusal(p,task,wanted)
   if (request.batch) return
   const named = request.explicit ? request.names.map(name=>target(name)) : [singleChatMergeTarget(request)].flatMap(one=>
     one ? [{number:one.number,repository:one.repo}] : [])
   return named.some(one=>one.number===ref.number && (!one.repository || !ref.repository || one.repository.toLowerCase()===ref.repository.toLowerCase()))
-    ? undefined : mergeNotCovered
+    ? undefined : mergeRefusal(p,task,wanted)
 }
 
 function matchesWatch(w: Row, ref: ReturnType<typeof target>) {
@@ -843,7 +849,7 @@ export async function manageWatches(
     access(p,c,'github.pull_request')
     const task = p.one('select t.* from segments s join tasks t on s.task=t.id where s.id=? and s.thread=? and t.owner=?',c.run,c.session,c.member)
     const confirmation = requestChatWatchMerge(p,task,a.target)
-    if (!confirmation) throw new KitError('failed',mergeNotCovered)
+    if (!confirmation) throw new KitError('failed',mergeRefusal(p,task,a.target))
     return {watches:confirmation.ids.map(id=>view(currentWatch(p,id))),truncated:false,confirmation:confirmation.text,
       ...('expectedHead' in confirmation && confirmation.expectedHead ? {expectedHead:confirmation.expectedHead} : {})}
   }

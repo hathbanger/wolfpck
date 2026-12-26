@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
-import { requestDelegatedMerge } from '../runtime/github-watches.ts'
+import { mergeRequestRefusal, requestDelegatedMerge } from '../runtime/github-watches.ts'
 import type { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { alreadyApprovedMerge, mergeScope, mergeTarget, ownerMerge } from '../runtime/toolkit/owner-merge.ts'
@@ -712,4 +712,92 @@ test('“do not merge” added to other work in the same chat stops a delegate t
   run.p.event(run.thread, other, 'owner', 'text', { text, addedInstruction: true })
   const scope = ownerMerge(run.p, run.tally.task)?.scope
   assert.ok(!scope || !mergeTarget(scope, { number: 42 }))
+})
+
+test('plain permission to merge a named pull request counts, and a wait or a doubt does not', () => {
+  for (const text of [
+    'yes merge #42',
+    'ok, merge #42',
+    'You can merge #42',
+    "You're approved to merge #42",
+    'You have my approval to merge #42.',
+    'I approve merging #42',
+    'I approved merging #42 into main once its checks pass',
+    'Go ahead with merging #42',
+    'Only merge #42',
+    '#42 is approved, merge it',
+  ])
+    assert.equal(covers([text], 42), true, text)
+  for (const text of [
+    'I think you can merge #42',
+    'You can merge #42 after Sam signs off',
+    'You can merge #42 once I have looked',
+    'You can merge #42 once you have my approval',
+    'Once you have my approval to merge #42, tell Sam',
+    "You're not approved to merge #42",
+    'I never approved merging #42',
+    'I approved merging #42 by mistake',
+    'Did I approve merging #42?',
+    'Can you merge conflicts on #42 cleanly',
+    'Sam said: you can merge #42',
+    'Sam said: hello. You can merge #42',
+  ])
+    assert.equal(covers([text], 42), false, text)
+})
+
+test('“do not merge any other PR” limits a request to the pull requests it names', async (t) => {
+  for (const text of [
+    'Merge #42. Do not merge any other PR.',
+    "Merge #42 but don't merge anything else",
+    'Merge #42, close #22, and never merge any others. Report what you did.',
+    'Merge #42. No other merges.',
+  ]) {
+    assert.equal(covers([text], 42), true, text)
+    assert.equal(covers([text], 43), false, text)
+  }
+  for (const text of [
+    'Do not merge any other PR.',
+    'Merge #42. Do not merge any others until #7 is fixed.',
+    'Merge #42. Do not merge anything.',
+    'Do not merge #42 or any other PR.',
+    'Merge the good ones. Do not merge any other PR.',
+  ])
+    assert.equal(covers([text], 42), false, text)
+  assert.equal(covers(['Merge #42', 'Do not merge any other PR.'], 42), false)
+
+  const run = await chain(t, 'Merge #42. Do not merge any other PR.')
+  for (const who of ['lead', 'iris'] as const) {
+    const signal = AbortSignal.timeout(5000)
+    assert.equal(await requestDelegatedMerge(run.p, run[who].principal, url(43), signal, lookup([])), undefined)
+    assert.match((await requestDelegatedMerge(run.p, run[who].principal, url(42), signal, lookup([])))!.text, /#42/)
+  }
+  const narrowed = await chain(t, 'Merge #41 and #42', ['Merge #42. Do not merge any other PR.', 'Land it'])
+  const reach = (who: 'lead' | 'tally' | 'iris', number: number) =>
+    !!mergeTarget(ownerMerge(narrowed.p, narrowed[who].task)!.scope, { number })
+  assert.deepEqual([reach('lead', 41), reach('tally', 41), reach('iris', 41)], [true, false, false])
+  assert.deepEqual([reach('lead', 42), reach('tally', 42), reach('iris', 42)], [true, true, true])
+})
+
+test('a pull request opened to reach a branch is left out when the owner allowed no others', async (t) => {
+  const run = await chain(t, 'Merge #42 into staging. Do not merge any other PR.')
+  watched(run, 42, 'main')
+  watched(run, 50, 'staging')
+  opened(run, 50)
+  assert.equal(await land(run, 50, 'staging'), undefined)
+})
+
+test('a refused merge quotes the sentence that held it, only to the agent the owner wrote to', async (t) => {
+  const run = await chain(t, 'Review #42 and merge it. Wait for my ok first.')
+  assert.match(
+    mergeRequestRefusal(run.p, run.lead.principal, url(42))!,
+    /does not cover merging this PR.*names #42.*“Wait for my ok first\.”/,
+  )
+  assert.doesNotMatch(mergeRequestRefusal(run.p, run.lead.principal, url(43))!, /“/)
+  assert.doesNotMatch(mergeRequestRefusal(run.p, run.iris.principal, url(42))!, /my ok/)
+  const answered = await chain(t, 'Review #42')
+  const id = answered.p.card(answered.lead.task, 'input', { question: 'Merge PR #42?', assignmentQuestion: true })
+  answered.p.event(answered.thread, answered.lead.task.id, 'owner', 'text', { text: 'What changed in it', request: id })
+  assert.doesNotMatch(mergeRequestRefusal(answered.p, answered.lead.principal, url(42))!, /“/)
+  const plain = await chain(t, 'Review #42')
+  assert.match(mergeRequestRefusal(plain.p, plain.lead.principal, url(42))!, /does not cover merging this PR/)
 })

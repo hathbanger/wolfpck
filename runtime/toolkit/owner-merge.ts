@@ -7,7 +7,7 @@ import { githubItemLink } from './evidence-url.ts'
 // An owner who asks for work to land has approved the merge. This reads that from the
 // owner's own words and follows every handoff back to them. No card or set phrase.
 type Ref = { repo?: string; number: number }
-type Scope = { open: boolean; refs: Ref[]; held: Ref[]; base?: string; head?: string; approved?: number }
+type Scope = { open: boolean; refs: Ref[]; held: Ref[]; only?: true; base?: string; head?: string; approved?: number }
 export type OwnerMerge = { event: string; lead: Row; scope: Scope }
 
 const landing =
@@ -18,6 +18,14 @@ const outcome =
   /\b(?:push (?:this|it|these|them|that|(?:pr )?#\d+(?:(?:,| and|, and) #\d+)*|the [\w -]{1,40}?) (?:along|through|forward|over the line)|get (?:this|it|these|them|that|(?:pr )?#\d+(?:(?:,| and|, and) #\d+)*|the [\w -]{1,40}?) (?:in|merged|landed|shipped|over the line)|take (?:this|it|these|them) home|bring (?:this|it|these|them|(?:pr )?#\d+) (?:in|home|over the line))(?=\s*(?:$|[.!?,:;]|(?:please|now|today|asap|for me|to main|and|once|when|after|if)\b))/i
 const escorted =
   /\b(?:babysit|shepherd|bring|carry|drive)\b[^.!?\n]{0,60}?\bto (?:a |the )?(?:merge|land|ship)\b(?! (?:conflicts?|commits?|requests?|queues?|state|status|order)\b)/i
+// “You can merge #42” and “I approve merging #42” give permission in so many words. Only the start of a sentence
+// counts, so “I think you can merge it” stays a thought.
+const yesFirst = String.raw`^(?:(?:yes|yep|yeah|yup|sure|ok(?:ay)?|please)[\s,]+)*`
+const permitted = new RegExp(
+  yesFirst +
+    String.raw`(?:(?:i|we)(?:['’]ve| have)?\s+(?:(?:already|just|now)\s+)?approved?\s+(?:merging|landing|shipping|(?:you\s+)?to\s+(?:merge|land|ship))|(?:you(?:['’]re| are)\s+)?(?:approved|cleared)\s+to\s+(?:merge|land|ship)|you\s+(?:can|may)\s+(?:(?:now|go ahead and)\s+)?(?:merge|land|ship)|(?:go ahead with|finish)\s+(?:merging|landing|shipping)|(?:only\s+)?(?:merge|land|ship))\b(?! (?:conflicts?|commits?|requests?|queues?|state|status|order)\b)(?![^.!?\n]*\b(?:by|mistake|accident\w*|wrong\w*)\b)`,
+  'i',
+)
 const undecided =
   /\b(?:safe|ready|whether|able|how|should (?:i|we|it|they)|if (?:i|we) (?:can|should))\b[^.!?\n]{0,30}\b(?:merge|land|ship)\b/i
 const polite = /^(?:please |hey |ok(?:ay)? |\w+, )?(?:(?:can|could|will|would) you|(?:can|could) we please)\b/i
@@ -172,7 +180,11 @@ function asksToLand(text: string) {
     !mergeNothing.test(clause) &&
     !undecided.test(clause) &&
     (!clause.endsWith('?') || polite.test(clause)) &&
-    (landing.test(clause) || asked.test(clause) || outcome.test(clause) || escorted.test(clause))
+    (landing.test(clause) ||
+      permitted.test(clause) ||
+      asked.test(clause) ||
+      outcome.test(clause) ||
+      escorted.test(clause))
   )
 }
 
@@ -232,8 +244,33 @@ function plainNumbers(message: string) {
   return unclearNumber.test(text) ? message : text
 }
 
+// “Merge #42. Do not merge any other PR.” limits the request to #42. It only counts beside a request that names pull
+// requests, and only when nothing follows it, so “don't merge any others until #7 is fixed” still holds everything.
+const limit =
+  /(?:[\s,;—–-]+(?:and|but)|[,;—–])?\s*(?<![\w#])(?:please\s+)?(?:(?:do not|don['’]?t|never)\s+(?:merge|land|ship)\s+(?:any(?:thing|\s+of\s+the)?\s+(?:others?|else)|the\s+(?:others?|rest))|(?:merge|land|ship)\s+nothing\s+else|no\s+other\s+(?:merges|prs?|pull requests?))(?:\s+(?:prs?|pull requests?|ones?))?(?=\s*(?:[.!]+(?:\s|$)|\n|$))/gi
+function limited(text: string) {
+  const rest = text.replace(limit, '')
+  if (rest === text) return
+  const asks = clauses(ownWords(rest)).filter(asksToLand)
+  const refs = asks.flatMap(askedFor)
+  return asks.length && asks.every((clause) => refsIn(clause).length) ? { rest, refs } : undefined
+}
+
+// A sentence that opens with “#42” would lose the number to list-marker cleanup.
+const keepNumber = (text: string) => text.replace(/(^|[.!?]\s+|\n[ \t]*)#(?=[1-9])/g, '$1PR #')
+// “You have my approval to merge #42” gives it. “Once you have my approval” still waits for it.
+const given =
+  /(^|[.!?]\s+|\n[ \t]*)((?:(?:yes|yep|yeah|ok(?:ay)?)[\s,]+)*)you(?:['’]ve| have)(?: got)? (?:my|our) (?:full )?(?:ok(?:ay)?|approval|permission|go[- ]?ahead) to (?=(?:merge|land|ship)\b)/gi
+const normal = (message: string) => keepNumber(plainNumbers(withoutPage(message))).replace(given, '$1$2you can ')
+const holding = (clause: string) => refuses(clause) || (asksToLand(clause) && waitsForSomeone(clause))
+
 export function mergeScope(messages: string[], selected?: { url?: string }): Scope | undefined {
-  const texts = messages.map((message) => plainNumbers(withoutPage(message)))
+  const read = messages.map((message) => {
+    const text = normal(message)
+    const only = limited(text)
+    return { text: only?.rest ?? text, only: !!only }
+  })
+  const texts = read.map(({ text }) => text)
   let scope: Scope | undefined
   const chosen = selected && githubItemLink(selected.url ?? '')
   for (const [index, text] of texts.entries()) {
@@ -241,7 +278,7 @@ export function mergeScope(messages: string[], selected?: { url?: string }): Sco
     const words = ownWords(text)
     const own = new Set(clauses(words))
     const parts = clauses(text)
-    const holds = parts.filter((clause) => refuses(clause) || (asksToLand(clause) && waitsForSomeone(clause)))
+    const holds = parts.filter(holding)
     if (holds.some((clause) => !heldBy(clause).length)) {
       scope = undefined
       continue
@@ -269,6 +306,7 @@ export function mergeScope(messages: string[], selected?: { url?: string }): Sco
         open: !refs.length,
         refs,
         held,
+        ...(read[index].only && { only: true as const }),
         base: bases[0] ?? (repeated ? before.base : undefined),
         head: heads[0],
         approved: index,
@@ -338,7 +376,7 @@ function watchedBase(p: Pack, ref: Ref) {
 // The owner asked for #1 to land on staging, but #1 targets main. A pull request this
 // assignment opened to get it onto staging carries the same approval, for staging only.
 function companions(p: Pack, root: string, scope: Scope): Ref[] {
-  if (!scope.base || scope.open || scope.head) return []
+  if (!scope.base || scope.open || scope.head || scope.only) return []
   const elsewhere = scope.refs.filter((ref) => {
     const base = watchedBase(p, ref)
     return base && base !== scope.base
@@ -520,6 +558,7 @@ function ownerRequest(p: Pack, task: Row, own = typed) {
       position: Number(row.position),
       thread: String(row.thread),
       event: String(row.event),
+      said: withoutPage(String(row.text)),
       // A bare “no” or “don't” sent to working agents takes the request back. On a card it only answers that card.
       text:
         row.question === null
@@ -800,16 +839,47 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
       ),
     )
   }
+  let { refs: named, open, only } = scope
   for (const step of steps) {
     if (requestedReadOnlyScope(step)) return
-    for (const clause of clauses(step).filter(refuses)) {
+    const limits = limited(keepNumber(step))
+    if (limits) {
+      named = open ? limits.refs : named.filter((ref) => limits.refs.some((one) => same(one, ref)))
+      open = false
+      only = true
+    }
+    for (const clause of clauses(limits?.rest ?? step).filter(refuses)) {
       const refs = heldBy(clause)
       if (!refs.length) return
       held.push(...refs)
     }
   }
-  const refs = [...scope.refs, ...companions(p, current.root, scope)]
-  return { event: owner.id, lead: current, scope: { ...scope, refs, held: [...scope.held, ...held] } }
+  const narrowed: Scope = { ...scope, refs: named, open, ...(only && { only }) }
+  const refs = [...named, ...companions(p, current.root, narrowed)]
+  return { event: owner.id, lead: current, scope: { ...narrowed, refs, held: [...scope.held, ...held] } }
+}
+
+// Says which of the owner's sentences kept a pull request they named from being merged, so the agent can ask about
+// that instead of retrying. Only the agent the owner wrote to sees their words.
+export function mergeHeldBy(p: Pack, task: Row, target: Ref) {
+  const request = ownerRequest(p, task)
+  if (!request || request.current.id !== task.id) return
+  const texts: { text: string; said?: string[] }[] = [
+    { text: normal(String(request.owner.text)) },
+    // An answer to a card is read together with its question. Only the owner's own sentences are quoted.
+    ...request.updates.map((update) => ({ text: normal(update.text), said: clauses(normal(update.said)) })),
+    ...request.later.map((row) => ({ text: normal(String(row.text)) })),
+  ]
+  if (!texts.some(({ text }) => refsIn(text).some((ref) => same(ref, target)))) return
+  for (const { text, said } of texts.reverse()) {
+    const clause = clauses(limited(text)?.rest ?? text).find((one) => {
+      const refs = heldBy(one)
+      return holding(one) && (!refs.length || refs.some((ref) => same(ref, target)))
+    })
+    if (!clause) continue
+    if (said && !said.includes(clause)) return
+    return clause.length > 200 ? clause.slice(0, 200) + '…' : clause
+  }
 }
 
 export function ownerMergeGuidance(scope: Scope) {
