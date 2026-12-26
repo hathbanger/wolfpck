@@ -68,10 +68,9 @@ struct WolfpackSettings: View {
                         backButton
                         Spacer(minLength: 4)
                         applyButton
-                        headerButton("Close Settings", icon: "xmark", action: close)
                     }
                     heading
-                        .padding(.leading, page == .settings ? 0 : 10)
+                        .padding(.leading, 10)
                         .padding(.bottom, 8)
                 }
             } else {
@@ -80,11 +79,10 @@ struct WolfpackSettings: View {
                     heading
                     Spacer(minLength: 4)
                     applyButton
-                    headerButton("Close Settings", icon: "xmark", action: close)
                 }
             }
         }
-        .padding(.leading, page == .settings ? 16 : 6)
+        .padding(.leading, 6)
         .padding(.trailing, 6)
         .frame(minHeight: 53)
         .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
@@ -96,9 +94,11 @@ struct WolfpackSettings: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    @ViewBuilder private var backButton: some View {
-        if page != .settings {
-            headerButton("Back to Settings", icon: "chevron.left") {
+    private var backButton: some View {
+        headerButton(page == .settings ? "Close Settings" : "Back to Settings", icon: "chevron.left") {
+            if page == .settings {
+                close()
+            } else {
                 page = .settings
                 confirmsSignOut = false
             }
