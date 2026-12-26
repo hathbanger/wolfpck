@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { dispatchChatRoutine } from '../runtime/chat-routines.ts'
 import { Engine } from '../runtime/engine.ts'
 import { consultationBlock, consultationBrief } from '../runtime/goal-consultation.ts'
 import { Pack } from '../runtime/store.ts'
@@ -55,6 +56,10 @@ for (const [name, extra] of [
   ['an explicit assignment', ''],
   ['independent work by the named teammate', ' Tell Robin to independently confirm the dates.'],
   ['a rule that only protects credentials', ' Do not share credentials or tokens.'],
+  [
+    'a request to leave files alone',
+    ' Tell Robin to branch from main and open pull requests against main. Leave any uncommitted files alone.',
+  ],
 ] as const) {
   test(`${name} reaches the teammate once`, async (t) => {
     const { check, sent, children } = await ownerTurn(t, work + extra)
@@ -69,6 +74,9 @@ for (const [extra, reason] of [
   [' Keep this private.', /Blocked by: wording about private or secret material/],
   [' Do not share credentials with Robin.', /Blocked by: an instruction not to contact/],
   [' Handle this yourself.', /Blocked by: wording that asks for solo work/],
+  [' Leave any uncommitted files alone. Do this alone.', /Blocked by: wording that asks for solo work/],
+  [' Leave any uncommitted files alone. Don’t involve anyone else.', /Blocked by: an instruction not to contact/],
+  [' Leave any uncommitted files alone. Keep this private.', /Blocked by: wording about private or secret material/],
   [' Wait until I approve.', /Blocked by: a condition or approval step/],
 ] as const) {
   test(`“${extra.trim()}” stays blocked and names the cause`, async (t) => {
@@ -90,6 +98,12 @@ test('the allowed wording stays narrow', () => {
     ['Don’t get Robin to independently review it.', 'solo'],
     ['Never assign Robin to independently review it.', 'solo'],
     [work + ' Review the plan independently.', 'solo'],
+    [work + ' Leave Robin alone.', 'solo'],
+    [work + ' Leave Robin and the files alone.', 'solo'],
+    [work + ' Leave it alone.', 'solo'],
+    [work + ' Leave me to edit the files alone.', 'solo'],
+    [work + ' Leave the files and work alone.', 'solo'],
+    [work + ' Edit the files alone.', 'solo'],
     [work + ' Never send secrets to anyone.', 'contact'],
     [work + ' Do not share credentials or the draft.', 'contact'],
     [work + ' Do not tell Robin the password.', 'contact'],
@@ -106,9 +120,62 @@ test('the allowed wording stays narrow', () => {
     'Have Robin independently review it.',
     'Check the dates and get @robin to independently review it.',
     'Assign Robin to independently review it.',
+    work + ' Leave my other local changes alone.',
+    work + ' Leave all of the open pull requests alone.',
   ])
     assert.equal(consultationBlock(text, 'Alder'), undefined, text)
 })
+
+// A scheduled run can only hand off an issue it just looked up, so both runs are refused.
+// Only the one that asks for solo work may be refused for its wording.
+for (const [extra, solo] of [
+  [' Leave any uncommitted files alone.', false],
+  [' Leave any uncommitted files alone. Do this alone.', true],
+] as const) {
+  test(`a scheduled run of “${extra.trim()}” is ${solo ? '' : 'not '}refused as solo work`, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'sharing-routine-'))
+    const p = new Pack(dir, randomUUID(), 'Synthetic')
+    t.after(() => {
+      p.db.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const lead = p.agent('Alder', 'Lead', 'A', binding)
+    const robin = p.one('select owner from threads where id=?', p.agent('Robin', 'Reviewer', 'R', binding)).owner
+    const instruction = work + extra
+    p.message(lead, 'Every five minutes, do this: ' + instruction, true)
+    const results: Result[] = []
+    const calls = [
+      ['routine.chat', { action: 'start', everyMinutes: 5, occurrences: 1, instruction }],
+      ['team.consult', { member: 'Robin', topic: 'review the release notes', focus: 'review', mode: 'assign' }],
+    ] as const
+    const engine = new Engine(
+      new Set([p]),
+      async () => {
+        throw Error('Unexpected broker call')
+      },
+      undefined,
+      {
+        available: () => true,
+        turn: (async (request) => {
+          const id = randomUUID()
+          request.opened(id)
+          request.reserve()
+          const [tool, input] = calls[results.length]!
+          results.push((await request.toolkit!.call(tool, input)) as Result)
+          return { id, text: 'Done.', draft: undefined, usage: undefined, context: undefined, rateLimits: undefined }
+        }) satisfies Codex['turn'],
+      },
+    )
+    await engine.run(p, p.claim()!, new AbortController())
+    assert.equal(results[0]?.outcome, 'ok', results[0]?.summary)
+    p.run('update chat_routines set next_at=?', Date.now() - 1)
+    dispatchChatRoutine(p)
+    await engine.run(p, p.claim()!, new AbortController())
+    assert.equal(results[1]?.outcome, 'denied')
+    assert.equal(/Blocked by: wording that asks for solo work/.test(results[1]!.summary), solo, results[1]!.summary)
+    assert.equal(p.rows('select 1 from tasks where owner=?', robin).length, 0)
+  })
+}
 
 test('a shared room sees only the general refusal', async (t) => {
   const { p } = await ownerTurn(t, work + ' Keep this private.')

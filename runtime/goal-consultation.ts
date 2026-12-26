@@ -104,6 +104,9 @@ function shareableBrief(raw: string, agent: string): { brief?: string; block?: S
   const scope = text
     // The compound describes the exercise, not who may work on it.
     .replace(/\bstand-alone(?= exercise\b)/giu, 'standalone')
+    // "Leave any uncommitted files alone" protects work on disk, not who may do the job.
+    // Only listed objects count, so a person or a bare "leave it alone" stays restricted.
+    .replace(/\bleave\s+(?:(?:any|all|of|the|my|our|your|these|those|this|that|other|existing|uncommitted|untracked|unstaged|staged|unrelated|modified|dirty|local|open)\s+){0,5}(?:files?|changes?|edits?|branch(?:es)?|commits?|worktrees?|checkouts?|director(?:y|ies)|folders?|repos?|repositor(?:y|ies)|prs?|pull requests?|issues?|tests?|code|config|settings|docs)\s+alone\b/giu, '')
     // In a canonical macOS temporary path, "private" is a filesystem prefix.
     // Keep checking the rest of the path and keep the original text for the handoff.
     .replace(/(^|[\s([{=:"'`“‘])\/private(?=\/(?:tmp|var\/tmp|var\/folders\/[\w-]{2}\/[\w-]+\/T)\/)/gmu, '$1')
