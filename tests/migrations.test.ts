@@ -48,6 +48,23 @@ test('a Pack from before babysitting kept notification-only watches can still st
   assert.deepEqual(p.rows('select watch from watch_passive'), [])
 })
 
+test('only repositories a review bot already reviewed keep waiting for that bot', (t) => {
+  const f = fixture(t)
+  f.p.db.exec("delete from schema_migrations where name='repository-review-bots'")
+  const thread = f.p.agent('Triage', 'PR care', 'T', { provider: 'ollama', model: 'fixture' })
+  const owner = f.p.one('select owner from threads where id=?', thread).owner
+  const watch = (repository: string, number: number, reviewers: object) =>
+    f.p.run(`insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+      values(?,?,?,?,?,?,'[]',?,'watching',0,0)`, randomUUID(), owner, thread, repository, number,
+    `https://github.com/${repository}/pull/${number}`, JSON.stringify({ reviewers }))
+  watch('Example/Reviewed', 1, { Sentinel: { open: 0 }, Sentry: { open: null } })
+  watch('example/reviewed', 2, { Sentinel: { open: null }, Sentry: { open: null, pending: true } })
+  watch('example/plain', 3, { Sentinel: { open: null, links: [] }, Sentry: { open: null, links: [] } })
+  const p = f.reopen()
+  assert.deepEqual(p.rows('select repository,reviewers from repository_merge_reviewers').map((row) => ({ ...row })),
+    [{ repository: 'example/reviewed', reviewers: '["Sentinel","Sentry"]' }])
+})
+
 test('a named migration runs once per Pack and survives reopening', (t) => {
   const f = fixture(t)
   let runs = 0

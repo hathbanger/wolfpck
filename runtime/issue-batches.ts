@@ -1098,7 +1098,7 @@ export function serialIssueBatchView(p:Pack):PackSnapshot['serialIssues'] {
     left join issue_batch_preflight g on g.batch=s.batch and g.url=i.url
     left join issue_batch_assists assistant on assistant.batch=s.batch and assistant.url=i.url left join tasks review on review.id=assistant.task
     order by s.rowid desc,i.rowid`).map(item=>({...item,quietTasks:JSON.parse(item.quietTasks),
-      reviewsRequired:issueReviewsRequired(p,item.repository),reviewBots:repositoryReviewBots(p,item.repository,true)}) as PackSnapshot['serialIssues'][number])
+      reviewsRequired:issueReviewsRequired(p,item.repository),reviewBots:repositoryReviewBots(p,item.repository)}) as PackSnapshot['serialIssues'][number])
 }
 
 export function retryIssueBuild(p:Pack,batch:string,url:string,recovery?: {

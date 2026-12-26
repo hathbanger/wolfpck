@@ -15,7 +15,7 @@ import {
 } from '../toolkit/github-repository.ts'
 import { KitError, scrub, type Principal, type Row } from '../toolkit/contracts.ts'
 import { finishHold,finishPolicy } from './pr-finish.ts'
-import { authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueReviewsRequired,repositoryReviewBots,reviewBots,reviewSetupStep,waitForBatchReview,waitForFinishReview } from '../issue-autonomy.ts'
+import { authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueReviewsRequired,repositoryReviewBots,reviewSetupStep,waitForBatchReview,waitForFinishReview } from '../issue-autonomy.ts'
 
 const sha = /^[a-f0-9]{40}$/
 const connections = {
@@ -218,7 +218,7 @@ function asksToHoldMerge(body: unknown) {
   return false
 }
 
-export function mergeBlockers(e: MergeEvidence, target: string, request?: Row, observedReviewers?: WatchReviewers, requiredBots:ReadonlyArray<string>=reviewBots) {
+export function mergeBlockers(e: MergeEvidence, target: string, request?: Row, observedReviewers?: WatchReviewers, requiredBots:ReadonlyArray<string>=[]) {
   const { pr, reviewThreads } = e
   const required = e.requiredChecks
   const blockers: string[] = []
@@ -590,7 +590,7 @@ export async function checkWatchMerge(
     }
     const reviewsRequired = issueReviewsRequired(p,w.repository)
     const blockers = mergeBlockers(e, policy.base, sentinelRequest(p,w.id,e.pr.headRefOid),state.reviewers,
-      reviewsRequired ? repositoryReviewBots(p,w.repository,!!lead || !!finishPolicy(p,w.repository)) : [])
+      reviewsRequired ? repositoryReviewBots(p,w.repository) : [])
     blockers.push(...reviewSetupStep(p,w.repository,blockers,reviewersForHead(e)))
     const queued = () => p.rows(`select r.task from issue_batch_reviews r join tasks t on t.id=r.task
       where r.watch=? and r.head=? and t.state='queued' order by r.task`,w.id,state.head).map(row=>row.task).join(',')

@@ -53,6 +53,19 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create table pr_authors(url text not null collate nocase, member text not null, primary key(url,member)) without rowid')
     },
   },
+  'repository-review-bots': {
+    up(p) {
+      for (const { repository } of p.rows('select distinct lower(repository) repository from github_watches')) {
+        if (p.rows('select 1 from repository_merge_reviewers where repository=? collate nocase', repository).length) continue
+        const reviewed = (bot: string) => p.rows(`select 1 from github_watches where lower(repository)=? and json_valid(snapshot)
+          and (json_extract(snapshot,'$.reviewers.'||?||'.open') is not null
+            or json_extract(snapshot,'$.reviewers.'||?||'.previousReviewAt') is not null
+            or json_extract(snapshot,'$.reviewers.'||?||'.pending')=1) limit 1`, repository, bot, bot, bot).length > 0
+        const bots = ['Sentinel', 'Sentry'].filter(reviewed)
+        if (bots.length) p.run('insert into repository_merge_reviewers values(?,?)', repository, JSON.stringify(bots))
+      }
+    },
+  },
   'restart-interruptions': {
     up(p) {
       p.db.exec(`create table restart_interruptions(task text not null references tasks, epoch integer not null,

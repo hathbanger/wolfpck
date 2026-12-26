@@ -73,9 +73,10 @@ export function migrateIssueBuildWorkflow(p:Pack) {
   p.db.exec('pragma user_version=72')
 }
 
-export function repositoryReviewBots(p:Pack,repository:string,batch=false):ReadonlyArray<ReviewBot> {
-  const saved=p.rows('select reviewers from repository_merge_reviewers where repository=?',repository)[0]
-  return saved ? JSON.parse(saved.reviewers) : batch ? [] : reviewBots
+// A repository waits only for the review bots saved for it.
+export function repositoryReviewBots(p:Pack,repository:string):ReadonlyArray<ReviewBot> {
+  const saved=p.rows('select reviewers from repository_merge_reviewers where repository=? collate nocase',repository)[0]
+  return saved ? JSON.parse(saved.reviewers) : []
 }
 
 // A required bot that never reviewed this PR may not be installed, so say what the owner can do.
@@ -110,7 +111,7 @@ export function setIssueReviewBots(p:Pack,batch:string,bots:ReadonlyArray<Review
     p.run(`insert into repository_merge_reviewers values(?,?) on conflict(repository) do update set reviewers=excluded.reviewers`,
       repository,JSON.stringify(reviewBots.filter(bot=>bots.includes(bot))))
     p.run('update github_watches set next_at=min(next_at,?) where repository=? collate nocase and status=\'watching\'',Date.now(),repository)
-    return repositoryReviewBots(p,repository,true)
+    return repositoryReviewBots(p,repository)
   })
 }
 

@@ -926,6 +926,7 @@ test('a blocked comparison without a dependency waits for changed evidence',asyn
     for (const [index,strategy] of ['repair','repair','repair','compare'].entries()) {
       const task = job()
       assert.equal(task.strategy,strategy)
+      assert.doesNotMatch(task.input,/Sentinel|Sentry/,'this repository uses neither review bot')
       p.run('update tasks set state=? where id=?',index ? 'blocked' : 'completed',task.id)
       recordUnreportedCare(p,task.id,'No dependency reported')
       p.run('update watch_care set next_work=0 where watch=?',w.id)

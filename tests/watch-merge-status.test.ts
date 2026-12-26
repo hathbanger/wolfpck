@@ -55,7 +55,7 @@ function fixture(t: { after: (f: () => void) => void }, reviewBots = false) {
   )
   p.run('insert into watch_care(watch) values(?)', watch)
   p.run('insert into watch_merge(watch,consent,base,detail) values(?,?,?,?)', watch, randomUUID(), 'main', 'Checking')
-  if (!reviewBots) p.run('insert into repository_review_opt_out values(?)', slug)
+  if (reviewBots) p.run('insert into repository_merge_reviewers values(?,?)', slug, '["Sentinel","Sentry"]')
   const evidence: Awaited<ReturnType<typeof readMergeEvidence>> = {
     pr: {
       id: 'p',
@@ -124,6 +124,15 @@ test('the watch status names a missing approval and does not claim success', asy
   assert.match(status.mergeWhenReady?.waitingFor ?? '', /Approval required/)
   assert.doesNotMatch(status.mergeWhenReady.waitingFor, /Merged/)
   assert.equal(f.writes(), 0)
+})
+
+test('a repository with no saved review bots never waits for Sentinel or Sentry', async (t) => {
+  const f = fixture(t)
+  f.evidence.pr.mergeStateStatus = 'BLOCKED'
+  await f.poll()
+  const waiting = (await f.status()).mergeWhenReady?.waitingFor ?? ''
+  assert.match(waiting, /GitHub merge status/)
+  assert.doesNotMatch(waiting, /Sentinel|Sentry/)
 })
 
 test('the watch status names review bots that the merge policy still requires', async (t) => {

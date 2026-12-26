@@ -824,16 +824,16 @@ test('a denied thread hands off once, wakes on new evidence, and keeps the merge
 test('the current Sentinel approval explains the merge hold and takes precedence over an old task note', () => {
   const e=ready()
   e.requiredChecks!.workflowApprovals!.runs=[{name:'Review: Sentinel',approval:true,sentinelReview:true,url:'https://github.com/example/demo/actions/runs/101'}]
-  assert.deepEqual(mergeBlockers(e,base),[])
+  assert.deepEqual(mergeBlockers(e,base,undefined,undefined,['Sentinel','Sentry']),[])
   e.comments=[]
   const message='Sentinel needs workflow approval on GitHub'
-  assert.deepEqual(mergeBlockers(e,base),[message])
+  assert.deepEqual(mergeBlockers(e,base,undefined,undefined,['Sentinel','Sentry']),[message])
   const state={head,baseBranch:base,requiredChecks:e.requiredChecks,reviewers:reviewersForHead(e)}
   const waiting={state:'completed',disposition:'waiting',strategy:'verify_dependency',dependency:'old test output'}
   const w={consent:'yes',merge_head:head,merge_detail:'Checking merge requirements'}
   assert.equal(carePresentation(waiting,w,state,false,'t').summary,message)
   e.requiredChecks!.head='c'.repeat(40)
-  assert.ok(!mergeBlockers(e,base).includes(message))
+  assert.ok(!mergeBlockers(e,base,undefined,undefined,['Sentinel','Sentry']).includes(message))
   assert.equal(carePresentation(waiting,w,state,false,'t').summary,w.merge_detail)
 })
 
@@ -913,7 +913,7 @@ test('a newly observed head retires a queued automatic repair for the previous h
 })
 
 test('merge checks the target branch, resolved conversations and both independent reviewers', () => {
-  assert.deepEqual(mergeBlockers(ready(), base), [])
+  assert.deepEqual(mergeBlockers(ready(),base,undefined,undefined,['Sentinel','Sentry']), [])
   for (const change of [
     (e: ReturnType<typeof ready>) => {
       e.pr.isDraft = true
@@ -964,7 +964,7 @@ test('merge checks the target branch, resolved conversations and both independen
   ] as Array<(e: ReturnType<typeof ready>) => void>) {
     const e = ready()
     change(e)
-    assert.ok(mergeBlockers(e, base).length)
+    assert.ok(mergeBlockers(e,base,undefined,undefined,['Sentinel','Sentry']).length)
   }
   const e = ready()
   e.contexts[1] = {
@@ -972,7 +972,7 @@ test('merge checks the target branch, resolved conversations and both independen
     conclusion: 'NEUTRAL',
     summary: 'Review for commit ' + head + '\n1 comment published',
   }
-  assert.deepEqual(mergeBlockers(e, base), ['1 open Sentry finding'])
+  assert.deepEqual(mergeBlockers(e,base,undefined,undefined,['Sentinel','Sentry']), ['1 open Sentry finding'])
   e.reviewThreads = [
     {
       isResolved: true,
@@ -986,11 +986,16 @@ test('merge checks the target branch, resolved conversations and both independen
       },
     },
   ]
-  assert.deepEqual(mergeBlockers(e, base), [])
+  assert.deepEqual(mergeBlockers(e,base,undefined,undefined,['Sentinel','Sentry']), [])
   e.reviewThreads[0].comments.nodes[0].originalCommit={oid:'d'.repeat(40)}
-  assert.deepEqual(mergeBlockers(e,base),['1 open Sentry finding'])
+  assert.deepEqual(mergeBlockers(e,base,undefined,undefined,['Sentinel','Sentry']),['1 open Sentry finding'])
   e.contexts=e.contexts.filter(r=>r.name!=='Seer Code Review')
   assert.equal(reviewersForHead(e).Sentry.previousFindingsAt,'d'.repeat(40))
+  const plain = ready()
+  plain.comments = []
+  plain.contexts = plain.contexts.filter(check => !['Review: Sentinel','Seer Code Review'].includes(check.name))
+  assert.deepEqual(mergeBlockers(plain, base), [], 'a repository without review bots merges on its own rules')
+  assert.deepEqual(mergeBlockers(plain, base, undefined, undefined, ['Sentinel']), ['Sentinel clearance pending'])
 })
 
 test('a PR description can hold a green pull request without treating quoted examples as a hold', () => {
@@ -1299,7 +1304,7 @@ jobs:
     evidence.comments=[]
     state.requiredChecks={...evidence.requiredChecks,sentinelRunMissing:true}
     evidence.requiredChecks=state.requiredChecks
-    const blockers=()=>mergeBlockers(evidence,base,sentinelRequest(p,w.id,head))
+    const blockers=()=>mergeBlockers(evidence,base,sentinelRequest(p,w.id,head),undefined,['Sentinel','Sentry'])
     assert.match(blockers().join(' '),/waiting for GitHub to start/)
     t.mock.timers.tick(4*60000)
     await check()

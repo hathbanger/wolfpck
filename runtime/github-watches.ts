@@ -1,4 +1,4 @@
-import { finishPolicy,ownerSetsMerge } from './apps/pr-finish.ts'
+import { ownerSetsMerge } from './apps/pr-finish.ts'
 import { assessReviewReady, reviewOnlyWatch, reviewReadyPolicy, reviewReadyWatch } from './apps/watch-review-ready.ts'
 import { projectLookup } from './toolkit/project.ts'
 import { recordManagedPRWait } from './apps/managed-pr-wait.ts'
@@ -8,7 +8,7 @@ import { failedCheck, summarizeChecks } from './apps/pr-observation.ts'
 import { externalEvidenceUrl, githubItemLink } from './toolkit/evidence-url.ts'
 import { asksDecision, carePresentation, careRecord, observeCare, setCare, suspendCare } from './apps/watch-care.ts'
 import { checkWatchMerge, enableWatchMerge, recordMergeRequest, mergeBlockers, readMergeEvidence, recurringReviewFiles, rememberReportFindings, reviewersForHead, type ReportFinding, type WatchReviewers } from './apps/watch-merge.ts'
-import { archiveIssueBatchReviews,authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueBatchHasOtherWork,issueReviewsRequired,repositoryReviewBots, reviewSetupStep } from './issue-autonomy.ts'
+import { archiveIssueBatchReviews,authorizesExistingIssuePR,endedBatchMerge,issueBatchHasOtherWork,issueReviewsRequired,repositoryReviewBots, reviewSetupStep } from './issue-autonomy.ts'
 import { temporaryGithubRead } from './apps/github-read.ts'
 import { approveHeldWorkflows } from './apps/workflow-approval.ts'
 import { repository } from './toolkit/github-repository.ts'
@@ -1324,8 +1324,8 @@ export async function runWatchCheck(
             Sentry.deferredThread=blockedThread.url
         }
         const reviewsRequired = issueReviewsRequired(p,w.repository)
-        const blockers = policy ? mergeBlockers(evidence,policy.base,request,state.reviewers,
-          reviewsRequired ? repositoryReviewBots(p,w.repository,!!batchWatchLead(p,w.id,startingConsent) || !!finishPolicy(p,w.repository)) : []) : []
+        const requiredBots = reviewsRequired ? repositoryReviewBots(p,w.repository) : []
+        const blockers = policy ? mergeBlockers(evidence,policy.base,request,state.reviewers,requiredBots) : []
         blockers.push(...reviewSetupStep(p,w.repository,blockers,state.reviewers ?? {}))
         if (observationOnly && policy) observedMergeStatus = blockers.join(' · ') || (t.observationDuringWork
           ? 'Waiting for the watcher’s current task to finish'
@@ -1343,9 +1343,9 @@ export async function runWatchCheck(
         const required = requiredEntries(state.requiredChecks)
         const reviewPolicy = reviewReady && !state.draft ? reviewReadyPolicy(p) : null
         const refreshes=observationOnly ? [] : await Promise.allSettled([
-          reviewsRequired || reviewPolicy?.postChecks.includes('Review: Sentinel') || required.some(check=>/\bsentinel\b/i.test(check.name))
+          requiredBots.includes('Sentinel') || reviewPolicy?.postChecks.includes('Review: Sentinel') || required.some(check=>/\bsentinel\b/i.test(check.name))
             ? requestSentinelReview(p,c,w,state,evidence.pr,signal) : undefined,
-          reviewsRequired || reviewPolicy?.postChecks.includes('Seer Code Review') || required.some(check=>/\b(?:sentry|seer)\b/i.test(check.name))
+          requiredBots.includes('Sentry') || reviewPolicy?.postChecks.includes('Seer Code Review') || required.some(check=>/\b(?:sentry|seer)\b/i.test(check.name))
             ? requestSentryReview(p,c,w,state,evidence.pr,evidence.comments,signal,{resolvedRevisions:reviewAfterFix}) : undefined,
         ])
         signal.throwIfAborted()
