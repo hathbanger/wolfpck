@@ -1,5 +1,75 @@
 # wolfpack-desktop
 
+## 0.4.0
+
+### Minor Changes
+
+- bccc89b: In a group Build whose homebase is a git repository, each member now builds in their own git worktree under `.worktrees/`, and the checkpoint merges their branches. If a worktree cannot be created, the chat names the command and the reason.
+- 061b1b2: Type / in a chat to pick a skill or extension command.
+- c29b8a3: Pull requests no longer pile up. Turn on **Finish pull requests automatically** in Edit Pack, and a pull request for work you asked for is watched, fixed and merged once its checks pass. Sensitive code gets a teammate's review first. Agents are also pointed to an open pull request on the same problem instead of opening another.
+- 9301333: Agents searching Pack memory with several words now find notes that contain any of them, best match first. Before, a note had to contain the exact phrase.
+- 22ff810: Ask a Pack Alpha to add one named member, such as “Add Muse please”, and it adds that member to the Pack without a new Den. Agents still need a recorded capacity shortage to recruit on their own.
+- e9965e2: Extensions can run agents' tests and type checks on another computer. If that computer is starting, busy or unreachable, the check runs here as before.
+- 1278c97: The Pack Alpha or Chief of Staff can preview waiting tool-denial flags in groups before opening therapy. The preview says which look like missing access, which look like a tool used the wrong way, and which need a person to read them. It changes nothing.
+- 681f37a: When an agent hands off work from your private Watering Hole message, the teammate now sees who owns it, which decisions they can make and the checks that finish it. They answer each check as Met, with evidence, or Still open.
+- 0841ff6: The Watering Hole web room is now full screen. Tap the wolf for views, work and people; tap a message for its actions.
+- 2592710: Ask your agents about any web page with Wolfpack for Chrome. Share a page, a selection, a picture or something you point at, and put the reply back into the page. Get it and connect it from App Settings → General → Chrome.
+
+### Patch Changes
+
+- d282e60: Answers get through more reliably: iPhone sends an answer again when the connection drops, repeating a saved answer is safe, and `wolfpackctl answer` lists every question a chat is waiting on, even while the server prepares an update. Enabling an extension for one Pack no longer turns it back on for the whole server.
+- 4b6f8c7: When an agent is refused permission to assign work and assigns nothing, the request now ends blocked, not completed, and says which action was refused. `wolfpackctl chat --wait` exits with an error for blocked requests.
+- 26d590c: Each turn of a group Build now gets its own model request allowance, so building no longer stops right after planning or after a model switch. When a budget does run out, the chat says which one, its limit and how to continue.
+- 33bda6d: A group Build no longer stops when one turn uses up its tool calls. Each Build turn has its own tool-call allowance, and the chat names the limit when a turn reaches it. When a teammate's work uses up a job's tool calls, the lead's chat shows one Continue notice, and one question can still reach you.
+- 0c587ea: The bundled `wolfpack` command now uses the server your LaunchAgent runs. If that server is down, the error names another one that is running.
+- de35f50: Command Center now uses the whole window beside the Packs column instead of keeping one Pack's sidebar open. Going back to a Pack restores its sidebar, the page you left and any unsent message.
+- f7c3c60: Settings is easier to read: the title comes first, sections sit in a sidebar (or wrapped rows in a narrow window), and first-run setup has its own Setup section under General.
+- 037d72a: The iPhone question card is more compact, and the pull requests and issues it mentions link to GitHub.
+- On iPhone, **Answer previews** changes only after your server confirms the new choice. Until then Settings shows that it is waiting, with **Retry push setup** to try again.
+- 3d8cad9: A lead woken by a teammate's reply can send the next handoff for your original request instead of saying it needs the request again.
+- Clear the deck shows the question from the agent that is actually waiting for you. A leftover question from work that already finished no longer takes its place.
+- 62499c3: On iPhone, long-press a message that failed to send or needs a recipient to delete it. The actions menu on a sent message says it can't be deleted.
+- 3e72d94: Results of work you hand to Workshop now open from Dexter's chat on iPhone and other paired devices. Long results keep a short summary above their Page link, and a message you type to an agent runs before hand-offs and automated work already in its queue.
+- f6afc58: Long preferences now wrap inside the dossier update card instead of running past its edge.
+- 5bc7aee: Drag Packs in the left rail to put them in your own order. The order is kept when you reopen the app.
+- 4793afb: `wolfpackctl chat --wait`, `snapshot` and `trace` print a long reply in full instead of only its Wolfpack Page link, with a command that prints the Page.
+- 9bd5518: Handoffs written in the lead's own words no longer put a different quote from your message into the teammate's task. A bare yes, a misquote of your request, or a brief that cannot be shared is refused with a reason.
+- 84140bc: iPhone builds show the version and build number they were made with, and the docs cover slash commands and installing on your own iPhone.
+- 490a658: On iPhone, the ask section at the bottom of an owner-only Page no longer covers the end of the report.
+- 98fd959: On iPhone, tapping a Pack card opens that Pack's page, and you can change the Pack icon there.
+- fbb4855: On iPhone, type / at the start of a message to pick a skill or extension command for that chat.
+- 1a6cc11: When Latch clears a block, the agent now tries the job again by itself. If Workshop engineering has to fix it, the agent tries once more after Wolfpack updates. Latch also says plainly what is wrong, who has it and whether the agent will retry. An agent that stopped its own PR watch can turn an approved merge back on.
+- d8a3241: A long error from a tool, such as a GitHub failure, no longer stops the whole job. The agent sees the error and can carry on.
+- d070af0: Answering "Yes, merge PRs #1, #2 and #3 into dev" now approves each pull request you listed instead of being read as a no. An agent that checks first whether it may merge gets the same answer as when it tries.
+- f1a66d9: When a request can’t be handed to a teammate, the refusal now says what kind of wording stopped it and how to ask again. Asking a named teammate to work independently, or adding “Do not share credentials.”, no longer blocks the handoff.
+- 6ec8045: Ask an agent to “send our 12-hour report to Finch on Slack” and it sends the report to Finch. Before, it took the words describing the report as part of the name and asked what you wanted to say.
+- 96f1da4: Babysitting and "merge when ready" work again in Packs created before today's update. A backlog run now says why it could not queue a pull request for merge.
+- c5c3714: When tools are switched off in a Pack, its Alpha can show you one card that lists them, with one button that opens them all and picks the work back up.
+- 68671fa: When you answer an agent's question with a merge and a teammate review in one sentence, Wolfpack now acts on exactly the pull requests, branch and teammate you named. A merge waiting on a Sentinel or Sentry review that never started now says what you can do about it.
+- ebc4b74: Your yes or directive now counts across chats: it follows the work through up to 12 handoffs, including from Chief, and each agent along the way can use the command line for it. Any limit you put on changes still stops those commands at every step. Latch can look at any agent or tool while working a permission case, and can fix more than one tool that an agent was really refused. Changes you did not ask for are still refused.
+- 9c2cdff: When you open one of your sign-in Wolfpages, its Ask panel links to the people waiting to read that page, so you can check each account and approve or decline it. Asking in the panel to let someone in points you there. The chat itself never grants access.
+- 5582d3d: When a permission case is blocked, the message in your Alpha's chat now names the blocked action, the reason, whether the affected task continued, and what to do next.
+- 0fa5ab2: Asking an agent to merge a pull request by its plain number, such as "merge 15487 to staging", now approves only that pull request. An approved merge also turns on when a teammate is already looking after the pull request.
+- 1e9e6fe: Requests such as "we gotta work on this" are no longer read as news about a person, so the agent no longer gets told to save a contact fact instead of just doing the request.
+- a5f3b8d: The quick-chat avatar is back in the bottom-right corner. Drop a photo on it to open the chat on the right with the photo uploading; nothing is sent until you press Send.
+- c2c7496: The quick-chat avatar now has its own space beside the page, so it no longer sits on top of cards or text in the corner.
+- 01d3025: The quick-chat avatar now opens a full-height panel on the right, with the page moved over beside it. Text typed there is kept when you close the panel or open a dialog, and nothing is sent until you press Send.
+- 94f4a9c: Page links in results handed back from Workshop now open in the chat on desktop. When a Page can't be opened, the message says it is unavailable.
+- 0f15979: Asking an agent about a merge-when-ready watch now shows what it is waiting for, such as a running check or a missing approval. A watch that stops itself says why in the chat status.
+- dfceb39: On iPhone, **Chats** shows a Working label beside an agent in **Recent**, pinned chats and search while it is running a reply or task.
+- cb55508: Pull requests no longer wait for Sentinel or Sentry unless that repository uses them. Agents follow each repository's own testing rules and skip extra test drills on ordinary changes.
+- d73d784: A finished pull request can merge by itself when you asked for the fix with a screenshot and a few words, such as "third button". The agent in that chat rereads what you said and decides whether it asked for this change. "Ship it to production" no longer counts as a branch name.
+- a1ebd5b: Teammates on builds, pull request watches and consults are now told up front what that job cannot use, instead of finding out when a call is refused. A handoff that asks for a homebase check the recipient cannot run is returned with the route that works. Permissions are unchanged.
+- 507615e: Before you approve a Pack setup plan, it now lists the models and subscriptions the crew may use, says cost and payer are unknown, and notes that usage limits may apply.
+- af9d5f0: The Pack setup room now shows when your agent has not finished reviewing the plan. A closed room tells that agent why it closed and, after approval, which Pack to send late notes to.
+- 8046748: The Councils and Den headers in the sidebar now show their icons to the left of their names.
+- f77ff97: Choosing a skill or extension command with `/` now runs it. Short messages were answered before the agent could load the skill.
+- 7774775: On iPhone, tapping a stopped assignment under **Chats → Packs** opens the chat where it stopped, not at an older unread message.
+- b3fffc8: Agents see the length and key rules before they post a swarm finding, a key like `Q9` is accepted as `q9`, and a refused input names the format.
+- 25681c3: When a model plan runs out, a teammate who has not started yet now moves to its backup model even while another teammate on the same request is still working.
+- 34d5670: A pull request with unticked boxes under "Before marking ready" or "Before merging" no longer merges by itself.
+- 305bf20: When a Playwright WebKit launch fails or the browser closes before its first page in an agent command, Wolfpack now names the failed step and marks the check unverified, even if the script exits successfully.
+
 ## 0.3.0
 
 ### Minor Changes
