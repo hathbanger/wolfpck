@@ -119,11 +119,42 @@
   color: var(--ink);
   font-size: 16px;
 }
-.server-code-input {
+.server-code {
+  position: relative;
+  display: block;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
-  letter-spacing: .12em;
-  text-transform: uppercase;
+}
+.server-connection input.server-code-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+}
+.server-code-boxes {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  pointer-events: none;
+}
+.server-code-box {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface, transparent);
+  color: var(--ink);
+  font-size: 18px;
+}
+.server-code-box.active {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.server-code-dash {
+  color: var(--quiet);
 }
 .server-repair {
   padding-top: .25rem;

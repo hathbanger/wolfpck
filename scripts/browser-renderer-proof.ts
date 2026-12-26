@@ -108,10 +108,9 @@ try {
 
     const code = cli('pair').match(/Pairing code: ([A-Z0-9-]+)/)?.[1]
     assert.ok(code)
-    await page.getByLabel('Pairing code').fill(code)
     const paired = page.waitForResponse(r => r.url() === origin + '/v1/pair' && r.ok())
     const stream = page.waitForResponse(r => r.url() === origin + '/v1/events' && r.ok())
-    await page.getByRole('button', { name: 'Pair server', exact: true }).click()
+    await page.getByLabel('Pairing code').fill(code)
     const deviceId = (await (await paired).json()).id as string
     await stream
     const chat = page.getByRole('button', { name: 'Chat with DATBOI', exact: true })

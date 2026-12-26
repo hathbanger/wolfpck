@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { PairingCodeInput } from './PairingCodeInput'
 import { api, browser } from './api'
 import { passkeyAddress, passkeysAvailable } from './browser-session'
 import { Button } from './Button'
@@ -101,18 +102,24 @@ export function ServerConnection() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [added, setAdded] = useState('')
+  const pairing = useRef(false)
+  const addressInput = useRef<HTMLInputElement>(null)
   if (!api.connectionStatus) return null
   async function submit(action: () => Promise<void>) {
     setBusy(true)
     setError('')
-    setCode('')
     try { await action() }
     catch (err) { setError((err as Error).message) }
-    finally { setBusy(false) }
+    finally { setCode(''); setBusy(false) }
+  }
+  function pairWith(value: string) {
+    if (pairing.current) return
+    pairing.current = true
+    void submit(() => api.pairServer!(browser ? location.origin : address, value)).finally(() => { pairing.current = false })
   }
   function pair(e: FormEvent) {
     e.preventDefault()
-    void submit(() => api.pairServer!(browser ? location.origin : address, code.trim().toUpperCase()))
+    pairWith(code)
   }
 
   const pairForm = (
@@ -124,6 +131,7 @@ export function ServerConnection() {
         <label>
           Server URL
           <input
+            ref={addressInput}
             required
             autoComplete="off"
             type="url"
@@ -136,20 +144,11 @@ export function ServerConnection() {
       )}
       <label>
         Pairing code
-        <input
-          className="server-code-input"
-          required
-          autoComplete="one-time-code"
-          autoCapitalize="characters"
-          autoCorrect="off"
-          spellCheck={false}
-          type="text"
-          inputMode="text"
-          placeholder="ABCD-1234"
-          maxLength={9}
+        <PairingCodeInput
           value={code}
-          onChange={e => setCode(e.target.value.toUpperCase())}
-          disabled={busy}
+          busy={busy}
+          onChange={setCode}
+          onComplete={next => { if (browser || addressInput.current?.checkValidity()) pairWith(next) }}
         />
       </label>
       <Button type="submit" variant="default" disabled={busy}>Pair server</Button>

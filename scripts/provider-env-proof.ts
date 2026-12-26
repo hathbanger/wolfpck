@@ -54,7 +54,6 @@ try {
     assert.equal(response.status, 200)
     if (native) await page.getByLabel('Server URL').fill(origin)
     await page.getByLabel('Pairing code').fill((await response.json()).code)
-    await page.getByRole('button', { name: 'Pair server', exact: true }).click()
     await page.getByRole('button', { name: 'Chat with DATBOI', exact: true }).click()
     return page.locator('.env-keys')
   }

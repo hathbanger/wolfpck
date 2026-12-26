@@ -95,7 +95,6 @@ try {
     const code = cli('pair').match(/Pairing code: ([A-Z0-9-]+)/)?.[1]
     assert.ok(code)
     await page.getByLabel('Pairing code').fill(code)
-    await page.getByRole('button', { name: 'Pair server', exact: true }).click()
     const chat = page.getByRole('button', { name: 'Chat with ' + agent.name, exact: true })
     await chat.click()
     report.idle = await window(page, 10_000)
