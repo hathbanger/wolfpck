@@ -199,7 +199,7 @@ test('a permission blocker stays private when the Alpha reopens the case in owne
   assert.equal((report.data as Row).blocker,note)
   const status=await call(pack,owner.principal,{action:'status',case:item.case})
   const publicStatus=(status.data as Row).cases[0].blocker
-  assert.match(publicStatus,/Inspection only/)
+  assert.match(publicStatus,/I only looked, so nothing changed/)
   assert.doesNotMatch(JSON.stringify(status.data),/Internal fixture/)
   const again=await call(pack,owner.principal,{action:'request'})
   assert.equal((again.data as Row).blocker,publicStatus)
@@ -221,8 +221,8 @@ test('Latch reports one receipt-based status per blocker to the original Slack t
   const scopes=new Map<string,Parameters<typeof slackChannelMessage>[1]>()
   try {
     for (const [mode,ts,status] of [
-      ['inspect','120.456','Latch · Blocked action: not recorded. Reason: not recorded. Whether the affected task continued is not recorded. Inspection only. If you want it fixed, ask the Workshop Alpha to assign it. Otherwise no action is needed. No retry message was sent.'],
-      ['repair','130.456','Latch · Blocked action: not recorded. Reason: not recorded. Whether the affected task continued is not recorded. The permission case is blocked. Your next step: ask Latch to review what still blocks it. No retry message was sent.'],
+      ['inspect','120.456','Latch · I couldn’t tell which tool was blocked. I only looked, so nothing changed and nobody is fixing it. If you want it fixed, ask the Workshop Alpha to assign it.'],
+      ['repair','130.456','Latch · I couldn’t tell which tool was blocked. It’s still blocked and nobody is fixing it yet. Ask me to look again.'],
     ]) {
       const scope={team:config.team,thread:alpha,channel:channel.id,root:ts,app:channel.app,user:'UOWNER'}
       const incoming={...scope,ts,text:'Fix the blocked tool permission.'}

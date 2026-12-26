@@ -502,6 +502,12 @@ function singleChatMergeTarget(instruction: ChatMergeInstruction) {
   return {number,repo:ref?.repo ?? attached?.repo ?? null,base:command[2]}
 }
 
+// An agent that stopped its own watch, and so its merge, may turn both back on for the same request.
+// A stop by the owner, or one another request asked for, is final. Any later change to the watch ends this.
+function agentStopped(p: Pack, w: Row, root: string) {
+  return w.status==='stopped' && p.rows('select 1 from watch_agent_stops where watch=? and generation=? and root=?',w.id,w.generation,root).length>0
+}
+
 function personalMergeWatches(p: Pack, task: Row, number: number, repo: string | null) {
   return p.rows(`select * from github_watches w where ((thread=? and member=?) or (status='watching' and exists(select 1 from watch_subscribers u where u.watch=w.id and u.thread=?))) and number=?
     and (? is null or repository=? collate nocase) and status!='consolidated'`,task.thread,task.owner,task.thread,number,repo,repo)
@@ -559,7 +565,13 @@ export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSi
   const watched = confirmWatchedChatMerge(p,task,request)
   if (watched) return watched
   const ref = singleChatMergeTarget(request)
-  if (!ref || personalMergeWatches(p,task,ref.number,ref.repo).length) return
+  if (!ref) return
+  const own = personalMergeWatches(p,task,ref.number,ref.repo)
+  const restart = own.length===1 && own[0].member===task.owner && agentStopped(p,own[0],task.root) ? own[0] : undefined
+  if (!restart && own.length===1 && ['stopped','paused'].includes(own[0].status))
+    throw new KitError('failed','The owner did approve this merge, but the watch on PR #'+ref.number+' is '+own[0].status+
+      ', so merging is off. Ask the owner whether to turn it back on.')
+  if (own.length && !restart) return
 
   const homebase = storedWorkspace(p).homebase
   const c = ownerPrincipal(p,task.owner)
@@ -596,7 +608,7 @@ export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSi
       throw new KitError('failed','GitHub did not verify the identity and revision of this pull request.')
     if (request.head && state.head.toLowerCase() !== request.head)
       throw new KitError('stale','PR #'+number+(state.state === 'MERGED' ? ' was merged at ' : ' is at ')+state.head.slice(0,12)+', not '+request.head.slice(0,12)+' from the merge instruction. Recheck the PR and ask the owner to confirm the current head.')
-    if (personalMergeWatches(p,task,number,verified.repo).length)
+    if (personalMergeWatches(p,task,number,verified.repo).some(w=>w.id!==restart?.id || !agentStopped(p,w,task.root)))
       throw new KitError('stale','A watch was configured while GitHub was checked. Recheck its current merge setting.')
     return current
   },guard,Date.now(),resources,(watch, state) => p.tx(() => {
@@ -633,6 +645,8 @@ export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSi
   }))
   guard()
   if (transferred) return transferred
+  // The old receipt says merging was turned off since. This request turns it back on.
+  if (restart) p.run('delete from watch_events where watch=? and stamp=?',restart.id,'owner-merge:'+request.ownerEvent)
   const confirmation = confirmWatchedChatMerge(p,task,request)
   if (!confirmation) throw new KitError('stale','The PR watch changed before merge when ready could be enabled.')
   return confirmation
@@ -927,7 +941,11 @@ export async function manageWatches(
       )
     if (matches.length){
       const row=matches[0]
-      if(a.action==='stop')stopWatch(p,row.id)
+      if(a.action==='stop'){
+        const merging = c.actor==='agent' && p.rows('select 1 from watch_merge where watch=?',row.id).length>0
+        stopWatch(p,row.id)
+        if (merging) p.run('insert or replace into watch_agent_stops select id,generation,? from github_watches where id=?',c.root,row.id)
+      }
       else if(a.action==='pause'||a.action==='resume'){
         if(!['MERGED','CLOSED'].includes(JSON.parse(row.snapshot).state))
           p.tx(() => changeWatchPause(p,row.id,a.action==='pause',now))

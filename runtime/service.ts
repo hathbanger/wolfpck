@@ -36,6 +36,8 @@ import { dispatchMemoryReviews } from './workshop/memory-reviews.ts'
 import { dispatchAutonomy } from './workshop/autonomy.ts'
 import { syncImpactReports } from './workshop/impact-reports.ts'
 import { syncOwnerHandoffs } from './workshop/owner-handoffs.ts'
+import { resumeUnblockedJobs } from './workshop/permissions-cases.ts'
+import { buildInfo } from './version.ts'
 import { dispatchSkillScout } from './workshop/skill-scout.ts'
 import { DependencyWatches } from './workshop/dependency-watches.ts'
 import { HomebaseAudits, auditorThread, installHomebaseAuditor } from './workshop/homebase-audit.ts'
@@ -911,6 +913,8 @@ const indexTimer = setInterval(() => {
   if (workshop) {
     try { syncOwnerHandoffs(workshop) }
     catch (error) { console.error('Workshop owner hand-offs:', error instanceof Error ? error.message : 'unexpected error') }
+    try { resumeUnblockedJobs(workshop, buildInfo().commit) }
+    catch (error) { console.error('Latch retries:', error instanceof Error ? error.message : 'unexpected error') }
     try { dispatchMemoryReviews(workshop, packs) }
     catch (error) { console.error('Workshop memory scheduler:', error instanceof Error ? error.message : 'unexpected error') }
     try { dispatchAutonomy(workshop,packs);dispatchSkillScout(workshop) }

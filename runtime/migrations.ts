@@ -73,6 +73,11 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('alter table kit_sources add column birth text')
     },
   },
+  'watch-agent-stops': {
+    up(p) {
+      p.db.exec('create table watch_agent_stops(watch text primary key, generation integer not null, root text not null)')
+    },
+  },
   'watch-passive': {
     up(p) {
       // Packs created on 24 December already have it from the numbered ladder.

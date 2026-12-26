@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
-import { manageWatches, requestDelegatedMerge } from '../runtime/github-watches.ts'
+import { manageWatches, requestDelegatedMerge, stopWatch } from '../runtime/github-watches.ts'
 import { agentPrincipal, invoke, ownerPrincipal } from '../runtime/toolkit/host.ts'
 import { mergeScope, mergeTarget, ownerMerge } from '../runtime/toolkit/owner-merge.ts'
 import { tempPack } from './fixtures/pack.ts'
@@ -248,4 +248,35 @@ test('a withdrawn request, or a later message that does not ask for the merge, t
   assert.equal(await ask(f, f.start('try again').principal()), undefined)
   assert.equal(f.merges(), 0)
   assert.match(String((await ask(f))?.text), /Merge when ready is on/)
+})
+
+test('an agent can turn an approved merge back on after stopping its own watch, but not after the owner stops it', async (t) => {
+  const setup = async () => {
+    const f = assignment(t, plainRequest)
+    const ask = (principal = f.work.principal()) =>
+      requestDelegatedMerge(f.p, principal, url(15487), AbortSignal.timeout(5000), lookup('staging'))
+    assert.match(String((await ask())?.text), /Merge when ready is on/)
+    const stop = (principal: Parameters<typeof invoke>[1]) =>
+      invoke(f.p, principal, 'github.watch', { action: 'stop', target: url(15487) })
+    return { ...f, ask, stop }
+  }
+  const agent = await setup()
+  const stopped = await agent.stop(agent.work.principal())
+  assert.equal(stopped.outcome, 'ok', stopped.summary)
+  assert.equal(agent.merges(), 0)
+  assert.match(String((await agent.ask())?.text), /Merge when ready is on for .*#15487.* into `staging`/)
+  assert.equal(agent.merges(), 1)
+
+  const owner = await setup()
+  stopWatch(owner.p, owner.p.one('select id from github_watches').id)
+  await assert.rejects(owner.ask(), /owner did approve this merge, but the watch on PR #15487 is stopped/)
+  assert.equal(owner.merges(), 0)
+
+  // The owner asked for this stop in another message, so the earlier approval stays off.
+  const asked = await setup()
+  const other = asked.start('please stop all pr watches')
+  const later = await asked.stop(other.principal())
+  assert.equal(later.outcome, 'ok', later.summary)
+  await assert.rejects(asked.ask(), /is stopped/)
+  assert.equal(asked.merges(), 0)
 })
