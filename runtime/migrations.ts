@@ -21,6 +21,26 @@ export const migrations: Record<string, Migration> = {
         project text not null, result text not null check(result in ('passed','failed','unverified')), files text)`)
     },
   },
+  // The primary key held a second copy of every row. This keeps the same rows once.
+  'compact-access-lineage': {
+    up(p) {
+      // The old table accepted empty values. Such a Pack keeps its table as it is, so no row is lost and it still opens.
+      if (p.rows('select 1 from kit_exposure where context is null or member is null or resource is null limit 1').length) return
+      p.db.exec(`create table kit_exposure_compact(context text not null, member text not null, resource text not null, epoch integer not null,
+        primary key(context,member,resource,epoch)) without rowid`)
+      p.db.exec('insert into kit_exposure_compact select context,member,resource,epoch from kit_exposure order by context,member,resource,epoch')
+      const count = (table: string) => p.one(`select count(*) n from ${table}`).n
+      if (count('kit_exposure') !== count('kit_exposure_compact')) throw Error('Access lineage could not be copied')
+      p.db.exec('drop table kit_exposure')
+      // Views and triggers already name kit_exposure, so the rename must leave them as they are.
+      p.db.exec('pragma legacy_alter_table=on')
+      try {
+        p.db.exec('alter table kit_exposure_compact rename to kit_exposure')
+      } finally {
+        p.db.exec('pragma legacy_alter_table=off')
+      }
+    },
+  },
   'conversation-owner-summaries': {
     up(p) {
       p.db.exec(ownerSummarySchema)

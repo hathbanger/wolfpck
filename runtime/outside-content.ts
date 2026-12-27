@@ -131,7 +131,8 @@ export function observeCall(
   const { id, tool, input, outcome, refs, plugin, guest, at = Date.now() } = call
   if (!['ok', 'partial', 'unknown'].includes(outcome)) return
   const task = p.rows('select task from segments where id=?', run)[0]?.task
-  if (!task) return
+  // A poll only compares states. The work it wakes records what it reads itself.
+  if (!task || p.rows('select 1 from github_watch_checks where task=?', task).length) return
   if (guest) recordOutside(p, task, 'guest', 'conversation', at)
   const effect = effectOf(tool, input)
   if (effect)

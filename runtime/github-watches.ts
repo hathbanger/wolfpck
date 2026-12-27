@@ -1163,19 +1163,31 @@ function referenced(p: Pack, refs: Row[], ids: string[]) {
       used.add(row.id)
   return used
 }
+// Where the last sweep stopped, so polls that must stay never hide the ones behind them.
+const pollCursor = new WeakMap<Pack, number>()
+// A running or paused watch keeps its latest checks for its own history. One that ended keeps the last.
+// Signal receipts store a check's id as plain text. They stay, and nothing reads the check through them.
 export function prunePollTasks(p: Pack, keep = 20, limit = 25) {
-  const candidates = p.rows(`with ranked as (select task,row_number() over (partition by watch order by rowid desc) n from github_watch_checks)
-    select t.id,t.root from ranked k join tasks t on t.id=k.task
-    where k.n>? and t.state in ('completed','failed','cancelled') limit ?`,keep,limit)
+  const after = pollCursor.get(p) ?? 0
+  const candidates = p.rows(`with ranked as (select rowid seq,task,watch,row_number() over (partition by watch order by rowid desc) n from github_watch_checks)
+    select k.seq,t.id,t.root from ranked k join tasks t on t.id=k.task join github_watches w on w.id=k.watch
+    where k.seq>? and k.n>case when w.status in ('watching','paused') then ? else 1 end and t.state in ('completed','failed','cancelled')
+    order by k.seq limit ?`,after,keep,limit)
+  if (candidates.length < limit) pollCursor.delete(p)
+  else pollCursor.set(p, candidates.at(-1)!.seq)
   if (!candidates.length) return 0
-  const blocked = referenced(p, referencing(p,'tasks',['github_watch_checks','segments']), candidates.map(t => t.id))
+  // What a poll read is recorded for the work it leads to. Its own copy goes with it. So does the note of which model ran it.
+  const blocked = referenced(p, referencing(p,'tasks',['github_watch_checks','segments','outside_content','subscription_recovery_tasks']), candidates.map(t => t.id))
   const segments = p.rows('select id,task from segments where task in (select value from json_each(?))', JSON.stringify(candidates.map(t => t.id)))
   const usedSegments = referenced(p, referencing(p,'segments',[]), segments.map(s => s.id))
   for (const s of segments) if (usedSegments.has(s.id)) blocked.add(s.task)
   const stale = candidates.filter(t => !blocked.has(t.id))
   if (!stale.length) return 0
   const ids = JSON.stringify(stale.map(t => t.id))
-  for (const table of ['segments','github_watch_checks','watch_attempts'])
+  // Access lineage of a deleted run protects nothing. Lineage of its tool calls stays with those receipts.
+  p.run(`delete from kit_exposure where context in (select value from json_each(?1) union all
+    select id from segments where task in (select value from json_each(?1)))`, ids)
+  for (const table of ['segments','github_watch_checks','watch_attempts','watch_wake_checks','outside_content'])
     p.run(`delete from ${table} where task in (select value from json_each(?))`, ids)
   p.run('delete from tasks where id in (select value from json_each(?))', ids)
   const roots = p.rows(`select r.id from roots r where r.id in (select value from json_each(?)) and r.objective like 'Check GitHub #%'
@@ -1185,6 +1197,13 @@ export function prunePollTasks(p: Pack, keep = 20, limit = 25) {
     usedRoots.add(r.v)
   p.run('delete from roots where id in (select value from json_each(?))', JSON.stringify(roots.filter(r => !usedRoots.has(r))))
   return stale.length
+}
+const pollSweeps = new WeakMap<Pack, number>()
+/** Clears finished polls even when no watch is running to do it. */
+export function sweepPollTasks(p: Pack, now = Date.now()) {
+  if (now - (pollSweeps.get(p) ?? 0) < 60000) return 0
+  pollSweeps.set(p, now)
+  return p.tx(() => prunePollTasks(p, 20, 100))
 }
 // Spread periodic reads over the hour if the Pack requests more than its shared budget.
 // Approved merges share their own checks, so a Pack with many watches does not leave one waiting for hours.
