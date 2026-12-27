@@ -618,12 +618,13 @@ export function applyTaskAmendment(p: Pack, update: TaskAmendment) {
 }
 
 // A retryable failure is terminal for the worker. Only an explicit dismissal
-// of that exact attempt can retire it. A late stop must never retire new work.
+// of that exact attempt can retire it, along with the stopped follow-ups to the
+// same request. A late stop must never retire new work.
 export function cancelFailedAssignment(p: Pack, thread: string, id: string, epoch: number, state: 'blocked' | 'interrupted') {
   const task = p.rows(`select t.root from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread
     where t.id=? and t.thread=? and t.epoch=? and t.state=? and t.parent is null and r.cancelled=0
     and not exists(select 1 from tasks other where other.root=t.root and other.id!=t.id
-      and (other.parent is null or other.state not in ('completed','cancelled','blocked','interrupted','failed')))`,
+      and other.state not in ('completed','cancelled','blocked','interrupted','failed'))`,
     id, thread, epoch, state)[0]
   if (!task) return false
   if (conversationHasUnconfirmedEffects(p,task.root))

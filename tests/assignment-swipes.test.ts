@@ -56,3 +56,32 @@ test('a swipe never cancels a neighboring assignment or hides an unconfirmed ext
   assert.equal(p.one('select cancelled from roots where id=?', root).cancelled, 0)
   assert.equal(p.one('select state from tasks where id=?', id).state, 'interrupted')
 })
+
+test('dismissing a request clears its stopped follow-ups and waits for running ones', async (t) => {
+  const { p, threads } = tempPack(t, { agents: ['Scout'] })
+  const thread = threads.Scout
+  const ids = ['Merge the PRs', 'First follow-up', 'Second follow-up', 'Unrelated'].map((text) =>
+    p.message(thread, text),
+  )
+  const [id, finished, stopped, unrelated] = ids
+  const root = p.one('select root from tasks where id=?', id).root
+  p.run('update tasks set root=? where id in (?,?)', root, finished, stopped)
+  p.run("update tasks set state='blocked',epoch=2 where id in (?,?,?)", id, stopped, unrelated)
+  p.run("update tasks set state='completed' where id=?", finished)
+  const state = (task: string) => p.one('select state from tasks where id=?', task).state
+  const cancel = () =>
+    transactionCommands({} as RuntimeContext, p, 'conversationCancel', {
+      thread,
+      id,
+      attempt: 2,
+      expectedState: 'blocked',
+    })
+  for (const active of ['queued', 'running', 'waiting_for_input']) {
+    p.run('update tasks set state=? where id=?', active, stopped)
+    assert.equal(await cancel(), false)
+    assert.equal(state(id), 'blocked')
+  }
+  p.run("update tasks set state='blocked' where id=?", stopped)
+  assert.equal(await cancel(), true)
+  assert.deepEqual(ids.map(state), ['cancelled', 'completed', 'cancelled', 'blocked'])
+})
