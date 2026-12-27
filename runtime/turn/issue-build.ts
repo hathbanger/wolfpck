@@ -27,6 +27,7 @@ function questionAboutBuild(p: Pack, t: Task): Partial<JobPath> | undefined {
     question && {
       ownSession: true,
       sessionTask: question.build,
+      savesSession: false,
       ownOperations: true,
       homebase: false,
       answerOnly: true,

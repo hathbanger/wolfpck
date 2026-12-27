@@ -248,7 +248,7 @@ test('a question about a build on a Codex account is offered no teammates, and a
   assert.match(chat.sys, /Owner reply policy/)
 })
 
-test('a question about a build runs without tools and is billed as chat', async (t) => {
+test('a question about a build runs without tools, is billed as chat and lets the chat continue its session', async (t) => {
   const d = await desk(t)
   const { p } = d
   const chatFile = d.file('Bolt')
@@ -258,14 +258,13 @@ test('a question about a build runs without tools and is billed as chat', async 
   const saved = segment(p, question.id)
   assert.ok(saved.file.includes(question.id))
   assert.equal(p.one('select surface from model_usage where task=?', question.id).surface, 'task')
-  // Today the thread then points at this answer's session, so the next chat message starts a new one.
-  assert.equal(d.file('Bolt'), saved.file)
-  assert.notEqual(saved.file, chatFile)
+  assert.ok(chatFile)
+  assert.equal(d.file('Bolt'), chatFile)
   const next = await d.prepare(d.claim(p.message(d.threads.Bolt, 'Back to our topic.')))
   assert.ok(next.last)
   assert.notEqual(next.last.task, question.id)
   assert.equal(next.compatibleSession, true)
-  assert.equal(next.file, undefined)
+  assert.equal(next.file, chatFile)
   assert.ok(next.recent.some((event) => event.body.includes(chatSecret)))
   assert.ok(next.recent.every((event) => event.task !== question.id))
 })
