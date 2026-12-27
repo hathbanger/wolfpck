@@ -321,6 +321,7 @@ bindAppLayout(async (views, signal) => {
 const engine = makeEngine(packs, broker)
 const packCreations = new Map<string, { fingerprint: string; result: Promise<string> }>()
 let drainExpires = 0
+let pauseWorkAt = Infinity
 const draining = () => drainExpires > Date.now()
 const syncSlackReportRequests = slackReportIngress(broker,loadSlackReportRecovery(base),Date.now,()=>!draining())
 const conversation = new FastConversation(packs,broker,(pack,root)=>engine.stop(pack,root),undefined,()=>!draining(),
@@ -782,7 +783,12 @@ const commandCenterWork = new CommandCenterWork()
 const command = async (action: string, args: Record<string, any>, attachmentSession?: string) => {
   if (action === 'deploymentDrain') {
     const mode = z.enum(['begin','status','cancel']).parse(args.mode)
-    if (mode === 'begin' && !draining()) drainExpires = Date.now() + 45 * 60_000
+    const grace = z.number().int().min(0).max(45 * 60_000).optional().parse(args.pauseAfter)
+    if (mode === 'begin' && !draining()) {
+      drainExpires = Date.now() + 45 * 60_000
+      pauseWorkAt = Infinity
+    }
+    if (mode === 'begin' && grace !== undefined) pauseWorkAt = Date.now() + grace
     if (mode === 'cancel') drainExpires = 0
     const expires = draining() ? drainExpires : null
     const active = engine.inFlight + conversation.inFlight + foreground + extensionWork.inFlight
@@ -886,7 +892,10 @@ for (const p of packs) {
     if (reconnected || resumed || held) console.error('Restart recovery:', JSON.stringify({ pack: p.id, reconnected, resumed, held }))
   } catch (error) { console.error('Restart recovery failed:', error instanceof Error ? error.message : 'unexpected error') }
 }
-const timer = setInterval(() => engine.tick(!draining()), 450)
+const timer = setInterval(() => {
+  engine.tick(!draining())
+  if (draining() && Date.now() >= pauseWorkAt) engine.pauseForUpdate()
+}, 450)
 const conversationTimer = setInterval(() => conversation.tick(),150)
 const roomTimer = setInterval(() => {
   for (const p of packs) {

@@ -26,13 +26,14 @@ function fixture(t: test.TestContext) {
     return git(work, 'rev-parse', 'HEAD')
   }
   const drains: string[] = []
+  const graces: unknown[] = []
   let restarts = 0
   const colds: boolean[] = []
   const make = (build: [string, string[]] = ['true', []], ready = true, replace?: () => Promise<void>, install: [string, string[]] = ['false', []]) => serverUpdates({
     repo: live, root, supervised: () => true, restart: ({ cold }) => { restarts++; colds.push(cold); return replace?.() }, poll: 5, drainTimeout: 200, build, install,
-    command: async (_action, args) => { drains.push(String(args.mode)); return { ready, active: ready ? 0 : 1, expires: 1 } },
+    command: async (_action, args) => { drains.push(String(args.mode)); if (args.mode === 'begin') graces.push(args.pauseAfter); return { ready, active: ready ? 0 : 1, expires: 1 } },
   })
-  return { live, root, commit, make, drains, colds, restarts: () => restarts }
+  return { live, root, commit, make, drains, graces, colds, restarts: () => restarts }
 }
 
 test('reports how far the live checkout is behind main and lists the commits', async (t) => {
@@ -58,6 +59,7 @@ test('updates through the drain, builds, records the deploy and restarts', async
   await new Promise(r => setTimeout(r, 300))
   assert.equal(git(f.live, 'rev-parse', 'HEAD'), to)
   assert.deepEqual(f.drains, ['begin', 'status'])
+  assert.deepEqual(f.graces, [120_000], 'running work gets two minutes before the update pauses it')
   assert.equal(f.restarts(), 1)
   assert.equal(u.status().last?.ok, true)
   assert.equal(JSON.parse(readFileSync(join(f.root, 'server', 'update.json'), 'utf8')).to, to)

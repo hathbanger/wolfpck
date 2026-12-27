@@ -86,3 +86,29 @@ export function resumeAfterRestart(p: Pack, now = Date.now()) {
   }
   return result
 }
+
+const pausable = `select 1 from tasks t join roots r on r.id=t.root where t.id=? and t.epoch=? and t.state='running' and r.cancelled=0
+  and not exists(select 1 from conversation_work w where w.task=t.id and w.cancel_requested is not null)
+  and not exists(select 1 from consultations where child=t.id and unavailable is not null)
+  and not exists(select 1 from kit_activity k where k.root=t.root and k.outcome in ('running','queued'))
+  and (select count(*) from restart_interruptions where task=t.id and at>?)<?`
+
+/**
+ * Put work back in the queue for a server update, but only between steps: no tool call is in flight and no earlier action
+ * is unconfirmed, so nothing can be sent or published twice. The queue starts it again after the update, or as soon as the
+ * update is cancelled. The caller aborts the attempt in the same tick, before another tool call can begin.
+ */
+export function pauseForUpdate(p: Pack, task: { id: string; epoch: number; root: string }, now = Date.now()) {
+  return p.tx(() => {
+    if (!p.rows(pausable, task.id, task.epoch, now - crashWindow, restartLimit).length) return false
+    if (conversationHasUnconfirmedEffects(p, task.root)) return false
+    p.run(
+      `insert or ignore into restart_interruptions(task,epoch,at,outcome) values(?,?,?,'paused')`,
+      task.id,
+      task.epoch,
+      now,
+    )
+    p.finish(task, 'queued', false)
+    return true
+  })
+}

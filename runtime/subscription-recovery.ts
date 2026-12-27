@@ -164,11 +164,15 @@ export function movableRecoveryTask(p: Pack, task: { id: string; root: string })
     limit 1`, task.root, task.root, task.id).length
 }
 export function recoveryHandoff(p: Pack, task: string) {
-  if (!p.rows('select 1 from subscription_recovery_tasks where task=?',task).length) return ''
+  const moved = p.rows('select 1 from subscription_recovery_tasks where task=?',task).length > 0
+  const restarted = !moved && p.rows(`select 1 from restart_interruptions r join tasks t on t.id=r.task
+    where r.task=? and r.epoch=t.epoch-1 and r.outcome in ('paused','resumed')`,task).length > 0
+  if (!moved && !restarted) return ''
   const done = p.rows(`select k.id receipt,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
     where s.task=? order by k.at desc,k.rowid desc limit 40`,task).reverse()
   return done.length
-    ? '\nThis assignment moved to you because the previous model reached its plan limit or lost its sign-in. These tool calls already ran. Check what they changed, continue from there and do not repeat a completed write: ' +
+    ? (moved ? '\nThis assignment moved to you because the previous model reached its plan limit or lost its sign-in.'
+      : '\nA Wolfpack restart paused this assignment and you are continuing it.') + ' These tool calls already ran. Check what they changed, continue from there and do not repeat a completed write: ' +
       JSON.stringify(done)
     : ''
 }

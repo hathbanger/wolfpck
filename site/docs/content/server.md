@@ -57,4 +57,4 @@ wolfpack drain status
 wolfpack restart
 ```
 
-`drain` lets current work finish before a restart. The hold ends by itself after 45 minutes. Servers that run from a checkout can use `deploy`, and `rollback` to undo it.
+`drain` lets current work finish before a restart. The hold ends by itself after 45 minutes. Servers that run from a checkout can use `deploy`, which gives current work two minutes, then pauses it between steps and continues it after the restart, and `rollback` to undo it.

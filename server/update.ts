@@ -37,6 +37,8 @@ type Options = {
   build?: [string, string[]]
   install?: [string, string[]]
   drainTimeout?: number
+  /** How long running work may finish by itself before the update pauses it. */
+  grace?: number
   poll?: number
 }
 
@@ -170,10 +172,13 @@ export function serverUpdates(o: Options) {
     log(result.ok ? 'update.done' : 'update.failed', { from: result.from.slice(0, 7), to: result.to.slice(0, 7) })
   }
 
-  async function drain() {
-    await o.command('deploymentDrain', { mode: 'begin' })
-    const deadline = Date.now() + (o.drainTimeout ?? 10 * 60_000)
+  async function drain(step: (s: string) => void) {
+    const grace = o.grace ?? 2 * 60_000
+    await o.command('deploymentDrain', { mode: 'begin', pauseAfter: grace })
+    const started = Date.now()
+    const deadline = started + (o.drainTimeout ?? 10 * 60_000)
     while (Date.now() < deadline) {
+      if (Date.now() - started >= grace) step('Pausing work until after the update')
       const s = (await o.command('deploymentDrain', { mode: 'status' })) as { ready?: boolean }
       if (s.ready) {
         const busy = idleCheck(join(o.root, 'packs'))
@@ -198,7 +203,7 @@ export function serverUpdates(o: Options) {
     let recorded = false
     try {
       step('Waiting for running work to finish')
-      await drain()
+      await drain(step)
       step('Checking out ' + to.slice(0, 7))
       if (await git(['rev-parse', 'HEAD']) !== from) throw Error('The live checkout moved while waiting; check again.')
       if (await git(['status', '--porcelain', '--untracked-files=no'])) throw Error('The live checkout has uncommitted changes.')

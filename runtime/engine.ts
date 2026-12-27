@@ -2,6 +2,7 @@ import { finishOwnerGoalTurn,goalForTask } from './durable-goals.ts'
 import { deliverCouncilIssue,prepareCouncilOutputs } from './council-outputs.ts'
 import { deliverCouncilRequests } from './council-convene.ts'
 import { DeploymentSteering,ownerTasks } from './deployment-steering.ts'
+import { pauseForUpdate } from './restart-recovery.ts'
 import { reconcileConversationCancellation } from './conversation-work.ts'
 import { refreshIssueBatch,cancelIssueWorkers,issueBuildLimit,syncIssueBatchLiveMessage } from './issue-batches.ts'
 import { modelReviewStillAuthorized } from './workshop/model-finding.ts'
@@ -314,6 +315,11 @@ export class Engine {
   stop(p: Pack, root?: string) {
     for (const r of this.active.values())
       if (r.p === p && (!root || r.t.root === root)) r.abort.abort()
+  }
+  /** Stop work that can safely continue after an update. Anything mid-step keeps running and is tried again on the next tick. */
+  pauseForUpdate() {
+    for (const { p, t, abort } of this.active.values())
+      if (!abort.signal.aborted && pauseForUpdate(p, t as Row & { id: string; epoch: number; root: string })) abort.abort()
   }
   stopTaskAttempts(p: Pack, ids: string[]) {
     for (const attempt of this.active.values())
