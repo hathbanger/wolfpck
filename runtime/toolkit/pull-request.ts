@@ -20,7 +20,7 @@ import { stagedReviewSuite, verifyRepairContract, verifyReviewCases, type Behavi
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
 import { gitFailure } from './pr-git-failure.ts'
 import { confinedText, safeFile } from './sources.ts'
-import { branchPattern, editablePath, environment, ghBin, inspectPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
+import { branchPattern, editablePath, environment, ghBin, inspectPath, MissingPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
 import { recordThreadDecision, type WatchThread } from '../apps/watch-threads.ts'
 export { editablePath } from './github-repository.ts'
 import { KitError, deny, scrub, unchangedCheckTestsRequired, type Principal, type Row } from './contracts.ts'
@@ -502,8 +502,8 @@ export async function pullRequest(
   if (action === 'inspect') {
     const [file, currentTarget] = await Promise.all([
       inspectPath(api, sha, input.path ?? '', input.offset ?? 0, signal,reviewed,input.revision).catch(error=>{
-        if (error instanceof KitError && error.message==='This path does not exist at the selected revision.')
-          throw new KitError('failed',`File ${input.path} is absent on ${base} at ${sha.slice(0,12)}. Verify its prerequisite or correct the path.`)
+        if (error instanceof MissingPath)
+          throw new KitError('failed',`File ${input.path} is absent on ${base} at ${sha.slice(0,12)}. Verify its prerequisite or correct the path.${error.near}`)
         return handoff(error)
       }),
       currentPR ? targetRevision(currentPR.base.ref).catch(() => undefined) : undefined,

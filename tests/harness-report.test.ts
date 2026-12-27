@@ -109,3 +109,46 @@ test('the harness report counts outcomes by cause and leaves private text out', 
   assert.equal(harnessReport(root, { now, days: 30 }).calls, 17)
   assert.doesNotMatch(JSON.stringify(report) + reportMarkdown(report), /private/)
 })
+
+test('tokens per finished job include the work of teammates and of jobs that did not finish', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'wp-harness-jobs-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const p = new Pack(join(root, 'packs'), randomUUID(), 'Fixture')
+  const now = Date.now()
+  const thread = p.agent('Lead', 'Helper', 'L', { provider: 'ollama', model: 'fixture' })
+  const job = (state: string, spent: number[], at = now - 1000) => {
+    const id = p.message(thread, 'Private request')
+    p.run('update tasks set state=? where id=?', state, id)
+    const { root: job } = p.one('select root from tasks where id=?', id)
+    for (const total of spent)
+      p.run(
+        "insert into model_usage(id,at,task,root,surface,provider,model,total,outcome) values(?,?,?,?,'task','ollama','fixture',?,'ok')",
+        randomUUID(),
+        at,
+        id,
+        job,
+        total,
+      )
+  }
+  job('completed', [100, 50])
+  job('completed', [250])
+  job('cancelled', [200])
+  job('completed', [9000], now - 20 * 86_400_000)
+  // Chat that belongs to no job is left out.
+  p.run(
+    "insert into model_usage(id,at,surface,provider,model,total,outcome) values(?,?,'chat','ollama','fixture',7,'ok')",
+    randomUUID(),
+    now - 1000,
+  )
+  p.db.close()
+  const report = harnessReport(root, { now })
+  assert.deepEqual(report.jobs, {
+    measured: 3,
+    finished: 2,
+    tokens: 600,
+    unfinishedTokens: 200,
+    tokensPerFinished: 300,
+  })
+  assert.match(reportMarkdown(report), /Tokens per finished job, counting unfinished work \| 300 \|/)
+  assert.equal(harnessReport(root, { now: now + 40 * 86_400_000 }).jobs.tokensPerFinished, null)
+})

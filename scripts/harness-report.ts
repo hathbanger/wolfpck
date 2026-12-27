@@ -19,6 +19,7 @@ const share = (part: number, whole: number) => (whole ? Math.round((1000 * part)
 export function harnessReport(root: string, options: { days?: number; now?: number } = {}) {
   const now = options.now ?? Date.now()
   const since = now - (options.days ?? 14) * day
+  const jobs = { measured: 0, finished: 0, tokens: 0, unfinishedTokens: 0 }
   const skipped: string[] = []
   const effects: Record<string, { total: number; afterOutside: number; direct: number; sources: Counts }> = {}
   const checks = { recorded: 0, passed: 0, rerunByTeammate: 0 }
@@ -124,7 +125,21 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
         checks.passed += Number(row.passed ?? 0)
         checks.rerunByTeammate += Number(row.rerun ?? 0)
       }
-      if (tables.has('model_usage'))
+      if (tables.has('model_usage')) {
+        // A job is a whole root: its first task's state decides whether it finished. Checks of a watched PR are not jobs.
+        for (const row of db
+          .prepare(
+            `select t.state='completed' done,count(*) jobs,sum(u.tokens) tokens from (
+            select root,sum(total) tokens from model_usage where at>=? and at<? and root is not null group by root) u
+          join tasks t on t.rowid=(select min(rowid) from tasks where root=u.root)
+          where not exists(select 1 from github_watch_checks where task=t.id) group by 1`,
+          )
+          .all(since, now)) {
+          jobs.measured += Number(row.jobs)
+          jobs.tokens += Number(row.tokens)
+          if (row.done) jobs.finished += Number(row.jobs)
+          else jobs.unfinishedTokens += Number(row.tokens)
+        }
         for (const row of db
           .prepare(
             `select provider,count(*) turns,sum(input) input,sum(cached) cached,sum(output) output
@@ -134,6 +149,7 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
           const total = (turns[String(row.provider)] ??= { turns: 0, input: 0, cached: 0, output: 0 })
           for (const key of ['turns', 'input', 'cached', 'output'] as const) total[key] += Number(row[key] ?? 0)
         }
+      }
       packs++
     } catch (error) {
       if ((error as { code?: string }).code !== 'ERR_SQLITE_ERROR') throw error
@@ -166,6 +182,7 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
     tools: Object.fromEntries(
       Object.entries(failedTools).map(([tool, n]) => [tool, { failed: n, calls: calls[tool] }]),
     ),
+    jobs: { ...jobs, tokensPerFinished: jobs.finished ? Math.round(jobs.tokens / jobs.finished) : null },
     models: turns,
   }
 }
@@ -190,6 +207,8 @@ ${report.from.slice(0, 10)} to ${report.to.slice(0, 10)}, ${report.packs} Packs$
 | Unexplained failures | ${n(report.unexplained.total)} |
 | Homebase edits not applied | ${n(report.edits.total - report.edits.ok)} of ${n(report.edits.total)} (${report.edits.notOkPercent}%) |
 | Same call failing again in one run | ${n(report.repeatedFailures.repeated)} of ${n(report.repeatedFailures.fingerprinted)} (${report.repeatedFailures.percent}%) |
+| Jobs finished | ${n(report.jobs.finished)} of ${n(report.jobs.measured)} |
+| Tokens per finished job, counting unfinished work | ${report.jobs.tokensPerFinished === null ? 'None finished' : n(report.jobs.tokensPerFinished)} |
 | GitHub request limit reached | ${n(report.github.limited)} |
 | GitHub access denied | ${n(report.github.accessDenied)} |
 | Jobs stopped by their budget | ${n(report.budgetStops)} |

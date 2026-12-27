@@ -131,6 +131,16 @@ async function coversPull(api: (path: string) => Promise<any>, number: number, r
     throw new KitError('conflict', 'That merged pull request does not cover every file this one changes. Leave this one open and say what is left.')
 }
 
+const diffToken = (url: string) => 'review-diff/' + url
+const lastDiffHead = (p: Pack, c: Principal, url: string) =>
+  p.rows('select result from kit_receipts where member is ? and session is ? and root is ? and token=?',
+    c.member, c.session, c.root, diffToken(url))[0]?.result as string | undefined
+function rememberDiffHead(p: Pack, c: Principal, url: string, head: string) {
+  if (!c.member || !c.session || !c.root) return
+  p.run(`insert into kit_receipts values(?,?,?,?,?,'review-diff',?)
+    on conflict(member,session,root,token) do update set result=excluded.result`, c.member, c.session, c.root, diffToken(url), head, head)
+}
+
 export function checkIssueUpdateScope(p: Pack,c: Principal,a: Row) {
   checkReadOnlyAction(c,'github.issue_update',a)
   const action = a.action ?? 'inspect'
@@ -153,6 +163,9 @@ export function checkIssueUpdateScope(p: Pack,c: Principal,a: Row) {
         (grant.diff_page!==(a.page ?? 1) || grant.diff_offset!==(a.offset ?? 0)))
       throw new KitError('stale','Use the returned diff cursor, or restart at page 1 and offset 0.')
   }
+  // The host knows which commit this job is paging through. The read below still refuses if the PR moved.
+  if (action==='diff' && !assignment && !managed && ((a.page ?? 1)!==1 || (a.offset ?? 0)!==0) && !a.revision && link)
+    a.revision = lastDiffHead(p,c,link.url)
   if (action==='diff' && ((a.page ?? 1)!==1 || (a.offset ?? 0)!==0) && !a.revision)
     throw new KitError('failed','Use the revision returned by the first diff page together with nextPage and nextOffset.')
   if (['comment','review','line_comment'].includes(action) && !a.body?.trim())
@@ -384,6 +397,7 @@ export async function updateIssue(
       await check()
       if (fresh.head?.sha !== pr.head.sha || fresh.base?.sha !== pr.base.sha)
         throw new KitError('stale','The PR changed during the diff read. Refresh before reviewing.')
+      if (start) rememberDiffHead(p, c, item.url, pr.head.sha)
       if (grant) p.run('update consultation_pr_reviews set base=?,diff_page=?,diff_offset=? where child=?',
         pr.base.sha,nextPage,nextOffset,grant.child)
       if (slackDiff) p.run(`insert into kit_receipts values(?,?,?,?,?,'slack-review-diff',?)

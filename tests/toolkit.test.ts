@@ -3594,7 +3594,7 @@ test('a named specialist reads the assigned PR diff and returns one verified Git
         reviews.push({id:91,state:'COMMENTED',commit_id:revision,html_url:target+'#pullrequestreview-91',body:payload!.body})
         throw Error('lost response after GitHub published the review')
       })
-    const ordinary = (args: Row) => updateIssue(p, ownerPrincipal(p,a), {target,...args}, new AbortController().signal,
+    const ordinary = (args: Row, root = ownerPrincipal(p,a).root) => updateIssue(p, {...ownerPrincipal(p,a),root}, {target,...args}, new AbortController().signal,
       new Set(), () => {}, async () => async route => {
         if (route === 'pulls/17') return {...pr,base:{...pr.base,ref:'dev'}}
         assert.equal(route,'pulls/17/files?per_page=10&page=1')
@@ -3606,7 +3606,12 @@ test('a named specialist reads the assigned PR diff and returns one verified Git
     assert.equal(unpinned.nextPage,1)
     assert.ok(unpinned.nextOffset)
     const continuation = {action:'diff',page:unpinned.nextPage,offset:unpinned.nextOffset}
-    await assert.rejects(ordinary(continuation), /revision returned by the first diff page/)
+    // The job that read page 1 need not repeat the commit. Another job must, and a moved PR is still refused.
+    assert.match((await ordinary(continuation)).text!,/dependency/)
+    await assert.rejects(ordinary(continuation,'another job'), /revision returned by the first diff page/)
+    pr.head.sha = 'd'.repeat(40)
+    await assert.rejects(ordinary(continuation), /head changed/)
+    pr.head.sha = revision
     assert.match((await ordinary({...continuation,revision})).text!,/dependency/)
     await assert.rejects(ordinary({action:'diff',revision:'c'.repeat(40)}), /head changed/)
     const note = {action:'review',body:'Reviewed the documented recovery path.'}

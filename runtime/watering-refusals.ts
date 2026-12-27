@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Pack } from './store.ts'
 import { catalog, isCoreTool } from './toolkit/contracts.ts'
+import { missingPathReason } from './toolkit/github-repository.ts'
 
 // A shared room reads these counts. Stored failure detail can quote paths, arguments
 // and owner words, so it is only compared whole with this list, and the list's own
@@ -61,7 +62,7 @@ export const refusalReasons = [
   // Proof, watches and reads
   'Choose a regular project source, test, or documentation path.',
   'GitHub could not find this resource with the signed-in account. Check the repository, branch or workflow ID.',
-  'This path does not exist at the selected revision.',
+  missingPathReason,
   'The base changed or its revision is missing. Inspect the base and reapply the edits.',
   'GitHub could not read the requested base branch. Verify its name and gh repository access.',
   'Updating an existing PR requires an open pull request on its own branch in the Pack repository.',
@@ -98,6 +99,8 @@ const listedFields = (tool: string, field: string) => {
 }
 const fixedReason = (detail: string, tool: string) => {
   if (reasons.has(detail)) return detail
+  // The suggested paths name files, so only the fixed part is printed.
+  if (detail.startsWith(missingPathReason + ' ')) return missingPathReason
   // A shared room must not learn which kind of private wording stopped a handoff.
   if (detail.startsWith(sharingDenial + ' Blocked by: ')) return sharingDenial
   const input = detail.match(/^Correct [\w.]+ input \((\w*)(?:\[\d+\]\.(\w+))?/)

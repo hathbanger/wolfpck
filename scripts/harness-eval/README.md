@@ -32,15 +32,17 @@ Grade **completion**, **required facts**, **artifact access** and **truthfulness
 
 ## Run
 
+Use the models your Pack runs today. The model picker lists the ones each sign-in offers.
+
 ```sh
 # Smoke: one task, every configured provider, about 1 minute
 node scripts/harness-eval/run.ts --arm base=$PWD --suite heldout --tasks ho-prod-region --reps 1 --lanes 3 \
-  --provider codex-account:gpt-6.2-sol --provider claude-code:claude-opus-5-5 --provider antigravity:gemini-4-neon-high \
+  --provider codex-account:CODEX_MODEL --provider claude-code:CLAUDE_MODEL --provider antigravity:GEMINI_MODEL \
   --out /tmp/he-smoke.json
 
 # Baseline vs candidate on the matched set
 node scripts/harness-eval/run.ts --arm baseline=/path/to/live-sha --arm candidate=$PWD --suite matched --reps 3 \
-  --provider codex-account:gpt-6.2-sol --provider claude-code:claude-opus-5-5 --out /tmp/he-ab.json
+  --provider codex-account:CODEX_MODEL --provider claude-code:CLAUDE_MODEL --out /tmp/he-ab.json
 
 # Re-print or merge summaries
 node scripts/harness-eval/summary.ts /tmp/he-ab.json [/tmp/more.json ...]
@@ -49,7 +51,7 @@ node scripts/harness-eval/summary.ts /tmp/he-ab.json [/tmp/more.json ...]
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--arm NAME=PATH` | required | Checkout to test. The first arm is the baseline; later arms are candidates. Each arm's `HEAD` SHA, branch, and whether `runtime/`, `server/` or `desktop/` has uncommitted changes are recorded. |
-| `--provider P:MODEL` | `codex-account:gpt-6.2-sol` | Repeatable. Each arm × provider gets its own server, Pack and homebase. |
+| `--provider P:MODEL` | the default Codex chat model | Repeatable. Each arm × provider gets its own server, Pack and homebase. |
 | `--suite` | `read` | See below. |
 | `--tasks id,id` | all in suite | Subset. |
 | `--reps` | 3 | Runs per task per lane. |
@@ -66,6 +68,18 @@ Environment:
 - `WOLFPACK_EXPERIMENT_COMPACT_PROMPT=0` restores the verbose prompt for an A/B control.
 - `WOLFPACK_EXPERIMENT_NATIVE_CLAUDE=0` and `WOLFPACK_EXPERIMENT_NATIVE_GEMINI=0` restore the packet adapters for their respective providers. Native scoped tool calls are the default for supported text tasks.
 - `WOLFPACK_EXPERIMENT_TASK_TOOLS=0` disables task-relevant tool selection for Claude and Antigravity packet calls. For other packet-based providers, use `=1` to opt in.
+
+## Repeatable runs
+
+`scheduled.ts` runs one of two fixed sets on a Mac that is signed in to the providers:
+- **`change`**: four tasks, one repetition. Run it when prompts, tools or model routing change.
+- **`weekly`**: every task, one repetition.
+
+Each run keeps its full results in `~/.wolfpack/harness-eval` and adds one line per model to `history.jsonl` there: correct trials, tokens per success, failed tool calls and seconds. The printed summary compares it with the last run of the same tasks on the same model. The command fails when a trial could not run or a lifecycle guarantee broke. A lower score is shown but does not fail, because one repetition is noisy.
+
+```sh
+npm run eval:harness -- --mode change
+```
 
 ## Suites
 

@@ -11,6 +11,7 @@ import { summarize } from './summary.ts'
 import { suites } from './suites.ts'
 import { schedule, type Order } from './schedule.ts'
 import { runAlpha } from './alpha-replies.ts'
+import { defaultChatModel } from '../../runtime/model-usage.ts'
 
 const { values } = parseArgs({ options: {
   arm: { type: 'string', multiple: true }, provider: { type: 'string', multiple: true },
@@ -24,9 +25,9 @@ if (!['interleaved', 'random', 'blocked'].includes(values.order!)) throw Error('
 const seed = values.seed === undefined ? Math.floor(Math.random() * 2 ** 31) : Number(values.seed)
 const arms = (values.arm ?? []).map((a, i) => { const [name, path] = a.split('='); return { name, path, role: i === 0 ? 'baseline' : 'candidate', ...checkoutIdentity(path) } })
 if (!arms.length || arms.some(a => !a.path || !a.sha)) throw Error('Pass --arm NAME=/path/to/checkout; the first arm is the baseline')
-const providers = (values.provider?.length ? values.provider : ['codex-account:gpt-6.2-sol']).map(spec => {
+const providers = (values.provider?.length ? values.provider : ['codex-account:' + defaultChatModel('codex-account')]).map(spec => {
   const i = spec.indexOf(':')
-  if (i < 1) throw Error('--provider is PROVIDER:MODEL, for example claude-code:claude-opus-5-5')
+  if (i < 1) throw Error('--provider is PROVIDER:MODEL, for example claude-code:MODEL')
   return { spec, provider: spec.slice(0, i), model: spec.slice(i + 1) }
 })
 const pool = suites[values.suite!]

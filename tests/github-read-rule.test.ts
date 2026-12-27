@@ -182,6 +182,14 @@ test('a 1.5 MB file pages through every byte once, only at one commit', async ()
   await assert.rejects(repo.read('docs/big.md', 6000, head), { outcome: 'stale' })
 })
 
+test('a wrong path comes back with the closest readable paths', async () => {
+  const repo = repository({ 'src/pull-request.ts': '', 'src/pages.ts': '', '.env': '', 'docs/Server.md': '' })
+  await assert.rejects(repo.read('src/pull-requests.ts'), /selected revision\. Closest paths: src\/pull-request\.ts\.$/)
+  await assert.rejects(repo.read('doc/Server.md'), /Closest paths: docs\/\.$/)
+  await assert.rejects(repo.read('src/zzzzzzzzzz'), /List src to see what is there/)
+  await assert.rejects(repo.read('env'), (error: Error) => !error.message.includes('.env'))
+})
+
 test('files over 2 MB are refused', async () => {
   const repo = repository({ 'docs/huge.md': 'x'.repeat(2 * 1024 * 1024 + 1) })
   await assert.rejects(repo.read('docs/huge.md'), { outcome: 'limited' })

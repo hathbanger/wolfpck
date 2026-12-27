@@ -23,6 +23,40 @@ export class ReviewFileDenied extends KitError {
     this.path = path
   }
 }
+const nameDistance = (a: string, b: string) => {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    row = next
+  }
+  return row[b.length]
+}
+export const missingPathReason = 'This path does not exist at the selected revision.'
+/** Names in the last folder that exists, so a wrong path comes back with a path that works. */
+export class MissingPath extends KitError {
+  readonly near: string
+  constructor(folder: string, wanted: string, names: string[]) {
+    const stem = wanted.toLowerCase()
+    const close = names
+      .map((name) => {
+        const plain = name.replace(/\/$/, '').toLowerCase()
+        const contains = plain.includes(stem) || (plain.length > 3 && stem.includes(plain))
+        const distance = contains ? 1 : nameDistance(stem.slice(0, 80), plain.slice(0, 80))
+        return { name, distance }
+      })
+      .filter(({ distance }) => distance <= Math.max(1, stem.length / 3))
+      .sort((a, b) => a.distance - b.distance || a.name.localeCompare(b.name))
+      .slice(0, 3)
+      .map(({ name }) => (folder ? folder + '/' : '') + name)
+    const near = close.length
+      ? ' Closest paths: ' + close.join(', ') + '.'
+      : ' List ' + (folder || 'the top folder') + ' to see what is there.'
+    super('failed', missingPathReason + near)
+    this.near = near
+  }
+}
 export function reviewScriptPath(path: string) {
   return /^\.claude\/skills\/[\w-]+\/scripts\/(?:[\w-]+\/)*[\w.-]+\.(?:[cm]?[jt]s|py|sh)$/.test(path)
 }
@@ -295,6 +329,21 @@ export async function inspectEnvironments(api: ReadApi, name: string | undefined
   return { items: [details], next }
 }
 
+function readableNames(entries: Row[], folder: string) {
+  const names: string[] = []
+  for (const entry of entries) {
+    if (!['040000', '100644', '100755'].includes(entry.mode)) continue
+    const name = (folder ? folder + '/' : '') + entry.path
+    try {
+      readablePath(name, entry.type === 'tree' ? 'tree' : 'file')
+    } catch {
+      continue
+    }
+    names.push(name + (entry.type === 'tree' ? '/' : ''))
+  }
+  return names
+}
+
 export async function inspectPath(
   api: ReadApi,
   revision: string,
@@ -319,17 +368,7 @@ export async function inspectPath(
     if (index === components.length) {
       if (path) readablePath(path, 'tree')
       if (reviewed?.has(path)) throw new ReviewFileDenied(path,'The reviewed path must be a regular source file.')
-      const names: string[] = []
-      for (const entry of tree.tree) {
-        if (!['040000', '100644', '100755'].includes(entry.mode)) continue
-        const name = (path ? path + '/' : '') + entry.path
-        try {
-          readablePath(name, entry.type === 'tree' ? 'tree' : 'file')
-        } catch {
-          continue
-        }
-        names.push(name + (entry.type === 'tree' ? '/' : ''))
-      }
+      const names = readableNames(tree.tree, path)
       return {
         kind: 'tree' as const,
         text: names.slice(offset, offset + 100).join('\n'),
@@ -337,11 +376,11 @@ export async function inspectPath(
       }
     }
     const entry = tree.tree.find((e: Row) => e.path === components[index])
-    if (!entry || !oid.test(entry.sha))
-      throw new KitError(
-        'failed',
-        'This path does not exist at the selected revision.',
-      )
+    if (!entry || !oid.test(entry.sha)) {
+      const folder = components.slice(0, index).join('/')
+      const start = folder ? folder.length + 1 : 0
+      throw new MissingPath(folder, components[index], readableNames(tree.tree, folder).map((name) => name.slice(start)))
+    }
     sha = entry.sha
     if (entry.type === 'tree' && entry.mode === '040000') continue
     if (

@@ -491,6 +491,12 @@ test('resolving a review thread matches the PR, comment and reviewed head, and v
   await assert.rejects(resolveReviewThread({...a,revision:'b'.repeat(40)},signal,guard,provider(node)),/head changed/)
   await assert.rejects(resolveReviewThread({...a,target:url+'#discussion_r16'},signal,guard,provider(node)),/does not belong/)
   await assert.rejects(resolveReviewThread(a,signal,guard,provider({...node,viewerCanResolve:false})),/cannot resolve/)
+  const lookup=async (query:string)=>query.includes('reviewThreads')
+    ? {repository:{pullRequest:{reviewThreads:{nodes:[{id:'PRRT_9',comments:{nodes:[{url:url+'#discussion_r9'}]}},{id:node.id,comments:node.comments}]}}}}
+    : {node:{...node,isResolved:true}}
+  await resolveReviewThread({target,revision},signal,guard,lookup)
+  await assert.rejects(resolveReviewThread({target:url+'#discussion_r16',revision},signal,guard,lookup),/No review thread starts/)
+  await assert.rejects(resolveReviewThread({target,threadId:node.id},signal,guard,lookup),/head revision you reviewed/)
   assert.equal(writes,1)
   await assert.rejects(resolveReviewThread(a,signal,guard,provider(node,node)),/did not confirm/)
   await resolveReviewThread(a,signal,guard,provider(node,{...node,isResolved:true},true))

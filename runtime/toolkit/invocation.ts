@@ -23,7 +23,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { type Pack } from '../store.ts'
 import { scrub, KitError, envelope, type Principal, type Row, type ToolId } from './contracts.ts'
-import { clipSummary } from '../extensions/registry.ts'
+import { clipSummary, summaryLimit } from '../extensions/registry.ts'
 import { vaultCitation } from './sources.ts'
 import { recordSourceFailure } from './source-recovery.ts'
 import { access, active, checkHostAction, consultInputHint, queued, rememberHealth, running } from './host.ts'
@@ -59,6 +59,7 @@ export type InvokeState = {
   inspectedDestination?: string
   deniedReason?: string
   runtimeFault: boolean
+  turnEnded?: boolean
   pluginGrant?: string
   handoffReason?: HandoffReason
   inConsultation: boolean
@@ -413,6 +414,7 @@ export function explainFailure(inv: InvokeState, e: unknown) {
   if (e instanceof KitError) inv.deniedReason = e.reason
   inv.runtimeFault = !signal.aborted && !(e instanceof KitError) && !ended
   if (inv.runtimeFault) logFault(t, e)
+  inv.turnEnded = !!ended
   if (t === 'team.consult' && !signal.aborted) {
     inv.handoffReason = e instanceof KitError ? e.handoffReason : inv.inConsultation ? 'runtime-fault' : undefined
   }
@@ -487,6 +489,21 @@ export function explainFailure(inv: InvokeState, e: unknown) {
   result.artifacts = []
   result.provenance = []
   p.run('delete from kit_evidence where invocation=?', key)
+}
+
+const changeApproach =
+  ' You have hit this failure at least three times in this run. Stop retrying it: check what the call depends on, use another tool, or finish the rest and report what is blocked.'
+
+/** Failures of one tool in one run that open with the same words. Commands fail for unrelated reasons with the same words. */
+function similarFailures(p: Pack, run: string, tool: ToolId, key: string) {
+  if (tool.startsWith('computer.')) return 0
+  return p.one(
+    `select count(*) n from toolkit_failures f cross join kit_activity k on k.id=f.invocation
+      where k.run=? and k.tool=? and substr(f.detail,1,60)=(select substr(detail,1,60) from toolkit_failures where invocation=?)`,
+    run,
+    tool,
+    key,
+  ).n as number
 }
 
 export function settleInvocation(inv: InvokeState) {
@@ -708,6 +725,10 @@ export function settleInvocation(inv: InvokeState) {
           key,
           scrub(JSON.stringify(input)).slice(0, 600),
         )
+      const repeats =
+        c.actor === 'agent' && !inv.turnEnded && kind !== 'transient' ? similarFailures(p, c.run, t, key) : 0
+      if (repeats > 2)
+        result.summary = clipSummary(result.summary, summaryLimit - changeApproach.length) + changeApproach
     }
     if (
       inv.pluginGrant &&

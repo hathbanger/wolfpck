@@ -196,7 +196,8 @@ test('PR review discovery, arguments and preflight share the assigned action, PR
     const dispatch = await kit.call(toolCall,{tool,input:args})
     assert.equal((preflight.data as Row).status,'denied')
     assert.equal(dispatch.outcome,'denied')
-    assert.equal(preflight.summary,dispatch.summary)
+    // Repeated refusals add advice after the same explanation.
+    assert.ok(dispatch.summary.startsWith(preflight.summary), dispatch.summary)
   }
 
   await toolkitCommand(p,'toolkitAccess',{member:reviewer.member,resource:tool,enabled:false})

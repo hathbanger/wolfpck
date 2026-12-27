@@ -8,7 +8,7 @@ import { access, ownerPrincipal } from './toolkit/host.ts'
 import { KitError, scrub, type Row } from './toolkit/contracts.ts'
 import { projectLookup } from './toolkit/project.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
-import { githubRepositoryApi, inspectPath } from './toolkit/github-repository.ts'
+import { githubRepositoryApi, inspectPath, MissingPath } from './toolkit/github-repository.ts'
 import { authorizeIssueBatchMerge } from './github-watches.ts'
 import { assessGithubIssue } from './github-triage.ts'
 import { defaultIssueBuildSlots,issueBatchHasOtherWork,issueBatchRequest,issueBuildLimit,issueReviewsRequired,reconcileIssueBranch,repositoryReviewBots,type IssueBatchRequest } from './issue-autonomy.ts'
@@ -747,7 +747,7 @@ export async function refreshIssueBatch(
       let check = paths.get(path)
       if (!check) {
         check = inspectPath(base.api,base.head,path,0,signal).then(()=>true,error=>
-          error instanceof KitError && error.message==='This path does not exist at the selected revision.' ? false : undefined)
+          error instanceof MissingPath ? false : undefined)
         paths.set(path,check)
       }
       present = await check

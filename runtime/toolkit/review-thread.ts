@@ -6,9 +6,9 @@ import { KitError, type Row } from './contracts.ts'
 
 const exec = promisify(execFile)
 const fields = 'id isResolved viewerCanResolve pullRequest{url headRefOid} comments(first:1){nodes{url}}'
-async function request(query: string, id: string, signal: AbortSignal) {
+async function request(query: string, id: string | undefined, signal: AbortSignal) {
   try {
-    const { stdout } = await exec(await ghBin(), ['api', '--hostname', 'github.com', 'graphql', '-f', 'query=' + query, '-f', 'id=' + id],
+    const { stdout } = await exec(await ghBin(), ['api', '--hostname', 'github.com', 'graphql', '-f', 'query=' + query, ...(id ? ['-f', 'id=' + id] : [])],
       { cwd: '/', env: environment(), signal, timeout: 16000, maxBuffer: 100000 })
     const data = JSON.parse(stdout)
     if (!data.errors?.length && data.data) return data.data
@@ -18,8 +18,16 @@ async function request(query: string, id: string, signal: AbortSignal) {
 
 export async function resolveReviewThread(a: Row, signal: AbortSignal, guard: () => Promise<void>, graphql = request) {
   const ref = githubItemLink(a.target)
-  if (ref?.kind !== 'PR' || !/#discussion_r[1-9]\d*$/.test(a.target) || !a.threadId || !a.revision)
-    throw new KitError('failed', 'Resolve a specific thread with its comment permalink, thread ID and reviewed head revision.')
+  if (ref?.kind !== 'PR' || !/#discussion_r[1-9]\d*$/.test(a.target) || !a.revision)
+    throw new KitError('failed', 'Resolve a specific thread with its comment permalink and the head revision you reviewed. Read both from github.issues with evidence=true.')
+  if (!a.threadId) {
+    const [owner, name] = ref.repo.split('/')
+    const { repository } = await graphql(`query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){pullRequest(number:${ref.number}){reviewThreads(first:100){nodes{id comments(first:1){nodes{url}}}}}}}`, undefined, signal)
+    const nodes: Row[] = repository?.pullRequest?.reviewThreads?.nodes ?? []
+    const found = nodes.find((node) => node.comments?.nodes?.[0]?.url?.toLowerCase() === a.target.toLowerCase())
+    if (!found) throw new KitError('failed', 'No review thread starts with this comment. Use the permalink of the first comment in the thread, from github.issues with evidence=true.')
+    a = { ...a, threadId: found.id }
+  }
   const sameThread = (node?: Row) => node?.id === a.threadId && githubItemLink(node?.pullRequest?.url)?.url === ref.url &&
     node?.comments?.nodes?.[0]?.url?.toLowerCase() === a.target.toLowerCase()
   const read = () => graphql('query($id:ID!){node(id:$id){... on PullRequestReviewThread{' + fields + '}}}', a.threadId, signal)
