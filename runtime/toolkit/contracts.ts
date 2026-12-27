@@ -9,7 +9,8 @@ import { messagingTools } from './tools/messaging.ts'
 import { peopleTools } from './tools/people.ts'
 import { workspaceTools } from './tools/workspace.ts'
 import { computerTools } from './tools/computer.ts'
-import { githubTools } from './tools/github.ts'
+import { githubTools, prAction, prVariants, type PrVariant } from './tools/github.ts'
+export { prAction } from './tools/github.ts'
 import { chatTools } from './tools/chat.ts'
 import { workTools } from './tools/work.ts'
 import { integrationsTools } from './tools/integrations.ts'
@@ -43,6 +44,7 @@ export const catalog = {
   ...workspaceTools,
   ...computerTools,
   ...githubTools,
+  ...prVariants,
   ...chatTools,
   ...workTools,
   ...integrationsTools,
@@ -56,6 +58,10 @@ export const catalog = {
 export type CoreToolId = keyof typeof catalog
 export type ExtensionToolId = string & { readonly __extensionTool: true }
 export type ToolId = CoreToolId | ExtensionToolId
+export type ExecutionToolId = Exclude<ToolId, PrVariant>
+export function executionTool(id: ToolId): ExecutionToolId {
+  return prAction(id) ? 'github.pull_request' : id as ExecutionToolId
+}
 setCoreTools(() => new Set(Object.keys(catalog)))
 export function isCoreTool(id: string): id is CoreToolId {
   return Object.hasOwn(catalog, id)
@@ -85,9 +91,9 @@ export function toolSpec(id: ToolId): ToolSpec {
     cancellation: 'Abort on cancellation or revoked access; committed writes remain in history.', input: e.input,
   }
 }
-export function packTools(p: import('../store.ts').Pack): [ToolId, ToolSpec][] {
+export function packTools(p: import('../store.ts').Pack, includePrVariants = false): [ToolId, ToolSpec][] {
   return [
-    ...Object.entries(catalog).map(([id, d]) => [id as ToolId, d as ToolSpec] as [ToolId, ToolSpec]),
+    ...Object.entries(catalog).filter(([id]) => includePrVariants || !prAction(id)).map(([id, d]) => [id as ToolId, d as ToolSpec] as [ToolId, ToolSpec]),
     ...extensionToolIds(p).map(id => [id as ToolId, toolSpec(id as ToolId)] as [ToolId, ToolSpec]),
   ]
 }

@@ -1,3 +1,5 @@
+import { executionTool } from './contracts.ts'
+import { prInterfaceAllowed } from './host.ts'
 import { jobBudgetSignal } from '../resource-budget.ts'
 import { takeNotes } from '../watering-notes.ts'
 import { isExternal } from './integrations.ts'
@@ -26,14 +28,15 @@ export function suspendsForTeam(id: string, data?:unknown) {
 }
 
 function readyTools(p: Pack, c: Principal, onConsult?: () => void) {
-  const entries = packTools(p)
-    .filter(
-      ([id]) =>
-        sessionAllows(c, toolId(id)) &&
+  const entries = packTools(p, true)
+    .filter(([id]) => {
+      const grant = executionTool(id)
+      return prInterfaceAllowed(c, id) &&
+        sessionAllows(c, grant) &&
         (id!=='computer.terminal' || !terminalWorkspaceDenied(p,c)) &&
         (!isExternal(id) || !!p.rows('select 1 from kit_integrations where tool=?',id).length) &&
-        !p.rows('select 1 from kit_disabled where tool=? union all select 1 from kit_denials where resource=? and member in(select value from json_each(?))',id,id,JSON.stringify(toolAudience(c,id))).length && (!suspendsForTeam(id) || !!onConsult),
-    )
+        !p.rows('select 1 from kit_disabled where tool=? union all select 1 from kit_denials where resource=? and member in(select value from json_each(?))',grant,grant,JSON.stringify(toolAudience(c,grant))).length && (!suspendsForTeam(id) || !!onConsult)
+    })
   const enabled = new Set(entries.map(([id]) => id))
   const { mounted, writable } = workspaceToolAccess(p,c,enabled)
   return { entries: entries.filter(([id]) => id!=='workspace.edit' || writable), mounted, writable }
@@ -64,7 +67,7 @@ export function taskDirectTools(tools: Available, query?: string) {
   const ids = tools.map(tool => tool.id)
   if (!query || ids.length <= 20) return directTools(ids)
   const general = tools.filter(tool => generalDirect.has(tool.id)).map(tool => tool.id)
-  const relevant = searchTools(query, tools.filter(tool => !generalDirect.has(tool.id)), 6).map(tool => tool.id)
+  const relevant = searchTools(query, tools.filter(tool => tool.id !== 'github.pull_request' && !generalDirect.has(tool.id)), 6).map(tool => tool.id)
   return new Set([...general, ...relevant, toolFind, toolCall])
 }
 
@@ -109,7 +112,7 @@ function findTools(p: Pack, c: Principal, direct: Set<string>, input: unknown, o
     id: t.id, direct: direct.has(t.id), category: t.d.category, description: t.d.description, input,
   })
   const wanted = new Set((named ?? []).map(name => name.trim().replace(/^pack_/, '')))
-  const known = packTools(p)
+  const known = packTools(p, true)
   const queryName = query?.replace(/^pack_/, '')
   // An explicit window request is not a request for Chrome or the terminal.
   // Resolve its tool only against the assignment's available surface.
@@ -118,7 +121,7 @@ function findTools(p: Pack, c: Principal, direct: Set<string>, input: unknown, o
   else if (queryName && (matchesName('computer.window', queryName) || known.some(([id]) => matchesName(id, queryName)))) wanted.add(queryName)
   const exact = tools.filter(t => [...wanted].some(name => matchesName(t.id, name)))
   const ranked = query && !windowQuery && !wanted.has(queryName ?? '')
-    ? searchTools(query, tools.filter(t => !exact.includes(t)), 6)
+    ? searchTools(query, tools.filter(t => t.id !== 'github.pull_request' && !exact.includes(t)), 6)
     : []
   let schemaBytes = 6_000
   const matchSummary = (tool: Available[number]) => ({
@@ -151,7 +154,7 @@ async function callTool(p: Pack, c: Principal, input: unknown, signal: AbortSign
   const target = readyTools(p,c,onConsult).entries.find(([id]) => matchesName(id,name))
   if (!target) {
     c.guard()
-    const unavailable = unavailableTool(p,c,name,packTools(p))
+    const unavailable = unavailableTool(p,c,name,packTools(p, true))
     return receipt(unavailable.outcome, unavailable.id + ' is not available on this turn. ' + unavailable.detail, unavailable)
   }
   const id = target[0] as ToolId

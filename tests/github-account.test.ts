@@ -6,7 +6,7 @@ import test, { type TestContext } from 'node:test'
 import { trackConversationWork } from '../runtime/conversation-work.ts'
 import { Pack } from '../runtime/store.ts'
 import { githubSignInError, inspectRepository, type RepositoryProvider } from '../runtime/toolkit/github-repository.ts'
-import { agentPrincipal } from '../runtime/toolkit/host.ts'
+import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { fixtureBinding, tempDir } from './fixtures/pack.ts'
 
 const head = 'a'.repeat(40)
@@ -47,6 +47,23 @@ function jobs(t: TestContext) {
       id: job,
       read: (input: Record<string, unknown>, from: RepositoryProvider) =>
         inspectRepository(p, principal, input, new AbortController().signal, new Set(), from),
+      status: (from: RepositoryProvider) =>
+        invoke(
+          p,
+          principal,
+          'computer.run',
+          {
+            command: 'gh',
+            args: ['auth', 'status'],
+            location: 'inputs',
+          },
+          undefined,
+          undefined,
+          false,
+          undefined,
+          from,
+        ),
+      deny: () => p.run('insert into kit_denials(member,resource) values(?,?)', principal.member, 'github.repository'),
       done: () => p.finish(task, 'completed'),
     }
   }
@@ -75,4 +92,45 @@ test('a job without the sign-in gets the reconnect step, not a login', async (t)
   })
   const job = jobs(t)('Review one synthetic change')
   await assert.rejects(job.read({ action: 'account' }, signedOut), /Missing GitHub access.*gh auth login/)
+})
+
+test('sandboxed GitHub status uses the authorized account read without spawning a command', async (t) => {
+  const job = jobs(t)('Check GitHub sign-in')
+  let reads = 0
+  const github = provider(async () => {
+    reads++
+    return 'synthetic-bot'
+  })
+  const status = await job.status(github)
+  assert.equal(status.outcome, 'ok', status.summary)
+  assert.match(JSON.stringify(status.data), /synthetic-bot.*do not receive that login/)
+  assert.equal(reads, 1)
+  job.deny()
+  const denied = await job.status(github)
+  assert.equal(denied.outcome, 'denied', denied.summary)
+  assert.equal(reads, 1)
+})
+
+test('sandboxed GitHub status does not return the account after grant revocation', async (t) => {
+  const job = jobs(t)('Check GitHub sign-in')
+  const status = await job.status(
+    provider(async () => {
+      job.deny()
+      return 'synthetic-bot'
+    }),
+  )
+  assert.equal(status.outcome, 'denied', status.summary)
+  assert.doesNotMatch(JSON.stringify(status), /synthetic-bot/)
+})
+
+test('sandboxed GitHub status explains a missing host sign-in without returning account data', async (t) => {
+  const job = jobs(t)('Check GitHub sign-in')
+  const status = await job.status(
+    provider(async () => {
+      throw githubSignInError({ code: 4 })
+    }),
+  )
+  assert.equal(status.outcome, 'setup_required', status.summary)
+  assert.match(status.summary, /Missing GitHub access.*gh auth login/)
+  assert.equal(status.data, null)
 })

@@ -16,7 +16,7 @@ import { recordGithubSignIn } from '../github-sign-in.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
 import { projectLookup } from './project.ts'
 import { rememberSources } from '../source-context.ts'
-import { isCoreTool } from './contracts.ts'
+import { isCoreTool, prAction, type ExecutionToolId } from './contracts.ts'
 import { toolAudience, toolSpec, toolOutput } from './contracts.ts'
 import { recordAccess } from './access.ts'
 import { randomUUID } from 'node:crypto'
@@ -32,8 +32,12 @@ export type InvokeState = {
   readonly p: Pack
   readonly c: Principal
   readonly key: ReturnType<typeof randomUUID>
-  readonly tool: ToolId
+  readonly tool: ExecutionToolId
+  readonly interfaceTool: ToolId
+  /** The request as recorded, with the action a split interface fixes. */
   readonly input: unknown
+  /** The request exactly as the caller sent it, which the interface's own schema checks. */
+  readonly given: unknown
   readonly settings: Row
   readonly result: z.infer<typeof envelope>
   readonly projectResources: Set<string>
@@ -46,6 +50,7 @@ export type InvokeState = {
   signal: AbortSignal
   codingTask?: string
   integrationRevision?: string
+  githubAccountRead?: boolean
   sentryOutcomes: SentryResolution[]
   sentryWrite: boolean
   windowInput: boolean
@@ -70,6 +75,7 @@ type InvocationStart = Pick<
   | 'p'
   | 'c'
   | 'tool'
+  | 'interfaceTool'
   | 'input'
   | 'signal'
   | 'token'
@@ -79,7 +85,9 @@ type InvocationStart = Pick<
 >
 
 export function beginInvocation(start: InvocationStart, allowance: ReturnType<typeof jobToolAllowance>): InvokeState {
-  const { p, c, tool: t, input } = start,
+  const { p, c, tool: t, input: given } = start,
+    action = prAction(start.interfaceTool),
+    input = action && given && typeof given === 'object' ? { ...given, action } : given,
     key = randomUUID(),
     d = toolSpec(t),
     settings = p.one('select * from kit_settings')
@@ -119,6 +127,8 @@ export function beginInvocation(start: InvocationStart, allowance: ReturnType<ty
   }
   return {
     ...start,
+    input,
+    given,
     key,
     settings,
     saveCommandLog,
@@ -234,8 +244,8 @@ export async function nextTurn(inv: InvokeState) {
 }
 
 export function parseToolInput(inv: InvokeState) {
-  const { p, c, key, input, tool: t } = inv,
-    d = toolSpec(t)
+  const { p, c, key, given: input, tool: t, interfaceTool } = inv,
+    d = toolSpec(interfaceTool)
   const parsed = d.input.safeParse(input)
   if (!parsed.success) {
     const hint =
@@ -246,12 +256,13 @@ export function parseToolInput(inv: InvokeState) {
           : ''
     throw new KitError(
       'failed',
-      'Correct ' + t + ' input (' + describeInputError(d.input, parsed.error, input) + ').' + hint,
+      'Correct ' + interfaceTool + ' input (' + describeInputError(d.input, parsed.error, input) + ').' + hint,
       undefined,
       t === 'team.consult' ? 'invalid-input' : undefined,
     )
   }
-  const a = (inv.a = parsed.data as Row)
+  const action = prAction(interfaceTool)
+  const a = (inv.a = action ? { ...parsed.data, action } : (parsed.data as Row))
   checkHostAction(c, t, a)
   if (c.care && ['github.pull_request', 'github.issue_update', 'github.watch'].includes(t))
     p.run('insert or replace into watch_work_steps values(?,?)', key, a.action ?? 'inspect')
@@ -510,11 +521,22 @@ export function settleInvocation(inv: InvokeState) {
   const { p, c, key, input, result, settings, tool: t } = inv
   // An over-long error must reach the agent, not fail the job that made the call.
   result.summary = clipSummary(result.summary)
-  if (c.actor === 'agent') recordGithubSignIn(p, c.run, c.session, t, result.outcome, result.summary)
+  if (c.actor === 'agent')
+    recordGithubSignIn(
+      p,
+      c.run,
+      c.session,
+      inv.githubAccountRead ? 'github.repository' : t,
+      result.outcome,
+      result.summary,
+    )
   const prConnection =
     t === 'github.pull_request' &&
     (result.outcome === 'ok' ||
-      (input != null && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).length === 0))
+      (inv.given != null &&
+        typeof inv.given === 'object' &&
+        !Array.isArray(inv.given) &&
+        Object.keys(inv.given).length === 0))
   if (
     (t === 'github.create_issue' ||
       t === 'github.issue_update' ||

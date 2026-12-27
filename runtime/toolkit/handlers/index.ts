@@ -1,4 +1,5 @@
-import { isCoreTool, type CoreToolId, type ToolId } from '../contracts.ts'
+import { executionTool, isCoreTool, type CoreToolId, type ToolId } from '../contracts.ts'
+import type { PrVariant } from '../tools/github.ts'
 import type { InvokeState } from '../invocation.ts'
 import { browserHandlers } from './browser.ts'
 import { chatHandlers } from './chat.ts'
@@ -19,10 +20,12 @@ import { workshopHandlers } from './workshop.ts'
 // 'settled' means the handler recorded its own outcome, so shared source and provenance recording is skipped.
 export type ToolHandler = (inv: InvokeState) => Promise<'settled' | void>
 
-let table: Record<CoreToolId, ToolHandler> | undefined
+type ExecutionTool = Exclude<CoreToolId, PrVariant>
+let table: Record<ExecutionTool, ToolHandler> | undefined
 
 export function toolHandler(id: ToolId): ToolHandler {
-  const handlers: Record<CoreToolId, ToolHandler> = (table ??= {
+  const canonical = executionTool(id)
+  const handlers: Record<ExecutionTool, ToolHandler> = (table ??= {
     ...browserHandlers,
     ...chatHandlers,
     ...codingHandlers,
@@ -39,5 +42,5 @@ export function toolHandler(id: ToolId): ToolHandler {
     ...workHandlers,
     ...workshopHandlers,
   })
-  return isCoreTool(id) ? handlers[id] : extensionCallTool
+  return isCoreTool(canonical) ? handlers[canonical] : extensionCallTool
 }

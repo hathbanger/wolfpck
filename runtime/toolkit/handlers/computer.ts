@@ -4,7 +4,7 @@ import { listCommands } from '../computer.ts'
 import { recordConversationDelivery } from '../../conversation-work.ts'
 import { verifyDesktop } from '../desktop-proof.ts'
 import { homeSource } from '../coding/local.ts'
-import { checkProjectDirectoryScope } from '../github-repository.ts'
+import { checkProjectDirectoryScope, inspectRepository } from '../github-repository.ts'
 import { finishedElsewhere,gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
 import { remoteCheck } from '../../extensions/registry.ts'
 import { isCheck,projectFiles,recordCheck } from '../check-receipts.ts'
@@ -473,6 +473,27 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
             files.push({path:indexed.path,body:indexed.body})
           }
         }
+      }
+      // Status can use the existing GitHub account read without handing its credentials to a process.
+      if (t === 'computer.run' && !workspace?.full && !inv.a.source && !inv.a.stdin &&
+          inv.a.command === 'gh' && inv.a.args?.length === 2 &&
+          inv.a.args[0] === 'auth' && inv.a.args[1] === 'status') {
+        const account = { action: 'account' }
+        access(inv.p, inv.c, 'github.repository', account)
+        inv.projectResources.add('github.repository')
+        inv.githubAccountRead = true
+        const data = await inspectRepository(inv.p, inv.c, account, inv.signal, inv.projectResources, inv.repositoryProvider)
+        access(inv.p, inv.c, 'computer.run', inv.a)
+        access(inv.p, inv.c, 'github.repository', account)
+        if (checkCommandSource(inv.p, inv.c, t, inv.a).source?.id !== source?.id) deny()
+        inv.signal.throwIfAborted()
+        inv.result.data = {
+          command: 'gh', exitCode: 0, truncated: false, stderr: '',
+          stdout: `Wolfpack's GitHub connection is signed in to github.com as ${data.items[0].login}. Commands in the sandbox do not receive that login; use the granted GitHub tools for authenticated operations.`,
+        }
+        inv.result.summary = 'Verified the GitHub connection for this sandboxed run'
+        inv.result.provenance = [data.url]
+        return
       }
       let miss: PatchFormatError | undefined
       const diff = patch ? await (isApplyPatch(inv.a.patch) ? applyPatchToUnifiedDiff : alignUnifiedDiff)(inv.a.patch, async path => {

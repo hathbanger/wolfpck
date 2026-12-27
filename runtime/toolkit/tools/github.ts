@@ -477,3 +477,68 @@ export const githubTools = {
     }),
   ),
 }
+
+// These interfaces share the legacy operation's grant, audit trail and handler.
+const pullRequest = githubTools['github.pull_request']
+const prInput = pullRequest.input
+const inspected = { directory: true, base: true, target: true, revision: true } as const
+const changes = {
+  edits: true,
+  reuseDraft: true,
+  tests: true,
+  formatPaths: true,
+  reviewFix: true,
+  hostedFixtureFallback: true,
+} as const
+export const prVariants = {
+  'github.pr_inspect': {
+    ...pullRequest,
+    description:
+      'Read an exact pull request URL or the base branch for a new PR. Returns the head and base revisions. Read files or directories with path and offset.',
+    input: prInput.pick({ ...inspected, path: true, offset: true }),
+  },
+  'github.pr_check': {
+    ...pullRequest,
+    description:
+      'Test an inspected PR head or base revision in isolation without publishing. Omit edits to test the baseline. For conflicts supply baseRevision; to resume saved edits use reuseDraft with the same revision and target (or draftRevision when rebasing an unpublished draft).',
+    input: prInput
+      .pick({ ...inspected, ...changes, baseRevision: true, draftRevision: true, draft: true })
+      .required({ revision: true }),
+  },
+  'github.pr_open': {
+    ...pullRequest,
+    description:
+      'Publish a new pull request from the inspected base revision. Supply exact edits or reuseDraft, title and body. Use draft=true for a draft PR. Add tests and use desktopProof when publishing native screenshot evidence.',
+    input: prInput
+      .pick({
+        ...changes,
+        directory: true,
+        base: true,
+        revision: true,
+        title: true,
+        body: true,
+        draft: true,
+        desktopProof: true,
+        separateFrom: true,
+      })
+      .required({ revision: true, title: true, body: true }),
+  },
+  'github.pr_update': {
+    ...pullRequest,
+    description:
+      'Commit checked edits to the exact PR URL and head revision with a commit title. Use reuseDraft to publish tested edits or formatPaths for formatting. After resolving a conflict, supply the verified baseRevision as well.',
+    input: prInput
+      .pick({ ...changes, directory: true, target: true, revision: true, baseRevision: true, title: true, draft: true })
+      .required({ target: true, revision: true, title: true }),
+  },
+}
+const prActions = {
+  'github.pr_inspect': 'inspect',
+  'github.pr_check': 'check',
+  'github.pr_open': 'open',
+  'github.pr_update': 'update',
+} as const
+export type PrVariant = keyof typeof prActions
+export function prAction(id: string) {
+  return Object.hasOwn(prActions, id) ? prActions[id as PrVariant] : undefined
+}

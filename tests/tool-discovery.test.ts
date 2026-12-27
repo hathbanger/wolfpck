@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { beginInvocation, settleInvocation } from '../runtime/toolkit/invocation.ts'
 import { randomUUID } from 'node:crypto'
 import { validateToolArguments, type Tool } from '@earendil-works/pi-ai'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
@@ -138,6 +139,52 @@ test('exact unavailable tool discovery provides actionable readiness without dis
   const managedData = JSON.parse((response.content[0] as { text: string }).text).data
   assert.equal(managedData.unavailable[0].reason, 'grant')
   assert.equal(p.one('select count(*) n from kit_activity').n, before)
+})
+
+test('split PR tools fix their action and retain the original grant', async (t) => {
+  const { p, member, principal, close } = setup()
+  t.after(close)
+  const { kit } = reachable(principal, p)
+  const ids = ['github.pr_inspect', 'github.pr_check', 'github.pr_open', 'github.pr_update']
+  const found = (await kit.call(toolFind, { tools: ids })).data as Row
+  assert.deepEqual(new Set(found.tools.map((entry: Row) => entry.id)), new Set(ids))
+  for (const entry of found.tools) assert.equal(entry.input.properties.action, undefined)
+  const wrongAction = await invoke(p, principal, 'github.pr_inspect', { action: 'open' })
+  assert.notEqual(wrongAction.outcome, 'ok')
+  assert.match(wrongAction.summary, /unexpected fields/)
+  const preflight = await kit.call('toolkit.check', { tool: 'github.pr_inspect', input: { action: 'open' } })
+  assert.equal((preflight.data as Row).status, 'needs_input')
+  p.run('insert into kit_denials(member,resource) values(?,?)', member, 'github.pull_request')
+  for (const id of ids) {
+    const denied = await kit.call(toolCall, { tool: id, input: {} })
+    assert.equal(denied.outcome, 'denied', denied.summary)
+  }
+})
+
+test('split PR tools record the same public action as the tool they replace', (t) => {
+  const { p, principal, close } = setup()
+  t.after(close)
+  const effect = (interfaceTool: string, input: Row) => {
+    const inv = beginInvocation(
+      {
+        p,
+        c: principal,
+        tool: 'github.pull_request' as any,
+        interfaceTool: interfaceTool as any,
+        input,
+        signal: new AbortController().signal,
+        token: undefined,
+      } as Parameters<typeof beginInvocation>[0],
+      100,
+    )
+    settleInvocation(inv)
+    return p.rows('select effect from outside_effects where invocation=?', inv.key)[0]?.effect
+  }
+  assert.equal(effect('github.pull_request', { action: 'update' }), 'publish')
+  assert.equal(effect('github.pr_open', {}), 'publish')
+  assert.equal(effect('github.pr_update', {}), 'publish')
+  assert.equal(effect('github.pr_inspect', {}), undefined)
+  assert.equal(effect('github.pr_check', {}), undefined)
 })
 
 test('PR review discovery, arguments and preflight share the assigned action, PR and head', async (t) => {

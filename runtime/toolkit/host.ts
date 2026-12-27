@@ -8,6 +8,7 @@ import { settleBabysittingQuestions, settleUnansweredQuestions } from '../unansw
 import { continueStoppedWork } from '../self-continue.ts'
 import { refreshMounts } from './mount-identity.ts'
 import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot } from './invocation.ts'
+import { executionTool, prAction } from './contracts.ts'
 import { toolHandler } from './handlers/index.ts'
 import { requestedReadOnlyScope,strictestReadOnlyScope } from '../read-only.ts'
 import { nativeXHandoffIntent,requestsNativeX } from '../x-dm-intent.ts'
@@ -718,7 +719,26 @@ export function access(p: Pack, c: Principal, t: ToolId, input?: Row) {
 
 // This also serves read-only inspection of a recorded blocked invocation.
 // Executing a tool always uses access(), including its live run guard.
+export function prInterfaceAllowed(c: Principal, id: ToolId) {
+  const action = prAction(id)
+  if (!action || action === 'inspect') return true
+  if (c.batchReview && action !== 'check' || c.batchRepair && action === 'open') return false
+  if (c.readOnlyScope === 'task' && action !== 'check') return false
+  if (c.telegramOwnerRepository) {
+    if (c.readOnlyTask) return false
+    if (!c.connectorOperator) return c.privateAccess && !!c.connectorPublisher && action !== 'update'
+  }
+  return true
+}
+
 export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
+  if (!prInterfaceAllowed(c, t))
+    throw new KitError('denied', t+' is unavailable in this assignment.','context')
+  const action = prAction(t)
+  if (action) {
+    t = executionTool(t)
+    if (input) input = { ...input, action }
+  }
   if (c.authenticatedIssue && !publicIssueHandoffAllowed(p,c.authenticatedIssue.child))
     throw new KitError('denied','The issue handoff scope is no longer authorized.','grant')
   if (!isCoreTool(t) && !extensionEnabledFor(p,t.split('.',1)[0]))
@@ -860,7 +880,7 @@ export function toolPresentation(c: Principal, id: string, d: {input:z.ZodType;d
 
 export function discover(p: Pack, c: Principal) {
   c.guard()
-  return packTools(p).map(([id, d]) => ({
+  return packTools(p, true).map(([id, d]) => ({
     id,
     category: d.category,
     provider: d.provider,
@@ -873,11 +893,11 @@ export function discover(p: Pack, c: Principal) {
     output: z.toJSONSchema(
       envelope.extend({ data: toolOutput(id).nullable() }),
     ),
-    enabled: (!isExternal(id) || !!p.rows('select 1 from kit_integrations where tool=?',id).length) && !p.rows('select 1 from kit_disabled where tool=?', id).length,
-    allowed: sessionAllows(c, toolId(id)) && (id!=='computer.terminal' || !terminalWorkspaceDenied(p,c)) && !p.rows(
+    enabled: (!isExternal(id) || !!p.rows('select 1 from kit_integrations where tool=?',id).length) && !p.rows('select 1 from kit_disabled where tool=?', executionTool(id)).length,
+    allowed: prInterfaceAllowed(c, id) && sessionAllows(c, executionTool(id)) && (id!=='computer.terminal' || !terminalWorkspaceDenied(p,c)) && !p.rows(
       'select 1 from kit_denials where resource=? and member in(select value from json_each(?))',
-      id,
-      JSON.stringify(toolAudience(c,id)),
+      executionTool(id),
+      JSON.stringify(toolAudience(c,executionTool(id))),
     ).length,
   }))
 }
@@ -1195,8 +1215,9 @@ export async function checkAction(
         status: 'unavailable',
         reason: 'This tool is not registered in Wolfpack.',
       }
-    const id = toolId(args.tool)
-    access(p, c, id)
+    const interfaceTool = toolId(args.tool)
+    const id = executionTool(interfaceTool)
+    access(p, c, interfaceTool)
     if (
       isExternal(id) &&
       !p.rows('select 1 from kit_integrations where tool=?', id).length
@@ -1220,14 +1241,16 @@ export async function checkAction(
       const verifiedSourceBlock = sourceAccessProof + createHash('sha256').update(path).digest('hex')
       return {status:'needs_action',reason,category:'context',verifiedSourceBlock}
     }
-    const schema = id === 'work.watch' && c.workWatch ? scheduledWorkWatchInput : toolSpec(id).input
+    const schema = id === 'work.watch' && c.workWatch ? scheduledWorkWatchInput : toolSpec(interfaceTool).input
     const parsed = schema.safeParse(args.input ?? {})
     if (!parsed.success)
       return {
         status: 'needs_input',
         reason: describeInputError(schema,parsed.error) + (id === 'team.consult' ? consultInputHint(c, parsed.error) : ''),
       }
-    checkHostAction(c,id,parsed.data)
+    const action = prAction(interfaceTool)
+    const input: Row = action ? { ...parsed.data, action } : parsed.data
+    checkHostAction(c,id,input)
     if (id === 'apps.invoke' && c.readOnlyScope === 'task') {
       const {checkAgentAppInvocation} = await import('../apps/runtime.ts')
       try { checkAgentAppInvocation(p,c,parsed.data) }
@@ -1236,7 +1259,6 @@ export async function checkAction(
         throw new KitError('setup_required',scrub(String((error as Error).message)))
       }
     }
-    const input = parsed.data as Row
     if (id === 'source.read') checkSourceRead(p,c,input)
     if (id === 'knowledge.search' && input.source) getSource(p,c,input.source)
     if (id === 'code.inspect') checkCodeSource(p,c,input)
@@ -1254,12 +1276,12 @@ export async function checkAction(
       checkProjectDirectoryScope(p,c,input,new Set())
     }
     if (id === 'github.pull_request') {
-      checkPullRequestScope(p,c,parsed.data)
+      checkPullRequestScope(p,c,input)
       checkProjectDirectoryScope(p,c,input,new Set())
-      if ((parsed.data as Row).desktopProof) {
+      if (input.desktopProof) {
         access(p,c,'desktop.verify')
         access(p,c,'source.read')
-        desktopPublication(p,c,(parsed.data as Row).desktopProof,homeSource(p,c).id)
+        desktopPublication(p,c,input.desktopProof,homeSource(p,c).id)
       }
     }
     const extension = extensionTool(id)?.spec
@@ -1402,10 +1424,11 @@ export async function invoke(
   const abort = new AbortController()
   const waiting = AbortSignal.any([abort.signal, ...(parent ? [parent] : [])])
   const allowance = jobToolAllowance(p,c.root)
-  const inv = beginInvocation({ p, c, tool: toolId(id), input, signal: waiting, token, originalVaultFormat, librarianPreparation, repositoryProvider }, allowance)
+  const interfaceTool = toolId(id)
+  const inv = beginInvocation({ p, c, tool: executionTool(interfaceTool), interfaceTool, input, signal: waiting, token, originalVaultFormat, librarianPreparation, repositoryProvider }, allowance)
   const { key, tool: t, result } = inv
   try {
-    access(p, c, t)
+    access(p, c, interfaceTool)
     checkToolBudget(inv, allowance)
     joinQueue(inv, abort, waiting)
     while (!claimSlot(inv, abort, waiting)) await nextTurn(inv)
@@ -1946,6 +1969,7 @@ export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<an
   if (action === 'toolkitAccess') {
     const resource = String(a.resource),
       yes = z.boolean().parse(a.enabled)
+    if (prAction(resource)) throw Error('Manage access to these PR interfaces through the github.pull_request grant.')
     if (a.member) {
       active(p, a.member)
       if (!isCoreTool(resource) && !extensionTool(resource))
