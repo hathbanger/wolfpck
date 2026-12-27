@@ -13,6 +13,7 @@ import { stageDocument } from '../document-proposals.ts'
 import { chiefWorkerPages, deliverChiefOwnerReport } from '../goal-consultation.ts'
 import { replyActions } from '../reply-actions.ts'
 import { noticeToolLimit } from '../job-budget-renewals.ts'
+import { githubSignInReason, noticeGithubSignIn } from '../github-sign-in.ts'
 import { access } from '../toolkit/host.ts'
 import { randomUUID as uuid } from 'node:crypto'
 import { submittedWorkBrief } from '../work-brief.ts'
@@ -103,6 +104,9 @@ export function settleTurn(
     operatorLane,
     consultation,
   } = plan
+  // A path that would report success has to pass the GitHub sign-in check first.
+  const finish = (state: Parameters<typeof p.finish>[1]) =>
+    p.finish(t, state === 'completed' && noticeGithubSignIn(p, t, segment) ? 'blocked' : state)
   p.tx(() => {
     p.guard(t)
     if (hostReply === undefined) confirmNotes(p, t.id, segment)
@@ -140,11 +144,11 @@ export function settleTurn(
     }
     if (investigation) {
       p.run('update dexter_investigations set diagnosis=? where task=?', scrub(result.text).slice(0, 4000), t.id)
-      p.finish(t, 'completed')
+      finish('completed')
       return
     }
     if (automaticReview) {
-      p.finish(t, 'completed')
+      finish('completed')
       return
     }
     if (principal.care) {
@@ -161,7 +165,7 @@ export function settleTurn(
             t.id,
             'The repair ended without recording an outcome. Verify the current commit and any completed GitHub operations before retrying.',
           )
-        p.finish(t, status.disposition ? 'completed' : 'blocked')
+        finish(status.disposition ? 'completed' : 'blocked')
         p.run(
           "update github_watches set next_at=min(next_at,?) where id=? and status='watching'",
           Date.now(),
@@ -188,7 +192,7 @@ export function settleTurn(
         (finishSwarmWorker(p, { id: t.id, root: t.root }, segment) ??
           finishIncompleteSwarmWorker(p, principal, { id: t.id, thread: t.thread }, result.text))
       if (swarmState) {
-        p.finish(t, swarmState)
+        finish(swarmState)
         return
       }
       if (principal.prReview) {
@@ -229,6 +233,9 @@ export function settleTurn(
           if (missing.length) result.text += '\n\nVerified hosted report:\n' + missing.join('\n')
         }
       }
+      // The delegating agent reads this reply, so it has to say the work did not finish.
+      const signIn = githubSignInReason(p, segment)
+      if (signIn) result.text = signIn + '\n\n' + result.text
       const directReport = deliverChiefOwnerReport(p, t, result.text, segment)
       engine.contribute(
         p,
@@ -241,14 +248,14 @@ export function settleTurn(
     } else {
       const scout = scopedScoutReceipt(p, t.id)
       if (scout) {
-        p.finish(t, 'completed')
+        finish('completed')
         return
       }
       const brief = submittedWorkBrief(p, t.id)
       if (brief && principal.externalConversation) result.text = brief.slack
       else if (scheduled && (brief || (principal.workWatch && !ownerAnswers.length && !workFollowup))) {
         if (principal.workWatch) finishWorkWatchDelivery(p, t.id, segment)
-        p.finish(t, 'completed')
+        finish('completed')
         return
       }
       const savedWorking = composeWorking ? agentWorking(p, t, segment, result.text.trim()) : undefined
@@ -373,6 +380,10 @@ export function settleTurn(
       p.event(t.thread, t.id, 'system', 'error', {
         text: `Blocked: ${name} was not permitted to assign work (team.consult), so nothing was assigned. ${refused.reason}`,
       })
+      p.finish(t, 'blocked')
+      return
+    }
+    if (noticeGithubSignIn(p, t, segment)) {
       p.finish(t, 'blocked')
       return
     }

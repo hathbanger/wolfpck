@@ -208,6 +208,24 @@ test('every delegate down the chain can land what the owner asked for', async (t
   }
 })
 
+test('a later job can turn on the merge after a review job ended without it', async (t) => {
+  const run = await chain(t, 'Review #42')
+  const signal = AbortSignal.timeout(5000)
+  assert.equal(await requestDelegatedMerge(run.p, run.lead.principal, url(42), signal, lookup([])), undefined)
+  assert.equal(run.p.rows('select 1 from watch_merge').length, 0)
+  run.p.run("update tasks set state='completed'")
+  const id = run.p.message(run.thread, 'merge #42')
+  assert.notEqual(id, run.lead.task.id)
+  run.p.run("update tasks set state='running' where id=?", id)
+  const task = run.p.one('select * from tasks where id=?', id)
+  const segment = randomUUID()
+  run.p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)', segment, task.thread, id, '{}')
+  const later = agentPrincipal(run.p, task, segment)
+  const reply = await requestDelegatedMerge(run.p, later, url(42), signal, lookup([]))
+  assert.match(reply!.text, /Merge when ready is on/)
+  assert.equal(run.p.rows('select 1 from watch_merge').length, 1)
+})
+
 test('a request sent through the operator CLI carries the same approval', async (t) => {
   const run = await chain(t, 'merge #42')
   run.p.run(

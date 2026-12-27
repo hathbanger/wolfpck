@@ -12,6 +12,7 @@ import { recordCareRead } from '../github-watches.ts'
 import { type RepositoryProvider } from './github-repository.ts'
 import { describeInputError } from './input-errors.ts'
 import { describeFault, logFault } from './tool-fault.ts'
+import { recordGithubSignIn } from '../github-sign-in.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
 import { projectLookup } from './project.ts'
 import { rememberSources } from '../source-context.ts'
@@ -492,6 +493,7 @@ export function settleInvocation(inv: InvokeState) {
   const { p, c, key, input, result, settings, tool: t } = inv
   // An over-long error must reach the agent, not fail the job that made the call.
   result.summary = clipSummary(result.summary)
+  if (c.actor === 'agent') recordGithubSignIn(p, c.run, c.session, t, result.outcome, result.summary)
   const prConnection =
     t === 'github.pull_request' &&
     (result.outcome === 'ok' ||

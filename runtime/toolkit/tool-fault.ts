@@ -25,6 +25,9 @@ export function describeFault(tool: string, error: unknown) {
     return `${tool} temporarily lost its connection (${code}). Retry once, then continue without it.`
   if (fault.cmd !== undefined) {
     const program = basename(fault.cmd.split(' ')[0])
+    // gh exits 4 when it needs a sign-in. The command and its output stay private.
+    if (program === 'gh' && code === '4')
+      return `${tool} stopped: GitHub access is missing on the computer running Wolfpack. Run \`gh auth login\` there, then retry. This work is blocked until then.`
     return `${tool} could not finish because ${program} failed${/^\d+$/.test(code) ? ' with code ' + code : ''}. Check the target and inputs before retrying.`
   }
   if (code === 'ENOENT')

@@ -22,10 +22,20 @@ export const githubTools = {
       'Project',
       'GitHub CLI',
       'read',
-      'Read Pack repository files, releases, Actions settings, workflows, runs, jobs, or environments. Filter runs by workflow ID; list jobs by run ID. Use job_diagnostics with job ID and PR head for annotations, formatter filenames and bounded failed-step excerpts on an assigned watch. Use environment by name for review rules and paginated branch/tag patterns; use an exact tag for a release. Page is for listings and offset is for file reads.',
+      'Read Pack repository files, releases, Actions settings, workflows, runs, jobs, environments, or the gh account. Filter runs by workflow ID; list jobs by run ID. Use job_diagnostics with job ID and PR head for annotations, formatter filenames and bounded failed-step excerpts on an assigned watch. Use environment by name for review rules and branch/tag patterns, exact tag for a release. Page lists; offset reads files.',
       {
         action: z
-          .enum(['workflows', 'files', 'runs', 'jobs', 'job_diagnostics', 'permissions', 'environments', 'release'])
+          .enum([
+            'workflows',
+            'files',
+            'runs',
+            'jobs',
+            'job_diagnostics',
+            'permissions',
+            'environments',
+            'release',
+            'account',
+          ])
           .optional(),
         tag: z.string().min(1).max(255).optional(),
         environment: z.string().min(1).max(255).optional(),

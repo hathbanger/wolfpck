@@ -10,6 +10,7 @@ import { cleanCommandOutput, previewCommandOutput, type CommandLog } from './com
 import { quietGit } from '../process-hygiene.ts'
 import { hostExecutable } from './host-executable.ts'
 import { fullAccessEnv, ownerDirectories } from '../full-access.ts'
+import { sandboxGithubNotice } from './sandbox-github.ts'
 
 const commandName = /^[a-zA-Z0-9_][a-zA-Z0-9_+.@-]{0,119}$/
 const directories = () => [
@@ -264,9 +265,11 @@ export async function runCommand(
           diag = clean(stderr)
         if (linux && code !== 0 && !out && diag.startsWith('bwrap:'))
           return reject(new KitError('setup_required', 'Bubblewrap could not start the temporary input sandbox. Check the sandbox and command setup.'))
+        const preview = previewCommandOutput(out,diag,6000,1500)
         resolve({
           command,
-          ...previewCommandOutput(out,diag,6000,1500),
+          ...preview,
+          stderr: preview.stderr + sandboxGithubNotice(command, code, diag, full),
           exitCode: code,
         })
       })

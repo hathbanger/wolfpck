@@ -81,6 +81,17 @@ export type ProviderCommand = (
   args: string[],
   cwd: string,
 ) => Promise<string>
+// gh exits 4, or GitHub answers 401, when the host's own sign-in is missing or expired.
+export function githubSignInError(error: unknown) {
+  const failure = error as { code?: unknown; stderr?: string } | undefined
+  if (failure?.code !== 4 && !/\bHTTP 401\b|\bgh auth login\b/.test(String(failure?.stderr ?? ''))) return
+  return new KitError(
+    'setup_required',
+    'Missing GitHub access: the GitHub CLI on the computer running Wolfpack is not signed in to github.com, or its sign-in expired. ' +
+      'Reconnect: run `gh auth login --hostname github.com` on that computer, then retry. Report this job as blocked, not completed.',
+  )
+}
+
 export async function ghBin() {
   const file = executable('gh')
   if (file) return file
@@ -461,6 +472,9 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
       const diagnostic = String((err as { stderr?: string }).stderr ?? '')
       const status = diagnostic.match(/HTTP (\d{3})/)?.[1]
       if (method !== 'GET') {
+        // Without a status gh never reached GitHub, so a missing sign-in wrote nothing.
+        const signIn = status ? undefined : githubSignInError(err)
+        if (signIn) throw signIn
         if (status==='403' && /rate limit|abuse detection/i.test(diagnostic)) throw new GithubWriteRejected('429')
         if (
           status &&
@@ -473,6 +487,8 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
         )
       }
       if (spentGithubLimit(err)) throw await githubLimitError(gh, environment())
+      const signIn = githubSignInError(err)
+      if (signIn) throw signIn
       if (endpoint.startsWith('environments') && ['401', '403', '404'].includes(status ?? ''))
         throw new KitError(
           status === '404' ? 'failed' : 'denied',
@@ -530,8 +546,21 @@ async function readJobLog(repo: string, job: number, signal: AbortSignal) {
   return log.stdout
 }
 
-const repositoryProvider = {connect: githubRepositoryApi, readJobLog, resolveRemotes: checkoutRemotes}
-export type RepositoryProvider = typeof repositoryProvider
+// The login every job on this computer uses. Only the public account name leaves here.
+async function signedInLogin(signal: AbortSignal): Promise<string> {
+  const gh = await ghBin()
+  try {
+    const { stdout } = await promisify(execFile)(gh, ['api', '--hostname', 'github.com', 'user'],
+      { cwd: userInfo().homedir, env: environment(), signal, timeout: 16000, maxBuffer: 100000 })
+    return String(JSON.parse(stdout).login)
+  } catch (error) {
+    signal.throwIfAborted()
+    throw githubSignInError(error) ?? new KitError('failed', 'GitHub did not confirm the signed-in account.')
+  }
+}
+
+const repositoryProvider = {connect: githubRepositoryApi, readJobLog, resolveRemotes: checkoutRemotes, login: signedInLogin}
+export type RepositoryProvider = Omit<typeof repositoryProvider, 'login'> & { login?: typeof signedInLogin }
 
 function authorizeCareJob(p: Pack, c: Principal, repo: string, revision: string, url: string) {
   const care = c.care!
@@ -563,7 +592,7 @@ export async function inspectRepository(
   a: Row,
   signal: AbortSignal,
   resources: Set<string>,
-  provider = repositoryProvider,
+  provider: RepositoryProvider = repositoryProvider,
 ) {
   const repo = await repository(p, c, a, signal, resources, provider.resolveRemotes)
   const api = await provider.connect(repo, signal)
@@ -575,7 +604,13 @@ export async function inspectRepository(
     text: string | null = null,
     next: number | null = null
   let items: Row[] = []
-  if (action === 'files') {
+  if (action === 'account') {
+    const login = await (provider.login ?? signedInLogin)(signal)
+    if (!/^[A-Za-z0-9-]{1,39}(?:\[bot\])?$/.test(login))
+      throw new KitError('failed', 'GitHub did not confirm the signed-in account.')
+    items = [{ login }]
+    url = 'https://github.com/' + login
+  } else if (action === 'files') {
     if (a.revision) {
       // A commit never changes, so a named one stays readable after its branch moves.
       const commit = await api('git/commits/' + a.revision)
