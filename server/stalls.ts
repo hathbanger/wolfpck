@@ -35,6 +35,9 @@ export function watchStalls(
   collections.observe({ entryTypes: ['gc'] })
   const worker = new Worker(new URL('./stall-worker.ts', import.meta.url), {
     execArgv: [],
+    // Preloads meant for the server would load it again here, and terminating a
+    // worker while it is still importing them aborts the whole process.
+    env: { ...process.env, NODE_OPTIONS: '' },
     workerData: { shared, root: resolve(import.meta.dirname, '..'), threshold },
   })
   worker.unref()
