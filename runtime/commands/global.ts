@@ -22,6 +22,7 @@ import { ownerHandoff } from '../workshop/owner-handoffs.ts'
 import { installHomebaseAuditor } from '../workshop/homebase-audit.ts'
 import { installPermissionsResident } from '../workshop/permissions-resident.ts'
 import { installModelAdvisor } from '../workshop/model-advisor.ts'
+import { installSteward } from '../workshop/steward.ts'
 import { installReviews } from '../workshop/reviews.ts'
 import { installSkillTables } from '../workshop/skills.ts'
 import { latestWorkshopBuild, masonNewPackPrompt, workshopAlpha } from '../workshop/alpha.ts'
@@ -269,6 +270,7 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
       installHomebaseAuditor(rt.workshop)
       installPermissionsResident(rt.workshop)
       installModelAdvisor(rt.workshop)
+      installSteward(rt.workshop)
       rt.teamAudits.sync(rt.workshop)
       await syncHomebase(rt.workshop)
       await installWorkshopBabysitting(rt.workshop)
@@ -288,6 +290,7 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
     installHomebaseAuditor(rt.workshop)
     installPermissionsResident(rt.workshop)
     installModelAdvisor(rt.workshop)
+    installSteward(rt.workshop)
     rt.teamAudits.sync(rt.workshop)
     await syncHomebase(rt.workshop)
     await installWorkshopBabysitting(rt.workshop)

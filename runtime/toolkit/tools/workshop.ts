@@ -69,6 +69,23 @@ export const workshopTools = {
     ),
     object,
   ),
+  'workshop.wolf_health': defineTool(
+    tool(
+      'Workshop steward',
+      'Wolfpack',
+      'read',
+      'Read how every agent in the owner’s Packs is doing: jobs finished and stopped, tool calls that failed, the models it ran on, waiting behavior flags and role length, against the previous equal window. Agents that need a look come first. Give pack and member together to read one agent with its role, why its jobs stopped, why its tool calls were refused and the tools turned off for it. Fixed reasons, counts and configuration only; never job text or messages.',
+      {
+        days: z.number().int().min(1).max(14).optional(),
+        asOf: z.number().int().positive().optional(),
+        pack: z.uuid().optional(),
+        member: z.uuid().optional(),
+        offset: z.number().int().nonnegative().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      },
+    ),
+    object,
+  ),
   'workshop.plugin_catalog': defineTool(
     tool(
       'Workshop',

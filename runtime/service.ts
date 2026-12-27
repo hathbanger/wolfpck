@@ -44,6 +44,7 @@ import { DependencyWatches } from './workshop/dependency-watches.ts'
 import { HomebaseAudits, auditorThread, installHomebaseAuditor } from './workshop/homebase-audit.ts'
 import { installPermissionsResident, permissionsResident } from './workshop/permissions-resident.ts'
 import { installModelAdvisor } from './workshop/model-advisor.ts'
+import { installSteward } from './workshop/steward.ts'
 import { installReviews } from './workshop/reviews.ts'
 import { installSkillTables } from './workshop/skills.ts'
 import { workshopAlphaThread } from './workshop/alpha.ts'
@@ -250,7 +251,7 @@ const answerFeed = answerNotifications()
 for (const p of packs) { reportFeed.watch(p); answerFeed.watch(p) }
 for (const p of packs) if (p !== commandCenter) desktopFeed.watch(p)
 if (commandCenter) chiefFeed.watch(commandCenter)
-if (workshop) {installSkillTables(workshop);installReviews(workshop);installHomebaseAuditor(workshop);installPermissionsResident(workshop);installModelAdvisor(workshop)}
+if (workshop) {installSkillTables(workshop);installReviews(workshop);installHomebaseAuditor(workshop);installPermissionsResident(workshop);installModelAdvisor(workshop);installSteward(workshop)}
 const broker = host.broker.bind(host)
 const homebaseAudits = new HomebaseAudits()
 const dependencyWatches = new DependencyWatches()

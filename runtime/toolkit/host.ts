@@ -31,6 +31,7 @@ import { permissionsRole,permissionNotificationAuthorized, pluginReadGrant } fro
 import { nativeModelReview } from '../workshop/model-finding.ts'
 import { registeredModelEvaluator } from '../workshop/model-evaluations.ts'
 import { modelAdvisor } from '../workshop/model-advisor.ts'
+import { steward } from '../workshop/steward.ts'
 import { desktopPublication } from './desktop-proof.ts'
 import { toolCallActivity } from './schema.ts'
 import { jobToolAllowance } from '../job-budget-renewals.ts'
@@ -470,6 +471,7 @@ export function agentPrincipal(
   const leadership = packSecondContacts(p)
   const ownerLed = () => !!chiefConsultation(p,c.id) || !!p.rows(`select 1 from tasks lead join events e on e.task=lead.id join app_threads h on h.id=lead.thread where lead.root=? and lead.owner=? and lead.parent is null and h.peer is null and e.author='owner' and e.kind='text' limit 1`,c.root,c.owner).length
   const meter = workshopOf(p) === p ? modelAdvisor(p) : undefined
+  const keeper = workshopOf(p) === p ? steward(p) : undefined
   const evaluator = registeredModelEvaluator(p)
   // Connectors share Chief's personal thread. A connector turn cannot request a Mac window.
   const chiefFromConnector = chief && !!p.rows(`select 1 from events
@@ -525,6 +527,7 @@ export function agentPrincipal(
     reviewId: workshopOf(p) === p ? reviewForTask(p,c.id) : undefined,
     dexter: workshopOf(p) === p && workshopIdentity(p)?.dexter === c.owner,
     modelAdvisor: meter?.member === c.owner && meter?.thread === c.thread,
+    steward: keeper?.member === c.owner && keeper?.thread === c.thread,
     modelEvaluator: evaluator?.member === c.owner && evaluator?.thread === c.thread,
     notifyAlpha: notificationAlpha(p) === c.owner,
     workshopAlpha: workshopOf(p) === p && !!p.rows("select 1 from sqlite_schema where type='table' and name='workshop_alpha'").length &&

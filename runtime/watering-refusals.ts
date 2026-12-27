@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import type { Pack } from './store.ts'
 import { catalog, isCoreTool } from './toolkit/contracts.ts'
 
@@ -89,14 +90,22 @@ const reasons = new Set(refusalReasons)
 const shapes: [RegExp, string][] = [
   [/^GitHub denied this read for /, 'GitHub denied this read to the signed-in account.'],
 ]
+const listedFields = (tool: string, field: string) => {
+  if (!isCoreTool(tool)) return []
+  const schema = z.toJSONSchema(catalog[tool].input, { unrepresentable: 'any' }).properties?.[field]
+  const items = typeof schema === 'object' ? schema.items : undefined
+  return items && typeof items === 'object' && !Array.isArray(items) ? Object.keys(items.properties ?? {}) : []
+}
 const fixedReason = (detail: string, tool: string) => {
   if (reasons.has(detail)) return detail
   // A shared room must not learn which kind of private wording stopped a handoff.
   if (detail.startsWith(sharingDenial + ' Blocked by: ')) return sharingDenial
-  const input = detail.match(/^Correct [\w.]+ input \((\w*)/)
+  const input = detail.match(/^Correct [\w.]+ input \((\w*)(?:\[\d+\]\.(\w+))?/)
   if (!input) return shapes.find(([shape]) => shape.test(detail))?.[1] ?? 'other'
   // Print a field only when the built-in tool's own schema has it.
-  const field = isCoreTool(tool) && Object.keys(catalog[tool].input.shape).find((name) => name === input[1])
+  const top = isCoreTool(tool) && Object.keys(catalog[tool].input.shape).find((name) => name === input[1])
+  const inner = top && input[2] && listedFields(tool, top).find((name) => name === input[2])
+  const field = inner ? `${top}.${inner}` : top
   return field ? `The tool input did not match its schema at ${field}.` : 'The tool input did not match its schema.'
 }
 const days = 7
@@ -106,14 +115,16 @@ const ended = [
   'This run was stopped, paused or cancelled, so nothing ran. Stop calling tools and end the turn.',
 ]
 
-/** The most common tool refusals of agents' work, as fixed names, fixed reasons and counts. */
-export function toolRefusals(p: Pack, now = Date.now()) {
+/** The most common tool refusals of agents' work, or of one agent's, as fixed names, fixed reasons and counts. */
+export function toolRefusals(p: Pack, now = Date.now(), member?: string) {
   const detailed = p.rows("select 1 from sqlite_master where type='table' and name='toolkit_failures'").length
   const rows = p.rows(
     `select k.tool,k.root,k.at,${detailed ? 'f.kind,f.detail' : 'null kind,null detail'} from kit_activity k
       ${detailed ? 'left join toolkit_failures f on f.invocation=k.id' : ''}
-      where k.actor='agent' and k.at>? and k.outcome in ('denied','failed','conflict','limited','stale','setup_required')`,
+      where k.actor='agent' and k.at>? and (? is null or k.member=?) and k.outcome in ('denied','failed','conflict','limited','stale','setup_required')`,
     now - days * 86_400_000,
+    member ?? null,
+    member ?? null,
   )
   const counts = new Map<
     string,

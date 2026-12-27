@@ -50,4 +50,5 @@ They come with every install and look after the rest.
 | **Aegis** | Dependencies and environment |
 | **Gauge** | Model and harness tests |
 | **Meter** | Which model each agent should use |
+| **Steward** | How every agent is doing, and whether fixes worked |
 | **Latch** | Blocked permissions |

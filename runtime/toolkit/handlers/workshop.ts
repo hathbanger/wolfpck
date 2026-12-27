@@ -9,6 +9,7 @@ import { operationalActivity } from '../../workshop/operational-feed.ts'
 import { permissionCaseTool } from '../../workshop/permissions-cases.ts'
 import { recordModelEvaluation } from '../../workshop/model-evaluations.ts'
 import { workshopModelMetrics } from '../../workshop/model-advisor.ts'
+import { wolfHealth } from '../../workshop/steward.ts'
 import { verifyPermissionInvocation,toolkitCommand } from '../host.ts'
 import { workshopPack } from '../../workshop/workspace.ts'
 import { githubItemLink } from '../evidence-url.ts'
@@ -117,6 +118,12 @@ async function workshopModelMetricsTool(inv: InvokeState) {
       result.summary = 'Read aggregate model performance cohorts from authorized Packs.'
 }
 
+async function wolfHealthTool(inv: InvokeState) {
+  const { p, a, result } = inv
+      result.data = await wolfHealth(p,a)
+      result.summary = 'Read agent health from authorized Packs.'
+}
+
 async function workshopPermissionsTool(inv: InvokeState) {
   const { p, c, a, signal, result } = inv
   if (c.permissionsRole==='observer' && a.action==='inspect') {
@@ -163,6 +170,7 @@ export const workshopHandlers = {
   'workshop.activity': workshopActivityTool,
   'workshop.model_evaluation': workshopModelEvaluationTool,
   'workshop.model_metrics': workshopModelMetricsTool,
+  'workshop.wolf_health': wolfHealthTool,
   'workshop.plugin_catalog': pluginReadTool,
   'workshop.plugin_inventory': pluginReadTool,
   'workshop.permissions': workshopPermissionsTool,

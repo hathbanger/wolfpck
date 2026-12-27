@@ -48,6 +48,7 @@ export type Principal = {
   councilHearing?: boolean
   dexter?: boolean
   modelAdvisor?: boolean
+  steward?: boolean
   modelEvaluator?: boolean
   workshopAlpha?: boolean
   packCapacityAlpha?: boolean
@@ -368,10 +369,10 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       !c.reviewId &&
       !c.appDraft
     )
-  if (t === 'workshop.model_metrics')
+  if (t === 'workshop.model_metrics' || t === 'workshop.wolf_health')
     return (
       c.actor === 'agent' &&
-      c.modelAdvisor === true &&
+      (t === 'workshop.model_metrics' ? c.modelAdvisor : c.steward) === true &&
       c.privateAccess &&
       !c.externalConversation &&
       !c.telegramGuestLevel &&
@@ -384,7 +385,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       !c.appDraft
     )
   if (
-    c.modelAdvisor &&
+    (c.modelAdvisor || c.steward) &&
     !c.ownerExecution &&
     ![
       'toolkit.list',
