@@ -156,10 +156,15 @@ export function recoveryHandoff(p: Pack, task: string) {
     : ''
 }
 export function recoveryForTask(p: Pack, task: {id:string; root:string; owner:string}, preferred: Selection, excludedProvider?: string) {
-  const row = p.rows('select body from subscription_recovery_tasks where task=?',task.id)[0]
+  const stored = p.rows('select body from subscription_recovery_tasks where task=?',task.id)[0]
   const policy = policyFor(p,task.owner,preferred)
-  if (!row && !policy) return
+  const fallback = subscriptionAlternative.safeParse(parse(stored?.body))
+  // The owner made the fallback's plan this wolf's own choice, so there is no other harness to fence off.
+  // The record stays, so the next session still learns which actions already ran.
+  const adopted = fallback.success && fallback.data.provider === preferred.provider && fallback.data.provider !== excludedProvider
+  const row = adopted ? undefined : stored
   const pinned = subscriptionAlternative.safeParse(parse(row?.body))
+  if (!row && !policy) return
   const authorized = pinned.success && pinned.data.provider !== excludedProvider && policy?.work.some(option=>same(option,pinned.data)) && enabled(p,task.owner,pinned.data)
   if (authorized && !coolingDown(p,task.owner,pinned.data.provider)) return {kind:'use',binding:pinned.data} as const
   // Revocation cannot silently open a different harness over already-started

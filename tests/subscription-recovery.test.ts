@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Pack } from '../runtime/store.ts'
 import { Engine } from '../runtime/engine.ts'
 import { FastConversation, acceptConversationMessage } from '../runtime/fast-conversation.ts'
-import { setRecoveryPolicy, recoveryPolicies, nextRecoveryBinding, noteSubscriptionQuota, recoveryForTask } from '../runtime/subscription-recovery.ts'
+import { setRecoveryPolicy, recoveryPolicies, nextRecoveryBinding, noteSubscriptionQuota, recoveryForTask, recoveryHandoff } from '../runtime/subscription-recovery.ts'
 import { accountSignInExpired, accountSignInNeeded } from '../runtime/account-errors.ts'
 import { NativeSubscriptionQuotaError } from '../runtime/provider-errors.ts'
 import { claudeSubscriptionQuota } from '../runtime/claude-code.ts'
@@ -185,6 +185,29 @@ test('revoking a fallback after an effect holds the same task without replaying 
   assert.deepEqual(p.rows('select id,state from operations where task=?',task).map(r=>[r.id,r.state]),[[receipt,'completed']])
   const held=p.one("select body from events where task=? and kind='model_recovery' and json_extract(body,'$.decision')='held'",task)
   assert.equal(JSON.parse(held.body).reason,'fallback-no-longer-authorized')
+})
+
+test('work on a fallback continues when the owner makes that plan the main model',t=>{
+  const {p,thread,member}=packFixture(t)
+  t.after(()=>p.db.close())
+  const claude={provider:'claude-code',model:'claude-opus-5-6'} as const
+  setRecoveryPolicy(p,member,{primary:other,chat:[claude],work:[claude]})
+  const id=p.message(thread,'Merge the synthetic PRs.',true)
+  const root=p.one('select root from tasks where id=?',id).root
+  const task={id,root,owner:member}
+  assert.equal(noteSubscriptionQuota(p,member,other,new NativeSubscriptionQuotaError('codex-account')),true)
+  assert.deepEqual(recoveryForTask(p,task,other),{kind:'use',binding:claude})
+  const run=uuid()
+  p.run("insert into segments(id,thread,task,manifest,binding) values(?,?,?,'{}',?)",run,thread,id,JSON.stringify(claude))
+  p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome)
+    values(?,'agent',?,'fixture',?,?,?,'github.merge','fixture',0,1,1,'ok')`,uuid(),member,thread,run,root)
+
+  // Another plan still needs the recorded actions reconciled first.
+  assert.equal(recoveryForTask(p,task,primary)?.kind,'held')
+  assert.equal(recoveryForTask(p,task,claude,'claude-code')?.kind,'held')
+  assert.equal(recoveryForTask(p,task,claude),undefined)
+  assert.equal(recoveryForTask(p,task,{...claude,model:'claude-sonnet-5-6'}),undefined)
+  assert.match(recoveryHandoff(p,id),/github\.merge/)
 })
 
 test('fast conversation automatically advances through qualified alternates with actual diagnostics',async t=>{
