@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Pack } from '../runtime/store.ts'
 import { Engine } from '../runtime/engine.ts'
 import { FastConversation, acceptConversationMessage } from '../runtime/fast-conversation.ts'
-import { setRecoveryPolicy, recoveryPolicies, nextRecoveryBinding, noteSubscriptionQuota, recoveryForTask, recoveryHandoff } from '../runtime/subscription-recovery.ts'
+import { setRecoveryPolicy, recoveryPolicies, activeBackups, nextRecoveryBinding, noteSubscriptionQuota, recoveryForTask, recoveryHandoff } from '../runtime/subscription-recovery.ts'
 import { accountSignInExpired, accountSignInNeeded } from '../runtime/account-errors.ts'
 import { NativeSubscriptionQuotaError } from '../runtime/provider-errors.ts'
 import { claudeSubscriptionQuota } from '../runtime/claude-code.ts'
@@ -52,7 +52,10 @@ test('only an owner may configure recovery, and a quota does not qualify pay-per
   assert.deepEqual(nextRecoveryBinding(p,member,primary,'work'),fallback)
   assert.equal(nextRecoveryBinding(p,member,{...primary,model:'moonshotai/kimi-k3'},'work'),undefined)
   assert.equal(p.one('select binding from threads where id=?',thread).binding,JSON.stringify(primary))
+  const until=p.one('select until from subscription_quota_cooldowns').until
+  assert.deepEqual(activeBackups(p),{[thread]:{...fallback,until}})
   p.run('update subscription_quota_cooldowns set until=0')
+  assert.deepEqual(activeBackups(p),{})
   assert.equal(nextRecoveryBinding(p,member,primary,'work'),undefined)
   assert.equal(noteSubscriptionQuota(p,member,{provider:'antigravity',model:'gemini-4-hydrogen-low'},new AntigravityQuotaError(Math.floor(Date.now()/1000)+3600)),true)
   assert.ok(p.one('select until from subscription_quota_cooldowns where provider=?','antigravity').until>Date.now()+3500_000)

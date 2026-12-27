@@ -59,6 +59,8 @@ export function AgentDetails({
   )
   const binding = JSON.parse(agent.binding),
     current = JSON.parse(personal?.binding ?? agent.binding)
+  const backup = personal && data.activeBackups?.[personal.id]
+  const running = backup && backup.until > Date.now() ? backup : undefined
   const assignment = data.firstAssignments?.find((a: Row) => a.member === agent.id)
   const remembered = data.events.filter(
     (e: Row) =>
@@ -363,6 +365,12 @@ export function AgentDetails({
             <dd>
               {sourceName(current.provider)} · {current.model}
             </dd>
+            {running && <>
+              <dt>Running on now</dt>
+              <dd>
+                {sourceName(running.provider)} · {running.model} (backup until {new Date(running.until).toLocaleString()})
+              </dd>
+            </>}
             <dt>Agent default</dt>
             <dd>
               {sourceName(binding.provider)} · {binding.model}

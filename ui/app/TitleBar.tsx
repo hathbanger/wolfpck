@@ -45,6 +45,8 @@ export function TitleBar({
   const { groupRoom, groupPanelOpen, groupPanelKey, groupAppearance } = room
   const { closePair } = visiting
   const { bind } = models
+  const backup = data?.activeBackups?.[thread]
+  const running = backup && backup.until > Date.now() ? backup : undefined
   const { desktopNotifications } = presentation
   return (
     (!desktopNotifications || returnToChief) && (
@@ -127,12 +129,25 @@ export function TitleBar({
           {agent && !groupRoom && page === 'Chats' && (
             <button
               className="engine-picker"
-              aria-label={bind.provider + ' · ' + bind.model}
-              title={'Choose a model · ' + sourceName(bind.provider)}
+              aria-label={
+                running ? running.provider + ' · ' + running.model + ' (backup)' : bind.provider + ' · ' + bind.model
+              }
+              title={
+                running
+                  ? sourceName(bind.provider) +
+                    ' · ' +
+                    bind.model +
+                    ' is over its plan limit or signed out. Next retry ' +
+                    new Date(running.until).toLocaleString() +
+                    '. Using ' +
+                    sourceName(running.provider) +
+                    ' meanwhile.'
+                  : 'Choose a model · ' + sourceName(bind.provider)
+              }
               onClick={() => M('Conversation binding')}
             >
               <Cpu size={14} />
-              <span>{bind.model}</span>
+              <span>{running ? running.model + ' · backup' : bind.model}</span>
               <ChevronDown size={12} />
             </button>
           )}

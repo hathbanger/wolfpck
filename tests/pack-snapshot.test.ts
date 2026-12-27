@@ -96,8 +96,13 @@ function seed(p: Pack) {
   })
   insert('subscription_recovery_policies', {
     member: lead,
-    body: JSON.stringify({ primary: JSON.parse(binding), chat: [], work: [] }),
+    body: JSON.stringify({
+      primary: { provider: 'ollama', model: 'fixture' },
+      chat: [{ provider: 'codex-local', model: 'fixture' }],
+      work: [],
+    }),
   })
+  insert('subscription_quota_cooldowns', { member: lead, provider: 'ollama', until: at + 86_400_000 })
   insert('model_placement_policies', {
     member: lead,
     body: JSON.stringify({

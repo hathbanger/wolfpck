@@ -10,7 +10,8 @@ export type ChatCommand = {
   everyone: boolean
 }
 
-const reserved = ['goal', 'note']
+// The apps answer /skills and /plugins themselves.
+const reserved = ['goal', 'note', 'plugins', 'skills']
 // The command may follow the "@Name" that addresses a group member.
 const leading = /^(?:@[^\s]+\s+)?\/([a-z0-9][a-z0-9._-]*)(?=\s|$)/i
 

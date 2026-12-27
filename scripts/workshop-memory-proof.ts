@@ -69,6 +69,7 @@ try {
   await button('Workshop').click()
   await expect(packMenu).toHaveAttribute('data-pack',wId)
   await expect(button('Chat with Sage')).toBeVisible()
+  await page.getByRole('region',{name:'Workshop',exact:true}).getByRole('button',{name:'Improvements',exact:true}).click()
   const reviews = page.locator('details').filter({has:page.getByText(/^Autonomous reviews/)}).last()
   await reviews.locator('summary').click()
   await reviews.getByRole('checkbox',{name:'Proof Team',exact:true}).check()
@@ -99,6 +100,7 @@ try {
 
   await button('Workshop').click()
   await expect(packMenu).toHaveAttribute('data-pack',wId)
+  await page.getByRole('region',{name:'Workshop',exact:true}).getByRole('button',{name:'Improvements',exact:true}).click()
   await expect(memory).toBeVisible()
   await memory.locator('summary').click()
   await memory.getByRole('button',{name:'Undo memory update'}).click()

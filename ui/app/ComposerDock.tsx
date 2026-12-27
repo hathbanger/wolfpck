@@ -81,6 +81,9 @@ export function ComposerDock({
   const { submit } = sender
   const picker = useMentionPicker({ shell, view, compose, readOnly: !!pendingFile })
   const slash = useSlashPicker({ pack: shell.pack, thread, draft, setDraft, readOnly: !!pendingFile })
+  const send = () => {
+    if (fileBatch || !slash.browse(draft)) void submit()
+  }
   return (
     <div className="chat-composer-dock">
       <ComposerStatus
@@ -198,14 +201,14 @@ export function ComposerDock({
               }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                void submit()
+                send()
               }
             }}
           />
           <div className="send">
             <Button
               variant="default"
-              onClick={() => void submit()}
+              onClick={() => send()}
               disabled={
                 (!draft.trim() && !fileBatch) ||
                 !!pendingFile?.rejected ||

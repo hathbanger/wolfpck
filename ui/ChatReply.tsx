@@ -1,6 +1,6 @@
 import { EvidenceLink } from './EvidenceLink'
 import { CodeBlock } from './CodeBlock'
-import { useId, useState, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useState, useMemo, useRef, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url'
@@ -21,6 +21,19 @@ function ExtensionLink({ url, onError, children }: { url: string; onError: () =>
 }
 
 type OwnerPage = { id: string; result: string; lead?: string; messages?: {question:string;answer:string;author:string}[] }
+
+export async function readOwnerPage(pack: string, id: string): Promise<OwnerPage | undefined> {
+  try {
+    const page = await api.command('ownerPageRead', { pack, id })
+    if (page?.id === id && typeof page.result === 'string') return page
+  } catch {}
+}
+
+/** A Page opens below its reply, which can be past the bottom of the transcript. */
+export function revealOwnerPage(node: HTMLElement | null) {
+  node?.scrollIntoView({ block: 'nearest' })
+  node?.focus({ preventScroll: true })
+}
 
 function PageDiscussion({pack, initial}: {pack: string; initial: OwnerPage}) {
   const [page,setPage] = useState(initial)
@@ -91,7 +104,12 @@ export function ChatReply({
   const [expanded, setExpanded] = useState(initiallyExpanded),
     [memory, setMemory] = useState<Row>(),
     [ownerPage, setOwnerPage] = useState<OwnerPage>(),
+    [pageUnavailable, setPageUnavailable] = useState(false),
+    [pageOpens, setPageOpens] = useState(0),
+    pagePanel = useRef<HTMLElement>(null),
     id = useId()
+  // Every click reveals the outcome again, including a Page that is already open.
+  useEffect(() => revealOwnerPage(pagePanel.current), [pageOpens])
   const preview = useMemo(
     () => (agentReply && !full ? summary ?? replyPreview(text) : undefined),
     [agentReply, full, summary, text],
@@ -116,11 +134,10 @@ export function ChatReply({
   }
   // Snapshot refreshes must preserve mounted links and their visibility observers.
   async function openOwnerPage(ref: string) {
-    try {
-      const page = await api.command('ownerPageRead', { pack, id: ref })
-      if (page?.id !== ref || typeof page.result !== 'string') throw Error()
-      setOwnerPage(page)
-    } catch { onError('This Page is unavailable here. It may have expired or been removed, or it can only be opened in the desktop app.') }
+    const page = await readOwnerPage(pack, ref)
+    setOwnerPage(page)
+    setPageUnavailable(!page)
+    setPageOpens((opens) => opens + 1)
   }
   const actions = useRef({ openMemory, openOwnerPage, onError })
   actions.current = { openMemory, openOwnerPage, onError }
@@ -210,7 +227,10 @@ export function ChatReply({
           {summary ? (expanded ? 'Hide work record' : 'Work record') : expanded ? 'Show less' : 'Read full reply'}
         </button>
       )}
-      {ownerPage && <section className="reply-memory-detail" aria-label="Owner-only Wolfpack Page">
+      {pageUnavailable && <section ref={pagePanel} tabIndex={-1} className="reply-memory-detail" role="alert">
+        This Page is unavailable here. It may have expired or been removed, or it can only be opened in the desktop app.
+      </section>}
+      {ownerPage && <section ref={pagePanel} tabIndex={-1} className="reply-memory-detail" aria-label="Owner-only Wolfpack Page">
         <header><strong>Wolfpack Page · Owner only</strong>
           <button type="button" onClick={() => setOwnerPage(undefined)}>Close Page</button>
         </header>

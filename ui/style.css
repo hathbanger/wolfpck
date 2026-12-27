@@ -138,7 +138,7 @@ button svg,
   gap: 6px;
 }
 .rail > :not(.rail-members),
-.rail-members > :is(button, .rail-create) {
+.rail-members > :is(button, .rail-create, .rail-councils) {
   flex-shrink: 0;
 }
 .rail-members {
@@ -260,7 +260,6 @@ button svg,
   --den-inset: 10px;
 }
 .rail-wide .rail-members {
-  /* Match the fixed Councils row's leading edge while still reserving a scroll gutter. */
   scrollbar-gutter: stable;
 }
 .rail-wide :is(.rail-roster, .rail-den-list, .rail-den-group) {
@@ -663,10 +662,17 @@ button.identity,
   outline: 2px solid var(--blue);
   outline-offset: -2px;
 }
+.rail-councils > summary {
+  anchor-name: --rail-councils;
+}
 .rail .rail-councils > .pop-content {
-  width: min(282px, calc(100vw - var(--rail-width) - 10px));
-  top: 0;
+  position: fixed;
+  position-anchor: --rail-councils;
+  left: calc(anchor(right) + 11px);
+  top: anchor(top);
   bottom: auto;
+  position-try-fallbacks: flip-block;
+  width: min(282px, calc(100vw - var(--rail-width) - 10px));
 }
 .rail-councils h2 {
   margin: 7px 10px 4px;

@@ -110,6 +110,23 @@ export function nextRecoveryBinding(p: Pack, member: string, preferred: Selectio
   return policy[surface].find(binding => binding.provider !== excludedProvider && !coolingDown(p, member, binding.provider) && enabled(p, member, binding))
 }
 
+// The plan each open chat is really answering on while its chosen one is over its
+// limit. The chosen model stays saved, so clients need this to show the truth.
+export function activeBackups(p: Pack) {
+  const backups: Record<string, { provider: string; model: string; until: number }> = {}
+  for (const thread of p.rows('select id,owner,binding from threads where peer is null and id in (select id from active_threads)')) {
+    const preferred = bindingSchema.safeParse(parse(thread.binding))
+    if (!preferred.success) continue
+    const next = nextRecoveryBinding(p, thread.owner, preferred.data, 'chat')
+    if (!next) continue
+    const provider = preferred.data.provider
+    const until = p.one('select max(until) until from subscription_quota_cooldowns where provider=? and (member=? or ?)',
+      provider, thread.owner, Number(hostPlans.has(provider))).until
+    backups[thread.id] = { provider: next.provider, model: next.model, until }
+  }
+  return backups
+}
+
 // A fresh provider session can safely repeat an unstarted model request. A
 // task with tool activity or an external effect needs its current checkpoint
 // and receipt reconciliation before a different harness can take over.

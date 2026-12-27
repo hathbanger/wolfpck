@@ -29,6 +29,7 @@ import { Droplets,
 import { Dialog, Face } from './Chrome'
 import { agentChatRoutes } from './agent-chat-routes'
 import { api, type Row } from './cards'
+import { openBrowse } from './browse-store'
 
 export function conversationName(thread: Row, data: PackSnapshotView) {
   const name = (id: string) =>
@@ -183,6 +184,8 @@ export function CommandPalette({
       ['Activity', 'tool calls runs outcomes'],
     ]) add('toolkit/' + section, section, 'Pack toolkit', 'Go to', <Boxes />,
       () => page('Toolkit', section), keywords)
+    add('browse/plugins', 'Browse plugins', 'This Pack', 'Actions', <Boxes />, () => openBrowse('Plugins'), 'install extensions catalog store')
+    add('browse/skills', 'Browse skills', 'This Pack', 'Actions', <ScrollText />, () => openBrowse('Skills'), 'install slash commands github store')
     add(
       'new-agent',
       'Add agent',

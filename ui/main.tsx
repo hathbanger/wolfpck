@@ -75,6 +75,7 @@ import { SidePanels } from './app/SidePanels'
 import { WorkspaceDialogs } from './app/WorkspaceDialogs'
 import { MacWindowDialog } from './app/MacWindowDialog'
 import { ModalForm } from './app/ModalForm'
+import { Browse } from './Browse'
 import { Launchers } from './app/Launchers'
 import { QuickAgents } from './app/QuickAgents'
 const PackIconPicker = React.lazy(()=>import('./PackIconPicker'))
@@ -185,10 +186,11 @@ function App() {
         <WorkspacePages shell={shell} issues={issues} overlays={overlays} compose={compose} feed={feed} navigation={navigation} links={links} packList={packList} actions={actions} talk={talk} agentApps={agentApps} visiting={visiting} archives={archives} presentation={presentation} />
         <BuilderPanels shell={shell} builders={builders} feed={feed} navigation={navigation} />
       </main>
-      {reviewTask && <ReviewExecution pack={pack} task={reviewTask} close={()=>setReviewTask('')} openWorkshop={()=>{setReviewTask('');void openWorkshop().catch(e=>E(e.message))}}/>}
+      {reviewTask && <ReviewExecution pack={pack} task={reviewTask} close={()=>setReviewTask('')} openWorkshop={()=>{setReviewTask('');void openWorkshop(true).catch(e=>E(e.message))}}/>}
       {apps.current && apps.current.placement!=='inline' && appView}
       <SidePanels shell={shell} root={root} overlays={overlays} view={view} compose={compose} navigation={navigation} links={links} actions={actions} sittings={sittings} room={room} agentApps={agentApps} models={models} />
       {messageActions.actions}
+      <Browse pack={pack} packName={data?.pack.name ?? 'this Pack'} agents={agents.map((a) => ({ id: String(a.id), name: String(a.name) }))} />
       <WorkspaceDialogs shell={shell} overlays={overlays} navigation={navigation} actions={actions} agentApps={agentApps} models={models} />
       <MacWindowDialog shell={shell} view={view} compose={compose} navigation={navigation} />
       <ModalForm shell={shell} overlays={overlays} setup={setup} navigation={navigation} forms={forms} />

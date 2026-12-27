@@ -228,6 +228,7 @@ export const packSnapshot = row({
   conversationModels: byId(text),
   conversationModes: byId(z.enum(['fast', 'inspect', 'execute'])),
   subscriptionRecovery: byId(row({ primary: binding, chat: z.array(binding), work: z.array(binding) })),
+  activeBackups: byId(row({ provider: text, model: text, until: time })).optional(),
   modelPlacement: byId(
     row({
       primary: binding,

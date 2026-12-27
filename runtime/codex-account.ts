@@ -88,7 +88,7 @@ const disabled = [
   'plugin_discovery_prefetch',
   'image_generation_animation',
 ]
-export const guardedCodexVersion = '0.177.4'
+export const guardedCodexVersion = '0.179.0'
 
 type VerifiedBinaryCache = {
   key: string

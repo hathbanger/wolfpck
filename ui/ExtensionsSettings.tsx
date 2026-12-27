@@ -2,15 +2,16 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, Puzzle } from 'lucide-react'
 import { api, type Row } from './cards'
 import { Button } from './Button'
+import { openBrowse } from './browse-store'
 
 type Setting = { key: string; type: 'string' | 'number' | 'boolean'; label: string; description?: string; secret?: boolean; value?: string | number | boolean }
 type Permissions = { network: string[]; secrets: string[]; commands: string[]; files?: string[] }
-type Extension = {
+export type Extension = {
   id: string; name: string; version: string; source: string; sha256: string; description: string
   permissions: Permissions; enabled: boolean; allPacks: boolean; loaded: boolean; tools: string[]
   settings: Setting[]; packs: { id: string; name: string; enabled: boolean }[]
 }
-type Inspection = {
+export type Inspection = {
   id: string; name: string; version: string; description: string; source: string; sha256: string
   permissions: Permissions; installed?: { version: string; sha256: string }; permissionChanges: string[]
 }
@@ -22,7 +23,7 @@ const list = (items: string[] = []) => items.length ? items.join(', ') : 'none'
 function PermissionList({ permissions }: { permissions: Permissions }) {
   return (
     <dl className="extension-permissions">
-      <dt>Network</dt><dd>{list(permissions.network)}</dd>
+      <dt>Network</dt><dd>{permissions.network.includes('*') ? 'any site' : list(permissions.network)}</dd>
       <dt>Secrets</dt><dd>{list(permissions.secrets)}</dd>
       <dt>Commands</dt><dd>{list(permissions.commands)}</dd>
       {!!permissions.files?.length && <><dt>Files</dt><dd>{list(permissions.files)}</dd></>}
@@ -30,7 +31,7 @@ function PermissionList({ permissions }: { permissions: Permissions }) {
   )
 }
 
-function Review({ inspection, busy, confirm, cancel, action }: { inspection: Inspection; busy: boolean; confirm: () => void; cancel: () => void; action: string }) {
+export function ExtensionReview({ inspection, busy, confirm, cancel, action }: { inspection: Inspection; busy: boolean; confirm: () => void; cancel: () => void; action: string }) {
   return (
     <section className="kit-panel" aria-label={`Review ${inspection.name}`}>
       <p><b>{inspection.name}</b> ({inspection.id}) {inspection.version}{inspection.installed && `, replacing ${inspection.installed.version}`}</p>
@@ -125,6 +126,7 @@ export function ExtensionsSettings({ fail }: { fail: (message: string) => void }
     <section className="extensions-settings" aria-label="Extensions">
       <h2>Extensions</h2>
       <p>Extensions add tools and integrations to this Wolfpack server. Each Pack chooses which installed extensions it uses. {trustStatement}</p>
+      <div className="extension-actions"><Button type="button" onClick={() => openBrowse('Plugins')}>Browse plugins</Button></div>
       <form className="extension-install" onSubmit={(event) => {
         event.preventDefault()
         if (source.trim()) void inspect(source.trim())
@@ -139,7 +141,7 @@ export function ExtensionsSettings({ fail }: { fail: (message: string) => void }
         </div>
       </form>
       {review && (
-        <Review inspection={review.inspection} busy={busy} action={review.update ? 'Update' : 'Install'}
+        <ExtensionReview inspection={review.inspection} busy={busy} action={review.update ? 'Update' : 'Install'}
           cancel={() => setReview(null)}
           confirm={() => void (review.update
             ? run('extensionUpdate', { id: review.update, sha256: review.inspection.sha256 }, () => setReview(null))

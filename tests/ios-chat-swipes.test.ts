@@ -47,12 +47,12 @@ test('a message drag, menu, and reader all quote the same message in the unsent 
 })
 
 test('agent replies use the bubble menu instead of inline Copy and More controls', () => {
-  assert.match(chat, /row\(entry, palette: palette, isLatestReply: entry\.id == latestReply\)/)
+  assert.match(chat, /row\(entry, palette: palette, isLatestReply: entry\.id == latestReply[,)]/)
   assert.match(chat, /case \.reply\(let member, let text\):\s*replyable\(entry, text: text, author: member, palette: palette, isLatestReply: isLatestReply\)/)
   const message = chat.slice(chat.indexOf('private func replyable('), chat.indexOf('private func copyMessage('))
   assert.match(message, /let showActions = \{ chatMenu = \.message\(message, react: react\) \}/)
   assert.match(message, /let showsReadActions = isLatestReply \|\| actions\.setSavedMessage != nil/)
-  assert.match(message, /ReplyGesture\(enabled: canSend, showsReadActions: showsReadActions,[\s\S]*?showActions: showActions\)\)\s*reactionChips\(entry\.reactions, react: react, palette: palette\)\s*\}/)
+  assert.match(message, /ReplyGesture\(enabled: canSend, showsReadActions: showsReadActions,[\s\S]*?showActions: showActions\)[^)]*\)\s*reactionChips\(entry\.reactions, react: react, palette: palette\)\s*\}/)
   const swipe = chat.slice(chat.indexOf('private struct ReplyGesture:'), chat.indexOf('private struct TeammateDraft:'))
   assert.match(swipe, /if enabled \{\s*withLongPress\(content\)\s*\.accessibilityAction\(named: Text\("Message actions"\), showActions\)/)
   assert.match(swipe, /else if showsReadActions \{\s*content\.simultaneousGesture\(LongPressGesture\(\)\.onEnded \{ _ in showActions\(\) \}\)\s*\.accessibilityAction\(named: Text\("Message actions"\), showActions\)/)

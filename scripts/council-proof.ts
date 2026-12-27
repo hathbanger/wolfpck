@@ -107,7 +107,7 @@ const searchSource = await mount(p, searchSettings.homebase)
 p.run("delete from kit_disabled where tool='coding.ast_grep'")
 function structuralSearch(member: string, total: number, outcome: 'ok' | 'partial' = 'ok') {
   const id = randomUUID(), artifact = randomUUID(), at = Date.now()
-  p.run('insert into kit_activity values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  p.run('insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome,evidence) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     id, 'agent', member, 'coding', seeded, 'fixture', 'fixture', 'coding.ast_grep',
     'local', 1, at, at, outcome, JSON.stringify([artifact]))
   p.run('insert into kit_evidence values(?,?,?,?,?,?,?)', artifact, id, member, seeded, 'application/json',
@@ -162,17 +162,16 @@ try {
   const packMenu = page.getByRole('button', { name: 'Pack menu', exact: true })
   const drawer = page.getByRole('navigation', { name: 'Pack management' })
   const switchPack = async (id: string) => {
-    if (!(await drawer.isVisible())) await packMenu.click()
-    await drawer.getByRole('button', { name: /^Switch Pack/ }).click()
-    await drawer.locator(`[data-pack-choice="${id}"]`).click()
+    await page.locator(`[data-pack-choice="${id}"]`).first().click()
     await expect(packMenu).toHaveAttribute('data-pack', id)
   }
-  await expect(page.getByRole('button', { name: 'Den', exact: true })).toBeVisible()
-  if ((await packMenu.getAttribute('data-pack')) !== pack) await switchPack(pack)
+  await expect(page.locator(`[data-pack-choice="${pack}"]`).first()).toBeVisible({ timeout: 40_000 })
+  await switchPack(pack)
   await expect(page.locator('.rail-council')).toHaveCount(2)
   await expect(shortcut('Live round')).toHaveCount(1)
   await expect(shortcut('Payments review')).toHaveCount(1)
-  await expect(page.locator('.rail-roster > .rail-council ~ .rail-den-group')).toBeVisible()
+  await expect(page.locator('.rail-roster > .rail-den-group ~ .rail-council')).toHaveCount(2)
+  await expect(page.locator('.rail-roster ~ .rail-councils ~ .rail-create')).toBeVisible()
   if (await drawer.isVisible()) await packMenu.click()
   await shortcut('Live round').click()
   await expect(shortcut('Live round')).toHaveAttribute('aria-current', 'true')

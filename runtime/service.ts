@@ -3,7 +3,7 @@ import { summarizeAlphaResults } from './owner-summary.ts'
 import type { PageQuestion } from './page-interactions.ts'
 import { tickRooms } from './watering-queue.ts'
 import { tickFollowUps } from './watering-followups.ts'
-import { recoveryPolicies } from './subscription-recovery.ts'
+import { activeBackups, recoveryPolicies } from './subscription-recovery.ts'
 import { modelPlacementPolicies, modelPlacementReceipts } from './model-placement.ts'
 import { CommandCenterCosts } from './command-center-cost.ts'
 import { CommandCenterWork } from './command-center-work.ts'
@@ -723,6 +723,7 @@ function buildPackSnapshot(p: Pack, full = false): PackSnapshot {
       groupNames: true,
       conversationModels: conversationModelSettings(p),
       subscriptionRecovery: recoveryPolicies(p),
+      activeBackups: activeBackups(p),
       modelPlacement: modelPlacementPolicies(p),
       modelPlacementReceipts: modelPlacementReceipts(p),
       conversationModes: conversationModes(p),

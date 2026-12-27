@@ -41,6 +41,15 @@ The agent loads that exact skill or tool and works within its usual permissions.
 
 An agent's private skills show only in your one-on-one chat with it.
 
+### Add skills and plugins
+
+Type `/skills` or `/plugins` in the desktop app and press Return. You see what each one contains before it installs, and you can turn it off there later.
+
+- **Skills** come from Anthropic's, OpenAI's and Cloudflare's public collections, or from the Claude and Codex skills already on your server's computer. To use any other public one, paste its GitHub link: `/skills https://github.com/owner/repo`.
+- **Plugins** come from your [plugin catalogs](/extensions).
+
+Installing needs admin access. A skill can go to the whole Pack or to one agent. Its `SKILL.md` can be up to 18 KB, and Wolfpack lists any files it has to leave out.
+
 ## Bring in an outside agent
 
 **Invite an outside agent** in the chat header gives you a prompt to paste into any agent, on any machine. You choose two things:

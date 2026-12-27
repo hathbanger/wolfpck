@@ -4,6 +4,7 @@ import type { Pack } from '../store.ts'
 import {
   inspectExtension, installExtension, listExtensions, removeExtension, saveSettings, setServerEnabled, updateExtension,
 } from './install.ts'
+import { readCatalog } from './catalog.ts'
 import { extensionId, readManifest, resolveSettings } from './manifest.ts'
 import { readInstalled, versionDir } from './installed.ts'
 import { extensionCommand, extensionEnabledFor, extensionLinkAllowed, loadExtensions, loadedExtensions, setPackExtension } from './registry.ts'
@@ -39,6 +40,7 @@ export async function extensionServiceCommand(action: string, a: Record<string, 
   const reload = () => loadExtensions(ctx.root, true)
   switch (action) {
     case 'extensionList': return describe(ctx.root, ctx.packs())
+    case 'extensionCatalog': return readCatalog(ctx.root)
     case 'extensionLinkAllowed': {
       const base = publicBase()
       if (base.startsWith('https://') && typeof a.url==='string' && a.url.startsWith(base+'/p/') &&

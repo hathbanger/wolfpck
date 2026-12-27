@@ -1657,6 +1657,7 @@ public struct WolfpackChat: View {
         ScrollViewReader { reader in
             let entries = transcriptEntries
             let operatorRuns = personalWork == nil ? OperatorLane.runs(entries, id: \.id, label: \.operatorLane) : [:]
+            let continuations = SenderRun.continuations(entries, id: \.id, turn: { senderTurn($0) })
             let latestReply = entries.last { entry in
                 if case .reply = entry.content { return true }
                 return false
@@ -1693,7 +1694,8 @@ public struct WolfpackChat: View {
                                 operatorLane(run, palette: palette)
                             }
                             if operatorRuns[entry.id].map({ expandedOperatorLanes.contains($0.head) }) ?? true {
-                                row(entry, palette: palette, isLatestReply: entry.id == latestReply)
+                                row(entry, palette: palette, isLatestReply: entry.id == latestReply,
+                                    continuesRun: continuations.contains(entry.id))
                                     .background {
                                         if highlightedEntry == entry.id {
                                             RoundedRectangle(cornerRadius: 16).fill(palette.accent.opacity(0.12))
@@ -2006,13 +2008,24 @@ public struct WolfpackChat: View {
         }
     }
 
+    private func senderTurn(_ entry: WolfpackChatEntry) -> SenderRun.Turn {
+        // Operator messages carry their own label, so they end the owner's run.
+        guard entry.operatorLane == nil else { return .other }
+        return switch entry.content {
+        case .owner, .outgoing, .attachments: .owner(entry.timestamp)
+        case .preparing, .task, .teammates: .status
+        default: .other
+        }
+    }
+
     @available(iOS 18, *)
     private func nearLatest(_ geometry: ScrollGeometry) -> Bool {
         geometry.visibleRect.maxY >= geometry.contentSize.height - 44
     }
 
     @ViewBuilder
-    private func row(_ entry: WolfpackChatEntry, palette: WolfpackPalette, isLatestReply: Bool) -> some View {
+    private func row(_ entry: WolfpackChatEntry, palette: WolfpackPalette, isLatestReply: Bool,
+                     continuesRun: Bool = false) -> some View {
         if let addressedTo = entry.addressedTo {
             VStack(alignment: .trailing, spacing: 4) {
                 HStack(spacing: 4) {
@@ -2022,7 +2035,7 @@ public struct WolfpackChat: View {
                         .foregroundStyle(palette.quiet)
                 }
                 .padding(.trailing, 4)
-                rowContent(entry, palette: palette, isLatestReply: isLatestReply)
+                rowContent(entry, palette: palette, isLatestReply: isLatestReply, continuesRun: continuesRun)
             }
         } else if case .owner = entry.content, let label = entry.operatorLane {
             VStack(alignment: .trailing, spacing: 4) {
@@ -2033,22 +2046,24 @@ public struct WolfpackChat: View {
                 rowContent(entry, palette: palette, isLatestReply: isLatestReply)
             }
         } else {
-            rowContent(entry, palette: palette, isLatestReply: isLatestReply)
+            rowContent(entry, palette: palette, isLatestReply: isLatestReply, continuesRun: continuesRun)
         }
     }
 
     @ViewBuilder
-    private func rowContent(_ entry: WolfpackChatEntry, palette: WolfpackPalette, isLatestReply: Bool) -> some View {
+    private func rowContent(_ entry: WolfpackChatEntry, palette: WolfpackPalette, isLatestReply: Bool,
+                            continuesRun: Bool = false) -> some View {
         switch entry.content {
         case .owner(let text):
-            replyable(entry, text: text, author: nil, palette: palette)
+            replyable(entry, text: text, author: nil, palette: palette, continuesRun: continuesRun)
         case .attachments(let attachments, let caption, let delivery):
-            attachmentMessage(entry, attachments: attachments, caption: caption, delivery: delivery, palette: palette)
+            attachmentMessage(entry, attachments: attachments, caption: caption, delivery: delivery, palette: palette,
+                              continuesRun: continuesRun)
         case .outgoing(let text, let delivery):
             VStack(alignment: .trailing, spacing: 5) {
                 // Text selection has its own menu, so an unsent bubble turns it off to offer Delete.
                 bubble(entry, text: text, by: nil, palette: palette,
-                       received: delivery == .accepted, selectable: !canDelete(delivery))
+                       received: delivery == .accepted, selectable: !canDelete(delivery), continuesRun: continuesRun)
                     .modifier(UnsentMessageMenu(enabled: canDelete(delivery), text: text,
                                                 copy: { copyMessage(.init(id: entry.id, sender: "You", text: text)) },
                                                 delete: { deleteUnsent(entry.id) }))
@@ -2223,12 +2238,14 @@ public struct WolfpackChat: View {
     }
 
     private func byline(_ author: WolfpackMember?, timestamp: Date?, palette: WolfpackPalette,
-                        received: Bool = false, saved: Bool = false) -> some View {
+                        received: Bool = false, saved: Bool = false, named: Bool = true) -> some View {
         HStack(spacing: 5) {
-            if let author { face(author, size: 19) }
-            Text(author?.name ?? "You").fontWeight(.semibold)
-            if author?.isOutsideAgent == true { OutsideAgentBadge(palette: palette) }
-            if let timestamp { Text(WolfpackDate.label(timestamp, .message)) }
+            if named {
+                if let author { face(author, size: 19) }
+                Text(author?.name ?? "You").fontWeight(.semibold)
+                if author?.isOutsideAgent == true { OutsideAgentBadge(palette: palette) }
+                if let timestamp { Text(WolfpackDate.label(timestamp, .message)) }
+            }
             if saved {
                 Image(systemName: "bookmark.fill")
                     .foregroundStyle(palette.accent)
@@ -2246,7 +2263,7 @@ public struct WolfpackChat: View {
     }
 
     private func replyable(_ entry: WolfpackChatEntry, text: String, author: WolfpackMember?, palette: WolfpackPalette,
-                           isLatestReply: Bool = false) -> some View {
+                           isLatestReply: Bool = false, continuesRun: Bool = false) -> some View {
         let message = ChatMessageReader.Message(entry: entry, text: text, author: author, canReply: true)
         let prepare = { prepareReply(to: message.quote) }
         let react: ((String) -> Void)? = actions.react.map { send in
@@ -2262,7 +2279,8 @@ public struct WolfpackChat: View {
                                               swipeRight: sizeClass == .compact && !usesTranscriptSwipes,
                                               start: usesTranscriptSwipes ? .transcriptReply : (sizeClass == .compact ? .interior : .anywhere),
                                               chatWidth: chatWidth, palette: palette, reply: prepare,
-                                              showActions: showActions))
+                                              showActions: showActions),
+                   continuesRun: continuesRun)
             reactionChips(entry.reactions, react: react, palette: palette)
         }
     }
@@ -2322,7 +2340,8 @@ public struct WolfpackChat: View {
 
     private func bubble(_ entry: WolfpackChatEntry, text: String, by author: WolfpackMember?,
                         palette: WolfpackPalette, received: Bool = false, selectable: Bool = true,
-                        replyGesture: ReplyGesture? = nil, photos: [WolfpackChatAttachment] = []) -> some View {
+                        replyGesture: ReplyGesture? = nil, photos: [WolfpackChatAttachment] = [],
+                        continuesRun: Bool = false) -> some View {
         let mine = author == nil
         let instruction = mine && entry.isAddedInstruction
         let shell = UnevenRoundedRectangle(
@@ -2330,8 +2349,11 @@ public struct WolfpackChat: View {
             bottomTrailingRadius: mine ? 5 : 16, topTrailingRadius: 16
         )
         let content = VStack(alignment: mine ? .trailing : .leading, spacing: 5) {
-            byline(author, timestamp: entry.timestamp, palette: palette,
-                   received: received, saved: savedMessageIDs.contains(entry.id))
+            // A continued run drops the name and time but keeps the sent and saved marks.
+            if !continuesRun || received || savedMessageIDs.contains(entry.id) {
+                byline(author, timestamp: entry.timestamp, palette: palette,
+                       received: received, saved: savedMessageIDs.contains(entry.id), named: !continuesRun)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 if instruction {
                     Label {
@@ -2638,16 +2660,19 @@ public struct WolfpackChat: View {
     }
 
     private func attachmentMessage(_ entry: WolfpackChatEntry, attachments: [WolfpackChatAttachment], caption: String?,
-                                   delivery: WolfpackChatEntry.Delivery?, palette: WolfpackPalette) -> some View {
+                                   delivery: WolfpackChatEntry.Delivery?, palette: WolfpackPalette,
+                                   continuesRun: Bool = false) -> some View {
         let photos = attachments.filter(\.isImage)
         return VStack(alignment: .trailing, spacing: 6) {
             let received = entry.received || delivery == .accepted
             if let caption, !caption.isEmpty {
                 bubble(entry, text: caption, by: nil, palette: palette,
-                       received: received, selectable: !canDelete(delivery), photos: photos)
+                       received: received, selectable: !canDelete(delivery), photos: photos,
+                       continuesRun: continuesRun)
             } else {
-                if received {
-                    byline(nil, timestamp: entry.timestamp, palette: palette, received: true)
+                // An image that opens a run still needs the label, as later messages will not repeat it.
+                if received || !continuesRun {
+                    byline(nil, timestamp: entry.timestamp, palette: palette, received: received, named: !continuesRun)
                 }
                 if !photos.isEmpty {
                     attachmentPhotos(photos, event: entry.id, palette: palette, columns: 3)

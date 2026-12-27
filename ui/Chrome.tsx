@@ -406,37 +406,6 @@ export function Rail({
       </button>
       <VersionTag />
       <div className="rail-rule" />
-      {pack && (
-        <Popover key={pack} label="Councils" className="rail-councils" trigger={<><Landmark aria-hidden="true" /><span>Councils</span></>}>
-          <h2>Councils</h2>
-          <div className="rail-council-list">
-            {series.map(({ id, title, fullName, count, selected, target }) => (
-              <button
-                type="button"
-                key={id}
-                aria-label={'Open council ' + title}
-                title={fullName}
-                aria-current={selected ? 'true' : undefined}
-                aria-description={count + (count === 1 ? ' session' : ' sessions')}
-                onClick={() => nav(target)}
-              >
-                <span>{title}</span>
-                <small>{count} {count === 1 ? 'session' : 'sessions'}</small>
-              </button>
-            ))}
-            {!series.length && <p>{councilsReady ? 'No councils in this Pack yet.' : 'Loading councils…'}</p>}
-          </div>
-          <button type="button" disabled={!councilsReady || agents.length < 2} onClick={() => modal('Create council')}>
-            <Plus /> New council
-          </button>
-          <button type="button" onClick={() => modal('Seat interviews')}>
-            <Mic /> Seat interviews
-          </button>
-          {(hasArchivedCouncils || hasArchivedGroups) && <button type="button" onClick={openArchive}>
-            <Archive /> Archived
-          </button>}
-        </Popover>
-      )}
       <div className="rail-members">
         {pack && (!groupsReady ? (
           <div className="rail-den-group">
@@ -479,20 +448,6 @@ export function Rail({
           className={'rail-roster' + (arrivingPack === pack && data ? ' rail-roster-arriving' : '')}
         >
           {data && <>
-            {series.map(({ id, title, fullName, selected, target }) => (
-              <button
-                key={id}
-                type="button"
-                className={'rail-agent rail-council' + (selected ? ' selected' : '')}
-                aria-label={'Council: ' + title}
-                aria-current={selected ? 'true' : undefined}
-                title={fullName}
-                onClick={() => { if (!selected) nav(target) }}
-              >
-                <span className="rail-council-badge" aria-hidden="true">{councilBadges.get(id)}</span>
-                {wide && <span className="rail-agent-name">{title}</span>}
-              </button>
-            ))}
             {groups.get(null)?.map(renderWolf)}
             {layout.dens.map((den, index) => {
               const listId = `${denListId}-${index}`
@@ -517,8 +472,53 @@ export function Rail({
                 </div>
               )
             })}
+            {series.map(({ id, title, fullName, selected, target }) => (
+              <button
+                key={id}
+                type="button"
+                className={'rail-agent rail-council' + (selected ? ' selected' : '')}
+                aria-label={'Council: ' + title}
+                aria-current={selected ? 'true' : undefined}
+                title={fullName}
+                onClick={() => { if (!selected) nav(target) }}
+              >
+                <span className="rail-council-badge" aria-hidden="true">{councilBadges.get(id)}</span>
+                {wide && <span className="rail-agent-name">{title}</span>}
+              </button>
+            ))}
           </>}
         </div>
+        {pack && (
+          <Popover key={'councils-' + pack} label="Councils" className="rail-councils" trigger={<><Landmark aria-hidden="true" /><span>Councils</span></>}>
+            <h2>Councils</h2>
+            <div className="rail-council-list">
+              {series.map(({ id, title, fullName, count, selected, target }) => (
+                <button
+                  type="button"
+                  key={id}
+                  aria-label={'Open council ' + title}
+                  title={fullName}
+                  aria-current={selected ? 'true' : undefined}
+                  aria-description={count + (count === 1 ? ' session' : ' sessions')}
+                  onClick={() => nav(target)}
+                >
+                  <span>{title}</span>
+                  <small>{count} {count === 1 ? 'session' : 'sessions'}</small>
+                </button>
+              ))}
+              {!series.length && <p>{councilsReady ? 'No councils in this Pack yet.' : 'Loading councils…'}</p>}
+            </div>
+            <button type="button" disabled={!councilsReady || agents.length < 2} onClick={() => modal('Create council')}>
+              <Plus /> New council
+            </button>
+            <button type="button" onClick={() => modal('Seat interviews')}>
+              <Mic /> Seat interviews
+            </button>
+            {(hasArchivedCouncils || hasArchivedGroups) && <button type="button" onClick={openArchive}>
+              <Archive /> Archived
+            </button>}
+          </Popover>
+        )}
         {wide && pack && <div className="rail-rule rail-rule-compact" aria-hidden="true" />}
         <Popover label="Create" className="rail-create" trigger={<><Plus aria-hidden="true" />{wide && <span>Create</span>}</>}>
           <button onClick={() => modal('Start a Pack')}>

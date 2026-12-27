@@ -40,12 +40,14 @@ import { improvementsState } from '../workshop/activity.ts'
 import { crewFeed, crewKinds } from '../workshop/crew-feed.ts'
 import { skillCatalog, inspectVersion, releaseSkill, portableSkill } from '../workshop/skills.ts'
 import { chatCommands } from '../chat-commands.ts'
+import { browseSkills, inspectSkill, installSkill, installedSkills, setSkillOn } from '../skill-store.ts'
 import { sourceCheckout, workshopIdentity, workshopPacks } from '../workshop/workspace.ts'
 import { appsCommand, messageAppSelection, saveMessageSelection, startPullRequestWatch } from '../apps/runtime.ts'
 import { githubLinkStates } from '../github-link-states.ts'
 import { clearDeckItem, deckState, restoreDeckItem, resumeDeckItem } from '../deck.ts'
 import { designAgent } from '../agent-design.ts'
 import { packDashboard } from '../pack-dashboard.ts'
+import { workshopFloor } from '../workshop/floor.ts'
 import { setCapacityHiringPolicy } from '../pack-capacity-hire.ts'
 import { acceptSentryPrReviewReceipt } from '../sentry-pr-reviews.ts'
 import { addressDen, createDen, packDens } from '../dens.ts'
@@ -239,6 +241,13 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     p.one('select id from active_agents where id=?', member)
     return skillCatalog(p, member, [member])
   }
+  if (action === 'skillInstalled') return installedSkills(p)
+  if (action === 'skillBrowse') return browseSkills(a.link === undefined ? undefined : rt.str(a.link, 400))
+  if (action === 'skillInspect')
+    return inspectSkill(p, rt.str(a.source, 600), a.member === undefined ? undefined : uid(a.member))
+  if (action === 'skillInstall')
+    return installSkill(p, rt.str(a.source, 600), rt.str(a.ref, 64), a.member === undefined ? undefined : uid(a.member))
+  if (action === 'skillSet') return setSkillOn(p, { scope: a.scope, owner: a.owner, name: a.name, on: a.on })
   if (action === 'reviewPreview') return previewReview(p, uid(a.task))
   if (action === 'reviewSubmit') return submitReview(p, uid(a.task), rt.str(a.digest, 64))
   if (['workshopDependencyState','workshopDependencyScan','workshopDependencyItems','workshopDependencySourceSave','workshopDependencySourceRemove'].includes(action)) {
@@ -256,6 +265,12 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     if (action === 'workshopAuditScan') await rt.homebaseAudits.scan(p, rt.packs)
     if (action === 'workshopAuditBrief') return rt.homebaseAudits.brief(p, rt.findPack(uid(a.source)), uid(a.recipient), rt.str(a.home,4096), z.number().int().parse(a.checked))
     return rt.homebaseAudits.state(p, rt.packs)
+  }
+  if (action === 'workshopFloor') {
+    if (p !== rt.workshop) throw Error('Open the Workshop to see its floor.')
+    const o = z.object({ pack: z.string().max(200).optional(), limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(-1440).max(1440).optional() })
+      .parse({ pack: a.team || undefined, limit: a.limit, offset: a.offset })
+    return workshopFloor(p, workshopPacks(p).filter(source => source !== rt.commandCenter && source !== p), o)
   }
   if (action.startsWith('workshop')) {
     if (p !== rt.workshop || a.thread !== workshopIdentity(p)?.thread)

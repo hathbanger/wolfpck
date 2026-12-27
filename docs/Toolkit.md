@@ -137,8 +137,8 @@ Use `npm run proof:team-chat -- --parallel --visible` for the desktop workflow w
 | Backend inspected | Integration |
 | --- | --- |
 | Pi coding-agent and pi-ai 1.7.0 | SDK-registered typed tools bind to the executing membership and segment. Pi’s native session tree remains under its session manager. |
-| Codex 0.177.4 with local Ollama | Native app-server dynamic functions. The host registers Pack functions, validates the full model response and binds reverse tool requests to the active native thread and turn. Unknown native operations are rejected. The original text-only wire path is retained for tool-free turns. |
-| Codex 0.177.4 with ChatGPT sign-in | The confined native exec adapter requests a structured action. The host validates and executes it, then resumes the same thread with the result. Each continuation uses the root job’s remaining request allowance. The runtime reserves capacity for the final answer and, during a consultation, the requesting agent’s follow-up. |
+| Codex 0.179.0 with local Ollama | Native app-server dynamic functions. The host registers Pack functions, validates the full model response and binds reverse tool requests to the active native thread and turn. Unknown native operations are rejected. The original text-only wire path is retained for tool-free turns. |
+| Codex 0.179.0 with ChatGPT sign-in | The confined native exec adapter requests a structured action. The host validates and executes it, then resumes the same thread with the result. Each continuation uses the root job’s remaining request allowance. The runtime reserves capacity for the final answer and, during a consultation, the requesting agent’s follow-up. |
 | Claude Code | Discovery only. Settings detected Claude Code 2.1.333 in the desktop walkthrough. Managed Claude sessions and Toolkit execution are unavailable. |
 | Gemini CLI | Discovery only. Settings detected Gemini CLI 0.42.0 in the desktop walkthrough. Managed Gemini sessions and Toolkit execution are unavailable. |
 | Custom executables | Registration and discovery only. |

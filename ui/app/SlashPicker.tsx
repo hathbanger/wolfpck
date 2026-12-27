@@ -1,6 +1,15 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { api } from '../cards'
 import type { ChatCommand } from '../../runtime/chat-commands'
+import { browseCommand, browseCommands, openBrowse } from '../browse-store'
+
+const builtIn: ChatCommand[] = browseCommands.map(({ id, description }) => ({
+  id,
+  description,
+  kind: 'extension',
+  members: [],
+  everyone: true,
+}))
 
 export function useSlashPicker({
   pack,
@@ -39,10 +48,21 @@ export function useSlashPicker({
     }
   }, [active, pack, thread])
   const current = loaded?.thread === thread ? loaded : undefined
-  const matches = active ? (current?.items.filter((item) => item.id.toLowerCase().includes(query)) ?? []) : []
+  const matches = active
+    ? [...(current?.items ?? []), ...builtIn].filter((item) => item.id.toLowerCase().includes(query))
+    : []
   const open = active && !!current && dismissed !== draft
   const index = cursor.query === query ? Math.min(cursor.index, Math.max(matches.length - 1, 0)) : 0
-  const pick = (command: ChatCommand) => setDraft('/' + command.id + ' ')
+  const browse = (text: string) => {
+    const request = readOnly ? undefined : browseCommand(text)
+    if (!request) return false
+    setDraft('')
+    openBrowse(request.tab, request.query)
+    return true
+  }
+  const pick = (command: ChatCommand) => {
+    if (!browse('/' + command.id)) setDraft('/' + command.id + ' ')
+  }
   const keyDown = (event: KeyboardEvent) => {
     if (!open || !matches.length || event.nativeEvent.isComposing) return false
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -54,7 +74,7 @@ export function useSlashPicker({
     event.preventDefault()
     return true
   }
-  return { open, matches, index, error: current?.error, pick, keyDown }
+  return { open, matches, index, error: current?.error, pick, browse, keyDown }
 }
 
 export function SlashPicker({ slash }: { slash: ReturnType<typeof useSlashPicker> }) {

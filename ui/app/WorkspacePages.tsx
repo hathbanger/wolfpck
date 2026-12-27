@@ -2,6 +2,7 @@ import { AppsWorkspace } from '../agent-apps/AppsWorkspace'
 import { type Row, api } from '../cards'
 import { ownerInput, setOwnerInput } from '../owner-inputs'
 import { PackDashboard } from '../PackDashboard'
+import { WorkshopFloor } from '../WorkshopFloor'
 import { RepositoryIssues } from '../RepositoryIssues'
 import { Routines } from '../Routines'
 import { TaskInbox } from '../TaskInbox'
@@ -113,6 +114,16 @@ export function WorkspacePages({
             agentName={(id) => member(id)?.name ?? id}
             chat={nav}
             addAgent={() => M('Add agent')}
+          />
+        ) : workspacePage === 'Dashboard' && data.workshop ? (
+          <WorkshopFloor
+            key={pack}
+            pack={pack}
+            alpha={data.workshop.alpha}
+            dexter={data.workshop.thread}
+            news={data.workshopNews ?? 0}
+            go={goWorkspace}
+            chat={nav}
           />
         ) : workspacePage === 'Dashboard' || workspacePage === 'Network' ? (
           <PackDashboard

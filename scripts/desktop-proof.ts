@@ -339,7 +339,7 @@ try {
   await page.getByRole('button', { name: /Settings/ }).click()
   await page.getByRole('tab', {name: 'Assistants'}).click()
   const codex = page.locator('.assistant-item').filter({
-    has: page.getByText('codex-cli 0.177.4', { exact: true }),
+    has: page.getByText('codex-cli 0.179.0', { exact: true }),
   })
   await codex.getByText('Executable details', { exact: true }).click()
   await codex.getByRole('button', { name: 'Open or resume native checkpoint' }).click()

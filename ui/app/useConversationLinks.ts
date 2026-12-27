@@ -81,13 +81,16 @@ export function useConversationLinks({
       if (chatNavigation.current === origin) E((error as Error).message)
     }
   }
-  async function openWorkshop() {
+  async function openWorkshop(chat = false) {
     closeTools()
     setInspected('')
     const info = await api.command('workshopInfo')
     if (info.id) {
-      selectPack(info.id)
-      T(info.thread)
+      if (chat) {
+        selectPack(info.id)
+        T(info.thread)
+      } else
+        selectPack(info.id, undefined, { pack: info.id, page: 'Dashboard', thread: info.thread, maintenance: false })
     } else Page('Workshop setup')
   }
   useEffect(() => {

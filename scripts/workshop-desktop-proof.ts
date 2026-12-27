@@ -162,6 +162,7 @@ try {
   page = await app.firstWindow()
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', id)
   await button('Workshop').click()
+  await page.getByRole('region', { name: 'Workshop', exact: true }).getByRole('button', { name: 'Improvements', exact: true }).click()
   await expect(
     page.getByRole('heading', { name: 'inspect-caption' }),
   ).toBeVisible()

@@ -69,7 +69,7 @@ npm ci
 npm run dev
 ```
 
-The install includes Codex 0.177.4 for account chat and the agent builder. Sign in with your own ChatGPT account using `npx --no-install codex login`. Choose the Wolfpack checkout in **Workshop** to set up Dexter. In **Create Pack**, choose your project as the homebase. GitHub operations use your own repository permissions.
+The install includes Codex 0.179.0 for account chat and the agent builder. Sign in with your own ChatGPT account using `npx --no-install codex login`. Choose the Wolfpack checkout in **Workshop** to set up Dexter. In **Create Pack**, choose your project as the homebase. GitHub operations use your own repository permissions.
 
 Each Mac starts with its own profile. Pack databases hold conversations, team setup answers, drafts, reactions and pending model choices. Wolfpack migrates existing drafts and reactions when you open their Pack. Theme and desktop notification preferences live in the profile's `preferences.sqlite` and migrate on launch. Accounts and private Pack history stay on the Mac.
 
@@ -91,7 +91,7 @@ These entries are for the owner. Provider keys that an agent uses in the backgro
 4. Open the **+** in the composer and choose **Review variants** to inspect four bundled studio designs. A managed agent can present the same gallery with a recommendation. Submit a choice or custom answer. Reopen the card or type **show them again** to see the same versions.
 5. Use **+ → Propose note** to review the exact title and Markdown before creation. The Knowledge view reads files from the Pack’s knowledge directory. The Pi search tool reads only that shared directory.
 6. To change providers, click the model in the chat header. Choose **OpenAI**, **Anthropic** or **OpenRouter**, search by name or ID and select a model. **Connect** opens the trusted inline credential card. Save securely and approve the scoped grant. The picker reopens with your choice selected. **Use model** applies it to this conversation. OpenRouter was exercised with openai/gpt-4.1-mini. The runtime checks model IDs and credentials. Revoke ongoing model access from Secrets. **connector.verify** performs one local challenge without returning credential content.
-7. To use your existing ChatGPT sign-in, click the model in the conversation header, choose **Codex account**, select an account model and click **Use model**. On Apple Silicon this requires native Codex 0.177.4. If signed out, run `codex login`, select ChatGPT and refresh the picker. Codex sends this conversation’s bounded context to OpenAI and manages its own authentication and native sessions. Account chat supports text and images on models that advertise vision. Each native step uses one model call and shares the job’s remaining runtime. If a teammate stops before replying, open the original chat to retry their reply or continue without them. The separate **Codex** option runs native chat against local Ollama. Other installed assistants currently expose discovery or registration.
+7. To use your existing ChatGPT sign-in, click the model in the conversation header, choose **Codex account**, select an account model and click **Use model**. On Apple Silicon this requires native Codex 0.179.0. If signed out, run `codex login`, select ChatGPT and refresh the picker. Codex sends this conversation’s bounded context to OpenAI and manages its own authentication and native sessions. Account chat supports text and images on models that advertise vision. Each native step uses one model call and shares the job’s remaining runtime. If a teammate stops before replying, open the original chat to retry their reply or continue without them. The separate **Codex** option runs native chat against local Ollama. Other installed assistants currently expose discovery or registration.
 8. For an API provider, the inline **Secrets** card looks for supported keys in this Pack’s own `.env`. **Choose .env…** selects another project file for this request. Review the names, click **Check keys**, then explicitly save the matching accepted key and approve the requested grant. Wolfpack recognizes `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY`. Checks use each provider’s authenticated metadata endpoint. A project can pass this check and still lack inference credits. Pasted keys and authorized keys under **Workspace tools → Secrets** also have **Check with provider**.
 
 
@@ -323,7 +323,7 @@ The working-note desktop proof uses local Ollama with `qwen2.5:14b`. Run `npm ru
 
 The live semantic proof uses Ollama with `nomic-embed-text:latest` for search and `qwen2.5:14b` for Vox. Run `npm run proof:semantic` with both models installed, or set `WOLFPACK_PROOF_KNOWLEDGE_MODEL` to select another local tool-capable chat model. The proof creates a disposable Pack and checks the actual passage cited by Vox.
 
-The source-continuation proof extends that workflow through an edit, a binding switch to local Codex and an external deletion. It also requires Codex CLI 0.177.4 and local `llama3.2:3b`.
+The source-continuation proof extends that workflow through an edit, a binding switch to local Codex and an external deletion. It also requires Codex CLI 0.179.0 and local `llama3.2:3b`.
 
 ### Pack knowledge
 
