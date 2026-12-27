@@ -13,7 +13,7 @@ export async function callProvider(turn: Turn, plan: TurnReady) {
   const {
     hostReply,
     ch,
-    prJob,
+    path,
     live,
     accountMode,
     lightRun,
@@ -39,7 +39,7 @@ export async function callProvider(turn: Turn, plan: TurnReady) {
             member: t.owner,
             task: t.id,
             root: t.root,
-            surface: t.parent ? 'handoff' : prJob ? 'build' : 'task',
+            surface: t.parent ? 'handoff' : path.surface,
             provider: String(binding.provider),
             model: binding.model,
             effort: binding.effort ?? (accountMode && lightRun ? 'low' : null),

@@ -40,9 +40,8 @@ export function restoreSession(
     workingRevision,
     composeWorking,
     profile,
-    careJob,
+    path,
     ch,
-    prJob,
     chiefReview,
     privateDeckHistory,
     buildChat,
@@ -95,7 +94,7 @@ export function restoreSession(
     ...(composeWorking ? ['writing-working-note'] : []),
     ...(profile.length ? [profile.map(({ field, source }) => JSON.stringify([field, source])).sort()] : []),
   ])
-  const last = careJob
+  const last = !path.resumes
     ? undefined
     : p.rows(
         `select id,task,binding,native,file,json_extract(s.manifest,'$.codexSessionScope') as codexSessionScope,json_extract(s.manifest,'$.memoryContext') as context,json_extract(s.manifest,'$.privatePeerReply') as privatePeerReply,json_extract(s.manifest,'$.chiefDeckReview') as chiefDeckReview
@@ -111,17 +110,17 @@ export function restoreSession(
              and not exists(select 1 from issue_batch_repairs r where r.task=s.task)
          end order by s.rowid desc limit 1`,
         ch.id,
-        taskScopedContext || prJob || buildConsultation || chiefReview || chiefSlack || privateDeckHistory
+        taskScopedContext || path.ownSession || buildConsultation || chiefReview || chiefSlack || privateDeckHistory
           ? t.id
           : (principal.buildLead ?? buildChat?.build ?? null),
         t.id,
         t.id,
-        Number(prJob),
+        Number(path.ownSession),
       )[0]
   const retiredSession =
     last && (contextExpired(p, last.id) || !startupMemoryReadable(p, principal, sourcesFor(p, { contexts: [last.id] })))
   const compatibleSession =
-    !careJob &&
+    path.resumes &&
     !editing &&
     !!last?.native &&
     JSON.parse(last.binding).provider === binding.provider &&
@@ -150,7 +149,7 @@ export function restoreSession(
   const sameSlackThread = `task in (select t.id from tasks t join roots r on r.id=t.root where r.id=? or r.context_root=?)
         and not exists(select 1 from hidden_messages m where m.event=events.id)`
   const chatHistory = (selected?: string) =>
-    careJob
+    !path.history
       ? []
       : p
           .rows(
@@ -163,7 +162,7 @@ export function restoreSession(
             } order by rowid desc limit 16`,
             ch.id,
             taskScopedContext ||
-              prJob ||
+              path.ownSession ||
               principal.reviewId ||
               principal.buildLead ||
               buildChat ||
@@ -200,7 +199,7 @@ export function restoreSession(
   const maskLegacy = memory.previous || !personal ? 1 : 0
   const contextRoots = taskScopedContext ? 'select ?' : 'select id from conversation_roots_view where context=?'
   const contextRoot = taskScopedContext ? root.id : (root.context_root ?? root.id)
-  const ops = careJob
+  const ops = !path.history
     ? []
     : p.rows(
         `select o.id,o.task,o.kind,o.state, case when ? and ${liveSource('o.task')} then o.args end args
@@ -214,7 +213,7 @@ export function restoreSession(
         t.id,
       )
   const deliveries =
-    personal && !careJob && !telegramRepository
+    personal && path.history && !telegramRepository
       ? p.rows(
           `select operation,state,detail from conversation_deliveries where task=?
         order by case state when 'unverified' then 0 when 'waiting' then 1 else 2 end,updated desc limit 6`,

@@ -5,6 +5,7 @@ import { trackConversationWork } from '../runtime/conversation-work.ts'
 import type { Engine } from '../runtime/engine.ts'
 import { recordGithubSignIn } from '../runtime/github-sign-in.ts'
 import { githubSignInError } from '../runtime/toolkit/github-repository.ts'
+import { readJobPath } from '../runtime/turn/job-path.ts'
 import { settleTurn } from '../runtime/turn/settle.ts'
 import { tempPack } from './fixtures/pack.ts'
 
@@ -42,6 +43,7 @@ function settle(
     result: { text: 'All done.', leaf: null, file: null },
     replies: [],
     taskUpdates: [],
+    path: readJobPath(p, running),
     checkSources: () => {},
     stillOwnsSelection: () => false,
   } as unknown as Parameters<typeof settleTurn>[1])

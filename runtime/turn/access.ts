@@ -36,7 +36,7 @@ export function grantAccess(
     readNotebookOnly,
     candidates,
     noTools,
-    careJob,
+    path,
     group,
     ch,
     planAssignment,
@@ -62,7 +62,6 @@ export function grantAccess(
     antigravityMode,
     modelEvaluationBinding,
     isolatedAccount,
-    prJob,
     telegramRepository,
     chiefReview,
     chiefSlack,
@@ -82,7 +81,7 @@ export function grantAccess(
     !readNotebookOnly &&
     !candidates.length &&
     !noTools &&
-    (!!careJob ||
+    (path.keepsTools ||
       !p.rows(
         "select id from cards where task=? and state='submitted' and coalesce(json_extract(scope,'$.assignmentQuestion'),0)=0",
         t.id,
@@ -227,7 +226,7 @@ export function grantAccess(
   const providerThread =
     modelEvaluationBinding ||
     isolatedAccount ||
-    prJob ||
+    path.ownSession ||
     principal.buildLead ||
     buildChat ||
     telegramRepository ||

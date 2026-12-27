@@ -8,7 +8,6 @@ import { scopedScoutReceipt } from '../workshop/skill-scout.ts'
 import { conversationDelivery, workForTask } from '../conversation-work.ts'
 import { scrub } from '../toolkit/contracts.ts'
 import { supersededReview } from '../task-inbox.ts'
-import { finishBehaviorDecision, recordUnreportedCare } from '../apps/watch-care.ts'
 import { stageDocument } from '../document-proposals.ts'
 import { chiefWorkerPages, deliverChiefOwnerReport } from '../goal-consultation.ts'
 import { replyActions } from '../reply-actions.ts'
@@ -45,6 +44,7 @@ import type {
   TurnHostReply,
   TurnReply,
 } from './plan.ts'
+import { settleRepair } from './pr-repair.ts'
 import { ReviewHeadChanged } from './review-head.ts'
 
 export function settleTurn(
@@ -80,7 +80,7 @@ export function settleTurn(
     automaticReview,
     investigation,
     hostReply,
-    prJob,
+    path,
     buildConsultation,
     editing,
     document,
@@ -155,30 +155,14 @@ export function settleTurn(
       finish('completed')
       return
     }
-    if (principal.care) {
-      const status = p.rows(
-        'select disposition from watch_care where watch=? and task=?',
-        principal.care.watch,
-        t.id,
-      )[0]
-      if (status) {
-        if (status.disposition === 'needs_decision' && finishBehaviorDecision(p, t)) return
-        if (!status.disposition)
-          recordUnreportedCare(
-            p,
-            t.id,
-            'The repair ended without recording an outcome. Verify the current commit and any completed GitHub operations before retrying.',
-          )
-        finish(status.disposition ? 'completed' : 'blocked')
-        p.run(
-          "update github_watches set next_at=min(next_at,?) where id=? and status='watching'",
-          Date.now(),
-          principal.care.watch,
-        )
-      } else p.finish(t, 'cancelled')
-      return
-    }
-    if (hostReply === undefined && !prJob && !buildConsultation && !principal.swarmRole && stillOwnsSelection())
+    if (settleRepair(p, t, principal, finish)) return
+    if (
+      hostReply === undefined &&
+      !path.ownSession &&
+      !buildConsultation &&
+      !principal.swarmRole &&
+      stillOwnsSelection()
+    )
       p.run('update threads set file=?,previous_binding=NULL where id=?', result.file, ch.id)
     if (editing && document) {
       checkSources()

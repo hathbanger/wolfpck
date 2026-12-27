@@ -9,6 +9,7 @@ import { terminalChat } from '../runtime/terminal-chat.ts'
 import type { Engine } from '../runtime/engine.ts'
 import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
+import { readJobPath } from '../runtime/turn/job-path.ts'
 import { settleTurn } from '../runtime/turn/settle.ts'
 import { chatOutcome, exitCodes } from '../server/pack-cli.ts'
 
@@ -65,6 +66,7 @@ async function delegate(
     result: { text: 'Here is where the assignment stands.', leaf: null, file: null },
     replies: [],
     taskUpdates: [],
+    path: readJobPath(p, task),
     checkSources: () => {},
     stillOwnsSelection: () => false,
   } as unknown as Parameters<typeof settleTurn>[1])

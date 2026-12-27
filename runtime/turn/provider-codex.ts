@@ -24,7 +24,7 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
   const { engine, controller, p, t } = turn
   const {
     ch,
-    prJob,
+    path,
     live,
     accountMode,
     lightRun,
@@ -63,7 +63,6 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
     refreshed,
     document,
     checkSources,
-    careJob,
     recordSegment,
     accountNativeTools,
   } = plan
@@ -102,7 +101,7 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
       : undefined
   const cfg = {
     packDir: p.dir,
-    cwd: prJob || buildChat || telegramRepository ? undefined : (workspace.manifest.homebase ?? undefined),
+    cwd: !path.homebase || buildChat || telegramRepository ? undefined : (workspace.manifest.homebase ?? undefined),
     linkedBriefs: workspace.files,
     workspaceInstructions: workspace.system,
     owner: t.owner,
@@ -204,7 +203,7 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
     },
     opened: (id: string) => {
       p.guard(t)
-      if (restartFromHistory && !careJob)
+      if (restartFromHistory && path.resumes)
         p.event(ch.id, t.id, 'system', 'outcome', {
           text: 'Continued from the saved conversation in a new Codex session.',
         })

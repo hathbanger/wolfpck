@@ -14,13 +14,13 @@ import { reviewForTask } from '../workshop/reviews.ts'
 import { checkReleaseGoal } from '../release-goals.ts'
 import { requestOwnerWatchMerge, runWatchCheck } from '../github-watches.ts'
 import { supersededReview } from '../task-inbox.ts'
-import { recordUnreportedCare } from '../apps/watch-care.ts'
 import { runTriage } from '../routines.ts'
 import { join } from 'node:path'
 import { accountTurn } from '../codex-account.ts'
 import { nativeTurn } from '../codex-turn.ts'
 import { claudeCodeReply } from '../claude-code.ts'
 import type { Turn, TurnSelection } from './plan.ts'
+import { readJobPath } from './job-path.ts'
 import { ReviewHeadChanged } from './review-head.ts'
 
 // The shortcut can lose a race with a watch or a GitHub read. The agent then takes the request like any other.
@@ -61,7 +61,8 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
       })
       p.finish(t, 'blocked')
       failWorkWatchDelivery(p, t.id, text)
-      if (p.rows('select 1 from watch_care_jobs where task=?', t.id).length) recordUnreportedCare(p, t.id, text)
+      const { reports } = readJobPath(p, t)
+      if (reports) reports.held(text)
       else p.event(ch.id, t.id, 'system', 'error', { text })
     })
     return

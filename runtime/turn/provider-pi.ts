@@ -10,7 +10,7 @@ import type { TurnReady } from './plan.ts'
 export async function runPiModel(turn: Turn, plan: TurnReady) {
   const { engine, controller, p, t } = turn
   const {
-    prJob,
+    path,
     live,
 
     lightRun,
@@ -37,7 +37,6 @@ export async function runPiModel(turn: Turn, plan: TurnReady) {
     segment,
 
     checkSources,
-    careJob,
     recordSegment,
 
     file,
@@ -55,7 +54,7 @@ export async function runPiModel(turn: Turn, plan: TurnReady) {
   const { binding } = live
   return engine.runModel({
     dir: join(p.dir, 'native', providerThread),
-    cwd: prJob || buildChat || telegramRepository ? undefined : (workspace.manifest.homebase ?? undefined),
+    cwd: !path.homebase || buildChat || telegramRepository ? undefined : (workspace.manifest.homebase ?? undefined),
     file: capacity.recoveringContext ? undefined : file,
     binding,
     light: lightRun,
@@ -77,7 +76,7 @@ export async function runPiModel(turn: Turn, plan: TurnReady) {
           (recallLabel(t.input) || (handoffMembers.length && /\b(?:secret|surprise|message|note)\b/i.test(t.input)))
         )
           return false
-        if (careJob || editing || followup || composing || composeWorking || readNotebookOnly) return false
+        if (!path.chatTools || editing || followup || composing || composeWorking || readNotebookOnly) return false
         if (tool.name === 'save_working_note' && !personalWork) return false
         if (tool.name === 'team_delegate' && !delegation) return false
         if (t.parent || noTools) return tool.name === 'knowledge_search' && !noTools && p.noteNames().length > 0

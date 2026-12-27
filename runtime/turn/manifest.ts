@@ -40,7 +40,7 @@ export async function describeManifest(
     contextRoot,
     availableTeammates,
     replies,
-    prJob,
+    path,
     memoryContext,
     catalogSkills,
     selectedReview,
@@ -130,7 +130,7 @@ export async function describeManifest(
   const replyIds = new Set(replyOptions.map((reply) => reply.id))
   const manifest = {
     ...scope,
-    ...(prJob && { prJob: true }),
+    ...path.manifest,
     ...(replyIds.size && { consultationReplies: [...replyIds] }),
     memoryContext,
     effectiveSkills: catalogSkills,

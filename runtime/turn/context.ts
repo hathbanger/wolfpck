@@ -26,7 +26,7 @@ export async function buildContext(turn: Turn, start: TurnSelection & TurnJob) {
   // Start the optional lookup alongside normal context preparation, once per task.
   const recall =
     permitted.toolkitAllowed &&
-    !permitted.careJob &&
+    !permitted.path.assignmentOnly &&
     !permitted.selectedReview &&
     !permitted.publicIssueOnly &&
     !permitted.principal.scheduled &&

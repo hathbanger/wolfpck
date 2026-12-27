@@ -63,7 +63,7 @@ export function fitPrompt(
     librarianContext,
     ops,
     selectedReview,
-    careJob,
+    path,
     contextPrompt,
     replyOptions,
     readingSource,
@@ -158,7 +158,7 @@ export function fitPrompt(
       : '') + recoveryHandoff(p, t.id)
   const renderPrompt = (history: typeof historyCandidates, shortened = false) => {
     if (selectedReview) return t.input + extraContext()
-    if (careJob) return contextPrompt(history) + extraContext()
+    if (path.assignmentOnly) return contextPrompt(history) + extraContext()
     const resumedReplies = replyOptions.filter((reply) => readingSource || !history.some((e) => e.id === reply.id))
     const replyContext = resumedReplies.length
       ? '\nReply references for earlier conversation history (oldest first, quoted previews): ' +

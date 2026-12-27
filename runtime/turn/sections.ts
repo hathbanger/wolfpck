@@ -28,7 +28,7 @@ export function composeSections(
     retiredSession,
     refreshed,
     selectedReview,
-    careJob,
+    path,
     toolkitAllowed,
     principal,
 
@@ -58,7 +58,7 @@ export function composeSections(
   const capacity = { inputLimit: managedInputBytes, recoveringContext: false }
   const canPageContext =
     !selectedReview &&
-    !careJob &&
+    !path.assignmentOnly &&
     toolkitAllowed &&
     sessionAllows(principal, 'assignment.brief') &&
     !p.rows(
@@ -70,11 +70,8 @@ export function composeSections(
     contextBudget.render(name, text, limit, capacity.recoveringContext, read)
   const currentInstruction = () => section('instruction', instruction, 5_000)
   const contextPrompt = (history: typeof historyCandidates) =>
-    careJob
-      ? Buffer.byteLength(t.input) <= capacity.inputLimit
-        ? t.input
-        : t.input.slice(0, 4000) +
-          '\nRead the rest of this repair assignment with assignment.brief starting at offset 4000. Follow each next offset before acting.'
+    path.prompt
+      ? path.prompt(capacity.inputLimit)
       : editing
         ? 'Owner request: ' +
           JSON.stringify(t.input) +

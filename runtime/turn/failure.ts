@@ -5,7 +5,6 @@ import { failWorkWatchDelivery } from '../work-watches.ts'
 import { scoutExampleForTask } from '../workshop/skill-scout.ts'
 import { obsoleteConversationAttempt, switchWaitingConversationWork } from '../conversation-work.ts'
 import { recordTaskInbox, supersededReview } from '../task-inbox.ts'
-import { finishBehaviorDecision, recordUnreportedCare } from '../apps/watch-care.ts'
 import { JobBudgetError } from '../store.ts'
 import { noticeToolLimit } from '../job-budget-renewals.ts'
 import { goalForTask } from '../durable-goals.ts'
@@ -16,6 +15,7 @@ import { AntigravityQuotaError } from '../antigravity.ts'
 import { AgentSetupError } from '../agent-instructions.ts'
 import { PackSetupError } from '../pack-config.ts'
 import type { Turn, TurnSelection } from './plan.ts'
+import { readJobPath } from './job-path.ts'
 import { ReviewHeadChanged } from './review-head.ts'
 
 export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
@@ -152,11 +152,11 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
           )
         return
       }
-      const quietCare = !!p.rows('select 1 from watch_care_jobs where task=?', t.id).length
-      if (quietCare && finishBehaviorDecision(p, t)) return
+      const { reports } = readJobPath(p, t)
+      if (reports?.decision()) return
       const providerLimit = e instanceof AntigravityQuotaError ? e : undefined
       const restoreBinding =
-        !quietCare &&
+        !reports &&
         !modelEvaluationBinding &&
         ch.previous_binding &&
         !budgetLimit &&
@@ -179,21 +179,8 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         }
       }
       p.finish(t, controller.signal.aborted && !budgetLimit ? 'interrupted' : 'blocked')
-      if (quietCare) {
-        const reason = budgetLimit
-          ? 'The repair reached its time or execution limit.'
-          : controller.signal.aborted
-            ? 'The repair was interrupted.'
-            : accountSignedOut(e)
-              ? 'ChatGPT is signed out on this Mac and no backup model was free. Run codex login in Terminal.'
-              : e instanceof AgentSetupError || e instanceof PackSetupError
-                ? 'The repair could not start with the current agent or workspace configuration.'
-                : e instanceof IncompleteAccountTurn
-                  ? 'The model provider ended the repair turn early.'
-                  : !p.rows('select 1 from segments where task=? limit 1', t.id).length
-                    ? 'The repair stopped before opening a model session.'
-                    : 'The repair runtime stopped before a result was recorded.'
-        recordUnreportedCare(p, t.id, reason + ' Recheck the PR and completed operations before retrying.')
+      if (reports) {
+        reports.failed(e, { budgetLimit, aborted: controller.signal.aborted })
         return
       }
       const failure = budgetLimit

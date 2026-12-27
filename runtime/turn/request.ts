@@ -15,6 +15,7 @@ import {
 } from '../consultation.ts'
 import { workingHead } from '../working-note.ts'
 import { taskOperatorLane } from '../operator-lane.ts'
+import { readJobPath } from './job-path.ts'
 import type { Turn, TurnSelection, TurnJob, TurnWorkspace, TurnConversation } from './plan.ts'
 
 export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWorkspace & TurnConversation) {
@@ -36,17 +37,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
     modelEvaluationBinding,
   } = plan
   const { binding } = live
-  const careJob = p.rows('select watch from watch_care_jobs where task=?', t.id)[0]
-  const prJob =
-    !!careJob ||
-    p.rows(
-      `select 1 from issue_batch_items where worker=?
-        union all select 1 from issue_batch_reviews where task=?
-        union all select 1 from issue_batch_repairs where task=? limit 1`,
-      t.id,
-      t.id,
-      t.id,
-    ).length > 0
+  const path = readJobPath(p, t)
   const workingRequest = !!p.rows(
     "select 1 from events where task=? and thread=? and author='owner' and kind='text' and json_extract(body,'$.workingRequest')=1 and json_extract(body,'$.text')=?",
     t.id,
@@ -110,7 +101,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
     !followup &&
     delegationTarget(t.input, roster, agent.name)
   const namedDelegate = delegation ? delegation.id : undefined
-  const personal = !prJob && !editing && !group && !ch.peer && !composing && !candidates.length && !delegation
+  const personal = path.personal && !editing && !group && !ch.peer && !composing && !candidates.length && !delegation
   const personalContext = personal && !taskScopedContext
   const profile = taskScopedContext ? [] : p.profileFacts(t.owner, t.input)
   const memory = taskScopedContext || telegramRepository ? {} : notebook(p, t.owner)
@@ -142,12 +133,11 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
   const noTools =
     !!modelEvaluationBinding ||
     (!selectedReview &&
-      !careJob &&
+      !path.keepsTools &&
       /\b(?:no tools|without (?:using )?tools|do not use (?:any )?tools|don[’']t use (?:any )?tools)\b/i.test(t.input))
 
   return {
-    careJob,
-    prJob,
+    path,
     editing,
     telegramContext,
     telegramRepository,
