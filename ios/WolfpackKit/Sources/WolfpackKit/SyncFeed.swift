@@ -34,7 +34,7 @@ struct SyncDelta: Sendable {
 
 enum SyncFeed {
     static let sections: [(name: String, key: String)] = [
-        ("roots", "id"), ("cards", "id"), ("conversationWork", "task"), ("conversationTurns", "id"), ("liveMessages", "id"),
+        ("roots", "id"), ("cards", "id"), ("conversationWork", "id"), ("conversationTurns", "id"), ("liveMessages", "id"),
     ]
 
     static func seq(of snapshot: PackSnapshot) -> Double? { snapshot.raw[.syncSeq]?.number }

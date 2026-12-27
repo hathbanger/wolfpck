@@ -279,12 +279,18 @@ const projection = `with delivery as materialized (select task,state,detail,upda
   case when t.state='running' then (select x.text from task_thoughts x where x.task=t.id order by x.id desc limit 1) end thought,
   (select count(*) from task_thoughts x where x.task=t.id) thoughts,
   d.state deliveryState,d.detail deliveryDetail,
+  (select json_object('result',s.result,'text',s.text,'method',s.method) from conversation_owner_summaries s
+    where s.task=t.id and s.basis=w.revision||'/'||coalesce(d.state,'none') order by s.rowid desc limit 1) ownerSummary,
   max(coalesce(u.at,w.created),coalesce(d.updated,w.created)) updatedAt
   from conversation_work w join tasks t on t.id=w.task join agents a on a.id=t.owner join active_threads h on h.id=w.thread
   left join conversation_work_events u on u.seq=(select max(x.seq) from conversation_work_events x where x.task=w.task)
   left join delivery d on d.task=t.id`
 function parseConversationTask(row: Row): SnapshotConversationWork {
-  return { ...row, updatePayload: JSON.parse(row.updatePayload ?? '{}') } as SnapshotConversationWork
+  // A summary shows only for the exact result it was written for. Short and explicitly detailed replies show as written.
+  const summary = row.ownerSummary ? JSON.parse(row.ownerSummary) : undefined
+  const shown = summary && summary.result === row.result && ['model', 'fallback'].includes(summary.method)
+  return { ...row, updatePayload: JSON.parse(row.updatePayload ?? '{}'),
+    ownerSummary: shown ? summary.text : null, ownerSummaryMethod: shown ? summary.method : null } as SnapshotConversationWork
 }
 
 export function conversationTask(p: Pack, thread: string, member: string, id: string): SnapshotConversationWork | undefined {
@@ -353,7 +359,7 @@ export function syncConversationLiveMessage(p: Pack, id: string) {
       status,
       ...(result
         ? {
-            summary: String(result).slice(0, 4000),
+            summary: parseConversationTask(task).ownerSummary ?? String(result).slice(0, 4000),
             details: String(result).slice(0, 16000),
           }
         : update.detail

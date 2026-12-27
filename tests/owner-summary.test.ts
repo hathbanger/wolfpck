@@ -6,8 +6,10 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
 import { conversationTasks, trackConversationWork } from '../runtime/conversation-work.ts'
-import { alphaOwnsTask, explicitDetail, fallbackSummary, ownerSummary, summaryWordLimit, taskBeats, validateSummary, words } from '../runtime/owner-summary.ts'
+import { alphaOwnsTask, explicitDetail, fallbackSummary, ownerSummary, summarizeAlphaResults, summaryWordLimit, taskBeats, validateSummary, words } from '../runtime/owner-summary.ts'
+import { ownerSummaryModel } from '../runtime/fast-conversation.ts'
 import { Pack } from '../runtime/store.ts'
+import { syncKeys, syncSeq } from '../runtime/sync-feed.ts'
 
 const longReport = [
   'I fixed the refund rounding bug and the whole suite passes: 122 tests, 0 failures, with `npm test`.',
@@ -290,4 +292,78 @@ test('a live rollout claim requires positive deployment evidence', () => {
   assert.equal(validateSummary('PR #41 is now live.', { ...record, result: 'PR #41 was deployed.' }).ok, true)
   assert.equal(validateSummary('PR #41 is now live.', { ...record, result: 'PR #41 is live.' }).ok, true)
   assert.equal(validateSummary('PR #41 is open. Live production health is unchecked.', record).ok, true)
+})
+
+const card = (p: Pack, task: string) => JSON.parse(p.one('select body from live_messages where source=?', 'task/' + task).body)
+
+test('a settled Alpha reply is summarized for the chat and card while the work record stays byte-identical', async () => {
+  const { p, task, finish, row } = setup()
+  const result = finish(longReport)
+  assert.equal(row().ownerSummary, null)
+  const line = `Fixed refund rounding; the suite passes, 122 tests. PR ${link} is open, nothing merged.`
+  const m = model(line), before = syncSeq(p)
+  await summarizeAlphaResults(p, () => m.complete)
+  assert.equal(row().result, result)
+  assert.equal(row().ownerSummary, line)
+  assert.equal(row().ownerSummaryMethod, 'model')
+  assert.ok(words(row().ownerSummary) <= summaryWordLimit)
+  assert.equal(p.one("select json_extract(body,'$.text') text from events where id=?", result).text, longReport)
+  assert.equal(card(p, task).summary, line)
+  assert.equal(card(p, task).details, longReport)
+  assert.ok(syncKeys(p, before).keys.work.includes(task), 'connected clients are told to refresh the row')
+  await summarizeAlphaResults(p, () => m.complete)
+  assert.equal(m.calls.length, 1)
+})
+
+test('short, detailed, non-Alpha and pre-upgrade replies keep showing as written', async () => {
+  const unused = model('Should not be used.')
+  const short = setup()
+  short.finish('- Fixed the rounding bug\n- All 122 tests pass')
+  const detailed = setup('I want the full, detailed history of webhook retries. Be thorough.')
+  detailed.finish(longReport)
+  const other = setup(undefined, false)
+  other.p.agent('Bolt', 'Engineer', 'B', { provider: 'openai', model: 'execution-fixture' })
+  other.finish(longReport)
+  const old = setup()
+  old.finish(longReport)
+  old.p.run('update conversation_work set created=1 where task=?', old.task)
+  for (const { p, row } of [short, detailed, other, old]) {
+    await summarizeAlphaResults(p, () => unused.complete)
+    assert.equal(row().ownerSummary, null)
+    assert.equal(row().ownerSummaryMethod, null)
+  }
+  assert.equal(unused.calls.length, 0)
+})
+
+test('a failed summary call falls back to a factual line, and a new result or receipt never shows the old one', async () => {
+  const { p, task, finish, row } = setup()
+  finish(longReport)
+  await summarizeAlphaResults(p, () => model(async () => { throw Error('offline') }).complete)
+  assert.equal(row().ownerSummaryMethod, 'fallback')
+  assert.match(row().ownerSummary, /^Finished: .*Full record is on the card\.$/)
+  p.run('insert into conversation_deliveries values(?,?,?,?,?)', task, 'merge', 'unverified', 'Merge of PR #41 is unverified.', Date.now())
+  assert.equal(row().ownerSummary, null)
+  await summarizeAlphaResults(p, () => model('PR #41 merged. ' + link).complete)
+  assert.match(row().ownerSummary, /^Work finished, delivery unconfirmed/)
+  finish(longReport + '\n\nSecond pass.')
+  assert.equal(row().ownerSummary, null)
+})
+
+test('the summary comes from one metered light-model call without tools', async () => {
+  const { p, owner, finish, row } = setup()
+  p.run('update agents set binding=? where id=?', JSON.stringify({ provider: 'ollama', model: 'big-fixture' }), owner)
+  finish(longReport)
+  const line = `Fixed refund rounding; the suite passes, 122 tests. PR ${link} is open, nothing merged.`
+  const requests: any[] = []
+  const broker = async (_op: string, args: any) => {
+    requests.push(args)
+    return { content: JSON.stringify({ choices: [{ message: { content: JSON.stringify({ action: 'reply', text: line }) } }] }) }
+  }
+  await summarizeAlphaResults(p, member => ownerSummaryModel(p, broker, member))
+  assert.equal(row().ownerSummary, line)
+  assert.equal(requests.length, 1)
+  const body = JSON.parse(requests[0].body)
+  assert.equal(body.model, 'llama3.2:3b')
+  assert.equal(body.tools, undefined)
+  assert.equal(p.one('select count(*) n from model_usage where member=? and model=?', owner, 'llama3.2:3b').n, 1)
 })

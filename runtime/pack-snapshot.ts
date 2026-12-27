@@ -151,6 +151,8 @@ export const conversationWorkRow = row({
   thoughts: int,
   deliveryState: maybe(text),
   deliveryDetail: maybe(text),
+  ownerSummary: maybe(text),
+  ownerSummaryMethod: maybe(text),
   updatedAt: time,
 })
 

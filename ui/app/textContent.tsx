@@ -53,6 +53,7 @@ export function textContent({
   const { auditThread, apps, homebaseAuditApp } = agentApps
   const { recoverableMessage } = relays
   const files = messageFiles.get(e.id)
+  const summary = liveTask?.result === e.id ? liveTask?.ownerSummary : undefined
   const attached = files && <ChatAttachments event={files} pack={pack} addText={addPreviewToDraft} />
   // Pictures read as part of the message, so they follow its text.
   const pictured = files?.body.files.some((f: Row) => f.type?.startsWith('image/'))
@@ -60,6 +61,7 @@ export function textContent({
     <ChatReply
       text={e.author === 'owner' ? withoutCardCode(String(e.body.text)) : e.body.text}
       mentions={e.author === 'owner' ? e.body.mentions : undefined}
+      summary={summary ?? undefined}
       full={!!council}
       initiallyExpanded={!liveTask && e.body.defaultView === 'full'}
       agentReply={e.author !== 'owner'}

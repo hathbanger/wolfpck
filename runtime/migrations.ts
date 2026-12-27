@@ -1,4 +1,5 @@
 import type { Pack } from './store.ts'
+import { ownerSummarySchema } from './owner-summary.ts'
 
 export type Migration = {
   up(p: Pack): void
@@ -18,6 +19,13 @@ export const migrations: Record<string, Migration> = {
     up(p) {
       p.db.exec(`create table check_receipts(invocation text primary key references kit_activity on delete cascade, command text not null,
         project text not null, result text not null check(result in ('passed','failed','unverified')), files text)`)
+    },
+  },
+  'conversation-owner-summaries': {
+    up(p) {
+      p.db.exec(ownerSummarySchema)
+      p.db.exec(`create trigger sync_conversation_owner_summaries_insert after insert on conversation_owner_summaries begin
+        insert into sync_log(kind,key) values('work',new.task); end`)
     },
   },
   'merge-rechecks': {

@@ -115,6 +115,9 @@ export function LiveMessage({
   }>()
   const [sending, setSending] = useState(false)
   const body = message.body
+  // An unsummarized task card repeats the start of its reply; anything else is the owner summary over it.
+  const summarized = message.source?.startsWith('task/') && !!body.summary && !!body.details
+    && body.summary !== body.details.slice(0, 4000)
   const workWatch = message.source?.startsWith('work-watch/') ? message.source.slice('work-watch/'.length) : null
   const canCheck = workWatch && ['waiting','blocked','queued'].includes(body.status)
   const chosen =
@@ -212,7 +215,7 @@ export function LiveMessage({
       )}
       {(body.details || body.rows?.length > 0) && (
         <details>
-          <summary>Details</summary>
+          <summary>{summarized ? 'Work record' : 'Details'}</summary>
           {body.rows?.length > 0 && (
             <dl>
               {body.rows.map((row: Row, index: number) => (

@@ -155,11 +155,13 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
     public let operatorLane: String?
     public let quietWork: Bool
     public let mentions: [AgentMention]
+    /// Shown in place of a long reply; the reply itself stays under Work record.
+    public let summary: String?
 
     public init(id: String, content: Content, timestamp: Date? = nil, quote: Quote? = nil,
                 reactions: [Reaction] = [], received: Bool = false, addressedTo: WolfpackMember? = nil,
                 canEditQueuedSend: Bool = false, isAddedInstruction: Bool = false, operatorLane: String? = nil,
-                quietWork: Bool = false, mentions: [AgentMention] = []) {
+                quietWork: Bool = false, mentions: [AgentMention] = [], summary: String? = nil) {
         self.id = id
         self.content = content
         self.timestamp = timestamp
@@ -172,6 +174,7 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
         self.operatorLane = operatorLane
         self.quietWork = quietWork
         self.mentions = mentions
+        self.summary = summary
     }
 }
 
@@ -429,6 +432,7 @@ public struct WolfpackChat: View {
     private let group: WolfpackChatGroup?
     @State private var creatingGroup = false
     @State private var expandedOperatorLanes: Set<String> = []
+    @State private var expandedWorkRecords: Set<String> = []
     @State private var editingGroup: WolfpackChatGroup?
     @State private var choosingGroupRecipient = false
     @State private var showsGroupRoom = false
@@ -2371,7 +2375,10 @@ public struct WolfpackChat: View {
                     }
                 }
                 ChatMessageText(text: text, mentions: mine ? entry.mentions : [], markdown: !mine, selectable: selectable, palette: palette,
-                                openOwnerPage: mine ? nil : ownerPageOpener) {
+                                openOwnerPage: mine ? nil : ownerPageOpener,
+                                summary: mine ? nil : entry.summary,
+                                showsRecord: expandedWorkRecords.contains(entry.id),
+                                toggleRecord: { expandedWorkRecords.formSymmetricDifference([entry.id]) }) {
                     composerFocused = false
                     openContent = .message(.init(entry: entry, text: text, author: author, canReply: replyGesture != nil))
                 }

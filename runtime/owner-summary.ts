@@ -1,7 +1,7 @@
 import { packAlphaContacts } from './command-center-home.ts'
+import { syncConversationLiveMessage } from './conversation-work.ts'
 import type { Pack } from './store.ts'
 
-/** Add to the Pack schema migration with the conversation tables. */
 export const ownerSummarySchema = `
   create table if not exists conversation_owner_summaries(
     task text not null references conversation_work, result text not null references events,
@@ -133,13 +133,6 @@ function current(p: Pack, task: string, thread: string) {
     order by e.rowid desc limit 1`, task, thread)[0] as { id: string; text: string | null; revision: number; title: string; deliveryState: string | null; deliveryDetail: string | null } | undefined
 }
 
-const ready = new WeakSet<Pack>()
-function ensureSchema(p: Pack) {
-  if (ready.has(p)) return
-  p.db.exec(ownerSummarySchema)
-  ready.add(p)
-}
-
 function saved(p: Pack, task: string, result: string, basis: string): OwnerSummary | undefined {
   const row = p.rows('select task,result,basis,text,words,method,model from conversation_owner_summaries where task=? and result=? and basis=?', task, result, basis)[0]
   return row && { task: String(row.task), result: String(row.result), basis: String(row.basis), text: String(row.text), words: Number(row.words), method: row.method, model: row.model ?? null }
@@ -162,7 +155,6 @@ function basisOf(p: Pack, row: WorkRow) {
  * for detail. Eligibility is checked on every read, so a hidden, superseded, cancelled or reassigned result returns null.
  */
 export async function ownerSummary(p: Pack, row: WorkRow, complete?: Complete): Promise<OwnerSummary | null> {
-  ensureSchema(p)
   const now = basisOf(p, row)
   if (!now) return null
   const key = [p.id, row.id, now.id, now.basis].join('\0')
@@ -185,7 +177,7 @@ async function summarize(p: Pack, row: WorkRow, now: NonNullable<ReturnType<type
   const record = { result, title: now.title, outcome }
   let text: string, method: OwnerSummary['method'], model: string | null = null
   if (explicitDetail(String(work.request), steering)) { text = result; method = 'full' }
-  else if (words(result) <= summaryWordLimit && validateSummary(result, record).ok) { text = result; method = 'verbatim' }
+  else if (words(result) <= summaryWordLimit && (outcome !== 'unverified' || validateSummary(result, record).ok)) { text = result; method = 'verbatim' }
   else {
     const draft = complete ? await complete.run(summaryPrompt({ request: steering.at(-1) ?? String(work.request), title: now.title, result, outcome, deliveryDetail: now.deliveryDetail })).catch(() => '') : ''
     if (basisOf(p, row)?.basis !== now.basis) return null
@@ -281,4 +273,25 @@ export function taskBeats(p: Pack, thread: string, task: string, limit = beatLim
     beats.push({ at: merged.at(-1)?.at ?? 0, text, tone: ['verified', 'finished'].includes(outcome) ? 'ok' : outcome === 'needs_input' ? 'info' : outcome === 'unverified' ? 'unconfirmed' : 'fail', source: { kind: 'outcome', id: task } })
   }
   return beats.slice(-limit)
+}
+
+/**
+ * Summarize the Alpha's newly settled owner chat results. Work accepted before the upgrade keeps its full reply.
+ * Saved rows are the only state, so a restart resumes here and a changed result, instruction or receipt is picked up again.
+ */
+export async function summarizeAlphaResults(p: Pack, complete: (member: string) => Complete) {
+  const { alpha } = packAlphaContacts(p)
+  if (!alpha) return
+  const since = p.rows("select applied from schema_migrations where name='conversation-owner-summaries'")[0]?.applied
+  if (since === undefined) return
+  const recent = p.rows(`select w.task from conversation_work w join tasks t on t.id=w.task
+    where w.thread=? and t.owner=? and w.created>=? and t.state='completed' and w.cancel_requested is null
+    order by w.rowid desc limit 20`, alpha.thread, alpha.member, since).map(row => String(row.task))
+  for (const id of recent) {
+    const now = current(p, id, alpha.thread)
+    if (!now || saved(p, id, now.id, `${now.revision}/${now.deliveryState ?? 'none'}`)) continue
+    const row = { id, thread: alpha.thread, title: now.title, state: 'completed', result: now.id }
+    const summary = await ownerSummary(p, row, complete(alpha.member))
+    if (summary) p.tx(() => syncConversationLiveMessage(p, id))
+  }
 }

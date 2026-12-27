@@ -3009,6 +3009,7 @@ private struct PackTimeline {
         }, uniquingKeysWith: { first, _ in first })
         let events = snapshot.events.filter { $0.thread == thread.id && $0.hidden != 1 && !snapshot.pinnedEvents.contains($0.id) }
         let failures = PackChatFailures(snapshot: snapshot, thread: thread.id)
+        let summaries = OwnerReplySummary.byReply(Array(details.values))
         let personal = !inGroup && isPersonal
         let eventByID = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let latestHuman = PersonalChatProvenance.latestRequest(in: events)?.id
@@ -3301,7 +3302,8 @@ private struct PackTimeline {
                                   operatorLane: event.operatorLane,
                                   quietWork: personal && PersonalChatProvenance.isOperational(event,
                                       origin: event.body["conversationTurn"]?.string.flatMap { eventsByID[$0] }
-                                          ?? event.task.flatMap { details[$0]?["origin"]?.string }.flatMap { eventsByID[$0] })))
+                                          ?? event.task.flatMap { details[$0]?["origin"]?.string }.flatMap { eventsByID[$0] }),
+                                  summary: summaries[event.id]))
                 rows.append(contentsOf: receiptsByReply[event.id, default: []])
             } else if inGroup, let name = event.outsideAgentName {
                 rows.append(.init(id: event.id, content: .reply(.outsideAgent(id: event.author, name: name), text),

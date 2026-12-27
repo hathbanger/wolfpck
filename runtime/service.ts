@@ -1,4 +1,5 @@
-import { answerPage } from './fast-conversation.ts'
+import { answerPage, ownerSummaryModel } from './fast-conversation.ts'
+import { summarizeAlphaResults } from './owner-summary.ts'
 import type { PageQuestion } from './page-interactions.ts'
 import { tickRooms } from './watering-queue.ts'
 import { tickFollowUps } from './watering-followups.ts'
@@ -891,6 +892,17 @@ const roomTimer = setInterval(() => {
     catch (error) { console.error('Watering Hole queue:', error instanceof Error ? error.message : 'unexpected error') }
   }
 }, 1000)
+const summarizing = new Set<Pack>()
+const summaryTimer = setInterval(() => {
+  if (draining()) return
+  for (const p of packs) {
+    if (summarizing.has(p)) continue
+    summarizing.add(p)
+    void summarizeAlphaResults(p, (member) => ownerSummaryModel(p, broker, member))
+      .catch((error) => console.error('Owner summary:', error instanceof Error ? error.message : 'unexpected error'))
+      .finally(() => summarizing.delete(p))
+  }
+}, 1000)
 let nextLeadershipReportSync = 0
 const indexTimer = setInterval(() => {
   if (draining()) return
@@ -971,6 +983,7 @@ async function shutdown() {
   clearInterval(timer)
   clearInterval(conversationTimer)
   clearInterval(roomTimer)
+  clearInterval(summaryTimer)
   extensionWork.close()
   conversation.stop()
   for (const p of packs) {
