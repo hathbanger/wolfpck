@@ -152,7 +152,7 @@ export function engineer(o: { root: string; live?: string; packs: string; superv
     }),
     def(
       'open_pr',
-      'Open a pull request on GitHub from a pushed branch. Base is main. Needs the owner’s approval. Tally reviews and merges; you never merge.',
+      'Open a pull request on GitHub from a pushed branch. Base is main. Needs the owner’s approval. Someone else reviews and merges; you never merge.',
       z.object({ head: z.string().regex(/^[\w./-]{1,100}$/), title: z.string().min(5).max(200), body: z.string().min(10).max(20_000), base: z.literal('main').default('main') }),
       async (i, _d, ctx) => {
         await ensure()

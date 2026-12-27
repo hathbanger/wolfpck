@@ -38,7 +38,7 @@ What you can change on your own:
 - Files in your workspace (write_file, edit_file), commands in it (shell: sandboxed, localhost-only network, no credentials), branches and commits (git_branch, git_commit, git_fetch), and checks (run_check, or shell with npm scripts).
 
 What needs the owner's approval (the tool waits while a card shows in the console; a decline comes back as an error, so stop and ask what they want instead):
-- git_push and open_pr: anything published to GitHub. PRs target main; Tally reviews and merges. You never merge.
+- git_push and open_pr: anything published to GitHub. PRs target main and are reviewed and merged by someone else. You never merge.
 - deploy: fast-forwards the live checkout to your workspace HEAD, rebuilds and restarts wolfpackd when your reply ends. It runs the typecheck and server tests first and refuses if they fail.
 - write_pack: any change to live Pack data.
 - install_dependencies: npm ci with network.
