@@ -52,7 +52,7 @@ import { workshopFloor } from '../workshop/floor.ts'
 import { setCapacityHiringPolicy } from '../pack-capacity-hire.ts'
 import { acceptSentryPrReviewReceipt } from '../sentry-pr-reviews.ts'
 import { addressDen, createDen, packDens } from '../dens.ts'
-import { chatRoutineList, stopChatRoutine } from '../chat-routines.ts'
+import { chatRoutineList, dispatchChatRoutine, stopChatRoutine } from '../chat-routines.ts'
 import { checkWorkWatchNow } from '../work-watches.ts'
 import { controlOwnerRoutine, createOwnerRoutine, createDenRoutines } from '../owner-routines.ts'
 import { settleSlackReport, slackReportConnector, slackReportDestination, slackReportJobs, slackReportOutcome, slackReportQueue } from '../slack-report-routines.ts'
@@ -386,7 +386,12 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     }
     return {...routineState(p,a.routine), watches:packWatchList(p), chatRoutines:chatRoutineList(p)}
   }
-  if (action === 'workWatchCheckNow') return checkWorkWatchNow(p,uid(a.id),uid(a.thread))
+  if (action === 'workWatchCheckNow') {
+    const id=uid(a.id),thread=uid(a.thread),now=Date.now()
+    const watch=checkWorkWatchNow(p,id,thread,now)
+    // Dispatch this watch without waiting behind unrelated due routines.
+    return dispatchChatRoutine(p,now,id) ? chatRoutineList(p,thread,id)[0] : watch
+  }
   if (action === 'routineLeadershipReports') return routineLeadershipReports(p,uid(a.id),z.boolean().optional().parse(a.enabled))
   if (action === 'chatRoutineControl') return controlOwnerRoutine(p,uid(a.id),a.control)
   if (action === 'chatRoutineStop') {stopChatRoutine(p,uid(a.id));return true}

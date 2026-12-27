@@ -48,6 +48,14 @@ export const migrations: Record<string, Migration> = {
         insert into sync_log(kind,key) values('work',new.task); end`)
     },
   },
+  'manual-work-watch-checks': {
+    up(p) {
+      p.db.exec(`create table manual_work_watch_checks(
+        routine text primary key references work_watches(routine) on delete cascade,
+        task text unique references tasks(id) on delete cascade
+      )`)
+    },
+  },
   'merge-rechecks': {
     up(p) {
       p.db.exec(`create table merge_rechecks(root text not null references roots, pulls text not null, task text not null references tasks,

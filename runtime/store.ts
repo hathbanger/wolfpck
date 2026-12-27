@@ -1690,14 +1690,14 @@ export class Pack {
     return event
   }
 
-  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true): Row | undefined {
-    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds))
+  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean): Row | undefined {
+    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit))
     if (this.one('select paused from pack').paused) return
     recoverOwnerGoalWaits(this)
     // Ordinary work and repairs can share the watcher with a read-only poll.
     // Review requests, draft promotion and merge require an exclusive poll.
     // Read-only Builder consultations have isolated provider sessions and cannot write to GitHub.
-    const t = this.rows(`with recursive paused_branch(id) as (
+    const sql = `with recursive paused_branch(id) as (
       select task from task_pauses union select t.id from tasks t join paused_branch b on t.parent=b.id
     ), active_ids(id) as (select value from json_each(?)), build_pool as materialized (
       select i.worker task,i.batch,parallel.slots,lane.lane,lane.scope from issue_batch_parallel parallel
@@ -1813,8 +1813,11 @@ export class Pack {
           and h.id not in (select id from groups)
           and not exists(select 1 from switches where thread=pending.thread)
           and json_extract(e.body,'$.peopleOwner')=1 and json_extract(e.body,'$.ownerHandoff') is null)
-      then 1 else 0 end,t.rowid limit 1`,
-      JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack)[0]
+      then 1 else 0 end,t.rowid limit ?`
+    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack,admit ? -1 : 1]
+    const t = admit ? timedSql(this.db,sql,args,() => {
+      for (const candidate of this.db.prepare(sql).iterate(...args)) if (admit(candidate)) return candidate
+    }) : this.rows(sql,...args)[0]
     if (!t) return
     this.run(
       "update tasks set state='running',epoch=epoch+1,started=?,slept=0 where id=?",

@@ -7,6 +7,7 @@ import { reconcileConversationCancellation } from './conversation-work.ts'
 import { refreshIssueBatch,cancelIssueWorkers,issueBuildLimit,syncIssueBatchLiveMessage } from './issue-batches.ts'
 import { modelReviewStillAuthorized } from './workshop/model-finding.ts'
 import { supersededReview } from './task-inbox.ts'
+import { RoutineQuotaPacer } from './routine-quota-pacing.ts'
 import { JobBudgetError } from './store.ts'
 import { publicIssueHandoffAllowed } from './public-issue-handoff.ts'
 import { settleWaitingTeams } from './parallel-consultations.ts'
@@ -43,6 +44,7 @@ const reportTurnFault = (error: unknown) =>
 export class Engine {
   readonly deploymentSteering = new DeploymentSteering()
   readonly ownerTasks = ownerTasks
+  private readonly routineQuota = new RoutineQuotaPacer()
   packs: Set<Pack>
   broker: Broker
   // A task ID is local to a Pack and survives retries. The claimed row belongs
@@ -277,7 +279,7 @@ export class Engine {
       while (admit && this.active.size < limits.global + issueBuildLimit) {
         const issueBuilds = [...this.active.values()].filter(r=>r.t.issueBuild).length
         const activeTasks = [...this.active.values()].filter(r => r.p === p).map(r => r.t.id)
-        const t = p.tx(() => p.claim(activeTasks, this.active.size-issueBuilds<limits.global, issueBuilds<issueBuildLimit))
+        const t = this.routineQuota.claim(p, activeTasks, this.active.size-issueBuilds<limits.global, issueBuilds<issueBuildLimit)
         if (!t) break
         if (!t.issueBuild) this.lastOrdinaryClaim = p.id
         const buildBatch=t.issueBuild && p.rows('select batch from issue_batch_items where worker=? limit 1',t.id)[0]?.batch

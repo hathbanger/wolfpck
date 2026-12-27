@@ -101,8 +101,14 @@ export function checkWorkWatchNow(p: Pack, id: string, thread: string, now = Dat
     if (p.rows(`select 1 from kit_disabled where tool in ('work.watch','routine.chat')
       union all select 1 from kit_denials where member=? and resource in ('work.watch','routine.chat')`,row.member).length)
       throw Error('Work watches are turned off for this agent.')
-    if (!p.rows(`select 1 from chat_routine_ticks x join tasks t on t.id=x.task
-      where x.routine=? and t.state not in ('completed','blocked','interrupted','cancelled')`,id).length) {
+    const active = p.rows(`select t.id,t.state from chat_routine_ticks x join tasks t on t.id=x.task
+      where x.routine=? and t.state not in ('completed','blocked','interrupted','cancelled')`,id)[0]
+    if (!active || active.state === 'queued') {
+      // NULL records an explicit request before dispatch. A queued tick is promoted in place.
+      p.run(`insert into manual_work_watch_checks(routine,task) values(?,?)
+        on conflict(routine) do update set task=excluded.task`,id,active?.id ?? null)
+    }
+    if (!active) {
       p.run('update chat_routines set next_at=? where id=? and (next_at is null or next_at>?)',now,id,now)
       publishWorkWatchStatus(p,id)
     }

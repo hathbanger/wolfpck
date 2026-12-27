@@ -225,7 +225,7 @@ export function closeStaleRoutineTicks(p: Pack, now = Date.now()) {
   return closed
 }
 
-export function dispatchChatRoutine(p: Pack, now = Date.now()) {
+export function dispatchChatRoutine(p: Pack, now = Date.now(), only?: string) {
   const r = p.rows(
     `select r.*,src.root,coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,
       coalesce(c.first_at,r.first_at) scheduleFirst,coalesce(c.revision,0) scheduleRevision,
@@ -235,8 +235,11 @@ export function dispatchChatRoutine(p: Pack, now = Date.now()) {
       join active_threads h on h.id=r.thread join active_agents a on a.id=r.member
       left join chat_routine_controls c on c.routine=r.id
       left join slack_report_routines s on s.routine=r.id,pack
-      where r.stopped=0 and r.next_at<=? and pack.paused=0 order by r.next_at,r.id limit 1`,
+      where r.stopped=0 and r.next_at<=? and pack.paused=0 and (? is null or r.id=?)
+      order by exists(select 1 from manual_work_watch_checks m where m.routine=r.id and m.task is null) desc,
+        r.next_at,r.id limit 1`,
     now,
+    only ?? null, only ?? null,
   )[0]
   if (!r) return
   if (
@@ -307,7 +310,10 @@ export function dispatchChatRoutine(p: Pack, now = Date.now()) {
     )
     const task = p.task(root, r.member, r.thread, instruction)
     p.run('insert into chat_routine_ticks values(?,?,?)', task, r.id, slot)
-    if (r.workWatch) setTaskTier(p, task, 'auto')
+    if (r.workWatch) {
+      setTaskTier(p, task, 'auto')
+      p.run('update manual_work_watch_checks set task=? where routine=? and task is null',task,r.id)
+    }
     p.run('insert into chat_routine_tick_schedule values(?,?)', task, scheduled)
     p.run(
       'update chat_routines set next_at=? where id=?',
