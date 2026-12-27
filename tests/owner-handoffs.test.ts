@@ -8,9 +8,12 @@ import { therapyBoard } from '../runtime/agent-therapy.ts'
 import { directAnswer } from '../runtime/answer-notifications.ts'
 import { packCommands } from '../runtime/commands/pack.ts'
 import type { RuntimeContext } from '../runtime/commands/context.ts'
+import { goalForTask, registerOwnerGoal } from '../runtime/durable-goals.ts'
 import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
+import { migrations } from '../runtime/migrations.ts'
 import { saveOwnerReportPage } from '../runtime/owner-report-page.ts'
 import { Pack } from '../runtime/store.ts'
+import { mergeTarget, ownerMerge } from '../runtime/toolkit/owner-merge.ts'
 import { ownerHandoff, syncOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
 import { connectWorkshop, createWorkshop, developmentCheckout, workshopIdentity } from '../runtime/workshop/workspace.ts'
 
@@ -30,6 +33,9 @@ function fixture(t: TestContext) {
   p.run("update tasks set state='waiting_for_input' where id=?", id)
   return { p, w, packs, task: id, card, thread, base }
 }
+
+const continued = (p: Pack, task: string) =>
+  p.rows("select json_extract(body,'$.text') text from events where task=? and kind='task_continuation' and author='system'", task).map(row => row.text).join('\n')
 
 test('a Page link handed back from Workshop opens from the source chat for the desktop owner only', async t => {
   const { p, w, packs, task, thread, base } = fixture(t)
@@ -120,7 +126,8 @@ test('Workshop’s result answers the pending question and resumes the agent onc
   assert.equal(p.one('select state from cards where id=?', card).state, 'submitted')
   const source = p.one('select state, input from tasks where id=?', task)
   assert.equal(source.state, 'queued')
-  assert.match(String(source.input), /Approved the owner’s own number/)
+  assert.equal(source.input, 'Add 5617994994 as approved for you to DM', 'the owner’s request stays as they wrote it')
+  assert.match(continued(p, task), /Approved the owner’s own number/)
   assert.equal(p.one("select count(*) n from events where thread=? and json_extract(body,'$.text') like 'Workshop · %'", thread).n, 1)
 })
 
@@ -148,9 +155,43 @@ test('a Workshop retry that succeeds after a failed run still resumes the agent 
   assert.equal(p.one('select state from cards where id=?', card).state, 'submitted')
   const source = p.one('select state, input from tasks where id=?', task)
   assert.equal(source.state, 'queued')
-  assert.match(String(source.input), /Approved the number on the retry/)
+  assert.equal(source.input, 'Add 5617994994 as approved for you to DM', 'the owner’s request stays as they wrote it')
+  assert.match(continued(p, task), /Approved the number on the retry/)
   assert.equal(p.one("select count(*) n from events where task=? and json_extract(body,'$.text') like 'Workshop · Approved%'", task).n, 1)
   assert.equal(w.one('select resumed from workshop_owner_handoffs where task=?', receipt.task).resumed, 1)
+})
+
+test('the owner can still approve a merge after Workshop answered an earlier question', t => {
+  const { p, w, packs, thread } = fixture(t)
+  const task = p.message(thread, '/goal merge and close all of these')
+  registerOwnerGoal(p, task, '/goal merge and close all of these')
+  assert.ok(goalForTask(p, task))
+  p.card(p.one('select * from tasks where id=?', task), 'input', { question: 'Will you merge PR #26 yourself?', assignmentQuestion: true, originThread: thread })
+  p.run("update tasks set state='waiting_for_input' where id=?", task)
+  const receipt = ownerHandoff(w, packs, { pack: p.id, task })
+  w.event(workshopIdentity(w)!.thread, receipt.task, workshopIdentity(w)!.dexter, 'text', { text: 'PR #26 is merged. Merge PR #50 too.' })
+  w.run("update tasks set state='completed' where id=?", receipt.task)
+  syncOwnerHandoffs(w)
+  assert.match(continued(p, task), /PR #26 is merged/)
+  assert.equal(p.rows('select 1 from durable_goal_wakes where task=? and consumed=0', task).length, 1)
+  const allowed = (number: number) => {
+    const merge = ownerMerge(p, p.one('select * from tasks where id=?', task))
+    return !!merge && !!mergeTarget(merge.scope, { number })
+  }
+  assert.equal(allowed(50), false, 'Workshop’s words never approve a merge')
+  const approve = () => {
+    const card = p.card(p.one('select * from tasks where id=?', task), 'input',
+      { question: 'Can I merge PRs #39, #40 and #42 into main once green?', assignmentQuestion: true, originThread: thread })
+    p.run("update tasks set state='waiting_for_input' where id=?", task)
+    p.answerAssignmentQuestion({ ...p.one('select * from cards where id=?', card), thread }, 'Yes. Merge PRs #39, #40 and #42 into main once green. Proof: review PR #42. Then close issue #41.')
+  }
+  approve()
+  assert.deepEqual([39, 40, 42, 50].map(allowed), [true, true, true, false])
+
+  p.run("update tasks set input='Workshop handled your question for the owner. Continue with this: PR #26 is merged.' where id=?", task)
+  assert.equal(allowed(39), false)
+  migrations['workshop-handoff-inputs'].up(p)
+  assert.deepEqual([39, 40, 42, 50].map(allowed), [true, true, true, false], 'jobs changed by the old behaviour are repaired')
 })
 
 test('a late Workshop result does not restart an assignment that has moved on', t => {

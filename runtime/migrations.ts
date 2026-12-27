@@ -127,6 +127,15 @@ export const migrations: Record<string, Migration> = {
         tries integer not null default 0, next_at integer not null default 0, failed integer, error text, primary key(page,request))`)
     },
   },
+  // Workshop results used to replace an assignment's input, which hid the owner's request from every later approval check.
+  'workshop-handoff-inputs': {
+    up(p) {
+      const first = `select json_extract(e.body,'$.text') from events e where e.task=tasks.id and e.thread=tasks.thread and e.author='owner'
+        and e.kind='text' and json_extract(e.body,'$.request') is null order by e.rowid limit 1`
+      p.db.exec(`update tasks set input=(${first}) where parent is null and (${first}) is not null
+        and input like 'Workshop handled your question for the owner. Continue with this: %'`)
+    },
+  },
 }
 
 export function migrationOrder(list: Record<string, Migration>): string[] {

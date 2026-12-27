@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { recordOwnerHandoff } from '../agent-therapy.ts'
 import { trackConversationWork } from '../conversation-work.ts'
 import { scrub } from '../credential-redaction.ts'
+import { signalOwnerGoal } from '../durable-goals.ts'
 import { readOwnerReportPage } from '../owner-report-page.ts'
 import type { Pack } from '../store.ts'
 import type { Row } from '../toolkit/contracts.ts'
@@ -199,8 +200,14 @@ export function syncOwnerHandoffs(w: Pack, now = Date.now()) {
       if (current && row.state === 'completed' && row.card) {
         if (current.source.state === 'waiting_for_input') {
           p.run("update cards set state='submitted', answer=? where id=?", JSON.stringify({ answer: result, ownerHandoff: row.id }), row.card)
-          resumed = !!p.run("update tasks set state='queued', input=? where id=? and state='waiting_for_input'",
-            'Workshop handled your question for the owner. Continue with this: ' + result, row.source_task).changes
+          // The assignment's input stays the owner's own words: merge approvals and teammate hand-offs are checked against it.
+          resumed = !!p.run("update tasks set state='queued' where id=? and state='waiting_for_input'", row.source_task).changes
+          if (resumed) {
+            const text = 'Workshop handled your question for the owner. Continue with this: ' + result, receipt = 'workshop:' + row.id
+            // A goal reads only the updates queued for it. Other work reads every continuation.
+            if (!signalOwnerGoal(p, String(row.source_task), receipt, text))
+              p.event(String(row.source_thread), String(row.source_task), 'system', 'task_continuation', { text, receipt })
+          }
         }
       } else if (current && row.state === 'completed') {
         try {
