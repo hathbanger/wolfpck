@@ -1,5 +1,6 @@
 import { yieldToServer } from '../agent-priority.ts'
 import { spawn } from 'node:child_process'
+import type { Socket } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { cleanCommandOutput, previewCommandOutput, type CommandLog } from './command-output.ts'
@@ -69,6 +70,8 @@ export function runTerminal({ command, args = [], cwd, stdin = '' }: TerminalInp
     yieldToServer(child)
     rememberGroup(child.pid, tag)
     let killTimer: NodeJS.Timeout | undefined
+    let drainTimer: NodeJS.Timeout | undefined
+    let finished = false
     const stdout = terminalCapture()
     const stderr = terminalCapture()
     const kill = (name: NodeJS.Signals) => {
@@ -85,6 +88,8 @@ export function runTerminal({ command, args = [], cwd, stdin = '' }: TerminalInp
       killTimer.unref()
     }
     const finish = (result: TerminalResult) => {
+      finished = true
+      clearTimeout(drainTimer)
       signal.removeEventListener('abort', abort)
       if (!signal.aborted) clearTimeout(killTimer)
       resolve(result)
@@ -93,14 +98,32 @@ export function runTerminal({ command, args = [], cwd, stdin = '' }: TerminalInp
     child.stderr.on('data', stderr.append)
     child.stdin.on('error', () => { /* The command can close its input before reading it. */ })
     child.once('error', (error: NodeJS.ErrnoException) => finish({ outcome: 'failed', message: `Could not launch the command (${error.code ?? 'unknown error'}). Check the command and working directory.` }))
-    child.once('close', exitCode => {
-      if (signal.aborted || exitCode === null)
-        return finish({ outcome: 'unknown', message: 'The command was interrupted. Inspect the destination before retrying.' })
+    const report = (exitCode: number, stillOpen: boolean) => {
       const out = stdout.text()
       const err = stderr.text()
       const preview = previewCommandOutput(out,err,outputLimit-Math.min(err.length,outputLimit/2),
-        outputLimit-Math.min(out.length,outputLimit/2),stdout.capped || stderr.capped)
+        outputLimit-Math.min(out.length,outputLimit/2),stdout.capped || stderr.capped || stillOpen)
       finish({outcome:'ok',exitCode,...preview})
+    }
+    child.once('exit', exitCode => {
+      if (exitCode === null || signal.aborted) return
+      // Background work can hold the pipes open after the command itself has exited.
+      drainTimer = setTimeout(() => {
+        if (finished || signal.aborted) return
+        report(exitCode,true)
+        for (const [stream,capture] of [[child.stdout,stdout],[child.stderr,stderr]] as const) {
+          // Keep reading, so a closed pipe does not stop that work when it next prints.
+          stream.off('data',capture.append)
+          stream.resume()
+          ;(stream as Socket).unref()
+        }
+      },500)
+    })
+    child.once('close', exitCode => {
+      if (finished) return
+      if (signal.aborted || exitCode === null)
+        return finish({ outcome: 'unknown', message: 'The command was interrupted. Inspect the destination before retrying.' })
+      report(exitCode,false)
     })
     signal.addEventListener('abort', abort, { once: true })
     if (signal.aborted) abort()
