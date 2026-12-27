@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import { Bot, Code, FolderOpen, Terminal } from 'lucide-react'
 import type { SetupAction, SetupItem } from '../runtime/first-run'
-import { api } from './api'
+import { api, browser } from './api'
 import { Button } from './Button'
 import './first-run.css'
 
@@ -12,6 +13,8 @@ const actions: Record<SetupAction, string> = {
   chooseHomebase: 'Choose homebase',
   refresh: 'Check again',
 }
+
+const setupIcons = { codex: Code, github: Terminal, ollama: Bot, homebase: FolderOpen }
 
 export function FirstRunChecklist({ pack, homebase, chooseHomebase, onComplete, compact = false, embedded = false }: {
   pack?: string
@@ -69,17 +72,25 @@ export function FirstRunChecklist({ pack, homebase, chooseHomebase, onComplete, 
     finally { setWorking(undefined) }
   }
   if (compact && complete) return null
+  const tiles = embedded && !browser
   return (
-    <section className={embedded ? 'first-run-checklist embedded' : 'first-run-checklist'} aria-label="First-run checklist" aria-busy={reading}>
+    <section className={`first-run-checklist${embedded ? ' embedded' : ''}${tiles ? ' first-run-tiles' : ''}`} aria-label="First-run checklist" aria-busy={reading}>
       {!embedded && <h3>First-run checklist</h3>}
       {!rows && !problem && <p role="status">Checking this host…</p>}
       {rows && <ul>
-        {rows.map(row => (
-          <li key={row.id}>
-            <div><strong>{row.label}</strong>{!row.required && <small>Optional</small>}<div>{row.status}</div></div>
-            {row.action && <Button type="button" disabled={!!working || reading} onClick={() => void act(row.action!)}>{actions[row.action]}</Button>}
-          </li>
-        ))}
+        {rows.map(row => {
+          const Icon = setupIcons[row.id]
+          return (
+            <li key={row.id}>
+              {tiles && <Icon aria-hidden="true" />}
+              <div>
+                <strong>{row.label}</strong>{!row.required && <small>Optional</small>}
+                <div className="first-run-status" data-ready={row.ready}>{row.status}</div>
+              </div>
+              {row.action && <Button type="button" disabled={!!working || reading} onClick={() => void act(row.action!)}>{actions[row.action]}</Button>}
+            </li>
+          )
+        })}
       </ul>}
       {problem && <p className="failure" role="alert">{problem}</p>}
       {notice && <p role="status">{notice}</p>}

@@ -29,6 +29,41 @@
 .first-run-checklist small { margin-inline-start: .5rem; opacity: .8; }
 .first-run-checklist p { margin: .375rem 0; }
 
+.first-run-tiles ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.first-run-checklist.first-run-tiles li {
+  flex: 1 1 7rem;
+  min-width: 0;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: .5rem;
+  padding: .625rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  overflow-wrap: anywhere;
+}
+.first-run-tiles li > svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--ink);
+}
+.first-run-tiles li > button {
+  max-width: 100%;
+  margin-block-start: auto;
+  white-space: normal;
+}
+.first-run-tiles .first-run-status {
+  color: color-mix(in srgb, var(--ink) 75%, var(--surface));
+}
+.first-run-tiles .first-run-status[data-ready='true'] {
+  color: light-dark(#166534, #86efac);
+}
+
 .first-run-server-connection {
   width: 100%;
   margin-top: .75rem;
