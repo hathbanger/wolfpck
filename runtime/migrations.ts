@@ -1,5 +1,6 @@
 import type { Pack } from './store.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
+import { memorySourceContextMigration } from './source-context.ts'
 
 export type Migration = {
   up(p: Pack): void
@@ -54,6 +55,11 @@ export const migrations: Record<string, Migration> = {
         routine text primary key references work_watches(routine) on delete cascade,
         task text unique references tasks(id) on delete cascade
       )`)
+    },
+  },
+  'memory-source-context': {
+    up(p) {
+      p.db.exec(memorySourceContextMigration)
     },
   },
   'merge-rechecks': {

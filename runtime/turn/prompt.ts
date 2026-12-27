@@ -1,4 +1,5 @@
 import { goalForTask, ownerGoalContinuations } from '../durable-goals.ts'
+import { renderStartupMemory, startupMemoryCurrent, type StartupMemory } from '../toolkit/startup-memory.ts'
 import { workForTask } from '../conversation-work.ts'
 import { recoveryHandoff } from '../subscription-recovery.ts'
 import { sessionAllows } from '../toolkit/contracts.ts'
@@ -38,6 +39,7 @@ export function fitPrompt(
     TurnSections &
     TurnContacts &
     TurnGuidance,
+  candidateMemory?: StartupMemory,
 ) {
   const { p, t } = turn
   const {
@@ -252,10 +254,18 @@ export function fitPrompt(
     personalWork && !composeWorking && !editing && !readNotebookOnly && !selectedReview
       ? slackReplyGuidance(p, ch.id) + (sessionAllows(principal, 'slack.channel') ? slackOwnerActionGuidance : '')
       : ''
-  const prompt =
+  const withoutMemory =
     Buffer.byteLength(withLinkedContext + slackGuidance) <= capacity.inputLimit
       ? withLinkedContext + slackGuidance
       : withLinkedContext
+  const memoryContext = candidateMemory ? renderStartupMemory(candidateMemory) : ''
+  const recalledMemory =
+    candidateMemory &&
+    Buffer.byteLength(withoutMemory + memoryContext) <= capacity.inputLimit &&
+    startupMemoryCurrent(p, principal, candidateMemory)
+      ? candidateMemory
+      : undefined
+  const prompt = recalledMemory ? withoutMemory + memoryContext : withoutMemory
   const actualBytes = Buffer.byteLength(prompt)
   const inputBudget =
     originalBytes > capacity.inputLimit
@@ -288,6 +298,7 @@ export function fitPrompt(
     chiefWorker,
     quotedHistory,
     taskUpdates,
+    recalledMemory,
     prompt,
     inputBudget,
     sys,

@@ -16,6 +16,7 @@ import { noticeToolLimit } from '../job-budget-renewals.ts'
 import { githubSignInReason, noticeGithubSignIn } from '../github-sign-in.ts'
 import { access } from '../toolkit/host.ts'
 import { randomUUID as uuid } from 'node:crypto'
+import { checkHeldMessageSources } from '../work-handoffs.ts'
 import { submittedWorkBrief } from '../work-brief.ts'
 import { accessPreview } from '../access-proposals.ts'
 import { denPreview } from '../dens.ts'
@@ -69,6 +70,7 @@ export function settleTurn(
     briefForPeer,
     workFollowup,
     taskUpdates,
+    hasMemorySources,
     checkSources,
     result,
     composing,
@@ -118,13 +120,15 @@ export function settleTurn(
     )
       throw Error('Access changed during this turn. Retry using the current permissions.')
     if (supersededReview(p, t)) throw new ReviewHeadChanged()
-    if (selectedReply || grouped || briefForPeer || workFollowup || taskUpdates.length) checkSources()
+    if (selectedReply || grouped || briefForPeer || workFollowup || taskUpdates.length || hasMemorySources)
+      checkSources()
     p.run('update segments set leaf=? where id=?', result.leaf, segment)
     if (composing) {
       const request = p.one(
         "select id from events where task=? and author='owner' and kind='text' order by rowid desc limit 1",
         t.id,
       )
+      checkHeldMessageSources(p, t, segment)
       p.sendHeldMessage(t, request.id, result.text)
       if (stillOwnsSelection()) p.run('update threads set previous_binding=NULL where id=?', ch.id)
       return

@@ -165,7 +165,7 @@ export async function providerRequest(
   }
 }
 
-export async function ollamaCatalogRequest(path: string, model?: string) {
+export async function ollamaCatalogRequest(path: string, model?: string, signal?: AbortSignal) {
   const res = await fetch(ollamaOrigin + '/api/' + path, {
     method: model ? 'POST' : 'GET',
     ...(model
@@ -175,7 +175,7 @@ export async function ollamaCatalogRequest(path: string, model?: string) {
         }
       : {}),
     redirect: 'error',
-    signal: AbortSignal.timeout(3500),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(3500)]) : AbortSignal.timeout(3500),
   })
   if (!res.ok) throw Error('Ollama model information unavailable')
   return res.json()

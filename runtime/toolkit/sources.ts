@@ -17,7 +17,7 @@ import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Pack } from '../store.ts'
 import { inManagedHomebase, storedManagedHomebase } from '../pack-config.ts'
-import { localEmbeddings, embeddingFailure, type EmbeddingModel } from '../embeddings.ts'
+import { localEmbeddings, embeddingFailure, embeddingSimilarity, type EmbeddingModel } from '../embeddings.ts'
 import {
   deny,
   KitError,
@@ -38,7 +38,7 @@ const exclude =
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
 const inside = (base: string, path: string) =>
   path === base || path.startsWith(base + sep)
-const modelFor = (p: Pack) =>
+export const modelFor = (p: Pack) =>
   p.rows(
     'select g.* from search_settings s join search_generations g on g.id=s.target',
   )[0] as EmbeddingModel | undefined
@@ -976,15 +976,7 @@ export async function search(
         r.model === model?.digest &&
         blob?.byteLength === vector.length * 4
       ) {
-        const bytes = Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength)
-        let dot = 0,
-          n = 0
-        for (let i = 0; i < vector.length; i++) {
-          const x = bytes.readFloatLE(i * 4)
-          dot += x * vector[i]
-          n += x * x
-        }
-        const similarity = dot / (Math.sqrt(n) * norm)
+        const similarity = embeddingSimilarity(vector, norm, blob)
         if (similarity >= 0.44) semantic.push({ r, score: similarity })
       }
     }

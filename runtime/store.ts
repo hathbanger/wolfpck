@@ -648,7 +648,7 @@ export class Pack {
           ask.target.id,
           request.id,
           addressedQuestion(ask, () =>
-            this.consultationContext(t.thread, t.root, t.owner, (id) => {
+            this.consultationContext(t.thread, t.root, t.owner, ask.target.id, (id) => {
               sourceTask = id
             }),
           ),
@@ -800,6 +800,7 @@ export class Pack {
     thread: string,
     root: string,
     owner: string,
+    reader: string,
     onReply?: (task: string) => void,
   ) {
     reconcileSources(this)
@@ -826,7 +827,12 @@ export class Pack {
     )
       return ''
     const response = prior.answer
-      ? this.rows('select task,body from events where id=?', prior.answer)[0]
+      ? this.rows(
+          `select task,body from events where id=? and not exists(
+            select 1 from segments s where s.id=json_extract(events.body,'$.segment')
+            and json_extract(s.manifest,'$.privatePeerReply')=1)`,
+          prior.answer,
+        )[0]
       : this.rows(
           "select task,body from events where task=? and author=? and kind='text' and rowid>? and json_extract(body,'$.privateRevision') is null and not exists(select 1 from segments s where s.id=json_extract(events.body,'$.segment') and json_extract(s.manifest,'$.privatePeerReply')=1) and not exists(select 1 from working_exposures x join segments s on x.segment=s.id where s.task=events.task) order by rowid desc limit 1",
           prior.task,
@@ -838,6 +844,14 @@ export class Pack {
       !JSON.parse(response.body).verbatim &&
       !JSON.parse(response.body).forwardedFrom &&
       !taskExpired(this, response.task) &&
+      !this.rows(
+        `select 1 from kit_exposure x join kit_denials d on d.resource=x.resource and d.member in (?,?)
+         where x.context=? or x.context in (select id from segments where task=?) limit 1`,
+        owner,
+        reader,
+        response.task,
+        response.task,
+      ).length &&
       JSON.parse(response.body).text
     if (reply && !restricted.test(reply)) onReply?.(response.task)
     return (
@@ -1234,6 +1248,7 @@ export class Pack {
             thread,
             root,
             ch.owner,
+            ask.target.id,
             (id) => {
               sourceTask = id
             },

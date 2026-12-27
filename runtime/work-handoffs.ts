@@ -92,6 +92,15 @@ export function consultationReplies(p: Pack, task: string, ids: string[], audien
     return permitsSharedEvidence(p, author ? [...audience,author] : audience, resources) ? [{ id, text, segment, resources, readOnly:!!readOnly }] : []
   })
 }
+// A saved message is stored with the teammate who holds it, so its sources must be ones that teammate may see.
+export function checkHeldMessageSources(p: Pack, task: Row, context: string) {
+  const recipient = String(p.one('select recipient from message_handoffs where task=? and child is null', task.id).recipient)
+  const resources = p
+    .rows('select distinct resource from kit_exposure where context=?', context)
+    .map((row) => String(row.resource))
+  if (!permitsSharedEvidence(p, [String(task.owner), recipient], resources))
+    throw Error('This message draws on something that teammate can’t see. Leave it with someone else, or send the exact words to pass on.')
+}
 export function permitsSharedEvidence(p: Pack, audience: string[], resources: string[]) {
   const keys = JSON.stringify(resources)
   return !p.rows(

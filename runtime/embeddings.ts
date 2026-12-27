@@ -14,6 +14,7 @@ export type Embeddings = {
     config: EmbeddingModel,
     texts: string[],
     use: 'document' | 'query',
+    signal?: AbortSignal,
   ): Promise<number[][]>
 }
 
@@ -28,8 +29,8 @@ export function embeddingFailure(error: unknown): string {
   return 'Ollama could not complete the local embedding request.'
 }
 
-async function installed() {
-  const catalog = await ollamaCatalogRequest('tags')
+async function installed(signal?: AbortSignal) {
+  const catalog = await ollamaCatalogRequest('tags', undefined, signal)
   if (!Array.isArray(catalog.models))
     throw Error('Local Ollama catalog unavailable.')
   return (
@@ -49,8 +50,8 @@ async function installed() {
   )
 }
 
-async function describe(model: string, digest: string) {
-  const info = await ollamaCatalogRequest('show', model)
+async function describe(model: string, digest: string, signal?: AbortSignal) {
+  const info = await ollamaCatalogRequest('show', model, signal)
   if (
     info.remote_model ||
     info.remote_host ||
@@ -76,25 +77,26 @@ export const localEmbeddings: Embeddings = {
     )
     return options.filter((v): v is EmbeddingModel => !!v)
   },
-  async embed(config, texts, use) {
+  async embed(config, texts, use, signal) {
     const matches = async () =>
-      (await installed()).some(
+      (await installed(signal)).some(
         (m) => m.name === config.model && m.digest === config.digest,
       )
     if (!(await matches()))
       throw Error(missingModel)
     // A tag may be reassigned. Check its local capabilities before sending text.
-    const current = await describe(config.model, config.digest)
+    const current = await describe(config.model, config.digest, signal)
     if (
       current?.family !== config.family ||
       current.dimensions !== config.dimensions
     )
       throw Error(changedModel)
     const prefix = config.family === 'nomic-bert' ? 'search_' + use + ': ' : ''
+    const timeout = AbortSignal.timeout(use === 'document' ? 60000 : 12000)
     const res = await fetch(ollamaOrigin + '/api/embed', {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(use === 'document' ? 60000 : 12000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: config.model,
@@ -110,4 +112,16 @@ export const localEmbeddings: Embeddings = {
       )
     return data.embeddings
   },
+}
+
+// Toolkit's on-disk vectors are float32, little-endian.
+export function embeddingSimilarity(query: number[], norm: number, stored: Uint8Array) {
+  const bytes = Buffer.from(stored.buffer, stored.byteOffset, stored.byteLength)
+  let dot = 0, squared = 0
+  for (let i = 0; i < query.length; i++) {
+    const value = bytes.readFloatLE(i * 4)
+    dot += value * query[i]
+    squared += value * value
+  }
+  return dot / (Math.sqrt(squared) * norm)
 }

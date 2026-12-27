@@ -3962,6 +3962,13 @@ test('an ordered delivery sends only the computed result after a completed consu
     const resumed = () => principal(p.claim()!, [replyId])
     const next = resumed()
     assert.equal((await invoke(p, next, 'team.consult', { ...delivery, member:'Other', replyId })).outcome, 'denied')
+    const note = 'memory/' + randomUUID()
+    p.run('insert into kit_exposure values(?,?,?,0)', childRun, b, note)
+    p.run('insert into kit_denials(member,resource) values(?,?)', stitch, note)
+    const withheld = await invoke(p, next, 'team.consult', { ...delivery, replyId })
+    assert.equal(withheld.outcome, 'denied', withheld.summary)
+    assert.equal(p.rows('select 1 from tasks where owner=?', stitch).length, 0)
+    p.run('delete from kit_denials where member=? and resource=?', stitch, note)
     const sent = await invoke(p, next, 'team.consult', { ...delivery, replyId })
     assert.equal(sent.outcome, 'ok', sent.summary)
     const delivered = (sent.data as Row).child

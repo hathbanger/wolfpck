@@ -1,10 +1,11 @@
+import { startupMemoryReadable } from '../toolkit/startup-memory.ts'
 import { senderScope } from '../operator-lane.ts'
 import { learnedGuidanceVersion } from '../workshop/memory-reviews.ts'
 import { vaultReadable } from '../document-proposals.ts'
 import { digest } from '../store.ts'
 import { codexSandbox } from '../codex.ts'
 import { councilTurn } from '../council.ts'
-import { contextExpired, replacements, currentCitations } from '../source-context.ts'
+import { contextExpired, replacements, currentCitations, sourcesFor } from '../source-context.ts'
 import type { Turn, TurnSelection, TurnJob, TurnWorkspace, TurnConversation, TurnRequest, TurnAccess } from './plan.ts'
 
 export function restoreSession(
@@ -117,7 +118,8 @@ export function restoreSession(
         t.id,
         Number(prJob),
       )[0]
-  const retiredSession = last && contextExpired(p, last.id)
+  const retiredSession =
+    last && (contextExpired(p, last.id) || !startupMemoryReadable(p, principal, sourcesFor(p, { contexts: [last.id] })))
   const compatibleSession =
     !careJob &&
     !editing &&
@@ -178,7 +180,16 @@ export function restoreSession(
             ...(selected ? [selected] : []),
           )
           .reverse()
-          .filter((e) => e.author === 'owner' || councilTurn(p, t.id)?.kind !== 'assess')
+          .filter((e) => {
+            if (e.author === 'owner' && e.kind === 'text') return true
+            if (councilTurn(p, t.id)?.kind === 'assess') return false
+            const context = JSON.parse(e.body).segment
+            return startupMemoryReadable(
+              p,
+              principal,
+              sourcesFor(p, context ? { contexts: [context] } : { tasks: e.task ? [e.task] : [] }),
+            )
+          })
   const recent = chatHistory()
   // An operation or choice can outlive the native segment that proposed it.
   // Keep its canonical outcome, omitting source material from superseded private runs.

@@ -103,6 +103,7 @@ mount,
 freshnessFact,
 knownFreshness
 } from './sources.ts'
+import { maintainStartupMemory } from './startup-memory.ts'
 import { checkCodeSource,checkDocsSource } from './workspace.ts'
 import { legacySourceCards,recoverLegacySourceCards,recoverSourceWaits } from './source-recovery.ts'
 import { knowledgeGraph } from './graph.ts'
@@ -2076,6 +2077,8 @@ export function maintain(p: Pack) {
       queue(p, s.id)
   }
   return tick(p).then(async () => {
+    if (!p.rows("select 1 from kit_jobs where state in ('queued','running') limit 1").length)
+      void maintainStartupMemory(p)
     await recoverSourceWaits(p, task => agentPrincipal(p,p.one('select * from tasks where id=?',task),'').audience)
   })
 }

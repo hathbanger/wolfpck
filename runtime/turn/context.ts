@@ -1,4 +1,5 @@
 import { grantAccess } from './access.ts'
+import { startupMemory } from '../toolkit/startup-memory.ts'
 import { readContacts } from './contacts.ts'
 import { readConversation } from './conversation.ts'
 import { addGuidance } from './guidance.ts'
@@ -21,6 +22,17 @@ export async function buildContext(turn: Turn, start: TurnSelection & TurnJob) {
   const heard = { ...placed, ...conversation }
   const requested = { ...heard, ...readRequest(turn, heard) }
   const permitted = { ...requested, ...grantAccess(turn, requested) }
+  const { p, t, controller } = turn
+  // Start the optional lookup alongside normal context preparation, once per task.
+  const recall =
+    permitted.toolkitAllowed &&
+    !permitted.careJob &&
+    !permitted.selectedReview &&
+    !permitted.publicIssueOnly &&
+    !permitted.principal.scheduled &&
+    !p.rows('select 1 from segments where task=? limit 1', t.id).length
+      ? startupMemory(p, permitted.principal, t.input, controller.signal)
+      : undefined
   const resumed = { ...permitted, ...restoreSession(turn, permitted) }
   const described = { ...resumed, ...(await describeManifest(turn, resumed)) }
   const instructed = { ...described, ...writeInstructions(turn, described) }
@@ -29,6 +41,6 @@ export async function buildContext(turn: Turn, start: TurnSelection & TurnJob) {
   const sectioned = { ...asked, ...composeSections(turn, asked) }
   const introduced = { ...sectioned, ...readContacts(turn, sectioned) }
   const guided = { ...introduced, ...(await addGuidance(turn, introduced)) }
-  const fitted = { ...guided, ...fitPrompt(turn, guided) }
+  const fitted = { ...guided, ...fitPrompt(turn, guided, await recall) }
   return { ...fitted, ...trackSources(turn, fitted) }
 }

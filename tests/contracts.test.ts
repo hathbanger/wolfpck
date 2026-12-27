@@ -882,7 +882,7 @@ test('a conditional reply stays with its holder and uses the asking membership a
     p.one('select state from tasks where id=?', task).state,
     'completed',
   )
-  assert.equal(p.consultationContext(a, root, holder), '')
+  assert.equal(p.consultationContext(a, root, holder, holder), '')
   assert.equal(p.one('select count(*) n from outbox').n, 0)
   assert.equal(p.one('select requests from roots where id=?', root).requests, 0)
   const ask = 'Could you share "the message"?'

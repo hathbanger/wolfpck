@@ -2,10 +2,32 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { Pack } from './store.ts'
 
-const expiredSource = `exists(select 1 from source_context s where s.context=ids.c and not exists(select 1 from knowledge_docs d
-  where d.id=s.doc and d.active=1 and d.head=s.version and d.name=s.name))`
-const expiredExposure = `exists(select 1 from kit_exposure x join kit_epoch e on e.member=x.member and e.resource=x.resource
-  where x.context=ids.c and x.epoch<e.epoch)`
+// Saved memory references are namespaced so they cannot be mistaken for vault documents.
+const staleDocument = `s.doc not like 'memory/%' and not exists(select 1 from knowledge_docs d
+  where d.id=s.doc and d.active=1 and d.head=s.version and d.name=s.name)`
+const staleMemory = `s.doc like 'memory/%' and (
+  not exists(select 1 from kit_memory m join kit_versions v on v.memory=m.id and v.version=m.head
+    where m.id=substr(s.doc,8) and m.visibility='shared' and m.head=cast(s.version as integer) and v.state='active')
+  or s.name<>coalesce((select id from kit_sources where kind='memory' and owner is null and location='shared'),'')
+  or exists(select 1 from segments g where g.id=s.context and json_extract(g.manifest,'$.memoryRecallRetired')=1)
+  or exists(select 1 from kit_disabled where tool='memory.search')
+  or exists(select 1 from kit_exposure x join kit_denials d on d.member=x.member and d.resource=x.resource
+    where x.context=s.context and x.resource in (s.doc,s.name,'memory.search')))`
+const expiredSource = (test: string) => `exists(select 1 from source_context s where s.context=ids.c and (${test}))`
+const staleExposure = `from kit_exposure x join kit_epoch e on e.member=x.member and e.resource=x.resource`
+const sourceChecks = (db: DatabaseSync) => {
+  const tables = new Set((db.prepare("select name from sqlite_master where type='table'").all() as { name: string }[]).map(r => r.name))
+  return [
+    ...(tables.has('source_context') && tables.has('knowledge_docs') ? [expiredSource(staleDocument)] : []),
+    ...(tables.has('source_context') && tables.has('kit_memory') ? [expiredSource(staleMemory)] : []),
+    ...(tables.has('kit_exposure') && tables.has('kit_epoch') ? [`exists(select 1 ${staleExposure} where x.context=ids.c and x.epoch<e.epoch)`] : []),
+  ]
+}
+
+export const memorySourceContextMigration = `
+DROP VIEW IF EXISTS expired_context;
+CREATE VIEW expired_context AS SELECT s.* FROM source_context s WHERE (${staleDocument}) OR (${staleMemory})
+ UNION ALL SELECT x.context,'','','' ${staleExposure} WHERE x.epoch<e.epoch;`
 
 export function contextExpiredFunction(db: DatabaseSync) {
   let schema = -1, statement: StatementSync | undefined, versionOf: StatementSync | undefined
@@ -14,11 +36,7 @@ export function contextExpiredFunction(db: DatabaseSync) {
     versionOf ??= db.prepare('pragma schema_version')
     const version = Number((versionOf.get() as { schema_version: number }).schema_version)
     if (version !== schema) {
-      const tables = new Set((db.prepare("select name from sqlite_master where type='table' and name in ('source_context','knowledge_docs','kit_exposure','kit_epoch')").all() as { name: string }[]).map(r => r.name))
-      const checks = [
-        ...(tables.has('source_context') && tables.has('knowledge_docs') ? [expiredSource] : []),
-        ...(tables.has('kit_exposure') && tables.has('kit_epoch') ? [expiredExposure] : []),
-      ]
+      const checks = sourceChecks(db)
       statement = checks.length ? db.prepare(`select 1 from (select ?1 c) ids where ${checks.join(' or ')} limit 1`) : undefined
       schema = version
     }
@@ -33,11 +51,7 @@ export function expiredTaskFunction(db: DatabaseSync) {
     versionOf ??= db.prepare('pragma schema_version')
     const version = Number((versionOf.get() as { schema_version: number }).schema_version)
     if (version !== schema) {
-      const tables = new Set((db.prepare("select name from sqlite_master where type='table' and name in ('source_context','knowledge_docs','kit_exposure','kit_epoch')").all() as { name: string }[]).map(r => r.name))
-      const checks = [
-        ...(tables.has('source_context') && tables.has('knowledge_docs') ? [expiredSource] : []),
-        ...(tables.has('kit_exposure') && tables.has('kit_epoch') ? [expiredExposure] : []),
-      ]
+      const checks = sourceChecks(db)
       statement = checks.length ? db.prepare(`select 1 from (select ?1 c union all select id from segments where task=?1) ids
         where ${checks.join(' or ')} limit 1`) : undefined
       schema = version
@@ -76,6 +90,16 @@ export function reconcileSources(p: Pack) {
 }
 export function contextExpired(p: Pack, context: string) {
   return p.one('select context_expired(?) expired', context).expired === 1
+}
+// An already dispatched turn may finish with the snapshot it received. Only
+// memory freshness is deferred; document and access-lineage invalidation still apply.
+export function activeContextExpired(p: Pack, context: string) {
+  return !!p.rows(
+    `select 1 from source_context s where s.context=? and (${staleDocument})
+     union all select 1 ${staleExposure} where x.context=? and x.epoch<e.epoch limit 1`,
+    context,
+    context,
+  ).length
 }
 export function taskExpired(p: Pack, task: string) {
   return p.one('select expired_task(?) expired', task).expired === 1

@@ -442,6 +442,7 @@ test("an owner edit during a save wins, and a cleared command and its text stay 
         f.chat,
         f.p.one("select root from threads where id=?", f.chat).root,
         member,
+        member,
       )
       .includes("TOPAZ-13"),
   );
@@ -549,7 +550,7 @@ for (const exhausted of [false, true]) {
         const paraphrase = "The site is cleared for a test launch.";
         f.p.message(f.chat, "Summarize the decision.");
         await f.execute(paraphrase);
-        const brief = f.p.consultationContext(f.chat, question.root, owner);
+        const brief = f.p.consultationContext(f.chat, question.root, owner, owner);
         assert(brief.includes("Summarize the decision."));
         assert(!brief.includes(paraphrase));
         assert(!brief.includes(answer.text));

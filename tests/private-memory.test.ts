@@ -101,6 +101,7 @@ test('changing or clearing a private note rotates just its personal session and 
         a,
         p.one('select root from threads where id=?', a).root,
         alice,
+        alice,
       )
       .includes('CYAN-WIND'),
   )

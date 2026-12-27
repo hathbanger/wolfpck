@@ -41,6 +41,33 @@ test('a table added to the numbered ladder fails here, because Packs already at 
     'The tables made by legacy-schema.ts changed. Add an entry to runtime/migrations.ts instead, so existing Packs get it too.')
 })
 
+test('memory source context is installed on a new Pack and upgrades the previous view once', (t) => {
+  const f = fixture(t)
+  const migration = 'memory-source-context'
+  const record = (p: Pack) => p.rows('select * from schema_migrations where name=?', migration)
+  const installed = record(f.p)
+  assert.equal(installed.length, 1)
+  // Recreate main's pre-migration view and ledger, leaving the other named migrations intact.
+  f.p.db.exec(`drop view expired_context;
+    create view expired_context as select s.* from source_context s left join knowledge_docs d
+      on d.id=s.doc and d.active=1 and d.head=s.version and d.name=s.name where d.id is null;`)
+  f.p.run('delete from schema_migrations where name=?', migration)
+  const thread = f.p.agent('Ada', 'Fixture', 'A', { provider: 'ollama', model: 'fixture' })
+  const member = f.p.one('select owner from threads where id=?', thread).owner
+  f.p.run("insert into kit_memory values('memory-fixture',?,'shared',1)", member)
+  f.p.run("insert into kit_versions values('memory-fixture',1,'Fixture','decision','Sample',?,'active','fixture',1,'created')", member)
+  f.p.run("insert into source_context values('old-context','memory/memory-fixture','1','')")
+  assert.equal(f.p.rows("select * from expired_context where context='old-context'").length, 1)
+  const upgraded = f.reopen()
+  assert.equal(upgraded.one('pragma user_version').user_version, 98)
+  assert.equal(upgraded.rows("select * from expired_context where context='old-context'").length, 0)
+  upgraded.run("update kit_memory set head=2 where id='memory-fixture'")
+  assert.equal(upgraded.rows("select * from expired_context where context='old-context'").length, 1)
+  const receipt = record(upgraded)
+  assert.equal(receipt.length, 1)
+  assert.deepEqual(record(f.reopen()), receipt)
+})
+
 test('a Pack from before babysitting kept notification-only watches can still start a babysitter', (t) => {
   const f = fixture(t)
   f.p.db.exec("drop table watch_passive; delete from schema_migrations where name='watch-passive'")

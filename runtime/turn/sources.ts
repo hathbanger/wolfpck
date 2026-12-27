@@ -4,7 +4,16 @@ import { workBrief, recordBriefAccess, handoffPrompt } from '../work-handoffs.ts
 import { recordDirectorySources } from '../teammate-profile.ts'
 import { expiredOutsideDocument, vaultReadable } from '../document-proposals.ts'
 import { recordAccess, inheritAccess } from '../toolkit/access.ts'
-import { reconcileSources, contextExpired, sourcesFor, rememberSources, type Source } from '../source-context.ts'
+import { agentPrincipal } from '../toolkit/host.ts'
+import { startupMemoryInScope, startupMemoryReadable, startupMemorySources } from '../toolkit/startup-memory.ts'
+import {
+  activeContextExpired,
+  reconcileSources,
+  contextExpired,
+  sourcesFor,
+  rememberSources,
+  type Source,
+} from '../source-context.ts'
 import type {
   Turn,
   TurnSelection,
@@ -72,6 +81,7 @@ export function trackSources(
     workFollowup,
     unavailable,
     contextBudget,
+    recalledMemory,
   } = plan
   const { binding } = live
   const historyForAccess = selectedReply ? [...quotedHistory, selectedReply] : quotedHistory
@@ -106,6 +116,13 @@ export function trackSources(
       JSON.stringify(historySegments),
       JSON.stringify(inheritedTasks),
     ).length
+  const recallResources = recalledMemory
+    ? [
+        'memory.search',
+        ...(recalledMemory.sharedSource ? [recalledMemory.sharedSource] : []),
+        ...recalledMemory.notes.map((note) => 'memory/' + note.id),
+      ]
+    : []
   const privatePeerReply =
     !!selectedReview ||
     !!recipientContext ||
@@ -122,8 +139,12 @@ export function trackSources(
     contexts: [t.id, ...(workingRevision ? [workingRevision] : []), ...historySegments],
   })
   const priorSources = compatibleSession && !capacity.recoveringContext ? sourcesFor(p, { contexts: [last!.id] }) : []
+  const directMemory = recalledMemory ? startupMemorySources(recalledMemory) : []
+  const hasMemorySources = [...directMemory, ...inherited, ...priorSources].some((s) => s.id.startsWith('memory/'))
   function recordSegment(native: string | null, file: string | null, resumed: boolean) {
     p.guard(t)
+    resumedMemory = resumed
+    checkMemory()
     p.tx(() => {
       p.run(
         'insert into segments values(?,?,?,?,?,?,NULL,?)',
@@ -136,6 +157,9 @@ export function trackSources(
         JSON.stringify({
           ...manifest,
           ...(inputBudget && { inputBudget }),
+          ...(recalledMemory && {
+            memoryRecall: { added: recalledMemory.notes.length, lookupMs: Math.round(recalledMemory.ms) },
+          }),
           ...(native && codexSessionScope && { codexSessionScope }),
           ...((inheritedDeckReview || (resumed && last?.chiefDeckReview)) && {
             chiefDeckReview: true,
@@ -162,6 +186,7 @@ export function trackSources(
         t.id,
       )
       if (checkResources.length) recordAccess(p, principal, new Set(checkResources))
+      if (recallResources.length) recordAccess(p, principal, new Set(recallResources))
       if (taskUpdates.length) {
         recordTaskInbox(
           p,
@@ -176,13 +201,32 @@ export function trackSources(
       rememberSources(p, segment, [
         ...(document ? [document] : []),
         ...inherited,
+        ...directMemory,
         ...(resumed ? priorSources : []),
         ...(refreshed as Source[]),
       ])
     })
     checkSources()
   }
+  let resumedMemory = false
+  function checkMemory(resumed = resumedMemory) {
+    if (!hasMemorySources) return
+    p.guard(t)
+    const current = agentPrincipal(p, t, segment)
+    const recorded = p.rows('select 1 from segments where id=?', segment).length > 0
+    if (recorded) current.guard()
+    if (
+      JSON.stringify([...current.audience].sort()) !== JSON.stringify([...principal.audience].sort()) ||
+      !startupMemoryReadable(p, current, [...directMemory, ...inherited, ...(resumed ? priorSources : [])], 'active')
+    )
+      throw Error('Access to saved memory changed during this turn. Retry using the current sources.')
+    // Connector follow-ups do not revoke access for the running audience. They
+    // do make this reply and native session ineligible for a future prompt.
+    if (recorded && !startupMemoryInScope(p, current))
+      p.run("update segments set manifest=json_set(manifest,'$.memoryRecallRetired',1) where id=?", segment)
+  }
   function checkSources() {
+    checkMemory()
     reconcileSources(p)
     if (selectedReply && readSelectedReply()?.body !== selectedReply.body)
       throw Error('Access to the selected chat message changed during this turn. Retry using the available evidence.')
@@ -197,7 +241,11 @@ export function trackSources(
       throw Error('Specialist evidence changed during this turn. Retry to use the available replies.')
     if (
       (document && !vaultReadable(p, principal.audience)) ||
-      (editing && document ? expiredOutsideDocument(p, segment, document.id) : contextExpired(p, segment))
+      (editing && document
+        ? expiredOutsideDocument(p, segment, document.id)
+        : hasMemorySources
+          ? activeContextExpired(p, segment)
+          : contextExpired(p, segment))
     )
       throw Error(
         'Access to shared knowledge or its evidence changed during this turn. Retry using the current sources.',
@@ -210,5 +258,5 @@ export function trackSources(
       return contextBudget.sections.get(name)?.()
     }
 
-  return { inherited, priorSources, recordSegment, checkSources }
+  return { inherited, priorSources, recordSegment, checkSources, hasMemorySources }
 }

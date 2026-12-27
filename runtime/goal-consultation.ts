@@ -859,7 +859,7 @@ export function prepareConsultation(
           where c.continuation=? and c.answer=? and c.unavailable is null and t.state='completed' and t.owner!=?`,
           task.id, replyId, member.id).length))
       throw new KitError('denied', 'Send the result only to the named recipient in an explicit later step, after the preceding consultation has completed.', undefined, 'approval-required')
-    const sharedReplies = consultationReplies(p, task.id, ids, delivery ? [task.owner] : [task.owner, member.id])
+    const sharedReplies = consultationReplies(p, task.id, ids, [task.owner, member.id])
     if (ids.some(id => !offeredReplies.has(id)) ||
       sharedReplies.length !== ids.length)
       throw new KitError('denied', 'Use an offered chat reply ID for replyId. To hand off a GitHub issue, look it up with github.issues and use its URL as issueTarget.', undefined, 'reply-not-shared')
