@@ -168,6 +168,17 @@ export function ownerHandoff(w: Pack, packs: Iterable<Pack>, input: {
   return receipt(w, record)
 }
 
+const agentResultLimit = 24_000
+
+// A long reply is posted as a link to its Page, which the source agent cannot open. Give the agent the whole text.
+function fullResult(w: Pack, task: string, reply: string) {
+  const pages = [...reply.matchAll(/#owner-page\/([\da-f]{48})\b/gu)]
+    .map(match => readOwnerReportPage(w, match[1]))
+    .filter(page => page?.task === task)
+  const text = scrub([reply, ...pages.map(page => String(page!.result))].join('\n\n'))
+  return text.length <= agentResultLimit ? text : text.slice(0, agentResultLimit) + '\n\n[The rest of this reply was too long to include.]'
+}
+
 function receipt(w: Pack, row: Row) {
   const identity = workshopIdentity(w)
   return { handoff: String(row.id), pack: w.id, thread: identity?.thread ?? null, task: String(row.task) }
@@ -188,6 +199,7 @@ export function syncOwnerHandoffs(w: Pack, now = Date.now()) {
       order by rowid desc limit 1`, row.task, identity.dexter)[0]?.text as string | undefined
     const result = row.state === 'completed' && reply ? scrub(reply).slice(0, 2400)
       : `Workshop couldn't finish this (${row.state}). It's back with you.`
+    const full = row.state === 'completed' && reply ? fullResult(w, String(row.task), reply) : result
     // A restart can leave the task runnable before chat has seen the handoff.
     // Confirm before answering the question or advancing the source epoch.
     confirmSource(p, row)
@@ -203,7 +215,7 @@ export function syncOwnerHandoffs(w: Pack, now = Date.now()) {
           // The assignment's input stays the owner's own words: merge approvals and teammate hand-offs are checked against it.
           resumed = !!p.run("update tasks set state='queued' where id=? and state='waiting_for_input'", row.source_task).changes
           if (resumed) {
-            const text = 'Workshop handled your question for the owner. Continue with this: ' + result, receipt = 'workshop:' + row.id
+            const text = 'Workshop handled your question for the owner. Continue with this: ' + full, receipt = 'workshop:' + row.id
             // A goal reads only the updates queued for it. Other work reads every continuation.
             if (!signalOwnerGoal(p, String(row.source_task), receipt, text))
               p.event(String(row.source_thread), String(row.source_task), 'system', 'task_continuation', { text, receipt })
@@ -213,6 +225,9 @@ export function syncOwnerHandoffs(w: Pack, now = Date.now()) {
         try {
           p.retry(String(row.source_task))
           resumed = ['queued', 'waiting_for_teammate'].includes(String(p.one('select state from tasks where id=?', row.source_task).state))
+          const text = 'Workshop looked into what stopped this. Continue with this: ' + full, receipt = 'workshop:' + row.id
+          if (resumed && !signalOwnerGoal(p, String(row.source_task), receipt, text))
+            p.event(String(row.source_thread), String(row.source_task), 'system', 'task_continuation', { text, receipt })
         } catch { resumed = false }
       }
       p.event(String(row.source_thread), String(row.source_task), 'system', 'text',

@@ -29,7 +29,7 @@
 }
 .workshop-floor :is(h2, h3, h4, h5, p, ul) { margin: 0; padding: 0; }
 .workshop-floor ul { list-style: none; }
-.workshop-floor button { border: 0; background: none; color: inherit; text-align: start; }
+.workshop-floor button:where(:not(.floor-answer section *)) { border: 0; background: none; color: inherit; text-align: start; }
 .workshop-floor :focus-visible { outline: 2px solid var(--out); outline-offset: 2px; }
 .floor-loading { padding: 48px; color: var(--quiet); }
 
@@ -58,7 +58,7 @@
 
 .floor-pegs {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
   gap: 26px 10px;
   margin-top: clamp(28px, 4cqi, 46px) !important;
 }
@@ -94,13 +94,14 @@
 .floor-bench ul { margin-top: 12px; }
 .floor-job { border-top: 1px solid var(--line); }
 .floor-job:last-child { border-bottom: 1px solid var(--line); }
-.workshop-floor .floor-job button {
+.floor-job-row { display: flex; align-items: center; gap: 16px; }
+.workshop-floor .floor-job-open {
   display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 18px;
   width: 100%; padding: 12px 6px;
 }
-.workshop-floor .floor-job button:hover { background: var(--hover); }
-.floor-job button > svg { width: 24px; height: 48px; fill: color-mix(in oklch, var(--quiet) 60%, var(--canvas)); }
-.floor-job:is([data-state='working'], [data-state='needs you']) button > svg { fill: var(--out-text); }
+.workshop-floor .floor-job-open:hover { background: var(--hover); }
+.floor-job-open > svg { width: 24px; height: 48px; fill: color-mix(in oklch, var(--quiet) 60%, var(--canvas)); }
+.floor-job:is([data-state='working'], [data-state='needs you']) .floor-job-open > svg { fill: var(--out-text); }
 .floor-job-text { display: grid; gap: 3px; }
 .floor-job-text strong {
   font-size: 1.07rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere;
@@ -108,6 +109,21 @@
 }
 .floor-job-text small { color: var(--quiet); font-size: 0.93rem; }
 .workshop-floor .floor-job-text small svg { display: inline; width: 12px; height: 12px; margin-inline: 2px; vertical-align: -1px; }
+.workshop-floor .floor-job .floor-link { margin: 0; flex: none; }
+.workshop-floor .floor-job > p { padding: 0 6px 12px 48px; color: var(--quiet); }
+.floor-answer { padding: 4px 6px 18px 48px; max-width: 76ch; display: grid; justify-items: start; gap: 10px; }
+.floor-answer > section { width: 100%; }
+.workshop-floor .floor-answer h3 { font: 600 1rem / 1.4 'Instrument Sans', sans-serif; letter-spacing: 0; }
+.workshop-floor .floor-answer[data-titled='true'] h3 { display: none; }
+.floor-watching { margin-top: 12px; color: var(--quiet); }
+.workshop-floor .floor-watching summary { padding: 6px 0; width: fit-content; }
+.workshop-floor .floor-watching ul { margin: 2px 0 6px; }
+.floor-watching a { display: block; padding: 5px 0; color: var(--ink); text-decoration: none; }
+.floor-watching a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.floor-watching span { color: var(--quiet); }
+.workshop-floor .floor-habits { margin-top: 8px; color: var(--quiet); max-width: 62ch; }
+.floor-day summary .floor-result[data-result='working'] { color: light-dark(oklch(0.46 0.09 160), oklch(0.78 0.1 160)); }
+.floor-day summary .floor-result[data-result='struggling'] { color: var(--out-text); }
 .floor-job-state { font-weight: 600; color: var(--quiet); white-space: nowrap; }
 .floor-job[data-state='working'] .floor-job-state { color: var(--out-text); }
 .workshop-floor .floor-job[data-state='needs you'] .floor-job-state {
@@ -161,7 +177,8 @@
   .floor-out { grid-template-columns: minmax(0, 1fr); }
   .floor-out aside { position: static; order: -1; }
   .floor-pegs:not(.floor-helpers) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .workshop-floor .floor-job button { gap: 12px; }
+  .workshop-floor .floor-job-open { gap: 12px; }
+  .floor-job-row { flex-wrap: wrap; gap: 0 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .floor-solid { transition: none; }

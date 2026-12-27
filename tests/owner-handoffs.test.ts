@@ -55,6 +55,8 @@ test('a Page link handed back from Workshop opens from the source chat for the d
   syncOwnerHandoffs(w)
   const posted = String(p.one("select json_extract(body,'$.text') text from events where task=? and json_extract(body,'$.text') like 'Workshop · %'", task).text)
   assert.ok(posted.includes(`(#owner-page/${id})`))
+  assert.ok(!posted.includes('The complete Workshop result.'), 'chat keeps the short version')
+  assert.match(continued(p, task), /The complete Workshop result\./, 'the agent gets the whole answer, not only a link it cannot open')
   const read = (pack: Pack, extra = {}) => packCommands({ workshop: w } as unknown as RuntimeContext, pack, 'ownerPageRead', { id, ...extra })
   assert.equal((await read(p)).result, full)
   await assert.rejects(packCommands({ workshop: w } as unknown as RuntimeContext, p, 'ownerPageAsk', { id, text: 'What changed?', key: uuid() }), /unavailable/, 'the source Pack cannot ask follow-ups on a Workshop Page')

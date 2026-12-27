@@ -1,10 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, ArrowUpRight, Plus, X } from 'lucide-react'
 import type { workshopFloor } from '../runtime/workshop/floor'
-import { api } from './cards'
+import { api, type Row } from './cards'
 import { crewKindLabels, dayHeading, forLine, groupByDay } from './agent-apps/crew-feed-format'
 import { startVisibleRefresh } from './visible-interval'
-import { floorHeadline, floorSummary, sinceLabel, stationDuty, toolFor, toolPaths, type Tool } from './workshop-tools'
+import {
+  floorHeadline,
+  floorSummary,
+  habitLabel,
+  habitSummary,
+  sinceLabel,
+  stationDuty,
+  toolFor,
+  toolPaths,
+  type Tool,
+} from './workshop-tools'
 import './workshop-floor.css'
 
 type Floor = ReturnType<typeof workshopFloor>
@@ -13,7 +23,12 @@ type Job = Floor['jobs'][number]
 
 const pageSize = 24
 const readEvery = 2500
-const jobState: Record<Job['state'], string> = { 'needs you': 'Needs you', working: 'Working', waiting: 'Waiting' }
+const jobState: Record<Job['state'], string> = {
+  'needs you': 'Needs you',
+  'not picked up': 'Not picked up',
+  working: 'Working',
+  waiting: 'Waiting',
+}
 
 function ToolShape({ tool, className }: { tool: Tool; className?: string }) {
   return (
@@ -45,26 +60,87 @@ function Peg({ member, open }: { member: Member; open: (thread: string) => void 
   )
 }
 
-function JobRow({ job, worker, open }: { job: Job; worker?: Member; open: (thread: string) => void }) {
+function JobRow({
+  job,
+  worker,
+  open,
+  question,
+  refresh,
+}: {
+  job: Job
+  worker?: Member
+  open: () => void
+  question?: ReactNode
+  refresh: () => void
+}) {
+  const [answering, setAnswering] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const [note, setNote] = useState('')
+  async function retry() {
+    if (!job.retry || retrying) return
+    setRetrying(true)
+    setNote('')
+    try {
+      await api.command('retry', { pack: job.retry.pack, id: job.retry.task })
+      setNote('Started again.')
+      refresh()
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Couldn’t start it again.')
+    } finally {
+      setRetrying(false)
+    }
+  }
+  const source = job.from && (job.from.agent ? `${job.from.agent} in ${job.from.pack}` : job.from.pack)
+  const name = worker?.name ?? 'A former crew member'
   return (
     <li className="floor-job" data-state={job.state}>
-      <button type="button" onClick={() => open(job.thread)}>
-        <ToolShape tool={toolFor(worker?.station ?? null)} />
-        <span className="floor-job-text">
-          <strong>{job.title || 'Untitled job'}</strong>
-          <small>
-            {job.from ? (
-              <>
-                {job.from.agent ? `${job.from.agent} in ${job.from.pack}` : job.from.pack}{' '}
-                <ArrowRight size={12} aria-label="to" />{' '}
-              </>
-            ) : null}
-            {worker?.name ?? 'A former crew member'}
-            {job.since ? ` · ${sinceLabel(job.since)}` : ''}
-          </small>
-        </span>
-        <span className="floor-job-state">{jobState[job.state]}</span>
-      </button>
+      <div className="floor-job-row">
+        <button
+          type="button"
+          className="floor-job-open"
+          aria-expanded={question ? answering : undefined}
+          onClick={() => (question ? setAnswering((shown) => !shown) : open())}
+        >
+          <ToolShape tool={toolFor(worker?.station ?? null)} />
+          <span className="floor-job-text">
+            <strong>{job.title || 'Untitled job'}</strong>
+            <small>
+              {job.state === 'not picked up' ? (
+                job.answered ? (
+                  `${name} answered, but ${job.from?.agent ?? 'the agent'} hasn’t started again`
+                ) : (
+                  `${name} couldn’t finish this for ${job.from?.agent ?? 'the agent'}`
+                )
+              ) : (
+                <>
+                  {source && (
+                    <>
+                      {source} <ArrowRight size={12} aria-label="to" />{' '}
+                    </>
+                  )}
+                  {name}
+                </>
+              )}
+              {job.since ? ` · ${sinceLabel(job.since)}` : ''}
+            </small>
+          </span>
+          <span className="floor-job-state">{question ? (answering ? 'Close' : 'Answer') : jobState[job.state]}</span>
+        </button>
+        {job.retry && (
+          <button type="button" className="floor-link" disabled={retrying} onClick={() => void retry()}>
+            {retrying ? 'Starting…' : 'Start it again'}
+          </button>
+        )}
+      </div>
+      {note && <p role="status">{note}</p>}
+      {question && answering && (
+        <div className="floor-answer" data-titled={!job.title.endsWith('…')}>
+          {question}
+          <button type="button" className="floor-link" onClick={open}>
+            Open the chat <ArrowUpRight size={14} />
+          </button>
+        </div>
+      )}
     </li>
   )
 }
@@ -81,6 +157,11 @@ function Sent({ item }: { item: Floor['sent']['items'][number] }) {
       <small>
         {crewKindLabels[item.kind].label} · {forLine(item)}
       </small>
+      {item.result && (
+        <small className="floor-result" data-result={item.result.state}>
+          {habitLabel(item.result)}
+        </small>
+      )}
     </>
   )
   return (
@@ -113,6 +194,8 @@ export function WorkshopFloor({
   news,
   go,
   chat,
+  openIn,
+  question,
 }: {
   pack: string
   alpha?: string
@@ -120,11 +203,18 @@ export function WorkshopFloor({
   news: number
   go: (page: string) => void
   chat: (thread: string) => void
+  openIn: (pack: string, thread: string) => void
+  question: (task: string) => ReactNode
 }) {
   const [floor, setFloor] = useState<Floor>()
   const [failed, setFailed] = useState(false)
   const [team, setTeam] = useState('')
   const [limit, setLimit] = useState(pageSize)
+  const [turn, setTurn] = useState(0)
+  const refresh = () => {
+    lastRead.current = -Infinity
+    setTurn((n) => n + 1)
+  }
   const lastRead = useRef(-Infinity)
   useEffect(
     () =>
@@ -151,7 +241,7 @@ export function WorkshopFloor({
         10_000,
         { pack, refreshOnWake: true },
       ),
-    [pack, team, limit],
+    [pack, team, limit, turn],
   )
   const choose = (next: string) => {
     lastRead.current = -Infinity
@@ -166,8 +256,8 @@ export function WorkshopFloor({
       </p>
     )
 
-  const { jobs, counts, sent, paused } = floor
-  const onBench = counts.working + counts.waiting + counts.needsYou
+  const { jobs, counts, sent, paused, watching } = floor
+  const onBench = counts.working + counts.waiting + counts.needsYou + counts.notPickedUp
   const specialists = floor.crew.filter((member) => member.station)
   const helpers = floor.crew.filter((member) => !member.station)
   const places = Object.entries(sent.totals.packs).sort((a, b) => b[1] - a[1])
@@ -219,7 +309,16 @@ export function WorkshopFloor({
         {jobs.length ? (
           <ul>
             {jobs.map((job) => (
-              <JobRow key={job.id} job={job} worker={crew.get(job.member)} open={chat} />
+              <JobRow
+                key={job.id}
+                job={job}
+                worker={crew.get(job.member)}
+                question={job.state === 'needs you' ? question(job.id) : undefined}
+                refresh={refresh}
+                open={() =>
+                  job.state === 'not picked up' && job.from ? openIn(job.from.packId, job.thread) : chat(job.thread)
+                }
+              />
             ))}
           </ul>
         ) : (
@@ -227,6 +326,22 @@ export function WorkshopFloor({
             The bench is clear. When an agent in any Pack gets stuck or finishes something worth learning from, the job
             lands here.
           </p>
+        )}
+        {watching.length > 0 && (
+          <details className="floor-watching">
+            <summary>
+              Watching {watching.length} {watching.length === 1 ? 'thing' : 'things'} on GitHub
+            </summary>
+            <ul>
+              {watching.map((item) => (
+                <li key={item.url}>
+                  <a href={item.url} target="_blank" rel="noreferrer">
+                    {item.title || item.repository} <span>#{item.number}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
         {onBench > jobs.length && (
           <button type="button" className="floor-link" onClick={() => go('Tasks')}>
@@ -245,6 +360,7 @@ export function WorkshopFloor({
               </button>
             )}
           </header>
+          {habitSummary(sent.habits) && <p className="floor-habits">{habitSummary(sent.habits)}</p>}
           {sent.items.length ? (
             groupByDay(sent.items).map((group) => (
               <div className="floor-day" key={group.day}>

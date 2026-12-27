@@ -79,7 +79,7 @@ export function permissionWorkIntent(p:Pack,thread:string,text:string) {
 
 export const permissionsRequestGuidance = '\nWhen permission or access friction blocks work, use workshop.permissions request to bring in the Workshop permissions specialist. Pass the affected Pack, subject and relevant evidence from the owner’s request when known. Latch can inspect actual grants, repair authorized access and verify follow-up without asking the owner to repeat the request. Use status for the tracked case. A request receipt confirms intake by Latch. Describe engineering work as assigned only when status includes an escalation receipt. An inspection-only case cannot assign engineering work. For Open routes or Close routes, use workshop.permissions request without resource, recipient or scope. The server binds the exact owner selection. For a live plugin catalog or installed inventory blocker, the owner can send Open routes workshop.plugin_catalog, workshop.plugin_inventory for <agent> in Workshop. Ordinary work stays with this Pack.'
 
-function install(w:Pack) {
+export function installPermissionCases(w:Pack) {
   w.db.exec(`create table if not exists workshop_permission_cases(
     id text primary key, source_pack text not null, source_task text not null, source_thread text not null,
     source_member text not null, source_root text not null, source_event text, authority text not null,
@@ -875,7 +875,7 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
   const {task,role}=currentTask(p,c)
   const w=workshopOf(p)
   if (!w) return fail('The Workshop is unavailable.')
-  install(w)
+  installPermissionCases(w)
   if (role==='requester' || role==='observer') {
     if (role==='observer' && Object.keys(a).some(key=>key!=='action' && key!=='resource'))
       return fail('Use only the blocked tool ID in this assignment.')

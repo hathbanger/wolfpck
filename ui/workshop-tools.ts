@@ -1,6 +1,7 @@
-import type { Station } from '../runtime/workshop/floor'
+import type { HabitResult, Station } from '../runtime/workshop/floor'
 
-export type Tool = 'loupe' | 'caliper' | 'brush' | 'pencil' | 'plumb' | 'torch' | 'trowel' | 'key' | 'dial' | 'driver'
+export type Tool =
+  'loupe' | 'caliper' | 'brush' | 'pencil' | 'plumb' | 'torch' | 'trowel' | 'key' | 'dial' | 'oilcan' | 'driver'
 
 export const toolPaths: Record<Tool, string> = {
   loupe:
@@ -15,6 +16,8 @@ export const toolPaths: Record<Tool, string> = {
     'M20 4h8a3 3 0 0 1 3 3v24a3 3 0 0 1-3 3h-2v10h4l14 10-20 38L4 54l14-10h4V34h-2a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z',
   key: 'M24 4a18 18 0 0 1 5 35.3V68h10v7H29v5h13v7H29v5H19V39.3A18 18 0 0 1 24 4Zm0 9a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z',
   dial: 'M24 4a21 21 0 0 1 5 41.4V60h-2v24l-3 8-3-8V60h-2V45.4A21 21 0 0 1 24 4Zm0 6a15 15 0 1 0 0 30 15 15 0 0 0 0-30Zm-2 16.5L31 14l3 2-7.5 13z',
+  oilcan:
+    'M23 4h3l3 44h5v8l8 30a5 5 0 0 1-5 6H11a5 5 0 0 1-5-6l8-30v-8h5L23 4Zm1 60c-5 7-7 10-7 13a7 7 0 0 0 14 0c0-3-2-6-7-13Z',
   driver: 'M19 4h10l3 6v30l-4 5h-1v37l2 10H19l2-10V45h-1l-4-5V10l3-6Z',
 }
 
@@ -28,6 +31,7 @@ const stationTools: Record<Station, Tool> = {
   setup: 'trowel',
   permissions: 'key',
   models: 'dial',
+  health: 'oilcan',
 }
 export const toolFor = (station: Station | null): Tool => (station ? stationTools[station] : 'driver')
 
@@ -41,6 +45,7 @@ export const stationDuty: Record<Station, string> = {
   setup: 'Sets up your Packs',
   permissions: 'Unblocks stuck agents',
   models: 'Picks the right model',
+  health: 'Keeps agents in good shape',
 }
 
 type Crew = { name: string; working: boolean }[]
@@ -55,7 +60,7 @@ export function floorHeadline(crew: Crew, paused: boolean) {
 
 export function floorSummary(
   crew: Crew,
-  counts: { working: number; waiting: number; needsYou: number },
+  counts: { working: number; waiting: number; needsYou: number; notPickedUp: number },
   paused: boolean,
 ) {
   const names = crew.filter((member) => member.working).map((member) => member.name)
@@ -72,6 +77,7 @@ export function floorSummary(
         ? `${who} ${names.length === 1 ? 'is' : 'are'} working now.`
         : 'Nobody is working right now.',
     counts.needsYou && `${plural(counts.needsYou, 'job needs', 'jobs need')} you.`,
+    counts.notPickedUp && `${plural(counts.notPickedUp, 'answer hasn’t', 'answers haven’t')} been picked up.`,
     counts.waiting && `${plural(counts.waiting, 'job is', 'jobs are')} waiting.`,
   ]
     .filter(Boolean)
@@ -84,4 +90,50 @@ export function sinceLabel(at: number, now = Date.now()) {
   if (minutes < 60) return `${minutes} min`
   if (minutes < 60 * 24) return `${Math.floor(minutes / 60)} hr`
   return plural(Math.floor(minutes / 1440), 'day')
+}
+
+export function habitLabel(result: HabitResult) {
+  const { state, used, worked, failed, rewritten } = result
+  const judged = worked + failed
+  const record = judged
+    ? `worked ${worked} of ${judged} times`
+    : used
+      ? `used ${plural(used, 'time')}, no result yet`
+      : ''
+  const text =
+    state === 'removed'
+      ? 'No longer used'
+      : state === 'unused'
+        ? 'Never used'
+        : state === 'struggling'
+          ? `Not helping: ${record}`
+          : state === 'working'
+            ? `Working: ${record}`
+            : record
+              ? `Too early to tell: ${record}`
+              : 'Too early to tell'
+  return rewritten && state !== 'removed'
+    ? `${text}, rewritten ${rewritten === 1 ? 'once' : `${rewritten} times`}`
+    : text
+}
+
+export function habitSummary(habits: {
+  active: number
+  working: number
+  struggling: number
+  unused: number
+  early: number
+}) {
+  if (!habits.active) return ''
+  return [
+    `${plural(habits.active, 'habit')} switched on across your Packs:`,
+    [
+      `${habits.working.toLocaleString()} working`,
+      habits.struggling && `${habits.struggling.toLocaleString()} not helping`,
+      `${habits.unused.toLocaleString()} never used`,
+      `${habits.early.toLocaleString()} too early to tell`,
+    ]
+      .filter(Boolean)
+      .join(', ') + '.',
+  ].join(' ')
 }

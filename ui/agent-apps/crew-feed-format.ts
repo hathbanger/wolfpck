@@ -36,8 +36,8 @@ export function forLine(item: CrewItem) {
   if (item.kind === 'lesson') return item.pack === 'Every Pack' ? 'For every Pack' : `For everyone in ${item.pack}`
   return item.pack
 }
-export function groupByDay(items: CrewItem[]) {
-  const groups: { day: string; items: CrewItem[] }[] = []
+export function groupByDay<Item extends CrewItem>(items: Item[]) {
+  const groups: { day: string; items: Item[] }[] = []
   for (const item of items) {
     const day = localDay(item.at)
     if (groups.at(-1)?.day !== day) groups.push({ day, items: [] })
