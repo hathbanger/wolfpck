@@ -11,7 +11,7 @@ import { noticeToolLimit } from '../job-budget-renewals.ts'
 import { goalForTask } from '../durable-goals.ts'
 import { freshBuildAllowance } from '../group-room.ts'
 import { CodexRpcTimeout } from '../codex.ts'
-import { AccountDeadlineError, IncompleteAccountTurn } from '../account-errors.ts'
+import { AccountDeadlineError, accountSignedOut, IncompleteAccountTurn } from '../account-errors.ts'
 import { AntigravityQuotaError } from '../antigravity.ts'
 import { AgentSetupError } from '../agent-instructions.ts'
 import { PackSetupError } from '../pack-config.ts'
@@ -103,8 +103,12 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         p.event(ch.id, t.id, 'system', 'model_recovery', {
           from: live.binding,
           to: next,
-          reason: 'subscription-quota',
-          text: 'Subscription allowance reached. Continuing this assignment on ' + next.model + '.',
+          reason: accountSignedOut(e) ? 'signed-out' : 'subscription-quota',
+          text:
+            (accountSignedOut(e) ? 'ChatGPT is signed out on this Mac.' : 'Subscription allowance reached.') +
+            ' Continuing this assignment on ' +
+            next.model +
+            '.',
         })
         freshBuildAllowance(p, t.root)
         p.finish(t, 'queued', false)
@@ -180,13 +184,15 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
           ? 'The repair reached its time or execution limit.'
           : controller.signal.aborted
             ? 'The repair was interrupted.'
-            : e instanceof AgentSetupError || e instanceof PackSetupError
-              ? 'The repair could not start with the current agent or workspace configuration.'
-              : e instanceof IncompleteAccountTurn
-                ? 'The model provider ended the repair turn early.'
-                : !p.rows('select 1 from segments where task=? limit 1', t.id).length
-                  ? 'The repair stopped before opening a model session.'
-                  : 'The repair runtime stopped before a result was recorded.'
+            : accountSignedOut(e)
+              ? 'ChatGPT is signed out on this Mac and no backup model was free. Run codex login in Terminal.'
+              : e instanceof AgentSetupError || e instanceof PackSetupError
+                ? 'The repair could not start with the current agent or workspace configuration.'
+                : e instanceof IncompleteAccountTurn
+                  ? 'The model provider ended the repair turn early.'
+                  : !p.rows('select 1 from segments where task=? limit 1', t.id).length
+                    ? 'The repair stopped before opening a model session.'
+                    : 'The repair runtime stopped before a result was recorded.'
         recordUnreportedCare(p, t.id, reason + ' Recheck the PR and completed operations before retrying.')
         return
       }

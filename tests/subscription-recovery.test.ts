@@ -9,6 +9,7 @@ import { Pack } from '../runtime/store.ts'
 import { Engine } from '../runtime/engine.ts'
 import { FastConversation, acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { setRecoveryPolicy, recoveryPolicies, nextRecoveryBinding, noteSubscriptionQuota, recoveryForTask } from '../runtime/subscription-recovery.ts'
+import { accountSignInExpired, accountSignInNeeded } from '../runtime/account-errors.ts'
 import { NativeSubscriptionQuotaError } from '../runtime/provider-errors.ts'
 import { claudeSubscriptionQuota } from '../runtime/claude-code.ts'
 import { AntigravityQuotaError } from '../runtime/antigravity.ts'
@@ -240,4 +241,39 @@ test('started work passes down the whole line, including on from Gemini',t=>{
   p.run('insert into segments(id,thread,task,binding,manifest) values(?,?,?,?,?)',uuid(),thread,id,JSON.stringify(gemini),'{}')
   noteSubscriptionQuota(p,member,gemini,new AntigravityQuotaError())
   assert.deepEqual(now(),primary)
+})
+
+test('a lost ChatGPT sign-in moves every wolf to its backup, and work returns once the wait passes',t=>{
+  const {p,member}=packFixture(t)
+  t.after(()=>p.db.close())
+  setRecoveryPolicy(p,member,{primary:other,chat:[fallback],work:[fallback]})
+  const mate=p.one('select owner from threads where id=?',p.agent('Mate','Synthetic','S',other)).owner
+  assert.equal(noteSubscriptionQuota(p,member,other,Error('Codex could not complete this account turn.')),false)
+  assert.equal(noteSubscriptionQuota(p,member,primary,Error(accountSignInNeeded)),false,'another provider is not signed out')
+  for (const message of [accountSignInNeeded,accountSignInExpired]) {
+    p.run('delete from subscription_quota_cooldowns')
+    assert.equal(noteSubscriptionQuota(p,member,other,Error(message)),true)
+    for (const wolf of [member,mate]) for (const surface of ['chat','work'] as const)
+      assert.deepEqual(nextRecoveryBinding(p,wolf,other,surface),fallback)
+  }
+  p.run('update subscription_quota_cooldowns set until=?',Date.now()-1)
+  assert.equal(nextRecoveryBinding(p,member,other,'work'),undefined,'ChatGPT is tried again')
+})
+
+test('an assignment whose ChatGPT sign-in is lost finishes on its backup',{skip:process.platform!=='darwin'},async t=>{
+  const {p}=packFixture(t)
+  t.after(()=>p.db.close())
+  const saved=process.env.WOLFPACK_CODEX_ACCOUNT_HOME
+  process.env.WOLFPACK_CODEX_ACCOUNT_HOME=join(tmpdir(),'wp-no-account-'+uuid())
+  t.after(()=>{ if(saved===undefined) delete process.env.WOLFPACK_CODEX_ACCOUNT_HOME; else process.env.WOLFPACK_CODEX_ACCOUNT_HOME=saved })
+  const thread=p.agent('Flint','Synthetic','S',other), wolf=p.one('select owner from threads where id=?',thread).owner
+  setRecoveryPolicy(p,wolf,{primary:other,chat:[primary],work:[primary]})
+  p.run('insert into grants values(?,?,?,1)',uuid(),wolf,primary.provider)
+  const task=p.message(thread,'Complete the synthetic task.',true)
+  const engine=new Engine(new Set([p]),async(op,args)=>{ assert.equal(op,'provider'); return fixture(args.binding.model) })
+  await engine.run(p,p.claim()!,new AbortController())
+  assert.equal(p.one('select state from tasks where id=?',task).state,'queued')
+  assert.match(String(p.one("select body from events where task=? and kind='model_recovery'",task).body),/signed out/)
+  await engine.run(p,p.claim()!,new AbortController())
+  assert.equal(p.one('select state from tasks where id=?',task).state,'completed')
 })

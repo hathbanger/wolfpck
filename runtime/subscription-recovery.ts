@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { NativeSubscriptionQuotaError } from './provider-errors.ts'
 import { bindingSchema } from './binding.ts'
 import { type Pack, uid } from './store.ts'
+import { accountSignedOut } from './account-errors.ts'
 import { AntigravityQuotaError } from './antigravity.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 
@@ -92,7 +93,9 @@ export function noteSubscriptionQuota(p: Pack, member: string, binding: Selectio
   const tokenPass = binding.provider === 'vercel-token-pass' && error instanceof Error &&
     error.message === 'Vercel Token Pass subscription allowance is exhausted.'
   const native = error instanceof NativeSubscriptionQuotaError && binding.provider === error.provider
-  if (!verified && !tokenPass && !native) return false
+  // A lost sign-in stops the plan for every wolf just as a used-up allowance does. The short wait lets work return soon after it is restored.
+  const signedOut = binding.provider === 'codex-account' && accountSignedOut(error)
+  if (!verified && !tokenPass && !native && !signedOut) return false
   // Antigravity supplies a provider-confirmed reset. If no reset was provided,
   // retry the preferred subscription on a bounded cadence rather than guessing
   // its billing period or repeatedly hammering a depleted provider.
@@ -148,7 +151,7 @@ export function recoveryHandoff(p: Pack, task: string) {
   const done = p.rows(`select k.id receipt,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
     where s.task=? order by k.at desc,k.rowid desc limit 40`,task).reverse()
   return done.length
-    ? '\nThis assignment moved to you because the previous model reached its plan limit. These tool calls already ran. Check what they changed, continue from there and do not repeat a completed write: ' +
+    ? '\nThis assignment moved to you because the previous model reached its plan limit or lost its sign-in. These tool calls already ran. Check what they changed, continue from there and do not repeat a completed write: ' +
       JSON.stringify(done)
     : ''
 }

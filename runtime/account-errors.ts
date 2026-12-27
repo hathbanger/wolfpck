@@ -16,6 +16,10 @@ export function expiredCodexLogin(reason: string) {
   return /refresh_token_(?:reused|expired|invalidated)|refresh token (?:was |has (?:already )?been )?(?:already used|used|expired|revoked)|token_expired|log out and sign in again|\b401\b|\bunauthorized\b/i.test(reason)
 }
 
+export function accountSignedOut(error: unknown) {
+  return error instanceof Error && [accountSignInNeeded, accountSignInExpired].some(message => error.message.startsWith(message))
+}
+
 const oldSignInHint = 'Run codex login in Terminal and sign in with ChatGPT on this Mac.'
 
 export function canRetryAccountError(text: unknown) {

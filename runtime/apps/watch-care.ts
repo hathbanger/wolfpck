@@ -325,6 +325,7 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
     const assignee = strategy === 'repair' && builder ? builder : w
     p.run('insert into roots(id,objective,context_root) values(?,?,(select root from threads where id=?))',root,objective,assignee.thread)
     task=p.task(root,assignee.member,assignee.thread,objective)
+    p.run('update tasks set display_title=? where id=?',('Follow up on PR #'+w.number+': '+topic).slice(0,120),task)
   }
   p.run('insert into watch_care_jobs values(?,?,?)',task,w.id,care.feedback)
   p.run('insert into watch_repair_rounds(task,head,strategy) values(?,?,?)',task,s.head,strategy)

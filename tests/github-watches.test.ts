@@ -851,6 +851,7 @@ test('babysitting takes existing and incoming work once, keeps routine results q
     assert.equal(jobs().length,1)
     const first=jobs()[0]
     assert.match(first.input,/review feedback, failing checks/)
+    assert.match(String(first.display_title),/^Follow up on PR #\d+: review feedback and failing checks/)
     assert.ok(first.input.includes(url))
     const report = (disposition:string,fields:Record<string,string>={}) => manageWatches(p,
       {...owner,root:first.root,care:{task:first.id,watch:w.id,url}},
