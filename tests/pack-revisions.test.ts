@@ -4,7 +4,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { pacer, packRevisions, snapshotCache } from '../runtime/pack-revisions.ts'
+import { setImmediate as turn } from 'node:timers/promises'
+import type { RuntimeContext } from '../runtime/commands/context.ts'
+import { globalCommands } from '../runtime/commands/global.ts'
+import { pacer, packRevisions, paceSnapshotFallback, snapshotCache } from '../runtime/pack-revisions.ts'
+import { snapshotReader } from '../runtime/snapshot-reader.ts'
 import { tempDir } from './fixtures/pack.ts'
 
 test('Pack revisions follow committed writes, the workshop and in-memory state', (t) => {
@@ -74,7 +78,7 @@ test('the snapshot cache rebuilds only when the revision moved', (t) => {
   const second = cache.get(p, first.rev) as { n: number; rev: number }
   assert.equal(second.n, 2)
   assert.equal(second.rev, first.rev + 1)
-  assert.deepEqual(cache.counts(), { unchanged: 1, cache_hit: 1, built: 2, same: 0, warmed: 0, checked: 0, missed: 0, projection_hit: 0, projection_read: 0 })
+  assert.deepEqual(cache.counts(), { unchanged: 1, cache_hit: 1, built: 2, same: 0, warmed: 0, checked: 0, missed: 0, projection_hit: 0, projection_read: 0, worker: 0, worker_retry: 0, worker_fallback: 0 })
 
   const content = snapshotCache(revs, (q: typeof p) => ({ count: (q.db.prepare('select count(*) n from t').get() as { n: number }).n }))
   const base = content.get(p) as { rev: number }
@@ -528,4 +532,144 @@ test('random writes never leave a checked snapshot out of date', (t) => {
     assert.deepEqual(x.shown(), x.truth(), `after step ${i}`)
   }
   assert.ok(x.cache.counts().checked > 200, String(x.cache.counts().checked))
+})
+
+
+test('a worker result read before a committed revocation cannot reach the cache or publish', async (t) => {
+  const db = new DatabaseSync(join(tempDir(t), 'pack.sqlite'))
+  db.exec('create table access(allowed); insert into access values(1)')
+  const p = { id: 'pack', db }
+  const revs = packRevisions({ packs: () => [p], workshop: () => undefined, publish: () => {}, every: 60_000 })
+  const started = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const current = () => ({ allowed: Boolean(db.prepare('select allowed from access').get()?.allowed) })
+  let runs = 0
+  let fallback = false
+  const cache = snapshotCache(revs, current, { remote: {
+    prepare: () => ({}),
+    async build() {
+      const value = current()
+      if (++runs === 1) {
+        started.resolve()
+        await resume.promise
+      }
+      return { same: false, value, reads: new Map([['access', new Set(['allowed'])]]), hash: String(value.allowed), ms: 1, bytes: 1, token: String(runs) }
+    },
+    onFallback() { fallback = true },
+  } })
+  const published: number[] = []
+  const scheduler = cache.schedule({ isOpen: () => true, publish: (_, rev) => published.push(rev), onError: error => { throw error }, onWarm: () => {},
+    pacing: { defer: run => { const timer = setImmediate(run); return () => clearImmediate(timer) } },
+  })
+  t.after(() => { scheduler.stop(); revs.stop(); db.close() })
+  scheduler.request(p, 'settle')
+  const first = scheduler.read(p)
+  await started.promise
+  db.exec('update access set allowed=0')
+  resume.resolve()
+  assert.deepEqual(await first, { allowed: false, rev: 1 })
+  assert.deepEqual(published, [])
+  assert.equal(runs, 2)
+  assert.equal(fallback, false)
+  assert.equal(cache.counts().worker_retry, 1)
+})
+
+for (const fault of ['stops', 'falls behind'] as const) test(`a worker that ${fault} serves a fresh snapshot through the fallback`, async (t) => {
+  const source = fault === 'stops' ? 'process.exit(1)' : `import { parentPort } from 'node:worker_threads'; parentPort.on('message', () => {})`
+  const reader = snapshotReader({ url: new URL(`data:text/javascript,${encodeURIComponent(source)}`), deadlineMs: 1_000 })
+  const db = new DatabaseSync(join(tempDir(t), 'pack.sqlite'))
+  db.exec("create table state(name); insert into state values('Before')")
+  const p = { id: 'pack', db }
+  const revs = packRevisions({ packs: () => [p], workshop: () => undefined, publish: () => {}, every: 60_000 })
+  const current = () => ({ name: db.prepare('select name from state').get()?.name })
+  const started = Promise.withResolvers<void>()
+  let reason: string | undefined
+  const cache = snapshotCache(revs, current, { remote: {
+    prepare: () => ({}),
+    async build() {
+      started.resolve()
+      // The fixture worker never inspects the message; use structured-cloneable inputs.
+      await reader.read({ id: p.id, file: db.location()!, full: false, main: {} as never, keep: [] })
+      throw Error('The fixture worker unexpectedly replied')
+    },
+    onFallback(error) { reason = (error as Error).message },
+  } })
+  const schedule = cache.schedule({ isOpen: () => true, publish: () => {}, onError: error => { throw error }, onWarm: () => {} })
+  t.after(async () => { schedule.stop(); revs.stop(); await reader.stop(); db.close() })
+  const read = schedule.read(p)
+  await started.promise
+  db.exec("update state set name='After'")
+  assert.deepEqual(await read, { name: 'After', rev: 1 })
+  assert.equal(cache.counts().worker_fallback, 1)
+  assert.equal(reason, fault === 'stops' ? 'Snapshot worker stopped' : 'Snapshot worker timed out')
+})
+
+test('a stuck snapshot misses its own deadline without spilling unrelated Pack reads onto the daemon', { timeout: 12_000 }, async (t) => {
+  const dir = tempDir(t)
+  const packs = ['stuck', 'queued', 'cached'].map(id => {
+    const db = new DatabaseSync(join(dir, `${id}.sqlite`))
+    db.exec('create table pack(name)')
+    db.prepare('insert into pack values(?)').run(id)
+    return { id, db }
+  })
+  const [stuck, queued, cached] = packs
+  const started = new Int32Array(new SharedArrayBuffer(4))
+  const source = `import { parentPort } from 'node:worker_threads'
+    parentPort.on('message', ({ request, job }) => {
+      if (job.id === 'stuck') {
+        const started = new Int32Array(job.main.started)
+        Atomics.store(started, 0, 1)
+        Atomics.wait(started, 0, 1)
+      }
+      parentPort.postMessage({ request, result: {
+        same: false, value: { pack: { name: job.id } }, reads: new Map(),
+        hash: job.id, token: job.id, bytes: 1, ms: 1,
+      } })
+    })`
+  const reader = snapshotReader({ url: new URL(`data:text/javascript,${encodeURIComponent(source)}`), deadlineMs: 2500 })
+  const local: string[] = []
+  const submitted: string[] = []
+  const cache = snapshotCache<typeof stuck, { pack: { name: string } }, { started: SharedArrayBuffer }>({ current: () => 1 }, p => {
+    local.push(p.id)
+    return { pack: { name: p.id } }
+  }, { remote: {
+    prepare: () => ({ started: started.buffer }),
+    build(p, main) {
+      submitted.push(p.id)
+      return reader.read({ id: p.id, file: p.db.location()!, full: false, main: main as never, keep: [] })
+    },
+    onFallback() {},
+  } })
+  const schedule = cache.schedule({ isOpen: () => true, publish: () => {}, onError: error => { throw error }, onWarm: () => {} })
+  t.after(async () => { schedule.stop(); await reader.stop(); for (const p of packs) p.db.close() })
+  const context = {
+    releaseProjectPacks: () => packs,
+    packDirectory: () => packs.map(p => ({ id: p.id, ...p.db.prepare('select * from pack').get() })),
+  } as unknown as RuntimeContext
+
+  const cachedResult = await schedule.read(cached)
+  let settled = false
+  const failed = schedule.read(stuck).finally(() => { settled = true })
+  const next = schedule.read(queued)
+  // Wait until the healthy miss is queued and the first worker is actually blocked.
+  while ((!Atomics.load(started, 0) || !submitted.includes(queued.id)) && !settled) await turn()
+  assert.equal(Atomics.load(started, 0), 1)
+  assert.equal(await schedule.read(cached), cachedResult)
+  assert.deepEqual(await globalCommands(context, 'packs', {}), packs.map(({ id }) => ({ id, name: id })))
+  assert.equal(settled, false, 'unrelated probes finish while the worker is still blocked')
+  assert.deepEqual(await Promise.all([failed, next]), [{ pack: { name: 'stuck' }, rev: 1 }, { pack: { name: 'queued' }, rev: 1 }])
+  assert.deepEqual(local, ['stuck'], 'only the timed-out job fell back to the daemon')
+  assert.equal(cache.counts().worker, 2)
+})
+
+test('local fallback gives unrelated work a turn between Packs even after a failed rebuild', async () => {
+  const order: string[] = []
+  const first = paceSnapshotFallback(() => {
+    order.push('first Pack')
+    void turn().then(() => { order.push('unrelated work') })
+    throw Error('first Pack failed')
+  })
+  const second = paceSnapshotFallback(() => { order.push('second Pack') })
+  await Promise.all([assert.rejects(first, /first Pack failed/), second])
+  assert.deepEqual(order, ['first Pack', 'unrelated work', 'second Pack'])
 })

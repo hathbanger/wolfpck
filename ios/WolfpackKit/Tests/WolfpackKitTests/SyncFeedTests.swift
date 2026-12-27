@@ -108,4 +108,40 @@ final class SyncFeedTests: XCTestCase {
         _ = try await c.snapshot(pack: "p1")
         XCTAssertEqual(calls(), ["snapshot", "snapshot", "snapshot"])
     }
+
+    func testSectionUpdatesAndMissingBaseRecoveryThroughClient() async throws {
+        var initial = window(events: [event("first")], seq: nil)
+        initial["pack"] = ["id": "p1", "name": "Before"]
+        initial["sectionVersion"] = "one"
+        var recovered = initial
+        recovered["pack"] = ["id": "p1", "name": "Recovered"]
+        recovered["sectionVersion"] = "four"
+        recovered["rev"] = 8
+        let c = client()
+        var versions: [String?] = []
+        StubProtocol.handler = { request in
+            let args = self.body(request)["args"] as? [String: Any] ?? [:]
+            let version = args["sectionVersion"] as? String
+            versions.append(version)
+            let result: [String: Any]
+            if version == "one" {
+                result = ["rev": 6, "sectionVersion": "two", "sectionPatch": ["base": "one", "set": ["pack": ["id": "p1", "name": "After"]], "remove": []]]
+            } else if version == "two" {
+                result = ["rev": 7, "sectionVersion": "three", "sectionPatch": ["base": "missed", "set": [:], "remove": []]]
+            } else {
+                result = versions.count == 1 ? initial : recovered
+            }
+            return (200, self.json(["result": result]))
+        }
+        _ = try await c.unlock()
+        let first = try snapshot(try await c.snapshot(pack: "p1"))
+        let second = try snapshot(try await c.snapshot(pack: "p1", rev: first.rev))
+        XCTAssertEqual(second.raw["pack"]?["name"]?.string, "After")
+        XCTAssertEqual(second.events.map(\.id), ["first"])
+        let third = try snapshot(try await c.snapshot(pack: "p1", rev: second.rev))
+        XCTAssertEqual(third.raw["pack"]?["name"]?.string, "Recovered")
+        XCTAssertEqual(third.rev, 8)
+        XCTAssertEqual(versions, [nil, "one", "two", nil])
+    }
+
 }

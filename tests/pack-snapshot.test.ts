@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import test from 'node:test'
 import { packSnapshot, type PackSnapshot } from '../runtime/pack-snapshot.ts'
+import { snapshotMain } from '../runtime/snapshot-build.ts'
+import { snapshotReader } from '../runtime/snapshot-reader.ts'
 import { Pack } from '../runtime/store.ts'
 import { forkRuntime } from './fixtures/headless.ts'
 import { tempDir } from './fixtures/pack.ts'
@@ -14,6 +16,10 @@ const unseeded = new Set<string>([
   'eventHistory',
   'orchestration',
   'taskInbox',
+  // The engine can consume the pending switch while the worker starts.
+  // The worker projection of these sections is asserted before starting it.
+  'switches',
+  'activeBackups',
   'workshop',
 ])
 
@@ -266,7 +272,23 @@ test('a Pack with rows in every snapshot section matches the contract in full, w
     pack = randomUUID(),
     p = new Pack(root, pack, 'Contract Pack')
   seed(p)
-  p.db.close()
+  const reader = snapshotReader()
+  try {
+    const result = await reader.read({
+      id: pack,
+      file: p.db.location()!,
+      full: true,
+      main: snapshotMain(p, undefined, undefined),
+      keep: [],
+    })
+    assert.equal(result.same, false)
+    if (result.same || !('value' in result)) throw Error('Expected the first build')
+    assert.equal(result.value.switches.length, 1)
+    assert.equal(Object.keys(result.value.activeBackups ?? {}).length, 1)
+  } finally {
+    await reader.stop()
+    p.db.close()
+  }
   const runtime = forkRuntime(root, {})
   t.after(async () => {
     await runtime.close()

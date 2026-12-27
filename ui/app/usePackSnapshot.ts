@@ -1,5 +1,11 @@
 import { useRef, useState } from 'react'
 import { type SnapshotTranscript, readSnapshotTranscript, restoreSnapshotTranscript } from '../snapshot-transcript'
+import {
+  readSnapshotSections,
+  restoreSnapshotSections,
+  type SectionSnapshotReply,
+  type SnapshotSectionBase,
+} from '../snapshot-sections'
 import type { PackSnapshotView } from '../../runtime/pack-snapshot'
 import { type PackHistory, mergeSnapshotHistory, retainSnapshotHistory } from '../snapshot-history'
 import { commandCenterPack } from '../../runtime/command-center-id'
@@ -16,6 +22,7 @@ export function usePackSnapshot({ shell }: { shell: ShellState }) {
   const request = useRef(0)
   const lastRev = useRef<number | undefined>(undefined)
   const transcript = useRef<SnapshotTranscript | undefined>(undefined)
+  const sectionBase = useRef<SnapshotSectionBase | undefined>(undefined)
   const rawSnapshot = useRef<PackSnapshotView | undefined>(undefined)
   const windowAt = useRef(0)
   const windowPack = useRef('')
@@ -72,17 +79,25 @@ export function usePackSnapshot({ shell }: { shell: ShellState }) {
         }
       }
       const before = transcript.current?.pack === id ? transcript.current : undefined
-      s = await api.command('snapshot', {
+      const sections = before && sectionBase.current?.pack === id ? sectionBase.current : undefined
+      const reply: SectionSnapshotReply = await api.command('snapshot', {
         pack: id,
         history: 'window',
-        rev,
+        rev: before ? rev : undefined,
         transcriptVersion: before?.version ?? null,
+        sectionVersion: sections?.version ?? null,
       })
       if (!current()) return
-      const restored = restoreSnapshotTranscript(s, before)
+      const projected = restoreSnapshotSections(reply, id, sections)
+      const restored = projected && restoreSnapshotTranscript(projected, before)
       if (restored) s = restored
       else {
-        s = await api.command('snapshot', { pack: id, history: 'window', transcriptVersion: null })
+        s = await api.command('snapshot', {
+          pack: id,
+          history: 'window',
+          transcriptVersion: null,
+          sectionVersion: null,
+        })
         if (!current()) return
       }
       if (s.deploymentMaintenance === true) {
@@ -132,6 +147,7 @@ export function usePackSnapshot({ shell }: { shell: ShellState }) {
       if (s.unchanged === true) return
       lastRev.current = s.rev
       transcript.current = readSnapshotTranscript(s)
+      sectionBase.current = readSnapshotSections(s, id)
       const history = packHistory(id)
       retainSnapshotHistory(history, rawSnapshot.current, s)
       rawSnapshot.current = s

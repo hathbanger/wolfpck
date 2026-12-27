@@ -3,11 +3,8 @@ import { summarizeAlphaResults } from './owner-summary.ts'
 import type { PageQuestion } from './page-interactions.ts'
 import { tickRooms } from './watering-queue.ts'
 import { tickFollowUps } from './watering-followups.ts'
-import { activeBackups, recoveryPolicies } from './subscription-recovery.ts'
-import { modelPlacementPolicies, modelPlacementReceipts } from './model-placement.ts'
 import { CommandCenterCosts } from './command-center-cost.ts'
 import { CommandCenterWork } from './command-center-work.ts'
-import { councilSeriesSettings } from './council-settings.ts'
 import { commandCenterPack } from './command-center-id.ts'
 import { commandNames } from './command-surface.ts'
 import { commandHandler, type RuntimeContext } from './commands/index.ts'
@@ -17,19 +14,16 @@ import { chiefNotifications } from './chief-notifications.ts'
 import { reportNotifications } from './report-notifications.ts'
 import { answerNotifications } from './answer-notifications.ts'
 import { chiefChat, linkCommandCenter, syncAlphaReceipts, syncChiefReceipts } from './command-center.ts'
-import { activityTranscript, withGithubActivity } from './github-activity.ts'
-import { actionReceipts } from './orchestration-receipts.ts'
-import { conversationModes } from './conversation-profile.ts'
+import { activityTranscript, } from './github-activity.ts'
 import { syncRoutineLeadershipReports } from './routine-page-reports.ts'
 import { dispatchPlan } from './page-work.ts'
 import { recordPublicTaskUpdate, recordThought, taskFeedActivity, taskFeedHistory } from './task-trace.ts'
-import { quietWatchCheck } from './task-visibility.ts'
 import {liveMessageView} from './live-messages.ts'
 import {syncExistingConversationLiveMessages} from './conversation-work.ts'
-import {recoverIssueBuildWorkflow,retireLegacyIssueBuilders,serialIssueBatchView,syncExistingIssueBatchLiveMessages} from './issue-batches.ts'
-import {packResidentState,provisionPackResident,scanPackResident} from './pack-resident.ts'
+import {recoverIssueBuildWorkflow,retireLegacyIssueBuilders,syncExistingIssueBatchLiveMessages} from './issue-batches.ts'
+import {provisionPackResident,scanPackResident} from './pack-resident.ts'
 import {conversationModelSettings, FastConversation, warmConversationModels} from './fast-conversation.ts'
-import {conversationTasks, conversationTasksById, trackConversationWork} from './conversation-work.ts'
+import {conversationTasksById, trackConversationWork} from './conversation-work.ts'
 import { cachedIssueRemote } from './repository-issues.ts'
 import { indexFinishedGardening, dispatchLibrarySweep } from './library-garden.ts'
 import { installWorkshopBabysitting } from './workshop/miniapps.ts'
@@ -44,15 +38,14 @@ import { escalateRepeatBlocks } from './workshop/repeat-blocks.ts'
 import { buildInfo } from './version.ts'
 import { dispatchSkillScout } from './workshop/skill-scout.ts'
 import { DependencyWatches } from './workshop/dependency-watches.ts'
-import { HomebaseAudits, auditorThread, installHomebaseAuditor } from './workshop/homebase-audit.ts'
-import { installPermissionsResident, permissionsResident } from './workshop/permissions-resident.ts'
+import { HomebaseAudits, installHomebaseAuditor } from './workshop/homebase-audit.ts'
+import { installPermissionsResident, } from './workshop/permissions-resident.ts'
 import { installModelAdvisor } from './workshop/model-advisor.ts'
 import { installSteward } from './workshop/steward.ts'
 import { installReviews } from './workshop/reviews.ts'
 import { installSkillTables } from './workshop/skills.ts'
-import { workshopAlphaThread } from './workshop/alpha.ts'
 import { setOnboardingHost } from './workshop/onboarding.ts'
-import { connectWorkshop, workshopOf, workshopIdentity } from './workshop/workspace.ts'
+import { connectWorkshop, workshopOf, } from './workshop/workspace.ts'
 import { bindAppLayout } from './apps/runtime.ts'
 import { sweepDeck } from './deck.ts'
 import { noteRestart, resumeAfterRestart } from './restart-recovery.ts'
@@ -62,30 +55,22 @@ import { dispatchReleaseGoal } from './release-goals.ts'
 import { closeStaleRoutineTicks, dispatchChatRoutine } from './chat-routines.ts'
 import { loadSlackReportRecovery, slackReportIngress } from './slack-report-ingress.ts'
 import { githubRoutine } from './routine-kinds.ts'
-import { inboxUpdates, pendingNotificationItems, pendingNotifications } from './pack-inbox.ts'
-import { taskInboxView } from './task-inbox.ts'
+import { pendingNotificationItems, pendingNotifications } from './pack-inbox.ts'
 import { desktopMessages } from './desktop-messages.ts'
 import { ownerNotificationAllowed } from './notification-policy.ts'
-import { recoverWatches, resumeWatchReads, dispatchWatch, sweepPollTasks, chatMergeStatuses } from './github-watches.ts'
+import { recoverWatches, resumeWatchReads, dispatchWatch, sweepPollTasks } from './github-watches.ts'
 import { dispatchFinishSweep } from './apps/pr-finish-watch.ts'
 import {startManagement} from './management.ts'
-import { hearingSnapshot } from './council-hearing.ts'
-import { archivedGroups, onBuildProgress, groupRoomSnapshot } from './group-room.ts'
-import { recoverRoutines, dispatchRoutine, routineChatState } from './routines.ts'
-import { githubTriageReceipts } from './github-triage-actions.ts'
+import { archivedGroups, onBuildProgress, } from './group-room.ts'
+import { recoverRoutines, dispatchRoutine, } from './routines.ts'
 import { catalog as toolCatalog, toolId, type Row } from './toolkit/contracts.ts'
-import { firstAssignments } from './first-assignment.ts'
 import { TeamAudits } from './team-audit.ts'
-import {
-  storedWorkspace
-} from './pack-config.ts'
 import { queue as queueToolkitIndex } from './toolkit/sources.ts'
 import { bindDiagnostics, maintain, syncHomebase, summary as toolkitSummary } from './toolkit/host.ts'
 import { closeAllBrowsers } from './toolkit/browser.ts'
 import { retireSerena } from './toolkit/coding/serena.ts'
-import { citationSegments } from './source-context.ts'
 import { attachFiles, readAttachment } from './chat-uploads.ts'
-import { councilMurmurs, councilSittings, councilStreams } from './council.ts'
+import { councilSittings, } from './council.ts'
 import { randomUUID as uuid } from 'node:crypto'
 import type { SQLInputValue } from 'node:sqlite'
 import {
@@ -114,14 +99,17 @@ import { claudeCodeModels } from './claude-code.ts'
 import { installedAntigravity } from './antigravity.ts'
 import { accountModels, guardedCodexVersion } from './codex-account.ts'
 import { forkHost, type Host } from './host.ts'
-import { packRevisions, snapshotCache } from './pack-revisions.ts'
-import { syncKeys, syncSeq } from './sync-feed.ts'
+import { packRevisions, paceSnapshotFallback, snapshotCache } from './pack-revisions.ts'
+import { snapshotReader } from './snapshot-reader.ts'
+import type { SnapshotJob } from './snapshot-worker.ts'
+import { syncKeys, } from './sync-feed.ts'
 import { snapshotEvents } from './snapshot-events.ts'
-import type { PackHistoryPage, PackSnapshot, PackSyncDelta, SnapshotCard, SnapshotConversationTurn, SnapshotEvent, SnapshotRoot, SnapshotTask } from './pack-snapshot.ts'
+import type { PackHistoryPage, PackSnapshot, PackSyncDelta, SnapshotCard, SnapshotConversationTurn, SnapshotEvent, } from './pack-snapshot.ts'
 import { volatileGeneration } from './volatile-state.ts'
 import { RuntimeChildren } from './runtime-children.ts'
 import { extensionWorkers, loadExtensions, refreshExtensions } from './extensions/registry.ts'
 import { sweepProcesses, trackProcessGroups } from './process-hygiene.ts'
+import { allTasks, buildPackSnapshot as buildSnapshot, referencedTasks, snapshotEventRows, snapshotMain, snapshotWindow, visibleEvent, workshopNews } from './snapshot-build.ts'
 // Keep the existing command implementation at its original indentation so this
 // lifecycle change does not obscure the commands in a whitespace-only diff.
 export async function startRuntime(base: string, host: Host, onChildExit?: (code: number | null) => void,
@@ -159,8 +147,25 @@ const revisions = packRevisions({
 })
 const projectSnapshotEvents = snapshotEvents<Pack>()
 const projectFullEvents = snapshotEvents<Pack>()
-const snapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p), { trustMs: Number(process.env.WOLFPACK_SNAPSHOT_TRUST_MS ?? 10_000) })
-const fullSnapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p, true))
+const reader = snapshotReader()
+const fallbackCounts: Record<string, number> = Object.create(null)
+const remoteSnapshot = (full: boolean) => ({
+  prepare: (p: Pack) => snapshotMain(p, workshop, commandCenter),
+  build: (p: Pack, main: SnapshotJob['main'], keep: string[], previous?: SnapshotJob['previous']) => {
+    const file = p.db.location()
+    if (!file) throw Error('Snapshot worker needs a file-backed Pack')
+    return reader.read({ id: p.id, file, full, main, keep, previous })
+  },
+  onFallback: (error: unknown) => {
+    const reason = error instanceof Error ? error.message : 'Snapshot worker failed'
+    const count = fallbackCounts[reason] = (fallbackCounts[reason] ?? 0) + 1
+    if (count === 1) console.error('Snapshot worker fallback:', reason)
+  },
+})
+const snapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p), {
+  trustMs: Number(process.env.WOLFPACK_SNAPSHOT_TRUST_MS ?? 10_000), remote: remoteSnapshot(false),
+})
+const fullSnapshots = snapshotCache(revisions, (p: Pack) => buildPackSnapshot(p, true), { remote: remoteSnapshot(true) })
 const fullAtRev = new WeakMap<object, { rev: number; value: PackSnapshot & { rev: number } }>()
 const listCache = new WeakMap<object, PackSnapshot & { history: 'list' }>()
 const settledWork = new Set(['completed', 'cancelled', 'failed', 'interrupted', 'blocked'])
@@ -185,8 +190,28 @@ function listSnapshot(window: PackSnapshot): PackSnapshot & { history: 'list' } 
   listCache.set(window, value)
   return value
 }
-function fullSnapshot(p: Pack, rev: number): PackSnapshot & { rev: number } {
-  const full = fullSnapshots.get(p)
+async function fullSnapshot(p: Pack, rev: number): Promise<PackSnapshot & { rev: number }> {
+  let full: PackSnapshot & { rev: number }
+  for (let attempt = 0; ; attempt++) {
+    if (attempt === 2) {
+      // Make progress on a continuously changing Pack without publishing a
+      // legacy full response paired with an older window revision.
+      const fresh = await paceSnapshotFallback(() => {
+        if (!packs.has(p)) throw Error('Pack is no longer open')
+        return {
+          rev: (snapshots.get(p) as PackSnapshot & { rev: number }).rev,
+          full: fullSnapshots.get(p) as PackSnapshot & { rev: number },
+        }
+      })
+      rev = fresh.rev
+      full = fresh.full
+      break
+    }
+    full = await refreshingFull.read(p) as PackSnapshot & { rev: number }
+    const current = await refreshing.read(p, rev)
+    if (current.rev === rev) break
+    rev = current.rev
+  }
   const hit = fullAtRev.get(full)
   if (hit?.rev === rev) return hit.value
   const value = { ...full as PackSnapshot, rev }
@@ -201,9 +226,15 @@ const refreshing = snapshots.schedule({
   onError: e => console.error('Snapshot refresh failed:', e instanceof Error ? e.message : e),
   onWarm: p => { void remotes.warm(p) },
 })
+const refreshingFull = fullSnapshots.schedule({
+  isOpen: p => packs.has(p),
+  publish: () => {},
+  onError: () => {},
+  onWarm: () => {},
+})
 const snapshotLog = setInterval(() => {
   const c = snapshots.counts(), sent = snapshots.changed()
-  if (c.built + c.cache_hit + c.unchanged + c.projection_hit + c.projection_read || Object.keys(sent).length) console.error('Snapshots:', JSON.stringify({ ...c, changed: sent, moved: revisions.published(), causes: revisions.causes(), wasted: snapshots.wasted() }))
+  if (c.built + c.cache_hit + c.unchanged + c.projection_hit + c.projection_read || Object.keys(sent).length) console.error('Snapshots:', JSON.stringify({ ...c, changed: sent, moved: revisions.published(), causes: revisions.causes(), wasted: snapshots.wasted(), workerFallbacks: fallbackCounts }))
 }, 60_000)
 snapshotLog.unref()
 let sweeping = false
@@ -447,99 +478,15 @@ function saveInitialToolAccess(p: Pack, member: string, excluded: unknown, deskt
 // A GitHub watch poll that is queued, running, or finished without posting anything. Polls are most of a busy
 // Pack's tasks and change several times a minute; one that replies, errors or stops shows in the snapshot.
 
-function workshopNews(w: Pack): number {
-  return w.one('select count(*) n from workshop_inbox_updates n left join inbox_reviewed r on r.event=n.event where r.event is null and not exists(select 1 from hidden_messages h where h.event=n.event)').n
-}
-
 type Stored<T, K extends keyof T> = Omit<T, K> & Record<K, string>
-type StoredSnapshotEvent = Stored<SnapshotEvent, 'body'>
 type StoredCard = Stored<SnapshotCard, 'scope'>
 type StoredTurn = Stored<SnapshotConversationTurn, 'diagnostics'>
-type StoredOperation = Stored<PackSnapshot['operations'][number], 'args'>
-type StoredAssessment = Stored<PackSnapshot['councilAssessments'][number], 'body'>
 const rows = <T = Row>(p: Pack, query: string, ...args: SQLInputValue[]) => p.rows(query, ...args) as T[]
 
-const snapshotWindow = 60
-const finishedTask = "('completed','cancelled','failed')"
-const visibleEvent = `(not exists(select 1 from issue_build_chat b where b.task=e.task) and not exists(select 1 from issue_build_tasks b where b.task=e.task)
-  or (e.kind in ('card','text') and json_extract(e.body,'$.routedBuildQuestion')=1))
-  and (json_extract(e.body,'$.pair') is null or json_extract(e.body,'$.pair') in (select id from active_threads))`
-const recentEvents = `select seq,thread,n from (select e.rowid seq,e.thread,row_number() over (partition by e.thread order by e.rowid desc) n
-  from events e where e.thread in (select id from active_threads)) where n<=${snapshotWindow * 3 + 1}`
-const pinnedEvents = `select e.rowid seq from events e where e.id in (select value from json_each(?))
-  union select e.rowid from tasks t join events e on e.task=t.id and e.kind in ('card','approval','report') where t.state not in ${finishedTask}
-  union select e.rowid from teammate_preferences x join events e on e.id=x.source
-  union select e.rowid from owner_relays x join events e on e.id=x.source
-  union select e.rowid from profile_facts x join events e on e.id=x.source`
-
-function eventWindow(p: Pack, inbox: string[]) {
-  const recent = p.rows(recentEvents)
-  const crowded = new Set(recent.filter(row => row.n > snapshotWindow * 3).map(row => row.thread))
-  const candidates = JSON.stringify(recent.filter(row => row.n <= snapshotWindow * 3).map(row => row.seq))
-  const threads = new Map<string, Row[]>()
-  const visible = p.rows(`select e.rowid seq,e.thread,e.id from events e where e.rowid in (select value from json_each(?)) and ${visibleEvent} order by e.rowid desc`, candidates)
-  for (const row of visible) {
-    const rows = threads.get(row.thread) ?? []
-    rows.push(row)
-    threads.set(row.thread, rows)
-  }
-  const seqs = p.rows(pinnedEvents, JSON.stringify(inbox)).map(row => row.seq as number)
-  const cursors: Record<string, string> = {}
-  for (const [thread, rows] of threads) {
-    const shown = rows.slice(0, snapshotWindow)
-    seqs.push(...shown.map(row => row.seq))
-    if (rows.length > snapshotWindow || crowded.has(thread)) cursors[thread] = shown.at(-1)!.id
-  }
-  return { seqs, cursors }
-}
-
-function snapshotEventRows(p: Pack, scope: string, ...params: SQLInputValue[]) {
-  return rows<StoredSnapshotEvent>(p,
-    `select e.*,exists(select 1 from segments s join tasks t on t.id=s.task where ${citationSegments}) hasSources,exists(select 1 from hidden_messages hm where hm.event=e.id) as hidden,exists(select 1 from relay_decisions rd where rd.source=e.id) as relay_recorded,(select topic from teammate_preferences where source=e.id) as teammate_topic,(select group_concat(field, ', ' order by field) from profile_facts where source=e.id) as profile_field,
-          exists(select 1 from github_watch_checks poll where poll.task=e.task) as watch_observation,
-          case when e.kind='error' then (
-            select json_extract(r.operation,'$.action') || coalesce(
-              ' · ' || case json_extract(w.snapshot,'$.kind') when 'pull_request' then 'PR #' else 'Issue #' end || w.number,'')
-            from app_requests r left join watch_details d on 'github:'||d.provider_id=json_extract(r.operation,'$.id')
-            left join github_watches w on w.id=d.watch or 'watch:'||w.id=json_extract(r.operation,'$.id')
-            where r.task=e.task and r.thread=e.thread and r.app in ('babysitting','pr-desk') limit 1
-          ) end as watch_action,c.result as sent_task,l.label as relay_label,a.name as relay_audience from events e left join owner_relays l on l.source=e.id left join agents a on a.id=l.audience join active_threads h on h.id=e.thread left join commands c on c.id=e.id
-    where ${visibleEvent} and ${scope} order by e.rowid`,
-    ...params,
-  )
-}
-
-function referencedTasks(p: Pack, events: Row[], open: boolean) {
-  const ids = JSON.stringify([...new Set(events.map(event => event.task).filter(Boolean))])
-  const tasks = rows<SnapshotTask>(p,
-    `select t.*${p === workshop ? ',exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview' : ''} from tasks t
-    where t.thread in (select id from active_threads) and not ${quietWatchCheck}
-    and (${open ? `t.state not in ${finishedTask} or ` : ''}t.id in (select value from json_each(?1))
-      or t.id in (select parent from tasks where id in (select value from json_each(?1)))
-      or t.id in (select continuation from consultations where child in (select value from json_each(?1)))
-      or t.id in (select child from consultations where continuation in (select value from json_each(?1))))
-    order by t.rowid`,
-    ids,
-  )
-  const roots = rows<SnapshotRoot>(p, 'select * from roots where id in (select value from json_each(?))', JSON.stringify([...new Set(tasks.map(task => task.root))]))
-  return { tasks, roots }
-}
-
-function allTasks(p: Pack) {
-  const tasks = rows<SnapshotTask>(p,
-    p === workshop
-      ? `select t.*,exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`
-      : `select * from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`,
-  )
-  const roots = rows<SnapshotRoot>(p,
-    `select * from roots where id in (select t.root from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck})`,
-  )
-  return { tasks, roots }
-}
 
 function taskHistory(p: Pack) {
   return {
-    ...allTasks(p),
+    ...allTasks(p, p === workshop),
     replied: p.rows("select distinct e.task,e.author from events e join agents a on a.id=e.author where e.kind='text' and e.task is not null")
       .map(row => row.task + '/' + row.author),
   }
@@ -580,7 +527,7 @@ function syncChanges(p: Pack, a: Record<string, any>): PackSyncDelta {
   const eventRows = eventIds.length ? snapshotEventRows(p, `e.id in (select value from json_each(?)) and ${visibleEvent}`, JSON.stringify(eventIds)) : []
   const events = live(eventRows.map(row => ({ ...row, body: JSON.parse(row.body) })))
   const present = new Set(p.rows('select id from events where id in (select value from json_each(?))', JSON.stringify(eventIds)).map(row => row.id))
-  const work = referencedTasks(p, (keys.task ?? []).map(task => ({ task })), false)
+  const work = referencedTasks(p, (keys.task ?? []).map(task => ({ task })), false, p === workshop)
   const cards = (keys.card ?? []).length ? rows<StoredCard>(p, 'select * from cards where id in (select value from json_each(?)) and task in (select id from tasks where thread in (select id from active_threads))', JSON.stringify(keys.card))
     .map(c => ({ ...c, scope: JSON.parse(c.scope), answer: c.answer ? JSON.parse(c.answer) : null })) : []
   const turns = (keys.turn ?? []).length ? rows<StoredTurn>(p, 'select id,thread,member,state,queued,diagnostics from conversation_turns where id in (select value from json_each(?))', JSON.stringify(keys.turn))
@@ -616,149 +563,14 @@ function threadHistory(p: Pack, a: Record<string, any>): PackHistoryPage {
   const ids = eventRows.map(row => row.id)
   const older = eventRows.length > 0 && !!p.rows(`select 1 from events e where e.thread=? and e.rowid<? and ${visibleEvent} limit 1`, thread, lowest).length
   return {
-    thread, events, ...referencedTasks(p, events, false),
+    thread, events, ...referencedTasks(p, events, false, p === workshop),
     liveMessages: liveMessageView(p, ids, null),
     historyBefore: older ? eventRows[0].id : null,
   }
 }
 
 function buildPackSnapshot(p: Pack, full = false): PackSnapshot {
-    const councils = councilSittings(p)
-    const archivedCouncils = councilSittings(p,'archived')
-    const removedGroups = archivedGroups(p)
-    const archivedThreads = new Set([...archivedCouncils.map(sitting=>sitting.id),...removedGroups.map(group=>group.id)])
-    const updates = inboxUpdates(p)
-    const window = full ? undefined : eventWindow(p, updates.map(update => update.id))
-    const events = window
-      ? projectSnapshotEvents(p, snapshotEventRows(p, 'e.rowid in (select value from json_each(?))', JSON.stringify(window.seqs)), archivedThreads)
-      : projectFullEvents(p, snapshotEventRows(p, '1'), archivedThreads)
-    const work = window ? referencedTasks(p, events, true) : allTasks(p)
-    const cursors = window?.cursors ?? {}
-    const since = Object.fromEntries(events.filter(event => cursors[event.thread] === event.id).map(event => [event.thread, event.at]))
-    return withGithubActivity({
-      workshopNews: workshop ? workshopNews(workshop) : 0,
-      resident: packResidentState(p),
-      serialIssues: serialIssueBatchView(p),
-      liveMessages: window ? liveMessageView(p, events.map(event => event.id), since) : liveMessageView(p),
-      workshop: workshopOf(p) === p ? {...workshopIdentity(p), auditor:auditorThread(p), alpha:workshopAlphaThread(p), permissions:permissionsResident(p)} : null,
-      sidebarOrder: JSON.parse(p.rows("select value from owner_inputs where key='sidebar-agent-order'")[0]?.value ?? '[]'),
-      nextPortraitIndex: p.one('select coalesce(max(rowid),0) n from agents').n,
-      lastAgentModel: JSON.parse(p.rows('select binding from roster_agents order by portrait_index desc limit 1')[0]?.binding || 'null'),
-      inboxUpdates: updates,
-      pendingNotificationItems: pendingNotificationItems(p),
-      taskInbox: taskInboxView(p),
-      issueBatchTasks: rows(p, "select b.task from issue_batches b join tasks t on t.id=b.task where t.state='waiting_for_teammate'").map(row=>row.task),
-      firstAssignments: firstAssignments(p),
-      routineChat: routineChatState(p),
-      githubTriage: githubTriageReceipts(p) as PackSnapshot['githubTriage'],
-      chatMergeStatuses: chatMergeStatuses(p),
-      orchestration: actionReceipts(p),
-      consultations: rows(p, 
-        `select c.*,t.owner member,exists(select 1 from background_assignments b where b.child=c.child) background,
-        (select invocation from goal_consultations g where g.child=c.child) invocation from consultations c join tasks t on t.id=c.child join active_threads h on h.id=t.thread
-        union all select c.child,c.request,c.continuation,null,null,coalesce(c.unavailable,'Agent removed'),child.owner,exists(select 1 from background_assignments b where b.child=c.child),
-        (select invocation from goal_consultations g where g.child=c.child) from consultations c
-        join tasks parent on parent.id=c.continuation join active_threads h on h.id=parent.thread
-        join tasks child on child.id=c.child where child.thread not in (select id from active_threads) and exists(select 1 from consultations sibling where sibling.continuation=c.continuation and sibling.child!=c.child)`,
-      ),
-      reports: rows(p, 
-        "select * from reports r where not exists(select 1 from consultations c where c.child=r.task) and exists(select 1 from events e where e.kind='report' and e.thread in (select id from active_threads) and json_extract(e.body,'$.id')=r.id)",
-      ),
-      switches: rows(p, 
-        'select * from switches where thread in (select id from active_threads)',
-      ),
-      groups: rows<PackSnapshot['groups'][number]>(p, 
-        `select g.*,coalesce(n.title,'') title from groups g left join group_titles n on n.thread=g.id where g.id in (select id from active_threads)`,
-      ).filter(group=>!archivedThreads.has(group.id)),
-      archivedGroups: removedGroups,
-      councils,
-      archivedCouncils,
-      councilSettings: Object.fromEntries([...new Set(councils.map(sitting=>sitting.series))]
-        .map(series=>[series,councilSeriesSettings(p,series)])),
-      councilIssueOutputs: rows(p, 'select * from council_issue_outputs order by rowid'),
-      councilMembers: rows(p, 
-        'select council,id,kind,name,lens,chair,decider from council_members where council in (select id from active_threads) order by chair desc,rowid',
-      ),
-      councilMurmurs: councilMurmurs(p),
-      councilStreams: councilStreams(p),
-      ...hearingSnapshot(p),
-      ...groupRoomSnapshot(p),
-      councilPosts: rows(p, 'select session,member,text,at from council_posts order by at,rowid'),
-      councilTemperatures: rows(p, 'select session,member,value,note,at from council_temperatures order by at,rowid'),
-      councilPositions: rows(p, 'select session,member,target,finding,position,reason from council_positions order by at,rowid'),
-      councilSessions: rows(p, 
-        "select id,council,objective,case when phase='assessing' and exists(select 1 from council_debates d where d.session=council_sessions.id) then 'debating' else phase end phase,(select round from council_debates d where d.session=council_sessions.id) round,(select rounds from council_debates d where d.session=council_sessions.id) rounds,opened from council_sessions where council in (select id from active_threads) order by opened,rowid",
-      ),
-      councilTurns: rows(p, 
-        'select c.session,c.member,c.kind,t.state from council_turns c join tasks t on t.id=c.task where c.attempt=(select max(attempt) from council_turns x where x.session=c.session and x.member=c.member and x.kind=c.kind)',
-      ),
-      councilAssessments: rows<StoredAssessment>(p, 'select session,member,stance,body from council_assessments')
-        .map((a) => ({ ...a, body: JSON.parse(a.body) })),
-      councilReports: rows(p, 
-        'select id,session,version,markdown,at from council_reports order by at,rowid',
-      ),
-      councilBriefs: rows(p, 'select report,body from council_briefs').map((b) => ({ report: b.report, ...JSON.parse(b.body) })),
-      councilArtifacts: rows(p, 
-        'select id,council,name,lines,pages,event,at from council_artifacts where council in (select id from active_threads) order by at,rowid',
-      ),
-      pack: { ...p.one('select * from pack') as Omit<PackSnapshot['pack'], 'id' | 'workspace'>, id: p.id, workspace: storedWorkspace(p) },
-      memberInstructions: rows(p, 
-        'select member,path from member_instructions order by position',
-      ),
-      agents: rows<PackSnapshot['agents'][number]>(p, 
-        "select a.id,a.name,a.avatar,a.role,a.binding,a.portrait_index,a.color,a.pattern,a.glasses,d.id denId,d.name denName,d.mission denMission,coalesce(x.specialties,'') specialties,coalesce(x.ownership,'') ownership,coalesce(x.description,'') description,coalesce(x.dayToDay,'') dayToDay,(select id from private_revisions r where r.member=a.id order by r.rowid desc limit 1) memory_version,(select id from working_revisions w where w.member=a.id order by rowid desc limit 1) working_version from roster_agents a left join teammate_profiles x on x.member=a.id left join den_members dm on dm.member=a.id left join dens d on d.id=dm.den order by a.portrait_index",
-      ).map(agent=>p===commandCenter && agent.id===chiefChat(p)?.member ? {...agent,chief:true} : agent),
-      removed: rows(p, 
-        'select a.id,a.name,a.role,a.avatar,a.color,a.pattern,a.glasses,a.rowid-1 as portrait_index,m.removed_at from removed_members m join agents a on a.id=m.member order by m.removed_at desc',
-      ),
-      threads: rows<PackSnapshot['threads'][number]>(p, `select h.id,h.owner,h.peer,h.root,h.binding,
-        case when s.thread is not null then 'slack' end surface
-        from threads h left join slack_conversations s on s.thread=h.id
-        where h.id in (select id from active_threads) order by h.rowid`).filter(thread=>!archivedThreads.has(thread.id)),
-      messageReactions: rows(p, 'select r.event,r.emoji,r.device from message_reactions r join events e on e.id=r.event join active_threads h on h.id=e.thread order by r.event,r.emoji,r.device'),
-      hiddenEvents: rows(p, 'select m.event from hidden_messages m join events e on e.id=m.event join active_threads h on h.id=e.thread').map(row => row.event),
-      events,
-      eventHistory: cursors,
-      syncSeq: syncSeq(p),
-      conversationWork: conversationTasks(p).filter(task=>!archivedThreads.has(task.thread)),
-      groupRecipients: true,
-      agentMentions: true,
-      designReviewImports: true,
-      groupNames: true,
-      conversationModels: conversationModelSettings(p),
-      subscriptionRecovery: recoveryPolicies(p),
-      activeBackups: activeBackups(p),
-      modelPlacement: modelPlacementPolicies(p),
-      modelPlacementReceipts: modelPlacementReceipts(p),
-      conversationModes: conversationModes(p),
-      conversationTurns: rows<StoredTurn>(p, `select id,thread,member,state,queued,diagnostics from conversation_turns
-        where state!='completed' or id in (select id from conversation_turns order by rowid desc limit 100)
-        order by rowid desc`).map(row=>({...row,diagnostics:JSON.parse(row.diagnostics ?? 'null')})),
-      tasks: work.tasks.filter(task=>!archivedThreads.has(task.thread)),
-      roots: work.roots,
-      outbox: rows(p, 'select id,state,tries from outbox'),
-      operations: rows<StoredOperation>(p, 
-          'select * from operations where task in (select id from tasks where thread in (select id from active_threads))',
-        )
-        .map((o) => {
-          const args = JSON.parse(o.args)
-          if (o.kind !== 'team.assignment') return { ...o, args }
-          const { member, question, criteria, homebase, child, decision } = args
-          const rule = !!p.rows('select 1 from assignment_approval_rules where operation=?', o.id).length
-          return { ...o, args: { member, question, criteria, homebase, child, decision, rule } }
-        }),
-      cards: rows<StoredCard>(p, 
-          'select * from cards where task in (select id from tasks where thread in (select id from active_threads))',
-        )
-        .map((c) => ({
-          ...c,
-          scope: JSON.parse(c.scope),
-          answer: c.answer ? JSON.parse(c.answer) : null,
-        })),
-      grants: rows(p, 
-        'select * from grants where member in (select id from active_agents)',
-      ),
-    })
+  return buildSnapshot(p, full, snapshotMain(p, workshop, commandCenter), full ? projectFullEvents : projectSnapshotEvents)
 }
 
 const slackWorkspace = z.string().regex(/^T[A-Z0-9]+$/)
@@ -1005,6 +817,7 @@ const indexTimer = setInterval(() => {
 }, 1500)
 async function shutdown() {
   refreshing.stop()
+  refreshingFull.stop()
   dependencyWatches.stop()
   revisions.stop()
   clearInterval(snapshotLog)
@@ -1020,7 +833,7 @@ async function shutdown() {
     noteRestart(p)
     engine.stop(p)
   }
-  await Promise.allSettled([children.close(), closeAllBrowsers(), ...[...packs].map(p => retireSerena(p.id))])
+  await Promise.allSettled([reader.stop(), children.close(), closeAllBrowsers(), ...[...packs].map(p => retireSerena(p.id))])
 }
 host.onShutdown(shutdown)
 host.ready()

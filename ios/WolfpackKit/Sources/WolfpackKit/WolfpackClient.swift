@@ -86,6 +86,8 @@ public actor WolfpackClient {
     private var shareGeneration = UUID()
     private var shareConfiguring = false
     private var windows: [String: SnapshotWindow] = [:]
+    private var snapshotSectionBases: [String: SnapshotSectionBase] = [:]
+    private var snapshotRequests: [String: UUID] = [:]
     private var windowFetchedAt: [String: Date] = [:]
     static let windowRefreshInterval: TimeInterval = 10
     private struct HandoffKey: Hashable {
@@ -114,6 +116,8 @@ public actor WolfpackClient {
 
     public func signOut() {
         windows = [:]
+        snapshotSectionBases = [:]
+        snapshotRequests = [:]
         windowFetchedAt = [:]
         olderByPack = [:]
         workshopRequests = [:]
@@ -874,13 +878,32 @@ public actor WolfpackClient {
 
     /// Pass the last rev you rendered; the server answers `.unchanged` when nothing moved.
     public func snapshot(pack: String, rev: Int? = nil) async throws -> SnapshotResult {
-        if rev != nil, let synced = await syncWindow(pack: pack) { return synced }
-        var args: [String: JSONValue] = ["pack": .string(pack), "history": .string("window")]
-        if let rev { args["rev"] = .number(Double(rev)) }
+        let request = UUID()
+        snapshotRequests[pack] = request
+        if rev != nil, let synced = await syncWindow(pack: pack, request: request) { return synced }
+        guard snapshotRequests[pack] == request else { return .unchanged(rev: windows[pack]?.snapshot.rev ?? 0) }
+        let base = snapshotSectionBases[pack]
+        var args: [String: JSONValue] = ["pack": .string(pack), "history": .string("window"),
+                                         "sectionVersion": base.map { .string($0.version) } ?? .null]
+        if let rev, base?.snapshot.rev == rev { args["rev"] = .number(Double(rev)) }
         let data = try await commandData("snapshot", args, timeout: 15)
-        let result = try await Self.decodeSnapshot(data)
+        let decoded = try await Self.decodeSectionSnapshot(data, pack: pack, base: base)
+        guard snapshotRequests[pack] == request else { return .unchanged(rev: windows[pack]?.snapshot.rev ?? 0) }
+        let result: SnapshotResult
+        if let decoded { result = decoded }
+        else {
+            args["sectionVersion"] = .null
+            args["rev"] = nil
+            let fresh = try await commandData("snapshot", args, timeout: 15)
+            guard let full = try await Self.decodeSectionSnapshot(fresh, pack: pack, base: nil) else {
+                throw URLError(.cannotParseResponse)
+            }
+            result = full
+        }
+        guard snapshotRequests[pack] == request else { return .unchanged(rev: windows[pack]?.snapshot.rev ?? 0) }
         windowFetchedAt[pack] = Date()
         guard case .snapshot(let value) = result else { return result }
+        snapshotSectionBases[pack] = SnapshotSectionBase(snapshot: value, pack: pack)
         let next = SnapshotWindow(snapshot: value)
         if let previous = windows[pack] {
             olderByPack[pack] = SnapshotHistory.retain(olderByPack[pack] ?? [:], previous: previous, next: next)
@@ -889,18 +912,22 @@ public actor WolfpackClient {
         return .snapshot(SnapshotHistory.merge(next, older: olderByPack[pack] ?? [:]))
     }
 
-    private func syncWindow(pack: String) async -> SnapshotResult? {
+    private func syncWindow(pack: String, request: UUID) async -> SnapshotResult? {
         guard let window = windows[pack], let seq = SyncFeed.seq(of: window.snapshot),
               let fetched = windowFetchedAt[pack], Date().timeIntervalSince(fetched) < Self.windowRefreshInterval,
               let data = try? await commandData("sync", ["pack": .string(pack), "since": .number(seq)], timeout: 8),
               let delta = try? await Self.decodeSync(data),
-              let current = windows[pack], SyncFeed.seq(of: current.snapshot) == seq else { return nil }
+              snapshotRequests[pack] == request, let current = windows[pack], SyncFeed.seq(of: current.snapshot) == seq else { return nil }
         var older = olderByPack[pack] ?? [:]
         guard let next = SyncFeed.apply(delta, to: current, older: &older) else { return nil }
         windows[pack] = next
         olderByPack[pack] = older
         if delta.isEmpty { return .unchanged(rev: next.snapshot.rev) }
         return .snapshot(SnapshotHistory.merge(next, older: older))
+    }
+
+    private nonisolated static func decodeSectionSnapshot(_ data: Data, pack: String, base: SnapshotSectionBase?) async throws -> SnapshotResult? {
+        try SnapshotHistory.sectionSnapshot(from: data, pack: pack, base: base)
     }
 
     private nonisolated static func decodeSync(_ data: Data) async throws -> SyncDelta {

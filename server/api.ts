@@ -1,4 +1,5 @@
 import { snapshotTranscripts } from './snapshot-transcript.ts'
+import { snapshotSections } from './snapshot-sections.ts'
 import type { iosPush } from './apns.ts'
 import { buildInfo } from '../runtime/version.ts'
 import { snapshotStats } from '../runtime/pack-revisions.ts'
@@ -68,6 +69,7 @@ export function requestSource(req: Req) {
 
 export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[] = [], admin: Route[] = []): Route[] {
   const transcripts = snapshotTranscripts()
+  const sections = snapshotSections()
   const deny = (status: number, error: string): never => {
     log('auth.failed', { status })
     throw new HttpError(status, error)
@@ -238,6 +240,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         const attachmentSession = action === 'attachFiles' || action === 'attachmentSendStatus' ? device.id : undefined
         const run = () => (remote ? withRemotePaths(d.browseRoots?.() ?? [], () => d.command(action, input)) : d.command(action, input, attachmentSession))
         const execute = () => action === 'setMessageReaction' ? withMessageReactionActor(device.id, run) : run()
+        const sectionRequest = action === 'snapshot' ? sections.prepare(input, JSON.stringify([device.id, device.role])) : undefined
         if (action === 'snapshot') transcripts.prepare(input)
         const result = await (d.telemetry ? d.telemetry.timed('wolfpack.command.duration', { action }, execute, 'command ' + action) : execute())
         d.frames?.changed(action, input)
@@ -245,8 +248,8 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         if (action === 'messageVisibility') d.events.externalChanged(true)
         if (write) audited(device, 'command', { action, ok: true })
         if (action === 'snapshot') {
-          const full = input.transcriptVersion === undefined && !!result && typeof result === 'object' && !('unchanged' in result)
-          const body = () => ({ result: transcripts.project(messageReactionSnapshot(result, device.id), input.transcriptVersion) })
+          const full = !sectionRequest && input.transcriptVersion === undefined && !!result && typeof result === 'object' && !('unchanged' in result)
+          const body = () => ({ result: sections.project(transcripts.project(messageReactionSnapshot(result, device.id), input.transcriptVersion), sectionRequest) })
           return await compressedJson(req, res, 200, full ? body : body(), full ? { owner: result, variant: device.id } : undefined)
         }
         if (action === 'commandCenter' && input.workLibrary === true && d.pageOpens &&

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
 import { recordReads, sameAnswers, type Reads, type Recording } from './snapshot-reads.ts'
 
 type Watched = { id: string; db: DatabaseSync }
@@ -201,6 +202,7 @@ export function packRevisions<P extends Watched>(o: {
   timer.unref?.()
   return {
     current: check,
+    version: (p: P) => mark(p).read(),
     learn,
     poll,
     published: () => Object.fromEntries(counts),
@@ -226,10 +228,41 @@ export function snapshotStats() {
   return snapshotStatsOf?.() ?? null
 }
 
-export function snapshotCache<P extends Watched, S extends object>(revisions: { current: (p: P) => number; learn?: (p: P, reads: Reads) => boolean; writes?: (p: P) => Map<string, number>; outside?: (p: P) => number }, build: (p: P) => S, { trustMs = 10_000, now = Date.now } = {}) {
-  type Entry = { internal: number | undefined; hash: string; served: number; value: S & { rev: number } }
+// Window and full-history caches share one local lane. Leave time for I/O
+// between synchronous rebuilds even when several workers fail in a row.
+let fallbackTail: Promise<unknown> = Promise.resolve()
+let fallbackResumeAt = 0
+export function paceSnapshotFallback<T>(build: () => T): Promise<T> {
+  const next = fallbackTail.then(async () => {
+    await delay(Math.max(1, fallbackResumeAt - performance.now()))
+    const start = performance.now()
+    try {
+      return build()
+    } finally {
+      const end = performance.now()
+      fallbackResumeAt = end + Math.min(250, end - start)
+    }
+  })
+  fallbackTail = next.catch(() => {})
+  return next
+}
+
+type RemoteContent<S> = { value: S } | { patch: Partial<S>; removed: string[]; base: string }
+type RemoteSnapshot<S> = { same: true } | ({ same: false; reads: Reads; hash: string; ms: number; bytes: number; token: string } & RemoteContent<S>)
+type SnapshotRemote<P, S, M> = {
+  prepare(p: P): M
+  build(p: P, main: M, keep: string[], previous?: { token: string; moved?: string[] }): Promise<RemoteSnapshot<S>>
+  onFallback(error: unknown): void
+}
+
+export function snapshotCache<P extends Watched, S extends object, M = never>(
+  revisions: { current: (p: P) => number; version?: (p: P) => number; learn?: (p: P, reads: Reads) => boolean; writes?: (p: P) => Map<string, number>; outside?: (p: P) => number },
+  build: (p: P) => S,
+  { trustMs = 10_000, now = Date.now, remote }: { trustMs?: number; now?: () => number; remote?: SnapshotRemote<P, S, M> } = {},
+) {
+  type Entry = { internal: number | undefined; hash: string; served: number; value: S & { rev: number }; worker?: { token: string; outside: number; at: number } }
   const cache = new WeakMap<P, Entry>()
-  const counts = { unchanged: 0, cache_hit: 0, built: 0, same: 0, warmed: 0, checked: 0, missed: 0, projection_hit: 0, projection_read: 0 }
+  const counts = { unchanged: 0, cache_hit: 0, built: 0, same: 0, warmed: 0, checked: 0, missed: 0, projection_hit: 0, projection_read: 0, worker: 0, worker_retry: 0, worker_fallback: 0 }
   const changed = new Map<string, number>()
   const builds = new Map<string, { ms: number; bytes: number; at: number; count: number; totalMs: number }>()
   // What changed before each rebuild that produced the same snapshot: how often a source was involved, and how often it was the only one.
@@ -243,15 +276,19 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
   // The last revision settle announced, kept apart from the cache: a read may rebuild first, and settle still owes the event.
   const sent = new WeakMap<P, number>()
 
+  function changes(p: P) {
+    const writes = revisions.writes?.(p) ?? new Map<string, number>()
+    const before = seen.get(p)
+    const moved = [...writes].filter(([source, n]) => n !== (before?.get(source) ?? 0)).map(([source]) => source)
+    return { writes, moved, outside: revisions.outside?.(p) ?? 0 }
+  }
+
   function refresh(p: P): { entry: Entry; built: boolean } {
     let internal = revisions.current(p)
     const hit = cache.get(p)
     if (hit && hit.internal === internal) return { entry: hit, built: false }
-    const writes = revisions.writes?.(p) ?? new Map<string, number>()
-    const outside = revisions.outside?.(p) ?? 0
-    const before = seen.get(p)
+    const { writes, moved, outside } = changes(p)
     seen.set(p, writes)
-    const moved = [...writes].filter(([source, n]) => n !== (before?.get(source) ?? 0)).map(([source]) => source)
     const last = recorded.get(p)
     const same = !!hit && !!last && last.outside === outside && sameAnswers(p.db, last.recording, moved, Math.max(5, last.ms * 0.3)) === true
     // Answers that depend on the clock can drift without a write, so a snapshot is built in full at least this often while it changes.
@@ -268,15 +305,91 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
     if (revisions.learn?.(p, read.reads) && clean) internal = revisions.current(p)
     const text = JSON.stringify(read.value)
     const hash = createHash('sha1').update(text).digest('hex')
-    const ms = Math.round(performance.now() - started), total = builds.get(p.id)
-    builds.set(p.id, { ms, bytes: text.length, at: Date.now(), count: (total?.count ?? 0) + 1, totalMs: (total?.totalMs ?? 0) + ms })
+    const ms = Math.round(performance.now() - started)
     if (clean && read.recording) recorded.set(p, { recording: read.recording, outside, at: now(), ms })
     else recorded.delete(p)
+    return commit(p, hit, read.value, hash, ms, Buffer.byteLength(text), clean && revisions.current(p) === internal ? internal : undefined, moved, same)
+  }
+
+  async function refreshRemote(p: P, live: () => boolean): Promise<{ entry: Entry; built: boolean }> {
+    if (!remote) return refresh(p)
+    const fallback = (error: unknown) => paceSnapshotFallback(() => {
+      if (!live()) throw Error('Pack is no longer open')
+      counts.worker_fallback++
+      remote.onFallback(error)
+      return refresh(p)
+    })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!live()) throw Error('Pack is no longer open')
+      let internal = revisions.current(p)
+      const hit = cache.get(p)
+      if (hit && hit.internal === internal) return { entry: hit, built: false }
+      const version = revisions.version?.(p)
+      const { writes, moved, outside } = changes(p)
+      // Small projections which read live state or record a receipt stay on the owner thread.
+      const main = recordReads(p.db, () => remote.prepare(p))
+      if (revisions.version?.(p) !== version || revisions.current(p) !== internal) continue
+      const last = hit?.worker
+      const previous = last && {
+        token: last.token,
+        moved: last.outside === outside && now() - last.at < trustMs ? moved : undefined,
+      }
+      let result: RemoteSnapshot<S>
+      try {
+        result = await remote.build(p, main.value, [...keep], previous)
+      } catch (error) {
+        return fallback(error)
+      }
+      if (!live()) throw Error('Pack is no longer open')
+      // A completion for older data (including permissions) must not be announced as current.
+      if (revisions.current(p) !== internal) {
+        counts.worker_retry++
+        continue
+      }
+      if (result.same) {
+        if (!hit) throw Error('Snapshot worker returned no initial snapshot')
+        seen.set(p, writes)
+        counts.checked++
+        hit.internal = internal
+        return { entry: hit, built: false }
+      }
+      for (const [table, columns] of main.reads) {
+        result.reads.set(table, new Set([...(result.reads.get(table) ?? []), ...columns]))
+      }
+      if (revisions.learn?.(p, result.reads)) {
+        if (revisions.version?.(p) !== version) {
+          counts.worker_retry++
+          continue
+        }
+        internal = revisions.current(p)
+      }
+      counts.worker++
+      seen.set(p, writes)
+      recorded.delete(p)
+      let value: S
+      if ('value' in result) value = result.value
+      else {
+        if (!hit || result.base !== last?.token) throw Error('Snapshot worker returned a patch without its base')
+        value = { ...hit.value, ...result.patch }
+        for (const key of result.removed) delete (value as Record<string, unknown>)[key]
+      }
+      const answer = commit(p, hit, value, result.hash, result.ms, result.bytes, internal, moved, false)
+      answer.entry.worker = { token: result.token, outside, at: now() }
+      return answer
+    }
+    // Under sustained writes, serve the same current view as the old path rather
+    // than starve the requester or return a potentially revoked projection.
+    return fallback(Error('Pack changed during worker read'))
+  }
+
+  function commit(p: P, hit: Entry | undefined, value: S, hash: string, ms: number, bytes: number, internal: number | undefined, moved: string[], same: boolean) {
+    const total = builds.get(p.id)
+    builds.set(p.id, { ms, bytes, at: Date.now(), count: (total?.count ?? 0) + 1, totalMs: (total?.totalMs ?? 0) + ms })
     const served = !hit ? 1 : hit.hash === hash ? hit.served : hit.served + 1
-    const entry: Entry = { internal: clean && revisions.current(p) === internal ? internal : undefined, hash, served, value: { ...read.value, rev: served } }
+    const entry: Entry = { internal, hash, served, value: { ...value, rev: served } }
     cache.set(p, entry)
     counts.built++
-    if (same && hit.served !== served) counts.missed++
+    if (same && hit && hit.served !== served) counts.missed++
     if (hit && hit.served === served) {
       counts.same++
       for (const source of moved.length ? moved : ['other']) {
@@ -321,7 +434,10 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
       type Work = { warm?: boolean; settle?: boolean; read?: PromiseWithResolvers<Build> }
       const pending = new Map<P, Work>()
       let stopped = false
+      const active = new Map<P, Work>()
+      const live = (p: P) => !stopped && o.isOpen(p)
       const queue = pacer((p: P) => {
+        if (active.has(p)) return
         const work = pending.get(p)
         pending.delete(p)
         if (!o.isOpen(p)) {
@@ -330,18 +446,29 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
           return
         }
         if (!work) return
-        try {
-          const result = refresh(p)
+        active.set(p, work)
+        const resolve = (result: Build) => {
+          if (!live(p)) throw Error('Pack is no longer open')
           if (work.settle) {
             const rev = announce(p, result.entry)
             if (rev !== undefined) o.publish(p, rev)
           } else if (work.warm && result.built) counts.warmed++
           work.read?.resolve(result)
-        } catch (error) {
-          work.read?.reject(error)
-          if (work.warm || work.settle) o.onError(error)
         }
-        if (work.warm) o.onWarm(p)
+        const reject = (error: unknown) => {
+          work.read?.reject(error)
+          if (!stopped && (work.warm || work.settle)) o.onError(error)
+        }
+        const finish = () => {
+          active.delete(p)
+          if (work.warm && live(p)) o.onWarm(p)
+          if (pending.has(p) && !stopped) queue.request(p)
+        }
+        if (remote) {
+          void refreshRemote(p, () => live(p)).then(resolve).catch(reject).finally(finish)
+        } else {
+          try { resolve(refresh(p)) } catch (error) { reject(error) } finally { finish() }
+        }
       }, { restAfter: 1, ...o.pacing })
       function workFor(p: P): Work {
         const work = pending.get(p) ?? {}
@@ -361,9 +488,9 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
           if (hit && hit.internal === revisions.current(p)) return respond({ entry: hit, built: false }, known)
           // Misses join the same paced rebuild as invalidations. Only a fresh
           // hit bypasses the queue; never return stale data to satisfy a poll.
-          const work = workFor(p)
+          const work = active.get(p) ?? workFor(p)
           const read = work.read ??= Promise.withResolvers<Build>()
-          queue.request(p)
+          if (!active.has(p)) queue.request(p)
           return respond(await read.promise, known)
         },
         stop() {
@@ -371,6 +498,8 @@ export function snapshotCache<P extends Watched, S extends object>(revisions: { 
           queue.stop()
           for (const work of pending.values()) work.read?.reject(Error('Runtime is shutting down'))
           pending.clear()
+          for (const work of active.values()) work.read?.reject(Error('Runtime is shutting down'))
+          active.clear()
         },
       }
     },

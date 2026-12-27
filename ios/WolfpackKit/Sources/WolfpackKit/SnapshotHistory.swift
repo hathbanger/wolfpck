@@ -9,6 +9,17 @@ public struct ChatHistoryMatch: Decodable, Hashable, Sendable {
     public var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 
+struct SnapshotSectionBase: Sendable {
+    let version: String
+    let snapshot: PackSnapshot
+
+    init?(snapshot: PackSnapshot, pack: String) {
+        guard let version = snapshot.raw["sectionVersion"]?.string, snapshot.raw["pack"]?["id"]?.string == pack else { return nil }
+        self.version = version
+        self.snapshot = snapshot
+    }
+}
+
 struct SnapshotWindow: Sendable {
     let snapshot: PackSnapshot
     var cursors: [String: String] { snapshot.olderCursors }
@@ -50,6 +61,38 @@ enum SnapshotHistory {
         return .snapshot(PackSnapshot(rev: rev, agents: lists.agents ?? [], threads: lists.threads ?? [],
                                       events: lists.events ?? [], tasks: lists.tasks ?? [],
                                       cards: raw[.cards]?.array ?? [], raw: raw, olderCursors: cursors(in: raw)))
+    }
+
+    // Keep an exact server window, not one updated by the sync feed or older pages.
+    // Nil means the response cannot be applied to this base and needs a full retry.
+    static func sectionSnapshot(from data: Data, pack: String, base: SnapshotSectionBase?) throws -> SnapshotResult? {
+        let decoder = JSONDecoder()
+        let raw = try decoder.decode(Envelope<JSONValue>.self, from: data).result
+        guard let patch = raw["sectionPatch"] else { return try snapshot(from: data, enveloped: true) }
+        guard let base, patch["base"]?.string == base.version,
+              let version = raw["sectionVersion"]?.string,
+              let number = raw["rev"]?.number, let rev = Int(exactly: number), rev > 0,
+              case .object(let set)? = patch["set"], let remove = patch["remove"]?.array,
+              remove.allSatisfy({ $0.string != nil }),
+              case .object(var fields) = base.snapshot.raw else { return nil }
+        for (key, value) in set { fields[key] = value }
+        for key in remove.compactMap(\.string) { fields.removeValue(forKey: key) }
+        fields["rev"] = .number(number)
+        fields["sectionVersion"] = .string(version)
+        let combined = JSONValue.object(fields)
+        guard combined["pack"]?["id"]?.string == pack else { return nil }
+        let removed = Set(remove.compactMap(\.string))
+        let encoder = JSONEncoder()
+        func rows<T: Decodable>(_ key: String, _ previous: [T]) throws -> [T] {
+            if removed.contains(key) { return [] }
+            guard let changed = set[key] else { return previous }
+            return try decoder.decode([T]?.self, from: encoder.encode(changed)) ?? []
+        }
+        let previous = base.snapshot
+        return try .snapshot(PackSnapshot(rev: rev, agents: rows("agents", previous.agents),
+                                          threads: rows("threads", previous.threads), events: rows("events", previous.events),
+                                          tasks: rows("tasks", previous.tasks), cards: combined[.cards]?.array ?? [],
+                                          raw: combined, olderCursors: cursors(in: combined)))
     }
 
     static func cursors(in raw: JSONValue) -> [String: String] {

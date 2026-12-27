@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { eventHub } from '../server/events.ts'
 import type { Res } from '../server/http.ts'
+import { readSnapshotSections, restoreSnapshotSections, type SectionSnapshotReply } from '../ui/snapshot-sections.ts'
+import { readSnapshotTranscript, restoreSnapshotTranscript } from '../ui/snapshot-transcript.ts'
 import { wolfpackd } from './fixtures/wolfpackd.ts'
 
 function client() {
@@ -232,4 +234,71 @@ test('hiding a linked message invalidates external history after the command suc
     const after = await s.command('snapshot', { pack })
     assert.equal(after.events.find((e: { id: string }) => e.id === event.id)?.hidden, 1)
   } finally { await reader.cancel() }
+})
+
+
+test('shipped clients stay current and opted-in windows recover from a missed update', { timeout: 30_000 }, async (t) => {
+  const s = await wolfpackd(t)
+  const pack = await s.command<string>('createPack', { name: 'Before' })
+  const desktopHeaders = { authorization: `Bearer ${s.token}`, 'content-type': 'application/json' }
+  const issue = await fetch(s.url + '/v1/pairing-codes', { method: 'POST', headers: desktopHeaders, body: '{}' })
+  assert.equal(issue.status, 200)
+  const { code } = await issue.json()
+  const pairing = await fetch(s.url + '/v1/pair', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Fixture iPhone' }),
+  })
+  assert.equal(pairing.status, 200)
+  const phone = await pairing.json()
+  // Replay the request from the pre-change renderer and the Swift client's
+  // normal window request (the path it also uses when /sync needs a refresh).
+  const window = { pack, history: 'window' }
+  const desktop = (extra: object) => s.command<SectionSnapshotReply>('snapshot', { ...window, ...extra })
+  const ios = async (extra: object) => {
+    const response = await fetch(s.url + '/v1/command', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${phone.token}`, 'user-agent': 'Wolfpack/1 CFNetwork/1' },
+      body: JSON.stringify({ action: 'snapshot', args: { ...window, ...extra } }),
+    })
+    assert.equal(response.status, 200)
+    return (await response.json()).result as SectionSnapshotReply
+  }
+  const oldDesktop = await desktop({ transcriptVersion: null })
+  const transcript = readSnapshotTranscript(oldDesktop)!
+  const oldPhone = await ios({})
+  assert.ok(transcript)
+  assert.equal(oldPhone.pack.name, 'Before')
+  assert.equal(oldDesktop.pack.name, 'Before')
+  assert.equal(oldPhone.sectionVersion, undefined)
+
+  const first = await desktop({ sectionVersion: null })
+  const base = readSnapshotSections(first, pack)!
+  assert.ok(base)
+  const rename = (before: string, value: string) => s.command('editPack', { pack, edits: { name: { base: before, value } } })
+  await rename('Before', 'After')
+  const desktopUpdate = await desktop({ rev: oldDesktop.rev, transcriptVersion: transcript.version })
+  assert.equal(desktopUpdate.sectionPatch, undefined)
+  assert.equal(restoreSnapshotTranscript(desktopUpdate, transcript)?.pack.name, 'After')
+  const phoneUpdate = await ios({ rev: oldPhone.rev })
+  assert.equal(phoneUpdate.sectionPatch, undefined)
+  assert.equal(phoneUpdate.pack.name, 'After')
+
+  const next = await desktop({ sectionVersion: base.version, rev: first.rev })
+  assert.equal(next.sectionPatch?.base, base.version)
+  assert.equal(Object.hasOwn(next.sectionPatch!.set, 'agents'), false, 'the unchanged roster is not retransmitted')
+  assert.equal(restoreSnapshotSections(next, pack, base)?.pack.name, 'After')
+  assert.equal(restoreSnapshotSections(next, pack), undefined, 'a client without the base cannot apply the patch')
+  // Another device cannot borrow an otherwise valid base.
+  const other = await ios({ sectionVersion: base.version, rev: first.rev })
+  assert.equal(other.sectionPatch, undefined)
+  assert.equal(other.pack.name, 'After')
+  // This client does not get the next three windows; the server forgets its base.
+  let previous = 'After'
+  for (const value of ['Three', 'Four', 'Five']) {
+    await rename(previous, value)
+    await desktop({ sectionVersion: null })
+    previous = value
+  }
+  const recovered = await desktop({ sectionVersion: base.version, rev: first.rev })
+  assert.equal(recovered.sectionPatch, undefined)
+  assert.equal(restoreSnapshotSections(recovered, pack)?.pack.name, 'Five')
+  assert.ok(readSnapshotSections(recovered, pack))
 })
