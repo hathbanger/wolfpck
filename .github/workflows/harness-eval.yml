@@ -1,0 +1,49 @@
+name: Harness eval
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'runtime/agent-instructions.ts'
+      - 'runtime/prompts.ts'
+      - 'runtime/work-brief.ts'
+      - 'runtime/providers.ts'
+      - 'runtime/model-*.ts'
+      - 'runtime/toolkit/**'
+      - 'runtime/turn/**'
+      - 'scripts/harness-eval/**'
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Which set to run
+        type: choice
+        options: [change, weekly]
+        default: change
+# One run at a time. A newer change replaces one still waiting, never one running.
+concurrency:
+  group: harness-eval
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  eval:
+    # Needs the Mac that is signed in to the model providers.
+    if: ${{ vars.CI_RUNNER != '' }}
+    runs-on: ${{ vars.CI_RUNNER }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      # Codex runs need this; a fresh checkout does not have it.
+      - run: node scripts/build-codex-guard.mjs
+      # Saves to ~/.wolfpack/harness-eval and writes the comparison to the run summary.
+      - name: Run and save the eval
+        env:
+          MODE: ${{ github.event_name == 'schedule' && 'weekly' || inputs.mode || 'change' }}
+        run: npm run eval:harness -- --mode "$MODE"
