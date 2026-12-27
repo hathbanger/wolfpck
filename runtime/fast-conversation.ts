@@ -11,6 +11,7 @@ import { packResidentContext } from './pack-resident.ts'
 import { permissionWorkIntent } from './workshop/permissions-cases.ts'
 import { issueBatchRequest, issueBuildSupervisorContext, issueQueueReplyContext, issueQueueReplyGuidance } from './issue-batches.ts'
 import { parseChatMergeIntent } from './github-watches.ts'
+import { mergeScope, mergeApprovalQuestion } from './toolkit/owner-merge.ts'
 import { z } from 'zod'
 import { claudeCodeReply, isClaudeCodeModel } from './claude-code.ts'
 import { conversationAccountModels, ceremonyTurn, accountAppServerAvailable, liveConversationTurn } from './codex-account.ts'
@@ -167,7 +168,7 @@ export function acceptConversationMessage(
     options.draft ||
     forceWork ||
     asksGroupTeammate(p, thread, withoutTagMarks(text, options.mentions), options.groupRecipient) ||
-    ((parseChatMergeIntent(text) || (!options.replyTo && !options.copiedQuote && (wantsAgentCoordination(text) ||
+    ((parseChatMergeIntent(text) || (!options.replyTo && !options.copiedQuote && (mergeScope([text]) || mergeApprovalQuestion(text) || wantsAgentCoordination(text) ||
       asksTeammateToHandOn(text, p.rows('select id,name from roster_agents') as Teammate[],
         p.rows('select a.name from active_threads h join active_agents a on a.id=h.owner where h.id=?', thread)[0]?.name)))) &&
       isPersonalAgentChat(p,thread)) ||

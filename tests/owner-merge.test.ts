@@ -4,7 +4,13 @@ import test, { type TestContext } from 'node:test'
 import { mergeRequestRefusal, requestDelegatedMerge } from '../runtime/github-watches.ts'
 import type { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
-import { alreadyApprovedMerge, mergeScope, mergeTarget, ownerMerge } from '../runtime/toolkit/owner-merge.ts'
+import {
+  alreadyApprovedMerge,
+  mergeApprovalQuestion,
+  mergeScope,
+  mergeTarget,
+  ownerMerge,
+} from '../runtime/toolkit/owner-merge.ts'
 import { tempPack } from './fixtures/pack.ts'
 
 const url = (number: number) => 'https://github.com/org/repo/pull/' + number
@@ -30,7 +36,6 @@ test('asking for work to land approves the merge, in ordinary words', () => {
     'Merge #42 when ready',
     'Merge #42 once your review passes and let me know when it is live',
     'Merge #42. Ask me before you deploy.',
-    'Merge #42 after #41',
     '/goal Close all open GitHub issues one at a time with Bolt. Triage each issue, open PRs against main and merge them when the required checks and reviews pass.',
     'Get #42 in please',
     'push #42 along',
@@ -141,8 +146,70 @@ test('the approval keeps the branch, commit and pull request the owner chose', (
   assert.equal(mergeScope(['merge it']), undefined)
 })
 
+test('an order that waits for readiness at a named commit keeps that commit and asks nothing', () => {
+  const head = 'a'.repeat(40)
+  for (const text of [
+    `Merge https://github.com/example/demo/pull/238 into main when ready at ${head}.`,
+    `Merge #238 once checks pass at commit ${head}.`,
+  ]) {
+    assert.equal(mergeScope([text])?.head, head, text)
+    assert.equal(mergeApprovalQuestion(text), undefined, text)
+  }
+  for (const text of [
+    `Merge #238 at ${'b'.repeat(40)} when ready at ${head}.`,
+    `Merge #238 and #239 when ready at ${head}.`,
+    `Merge #238 when ready at ${head.slice(0, 9)}.`,
+  ])
+    assert.equal(mergeScope([text]), undefined, text)
+  for (const text of [
+    `Merge #238 when Legal clears it at ${head}.`,
+    `Merge #238. Only when ready at ${head}.`,
+    `Merge #238. Only when ready to merge at ${head}.`,
+    `Merge #238. Only when the merge is ready at ${head}.`,
+    `Merge #238. It can be merged once checks pass at ${head}.`,
+  ]) {
+    assert.equal(mergeScope([text]), undefined, text)
+    assert.match(mergeApprovalQuestion(text)!, /What must happen/, text)
+  }
+})
+
+test('a human or release-window condition never becomes merge permission, even after a comma', () => {
+  for (const text of [
+    'Merge #41 and #42 into main once their maintainer is ready',
+    'Merge #41 and #42 into main once their reviewer is done',
+    'Merge #41 and #42 into main once their release window is clear',
+    'Merge #41 and #42 into main, once their maintainer is ready',
+    'Merge #41 and #42 into main, once the reviewer is ready',
+    'Merge #41 and #42 into main, when the release window is clear',
+    'Merge #41 and #42 once their checks are reviewed',
+    'Merge #41 and #42 once their authors say the checks pass',
+    'Merge #41 and #42 once their checks pass and the release window is clear',
+    'Merge #41 and #42 once their checks pass, and the release window is clear',
+    'Merge #41 and #42 once their checks pass, the release window is clear',
+    'Merge #41 and #42 once their checks pass; and the release window is clear',
+    'Merge #41 and #42 once the checks pass, and the release window is clear',
+    'Merge #41 and #42 once its checks pass and the release window is clear',
+    'Once their checks pass, and the release window is clear, merge #41 and #42',
+    'Merge #41 and #42 once their checks pass. Only after Sam signs off.',
+    'Merge #41 and #42 once their checks pass.\nOnly after Sam signs off.',
+    'Merge #41 and #42 once the checks pass. Only after Sam signs off.',
+    'Merge #41 and #42 once the checks pass.\nOnly after Sam signs off.',
+    'Merge #41 and #42 once their team approves',
+  ]) {
+    for (const number of [41, 42]) assert.equal(covers([text], number), false, text)
+  }
+  for (const text of [
+    'Yes. Merge #41 and #42 into main once their checks pass.',
+    'Merge #41 and #42 into main, once their required checks are green',
+    'Once their checks pass, merge #41 and #42 into main.',
+    'Merge #41 and #42 once their checks pass, then tell me',
+  ])
+    assert.equal(mergeScope([text])?.savedGate, 'checks-pass', text)
+})
+
 async function chain(t: TestContext, text: string, steps = ['Land “' + text + '”', 'Review and land it']) {
   const { p } = tempPack(t)
+  p.run("update pack_workspace set repository='org/repo' where id=1")
   const member = (thread: string) =>
     p.one('select * from agents where id=(select owner from threads where id=?)', thread)
   const thread = p.agent('Anvil', 'Alpha', 'A', binding)
@@ -162,6 +229,60 @@ async function chain(t: TestContext, text: string, steps = ['Land “' + text + 
   const second = p.assign(firstTask, iris, delivered, steps[1], 'Merged')
   return { p, thread, asked, lead: running(lead.id), tally: running(first), iris: running(second) }
 }
+
+test('one instruction saves only the named merges, not the PRs named for review', async (t) => {
+  const run = await chain(t, 'Merge #401 and #402 into main once their checks pass; review #403 and #404.')
+  const signal = AbortSignal.timeout(5000)
+  const reads: number[] = []
+  const call = (number: number, repo = 'org/repo', base = 'main') =>
+    requestDelegatedMerge(
+      run.p,
+      run.iris.principal,
+      'https://github.com/' + repo + '/pull/' + number,
+      signal,
+      lookup(reads, base),
+    )
+  for (const number of [403, 404, 405]) assert.equal(await call(number), undefined)
+  assert.deepEqual(reads, [])
+  assert.equal(await call(401, 'other/repo'), undefined)
+  run.p.run("update pack_workspace set repository='other/repo' where id=1")
+  assert.equal(await call(401, 'other/repo'), undefined)
+  assert.deepEqual(reads, [])
+  run.p.run("update pack_workspace set repository='org/repo' where id=1")
+  await assert.rejects(call(401, 'org/repo', 'dev'), /target branch/)
+  for (const number of [401, 402]) assert.match((await call(number))!.text, /Merge when ready is on/)
+  const at = Number(run.p.one('select at from events where id=?', run.asked).at)
+  const records = run.p.rows(
+    'select repository,number,base,gate,owner_event,expires from saved_merge_approvals order by number',
+  )
+  assert.deepEqual(
+    records.map((row) => ({ ...row })),
+    [401, 402].map((number) => ({
+      repository: 'org/repo',
+      number,
+      base: 'main',
+      gate: 'checks-pass',
+      owner_event: run.asked,
+      expires: at + 86_400_000,
+    })),
+  )
+})
+
+test('once their checks pass saves one exact approval per PR through two handoffs', async (t) => {
+  const run = await chain(t, 'Merge #1616, #1617, #1622 and #1624 into main once their checks pass.')
+  const signal = AbortSignal.timeout(5000)
+  const reads: number[] = []
+  const call = (number: number) => requestDelegatedMerge(run.p, run.iris.principal, url(number), signal, lookup(reads))
+  assert.equal(await call(1625), undefined)
+  for (const number of [1616, 1617, 1622, 1624]) assert.match((await call(number))!.text, /Merge when ready is on/)
+  assert.deepEqual(reads, [1616, 1617, 1622, 1624])
+  assert.deepEqual(
+    run.p
+      .rows('select number,gate from saved_merge_approvals order by number')
+      .map(({ number, gate }) => [number, gate]),
+    [1616, 1617, 1622, 1624].map((number) => [number, 'checks-pass']),
+  )
+})
 
 const lookup = (reads: number[], base = 'main') =>
   (async (_p: Pack, _c: unknown, _tool: string, { number }: { number: number }) => {

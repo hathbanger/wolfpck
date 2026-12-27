@@ -19,6 +19,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { allowedSources } from './toolkit/sources.ts'
 import { agentPrincipal, invoke, access, ownerPrincipal } from './toolkit/host.ts'
 import { commaAfterNo, mergeHeldBy, mergeTarget, ownerMerge } from './toolkit/owner-merge.ts'
+import { mergeDecidedAfter, recordMergeDecision, saveMergeApproval, savedMergeApproval, savedMergeApprovalHold, type SavedMergeSource } from './apps/saved-merge-approval.ts'
 import type { Pack } from './store.ts'
 import { KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
 import { observeTaskInbox } from './task-inbox.ts'
@@ -369,6 +370,7 @@ export function setPullRequestWatchMerge(p: Pack, id: string, revision: string, 
       enableWatchMerge(p, id, observed.baseBranch, observed.draft)
     } else p.run('delete from watch_merge where watch=?', id)
     ownerSetsMerge(p, id, enabled)
+    recordMergeDecision(p, id)
     return true
   })
 }
@@ -489,10 +491,15 @@ function chatMergeInstruction(p: Pack, task: Row) {
       and json_extract(scope,'$.assignmentQuestion')=1 and json_extract(scope,'$.originThread')=?
       and json_extract(answer,'$.answer')=?`,request,task.id,task.thread,text).length) return
   } else if (text !== task.input) return
-  const intent = parseChatMergeIntent(text)
-  if (!intent) return
+  const approval = ownerMerge(p,task)
+  if (!approval?.saved || approval.saved.event !== ownerEvent.id) return
+  const names = approval.scope.refs.flatMap(ref=>mergeTarget(approval.scope,ref) ?? [])
+  const batch = approval.scope.open && !!parseChatMergeIntent(text)?.batch
+  if (!names.length && !batch) return
+  const command = names.length === 1 ? ['merge '+names[0],names[0],approval.scope.base] as unknown as RegExpExecArray : undefined
+  const saved = {...approval.saved,task:String(task.id)}
   const attached = selected?.source === 'GitHub' ? githubItemLink(selected.url) : undefined
-  return {ownerEvent:ownerEvent.id,...intent,selected,attached}
+  return {ownerEvent:ownerEvent.id,command,batch,explicit:names.length>1,names,base:approval.scope.base,head:approval.scope.head,selected,attached,saved}
 }
 
 type ChatMergeInstruction = NonNullable<ReturnType<typeof chatMergeInstruction>>
@@ -538,7 +545,8 @@ function confirmWatchedChatMerge(p: Pack, task: Row, request: ChatMergeInstructi
     const expected = expectedTarget ? target(expectedTarget) : undefined
     const matches = expected ? resolved.filter(w=>matchesWatch(w,expected)) : resolved
     if (!matches.length || (expected && matches.length !== 1)) return
-    const confirmed = p.tx(() => matches.map(w => confirmChatWatchMerge(p,task,w,ownerEvent)))
+    if (request.base && matches.some(w => JSON.parse(w.snapshot).baseBranch !== request.base)) return
+    const confirmed = p.tx(() => matches.map(w => confirmChatWatchMerge(p,task,w,ownerEvent,undefined,undefined,request.saved)))
     return {id:confirmed[0].id,ids:confirmed.map(r=>r.id),text:confirmed.map(r=>r.text).join('\n\n')}
   }
   const ref = singleChatMergeTarget(request)
@@ -557,7 +565,7 @@ function confirmWatchedChatMerge(p: Pack, task: Row, request: ChatMergeInstructi
     throw new KitError('stale','PR #'+number+(state.state === 'MERGED' ? ' was merged at ' : ' is at ')+String(state.head ?? 'an unknown head').slice(0,12)+', not '+request.head.slice(0,12)+' from the merge instruction. Recheck the PR and ask the owner to confirm the current head.')
   if (state.kind !== 'pull_request' || (attached && selected.id !== 'github:'+state.providerId && selected.id !== 'watch:'+w.id)) return
   if (state.state !== 'MERGED' && (w.status !== 'watching' || state.state !== 'OPEN' || !state.baseBranch)) return
-  return p.tx(() => confirmChatWatchMerge(p,task,w,ownerEvent,request.head,state))
+  return p.tx(() => confirmChatWatchMerge(p,task,w,ownerEvent,request.head,state,request.saved))
 }
 
 // The same owner instruction can register a missing watch and enable its merge policy.
@@ -582,7 +590,8 @@ export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSi
   const guard = () => {
     signal.throwIfAborted()
     alive()
-    if (storedWorkspace(p).homebase !== homebase || read()?.ownerEvent !== request.ownerEvent)
+    const latest = read()
+    if (storedWorkspace(p).homebase !== homebase || latest?.ownerEvent !== request.ownerEvent || latest?.saved?.event !== request.saved?.event)
       throw new KitError('stale','The Pack or merge instruction changed while GitHub was checked.')
     access(p,c,'github.issues')
     access(p,c,'github.watch')
@@ -634,7 +643,7 @@ export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSi
         if (JSON.parse(watch.snapshot).providerId !== state.providerId)
           throw new KitError('stale','The watched pull request changed. Recheck it before requesting a merge.')
         p.run('insert or ignore into watch_subscribers values(?,?)',watch.id,task.thread)
-        transferred = confirmChatWatchMerge(p,task,watch,request.ownerEvent,request.head,state)
+        transferred = confirmChatWatchMerge(p,task,watch,request.ownerEvent,request.head,state,request.saved)
         return {watches:[view(currentWatch(p,watch.id))],truncated:false}
       }
       const now = Date.now()
@@ -643,7 +652,7 @@ export async function requestOwnerWatchMerge(p: Pack, task: Row, signal: AbortSi
       p.run(`update github_watches set member=?,thread=?,snapshot=?,checked=?,next_at=?,error=null,
         generation=generation+1 where id=?`,task.owner,task.thread,JSON.stringify(state),now,now,watch.id)
       const moved = p.one('select * from github_watches where id=?',watch.id)
-      transferred = confirmChatWatchMerge(p,task,moved,request.ownerEvent,request.head)
+      transferred = confirmChatWatchMerge(p,task,moved,request.ownerEvent,request.head,undefined,request.saved)
     }
     return {watches:[view(currentWatch(p,watch.id))],truncated:false}
   }))
@@ -667,15 +676,19 @@ export async function requestDelegatedMerge(p: Pack, c: Principal, wanted: strin
   const ref = target(wanted)
   const covered = () => {
     const approval = ownerMerge(p,running)
-    const url = approval && mergeTarget(approval.scope,{repo:ref.repository?.toLowerCase(),number:ref.number})
-    return approval && url ? {approval,url} : undefined
+    if (!approval?.saved) return
+    const url = mergeTarget(approval.scope,{repo:ref.repository?.toLowerCase(),number:ref.number})
+    const configured = (storedWorkspace(p).repository ?? '').toLowerCase()
+    if (configured && ref.repository && ref.repository.toLowerCase() !== configured) return
+    return url ? {approval,url,saved:approval.saved} : undefined
   }
   const first = covered()
   if (!first) return
   return requestOwnerWatchMerge(p,first.approval.lead,signal,lookupProject,() => {
     const current = covered()
-    return current && {ownerEvent:current.approval.event as string,command:['merge '+current.url,current.url,current.approval.scope.base] as unknown as RegExpExecArray,
-      batch:false,explicit:false,names:[],head:current.approval.scope.head,selected:undefined,attached:undefined}
+    return current && {ownerEvent:current.saved.event,command:['merge '+current.url,current.url,current.approval.scope.base] as unknown as RegExpExecArray,
+      batch:false,explicit:false,names:[],base:current.approval.scope.base,head:current.approval.scope.head,selected:undefined,attached:undefined,
+      saved:{...current.saved,task:String(running.id)}}
   },() => p.guard(running))
 }
 
@@ -690,8 +703,9 @@ function mergeRefusal(p: Pack, task: Row | undefined, wanted: string) {
 // Lets toolkit.check give the refusal merge_when_ready would give, without starting a watch or reading GitHub.
 export function mergeRequestRefusal(p: Pack, c: Principal, wanted: string) {
   const ref = target(wanted)
-  if (c.ownerMerge && mergeTarget(c.ownerMerge,{repo:ref.repository?.toLowerCase(),number:ref.number})) return
   const task = p.rows('select t.* from segments s join tasks t on s.task=t.id where s.id=? and s.thread=? and t.owner=?',c.run,c.session,c.member)[0]
+  const live = task && c.ownerMerge && ownerMerge(p,task)?.scope
+  if (live && mergeTarget(live,{repo:ref.repository?.toLowerCase(),number:ref.number})) return
   const request = task && chatMergeInstruction(p,task)
   if (!request) return mergeRefusal(p,task,wanted)
   if (request.batch) return
@@ -705,7 +719,7 @@ function matchesWatch(w: Row, ref: ReturnType<typeof target>) {
   return w.number===ref.number && (!ref.repository || w.repository.toLowerCase()===ref.repository.toLowerCase())
 }
 
-function confirmChatWatchMerge(p: Pack, task: Row, w: Row, ownerEvent: string, head?: string, state: Snapshot = JSON.parse(w.snapshot)) {
+function confirmChatWatchMerge(p: Pack, task: Row, w: Row, ownerEvent: string, head?: string, state: Snapshot = JSON.parse(w.snapshot), saved?: SavedMergeSource) {
   const c = ownerPrincipal(p,task.owner)
   access(p,c,'github.watch')
   access(p,c,'github.issues')
@@ -717,9 +731,22 @@ function confirmChatWatchMerge(p: Pack, task: Row, w: Row, ownerEvent: string, h
   if (state.state === 'MERGED') return {id:w.id,ids:[w.id],text:label+' is already merged.',...pinned}
   const stamp = 'owner-merge:'+ownerEvent
   const previous = p.rows('select detail from watch_events where watch=? and stamp=?',w.id,stamp)[0]
-  if (previous) return {id:w.id,ids:[w.id],text:p.rows('select 1 from watch_merge where watch=?',w.id).length ? previous.detail : 'Merge when ready has since been turned off for '+label+'.',...pinned}
   if (!state.baseBranch) throw new KitError('stale','GitHub did not verify the target branch.')
+  // The owner's latest decision stands, even after the merge is turned off. An older order that arrives late cannot replace it.
+  if (saved && !previous && mergeDecidedAfter(p,w.id,saved.event))
+    throw new KitError('failed','The owner has since made a newer decision about merging this PR. Check its current watch.')
+  if (saved && !(previous && mergeDecidedAfter(p,w.id,saved.event))) {
+    const invalid = savedMergeApprovalHold(p,w,state.baseBranch,{
+      ...saved,owner_event:saved.event,repository:String(w.repository).toLowerCase(),number:w.number,base:state.baseBranch,
+    })
+    if (invalid) throw new KitError('failed',invalid)
+    const policy = p.rows('select * from watch_merge where watch=?',w.id)[0]
+    const old = policy && savedMergeApproval(p,w.id,policy.consent)
+    if (policy && old?.owner_event !== saved.event) p.run('delete from watch_merge where watch=? and consent=?',w.id,policy.consent)
+  }
+  if (previous) return {id:w.id,ids:[w.id],text:p.rows('select 1 from watch_merge where watch=?',w.id).length ? previous.detail : 'Merge when ready has since been turned off for '+label+'.',...pinned}
   enableWatchMerge(p,w.id,state.baseBranch,state.draft)
+  if (saved) saveMergeApproval(p,w,state.baseBranch,saved)
   // The owner named this pull request, so the rules for landing it unasked no longer apply.
   ownerSetsMerge(p,w.id,true)
   if (head || w.thread !== task.thread || w.member !== task.owner) recordMergeRequest(p,w.id,task.thread,task.owner,ownerEvent,head)

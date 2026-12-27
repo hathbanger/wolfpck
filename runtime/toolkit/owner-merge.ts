@@ -3,15 +3,30 @@ import type { Pack } from '../store.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
 import type { Row } from './contracts.ts'
 import { githubItemLink } from './evidence-url.ts'
+import { approvalGate, mergeApprovalLifetime, type MergeApprovalGate } from './merge-approval-scope.ts'
 
-// An owner who asks for work to land has approved the merge. This reads that from the
-// owner's own words and follows every handoff back to them. No card or set phrase.
+// Read merge orders from the owner's own words and follow every handoff back to them.
 type Ref = { repo?: string; number: number }
-type Scope = { open: boolean; refs: Ref[]; held: Ref[]; only?: true; base?: string; head?: string; approved?: number }
-export type OwnerMerge = { event: string; lead: Row; scope: Scope }
+type Scope = {
+  open: boolean
+  refs: Ref[]
+  held: Ref[]
+  only?: true
+  base?: string
+  head?: string
+  approved?: number
+  savedGate?: MergeApprovalGate
+  repository?: string
+}
+export type OwnerMerge = {
+  event: string
+  lead: Row
+  scope: Scope
+  saved?: { event: string; expires: number; gate: MergeApprovalGate }
+}
 
 const landing =
-  /(?:^|[,;:]\s*|\b(?:and|then|please|also|now|just|ahead and)\s+)(?:review and |go ahead and )?(?:merge|land|ship)\b(?! (?:conflicts?|commits?|requests?|queues?|state|status|order)\b)/i
+  /(?:^(?:(?:yo|hey|ok(?:ay)?|son|let['’]?s|les)[\s,]+)*|[,;:]\s*|\b(?:and|then|please|also|now|just|ahead and)\s+)(?:review and |go ahead and )?(?:merge|land|ship)\b(?! (?:conflicts?|commits?|requests?|queues?|state|status|order)\b)/i
 const asked =
   /\b(?:ask|have|get|tell|want|need|like|authori[sz]e|let|(?:can|could|will|would) you)\b[^.!?\n]{0,60}?\b(?:merge|land|ship)\b(?! (?:conflicts?|commits?|requests?|queues?|state|status|order)\b)/i
 const outcome =
@@ -111,7 +126,7 @@ function shortLinks(clause: string) {
 const everything = /\b(?:anything|every\w*|nothing|any|all|none|others?|rest|whole|lot)\b/i
 const refList = String.raw`#\d+(?:(?:\s+(?:in)?to\s+[\w/-]+)?(?:\s*(?:[,&+–-]|→|->)\s*|\s+)\(?(?:(?:and|or|nor|also|then|plus|as well as|the|prs?|pull requests?)\s+)*#\d+\)?)*`
 const mergeObjects = new RegExp(
-  String.raw`\b(?:merg|land|ship)\w*\s+(?:(?:the|prs?|pull requests?|either|both|only|just)\s+)*(${refList})`,
+  String.raw`\b(?:merg|land|ship)\w*\s+(?:when ready\s+)?(?:(?:the|release|prs?|pull requests?|either|both|only|just)\s+)*(${refList})`,
   'gi',
 )
 function refsMatching(text: string, pattern: RegExp) {
@@ -152,6 +167,12 @@ const bareStop = new RegExp(
   String.raw`^(?:(?:please|pls|plz|no|nah|ok(?:ay)?|actually|hey|yo|oh|sorry)[\s,]+)*${stopWord}(?:[\s,]+(?:${stopWord}|it|this|that|now|please|pls|everything|all of it|the merge|merging|(?:for )?a (?:sec|second|bit|minute|min|moment)|for now|right there|there))*$`,
   'i',
 )
+const withdrawal = new RegExp(
+  String.raw`^(?:(?:please|actually)[, ]+)*(?:i(?:['’]m| am)? (?:hereby )?)?(?:(?:withdraw|revok|rescind|cancel)(?:e|ing)?|(?:take|taking) back) (?:my |the )?` +
+    String.raw`(?:merge (?:approval|permission)(?: (?:for|on|of) (.+?))?|(?:approval|permission) to merge(?: (.+?))?` +
+    String.raw`|(?:approval|permission)(?: (?:for|on|of) ((?:(?:the )?(?:prs?|pull requests?) )?#?\d.*?|https://github\.com/.+?))?)[.!]*$`,
+  'i',
+)
 const bareNo = /^\s*(?:(?:no|nope|nah|do not|don['’]?t|let['’]?s not)\b[\s,.!]*)+$/i
 const decoration = /[^\p{L}\p{N}\s,'’]+/gu
 
@@ -177,6 +198,9 @@ function refuses(text: string) {
 function asksToLand(text: string) {
   const clause = shortLinks(text).replace(wordList, ' ')
   return (
+    !/^(?:can|could|will|would) you\s+(?:please\s+)?(?:give|make|write|show|send|prepare|put together)\b.*\b(?:report|page|summary|list|overview)\b/i.test(
+      clause,
+    ) &&
     !mergeNothing.test(clause) &&
     !undecided.test(clause) &&
     (!clause.endsWith('?') || polite.test(clause)) &&
@@ -190,8 +214,14 @@ function asksToLand(text: string) {
 
 function waitsForSomeone(clause: string) {
   const instruction = clause.replace(/\b(?:let me know|(?:tell|ping|message|notify) me|report back)\b.*/i, '')
+  // A comma can separate another gate from the first condition, not end the owner's restriction.
+  const manualGate = /\b(?:maintainers?|reviewers?|release[ -]windows?)\b/i
   return [...instruction.matchAll(condition)].some(
-    ([, rest]) => !checkedSubject.test(rest) || !checkedOutcome.test(rest) || person.test(rest),
+    (match) =>
+      !checkedSubject.test(match[1]) ||
+      !checkedOutcome.test(match[1]) ||
+      person.test(match[1]) ||
+      manualGate.test(instruction.slice(match.index)),
   )
 }
 
@@ -217,7 +247,7 @@ function targetIn(texts: string[]) {
 
 // Owners also write “merge 15487” or “resolve convos on 15487 and merge it”. A plain number counts only where
 // it can be nothing but a pull request, so “merge 3 PRs” and “fix the 404” still name none.
-const plainNumber = String.raw`([1-9]\d{2,8})`
+const plainNumber = String.raw`([1-9]\d{1,8})`
 const numberEnds = String.raw`(?=\s*(?:$|[;,!?)]|\.(?!\d))|\s+(?:(?:in)?to|and|or|then|but|not|once|when|after|if|please|now|today)\b)`
 const plainRefs = [
   String.raw`\b((?:prs?|pull requests?)\s+)([1-9]\d{0,8})${numberEnds}`,
@@ -262,7 +292,43 @@ const keepNumber = (text: string) => text.replace(/(^|[.!?]\s+|\n[ \t]*)#(?=[1-9
 const given =
   /(^|[.!?]\s+|\n[ \t]*)((?:(?:yes|yep|yeah|ok(?:ay)?)[\s,]+)*)you(?:['’]ve| have)(?: got)? (?:my|our) (?:full )?(?:ok(?:ay)?|approval|permission|go[- ]?ahead) to (?=(?:merge|land|ship)\b)/gi
 const normal = (message: string) => keepNumber(plainNumbers(withoutPage(message))).replace(given, '$1$2you can ')
-const holding = (clause: string) => refuses(clause) || (asksToLand(clause) && waitsForSomeone(clause))
+const holding = (clause: string) => refuses(clause) || withdrawal.test(clause)
+const isOrder = (clause: string) => !holding(clause) && asksToLand(clause)
+const heldFor = (clause: string) => {
+  const withdrawn = withdrawal.exec(clause)
+  return withdrawn ? refsIn(withdrawn.slice(1).find(Boolean) ?? '') : heldBy(clause)
+}
+const orderClauses = (words: string) =>
+  clauses(words)
+    .flatMap((clause) => clause.split(/;\s*/))
+    .filter(Boolean)
+const openOrder =
+  /\b(?:merge|land|ship)\s+(?:it all|everything|them all|all (?:of (?:it|them|(?:the |these |those )?(?:prs?|pull requests?))|(?:the |these |those )?(?:prs?|pull requests?)))\b/i
+
+// A merge order whose condition can't be checked. No refs means it covers every pull request.
+function uncheckedOrder(message: string) {
+  const text = normal(message)
+  if (requestedReadOnlyScope(text)) return
+  const parts = orderClauses(ownWords(limited(text)?.rest ?? text))
+  const orders = parts.filter(asksToLand)
+  if (!orders.length || approvalGate(parts, isOrder)) return
+  const refs = orders.flatMap(askedFor)
+  return refs.length || orders.some((order) => openOrder.test(order)) ? { refs } : undefined
+}
+
+export function mergeApprovalQuestion(message: string) {
+  const order = uncheckedOrder(message)
+  if (!order) return
+  const labels = [...new Set(order.refs.map(({ repo, number }) => `${repo ?? ''}#${number}`))]
+  if (!labels.length) return 'What must happen before I merge those pull requests?'
+  const list = labels.length === 1 ? labels[0] : labels.slice(0, -1).join(', ') + ' and ' + labels.at(-1)
+  return `What must happen before I merge ${list}?`
+}
+
+export function ownerSimpleMerge(p: Pack, task: Row, isSimple: (text: string) => boolean) {
+  const request = ownerRequest(p, task)
+  return !!request && isSimple(request.updates.at(-1)?.text ?? String(request.owner.text))
+}
 
 export function mergeScope(messages: string[], selected?: { url?: string }): Scope | undefined {
   const read = messages.map((message) => {
@@ -276,15 +342,20 @@ export function mergeScope(messages: string[], selected?: { url?: string }): Sco
   for (const [index, text] of texts.entries()) {
     if (requestedReadOnlyScope(text)) return
     const words = ownWords(text)
-    const own = new Set(clauses(words))
-    const parts = clauses(text)
-    const holds = parts.filter(holding)
-    if (holds.some((clause) => !heldBy(clause).length)) {
+    const own = new Set(orderClauses(words))
+    const parts = orderClauses(text)
+    const gate = approvalGate([...own], isOrder)
+    if (!gate && ([...own].some(asksToLand) || scope)) {
       scope = undefined
       continue
     }
-    const held = holds.flatMap(heldBy)
-    const asks = parts.filter((clause) => own.has(clause) && !holds.includes(clause) && asksToLand(clause))
+    const holds = parts.filter(holding)
+    if (holds.some((clause) => !heldFor(clause).length)) {
+      scope = undefined
+      continue
+    }
+    const held = holds.flatMap(heldFor)
+    const asks = parts.filter((clause) => own.has(clause) && isOrder(clause))
     held.push(...asks.flatMap((clause) => refsMatching(clause, leftOut)), ...postponed(text))
     if (asks.length) {
       const named = asks.flatMap(askedFor)
@@ -294,8 +365,8 @@ export function mergeScope(messages: string[], selected?: { url?: string }): Sco
         refs = [{ repo: chosen.repo, number: chosen.number }]
       }
       const { bases, heads } = targetIn(asks)
-      // Without a pull request, only a request about code can approve one. Everything else keeps the exact wording.
-      const unclear = (!refs.length && !codeWork.test(words)) || bases.length > 1 || heads.length > 1
+      const unclear =
+        (!refs.length && !codeWork.test(words) && !openOrder.test(words)) || bases.length > 1 || heads.length > 1
       if (unclear || (heads.length && (heads[0].length !== 40 || refs.length !== 1))) {
         scope = undefined
         continue
@@ -310,6 +381,7 @@ export function mergeScope(messages: string[], selected?: { url?: string }): Sco
         base: bases[0] ?? (repeated ? before.base : undefined),
         head: heads[0],
         approved: index,
+        savedGate: gate,
       }
     } else if (scope) scope = { ...scope, held: [...scope.held, ...held] }
   }
@@ -321,7 +393,7 @@ export function mergeTarget(scope: Scope, target: Ref) {
   if (scope.held.some((ref) => same(ref, target))) return
   const matches = scope.refs.filter((ref) => same(ref, target))
   if (!scope.open && !matches.length) return
-  const repos = new Set([target.repo, ...matches.map((ref) => ref.repo)].filter(Boolean))
+  const repos = new Set([scope.repository, target.repo, ...matches.map((ref) => ref.repo)].filter(Boolean))
   if (repos.size > 1) return
   const [repo] = repos
   return repo ? 'https://github.com/' + repo + '/pull/' + target.number : '#' + target.number
@@ -546,7 +618,7 @@ function ownerRequest(p: Pack, task: Row, own = typed) {
   if (!owner) return
   const updates = p
     .rows(
-      `select i.text,null question,e.rowid position,e.thread,e.id event from conversation_instructions i join events e on e.id=i.event where i.task=?
+      `select i.text,null question,e.rowid position,e.thread,e.id event from conversation_instructions i join events e on e.id=i.event where i.task=? and e.author='owner' and not exists(select 1 from hidden_messages where event=e.id)
         union all select json_extract(e.body,'$.text'),coalesce(json_extract(c.scope,'$.question'),''),e.rowid,e.thread,e.id
           from events e join cards c on c.id=json_extract(e.body,'$.request') and c.task=e.task
           where e.task in (select value from json_each(?)) and e.author='owner' and e.kind='text' and not exists(select 1 from hidden_messages where event=e.id)
@@ -814,6 +886,12 @@ export function ownerWantsLanded(p: Pack, task: Row, target: Ref): OwnerWants | 
   }
 }
 
+export function ownerMergeClarification(p: Pack, task: Row, question: (text: string) => string | undefined) {
+  const request = ownerRequest(p, task)
+  if (!request || request.current.id !== task.id) return
+  return question(request.updates.at(-1)?.text ?? String(request.owner.text))
+}
+
 export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
   const request = ownerRequest(p, task)
   if (!request) return
@@ -823,7 +901,7 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
     [String(owner.text), ...updates.map((update) => update.text)],
     selected?.source === 'GitHub' ? selected : undefined,
   )
-  if (!scope) return
+  if (!scope?.savedGate) return
   const held: Ref[] = []
   // “Do not merge” sent as a new message in the same chat stops work that is already under way.
   // A yes the owner gave after that message settles it, for the pull requests the yes named.
@@ -831,7 +909,11 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
   for (const row of later) {
     const text = withoutPage(String(row.text)).replace(quotedWord, ' ')
     const settled = Number(row.position) < approvedAt
-    const orders = clauses(text).filter(forbids).map(heldBy)
+    const orders = clauses(text)
+      .filter((clause) => forbids(clause) || withdrawal.test(clause))
+      .map(heldFor)
+    const unchecked = settled ? undefined : uncheckedOrder(text)
+    if (unchecked) orders.push(unchecked.refs)
     if (!settled && orders.some((refs) => !refs.length)) return
     held.push(
       ...[...orders.flat(), ...postponed(text)].filter(
@@ -855,8 +937,50 @@ export function ownerMerge(p: Pack, task: Row): OwnerMerge | undefined {
     }
   }
   const narrowed: Scope = { ...scope, refs: named, open, ...(only && { only }) }
+  const event = scope.approved ? updates[scope.approved - 1].event : String(owner.id)
+  const at = scope.savedGate ? p.rows('select at from events where id=?', event)[0]?.at : undefined
+  const saved =
+    scope.savedGate && typeof at === 'number'
+      ? { event, expires: at + mergeApprovalLifetime, gate: scope.savedGate }
+      : undefined
+  if (scope.savedGate && (!saved || saved.expires <= Date.now())) return
+  if (saved) {
+    // Bare numbers are tied to the repository saved when the owner spoke. A Pack that works from a local
+    // folder saves none, so there the GitHub lookup must match the PR to that folder's repository.
+    const origin = p.rows('select repository from merge_owner_repositories where event=?', event)[0]?.repository
+    if (scope.open && origin) narrowed.repository = origin
+    if (origin) named = named.map((ref) => ({ ...ref, repo: ref.repo ?? origin }))
+    if (!named.length && !open) return
+    // An explicit withdrawal remains effective even if the owner subsequently hides that message.
+    // Only the decision is used here, never the text in another conversation.
+    const withdrawals = p.rows(
+      `select e.thread,json_extract(e.body,'$.text') text,m.repository from events e
+        join threads h on h.id=e.thread and h.peer is null
+        left join merge_owner_repositories m on m.event=e.id
+        where e.rowid>? and e.author='owner' and e.kind='text' and ${typed}
+          and (json_extract(e.body,'$.slackOwnerDM')=1 or not exists(select 1 from slack_conversations where thread=h.id))
+          and not exists(select 1 from groups where id=h.id) and not exists(select 1 from telegram_owner_chats where thread=h.id)
+          and (lower(e.body) like '%withdraw%' or lower(e.body) like '%revoke%' or lower(e.body) like '%rescind%'
+            or lower(e.body) like '%revoking%' or lower(e.body) like '%cancel%' or lower(e.body) like '%back%approval%')`,
+      approvedAt,
+    )
+    for (const row of withdrawals) {
+      for (const clause of clauses(withoutPage(String(row.text)).replace(quotedWord, ' ')).filter((line) =>
+        withdrawal.test(line),
+      )) {
+        const refs = heldFor(clause)
+        if (!refs.length) return
+        held.push(
+          ...refs.map((ref) => {
+            const repo = ref.repo ?? (row.thread === current.thread ? origin : row.repository)
+            return repo ? { ...ref, repo } : ref
+          }),
+        )
+      }
+    }
+  }
   const refs = [...named, ...companions(p, current.root, narrowed)]
-  return { event: owner.id, lead: current, scope: { ...narrowed, refs, held: [...scope.held, ...held] } }
+  return { event: owner.id, lead: current, scope: { ...narrowed, refs, held: [...scope.held, ...held] }, saved }
 }
 
 // Says which of the owner's sentences kept a pull request they named from being merged, so the agent can ask about

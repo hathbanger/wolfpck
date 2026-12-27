@@ -22,9 +22,12 @@ import { claudeCodeReply } from '../claude-code.ts'
 import type { Turn, TurnSelection } from './plan.ts'
 import { readJobPath } from './job-path.ts'
 import { ReviewHeadChanged } from './review-head.ts'
+import { mergeApprovalQuestion, ownerMergeClarification, ownerSimpleMerge } from '../toolkit/owner-merge.ts'
+import { simpleMergeOrder } from '../toolkit/merge-approval-scope.ts'
 
 // The shortcut can lose a race with a watch or a GitHub read. The agent then takes the request like any other.
 async function quickMerge(p: Turn['p'], t: Turn['t'], signal: AbortSignal) {
+  if (!ownerSimpleMerge(p, t, simpleMergeOrder)) return
   try {
     return await requestOwnerWatchMerge(p, t, signal)
   } catch (e) {
@@ -149,6 +152,16 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
   }
   const buildChat = issueBuilderChatContext(p, t.id)
   const selectedReview = workshopOf(p) === p && reviewForTask(p, t.id)
+  const clarification =
+    !planAssignment && !selectedReview && !buildChat && ownerMergeClarification(p, t, mergeApprovalQuestion)
+  if (clarification) {
+    p.tx(() => {
+      p.guard(t)
+      p.event(t.thread, t.id, t.owner, 'text', { text: clarification, ...conversationDelivery(p, t.id) })
+      p.finish(t, 'completed')
+    })
+    return
+  }
   const mergeReply = !planAssignment && !selectedReview && !buildChat && (await quickMerge(p, t, controller.signal))
   if (mergeReply) {
     p.tx(() => {

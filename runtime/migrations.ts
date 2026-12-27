@@ -1,5 +1,6 @@
 import type { Pack } from './store.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
+import { savedMergeApprovalSchema } from './apps/saved-merge-approval.ts'
 import { memorySourceContextMigration } from './source-context.ts'
 
 export type Migration = {
@@ -120,6 +121,11 @@ export const migrations: Record<string, Migration> = {
     up(p) {
       p.db.exec(`create table restart_interruptions(task text not null references tasks, epoch integer not null,
         at integer not null, outcome text, primary key(task,epoch))`)
+    },
+  },
+  'saved-merge-approvals': {
+    up(p) {
+      p.db.exec(savedMergeApprovalSchema)
     },
   },
   'self-continuations': {

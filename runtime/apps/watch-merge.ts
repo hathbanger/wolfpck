@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { githubItemLink, homeClosingIssue, homeClosingIssueFields } from '../toolkit/evidence-url.ts'
 import type { Pack } from '../store.ts'
 import { storedWorkspace } from '../pack-config.ts'
+import { savedMergeApproval, savedMergeApprovalHold } from './saved-merge-approval.ts'
 import { access, ownerPrincipal } from '../toolkit/host.ts'
 import {
   githubRepositoryApi,
@@ -463,7 +464,13 @@ export async function checkWatchMerge(
     if (!evidenceOnly) record('The backlog instruction needs an explicit merge target for this PR')
     return false
   }
-  const requestHold = mergeRequestHold(p,w,policy.consent,state.head)
+  const saved = () => savedMergeApproval(p,w.id,policy.consent)
+  const authorizationHold = () => {
+    const approval = saved()
+    if (policy.needs_saved_approval && !approval) return 'Saved merge approval is missing · merge is on hold'
+    return (approval && savedMergeApprovalHold(p,w,policy.base,approval)) ?? mergeRequestHold(p,w,policy.consent,state.head)
+  }
+  const requestHold = authorizationHold()
   if (requestHold) {
     if (!evidenceOnly) record(requestHold)
     return false
@@ -471,7 +478,7 @@ export async function checkWatchMerge(
   const guard = () => {
     signal.throwIfAborted()
     if (preflight()) throw Error('Issue preflight changed.')
-    const hold = mergeRequestHold(p,w,policy.consent,state.head)
+    const hold = authorizationHold()
     if (hold) throw new MergeHold(hold)
     access(p, c, 'github.watch')
     access(p, c, 'github.issues')
@@ -590,6 +597,11 @@ export async function checkWatchMerge(
     const reviewsRequired = issueReviewsRequired(p,w.repository)
     const blockers = mergeBlockers(e, policy.base, sentinelRequest(p,w.id,e.pr.headRefOid),state.reviewers,
       reviewsRequired ? repositoryReviewBots(p,w.repository) : [])
+    const gate = saved()?.gate
+    if ((gate === 'checks-pass' || gate === 'checks-pass-and-reviewed') && e.ci !== 'SUCCESS')
+      blockers.push('Waiting for this PR’s checks to pass')
+    if ((gate === 'reviewed' || gate === 'checks-pass-and-reviewed') && e.pr.reviewDecision !== 'APPROVED')
+      blockers.push('Waiting for GitHub approval')
     blockers.push(...reviewSetupStep(p,w.repository,blockers,reviewersForHead(e)))
     const queued = () => p.rows(`select r.task from issue_batch_reviews r join tasks t on t.id=r.task
       where r.watch=? and r.head=? and t.state='queued' order by r.task`,w.id,state.head).map(row=>row.task).join(',')

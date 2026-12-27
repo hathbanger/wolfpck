@@ -18,6 +18,7 @@ const lookupFor = (n: number, sha: string) => async () => ({configuredRepository
 function fixture(t: { after: (f: () => void) => void }) {
   const dir = mkdtempSync(join(tmpdir(),'watch-merge-text-')), id = randomUUID()
   const state = { p: new Pack(dir,id,'Merge instructions') }
+  state.p.run('update pack_workspace set repository=? where id=1',repo)
   t.after(() => { state.p.db.close(); rmSync(dir,{recursive:true,force:true}) })
   const tally = state.p.agent('Tally','Maintains PR watches','T',{provider:'ollama',model:'fixture'})
   const bolt = state.p.agent('Bolt','Builds','B',{provider:'ollama',model:'fixture'})
@@ -123,19 +124,62 @@ function evidence(sha: string, n: number) {
   }
 }
 
-async function poll(p: Pack, watch: string, observed: string, live = observed) {
+async function poll(p: Pack, watch: string, observed: string, live = observed, ci = 'SUCCESS') {
   const { checkWatchMerge } = await import('../runtime/apps/watch-merge.ts')
   const { ownerPrincipal } = await import('../runtime/toolkit/host.ts')
   const w = p.one('select * from github_watches where id=?',watch)
   const state = {...JSON.parse(w.snapshot),head:observed}
   let writes = 0
   const merged = await checkWatchMerge(p,ownerPrincipal(p,w.member),w,state,new AbortController().signal,
-    async () => evidence(live,w.number) as any,async () => (async (route: string, method?: string) => {
+    async () => ({...evidence(live,w.number),ci}) as any,async () => (async (route: string, method?: string) => {
       if (method === 'PUT') writes++
       return {merged:true,sha:'c'.repeat(40)}
     }) as any,async () => slug)
   return {merged,writes,detail:p.one('select detail from watch_merge where watch=?',watch).detail as string}
 }
+
+test('saved approval survives restart, waits for checks, and respects a later withdrawal', async t => {
+  const {state,tally,bolt,turn,reopen} = fixture(t)
+  const {c,task} = turn(tally,'Merge #351 and #352 into main once their checks pass.')
+  const {requestDelegatedMerge} = await import('../runtime/github-watches.ts')
+  const signal = AbortSignal.timeout(5000)
+  for (const n of [351,352]) {
+    await manageWatches(state.p,c,{action:'start',target:prUrl(n)},lookupFor(n,head) as any,() => {})
+    assert.match((await requestDelegatedMerge(state.p,c,prUrl(n),signal))!.text,/Merge when ready is on/)
+  }
+  state.p.run('insert or ignore into repository_review_opt_out values(?)',slug)
+  const [a,b] = state.p.rows('select id from github_watches order by number')
+  reopen()
+  const pending = await poll(state.p,a.id,head,head,'PENDING')
+  assert.deepEqual([pending.merged,pending.writes],[false,0])
+  assert.match(pending.detail,/checks to pass/)
+  state.p.finish(task,'completed')
+  const withdrawal = turn(bolt,'Withdraw my merge approval for #351.')
+  const event = state.p.one("select id from events where task=? and author='owner'",withdrawal.task.id).id
+  state.p.run('insert into hidden_messages(event) values(?)',event)
+  const held = await poll(state.p,a.id,head)
+  assert.deepEqual([held.merged,held.writes],[false,0])
+  assert.match(held.detail,/withdrawn or changed/)
+  const unaffected = await poll(state.p,b.id,head)
+  assert.deepEqual([unaffected.merged,unaffected.writes],[true,1])
+})
+
+test('an expired or missing saved approval never falls back to ordinary watch consent', async t => {
+  const {state,tally,turn} = fixture(t)
+  const {c} = turn(tally,'Merge #353 into main.')
+  await manageWatches(state.p,c,{action:'start',target:prUrl(353)},lookupFor(353,head) as any,() => {})
+  await manageWatches(state.p,c,{action:'merge_when_ready',target:prUrl(353)},lookupFor(353,head) as any,() => {})
+  const watch = state.p.one('select id from github_watches').id
+  state.p.run('update saved_merge_approvals set expires=0 where watch=?',watch)
+  const expired = await poll(state.p,watch,head)
+  assert.deepEqual([expired.merged,expired.writes],[false,0])
+  assert.match(expired.detail,/expired/)
+  state.p.run('delete from saved_merge_approvals where watch=?',watch)
+  const missing = await poll(state.p,watch,head)
+  assert.deepEqual([missing.merged,missing.writes],[false,0])
+  assert.match(missing.detail,/approval is missing/)
+})
+
 
 test('a pinned head holds an otherwise green newer head across restart and still merges the approved head', async t => {
   const {state,tally,turn,reopen} = fixture(t)

@@ -442,7 +442,18 @@ test('the v75 workspace migration preserves exact local paths and linked instruc
     homebase: repo, instructionMode: 'file', instructionFile: 'AGENTS.md',
   }, packs).settings)
   const { id } = old
-  old.db.exec('alter table pack_workspace drop column location; alter table pack_workspace drop column repository; pragma user_version=75')
+  // Rewind the dependent named migration as well: v75 predates this trigger and its tables.
+  old.db.exec(`
+    drop trigger remember_merge_owner_repository;
+    drop trigger clear_saved_merge_approval;
+    drop table merge_owner_repositories;
+    drop table merge_decisions; drop table saved_merge_approvals;
+    alter table watch_merge drop column needs_saved_approval;
+    delete from schema_migrations where name='saved-merge-approvals';
+    alter table pack_workspace drop column location;
+    alter table pack_workspace drop column repository;
+    pragma user_version=75;
+  `)
   old.db.close()
   const current = open('Ignored', id)
   assert.deepEqual({ ...storedWorkspace(current) }, {

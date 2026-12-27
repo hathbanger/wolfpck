@@ -321,7 +321,7 @@ test('the owner’s own choice about one pull request wins', async (t) => {
     false,
     'stays off',
   )
-  const named = f.ask('merge #42')
+  const named = f.ask('merge ' + url(42))
   f.pr.files = ['server/viewer-auth/store.ts']
   assert.ok(requestChatWatchMerge(f.p, named))
   assert.equal(await f.poll(), true, 'naming it is a direct approval')

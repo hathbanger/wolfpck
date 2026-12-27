@@ -1,3 +1,4 @@
+import { recordMergeDecision } from './saved-merge-approval.ts'
 import { ownerSetsMerge } from './pr-finish.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
 import { randomUUID } from 'node:crypto'
@@ -1300,6 +1301,7 @@ function dispatch(v: View, a: Row) {
         enableWatchMerge(p,r.watchId,a.base,r.draft)
       } else p.run('delete from watch_merge where watch=?',r.watchId)
       ownerSetsMerge(p,r.watchId,a.enabled)
+      recordMergeDecision(p,r.watchId)
       return receipt(v,app,version,a.requestId,op,{enabled:a.enabled})
     }
     if (a.action === 'Discuss') return { context: selection.context }

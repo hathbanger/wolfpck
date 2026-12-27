@@ -1,4 +1,5 @@
 import { ownerSetsMerge } from './apps/pr-finish.ts'
+import { recordMergeDecision } from './apps/saved-merge-approval.ts'
 import { resumeBehaviorDecision, unansweredDecision } from './apps/watch-care.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 import { limits, type Pack } from './store.ts'
@@ -108,8 +109,10 @@ export function settleBabysittingQuestions(p: Pack, now = Date.now()) {
         const input = resumeBehaviorDecision(p, card)
         // The open question was what kept this pull request from merging. Silence must not lift that.
         p.run('delete from watch_merge where watch=(select watch from watch_care where task=?)', card.task)
-        for (const { watch } of p.rows('select watch from watch_care where task=?', card.task))
+        for (const { watch } of p.rows('select watch from watch_care where task=?', card.task)) {
           ownerSetsMerge(p, watch, false)
+          recordMergeDecision(p, watch)
+        }
         p.run("update cards set state='cancelled' where id=?", card.id)
         p.event(card.thread, card.task, 'system', 'task_continuation', { text: unansweredDecision })
         p.run("update tasks set state='queued',input=? where id=?", input, card.task)

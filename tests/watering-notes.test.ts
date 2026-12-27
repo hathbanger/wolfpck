@@ -243,10 +243,15 @@ test('a note that says merge is not merge approval, though the same words sent p
   tickFollowUps(f.p)
   const next = f.claim()
   assert.equal(f.actor(next).ownerMerge, undefined)
-  // Positive control: an ordinary follow-up in the same job does approve.
+  // Operator instructions are surfaced to the agent, but are not direct owner consent.
   f.send('Merge #5 when checks pass.', { task: f.task, now: true })
   f.p.tx(() => f.p.finish(next, 'interrupted'))
   tickFollowUps(f.p)
+  const resumed = f.claim()
+  assert.equal(f.actor(resumed).ownerMerge, undefined)
+  f.p.finish(resumed, 'completed')
+  // Positive control: the same decision sent directly by the owner approves the named PR.
+  f.p.message(resumed.thread, 'Merge https://github.com/acme/wolfpack/pull/5 when checks pass.')
   assert.ok(f.actor(f.claim()).ownerMerge)
 })
 
