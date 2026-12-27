@@ -104,6 +104,11 @@ export function activeIssueBuild(p:Pack, task:string): ActiveIssueBuild | undefi
     where job.task=? and lead.state='waiting_for_teammate' and root.cancelled=0`, task)[0] as ActiveIssueBuild | undefined
 }
 
+// The lead whose build team this member works for, taken from the build itself when the task is one.
+export function buildLeadFor(p:Pack, member:string, build?:ActiveIssueBuild): string | undefined {
+  return build?.builder ?? p.rows('select builder from issue_build_members where member=?',member)[0]?.builder
+}
+
 export function consultedIssueBuild(p:Pack, task:string, member:string) {
   const worker=p.rows(`select c.continuation from consultations c join consultation_steps s on s.child=c.child and s.read_only=1
     join issue_batch_items i on i.worker=c.continuation join tasks lead on lead.id=i.batch

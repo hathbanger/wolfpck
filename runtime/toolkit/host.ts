@@ -73,7 +73,7 @@ import { z } from 'zod'
 import { type Pack } from '../store.ts'
 import { councilDiscussing,councilTurn,isCouncil } from '../council.ts'
 import { hearingOpen } from '../council-hearing.ts'
-import { activeIssueBuild } from '../issue-builder-view.ts'
+import { activeIssueBuild, buildLeadFor } from '../issue-builder-view.ts'
 import {
 catalog,
 toolId,
@@ -373,7 +373,7 @@ export function agentPrincipal(
   )
   const care = p.rows('select j.watch,j.task,w.url from watch_care_jobs j join tasks t on t.id=j.task join github_watches w on w.id=j.watch where t.root=?',c.root)[0] as Principal['care']
   const issueBuild = activeIssueBuild(p,c.id)
-  const buildLead = issueBuild?.builder ?? p.rows('select builder from issue_build_members where member=?',c.owner)[0]?.builder
+  const buildLead = buildLeadFor(p,c.owner,issueBuild)
   const batchReview=p.rows(`select r.head,w.url from issue_batch_reviews r join github_watches w on w.id=r.watch where r.task=?`,c.id)[0] as Principal['batchReview']
   const batchRepair=p.rows(`select r.head,w.url from issue_batch_repairs r join github_watches w on w.id=r.watch where r.task=?`,c.id)[0] as Principal['batchRepair']
   const schedule = p.rows(`

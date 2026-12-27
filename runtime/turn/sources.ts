@@ -69,7 +69,6 @@ export function trackSources(
     manifest,
     inputBudget,
     codexSessionScope,
-    buildConsultation,
     grouped,
     briefForPeer,
     checkResources,
@@ -165,7 +164,6 @@ export function trackSources(
             chiefDeckReview: true,
             privatePeerReply: true,
           }),
-          ...(buildConsultation ? { buildConsultation: true } : {}),
           ...(privatePeerReply || (resumed && last?.privatePeerReply) ? { privatePeerReply: true } : {}),
         }),
       )

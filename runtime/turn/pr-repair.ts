@@ -10,27 +10,27 @@ type Task = Record<string, any>
 
 // Work on a pull request that the host started: an issue build, its review, or a repair.
 // It runs apart from the chat it was started in.
-const prJob: Partial<JobPath> = {
+export const prJob = (t: Task): Partial<JobPath> => ({
   surface: 'build',
   manifest: { prJob: true },
   personal: false,
   ownSession: true,
+  sessionTask: t.id,
+  savesSession: false,
   homebase: false,
-}
+})
 
 export function prRepairPath(p: Pack, t: Task): Partial<JobPath> | undefined {
-  if (p.rows('select 1 from watch_care_jobs where task=?', t.id).length) return { ...prJob, ...watchedRepair(p, t) }
+  if (p.rows('select 1 from watch_care_jobs where task=?', t.id).length) return { ...prJob(t), ...watchedRepair(p, t) }
   if (
     p.rows(
-      `select 1 from issue_batch_items where worker=?
-        union all select 1 from issue_batch_reviews where task=?
+      `select 1 from issue_batch_reviews where task=?
         union all select 1 from issue_batch_repairs where task=? limit 1`,
-      t.id,
       t.id,
       t.id,
     ).length
   )
-    return prJob
+    return prJob(t)
 }
 
 // A repair started by a pull request watch. Its input is the whole assignment, and it answers to the watch.

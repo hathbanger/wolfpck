@@ -7,6 +7,7 @@ import { assertAccountIdle } from '../codex-account.ts'
 import { captureAgentWorkspace } from '../agent-instructions.ts'
 import { PackSetupError, resolveWorkspace } from '../pack-config.ts'
 import { reconcileSources, contextExpired, taskExpired } from '../source-context.ts'
+import { readJobPath } from './job-path.ts'
 import type { Turn, TurnSelection, TurnJob } from './plan.ts'
 
 export function prepareWorkspace(turn: Turn, plan: TurnSelection & TurnJob) {
@@ -25,11 +26,10 @@ export function prepareWorkspace(turn: Turn, plan: TurnSelection & TurnJob) {
     throw new PackSetupError(
       'This assignment belongs to a different homebase. Restore its homebase in Edit Pack, then resume the task.',
     )
-  const buildConsultation = t.buildConsultation === true
   const currentSwarmRole = swarmRole(p, t.root, t.id)
   const taskScopedContext =
     planAssignment || !!currentSwarmRole || !!workshopModelReview || publicIssueOnly || !!modelEvaluationBinding
-  const isolatedAccount = taskScopedContext || t.issueBuild === true || t.scopedReview === true || buildConsultation
+  const isolatedAccount = taskScopedContext || readJobPath(p, t).ownAccount || t.scopedReview === true
   assertAccountIdle(p.dir, t.owner, isolatedAccount ? t.id : undefined)
   reconcileSources(p)
   const document = documentForTurn(p, t)
@@ -52,7 +52,6 @@ export function prepareWorkspace(turn: Turn, plan: TurnSelection & TurnJob) {
     publicIssueOnly,
     workspace,
     assignment,
-    buildConsultation,
     currentSwarmRole,
     taskScopedContext,
     isolatedAccount,

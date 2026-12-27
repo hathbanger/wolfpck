@@ -22,6 +22,7 @@ export async function replyFromHost(
     chiefReview,
     ownerGoal,
     toolkitAllowed,
+    path,
   } = plan
   const { tier } = live
   if (groupCheckIn && !responses.length && availableTeammates.length) {
@@ -47,8 +48,7 @@ export async function replyFromHost(
       })
     return
   }
-  const lightRun =
-    tier === 'light' || p.rows("select 1 from issue_build_lanes where task=? and lane='fast'", t.id).length > 0
+  const lightRun = tier === 'light' || path.light
   const connectorCopy =
     chiefConnector && !chiefReview && !ownerGoal ? chiefConnectorPageCopy(p, t.id, t.input) : undefined
   if (connectorCopy !== undefined) recordSegment(null, null, false)

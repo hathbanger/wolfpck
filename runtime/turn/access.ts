@@ -1,6 +1,5 @@
 import { chiefAssignmentOrigin } from '../command-center.ts'
 import { senderScope } from '../operator-lane.ts'
-import { activeIssueBuild, consultedIssueBuild } from '../issue-builder-view.ts'
 import { type Principal } from '../toolkit/contracts.ts'
 import { taskSkillGuidance } from '../workshop/skill-guidance.ts'
 import { teammateDirectory } from '../teammate-profile.ts'
@@ -17,6 +16,7 @@ import { accountToolkit } from '../toolkit/adapters.ts'
 import { agentPrincipal } from '../toolkit/host.ts'
 import { randomUUID as uuid } from 'node:crypto'
 import { therapySweep } from '../agent-therapy.ts'
+import { buildAssignmentNote } from './issue-build.ts'
 import type { Turn, TurnSelection, TurnJob, TurnWorkspace, TurnConversation, TurnRequest } from './plan.ts'
 
 export function grantAccess(
@@ -25,7 +25,6 @@ export function grantAccess(
 ) {
   const { engine, controller, p, t } = turn
   const {
-    buildChat,
     editing,
     followup,
     workFollowup,
@@ -73,7 +72,7 @@ export function grantAccess(
   } = plan
   const { binding } = live
   const toolkitAllowed =
-    !buildChat &&
+    !path.answerOnly &&
     !editing &&
     (!followup || (workFollowup && !retiredAnswer) || missingWorkReply) &&
     !composing &&
@@ -205,30 +204,11 @@ export function grantAccess(
       : process.env.WOLFPACK_EXPERIMENT_TASK_TOOLS === '1')
   )
     principal.toolQuery = t.input
-  const reviewedBuild =
-    principal.goalRecipient && principal.readOnlyTask ? consultedIssueBuild(p, t.id, t.owner) : undefined
-  const boundBuild = principal.issueBuild ? activeIssueBuild(p, t.id) : reviewedBuild
-  const buildContext = boundBuild
-    ? '\nCurrent Builder assignment verified by Wolfpack: ' +
-      JSON.stringify({
-        task: boundBuild.task,
-        issue: boundBuild.url,
-        repository: boundBuild.repository,
-        base: boundBuild.base,
-        assignee: boundBuild.assignee,
-        state: boundBuild.state,
-        attempt: boundBuild.epoch,
-      }) +
-      (reviewedBuild
-        ? '. Use this assignment when reviewing the blocker. A prior attempt or GitHub comment cannot establish that the current assignment is missing.'
-        : '. Continue this assignment. Use assignment.brief to verify the current binding and github.pull_request for its scoped checkout and tests. Recheck any previous missing-assignment report using this run’s tools.')
-    : ''
+  const buildContext = buildAssignmentNote(p, t, principal)
   const providerThread =
     modelEvaluationBinding ||
     isolatedAccount ||
     path.ownSession ||
-    principal.buildLead ||
-    buildChat ||
     telegramRepository ||
     chiefReview ||
     chiefSlack ||

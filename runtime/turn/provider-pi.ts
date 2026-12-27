@@ -19,7 +19,6 @@ export async function runPiModel(turn: Turn, plan: TurnReady) {
     capacity,
 
     followup,
-    buildChat,
     telegramRepository,
     workspace,
     providerThread,
@@ -54,7 +53,7 @@ export async function runPiModel(turn: Turn, plan: TurnReady) {
   const { binding } = live
   return engine.runModel({
     dir: join(p.dir, 'native', providerThread),
-    cwd: !path.homebase || buildChat || telegramRepository ? undefined : (workspace.manifest.homebase ?? undefined),
+    cwd: !path.homebase || telegramRepository ? undefined : (workspace.manifest.homebase ?? undefined),
     file: capacity.recoveringContext ? undefined : file,
     binding,
     light: lightRun,
@@ -65,7 +64,7 @@ export async function runPiModel(turn: Turn, plan: TurnReady) {
     prompt,
     images: attachments.images,
     signal: controller.signal,
-    tools: (buildChat || telegramRepository
+    tools: (telegramRepository
       ? []
       : toolsFor(p, t, suspend, segment, availableTeammates.length ? availableTeammates : undefined)
     )

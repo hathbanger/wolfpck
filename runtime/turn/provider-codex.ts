@@ -36,7 +36,6 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
     last,
     codexSessionScope,
     followup,
-    buildChat,
     telegramRepository,
     workspace,
     providerThread,
@@ -101,7 +100,7 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
       : undefined
   const cfg = {
     packDir: p.dir,
-    cwd: !path.homebase || buildChat || telegramRepository ? undefined : (workspace.manifest.homebase ?? undefined),
+    cwd: !path.homebase || telegramRepository ? undefined : (workspace.manifest.homebase ?? undefined),
     linkedBriefs: workspace.files,
     workspaceInstructions: workspace.system,
     owner: t.owner,

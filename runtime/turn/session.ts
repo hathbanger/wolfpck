@@ -15,7 +15,6 @@ export function restoreSession(
   const { p, t } = turn
   const {
     taskScopedContext,
-    buildConsultation,
     chiefSlack,
     nativeMode,
     workspace,
@@ -44,7 +43,6 @@ export function restoreSession(
     ch,
     chiefReview,
     privateDeckHistory,
-    buildChat,
     personalWork,
     followup,
     personalWorkContext,
@@ -59,7 +57,7 @@ export function restoreSession(
   const memoryContext = JSON.stringify([
     ...senderScope(personal, operatorLane),
     ...(taskScopedContext ? ['task-scoped-context', t.id] : []),
-    ...(buildConsultation ? ['builder-consultation', t.id] : []),
+    ...path.sessionKey,
     ...(chiefSlack ? ['chief-slack', chiefSlack] : []),
     ...(nativeMode ? [codexSandbox(workspace.manifest.homebase ?? undefined, nativeToolkit)] : []),
     ...(principal.reviewId ? ['selected-review', principal.reviewId] : []),
@@ -110,12 +108,10 @@ export function restoreSession(
              and not exists(select 1 from issue_batch_repairs r where r.task=s.task)
          end order by s.rowid desc limit 1`,
         ch.id,
-        taskScopedContext || path.ownSession || buildConsultation || chiefReview || chiefSlack || privateDeckHistory
-          ? t.id
-          : (principal.buildLead ?? buildChat?.build ?? null),
+        taskScopedContext || chiefReview || chiefSlack || privateDeckHistory ? t.id : (path.sessionTask ?? null),
         t.id,
         t.id,
-        Number(path.ownSession),
+        Number(!!path.manifest.prJob),
       )[0]
   const retiredSession =
     last && (contextExpired(p, last.id) || !startupMemoryReadable(p, principal, sourcesFor(p, { contexts: [last.id] })))
@@ -161,14 +157,7 @@ export function restoreSession(
                 : ''
             } order by rowid desc limit 16`,
             ch.id,
-            taskScopedContext ||
-              path.ownSession ||
-              principal.reviewId ||
-              principal.buildLead ||
-              buildChat ||
-              (ch.peer && t.parent)
-              ? t.id
-              : null,
+            taskScopedContext || path.ownSession || principal.reviewId || (ch.peer && t.parent) ? t.id : null,
             t.id,
             ...(chiefSlack ? [chiefSlack, chiefSlack] : []),
             personal && memory.previous ? memory.boundary : 0,
@@ -209,7 +198,7 @@ export function restoreSession(
         maskLegacy,
         contextRoot,
         t.owner,
-        ch.peer || principal.buildLead || buildChat?.build || null,
+        ch.peer || path.ownOperations ? t.id : null,
         t.id,
       )
   const deliveries =

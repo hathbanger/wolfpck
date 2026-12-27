@@ -81,7 +81,6 @@ export function settleTurn(
     investigation,
     hostReply,
     path,
-    buildConsultation,
     editing,
     document,
     followup,
@@ -156,13 +155,7 @@ export function settleTurn(
       return
     }
     if (settleRepair(p, t, principal, finish)) return
-    if (
-      hostReply === undefined &&
-      !path.ownSession &&
-      !buildConsultation &&
-      !principal.swarmRole &&
-      stillOwnsSelection()
-    )
+    if (hostReply === undefined && path.savesSession && !principal.swarmRole && stillOwnsSelection())
       p.run('update threads set file=?,previous_binding=NULL where id=?', result.file, ch.id)
     if (editing && document) {
       checkSources()

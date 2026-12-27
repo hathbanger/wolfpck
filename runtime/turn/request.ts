@@ -26,7 +26,6 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
     retiredAnswer,
     live,
     selectedReview,
-    buildChat,
     group,
     followup,
     composing,
@@ -67,7 +66,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
   const accountMode = String(binding.provider) === 'codex-account'
   const nativeMode = accountMode || String(binding.provider) === 'codex-local'
   const directory =
-    !selectedReview && !buildChat && nativeMode && !ch.peer && !group && !followup && !composing
+    !selectedReview && !path.answerOnly && nativeMode && !ch.peer && !group && !followup && !composing
       ? (publicRoster(p, t.owner) as (Teammate & { role: string })[])
       : []
   const brief = assignment && !ch.peer && !group && !t.parent ? assignmentBrief(p, t.owner, t.id, t.thread) : undefined
@@ -93,7 +92,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
   const roster = p.rows('select id,name from roster_agents') as Teammate[]
   const delegation =
     !selectedReview &&
-    !buildChat &&
+    !path.answerOnly &&
     !assignment &&
     !reviewLaunch &&
     !telegramRepository &&
@@ -138,6 +137,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
 
   return {
     path,
+    jobGuidance: path.guidance?.() ?? '',
     editing,
     telegramContext,
     telegramRepository,

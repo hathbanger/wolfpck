@@ -3,7 +3,6 @@ import { subscriptionBindingReady } from '../subscription-recovery.ts'
 import { failWorkWatchDelivery } from '../work-watches.ts'
 import { slackChannelTask } from '../slack-channel.ts'
 import { runSlackChannelTask } from '../slack-channel-run.ts'
-import { issueBuilderChatContext } from '../issue-builder-view.ts'
 import { finishMemoryReview, memoryReviewInstructions, memoryReviewPrompt } from '../workshop/memory-reviews.ts'
 import { saveScoutExample, scoutExampleForTask } from '../workshop/skill-scout.ts'
 import { conversationDelivery, trackConversationMerges, workForTask } from '../conversation-work.ts'
@@ -150,10 +149,10 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
     else saveScoutExample(p, t, result.text)
     return
   }
-  const buildChat = issueBuilderChatContext(p, t.id)
+  const { answerOnly } = readJobPath(p, t)
   const selectedReview = workshopOf(p) === p && reviewForTask(p, t.id)
   const clarification =
-    !planAssignment && !selectedReview && !buildChat && ownerMergeClarification(p, t, mergeApprovalQuestion)
+    !planAssignment && !selectedReview && !answerOnly && ownerMergeClarification(p, t, mergeApprovalQuestion)
   if (clarification) {
     p.tx(() => {
       p.guard(t)
@@ -162,7 +161,7 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
     })
     return
   }
-  const mergeReply = !planAssignment && !selectedReview && !buildChat && (await quickMerge(p, t, controller.signal))
+  const mergeReply = !planAssignment && !selectedReview && !answerOnly && (await quickMerge(p, t, controller.signal))
   if (mergeReply) {
     p.tx(() => {
       p.guard(t)
@@ -183,7 +182,7 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
   if (
     !planAssignment &&
     !selectedReview &&
-    !buildChat &&
+    !answerOnly &&
     (configureIssueBuildWorkflow(p, t) || (await startIssueBatch(p, t, controller.signal)))
   )
     return
@@ -192,5 +191,5 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
     return
   }
 
-  return { planAssignment, buildChat, selectedReview }
+  return { planAssignment, selectedReview }
 }

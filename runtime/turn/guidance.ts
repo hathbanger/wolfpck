@@ -55,7 +55,6 @@ export async function addGuidance(
     root,
     consultation,
     assignment,
-    buildChat,
     composeWorking,
     telegramContext,
     personal,
@@ -146,7 +145,7 @@ export async function addGuidance(
     !assignment &&
     !path.assignmentOnly &&
     !selectedReview &&
-    !buildChat &&
+    !path.answerOnly &&
     !principal.scheduled &&
     !editing &&
     !composeWorking
