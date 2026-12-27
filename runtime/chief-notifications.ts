@@ -1,7 +1,7 @@
 import { chiefChat } from './command-center.ts'
 import type { Pack } from './store.ts'
 
-export type ChiefNotice = { pack: string; thread: string; event: string }
+export type ChiefNotice = { pack: string; thread: string; event: string; howl?: { title: string; body: string } }
 
 // Deliberately separate from Pack previews, decisions and remote connector replies.
 export function chiefNotifications() {
@@ -15,6 +15,7 @@ export function chiefNotifications() {
       const after = cursors.get(p), end = tail(p)
       if (after === undefined || after === end) return []
       const chief = chiefChat(p)
+      const howl = chief && p.rows("select 1 from sqlite_master where name='howl_actions'").length
       const rows = chief ? p.rows(`select e.id from events e
         join chief_requests request on request.task=e.task
         left join chief_review_turns review on review.task=e.task
@@ -25,6 +26,7 @@ export function chiefNotifications() {
           and json_extract(e.body,'$.defaultView')='full' and json_type(e.body,'$.segment')='text'
           and nullif(trim(json_extract(e.body,'$.text')),'') is not null
           and not exists(select 1 from chief_followups f where f.review=e.task)
+          ${howl ? 'and not exists(select 1 from howl_actions pressed where pressed.task=w.task)' : ''}
           and not exists(select 1 from hidden_messages h where h.event=e.id)
         order by e.rowid`,after,end,chief.thread,chief.member) : []
       cursors.set(p,end)

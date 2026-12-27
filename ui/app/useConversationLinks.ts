@@ -1,6 +1,6 @@
 import { commandCenterPack } from '../../runtime/command-center-id'
 import { api } from '../cards'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ReceiptTarget } from '../../runtime/orchestration-receipts'
 import type { ProjectChoiceState } from './useProjectChoice'
 import type { ShellState } from './useShell'
@@ -43,7 +43,9 @@ export function useConversationLinks({
   const { setPalette, palette, reviewTask } = overlays
   const { setChatJump } = view
   const { chiefReturn, activeProjectChoice, setChiefReturn } = project
-  const { selectPack, nav, goWorkspace } = navigation
+  const { selectPack, nav, goWorkspace, openCenterHome } = navigation
+  const openCommandCenter = useRef(() => {})
+  openCommandCenter.current = () => void enterCenter(openCenterHome)
   const returnToChief =
     chiefReturn?.pack === pack && centerAccess.chief
       ? () => {
@@ -99,6 +101,7 @@ export function useConversationLinks({
       const target = await api.command('takeNotificationTarget')
       if (!target) return
       setPalette(false)
+      if (target.page === 'Command Center') return openCommandCenter.current()
       selectPack(target.pack)
       T(target.thread)
     }

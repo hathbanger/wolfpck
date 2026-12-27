@@ -37,6 +37,8 @@ import { dispatchMemoryReviews } from './workshop/memory-reviews.ts'
 import { dispatchAutonomy } from './workshop/autonomy.ts'
 import { syncImpactReports } from './workshop/impact-reports.ts'
 import { syncOwnerHandoffs } from './workshop/owner-handoffs.ts'
+import { DailyHowl, settleHowlActions, type HowlNotice } from './daily-howl.ts'
+import { howlMoney } from './commands/global.ts'
 import { resumeUnblockedJobs } from './workshop/permissions-cases.ts'
 import { escalateRepeatBlocks } from './workshop/repeat-blocks.ts'
 import { buildInfo } from './version.ts'
@@ -907,6 +909,17 @@ const summaryTimer = setInterval(() => {
   }
 }, 1000)
 let nextLeadershipReportSync = 0
+const howl = new DailyHowl()
+let nextHowl = 0
+function runDailyHowl(center: Pack) {
+  const chief = chiefChat(center)
+  if (!chief || Date.now() < nextHowl) return
+  nextHowl = Date.now() + 5_000
+  const tell = ({event,title,body}: HowlNotice) => host.chiefNotice?.({pack:center.id,thread:chief.thread,event,howl:{title,body}})
+  settleHowlActions(center,packs).forEach(tell)
+  void howl.refresh(center,packs,()=>howlMoney(rt)).then(notice=>{ if (notice) tell(notice) })
+    .catch(error=>console.error('Daily Howl:',error instanceof Error ? error.message : 'unexpected error'))
+}
 const indexTimer = setInterval(() => {
   if (draining()) return
   refreshExtensions()
@@ -924,6 +937,8 @@ const indexTimer = setInterval(() => {
     try { syncChiefReceipts(packs); syncChiefReleaseGoals(commandCenter,releaseProjectPacks()) }
     catch (error) { console.error('Command Center receipts:', error instanceof Error ? error.message : 'unexpected error') }
     for (const notice of chiefFeed.collect(commandCenter)) host.chiefNotice?.(notice)
+    try { runDailyHowl(commandCenter) }
+    catch (error) { console.error('Daily Howl:', error instanceof Error ? error.message : 'unexpected error') }
   }
   if (workshop) {
     try { syncOwnerHandoffs(workshop) }

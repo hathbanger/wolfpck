@@ -282,7 +282,7 @@ Run `node --test tests/restart-recovery.test.ts tests/unanswered-questions.test.
 
 ## Command Center
 
-Command Center opens first for operators and administrators. **Clear the deck** brings decisions across Packs into one queue. **Active work**, **Upcoming routines**, and **Packs** link to the corresponding chat or Pack. **Latest outcomes** shows the latest finished run of each routine. The Librarian writes short executive notes with citations to the original results.
+Command Center opens first for operators and administrators. Once Chief is set up, administrators see **The Daily Howl** (`runtime/daily-howl.ts`, `ui/DailyHowl.tsx`). A model writes the stories from recorded facts in every Pack, and stories that cite no real fact are dropped. It rewrites the page at most every 15 minutes, or 3 minutes for a new question, and only when the facts change. Buttons run fixed actions defined in code; model text never becomes an instruction. Each press is tracked in `howl_actions` until its job ends, and counts as good news only when Chief’s reply starts with “Done:”. Everyone else keeps the plain page: **Clear the deck** brings decisions across Packs into one queue, and **Active work** and **Packs** link to the corresponding chat or Pack. The Librarian writes short executive notes with citations to the original results.
 
 Choose **Set up Chief** once, then use its chat to assign work to a Pack. Ask for the deliverable and how it should be checked. The destination agent works in its own Pack. The Chief’s chat links to the receiving conversation when work finishes or requires your input. A verification link opens the evidence recorded for that assignment.
 

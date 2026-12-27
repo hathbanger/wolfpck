@@ -458,6 +458,12 @@ async function start() {
           !uuid(target?.event) || !uuid(target?.pack) || !uuid(target?.thread)) return
       await restoredNotices
       if (!await allowedChiefTarget(target)) return
+      const howl = target.howl
+      if (typeof howl?.title === 'string' && typeof howl?.body === 'string') {
+        await notices.deliver({ event: target.event, page: 'Command Center',
+          title: howl.title.slice(0, 200), body: howl.body.slice(0, 700) })
+        return
+      }
       await notices.deliver({ pack: target.pack, thread: target.thread, event: target.event,
         privateReply: true, title: 'Wolfpack', body: 'A reply is ready.' })
     },

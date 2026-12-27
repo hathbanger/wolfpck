@@ -8,6 +8,8 @@ import { CommandCenterIcon, PackIcon } from './PackIcon'
 import { Button } from './Button'
 import { Dialog } from './Chrome'
 import { api } from './api'
+import { DailyHowl } from './DailyHowl'
+import type { DailyHowlView } from '../runtime/daily-howl'
 import { startVisibleInterval } from './visible-interval'
 import './command-center.css'
 
@@ -18,7 +20,7 @@ type ClearedItem = {pack: string; packName: string; root: string; ask: string; n
 type Work = ChatTarget & {id: string; packName: string; title: string; summary?: string; agent: string; state: string}
 type PackCard = {id: string; name: string; icon?: string | null}
 type Center = {peoplePending?: number; externalConversations?: boolean; chief?: ChatTarget;
-  deck: {items: DeckItem[]; cleared: ClearedItem[]}; packs: PackCard[]; work: Work[]}
+  deck: {items: DeckItem[]; cleared: ClearedItem[]}; packs: PackCard[]; work: Work[]; howl?: DailyHowlView}
 
 export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }: {
   openChat: (target: ChatTarget) => void; openPack: (id: string) => void; canUseChief: boolean; canOpenChief: () => Promise<boolean>
@@ -41,7 +43,7 @@ export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }:
   const reload = useRef<() => Promise<void>>(async()=>{})
   useEffect(()=>{
     let live=true,reading:Promise<void>|undefined
-    const load=()=>reading ??= api.command(canUseChief?'commandCenter':'commandCenterHome',{home:true,workSummaries:true}).then((result:Center)=>{
+    const load=()=>reading ??= api.command(canUseChief?'commandCenter':'commandCenterHome',{home:true,workSummaries:true,howl:true}).then((result:Center)=>{
       if(live){setData(result);setError('')}
     }).catch(error=>{
       if(live)setError(error.message)
@@ -74,7 +76,22 @@ export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }:
   }
 
   return (
-    <section className="command-center panel" aria-labelledby="command-center-title">
+    <section className="command-center panel" aria-label="Command Center">
+      {data?.howl && canUseChief ? <>
+        {error && <p className="command-center-error" role="alert">{error} <button onClick={()=>void reload.current()}>Retry</button></p>}
+        <DailyHowl view={data.howl} packs={data.packs} reload={()=>reload.current()} openChat={openChat} openPack={openPack}
+          chief={<button type="button" className="howl-link" disabled={settingUpChief} onClick={()=>void chief()}>Chat with Chief</button>}
+          tools={<>
+            {data.peoplePending !== undefined && <button type="button" className="howl-link" onClick={()=>setShowPeople(true)}>{data.peoplePending ? `People, ${data.peoplePending} to review` : 'People'}</button>}
+            {data.externalConversations && <button type="button" className="howl-link" onClick={event=>{
+              event.currentTarget.focus({preventScroll:true})
+              setShowExternal(true)
+            }}>External conversations</button>}
+            <button type="button" className="howl-link" onClick={()=>{setShowDeck(true);setShowCleared(false)}}>Clear the deck</button>
+          </>}/>
+        {showExternal && externalForwardAttempts && <ExternalConversations attempts={externalForwardAttempts} close={()=>setShowExternal(false)}/>}
+        {showPeople && <PeopleDirectory close={()=>{setShowPeople(false);void reload.current()}}/>}
+      </> : <>
       <header className="command-center-header">
         <div className="command-center-title">
           <span className="command-center-icon"><CommandCenterIcon size={32} /></span>
@@ -131,6 +148,7 @@ export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }:
             </button>
           </li>)}</ul> : <p className="command-center-empty">No work running or queued.</p>}
         </section>
+      </>}
       </>}
       {showDeck && <Dialog label="Clear the deck" close={()=>{if(!deckBusy)setShowDeck(false)}}>
         <div className="modal command-center-deck-dialog">

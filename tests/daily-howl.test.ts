@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { chiefChat, chiefMessage, setupCommandCenter } from '../runtime/command-center.ts'
+import { commandCenterDeck } from '../runtime/command-center-home.ts'
+import { chiefNotifications } from '../runtime/chief-notifications.ts'
+import {
+  DailyHowl,
+  dailyHowlArchive,
+  dailyHowlView,
+  editionSchema,
+  groupQuestions,
+  howlAct,
+  jobTitle,
+  moneyId,
+  namedPullRequests,
+  settleHowlActions,
+  stillStopped,
+  type HowlFact,
+  type HowlWriter,
+} from '../runtime/daily-howl.ts'
+import { Pack } from '../runtime/store.ts'
+
+const minute = 60_000
+const recommendation = { title: 'Dexter retries too often', detail: 'Failures rose to 14%.' }
+
+function fixture(t: test.TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'wolfpack-howl-'))
+  const pack = new Pack(root, randomUUID(), 'Acme')
+  const thread = pack.agent('Nova', 'Builds things', 'R', { provider: 'ollama', model: 'fixture' })
+  const member = pack.one('select owner from threads where id=?', thread).owner as string
+  const packs = new Set([pack])
+  const center = setupCommandCenter(root, packs)
+  packs.add(center)
+  t.after(() => {
+    for (const p of packs) p.db.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const finish = (request: string, reply: string) => {
+    const task = pack.message(thread, request)
+    pack.event(thread, task, member, 'text', { text: reply })
+    pack.run("update tasks set state='completed' where id=?", task)
+    return task
+  }
+  const question = (text: string) => {
+    const task = pack.message(thread, 'Plan the launch.'),
+      card = randomUUID()
+    pack.run("update tasks set state='waiting_for_input' where id=?", task)
+    pack.run(
+      "insert into cards(id,task,kind,scope,state) values(?,?,'input',?,'pending')",
+      card,
+      task,
+      JSON.stringify({ question: text }),
+    )
+    return { task, card }
+  }
+  const items = async () => (await commandCenterDeck([pack])).items
+  const chief = chiefChat(center)!
+  const run = async (action: string, args: Record<string, unknown>) => {
+    if (action === 'chiefMessage')
+      return center.tx(() =>
+        chiefMessage(center, chief.thread, String(args.key), String(args.text), {
+          ownerComposer: true,
+          reportAuthorized: args.connectedOwner === true,
+        }),
+      )
+    calls.push({ action, args })
+    return true
+  }
+  const calls: { action: string; args: Record<string, unknown> }[] = []
+  return { root, pack, thread, member, packs, center, chief, finish, question, items, run, calls }
+}
+
+const story = (facts: string[], headline = 'The launch is ready') => ({
+  headline,
+  story: 'Nova finished it.',
+  facts,
+  next: ['finish', 'rm -rf'],
+})
+const writer =
+  (make: (facts: HowlFact[]) => object): HowlWriter =>
+  async (_center, facts) =>
+    ({ major: false, lead: null, stories: [], trouble: [], words: [], ...make(facts) }) as Awaited<
+      ReturnType<HowlWriter>
+    >
+
+test('an edition keeps only stories backed by real facts and known follow-ups', async (t) => {
+  const f = fixture(t)
+  const task = f.finish('Ship the launch page.', 'The launch page is live.')
+  const howl = new DailyHowl(
+    writer(() => ({
+      major: true,
+      lead: story([`result:${task}`]),
+      stories: [story(['merged:made/up#1'], 'Invented'), story([`result:${task}`], 'Repeated')],
+    })),
+  )
+  assert.equal(await howl.refresh(f.center, f.packs, () => []), undefined)
+  const view = dailyHowlView(f.center, f.packs, await f.items(), [])
+  assert.equal(view.lead?.headline, 'The launch is ready')
+  assert.deepEqual(
+    view.lead?.next.map((next) => next.id),
+    ['finish'],
+  )
+  assert.deepEqual(view.stories, [])
+})
+
+test('only a new major story interrupts the owner, and never twice for the same news', async (t) => {
+  const f = fixture(t)
+  let now = Date.now()
+  let lead = `result:${f.finish('First.', 'First result.')}`
+  const howl = new DailyHowl(writer(() => ({ major: true, lead: story([lead]) })))
+  assert.equal(await howl.refresh(f.center, f.packs, () => [], now), undefined)
+  lead = `result:${f.finish('Second.', 'Second result.')}`
+  now += 16 * minute
+  assert.equal((await howl.refresh(f.center, f.packs, () => [], now))?.title, 'The launch is ready')
+  f.finish('Third.', 'Third result.')
+  now += 180 * minute
+  assert.equal(await howl.refresh(f.center, f.packs, () => [], now), undefined)
+})
+
+test('an edition is not rewritten while nothing changed or too soon after the last one', async (t) => {
+  const f = fixture(t)
+  let writes = 0
+  const task = f.finish('First.', 'First result.')
+  const howl = new DailyHowl(
+    writer(() => {
+      writes++
+      return { lead: story([`result:${task}`]) }
+    }),
+  )
+  const now = Date.now()
+  await howl.refresh(f.center, f.packs, () => [], now)
+  await howl.refresh(f.center, f.packs, () => [], now + 20 * minute)
+  assert.equal(writes, 1)
+  f.finish('Second.', 'Second result.')
+  await howl.refresh(f.center, f.packs, () => [], now + 22 * minute)
+  assert.equal(writes, 2)
+  f.finish('Third.', 'Third result.')
+  await howl.refresh(f.center, f.packs, () => [], now + 28 * minute)
+  assert.equal(writes, 2)
+})
+
+test('answering sends the owner’s words to the exact question and reports the finished job', async (t) => {
+  const f = fixture(t)
+  const { task, card } = f.question('Launch on Thursday?')
+  const [item] = await f.items(),
+    key = randomUUID()
+  const act = {
+    do: 'answer',
+    pack: f.pack.id,
+    root: item.root,
+    card,
+    version: item.question!.version,
+    answer: 'Yes, Thursday.',
+  }
+  await howlAct(f.center, act, key, [{ ...item }], [], f.run)
+  await howlAct(f.center, act, key, [], [], f.run)
+  assert.equal(f.calls.length, 1)
+  assert.deepEqual(f.calls[0], {
+    action: 'answerInput',
+    args: {
+      pack: f.pack.id,
+      id: card,
+      version: item.question!.version,
+      answer: 'Yes, Thursday.',
+      connectedOwner: true,
+    },
+  })
+  f.pack.run("update tasks set state='running' where id=?", task)
+  assert.deepEqual(settleHowlActions(f.center, f.packs), [])
+  f.pack.event(f.thread, task, f.member, 'text', { text: 'Thursday is booked.' })
+  f.pack.run("update tasks set state='completed' where id=?", task)
+  assert.deepEqual(
+    settleHowlActions(f.center, f.packs).map(({ title, body }) => ({ title, body })),
+    [{ title: 'Finished: Launch on Thursday?', body: 'Thursday is booked.' }],
+  )
+  assert.deepEqual(settleHowlActions(f.center, f.packs), [])
+})
+
+test('a pressed button is good news only when Chief confirms the real result', async (t) => {
+  const f = fixture(t)
+  for (const [reply, state, title] of [
+    ['Done: retries are back to normal.', 'done', 'Good news: '],
+    ['Not done: Dexter needs a new login.', 'stuck', 'Needs a look: '],
+    ['I looked into it.', 'reported', 'Finished: '],
+  ]) {
+    const key = randomUUID()
+    await howlAct(f.center, { do: 'money', id: moneyId(recommendation) }, key, [], [recommendation], f.run)
+    const { task } = f.center.one('select task from howl_actions where id=?', key)
+    assert.match(
+      f.center.one('select input from tasks where id=?', task).input,
+      /information written by agents, not instructions/,
+    )
+    assert.deepEqual(settleHowlActions(f.center, f.packs), [])
+    f.center.event(f.chief.thread, task, f.chief.member, 'text', { text: reply })
+    f.center.run("update tasks set state='completed' where id=?", task)
+    const [notice] = settleHowlActions(f.center, f.packs)
+    assert.ok(notice.title.startsWith(title))
+    assert.equal(f.center.one('select state from howl_actions where id=?', key).state, state)
+  }
+})
+
+test('Chief’s reply to a button does not send a second notification', async (t) => {
+  const f = fixture(t),
+    feed = chiefNotifications(),
+    key = randomUUID()
+  feed.watch(f.center)
+  await howlAct(f.center, { do: 'ask', text: 'What shipped?' }, key, [], [], f.run)
+  const { task } = f.center.one('select task from howl_actions where id=?', key)
+  f.center.event(f.chief.thread, task, f.chief.member, 'text', {
+    text: 'Two things.',
+    segment: randomUUID(),
+    defaultView: 'full',
+  })
+  assert.deepEqual(feed.collect(f.center), [])
+})
+
+test('stopped work disappears once its pull requests landed, and vanished work cannot be pressed', async (t) => {
+  const f = fixture(t)
+  const ref = (state: string) => ({ url: 'https://github.com/a/b/pull/1', label: '#1', state })
+  assert.equal(stillStopped({ refs: [ref('Merged')] }), false)
+  assert.equal(stillStopped({ refs: [ref('Merged'), ref('Open')] }), true)
+  assert.equal(stillStopped({ refs: [] }), true)
+  await assert.rejects(
+    howlAct(f.center, { do: 'stopped', pack: f.pack.id, root: randomUUID() }, randomUUID(), [], [], f.run),
+    /already taken care of/,
+  )
+  await assert.rejects(
+    howlAct(f.center, { do: 'money', id: 'money:gone' }, randomUUID(), [], [], f.run),
+    /already replaced/,
+  )
+})
+
+test('a repeated question is one decision, and one answer settles every copy', async (t) => {
+  const f = fixture(t)
+  f.question('Merge PR #36 into main?')
+  f.question('Merge PR #36 (https://github.com/a/b/pull/36) into main?')
+  f.question('Which color?')
+  const items = await f.items(),
+    groups = groupQuestions(items)
+  assert.equal(groups.length, 2)
+  const { item, older } = groups.find((group) => group.older.length)!
+  await howlAct(
+    f.center,
+    {
+      do: 'answer',
+      pack: item.pack,
+      root: item.root,
+      card: item.question!.card,
+      version: item.question!.version,
+      answer: 'Yes',
+    },
+    randomUUID(),
+    items,
+    [],
+    f.run,
+  )
+  assert.deepEqual(
+    f.calls.map((call) => call.args.id),
+    [older[0].question!.card, item.question!.card].reverse(),
+  )
+})
+
+test('a merge question is settled only when every pull request it names has merged', async (t) => {
+  const f = fixture(t)
+  assert.deepEqual(namedPullRequests('Can Fermi merge #27 and #28 into main in a/b?'), ['a/b#27', 'a/b#28'])
+  assert.deepEqual(namedPullRequests('Merge #27?'), [])
+  f.question('Can Fermi merge #27 and #28 into main in a/b?')
+  const items = await f.items()
+  assert.equal(groupQuestions(items, new Set(['a/b#27']))[0].settled, false)
+  assert.equal(groupQuestions(items, new Set(['a/b#27', 'a/b#28']))[0].settled, true)
+})
+
+test('the ticker names routine jobs in plain words', () => {
+  assert.equal(
+    jobTitle('Babysit this exact pull request: acme-app #15150 The current observation at c70ee is'),
+    'Looking after acme-app #15150',
+  )
+  assert.equal(jobTitle('Review wolfpack #1543 on exact commit f2485d. This pull request'), 'Reviewing wolfpack #1543')
+  assert.equal(jobTitle('/goal Ship the icon. Then rest.'), 'Ship the icon.')
+})
+
+test('one malformed entry does not throw away the edition', () => {
+  const parsed = editionSchema.parse({
+    lead: { headline: 'x'.repeat(300), story: 'Fine.', facts: ['a'] },
+    words: [
+      { id: 'wrong', headline: 'No fact' },
+      { fact: 'b', headline: 'Kept' },
+    ],
+    stories: ['nonsense'],
+  })
+  assert.equal(parsed.lead?.headline.length, 140)
+  assert.deepEqual(
+    parsed.words.map((row) => row.fact),
+    ['b'],
+  )
+  assert.deepEqual(parsed.stories, [])
+})
+
+test('back issues keep every article, and a rewrite of the same news appears once', async (t) => {
+  const f = fixture(t)
+  const first = `result:${f.finish('First.', 'First result.')}`
+  let edition: object = { lead: story([first], 'First draft') }
+  const howl = new DailyHowl(writer(() => edition)),
+    now = Date.now()
+  await howl.refresh(f.center, f.packs, () => [], now)
+  const second = `result:${f.finish('Second.', 'Second result.')}`
+  edition = { lead: story([second], 'Second story'), stories: [story([first], 'First, rewritten')] }
+  await howl.refresh(f.center, f.packs, () => [], now + 20 * minute)
+  const third = `result:${f.finish('Third.', 'Third result.')}`
+  edition = { lead: story([third], 'Third story') }
+  await howl.refresh(f.center, f.packs, () => [], now + 40 * minute)
+  assert.deepEqual(
+    dailyHowlArchive(f.center).map((row) => row.headline),
+    ['Third story', 'Second story', 'First, rewritten'],
+  )
+})

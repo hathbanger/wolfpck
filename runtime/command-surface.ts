@@ -97,6 +97,8 @@ export const commands = {
   councilWatchRevoke: { surface: 'runtime', role: 'member' },
   createDesignReview: { surface: 'runtime', role: 'member' },
   createPack: { surface: 'runtime', role: 'operator' },
+  dailyHowlAct: { surface: 'runtime', role: 'admin' },
+  dailyHowlArchive: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   decideDocument: { surface: 'runtime', role: 'operator' },
   deck: { surface: 'runtime', role: 'viewer', read: true },
   deckClear: { surface: 'runtime', role: 'member' },

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, expect } from '@playwright/test'
 import { Pack } from '../runtime/store.ts'
+import { commandCenterDeck } from '../runtime/command-center-home.ts'
+import { dailyHowlView } from '../runtime/daily-howl.ts'
 import { commandCenterPack } from '../runtime/command-center-id.ts'
 import { writeCostFile } from '../runtime/cost-ledger.ts'
 import { writePrices } from '../runtime/model-prices.ts'
@@ -47,7 +49,24 @@ target.pack.run("insert into cards(id,task,kind,scope,state) values(?,?,'input',
 const releaseThread = target.pack.agent('Relay','Checks release artifacts','R',{provider:'ollama',model:'fixture'})
 const queued = target.pack.message(releaseThread,'Can you check that the installer digest matches the registry?')
 const packs = new Set([target.pack,work.pack])
-setupCommandCenter(join(profile,'packs'),packs)
+const command = setupCommandCenter(join(profile,'packs'),packs)
+dailyHowlView(command,[target.pack,work.pack],(await commandCenterDeck([target.pack,work.pack])).items,[])
+const news = (pack: {id:string}, packName: string, headline: string, story: string, next: string[], numbers: number[]) => ({
+  id:randomUUID().slice(0,20),headline,story,next,
+  facts:numbers.map(number=>({id:`merged:acme/app#${number}`,kind:'merged',pack:pack.id,packName,at:now,text:headline,url:`https://github.com/acme/app/pull/${number}`,label:'#'+number})),
+})
+command.run('insert into howl_editions(id,at,basis,body) values(?,?,?,?)',randomUUID(),now,'proof',JSON.stringify({
+  lead:news(target.pack,'Acme CLI','Acme’s approved work is merged and waiting to ship','Porter reports that every change you approved is merged, and the main copy passed its tests at the last check. Automatic releases still need your go-ahead.',['finish','explain'],[28,29,31,32,38,39,40]),
+  stories:[
+    news(target.pack,'Acme CLI','Setup now fits on one screen','Merged work adds a copy button for code and easier pairing code entry.',['check'],[41]),
+    news(work.pack,'Widgets','People now see what to do next','Joining a room or creating an invite shows the next command.',['check'],[44]),
+  ],
+  trouble:[news(work.pack,'Widgets','The daily experience checks still can’t run','Three testers stopped at the same setup step, so no fix has been confirmed for users.',['fix'],[45])],
+  words:{},
+}))
+const chief = command.one('select thread from chief_identity where id=1').thread
+command.run("insert into howl_actions(id,kind,label,title,pack,thread,task,created,state,result,finished) values(?,'story','Finish it','Ship the new icon',?,?,?,?,'done','The new icon is live on the website and in the app. Porter checked both.',?)",
+  randomUUID(),commandCenterPack,chief,randomUUID(),now,now)
 const workshop=createWorkshop(join(profile,'packs'),packs,developmentCheckout)
 workshop.run('update pack set paused=1')
 installReviews(workshop)
@@ -79,13 +98,19 @@ const app = await _electron.launch({
   args:[resolve('.')],
   env:{
     HOME:process.env.HOME!,PATH:process.env.PATH!,WOLFPACK_PROFILE:profile,
-    WOLFPACK_NODE:process.execPath,WOLFPACK_TEST_WINDOW:'hidden',
+    WOLFPACK_NODE:process.execPath,WOLFPACK_TEST_WINDOW:'hidden',WOLFPACK_TEST_NOTIFICATIONS:'1',
     CODEX_HOME:modelHome ?? join(profile,'no-account'),
     WOLFPACK_OLLAMA_URL:useModel ? process.env.WOLFPACK_OLLAMA_URL ?? '' : 'http://127.0.0.1:1',
   },
 })
 try {
   const page = await app.firstWindow()
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await app.evaluate(({Notification})=>{
+    const howls: Electron.Notification[] = []
+    Object.assign(globalThis,{howls})
+    Notification.prototype.show = function () { if (this.groupId.endsWith('/daily-howl')) howls.push(this) }
+  })
   const button = (name:string)=>page.getByRole('button',{name,exact:true})
   const center = page.getByRole('region',{name:'Command Center',exact:true})
   const packsRail = page.getByRole('navigation', {name:'Packs',exact:true})
@@ -139,6 +164,13 @@ try {
   console.log('Pack A → Command Center → Pack B: one selected destination, no reserved middle column, Pack B actions restored, and Pack A draft preserved')
 
   const costs=center.getByRole('region',{name:'Cost & efficiency'})
+  const openCosts = async () => {
+    await center.getByRole('button',{name:'Money',exact:true}).click()
+    await center.getByText('All the numbers',{exact:true}).click()
+  }
+  await center.getByRole('button',{name:'Money',exact:true}).click()
+  await expect(center.getByRole('heading',{name:/^Your Packs cost about \$\d/})).toBeVisible()
+  await center.getByText('All the numbers',{exact:true}).click()
   await expect(costs.getByText('Fly · Wolfpack org',{exact:true})).toBeVisible()
   await expect(costs.getByText('$0.0210',{exact:true})).toBeVisible()
   await expect(costs.getByText('2 Machines · 206 seconds',{exact:true})).toBeVisible()
@@ -151,6 +183,7 @@ try {
   await costs.getByRole('button',{name:'Open Gauge’s evidence'}).click()
   await expect(page.locator('.transcript').getByText('Matched intake evidence: one candidate failure.')).toBeVisible()
   await button('Command Center').click()
+  await openCosts()
   await costs.getByRole('button',{name:'Show cost details'}).click()
   await expect(costs.getByText('Fixture AI',{exact:false})).toBeVisible()
   await expect(costs.getByText(/PRIVATE_COST_PROOF_RECEIPT/)).toHaveCount(0)
@@ -159,20 +192,45 @@ try {
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',workshop.id)
   await expect(page.locator('.transcript').getByText('Trial Haiku for intake',{exact:true})).toBeVisible()
   await button('Command Center').click()
+  await openCosts()
   await costs.getByRole('button',{name:'Chat with Meter'}).click()
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',workshop.id)
   await expect(page.getByPlaceholder('Message Meter…')).toBeVisible()
   await button('Command Center').click()
   console.log('Command Center cost summary, reference usage, actual private-ledger entries, Meter brief and destination verified')
-  const active = center.getByRole('region',{name:'Active work'})
-  const release = active.getByRole('button',{name:/Acme CLI · Relay Queued/})
-  await expect(release.getByText('Can you check that the installer digest matches the registry?')).toBeVisible()
+  const active = center.getByRole('region',{name:'Active jobs'})
+  const release = active.getByRole('button',{name:/^Relay .*Acme CLI, waiting$/})
+  await expect(release).toContainText('Can you check that the installer digest matches the registry?')
+  await expect(center.getByRole('heading',{name:'Acme’s approved work is merged and waiting to ship'})).toBeVisible()
+  await expect(center.getByRole('heading',{name:'1 thing needs you'})).toBeVisible()
+  await expect(center.getByRole('region',{name:'What your buttons did'}).getByText('Good news')).toBeVisible()
+  const shot = process.env.WOLFPACK_PROOF_SCREENSHOT
+  if (shot) for (const [name,width,height,scheme,open] of [['front',1360,1000,'light',''],['dark',1360,1000,'dark',''],['narrow',720,1000,'light',''],['money',1360,900,'light','Money'],['back',1360,900,'light','Back issues']] as const) {
+    await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(size[0],size[1]),[width,height] as const)
+    await page.emulateMedia({reducedMotion:'reduce',colorScheme:scheme})
+    await center.getByRole('button',{name:open || 'Front page',exact:true}).click()
+    await page.waitForTimeout(500)
+    await page.screenshot({path:shot.replace(/\.png$/,`-${name}.png`),animations:'disabled'})
+    expect(await center.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1)
+  }
+  await page.emulateMedia({reducedMotion:'reduce',colorScheme:'light'})
+  await center.getByRole('button',{name:'Front page',exact:true}).click()
+  await center.getByRole('button',{name:'Back issues',exact:true}).click()
+  await center.getByRole('searchbox',{name:'Search every article'}).fill('experience checks')
+  await expect(center.getByRole('region',{name:'Back issues'}).getByRole('article')).toHaveCount(1)
+  await center.getByRole('button',{name:'Front page',exact:true}).click()
+  await center.getByRole('textbox',{name:'Ask or tell your Packs anything'}).fill('Which release is next?')
+  await center.getByRole('button',{name:'Send',exact:true}).first().click()
+  await expect(center.getByRole('region',{name:'What your buttons did'}).getByRole('heading',{name:'Which release is next?'})).toBeVisible()
+  await center.getByRole('button',{name:'Finish it',exact:true}).click()
+  await expect(center.getByRole('region',{name:'What your buttons did'}).getByRole('heading',{name:'Acme’s approved work is merged and waiting to ship'})).toBeVisible()
+  await expect(center.getByRole('button',{name:'Sort them all out'})).toBeEnabled()
   const packTiles = center.getByRole('region',{name:'Packs'})
   const packTile = packTiles.getByRole('button',{name:'Acme CLI',exact:true})
   await expect(packTile.locator('img')).toHaveAttribute('src','./game-icons/-gi-rocket.svg')
   await expect.poll(()=>packTile.locator('img').evaluate((image: HTMLImageElement)=>image.naturalWidth)).toBeGreaterThan(0)
   await expect(center.getByRole('heading',{name:/Upcoming routines|Latest outcomes/})).toHaveCount(0)
-  await center.getByRole('button',{name:/Clear the deck.*2 need you/}).click()
+  await center.getByRole('button',{name:'Clear the deck',exact:true}).click()
   const deck = page.getByRole('dialog',{name:'Clear the deck'})
   await expect(deck.getByText('Should the rollout start on Thursday?')).toBeVisible()
   await expect(deck.getByText(/Acme CLI · Porter/)).toBeVisible()
@@ -188,19 +246,18 @@ try {
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',work.pack.id)
   await expect(page.locator('.transcript').getByText('Review the interrupted merchant check.')).toBeVisible()
   await button('Command Center').click()
-  await center.getByRole('button',{name:/Clear the deck.*1 need you/}).click()
+  await center.getByRole('button',{name:'Clear the deck',exact:true}).click()
   await deck.getByRole('button',{name:'Resume',exact:true}).click()
   await expect(deck.getByText('You’re caught up.')).toBeVisible()
   await deck.getByRole('button',{name:'Close',exact:true}).last().click()
   await expect(center.getByText(/Raw release report|Raw backlog report|example.com|This answer belongs in the conversation/)).toHaveCount(0)
-  if (useModel) {
-    await expect(release.locator('strong')).not.toHaveText('Can you check that the installer digest matches the registry?', {timeout:95_000})
-    const summary = await release.locator('strong').innerText()
-    expect(summary.length).toBeLessThanOrEqual(100)
-    expect(summary.split(' ').length).toBeLessThanOrEqual(14)
-    console.log('Live model summary:',summary)
-  }
-  if (process.env.WOLFPACK_PROOF_SCREENSHOT) await page.screenshot({path:process.env.WOLFPACK_PROOF_SCREENSHOT,animations:'disabled'})
+  const howlTitles = () => app.evaluate(()=>(globalThis as unknown as {howls: Electron.Notification[]}).howls.map(notice=>notice.title))
+  await expect.poll(howlTitles,{timeout:40_000}).toContainEqual(expect.stringMatching(/^(Finished|Needs a look): Which release is next\?$/))
+  await choosePack('Widgets').click()
+  await expect(center).toHaveCount(0)
+  await app.evaluate(()=>{ (globalThis as unknown as {howls: Electron.Notification[]}).howls[0].emit('click') })
+  await expect(center.getByRole('heading',{name:'The Daily Howl'})).toBeVisible()
+  console.log('A finished button sent one Daily Howl notification, and clicking it opened the newspaper')
   await release.click()
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',target.pack.id)
   await expect(page.locator('.transcript').getByText('Can you check that the installer digest matches the registry?')).toBeVisible()
