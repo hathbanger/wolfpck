@@ -143,6 +143,27 @@ test('a failed Workshop run reports back without answering for the owner', t => 
   assert.ok(p.rows("select 1 from events where task=? and json_extract(body,'$.text') like 'Workshop · Workshop couldn''t finish%'", task).length)
 })
 
+test('chat keeps one Workshop status line per assignment, and keeps every answer', t => {
+  const { p, w, packs, task, thread } = fixture(t)
+  const identity = workshopIdentity(w)!
+  const shown = () => p.rows(`select json_extract(body,'$.text') text from events e where thread=? and author='system' and kind='text'
+    and not exists(select 1 from hidden_messages h where h.event=e.id) order by e.rowid`, thread).map(row => String(row.text))
+  const finish = (id: string, state: string) => { w.run('update tasks set state=? where id=?', state, id); syncOwnerHandoffs(w) }
+  for (let round = 0; round < 3; round++) {
+    const { task: run } = ownerHandoff(w, packs, { pack: p.id, task }, 1000 + round)
+    assert.deepEqual(shown().map(text => text.slice(0, 18)), ['Handed to Workshop'])
+    finish(run, 'blocked')
+    assert.deepEqual(shown(), ["Workshop · Workshop couldn't finish this (blocked). It's back with you."])
+  }
+  const { task: last } = ownerHandoff(w, packs, { pack: p.id, task }, 2000)
+  w.event(identity.thread, last, identity.dexter, 'text', { text: 'Approved the number.' })
+  finish(last, 'completed')
+  assert.deepEqual(shown(), ['Workshop · Approved the number.'])
+  p.run("update tasks set state='failed' where id=?", task)
+  ownerHandoff(w, packs, { pack: p.id, task }, 3000)
+  assert.deepEqual(shown().map(text => text.slice(0, 18)), ['Workshop · Approve', 'Handed to Workshop'])
+})
+
 test('a Workshop retry that succeeds after a failed run still resumes the agent once', t => {
   const { p, w, packs, task, card } = fixture(t)
   const receipt = ownerHandoff(w, packs, { pack: p.id, task })

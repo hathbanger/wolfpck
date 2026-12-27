@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, useEffect, useRef, useState } from 'react'
 import { ChevronRight, UserPlus, X } from 'lucide-react'
 import { Dialog, Face } from './Chrome'
 import { Button } from './Button'
@@ -8,6 +8,8 @@ import { GroupChatIcon } from './GroupChatIcon'
 import { iconLabel } from './PackIcon'
 import type { GroupAppearance } from './sidebar-group-chats'
 import type { Row } from './cards'
+
+import { LoadGuard } from './LoadGuard'
 
 const PackIconPicker = lazy(() => import('./PackIconPicker'))
 
@@ -176,9 +178,9 @@ function GroupAppearanceSettings({ title, appearance, save }: {
           onClick={() => appearance?.color ? void apply({ color: null }) : setPendingColor(null)}>Use theme color</Button>}
       </div>
       {error && <p className="group-room-hint" role="alert">{error}</p>}
-      {choosing && <Suspense fallback={null}><PackIconPicker
+      {choosing && <LoadGuard what="The icon picker" close={() => setChoosing(false)}><PackIconPicker
         current={icon} packName={title} heading="Choose a group icon" color={color}
-        save={(name) => apply({ icon: name })} close={() => setChoosing(false)} /></Suspense>}
+        save={(name) => apply({ icon: name })} close={() => setChoosing(false)} /></LoadGuard>}
     </section>
   )
 }

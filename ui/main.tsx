@@ -5,6 +5,7 @@ import { WorkshopSetup } from './WorkshopSetup'
 import { PackNotifications } from './PackNotifications'
 import { ReviewExecution } from './ReviewExecution'
 import { ConnectModel } from './Onboarding'
+import { LoadGuard, WindowGuard } from './LoadGuard'
 import { ServerConnectionGate } from './ServerConnection'
 import { WorkspaceDrawer } from './WorkspaceDrawer'
 import { packChatStyle,packColorStyle } from './appearance'
@@ -158,11 +159,11 @@ function App() {
       {drawer && <WorkspaceDrawer mode={drawer} page={page} pack={pack}
         current={data?.pack ?? packs.find(p => p.id === pack)}
         close={closeTools} select={goWorkspace}/>}
-      {pickerPack && pickerPack===pack && data && <React.Suspense fallback={null}><PackIconPicker current={data.pack.icon}
+      {pickerPack && pickerPack===pack && data && <LoadGuard what="The icon picker" close={()=>setPickerPack('')}><PackIconPicker current={data.pack.icon}
         packName={data.pack.name} close={()=>setPickerPack('')} save={async icon=>{
           if(active.current!==pickerPack)return false
           const saved=await act('packIcon',{pack:pickerPack,icon});if(saved)await directory();return !!saved
-        }}/></React.Suspense>}
+        }}/></LoadGuard>}
       <main>
         <TitleBar shell={shell} view={view} navigation={navigation} links={links} sittings={sittings} room={room} visiting={visiting} models={models} presentation={presentation} phoneMenu={phoneMenu} />
         <CouncilHeader shell={shell} overlays={overlays} compose={compose} navigation={navigation} actions={actions} sittings={sittings} />
@@ -202,4 +203,4 @@ function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(<ServerConnectionGate><App /></ServerConnectionGate>)
+createRoot(document.getElementById('root')!).render(<WindowGuard><ServerConnectionGate><App /></ServerConnectionGate></WindowGuard>)

@@ -73,7 +73,7 @@
 .rail-group-room[aria-current],
 .rail .rail-group-toggle[data-active-room] {
   background: color-mix(in srgb, var(--rail) 82%, var(--blue));
-  box-shadow: inset 3px 0 var(--blue);
+  box-shadow: inset 0 0 0 1.5px var(--blue);
   color: var(--ink);
 }
 .group-chat-copy { display: grid; min-width: 0; }

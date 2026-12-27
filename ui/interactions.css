@@ -393,3 +393,33 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.load-guard {
+  position: fixed;
+  z-index: 60;
+  right: 20px;
+  bottom: 20px;
+  display: grid;
+  gap: 12px;
+  width: min(340px, calc(100vw - 40px));
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.load-guard p, .window-guard p { margin: 0; line-height: 1.5; }
+.load-guard > div { display: flex; gap: 8px; }
+.window-guard {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  height: 100vh;
+  padding: 24px;
+  text-align: center;
+  background: var(--canvas);
+  color: var(--ink);
+}
+.window-guard h1 { margin: 0; font-size: 22px; }

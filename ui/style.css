@@ -247,7 +247,7 @@ button svg,
 }
 .rail:not(.rail-wide) .rail-council[aria-current] {
   background: color-mix(in srgb, var(--rail) 82%, var(--blue));
-  box-shadow: inset 3px 0 var(--blue);
+  box-shadow: inset 0 0 0 1.5px var(--blue);
 }
 .rail-den:focus-visible,
 .rail-council:focus-visible,
@@ -285,7 +285,7 @@ button svg,
 }
 .rail-wide .rail-agent[aria-current]:not([data-file-over]) {
   background: color-mix(in srgb, var(--rail) 82%, var(--blue));
-  box-shadow: inset 3px 0 var(--blue);
+  box-shadow: inset 0 0 0 1.5px var(--blue);
   font-weight: 650;
 }
 .rail-wide .rail-agent[aria-current]:hover:not([data-file-over]) {
@@ -2368,7 +2368,7 @@ input[type='file'] {
 }
 .pack-shell[data-pack-chat] .rail .rail-agent.selected:not([data-file-over]) {
   background: var(--hover);
-  box-shadow: inset 3px 0 var(--blue);
+  box-shadow: inset 0 0 0 1.5px var(--blue);
 }
 
 /* Pack identity colors follow appearance without replacing the global palette. */
@@ -2382,7 +2382,7 @@ input[type='file'] {
 }
 .packs-choice[aria-current] {
   background: color-mix(in srgb, var(--rail) 68%, var(--pack-avatar, var(--surface)));
-  box-shadow: inset 3px 0 var(--pack-accent, var(--blue));
+  box-shadow: inset 0 0 0 1.5px var(--pack-accent, var(--blue));
 }
 .pack-color-row { flex-wrap: wrap; }
 .pack-color-current {

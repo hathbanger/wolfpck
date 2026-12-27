@@ -80,6 +80,13 @@ function latestText(p: Pack, source: Row) {
     order by rowid desc limit 1`, source.id, source.owner)[0]?.text as string | undefined
 }
 
+// Chat keeps one live status line per assignment. Workshop's own answers stay.
+function foldEarlierStatus(p: Pack, handoff: string, latest: string) {
+  p.run(`insert or ignore into hidden_messages select id from events where id<>? and author='system' and kind='text'
+    and json_extract(body,'$.ownerHandoff')=? and (json_extract(body,'$.text') like 'Handed to Workshop.%'
+      or json_extract(body,'$.text') like 'Workshop · Workshop couldn''t finish this (%')`, latest, handoff)
+}
+
 // The Workshop task and its source confirmation live in separate databases.
 // A replay can finish the second write even after a process restart.
 function confirmSource(p: Pack, row: Row) {
@@ -93,6 +100,7 @@ function confirmSource(p: Pack, row: Row) {
     const quote = question?.text ?? latestText(p, source) ?? assignmentTitle(source)
     p.event(String(source.thread), String(source.id), 'system', 'text',
       { text: 'Handed to Workshop. Dexter is taking this over and will report back here.', ownerHandoff: row.id }, event)
+    foldEarlierStatus(p, String(row.id), event)
     recordOwnerHandoff(p, String(source.owner), String(source.id), { question: quote, note }, Number(row.created))
   })
 }
@@ -232,6 +240,7 @@ export function syncOwnerHandoffs(w: Pack, now = Date.now()) {
       }
       p.event(String(row.source_thread), String(row.source_task), 'system', 'text',
         { text: 'Workshop · ' + result + (row.state === 'completed' && !resumed ? ' It’s back with you.' : ''), ownerHandoff: row.id, resumed }, event)
+      foldEarlierStatus(p, String(row.id), event)
       return resumed
     })
     w.run('update workshop_owner_handoffs set returned=?, resumed=? where id=? and task=?',
