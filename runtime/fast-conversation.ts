@@ -22,7 +22,7 @@ import { isSlackConversation, linkedOwnerContext, slackOwnerActionGuidance, slac
 import { ollamaCatalogRequest } from './providers.ts'
 import { notebook } from './private-memory.ts'
 import { ownerReplyStyle } from './prompts.ts'
-import { namedTeammates, ownerCommandText, requestsGroupDiscussion, wantsAgentCoordination, wantsQuestionDraft, type Teammate } from './consultation.ts'
+import { asksTeammateToHandOn, namedTeammates, ownerCommandText, requestsGroupDiscussion, wantsAgentCoordination, wantsQuestionDraft, type Teammate } from './consultation.ts'
 import { asksGroupTeammate, groupRoomContext } from './group-room.ts'
 import { consultationBrief, groupConsultationRoster } from './goal-consultation.ts'
 import { publicRoster } from './teammate-profile.ts'
@@ -167,7 +167,9 @@ export function acceptConversationMessage(
     options.draft ||
     forceWork ||
     asksGroupTeammate(p, thread, withoutTagMarks(text, options.mentions), options.groupRecipient) ||
-    ((parseChatMergeIntent(text) || (!options.replyTo && !options.copiedQuote && wantsAgentCoordination(text))) &&
+    ((parseChatMergeIntent(text) || (!options.replyTo && !options.copiedQuote && (wantsAgentCoordination(text) ||
+      asksTeammateToHandOn(text, p.rows('select id,name from roster_agents') as Teammate[],
+        p.rows('select a.name from active_threads h join active_agents a on a.id=h.owner where h.id=?', thread)[0]?.name)))) &&
       isPersonalAgentChat(p,thread)) ||
     isAccountTeammateDraft(p, thread, text)
   ) {

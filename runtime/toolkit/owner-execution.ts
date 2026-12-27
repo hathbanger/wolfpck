@@ -2,9 +2,11 @@ import { routineOwnerOrigin } from '../chat-routines.ts'
 import { chiefAssignmentOrigin } from '../command-center.ts'
 import type { Pack } from '../store.ts'
 import type { Row } from './contracts.ts'
-import { handoffChain } from './owner-chain.ts'
+import { approvedPlans, handoffChain, ownerAnswers } from './owner-chain.ts'
 
 export type OwnerExecution = {
+  // The owner's answers and the whole plans they said yes to. They can only limit delegated work.
+  answers: string[]
   event: string
   instructions: string[]
   delegated: boolean
@@ -45,6 +47,12 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
     event,
     instructions,
     delegated,
+    answers: chain.links.length
+      ? [lead, ...chain.links.map((link) => String(link.id))].flatMap((id) => [
+          ...ownerAnswers(p, id),
+          ...approvedPlans(p, id, true).map((plan) => plan.text),
+        ])
+      : [],
     updates: p.rows(
       `select event,revision,text from conversation_instructions
        where task in (select value from json_each(?)) or task=(select task from events where id=?) order by rowid`,
@@ -80,8 +88,8 @@ const restraint =
   /\b(?:without|do not|don['’]?t|must not|should not|shouldn['’]?t|never|not|no|avoid)\s+(?:[\w’']+\s+){0,3}?(?:chang|modif|edit|touch|alter|updat|delet|remov|writ|install|restart|deploy|fix|repair)\w*(?![^.!?\n]{0,30}\b(?:else|other)\b)|\b(?:chang|modif|edit|touch|alter)\w*\s+nothing\b(?!\s+else)|\bread[- ]only\b|\b(?:just|only)\s+(?:a\s+)?look\b|\blook(?:ing)?[- ]only\b|\bhands[- ]off\b/iu
 
 export function restrainsChanges(execution: OwnerExecution) {
-  return [...execution.instructions, ...execution.updates.map((update) => update.text)].some((text) =>
-    restraint.test(text),
+  return [...execution.instructions, ...execution.updates.map((update) => update.text), ...execution.answers].some(
+    (text) => restraint.test(text),
   )
 }
 

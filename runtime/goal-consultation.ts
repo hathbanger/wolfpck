@@ -7,11 +7,11 @@ import { registeredModelEvaluator } from './workshop/model-evaluations.ts'
 import { ownerAnswersNaming, ownerRequestFor, publishedReviewTarget } from './pr-review-handoff.ts'
 import { deferredDelivery } from './relay-memory.ts'
 import { bindingSchema, limits, type Pack } from './store.ts'
-import { chainMembers, handoffChain } from './toolkit/owner-chain.ts'
+import { approvedPlans, chainMembers, handoffChain, ownerAnswers } from './toolkit/owner-chain.ts'
 import { envelopeTextLimit } from './pack-envelope.ts'
 import { assignableTools } from './extensions/registry.ts'
-import { consultationReplies, implementationIssue, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
-import { mayPublishCoordination } from './job-coordination.ts'
+import { consultationReplies, implementationIssue, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
+import { coordinationResources, mayPublishCoordination } from './job-coordination.ts'
 import { swarmCriteria } from './swarm-state.ts'
 import { reconcileSources } from './source-context.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
@@ -63,6 +63,29 @@ function referencesTranscriptMaterial(text: string) {
   // Product operations and source filenames can name the feature. Remove the
   // name only for this check, and check every other reference independently.
   return transcriptReference.test(text.replace(transcriptComponent, '').replace(transcriptSourceFile, '$1$2'))
+}
+
+// The same later wording that takes an answer back in pr-review-handoff.ts.
+const takesBack = /^\s*(?:no|nope|nah)\b|\b(?:if|unless|until|never|not|don['’]?t|stop|cancel|wait|hold|skip|hypothetical|pretend|without posting|instead of|(?:once|after|when|before) (?:i|we))\b/i
+const negated = /\b(?:no|not|never|without|stop|cancel|skip|hold|don['’]?t|won['’]?t|shouldn['’]?t|can['’]?t)\b/i
+// "Don't review PR 27" contains "review PR 27", so a quote counts only when nothing before it in its sentence says no.
+export const grantsPassage = (answer: string, topic: string) => {
+  const at = answer.indexOf(topic)
+  return at >= 0 && !negated.test(answer.slice(0, at).split(/[.!?;\n]/).at(-1)!)
+}
+// An answer that refuses the work or waits on something approves nothing. One that only limits it, such as
+// "review it but don't change anything", still travels: the limit is enforced on the teammate too.
+const refusesWork = /^\s*(?:no|nope|nah|stop|cancel|wait|hold|not (?:yet|now))\b|\b(?:if|unless|until|hypothetical|pretend|instead of|(?:once|after|when|before) (?:i|we))\b|\b(?:don['’]?t|do not|never)\s+(?:[\w’']+\s+){0,2}?(?:have|ask|tell|get|send|assign|start|run|do)\b/i
+
+// True when the owner wrote a later “stop” or “don't” after every time they gave this answer.
+export function answerTakenBack(p: Pack, tasks: string[], thread: string, answer: string) {
+  const given = p.rows(`select e.rowid position,e.thread from events e
+    join cards c on c.id=json_extract(e.body,'$.request') and c.task=e.task and c.state='submitted'
+    where e.task in (select value from json_each(?)) and e.author='owner' and e.kind='text'
+      and json_extract(e.body,'$.text')=? and not exists(select 1 from hidden_messages where event=e.id)`, JSON.stringify(tasks), answer)
+  return given.every(row => p.rows(`select json_extract(body,'$.text') text from events
+    where rowid>? and thread in (?,?) and author='owner' and kind='text'`, row.position, row.thread, thread)
+    .some(later => takesBack.test(String(later.text))))
 }
 
 const questions = {
@@ -635,13 +658,12 @@ export function prepareConsultation(
       args.contextReplyId ||
       args.issueTarget ||
       args.reviewTarget ||
-      args.success ||
-      !['revision', 'fact', 'constraint', 'review'].includes(args.focus) &&
+      !['revision', 'fact', 'constraint', 'review', 'recommendation'].includes(args.focus) &&
         !(args.focus === 'implement' && dependency && c.ownerExecution && !c.readOnlyTask && !c.ownerRestraint))
   )
     throw new KitError(
       'denied',
-      'Choose one teammate and request a dependency from the shared assignment. Call team.consult with member, topic, and focus (revision, fact, constraint, or review, or implement for a change the owner asked for). The current assignment supplies the context.', undefined, 'request-context',
+      'Choose one teammate and request a dependency from the shared assignment. Call team.consult with member, topic, and focus (revision, fact, constraint, recommendation, or review, or implement for a change the owner asked for). The current assignment supplies the context.', undefined, 'request-context',
     )
   const ownerChat = !dependency && !build && !appDraft && !c.scheduled
   if (task.teammateAlternatives && (args.mode !== 'assign' || specs.length !== 1 || args.deliveryText))
@@ -672,6 +694,29 @@ export function prepareConsultation(
   const swarmLead = !!p.rows('select 1 from swarm_sessions where lead=?',task.id).length
   // Assignments already sent for this request, including before a reply woke the lead.
   const leads = JSON.stringify(task.chain ?? [task.id])
+  // An answer the owner gave on this task's question card is their instruction too.
+  // A bare yes names no work, so it is never one of the texts a lead can hand on.
+  const bareYes = /^(?:yes|yesh|yep|yeah|yup|ok(?:ay)?|sure|go ahead|do it)[\s.!]*$/iu
+  const answers: string[] = ownerChat && !groupMembers && !chief
+    ? (task.chain ?? [task.id]).flatMap((id: string) => ownerAnswers(p, id))
+      .filter((text: string) => consultationBrief(text, task.name) && !bareYes.test(text.trim()) &&
+        !refusesWork.test(text) && !answerTakenBack(p, task.chain ?? [task.id], task.thread, text)) : []
+  // An answer that names teammates is only for them. One that names nobody can go to whoever fits.
+  const everyone = p.rows('select id,name from roster_agents') as Teammate[]
+  const answersFor = (member: Teammate) => answers.filter((text) => {
+    const named = namedTeammates(text, everyone.filter(({ id }) => id !== task.owner))
+    return !named.length || named.some(({ id }) => id === member.id)
+  })
+  const ownerWords = (member: Teammate) => [String(brief), ...answersFor(member)].join('\n')
+  // The owner's yes covers the plan they were shown. It travels only as an exact passage that names the
+  // teammate, and never to someone blocked from a source the plan was written from.
+  const plans = ownerChat && !groupMembers && !chief
+    ? (task.chain ?? [task.id]).flatMap((id: string) => approvedPlans(p, id))
+      .filter((plan: { text: string }) => consultationBrief(plan.text, task.name)) : []
+  const inApprovedPlan = (topic: string, member: Teammate) =>
+    namedTeammates(topic, [member]).length > 0 && plans.some((plan: { task: string; text: string }) =>
+      plan.text.includes(topic) && p.rows('select id from segments where task=?', plan.task).every(run =>
+        permitsSharedEvidence(p, [task.owner, member.id], coordinationResources(p, run.id))))
   const offeredReplies = new Set<string>(JSON.parse(task.replyIds ?? '[]'))
   const checkIn = !!groupMembers && p.rows(
     "select 1 from events where id=? and json_extract(body,'$.groupCheckIn')=1", task.request,
@@ -741,15 +786,16 @@ export function prepareConsultation(
       ))
     }
     const replyId = issue && lookup ? undefined : spec.replyId
-    let quoted = topic && /[\p{L}\p{N}]/u.test(topic) && (task.scheduledModelEvaluation || allowedText.some(text=>text?.includes(topic)))
+    const approved = !!topic && !delivery && !spec.sentryIssue && !spec.reviewTarget && inApprovedPlan(topic, member)
+    let quoted = topic && /[\p{L}\p{N}]/u.test(topic) && (task.scheduledModelEvaluation || (allowedText.some(text=>text?.includes(topic)) || answersFor(member).some(text=>grantsPassage(text,topic)) || approved))
     // Unquoted wording is the lead's brief and travels as a note. The owner's matching passage only scopes the
     // handoff: it is never copied into the teammate's assignment.
     let movedTopic: string | undefined
     const passage = !quoted && !issueWork && !dependency && !build && !delivery && !spec.sentryIssue && !spec.reviewTarget
-      ? matchingPassage(String(brief), topic || spec.note || '') : undefined
+      ? matchingPassage([String(brief), ...answersFor(member).map(text => text.split(/(?<=[.!?;\n])/).filter(part => !negated.test(part)).join(''))].join('\n'), topic || spec.note || '') : undefined
     const replaced = !!passage
     if (replaced) {
-      if (staleOrChangedQuote(p, String(brief), task, leads, topic || spec.note || ''))
+      if (staleOrChangedQuote(p, ownerWords(member), task, leads, topic || spec.note || ''))
         throw new KitError('denied', 'That topic is presented as the owner’s words but does not match the current request. ' +
           'No handoff was created. Quote the current request exactly, or write your own brief without quotation marks.',
           undefined, 'topic-not-shared')
@@ -759,8 +805,8 @@ export function prepareConsultation(
     } else if (issueWork && !quoted && topic && !githubItemLink(topic)) movedTopic = topic
     // A bare yes names no work, so neither it nor wording matched against it can become an assignment.
     if (!replyId && !issueWork && !dependency && !build && !delivery && !spec.sentryIssue && !spec.reviewTarget &&
-        /^(?:yes|yesh|yep|yeah|yup|ok(?:ay)?|sure|go ahead|do it)[\s.!]*$/iu.test(String(brief).trim()))
-      throw new KitError('denied', 'Your brief was not delivered: the owner’s message is only a yes, which names no work. Attach the chat reply they said yes to as replyId, or do the work yourself. Do not ask them to repeat it.', undefined, 'topic-not-shared')
+        bareYes.test(String(brief).trim()) && !approved && !answersFor(member).some(text => grantsPassage(text, topic)))
+      throw new KitError('denied', 'Your brief was not delivered: the owner’s message is only a yes, which names no work. Quote an exact passage of the plan they said yes to, naming this teammate, as topic. You can also attach the chat reply they said yes to as replyId, or do the work yourself. Do not ask them to repeat it.', undefined, 'topic-not-shared')
     if ((!quoted && !issueWork) || dependency && (dependency.participants.includes(member.id) || !consultationBrief(topic, task.name)))
       throw new KitError('denied', 'Quote an exact passage from the assignment this teammate can access.' +
         (ownerChat && !groupMembers && !delivery && !spec.sentryIssue && !spec.reviewTarget
@@ -789,7 +835,8 @@ export function prepareConsultation(
     if (note && !mayPublishCoordination(p, c, [task.owner, member.id])) {
       if (!issueWork && (spec.note || movedTopic))
         throw new KitError('denied', 'Your brief was not delivered: this run holds material that teammate may not receive. ' +
-          'Retry with an exact passage of the assignment as topic and no note.', undefined, 'topic-not-shared')
+          'Retry with an exact passage of the assignment as topic and no note.' +
+          (plans.length ? ' An exact passage of the plan the owner said yes to also works if it names this teammate.' : ''), undefined, 'topic-not-shared')
       note = undefined
       notices.push('note was not shared: this run holds material that teammate may not receive.')
     }
@@ -825,7 +872,7 @@ export function prepareConsultation(
       assignableTools(p,c).find(tool => !tool.assign.refuse?.test(brief) &&
         new RegExp(String.raw`^(?:please\s+)?(?:ask|tell|have)\s+@?${qaRecipient}\s+(?:to\s+)?(?:use|run|call)\s+\x60?${tool.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\x60?(?=$|[\s.,!?])`, 'iu').test(brief)) : undefined
     const readOnly = !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly) ||
-      replaced && (explicitlyReadOnly(topic!) || explicitlyReadOnly(String(brief)))
+      replaced && (explicitlyReadOnly(topic!) || explicitlyReadOnly(ownerWords(member)))
     let criteria = success ?? (chief && spec.useOwnerRequest
       ? 'Return the worker’s actual deliverables and evidence. The Pack lead already owns the selection and assignment receipt. Overall completion check: '+chief.criteria
       : usefulResult[focus])

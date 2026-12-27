@@ -178,6 +178,20 @@ function referencesEarlierReply(text: string) {
 }
 const directRequest =
   /^(?:please\s+)?(?:(?:can|could|would|will)\s+(?:you|we)\s+|let['’]?s\s+|we should\s+)?(?:please\s+)?(?:go ahead and\s+)?(ask|message|dm|consult|check (?:back )?with|chat (?:with|w\/?)|talk (?:to|with))\s+@?([\s\S]+)$/i
+const relayRequest = new RegExp(directRequest.source.replace('(ask|', '(have|get|tell|ask|'), 'iu')
+// "Ask Gauge to have Meter run the check" is work for Gauge to pass on. Sent as a
+// question it would stop at Gauge, so the lead assigns it instead.
+export function asksTeammateToHandOn(text: string, roster: Teammate[], addressee?: string) {
+  const address = addressedClause(text, relayRequest, addressee)?.request[2].trim()
+  if (!address) return false
+  const named = (value: string, name: string) =>
+    value.slice(0, name.length).toLowerCase() === name.toLowerCase() && /^(?:$|[^\p{L}\p{N}_])/u.test(value.slice(name.length))
+  const first = roster.filter(({ name }) => named(address, name)).sort((a, b) => b.name.length - a.name.length)[0]
+  if (!first) return false
+  const request = /^\s*[,:]?\s*(?:to\s+)?(?:please\s+)?(?:have|get|ask|tell)\s+@?([\s\S]+)$/iu.exec(address.slice(first.name.length))?.[1]
+  return !!request && roster.some(({ id, name }) =>
+    id !== first.id && name.toLowerCase() !== addressee?.toLowerCase() && named(request, name))
+}
 const privateBrief =
   /\b(?:private|confidential|between us|off the record|secret|do not share|don['’]?t share)\b/i
 const illustrativePrefix =
@@ -380,6 +394,7 @@ export function consultation(
     return // The lead prepares scoped questions in a single team.consult call.
   }
   const target = targets[0]
+  if (asksTeammateToHandOn(text, roster, addressee)) return
   if (requestsPublishedReview(text, target.name)) return // The lead binds the PR and commit before delegating.
   const rest = address
     .slice(target.name.length)

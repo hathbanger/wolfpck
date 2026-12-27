@@ -490,6 +490,7 @@ export function agentPrincipal(
   const scope = strictestReadOnlyScope(
     workshopModelReview ? 'task' : undefined,
     ...(execution?.updates.map(update=>requestedReadOnlyScope(update.text)) ?? []),
+    ...(execution?.answers.map(answer=>requestedReadOnlyScope(answer)) ?? []),
     root.read_only_scope ?? requestedReadOnlyScope(root.objective),
     chiefReadOnly && (chiefReadOnly.scope === 'workspace' ? 'workspace' : 'task'),
     schedule && (schedule.read_only_scope ?? requestedReadOnlyScope(schedule.objective)),

@@ -4,7 +4,10 @@ import { randomUUID as uuid } from 'node:crypto'
 import type { Pack } from '../runtime/store.ts'
 import type { Principal, Row } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke, toolkitCommand } from '../runtime/toolkit/host.ts'
+import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
+import { asksTeammateToHandOn, consultation } from '../runtime/consultation.ts'
 import { chiefMessage, chiefStaff } from '../runtime/command-center.ts'
+import { approvesPlan } from '../runtime/toolkit/owner-chain.ts'
 import { binding, fixture } from './fixtures/workshop-permissions.ts'
 
 type Turn = { task: Row; principal: Principal }
@@ -343,4 +346,225 @@ test('still refused: commands when the yes given to Chief limits changes', async
   }) as Row
   const worker = f.claim(pack, sent.task) as Turn
   refused(await invoke(pack, worker.principal, 'computer.terminal', echo))
+})
+
+for (const text of [
+  'Ask Link1 to have Link2 run date in the terminal and send me what it printed.',
+  'Have Link1 get Link2 to run date in the terminal and send me what it printed.',
+])
+  test('blocked case: “' + text.slice(0, 26) + '…” reaches the second teammate as work', async (t) => {
+    const f = relay(t)
+    const thread = f.p.one('select id from threads where owner=? and peer is null', f.ids[0]).id
+    const accepted = acceptConversationMessage(f.p, thread, uuid(), text, { connectedOwner: true, peopleOwner: true })
+    assert.equal(accepted.worker, true)
+    assert.equal(f.p.one('select count(*) n from outbox').n, 0, 'the host must not send it as a question')
+    const lead = f.claim(f.p) as Turn
+    assert.equal(lead.task.owner, f.ids[0])
+    const last = await f.hop(await f.hop(lead, 1, 'implement', text), 2, 'implement', text)
+    assert.equal(last.task.owner, f.ids[2])
+    ok(await invoke(f.p, last.principal, 'computer.terminal', echo))
+  })
+
+test('only a request to pass work to another teammate is kept for the lead', () => {
+  const roster = ['Gauge', 'Meter', 'Mason'].map((name) => ({ id: name, name }))
+  for (const text of [
+    'Ask Gauge to have Meter run date.',
+    'hey Mason, ask @Gauge to please get @Meter to run date',
+    'Have Gauge tell Meter to run date.',
+  ])
+    assert.equal(asksTeammateToHandOn(text, roster, 'Mason'), true, text)
+  for (const text of [
+    'Ask Gauge about Meter.',
+    'Ask Gauge what Meter should run.',
+    'Ask Gauge to have lunch.',
+    'Ask Gauge to have Metering checked.',
+    'Ask Gauge to tell Mason the date.',
+    'Do not ask Gauge to have Meter run date.',
+    'For example: "Ask Gauge to have Meter run date."',
+  ])
+    assert.equal(asksTeammateToHandOn(text, roster, 'Mason'), false, text)
+  assert.equal(consultation('Ask Gauge what Meter should run.', roster, 'Mason')?.target.name, 'Gauge')
+})
+
+// The owner says something short, the lead asks, and the owner's answer names the work.
+async function answered(t: TestContext, answer: string) {
+  const f = relay(t)
+  const first = f.start('Let’s test this.')
+  const id = f.p.askOwner(first.task as never, 'Run the test?', [answer, 'Not now'])
+  f.p.finish(first.task as never, 'waiting_for_input')
+  const card = f.p.one('select * from cards where id=?', id)
+  f.p.answerAssignmentQuestion({ ...card, thread: first.task.thread }, answer)
+  const lead = f.claim(f.p, first.task.id) as Turn
+  const send = (topic: string) => {
+    const principal = agentPrincipal(
+      f.p,
+      lead.task as never,
+      lead.principal.run,
+      f.ids.slice(1).map((member, n) => ({ id: member, name: 'Link' + (n + 1) })),
+    )
+    return invoke(f.p, principal, 'team.consult', { member: 'Link1', focus: 'implement', topic })
+  }
+  const receive = (sent: Row) => {
+    const child = (sent.data as Row).child
+    const envelope = JSON.parse(f.p.one("select body from outbox where json_extract(body,'$.task')=?", child).body)
+    f.p.receive(f.ids[1], 'peer-' + f.ids[0], envelope)
+    f.p.finish(lead.task as never, 'waiting_for_teammate')
+    return f.claim(f.p, child) as Turn
+  }
+  return { ...f, lead, send, receive }
+}
+
+test('blocked case: the owner’s answer to a question can be handed on twice', async (t) => {
+  const work = 'Have Link1 get Link2 to run date in the terminal.'
+  const f = await answered(t, work)
+  const sent = await f.send(work)
+  ok(sent)
+  const second = await f.hop(f.receive(sent), 2, 'implement', work)
+  assert.match(String(second.task.input), /run date in the terminal/)
+  ok(await invoke(f.p, second.principal, 'computer.terminal', echo))
+})
+
+test('still refused: words the owner did not answer with', async (t) => {
+  const f = await answered(t, 'Run date in the terminal.')
+  f.p.run("update cards set answer='{}' where task=?", f.lead.task.id)
+  refused(await f.send('Run date in the terminal.'))
+})
+
+test('still refused: a bare yes handed on as the work itself', async (t) => {
+  const f = await answered(t, 'Yes')
+  refused(await f.send('Yes'))
+})
+
+test('still refused: commands when the answer limits changes, even if the lead leaves that out', async (t) => {
+  const f = await answered(t, 'Run date in the terminal. Do not change anything.')
+  const sent = await f.send('Run date in the terminal.')
+  ok(sent)
+  refused(await invoke(f.p, f.receive(sent).principal, 'computer.terminal', echo))
+})
+
+test('blocked case: a worker can hand on work with its own finish line', async (t) => {
+  const f = relay(t)
+  const turn = await f.reach(1)
+  const principal = agentPrincipal(f.p, turn.task as never, turn.principal.run, [{ id: f.ids[2], name: 'Link2' }])
+  ok(
+    await invoke(f.p, principal, 'team.consult', {
+      member: 'Link2',
+      focus: 'recommendation',
+      topic: directive,
+      success: 'Return the list.',
+    }),
+  )
+})
+
+// The lead proposes a plan, the owner says yes, and the run also holds private chat material.
+const deepPlan =
+  'Have ' + Array.from({ length: 12 }, (_, n) => 'Link' + (n + 1)).join(' get ') + ' run date in the terminal.'
+type Reply = { yes?: string; card?: boolean; between?: string }
+function approved(t: TestContext, plan: string, { yes = 'Yes let’s do it', card = false, between }: Reply = {}) {
+  const f = relay(t)
+  const { p } = f
+  let lead = f.start('What do you suggest?')
+  const proposal = lead.task.id as string
+  const run = lead.principal.run
+  if (card) {
+    const id = p.askOwner(lead.task as never, 'Run this plan?', ['Yes', 'No'], undefined, plan)
+    p.finish(lead.task as never, 'waiting_for_input')
+    p.answerAssignmentQuestion({ ...p.one('select * from cards where id=?', id), thread: lead.task.thread }, yes)
+    lead = f.claim(p, proposal) as Turn
+  } else {
+    p.event(lead.task.thread, proposal, lead.task.owner, 'text', { text: plan })
+    p.finish(lead.task as never, 'completed')
+    if (between) p.finish(f.start(between).task as never, 'completed')
+    lead = f.start(yes)
+  }
+  p.run(
+    "update segments set manifest=json_set(coalesce(manifest,'{}'),'$.privateRevision',1) where id=?",
+    lead.principal.run,
+  )
+  const send = (topic: string, extra: Row = {}) =>
+    invoke(
+      p,
+      agentPrincipal(p, lead.task as never, lead.principal.run, [{ id: f.ids[1], name: 'Link1' }]),
+      'team.consult',
+      { member: 'Link1', focus: 'implement', topic, ...extra },
+    )
+  const receive = (sent: Row) => {
+    const child = (sent.data as Row).child
+    const envelope = JSON.parse(p.one("select body from outbox where json_extract(body,'$.task')=?", child).body)
+    p.receive(f.ids[1], 'peer-' + f.ids[0], envelope)
+    p.finish(lead.task as never, 'waiting_for_teammate')
+    return f.claim(p, child) as Turn
+  }
+  return { ...f, relaySend: f.send, send, receive, proposal, run }
+}
+
+for (const card of [true, false])
+  test(
+    'blocked case: a yes to ' + (card ? 'a question card' : 'a chat message') + ' carries its plan 12 deep',
+    async (t) => {
+      const f = approved(t, deepPlan, { card, yes: card ? 'Yes' : undefined })
+      refused(await f.send(deepPlan, { note: 'Extra detail from our chat.' }))
+      const sent = await f.send(deepPlan)
+      ok(sent)
+      let turn = f.receive(sent)
+      for (let n = 2; n <= 12; n++) turn = await f.hop(turn, n, 'implement', deepPlan)
+      assert.equal(turn.task.depth, 12)
+      assert.ok(String(turn.task.input).includes(deepPlan))
+      ok(await invoke(f.p, turn.principal, 'computer.terminal', echo))
+      refused(await f.relaySend(turn, 13, 'implement', deepPlan))
+    },
+  )
+
+const shortPlan = 'Have Link1 run date in the terminal.'
+for (const [reason, plan, reply, topic] of [
+  ['the owner said no', shortPlan, { yes: 'No', card: true }, shortPlan],
+  ['the yes has a condition', shortPlan, { yes: 'Yes, but wait for me' }, shortPlan],
+  ['a lone ok under a message', shortPlan, { yes: 'ok' }, shortPlan],
+  ['the owner wrote something in between', shortPlan, { between: 'What time is it?' }, shortPlan],
+  ['the plan does not name the teammate', 'Run date in the terminal.', {}, 'Run date in the terminal.'],
+  ['the plan is marked private', shortPlan + ' Keep this between us.', {}, shortPlan],
+  ['the wording was changed', shortPlan, {}, 'Have Link1 delete the terminal history.'],
+] as [string, string, Reply, string][])
+  test('still refused: an approved plan when ' + reason, async (t) => {
+    refused(await approved(t, plan, reply).send(topic))
+  })
+
+test('still refused: a plan written from a source the teammate is blocked from', async (t) => {
+  const f = approved(t, shortPlan)
+  f.p.run('insert into kit_exposure(context,member,resource,epoch) values(?,?,?,0)', f.run, f.ids[0], 'pages.list')
+  await toolkitCommand(f.p, 'toolkitAccess', { member: f.ids[1], resource: 'pages.list', enabled: false })
+  refused(await f.send(shortPlan))
+})
+
+test('still refused: a plan the owner has since hidden', async (t) => {
+  const f = approved(t, shortPlan)
+  const event = f.p.one("select id from events where task=? and author!='owner' and kind='text'", f.proposal).id
+  f.p.run('insert into hidden_messages(event) values(?)', event)
+  refused(await f.send(shortPlan))
+})
+
+test('still refused: commands when the approved plan limits changes, even if the lead leaves that out', async (t) => {
+  const f = approved(t, shortPlan + ' Do not change anything.')
+  const sent = await f.send(shortPlan)
+  ok(sent)
+  const worker = f.receive(sent)
+  refused(await invoke(f.p, worker.principal, 'computer.terminal', echo))
+  const event = f.p.one("select id from events where task=? and author!='owner' and kind='text'", f.proposal).id
+  f.p.run('insert into hidden_messages(event) values(?)', event)
+  refused(await invoke(f.p, worker.principal, 'computer.terminal', { ...echo, args: ['again'] }))
+})
+
+test('only a clear yes approves a plan', () => {
+  for (const text of ['Yes', 'Go*', 'Yes let’s do it. Make the fix.', 'ok, run it', 'Approved!'])
+    assert.ok(approvesPlan(text), text)
+  for (const text of [
+    'Nah',
+    'Yes?',
+    'Yes, but only the first',
+    'Go away',
+    'Yesterday',
+    'Sure, later',
+    'Yes. Don’t send it.',
+  ])
+    assert.ok(!approvesPlan(text), text)
 })

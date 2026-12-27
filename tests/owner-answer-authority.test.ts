@@ -172,6 +172,13 @@ test('an answer with one review per teammate reaches each of them with its own P
   }
 })
 
+test('part of a refusal cannot be quoted as an assignment', async (t) => {
+  const f = fixture(t, 'Merge PR #26 now. Proof, do not review PR #27')
+  const refused = await f.consult('Proof', { topic: 'review PR #27' })
+  assert.equal(refused.outcome, 'denied', JSON.stringify(refused))
+  assert.equal(f.handed().length, 0)
+})
+
 test('a declined, withdrawn, conditional or agent-written approval grants nothing', async (t) => {
   const agent = fixture(t)
   agent.p.event(agent.thread, agent.work.id, agent.work.task().owner, 'text', { text: 'The owner approved: ' + yes })
