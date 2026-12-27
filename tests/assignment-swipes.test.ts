@@ -85,3 +85,38 @@ test('dismissing a request clears its stopped follow-ups and waits for running o
   assert.equal(await cancel(), true)
   assert.deepEqual(ids.map(state), ['cancelled', 'completed', 'cancelled', 'blocked'])
 })
+
+test('the owner can close a request after checking an action with no result', async (t) => {
+  const { p, threads } = tempPack(t, { agents: ['Scout'] })
+  const thread = threads.Scout
+  const id = p.message(thread, 'Remove the old branch')
+  const root = p.one('select root from tasks where id=?', id).root
+  trackConversationWork(p, thread, id, 'Remove the old branch')
+  p.run("update tasks set state='interrupted',epoch=2 where id=?", id)
+  const operation = randomUUID()
+  p.run("insert into operations(id,task,kind,args,state) values(?,?,'note.create','{}','executing')", operation, id)
+  const cancel = (confirmed?: unknown) =>
+    transactionCommands({} as RuntimeContext, p, 'conversationCancel', {
+      thread,
+      id,
+      attempt: 2,
+      expectedState: 'interrupted',
+      confirmed,
+    })
+  await assert.rejects(cancel(true), /still running/)
+  p.run("update operations set state='unknown' where id=?", operation)
+  await assert.rejects(cancel(), /unconfirmed external action/)
+  await assert.rejects(cancel('true'), /unconfirmed external action/)
+  assert.equal(p.one('select state from tasks where id=?', id).state, 'interrupted')
+  p.run('update roots set cancelled=1 where id=?', root)
+  assert.equal(await cancel(), false)
+  assert.equal(await cancel(true), true)
+  assert.equal(p.one('select state from tasks where id=?', id).state, 'cancelled')
+  assert.equal(p.one('select state from operations where id=?', operation).state, 'unknown')
+  const notes = p.rows("select body from events where task=? and kind='outcome'", id)
+  assert.deepEqual(
+    notes.map((note) => JSON.parse(note.body).text),
+    ['You checked this and marked it done.'],
+  )
+  assert.equal(await cancel(true), false)
+})

@@ -408,7 +408,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
           const state = z.string().parse(a.expectedState)
           if (attempt === undefined) return false
           if (state === 'blocked' || state === 'interrupted')
-            return cancelFailedAssignment(p, thread, id, attempt, state)
+            return cancelFailedAssignment(p, thread, id, attempt, state, a.confirmed === true)
           if (!p.rows(`select 1 from tasks t join conversation_work w on w.task=t.id and w.thread=t.thread
             where t.id=? and t.parent is null and t.state=?`, id, state).length) return false
         }

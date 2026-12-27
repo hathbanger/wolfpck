@@ -2,19 +2,35 @@ import SwiftUI
 
 public struct WolfpackChatFailure: Equatable, Sendable {
     public struct Recovery: Equatable, Sendable {
-        public enum Kind: Sendable { case reply, task }
+        public enum Kind: Sendable { case reply, task, confirm }
 
         public let kind: Kind
         public let id: String
         public let attempt: Int?
+        public let state: String?
 
-        public init(kind: Kind, id: String, attempt: Int?) {
+        public init(kind: Kind, id: String, attempt: Int?, state: String? = nil) {
             self.kind = kind
             self.id = id
             self.attempt = attempt
+            self.state = state
         }
 
-        var title: String { kind == .reply ? "Retry reply" : "Resume task" }
+        var title: String {
+            switch kind {
+            case .reply: "Retry reply"
+            case .task: "Resume task"
+            case .confirm: "I checked, it’s done"
+            }
+        }
+
+        var identifier: String {
+            switch kind {
+            case .reply: "retry-chat-reply"
+            case .task: "resume-chat-task"
+            case .confirm: "confirm-chat-task"
+            }
+        }
     }
 
     public let title: String
@@ -69,7 +85,7 @@ struct ChatFailureRow: View {
                         }
                     } label: {
                         Label(sending ? "Requesting…" : submitted ? "Requested" : recovery.title,
-                              systemImage: submitted ? "checkmark" : "arrow.clockwise")
+                              systemImage: submitted || recovery.kind == .confirm ? "checkmark" : "arrow.clockwise")
                             .font(WolfpackType.font(13, relativeTo: .subheadline, weight: .semibold))
                             .padding(.horizontal, 12)
                             .frame(minHeight: 44)
@@ -79,7 +95,7 @@ struct ChatFailureRow: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(palette.accent)
                     .disabled(sending || submitted)
-                    .accessibilityIdentifier(recovery.kind == .reply ? "retry-chat-reply" : "resume-chat-task")
+                    .accessibilityIdentifier(recovery.identifier)
                     .padding(.top, 3)
                 }
                 if let error {

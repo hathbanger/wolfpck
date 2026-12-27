@@ -2611,9 +2611,17 @@ struct WolfpackRootView: View {
 
     private func recover(_ recovery: WolfpackChatFailure.Recovery, pack: String, thread: String) async throws {
         guard selectedPack?.id == pack else { return }
-        let action = recovery.kind == .reply ? "conversationRetry" : "retry"
+        let action = switch recovery.kind {
+        case .reply: "conversationRetry"
+        case .task: "retry"
+        case .confirm: "conversationCancel"
+        }
         var args: [String: JSONValue] = ["pack": .string(pack), "thread": .string(thread), "id": .string(recovery.id)]
         if let attempt = recovery.attempt { args["attempt"] = .number(Double(attempt)) }
+        if recovery.kind == .confirm, let state = recovery.state {
+            args["expectedState"] = .string(state)
+            args["confirmed"] = .bool(true)
+        }
         let accepted: Bool
         do {
             accepted = try await model.client.command(action, args, timeout: 12).bool != false

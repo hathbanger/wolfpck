@@ -620,19 +620,29 @@ export function applyTaskAmendment(p: Pack, update: TaskAmendment) {
 // A retryable failure is terminal for the worker. Only an explicit dismissal
 // of that exact attempt can retire it, along with the stopped follow-ups to the
 // same request. A late stop must never retire new work.
-export function cancelFailedAssignment(p: Pack, thread: string, id: string, epoch: number, state: 'blocked' | 'interrupted') {
-  const task = p.rows(`select t.root from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread
-    where t.id=? and t.thread=? and t.epoch=? and t.state=? and t.parent is null and r.cancelled=0
+// `confirmed` means the owner checked an action whose result Wolfpack never got.
+export function cancelFailedAssignment(p: Pack, thread: string, id: string, epoch: number, state: 'blocked' | 'interrupted', confirmed = false) {
+  const task = p.rows(`select t.root,r.cancelled from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread
+    where t.id=? and t.thread=? and t.epoch=? and t.state=? and t.parent is null and (r.cancelled=0 or ?)
     and not exists(select 1 from tasks other where other.root=t.root and other.id!=t.id
       and other.state not in ('completed','cancelled','blocked','interrupted','failed'))`,
-    id, thread, epoch, state)[0]
+    id, thread, epoch, state, confirmed ? 1 : 0)[0]
   if (!task) return false
-  if (conversationHasUnconfirmedEffects(p,task.root))
+  const unconfirmed = conversationHasUnconfirmedEffects(p,task.root)
+  if (unconfirmed && !confirmed)
     throw Error('Review the unconfirmed external action before cancelling this assignment.')
+  if (task.cancelled && !unconfirmed) return false
+  if (confirmed && p.one(`select
+      exists(select 1 from operations o join tasks prior on prior.id=o.task where prior.root=?1 and o.state='executing')
+      or exists(select 1 from kit_activity where root=?1 and outcome='running')
+      or exists(select 1 from outbox where json_extract(body,'$.root')=?1 and state='attempting') active`,task.root).active)
+    throw Error('An action is still running. Try again when it stops.')
   if (p.rows("select 1 from outbox where json_extract(body,'$.root')=? and state='queued'",task.root).length)
     throw Error('This assignment still has a pending delivery.')
   closePending(p, task.root)
   p.cancel(task.root)
+  if (confirmed && unconfirmed)
+    p.event(thread, id, 'owner', 'outcome', { text: 'You checked this and marked it done.' })
   return true
 }
 

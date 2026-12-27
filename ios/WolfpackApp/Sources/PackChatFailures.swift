@@ -57,7 +57,8 @@ struct PackChatFailures {
             let detail = activity?["updateKind"]?.string == "interrupted"
                 ? activity?["updatePayload"]?["detail"]?.string : nil
             let failure = WolfpackChatFailure(title: title, detail: error?.text ?? detail ?? summary,
-                                              recovery: canResume ? .init(kind: .task, id: task.id, attempt: task.epoch) : nil)
+                                              recovery: .init(kind: canResume ? .task : .confirm, id: task.id, attempt: task.epoch,
+                                                              state: canResume ? nil : task.state))
             let entry = WolfpackChatEntry(id: error?.id ?? "recovery-" + task.id,
                                           content: .failure(failure), timestamp: error?.date ?? request?.date)
             return (task.id, Item(entry: entry, anchor: error?.id ?? request?.id))
