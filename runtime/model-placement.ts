@@ -102,6 +102,40 @@ function qualification(e:Evaluation,policy:Policy,pack:string,now:number) {
   return {qualified, latency:latency??1, price:price??1}
 }
 
+function percentile(values:(number|undefined)[],share:number) {
+  const known=values.filter(value=>value!==undefined).sort((a,b)=>a-b)
+  return known.length===values.length ? known[Math.ceil(known.length*share)-1] : undefined
+}
+
+function total(values:(number|undefined)[]) {
+  const known=values.filter(value=>value!==undefined)
+  return known.length===values.length ? known.reduce((sum,value)=>sum+value,0) : undefined
+}
+
+// A scheduled comparison records one case at a time. Count the unbroken run of
+// accepted single cases with the same scope, newest first, as one evaluation. A
+// miss on either side, stale evidence or a live failure ends the run. The scope
+// is never widened: shared cases still cannot promote a model in a Pack.
+function consecutiveCases(latest:Evaluation,matching:Evaluation[],failedAt:number,now:number):Evaluation {
+  if (latest.cases!==1) return latest
+  const run:Evaluation[]=[]
+  for (const row of matching) {
+    if (row.cohort?.pack!==latest.cohort?.pack || row.cohort?.member!==latest.cohort?.member) continue
+    if (row.cases!==1 || row.verdict!=='accepted' || row.updated<=failedAt || now-row.updated>freshFor) break
+    run.push(row)
+  }
+  if (run.length<2) return latest
+  const pooled=(side:'baseline'|'candidate')=>{
+    const samples=run.map(row=>row[side])
+    return {...latest[side],attempted:run.length,accepted:run.length,
+      p50Ms:percentile(samples.map(row=>row.p50Ms),.5),p90Ms:percentile(samples.map(row=>row.p90Ms),.9),
+      tokens:total(samples.map(row=>row.tokens)),
+      referenceUsd:total(samples.map(row=>row.referenceUsd)),referencePricedCases:total(samples.map(row=>row.referencePricedCases)),
+      reportedUsd:total(samples.map(row=>row.reportedUsd)),reportedCostCalls:total(samples.map(row=>row.reportedCostCalls))}
+  }
+  return {...latest,cases:run.length,baseline:pooled('baseline'),candidate:pooled('candidate')}
+}
+
 function evaluationRows(p:Pack,policy:Policy,member:string) {
   return modelEvaluations(workshopOf(p),{taskClass:policy.taskClass,pack:p.id,member,baseline:policy.primary.provider,model:policy.primary.model})
     .filter(row=>same(row.baseline,policy.primary))
@@ -132,7 +166,8 @@ function qualifiedNow(p:Pack,policy:Policy,member:string,candidate:Binding,evalu
     and json_extract(body,'$.candidate.provider')=? and json_extract(body,'$.candidate.model')=?
     and coalesce(json_extract(body,'$.candidate.effort'),'')=?`,member,candidate.provider,candidate.model,candidate.effort??'')[0]?.at
   if (typeof failed==='number' && failed>=evaluation.updated) return
-  const judgment=qualification(evaluation,policy,p.id,Date.now())
+  const now=Date.now()
+  const judgment=qualification(consecutiveCases(evaluation,matching,typeof failed==='number'?failed:0,now),policy,p.id,now)
   return judgment ? {candidate,evaluation,...judgment} : undefined
 }
 

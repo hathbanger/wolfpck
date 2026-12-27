@@ -113,6 +113,33 @@ test('owner-approved candidates go from shared canary to Pack-qualified read-onl
   assert.equal(modelPlacementPolicies(f.first)[f.member].primary.model,primary.model)
 })
 
+test('consecutive single-case comparisons in one Pack add up to the required cases and a miss starts the count again',async t=>{
+  const f=fixture(t),calls:string[]=[]
+  setModelPlacementPolicy(f.first,f.member,{...policy,minimumCases:3,canaryPercent:100})
+  const decision=async()=>{const task=await run(f,calls);return modelPlacementReceipts(f.first).find(row=>row.task===task)?.decision}
+  await evaluate(f,'one',{pack:f.first.id,cases:1})
+  await evaluate(f,'two',{pack:f.first.id,cases:1})
+  assert.equal(await decision(),'canary')
+  await evaluate(f,'three',{pack:f.first.id,cases:1})
+  assert.equal(await decision(),'qualified')
+  await evaluate(f,'miss',{pack:f.first.id,cases:1,accepted:0})
+  assert.equal(await decision(),'baseline')
+  await evaluate(f,'after-miss',{pack:f.first.id,cases:1})
+  assert.equal(await decision(),'canary','cases before the miss do not count')
+  await evaluate(f,'slow',{pack:f.first.id,cases:1,tail:8000})
+  await evaluate(f,'fast',{pack:f.first.id,cases:1})
+  assert.equal(await decision(),'baseline','a fast latest case cannot hide a slow tail')
+})
+
+test('single-case shared or other-Pack comparisons never promote a model beyond a canary',async t=>{
+  const f=fixture(t),calls:string[]=[]
+  setModelPlacementPolicy(f.first,f.member,{...policy,minimumCases:3,canaryPercent:100})
+  for (const key of ['shared-one','shared-two','shared-three','shared-four']) await evaluate(f,key,{cases:1})
+  for (const key of ['other-one','other-two','other-three']) await evaluate(f,key,{pack:f.second.id,cases:1})
+  const task=await run(f,calls)
+  assert.equal(modelPlacementReceipts(f.first).find(row=>row.task===task)?.decision,'canary')
+})
+
 test('a later failed or slow-tail comparison rolls new work back and a revoked grant cannot activate a candidate',async t=>{
   const f=fixture(t),calls:string[]=[]
   setModelPlacementPolicy(f.first,f.member,policy)
