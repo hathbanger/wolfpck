@@ -80,7 +80,7 @@ public enum WolfpackType {
 
     public static func font(_ size: CGFloat, relativeTo style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
         if registered {
-            return Font.custom("InstrumentSans-Regular", size: size, relativeTo: style).weight(weight)
+            return Font.custom("InstrumentSans-Regular", size: size < 18 ? size + 1 : size, relativeTo: style).weight(weight)
         }
         return Font.system(style, weight: weight)
     }

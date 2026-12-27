@@ -1811,7 +1811,7 @@ public struct WolfpackChat: View {
                                     tracksReading = true
                                 }
                                 if phase == .idle && old == .tracking && followsLatest {
-                                    followBottom(reader, animated: true)
+                                    followBottom(position, animated: true)
                                 }
                             }
                             .onScrollGeometryChange(for: Bool.self, of: nearLatest) { _, near in
@@ -1825,16 +1825,18 @@ public struct WolfpackChat: View {
                                 guard followsLatest && !isScrollingByHand else { return }
                                 // Don't replace the explicit edge animation with a layout correction.
                                 guard !followMotion.isJumpingToLatest else { return }
+                                guard followMotion.accepts(contentHeight: current.contentHeight,
+                                                           viewportHeight: current.viewportHeight, at: .now) else { return }
                                 // UIKit is already animating keyboard/composer changes. Only animate
                                 // changes to the transcript itself, and serialize rapid layout updates.
                                 let grew = current.contentHeight > previous.contentHeight
                                 let resized = current.viewportHeight != previous.viewportHeight
                                 if resized || needsInitialTranscriptScroll {
-                                    followBottom(reader, animated: false)
+                                    followBottom(position, animated: false)
                                 } else if grew || followMotion.isAnimating {
-                                    followBottom(reader, animated: true)
+                                    followBottom(position, animated: true)
                                 } else if !viewportAtLatest {
-                                    followBottom(reader, animated: false)
+                                    followBottom(position, animated: false)
                                 }
                             }
                         transcriptControls(palette) {
@@ -1964,33 +1966,35 @@ public struct WolfpackChat: View {
         let viewportHeight: CGFloat
     }
 
-    private func followBottom(_ reader: ScrollViewProxy, animated: Bool) {
+    @available(iOS 18, *)
+    private func followBottom(_ position: Binding<ScrollPosition>, animated: Bool) {
         guard followsLatest && !isScrollingByHand else { return }
         let move = followMotion.request(animated: animated && !reduceMotion && navigationActive)
-        performFollowMove(move, reader: reader)
+        performFollowMove(move, position: position)
     }
 
-    private func performFollowMove(_ move: TranscriptFollowMotion.Move, reader: ScrollViewProxy) {
+    @available(iOS 18, *)
+    private func performFollowMove(_ move: TranscriptFollowMotion.Move, position: Binding<ScrollPosition>) {
         switch move {
         case .none:
             break
         case .immediate:
-            reader.scrollTo("chat-bottom", anchor: .bottom)
+            position.wrappedValue.scrollTo(edge: .bottom)
         case .animated(let token):
             guard !reduceMotion && navigationActive else {
                 followMotion.cancel()
-                reader.scrollTo("chat-bottom", anchor: .bottom)
+                position.wrappedValue.scrollTo(edge: .bottom)
                 return
             }
             withAnimation(.easeOut(duration: 0.22)) {
-                reader.scrollTo("chat-bottom", anchor: .bottom)
+                position.wrappedValue.scrollTo(edge: .bottom)
             } completion: {
                 let next = followMotion.complete(token)
                 guard followsLatest && !isScrollingByHand else {
                     followMotion.cancel()
                     return
                 }
-                performFollowMove(next, reader: reader)
+                performFollowMove(next, position: position)
             }
         }
     }
@@ -2267,7 +2271,11 @@ public struct WolfpackChat: View {
         let message = ChatMessageReader.Message(entry: entry, text: text, author: author, canReply: true)
         let prepare = { prepareReply(to: message.quote) }
         let react: ((String) -> Void)? = actions.react.map { send in
-            { emoji in send(entry.id, emoji, entry.reactions.first { $0.emoji == emoji }?.mine != true) }
+            { emoji in
+                let adding = entry.reactions.first { $0.emoji == emoji }?.mine != true
+                if adding && emoji == QuickReaction.celebrate.rawValue { ChatCelebration.play(palette: palette) }
+                send(entry.id, emoji, adding)
+            }
         }
         let showActions = { chatMenu = .message(message, react: react) }
         // Keep the latest reply's menu available even when sending and saving are unavailable.
@@ -2344,6 +2352,7 @@ public struct WolfpackChat: View {
                         continuesRun: Bool = false) -> some View {
         let mine = author == nil
         let instruction = mine && entry.isAddedInstruction
+        let latch = mine ? nil : LatchUpdate(text)
         let shell = UnevenRoundedRectangle(
             topLeadingRadius: 16, bottomLeadingRadius: mine ? 16 : 5,
             bottomTrailingRadius: mine ? 5 : 16, topTrailingRadius: 16
@@ -2365,6 +2374,7 @@ public struct WolfpackChat: View {
                     }
                     .font(WolfpackType.font(12, relativeTo: .caption, weight: .semibold))
                 }
+                if latch != nil { LatchHeader(palette: palette) }
                 if let quote = entry.quote {
                     if quote.thread != nil || quote.crossPack == true, let open = actions.openQuote {
                         Button {
@@ -2396,7 +2406,7 @@ public struct WolfpackChat: View {
                         attachmentPhotos(photos, event: entry.id, palette: palette, columns: 1)
                     }
                 }
-                ChatMessageText(text: text, mentions: mine ? entry.mentions : [], markdown: !mine, selectable: selectable, palette: palette,
+                ChatMessageText(text: latch?.text ?? text, mentions: mine ? entry.mentions : [], markdown: !mine, selectable: selectable, palette: palette,
                                 openOwnerPage: mine ? nil : ownerPageOpener,
                                 summary: mine ? nil : entry.summary,
                                 showsRecord: expandedWorkRecords.contains(entry.id),
@@ -2405,12 +2415,15 @@ public struct WolfpackChat: View {
                     openContent = .message(.init(entry: entry, text: text, author: author, canReply: replyGesture != nil))
                 }
                 .equatable()
+                if mine, LinkPreviewCard.firstLink(text) != nil { LinkPreviewCard(text: text, palette: palette) }
             }
                 .padding(.vertical, 9)
                 .padding(.horizontal, 12)
-                .background(instruction ? palette.surface : (mine ? palette.mine : palette.bubble), in: shell)
+                .background { if latch != nil { shell.fill(palette.accent.opacity(0.10)) } }
+                .background(instruction || latch != nil ? palette.surface : (mine ? palette.mine : palette.bubble), in: shell)
                 .overlay {
                     if instruction { shell.strokeBorder(palette.accent) }
+                    if latch != nil { shell.strokeBorder(palette.accent.opacity(0.55)) }
                 }
         }
         return Group {
@@ -2747,6 +2760,9 @@ public struct WolfpackChat: View {
         return VStack(spacing: 3) {
             if composerDraft.quote != nil || composerDraft.groupRecipient != nil || sendError != nil {
                 composerContext(palette)
+            }
+            if LinkPreviewCard.firstLink(composerDraft.text) != nil {
+                LinkPreviewCard(text: composerDraft.text, palette: palette)
             }
             if let query = mentionQuery {
                 AgentMentionPicker(members: taggable(query), palette: palette) { member in

@@ -18,7 +18,7 @@ test('Jump to latest uses the native edge on iOS 18 and honors Reduce Motion', (
 test('manual scrolling cancels the jump and resize corrections cannot cut it short', () => {
   assert.match(chat, /if isScrollingByHand \{[^}]*if followMotion\.isJumpingToLatest \{ followsLatest = false \}\s*followMotion\.cancel\(\)/)
   assert.match(chat, /simultaneousGesture\(DragGesture[\s\S]*?guard followMotion\.isJumpingToLatest,[\s\S]*?followsLatest = false\s*followMotion\.cancel\(\)/)
-  assert.match(chat, /onScrollGeometryChange\(for: TranscriptLayout\.self[\s\S]*?guard !followMotion\.isJumpingToLatest else \{ return \}[\s\S]*?followBottom\(reader, animated: false\)/)
+  assert.match(chat, /onScrollGeometryChange\(for: TranscriptLayout\.self[\s\S]*?guard !followMotion\.isJumpingToLatest else \{ return \}[\s\S]*?followBottom\(position, animated: false\)/)
   const completion = chat.match(/completionCriteria: \.removed\) \{\s*scroll\(\)\s*\} completion: \{([^}]+)\}/)?.[1]
   assert.match(completion ?? '', /followMotion\.complete\(token\)/)
   assert.doesNotMatch(completion ?? '', /scrollTo\(|followBottom\(|followsLatest\s*=/)

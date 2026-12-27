@@ -121,13 +121,29 @@ function pathsNamed(text: string) {
   return new Set(text.match(/[\w.-]+(?:\/[\w.-]+)+/g))
 }
 
+type Route = { order: number; row: Row; url: string; repository: string; files: string[] }
+
+// Most tasks concern one or two of the watched pull requests, so look those up instead of testing every one.
 function routeRows(rows: Row[]) {
-  return rows.map(row => ({
+  const all: Route[] = rows.map((row, order) => ({
+    order,
     row,
-    url: row.url.toLowerCase() as string,
-    repository: row.repository.toLowerCase() as string,
-    files: JSON.parse(row.files) as string[],
+    url: row.url.toLowerCase(),
+    repository: row.repository.toLowerCase(),
+    files: JSON.parse(row.files),
   }))
+  const byFile = new Map<string, Route[]>()
+  for (const route of all) for (const file of route.files) {
+    const routes = byFile.get(file)
+    if (routes) routes.push(route)
+    else byFile.set(file, [route])
+  }
+  return {
+    byUrl: Map.groupBy(all, route => route.url),
+    byNumber: Map.groupBy(all, route => Number(route.row.number)),
+    byRepository: Map.groupBy(all, route => route.repository),
+    byFile,
+  }
 }
 
 // Read what every task targets and has already received in two queries, not two per task.
@@ -159,7 +175,14 @@ function route(p: Pack, task: Row, rows: ReturnType<typeof routeRows>, facts = r
   const canMatchOwner = canInherit && !parentRefs.length && /\b(?:PR|pull requests?|review|CI|checks?)\b/i.test(task.input)
   const ownedPaths = canMatchOwner ? pathsNamed(ownership) : new Set<string>()
 
-  return rows.flatMap(({row, url, repository, files}) => {
+  const candidates = new Set<Route>()
+  const consider = (routes?: Route[]) => routes?.forEach(candidate => candidates.add(candidate))
+  for (const target of targets) consider(rows.byUrl.get(target.url.toLowerCase()))
+  for (const ref of [...ownRefs,...parentRefs]) consider(rows.byNumber.get(ref.number))
+  for (const file of [...ownPaths,...ownedPaths]) consider(rows.byFile.get(file))
+  if (canMatchOwner) for (const name of ownedRepositories) consider(rows.byRepository.get(name))
+
+  return [...candidates].sort((a,b) => a.order-b.order).flatMap(({row, url, repository, files}) => {
     const pinned = targets.find(target => target.url.toLowerCase() === url)
     const ownMatch = matchesReference(ownRefs,row.number,repository)
     const inherited = canInherit && matchesReference(parentRefs,row.number,repository)

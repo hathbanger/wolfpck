@@ -181,6 +181,7 @@ export const commands = {
   libraryImage: { surface: 'runtime', role: 'viewer', read: true },
   libraryRuns: { surface: 'runtime', role: 'viewer', read: true },
   librarySweep: { surface: 'runtime', role: 'member' },
+  linkPreview: { surface: 'runtime', role: 'member', read: true },
   liveMessageAction: { surface: 'runtime', role: 'member' },
   managementConnection: { surface: 'runtime', role: 'member' },
   memberInstructions: { surface: 'runtime', role: 'viewer', read: true },

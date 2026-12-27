@@ -14,7 +14,7 @@ test('incoming layout updates serialize and interrupted animation completions ca
   try {
     const fixture = join(dir, 'main.swift')
     const binary = join(dir, 'follow')
-    writeFileSync(fixture, `
+    writeFileSync(fixture, `import Foundation
 var motion = TranscriptFollowMotion()
 precondition(motion.request(animated: true) == .animated(1))
 precondition(motion.isAnimating)
@@ -34,6 +34,9 @@ precondition(motion.request(animated: false) == .immediate)
 precondition(!motion.isAnimating)
 precondition(motion.complete(4) == .none)
 precondition(motion.request(animated: false) == .immediate)
+let flips = (0..<40).filter { motion.accepts(contentHeight: $0 % 2 == 0 ? 796 : 952, viewportHeight: 624, at: Date(timeIntervalSince1970: Double($0) / 100)) }
+precondition(flips == [0, 1, 2, 3])
+for step in 0..<30 { precondition(motion.accepts(contentHeight: 700, viewportHeight: 500 - Double(step), at: Date(timeIntervalSince1970: 9))) }
 `)
     const compile = spawnSync('xcrun', ['swiftc', source, fixture, '-o', binary], { encoding: 'utf8' })
     assert.equal(compile.status, 0, compile.stderr)
@@ -44,7 +47,7 @@ precondition(motion.request(animated: false) == .immediate)
 
 test('the transcript follows with one geometry callback and tracking wins over automatic motion', () => {
   assert.match(chat, /isScrollingByHand = phase == \.tracking \|\| moving[\s\S]*?followMotion\.cancel\(\)/)
-  assert.match(chat, /onScrollGeometryChange\(for: TranscriptLayout\.self[\s\S]*?guard followsLatest && !isScrollingByHand[\s\S]*?if resized \|\| needsInitialTranscriptScroll \{\s*followBottom\(reader, animated: false\)/)
+  assert.match(chat, /onScrollGeometryChange\(for: TranscriptLayout\.self[\s\S]*?guard followsLatest && !isScrollingByHand[\s\S]*?if resized \|\| needsInitialTranscriptScroll \{\s*followBottom\(position, animated: false\)/)
   assert.match(chat, /if entry\.id == firstUnread && \(!followsLatest \|\| \(destination != nil && jumpApplied != destination\)\)/)
   assert.match(chat, /followMotion\.request\(animated: animated && !reduceMotion && navigationActive\)/)
   assert.match(chat, /followMotion\.complete\(token\)[\s\S]*?guard followsLatest && !isScrollingByHand/)

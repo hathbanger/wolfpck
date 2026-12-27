@@ -894,6 +894,7 @@ struct WolfpackRootView: View {
                 openWolfProfile: chatProfileAction(pack: pack, timeline: timeline, isGroup: group != nil),
                 actions: chatActions(pack: pack, timeline: timeline, isGroup: group != nil)
             )
+            .environment(\.loadLinkPreview, { url in try? await model.client.linkPreview(pack: pack.id, url: url) })
             .chatPhotoCache(photos, pack: pack.id, thread: showingChatPreview ? nil : timeline.thread?.id)
             .environment(assignmentOutbox)
             .id(pack.id + "/" + (timeline.thread?.id ?? member.id))

@@ -704,6 +704,10 @@ public actor WolfpackClient {
         return page
     }
 
+    public func linkPreview(pack: String, url: String) async throws -> WolfpackLinkPreview? {
+        try decode(WolfpackLinkPreview?.self, from: try await command("linkPreview", ["pack": .string(pack), "url": .string(url)], timeout: 10))
+    }
+
     public func libraryDocument(pack: String, path: String) async throws -> LibraryDocument {
         try decode(LibraryDocument.self, from: try await command("libraryDocument", ["pack": .string(pack), "path": .string(path)]))
     }

@@ -21,6 +21,7 @@ import type { NavigationState } from './useNavigation'
 import type { PointSelectionState } from './usePointSelection'
 import type { IssueSourceState } from './useIssueSource'
 import { ComposerStatus } from './ComposerStatus'
+import { LinkPreview } from '../LinkPreview'
 import { DraftTray } from './DraftTray'
 import { AttachMenu } from './AttachMenu'
 import { MentionPicker } from './MentionPicker'
@@ -149,6 +150,7 @@ export function ComposerDock({
             agentApps={agentApps}
           />
           <MentionPicker picker={picker} />
+          <LinkPreview text={draft} pack={shell.pack} />
           <SlashPicker slash={slash} />
           <AttachMenu
             shell={shell}

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Keeps bottom-follow corrections serialized while a native scroll animation is settling.
@@ -14,6 +15,17 @@ struct TranscriptFollowMotion {
 
     var isAnimating: Bool { active != nil }
     private(set) var isJumpingToLatest = false
+    private var followed: [(size: CGSize, at: Date)] = []
+
+    /// A lazy transcript estimates rows it hasn't drawn, so scrolling can change its height and call for another
+    /// scroll. Follow the same layout only twice in a second, which ends that back-and-forth before it can freeze the app.
+    mutating func accepts(contentHeight: CGFloat, viewportHeight: CGFloat, at now: Date) -> Bool {
+        let size = CGSize(width: viewportHeight, height: contentHeight)
+        followed.removeAll { now.timeIntervalSince($0.at) > 1 }
+        guard followed.filter({ $0.size == size }).count < 2 else { return false }
+        followed.append((size, now))
+        return true
+    }
 
     mutating func request(animated: Bool, jumpingToLatest: Bool = false) -> Move {
         guard animated else {

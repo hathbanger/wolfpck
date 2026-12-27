@@ -62,7 +62,7 @@ test('Alpha messages cannot consume recent specialist slots and older active gro
   first.run('insert into groups values(?,?)',group,JSON.stringify([member.owner,teammate]))
   first.run('insert into group_titles(thread,title) values(?,?)',group,'Long-running review')
   const add=(p:Pack,thread:string,at:number,text:string)=>{
-    const event=p.event(thread,null,'owner','text',{text})
+    const event=p.event(thread,null,p.one('select owner from threads where id=?',thread).owner,'text',{text})
     p.run('update events set at=? where id=?',at,event)
   }
   add(first,group,1,'Older group')
@@ -93,6 +93,29 @@ test('Alpha messages cannot consume recent specialist slots and older active gro
   first.run('insert into group_archive(thread,at) values(?,?)',group,Date.now())
   assert.deepEqual(mobileNavigation(packs).packs.find(row=>row.id===first.id)?.groups,[])
   assert.ok(!mobileNavigation(packs,undefined,true).recentChats.some(row=>row.thread===group))
+})
+
+test('the iPhone inbox lists chats by their newest incoming message', t=>{
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-mobile-incoming-'))
+  const p=new Pack(dir,randomUUID(),'Inbox')
+  t.after(()=>{p.db.close();rmSync(dir,{recursive:true,force:true})})
+  const [quiet,older,newer]=['Quiet','Older','Newer'].map(name=>p.agent(name,'Helps',name[0],binding))
+  const add=(thread:string,at:number,text:string,mine=false)=>{
+    const event=p.event(thread,null,mine?'owner':String(p.one('select owner from threads where id=?',thread).owner),'text',{text})
+    p.run('update events set at=? where id=?',at,event)
+  }
+  add(older,1,'First answer')
+  add(newer,2,'Second answer')
+  add(older,3,'My reply',true)
+  add(quiet,4,'Only I wrote here',true)
+  const rows=()=>mobileNavigation([p],undefined,true).recentChats.map(row=>[row.thread,row.preview])
+  assert.deepEqual(rows(),[[newer,'Second answer'],[older,'First answer']])
+  add(newer,6,'## Ready\n\nPasses **every check** in `main`:\n\n- [Preview](https://example.com/a)\n- 2 * 3 * 4 and snake_case\n\n| Page | Load |\n| --- | --- |\n| Home | 1 s |')
+  assert.equal(rows()[0][1],'Ready Passes every check in main: Preview 2 * 3 * 4 and snake_case Page · Load Home · 1 s')
+  p.run("update events set at=2 where at=6")
+  add(quiet,5,'Here now')
+  assert.deepEqual(rows()[0],[quiet,'Here now'])
+  assert.equal(mobileNavigation([p]).recentChats.find(row=>row.thread===older)?.preview,'My reply')
 })
 
 test('verified Pack outcomes appear in the mobile feed with their source and reporter', t=>{

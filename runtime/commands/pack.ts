@@ -40,6 +40,7 @@ import { improvementsState } from '../workshop/activity.ts'
 import { crewFeed, crewKinds } from '../workshop/crew-feed.ts'
 import { skillCatalog, inspectVersion, releaseSkill, portableSkill } from '../workshop/skills.ts'
 import { chatCommands } from '../chat-commands.ts'
+import { linkPreview } from '../link-preview.ts'
 import { browseSkills, inspectSkill, installSkill, installedSkills, setSkillOn } from '../skill-store.ts'
 import { sourceCheckout, workshopIdentity, workshopPacks } from '../workshop/workspace.ts'
 import { appsCommand, messageAppSelection, saveMessageSelection, startPullRequestWatch } from '../apps/runtime.ts'
@@ -241,6 +242,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     p.one('select id from active_agents where id=?', member)
     return skillCatalog(p, member, [member])
   }
+  if (action === 'linkPreview') return linkPreview(rt.str(a.url, 2000))
   if (action === 'skillInstalled') return installedSkills(p)
   if (action === 'skillBrowse') return browseSkills(a.link === undefined ? undefined : rt.str(a.link, 400))
   if (action === 'skillInspect')

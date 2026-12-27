@@ -1,5 +1,6 @@
 import { withoutCardCode } from '../card-approval'
 import { ChatReply } from '../ChatReply'
+import { LinkPreview } from '../LinkPreview'
 import type { Row } from '../cards'
 import { Button } from '../Button'
 import { quoteSnippet } from '../reply-preview'
@@ -139,6 +140,7 @@ export function textContent({
       }
     >
       {pictured && attached}
+      {e.author === 'owner' && <LinkPreview text={String(e.body.text)} pack={pack} onError={E} />}
       {e.author !== 'owner' && !ch?.peer && !data?.groups.some((g: Row) => g.id === thread) && (
         <ReplyActions
           key={e.id}

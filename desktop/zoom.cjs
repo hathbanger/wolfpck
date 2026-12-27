@@ -1,4 +1,4 @@
-const zoomSizes = { small: 0.9, default: 1, large: 1.15, 'extra-large': 1.3 }
+const zoomSizes = { small: 0.9, default: 1.06, large: 1.15, 'extra-large': 1.3 }
 const order = Object.keys(zoomSizes)
 const minimum = [420, 440]
 

@@ -2,7 +2,7 @@ import SwiftUI
 
 public struct WolfpackConnection: View {
     private enum Method { case pairing, passkey }
-    private enum Field { case server, code }
+    enum Field { case server, code }
 
     @Binding private var address: String
     private let theme: String
@@ -41,8 +41,7 @@ public struct WolfpackConnection: View {
 
     private var method: Method { selectedMethod ?? (prefersPasskey ? .passkey : .pairing) }
     private var server: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var pairingCode: String { code.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canContinue: Bool { !busy && !server.isEmpty && (method == .passkey || !pairingCode.isEmpty) }
+    private var canContinue: Bool { !busy && !server.isEmpty && (method == .passkey || code.count == PairingCode.length) }
 
     public var body: some View {
         let palette = WolfpackPalette.resolve(theme, scheme: colorScheme)
@@ -120,19 +119,11 @@ public struct WolfpackConnection: View {
     }
 
     private func codeField(_ palette: WolfpackPalette) -> some View {
-        SecureField("Pairing code", text: $code)
-            .textContentType(.oneTimeCode)
-            .textInputAutocapitalization(.characters)
-            .autocorrectionDisabled()
-            .focused($focus, equals: .code)
+        PairingCodeField(code: $code, palette: palette, focus: $focus, complete: continueSignIn)
             .submitLabel(.go)
             .onSubmit(continueSignIn)
             .onChange(of: code) { _, _ in if !busy { clearError() } }
             .disabled(busy)
-            .padding(.horizontal, 13)
-            .frame(minHeight: 50)
-            .background(palette.canvas, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(focus == .code ? palette.accent : palette.line) }
     }
 
     private func primaryButton(_ palette: WolfpackPalette) -> some View {
@@ -199,7 +190,7 @@ public struct WolfpackConnection: View {
     private func continueSignIn() {
         guard canContinue else { return }
         focus = nil
-        if method == .pairing { pair(server, pairingCode) }
+        if method == .pairing { pair(server, code) }
         else { signIn(server) }
     }
 }

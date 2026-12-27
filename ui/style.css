@@ -1026,6 +1026,58 @@ button.identity,
   max-inline-size: min(100%, 74ch);
   padding: 14px clamp(13px, 2vw, 19px);
 }
+.link-preview {
+  display: grid;
+  gap: 3px;
+  max-width: 420px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.composer .link-preview {
+  grid-column: 1 / -1;
+  max-width: none;
+  margin: 0 0 6px;
+}
+a.link-preview:hover { background: var(--hover); }
+.link-preview > span {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--quiet);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.link-preview > small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--quiet);
+}
+.markdown[data-latch] {
+  border: 1px solid color-mix(in srgb, var(--blue) 55%, transparent);
+  background: color-mix(in srgb, var(--blue) 10%, var(--surface));
+}
+.latch-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.latch-header > svg {
+  box-sizing: content-box;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: var(--canvas);
+}
+.latch-header > span { color: var(--quiet); }
 .reply-body {
   min-inline-size: 0;
   line-height: 1.6;

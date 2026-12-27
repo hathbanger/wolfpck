@@ -9,9 +9,17 @@ import type { Pack } from './store.ts'
 
 const label = (value: string) => scrub(value).replace(/\s+/g,' ').trim().slice(0,160)
 
+/** A list row shows plain words, so drop the marks that only make sense in a rendered message. */
+const plain = (value: string) => value
+  .replace(/^\s*(?:```.*|\|?[\s:|-]*-{3}[\s:|-]*)$/gmu,'')
+  .replace(/^\s*(?:#{1,6}|>|[-*+](?: \[[ x]\])?|\d+\.)\s+/gimu,'')
+  .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/gu,'$1')
+  .replace(/^\s*\||\|\s*$/gmu,'').replace(/\s\|\s/gu,' · ')
+  .replace(/(\*\*|__|~~|`)(?=\S)([^\n]*?\S)\1/gu,'$2')
+
 const recentChatLimit = 5
 
-function recentChats(p: Pack, destination: {pack: string; packName: string}, excludedThread: string | null = null, limit = recentChatLimit) {
+function recentChats(p: Pack, destination: {pack: string; packName: string}, excludedThread: string | null = null, limit = recentChatLimit, incomingOnly = false) {
   return p.rows(`select h.id thread, e.at, e.kind, e.author, e.body,
     g.id is not null isGroup, a.id avatarKey, a.color, a.glasses, a.portrait_index portraitIndex, a.name agentName, sender.name senderName,
     json_extract(caption.body,'$.text') caption,
@@ -24,7 +32,7 @@ function recentChats(p: Pack, destination: {pack: string; packName: string}, exc
         or candidate.kind='upload' and exists(
           select 1 from json_each(candidate.body,'$.files') file
           where json_extract(file.value,'$.hash') is not null and json_extract(file.value,'$.name')!=''))
-      and (candidate.author='owner' or candidate.author glob 'guest:*'
+      and (candidate.author='owner' and not ? or candidate.author glob 'guest:*'
         or exists(select 1 from roster_agents sender where sender.id=candidate.author))
       and coalesce(json_extract(candidate.body,'$.lane'),'')<>'operator'
       and not exists(select 1 from hidden_messages hidden where hidden.event=candidate.id)
@@ -38,13 +46,13 @@ function recentChats(p: Pack, destination: {pack: string; packName: string}, exc
     where h.peer is null and (? is null or h.id<>?)
       and not exists(select 1 from group_archive archived where archived.thread=h.id)
       and not exists(select 1 from councils council where council.id=h.id)
-    order by e.at desc,h.id limit ?`,excludedThread,excludedThread,limit).map(({thread,at,title,kind,author,body,caption,isGroup,avatarKey,color,glasses,portraitIndex,agentName,senderName})=>{
+    order by e.at desc,h.id limit ?`,Number(incomingOnly),excludedThread,excludedThread,limit).map(({thread,at,title,kind,author,body,caption,isGroup,avatarKey,color,glasses,portraitIndex,agentName,senderName})=>{
     const message: { text?: string; guest?: string; files?: Array<{ hash?: string; name?: string } | null> } = JSON.parse(body)
     const fileCount = Array.isArray(message.files)
       ? message.files.filter(file => file?.hash && typeof file.name === 'string' && file.name.trim()).length
       : 0
     const text = kind === 'text' ? message.text : caption
-    const preview = (typeof text === 'string' && label(text)) ||
+    const preview = (typeof text === 'string' && label(plain(text))) ||
       (fileCount > 1 ? fileCount + ' attachments' : 'Attachment')
     const sender = author==='owner' ? 'You'
       : author.startsWith('guest:') ? label(String(message.guest ?? '').replace(/ \(outside agent\)$/u,'')) || 'Outside agent'
@@ -137,7 +145,7 @@ export function mobileNavigation(projects: readonly Pack[], workshop?: Pack, con
     }
     return {
       card:{id:p.id,name,icon,colorTheme,paused:!!paused,...directory,second:packSecondContacts(p).second,groups:mobileGroupChats(p)},
-      chats:recentChats(p,destination,conversationInbox ? null : directory.alpha?.thread ?? null,limit),
+      chats:recentChats(p,destination,conversationInbox ? null : directory.alpha?.thread ?? null,limit,conversationInbox),
     }
   })
   return {

@@ -3,6 +3,7 @@ import { CodeBlock } from './CodeBlock'
 import { useEffect, useId, useState, useMemo, useRef, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { KeyRound } from 'lucide-react'
 import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url'
 import { api, type Row } from './cards'
 import { linkMemoryReferences, replyPreview } from './reply-preview'
@@ -192,7 +193,9 @@ export function ChatReply({
   )
   // Snapshots replace event objects, so compare tags by value.
   const tagKey = JSON.stringify(mentions ?? [])
-  const visibleText = preview && !expanded ? preview : text
+  const latch = agentReply && text.startsWith('Latch · ')
+  const shownText = preview && !expanded ? preview : text
+  const visibleText = latch ? shownText.replace(/^Latch · /u, '') : shownText
   const markdown = useMemo(() => (
     <Markdown
       remarkPlugins={
@@ -211,7 +214,8 @@ export function ChatReply({
     </Markdown>
   ), [agentReply, components, tagKey, visibleText])
   return (
-    <div className="markdown" data-detailed={preview ? true : undefined}>
+    <div className="markdown" data-detailed={preview ? true : undefined} data-latch={latch || undefined}>
+      {latch && <div className="latch-header"><KeyRound size={13} aria-hidden="true" /><strong>Latch</strong><span>Permissions</span></div>}
       {before}
       <div id={id} className={agentReply ? 'reply-body' : undefined}>
         {markdown}
