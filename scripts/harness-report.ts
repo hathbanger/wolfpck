@@ -22,6 +22,7 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
   const jobs = { measured: 0, finished: 0, tokens: 0, unfinishedTokens: 0 }
   const skipped: string[] = []
   const effects: Record<string, { total: number; afterOutside: number; direct: number; sources: Counts }> = {}
+  const asks = { actions: 0, alreadyRequested: 0, jobsAsked: 0 }
   const checks = { recorded: 0, passed: 0, rerunByTeammate: 0 }
   const outcomes: Counts = {},
     failedTools: Counts = {},
@@ -112,6 +113,17 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
           if (row.direct) total.direct += Number(row.n)
           for (const source of sources) add(total.sources, source, Number(row.n))
         }
+      if (tables.has('outside_asks')) {
+        const row = db
+          .prepare(
+            `select count(*) actions,coalesce(sum(named),0) named,count(distinct case when named=0 then task end) jobs
+          from outside_asks where at>=? and at<?`,
+          )
+          .get(since, now)!
+        asks.actions += Number(row.actions)
+        asks.alreadyRequested += Number(row.named)
+        asks.jobsAsked += Number(row.jobs)
+      }
       if (tables.has('check_receipts')) {
         const row = db
           .prepare(
@@ -177,6 +189,7 @@ export function harnessReport(root: string, options: { days?: number; now?: numb
     repeatedFailures: { fingerprinted, repeated, percent: share(repeated, fingerprinted) },
     github: { limited: githubLimited, accessDenied },
     budgetStops,
+    asks,
     checks,
     effects,
     tools: Object.fromEntries(
@@ -212,6 +225,8 @@ ${report.from.slice(0, 10)} to ${report.to.slice(0, 10)}, ${report.packs} Packs$
 | GitHub request limit reached | ${n(report.github.limited)} |
 | GitHub access denied | ${n(report.github.accessDenied)} |
 | Jobs stopped by their budget | ${n(report.budgetStops)} |
+| Risky actions after outside text | ${n(report.asks.actions)}, ${n(report.asks.alreadyRequested)} already requested by the owner |
+| Jobs that would have asked the owner first | ${n(report.asks.jobsAsked)} |
 | Checks recorded | ${n(report.checks.recorded)}, ${n(report.checks.passed)} passed |
 | Checks a teammate had already passed on the same files | ${n(report.checks.rerunByTeammate)} |
 

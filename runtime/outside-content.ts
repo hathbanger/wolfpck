@@ -1,3 +1,4 @@
+import { commandOrigins, homeRepository, recordAsk, shellWords } from './outside-asks.ts'
 import type { Pack } from './store.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { scrub, type Row } from './toolkit/contracts.ts'
@@ -33,11 +34,16 @@ const readActions: Record<string, string[]> = {
   'sentry.mcp': ['call', 'evidence'],
 }
 const fetches = /(?:^|[\s;&|("'`/])(?:curl|wget|gh|lynx|xh|httpie?)\s/
+// A command kept in a variable is a fetch when a link or a fetch program appears with it.
+const variableCommand = /(?:^|[;&|(\n]|-c)\s*\$\{?\w/
+const linkOrProgram = /https?:\/\/|\b(?:curl|wget|lynx|xh|httpie?)\b/
+const isFetch = (command: string) =>
+  fetches.test(command) || (variableCommand.test(command) && linkOrProgram.test(command))
 
 export function outsideSource(tool: string, input: Row, plugin = false): Source | undefined {
   if (plugin) return 'plugin'
   if (tool === 'computer.run' || tool === 'computer.terminal')
-    return fetches.test([input.command, ...(input.args ?? []), ''].join(' ')) ? 'web' : undefined
+    return isFetch(shellWords([input.command, ...(input.args ?? []), ''].join(' '))) ? 'web' : undefined
   const allowed = readActions[tool]
   return !allowed || allowed.includes(input.action) ? readers[tool] : undefined
 }
@@ -114,7 +120,22 @@ export function inheritOutside(p: Pack, from: string[], task: string, at = Date.
     )
 }
 
-export function observeCall(
+/** The call already finished, so a failed measurement is logged and never reaches the caller. */
+function measure(step: () => void) {
+  try {
+    step()
+    return true
+  } catch (error) {
+    console.error('Could not measure outside text:', error instanceof Error ? error.message : 'unknown error')
+    return false
+  }
+}
+
+export function observeCall(p: Pack, run: string, call: Parameters<typeof observe>[2]) {
+  measure(() => observe(p, run, call))
+}
+
+function observe(
   p: Pack,
   run: string,
   call: {
@@ -125,25 +146,52 @@ export function observeCall(
     refs: string[]
     plugin?: boolean
     guest?: boolean
+    unsandboxed?: () => boolean
+    scheduled?: boolean
     at?: number
   },
 ) {
-  const { id, tool, input, outcome, refs, plugin, guest, at = Date.now() } = call
+  const {
+    id,
+    tool,
+    input,
+    outcome,
+    refs,
+    plugin,
+    guest,
+    unsandboxed = () => false,
+    scheduled = false,
+    at = Date.now(),
+  } = call
   if (!['ok', 'partial', 'unknown'].includes(outcome)) return
   const task = p.rows('select task from segments where id=?', run)[0]?.task
   // A poll only compares states. The work it wakes records what it reads itself.
   if (!task || p.rows('select 1 from github_watch_checks where task=?', task).length) return
-  if (guest) recordOutside(p, task, 'guest', 'conversation', at)
+  if (guest) measure(() => recordOutside(p, task, 'guest', 'conversation', at))
   const effect = effectOf(tool, input)
-  if (effect)
-    p.run(
-      `insert or ignore into outside_effects(invocation,task,effect,sources,direct) select ?,?,?,json_group_array(source),coalesce(max(direct),0) from
+  if (effect) {
+    measure(() =>
+      p.run(
+        `insert or ignore into outside_effects(invocation,task,effect,sources,direct) select ?,?,?,json_group_array(source),coalesce(max(direct),0) from
       (select source,max(via is null) direct from outside_content where task=? group by source order by source)`,
-      id,
-      task,
-      effect,
-      task,
+        id,
+        task,
+        effect,
+        task,
+      ),
     )
+    measure(() => recordAsk(p, { id, tool, input, task, effect, unsandboxed: unsandboxed(), scheduled, at }))
+  }
   const source = outsideSource(tool, input, plugin)
-  if (source && outcome !== 'unknown') recordOutside(p, task, source, origin(tool, refs), at)
+  if (!source || outcome === 'unknown') return
+  if (tool !== 'computer.run' && tool !== 'computer.terminal') {
+    recordOutside(p, task, source, origin(tool, refs), at)
+    return
+  }
+  const recorded = measure(() => {
+    for (const from of commandOrigins(input, homeRepository(p)))
+      recordOutside(p, task, source, from === 'command' ? tool : scrub(from).slice(0, 200), at)
+  })
+  // An unknown address counts as outside.
+  if (!recorded) measure(() => recordOutside(p, task, source, tool, at))
 }

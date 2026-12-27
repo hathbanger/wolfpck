@@ -73,6 +73,14 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create index outside_effects_task on outside_effects(task)')
     },
   },
+  'outside-content-asks': {
+    up(p) {
+      p.db.exec(`create table outside_asks(invocation text primary key references kit_activity on delete cascade,
+        task text not null references tasks on delete cascade, effect text not null, origins text not null,
+        named integer not null check(named in (0,1)), at integer not null)`)
+      p.db.exec('create index outside_asks_task on outside_asks(task)')
+    },
+  },
   'plan-step-reports': {
     up(p) {
       p.db.exec(`create table plan_step_reports(work text not null references page_work(id),step integer not null check(step between 1 and 24),

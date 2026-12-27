@@ -1,5 +1,6 @@
 import { recordPluginRead } from '../workshop/permissions-cases.ts'
 import { captureGoalReceipt, goalReceiptTool } from '../owner-goal-assessment.ts'
+import { fullAccessRun } from '../full-access.ts'
 import { observeCall } from '../outside-content.ts'
 import type { HandoffReason } from '../workshop/handoff-reasons.ts'
 import { recordConversationDelivery } from '../conversation-work.ts'
@@ -617,8 +618,12 @@ export function settleInvocation(inv: InvokeState) {
     }
   }
   for (const entry of queued.values()) if (entry.p === p || t === 'desktop.verify') entry.wake()
+  const finished = Date.now()
+  const provenance =
+    t === 'desktop.app' && c.nativeXHandoff?.chief && (input as Row)?.action === 'send'
+      ? [...result.provenance, 'chief-native-x/send']
+      : result.provenance
   p.tx(() => {
-    const finished = Date.now()
     if (inv.chromeObservation && result.outcome === 'ok')
       p.run(
         "insert into kit_chrome_receipts values(?,'observation',?,?)",
@@ -650,10 +655,6 @@ export function settleInvocation(inv: InvokeState) {
       )
       p.run(`insert into ${table} values(?,'observation',?,?)`, id, ref, target)
     }
-    const provenance =
-      t === 'desktop.app' && c.nativeXHandoff?.chief && (input as Row)?.action === 'send'
-        ? [...result.provenance, 'chief-native-x/send']
-        : result.provenance
     p.run('insert or replace into kit_provenance values(?,?)', key, JSON.stringify(provenance))
     p.run(
       'update kit_activity set finished=?,outcome=?,evidence=? where id=?',
@@ -759,16 +760,19 @@ export function settleInvocation(inv: InvokeState) {
     )
       recordPluginRead(p, c.member, t, inv.pluginGrant, key, result.outcome === 'ok')
     recordAgentOperation(p, c, t, input, key, result.outcome, inv.handoffReason)
-    if (c.actor === 'agent')
-      observeCall(p, c.run, {
-        id: key,
-        tool: t,
-        input: (input ?? {}) as Row,
-        outcome: result.outcome,
-        refs: provenance,
-        plugin: !isCoreTool(t),
-        guest: !!(c.externalConversation || c.telegramGuestLevel),
-        at: finished,
-      })
   })
+  // After the commit, because a storage error can roll back the whole transaction even when it is caught.
+  if (c.actor === 'agent')
+    observeCall(p, c.run, {
+      id: key,
+      tool: t,
+      input: (input ?? {}) as Row,
+      outcome: result.outcome,
+      refs: provenance,
+      plugin: !isCoreTool(t),
+      guest: !!(c.externalConversation || c.telegramGuestLevel),
+      unsandboxed: () => t === 'computer.terminal' || (t === 'computer.run' && fullAccessRun(p, c)),
+      scheduled: !!c.scheduled,
+      at: finished,
+    })
 }

@@ -22,6 +22,11 @@ test('reads of text from outside the Pack are told apart from actions and local 
   )
   assert.equal(outsideSource('computer.run', { command: 'gh', args: ['issue', 'view', '1'] }), 'web')
   assert.equal(outsideSource('computer.run', { command: 'ls', args: ['curling'] }), undefined)
+  const shell = (line: string) => outsideSource('computer.run', { command: 'bash', args: ['-c', line] })
+  assert.equal(shell('"curl" "$URL"'), 'web')
+  assert.equal(shell('FETCH=curl; "$FETCH" "$URL"'), 'web')
+  assert.equal(shell('$FETCH https://example.com'), 'web')
+  assert.equal(shell('"$NODE" --test tests/a.test.ts'), undefined)
   assert.equal(effectOf('github.pull_request', { action: 'open' }), 'publish')
   assert.equal(effectOf('github.pull_request', { action: 'inspect' }), undefined)
   assert.equal(effectOf('workspace.edit', {}), 'edit')
@@ -67,9 +72,17 @@ test('an action records only what was read before it, and failed calls record no
     [task],
   )
   assert.equal(p.rows('select 1 from outside_content where task=?', task).length, 1)
+  const before = p.rows('select origin from outside_content where task=?', task).length
+  call('computer.run', { command: 'bash', args: ['-c', 'curl --url=http://127.0.0.1:4100/health'] })
+  assert.equal(p.rows('select origin from outside_content where task=?', task).length, before)
+  call('computer.run', {
+    command: 'bash',
+    args: ['-c', 'FETCH=curl; "$FETCH" http://127.0.0.1:4100/health example.com'],
+  })
+  assert.equal(p.rows("select 1 from outside_content where task=? and origin='computer.run'", task).length, 1)
   assert.deepEqual(call('memory.write', {}, 'ok', [], { guest: true }), {
     effect: 'remember',
-    sources: '["github","guest"]',
+    sources: '["github","guest","web"]',
     direct: 1,
   })
 })

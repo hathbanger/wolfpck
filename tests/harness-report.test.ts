@@ -86,9 +86,12 @@ test('the harness report counts outcomes by cause and leaves private text out', 
     .map((row) => row.id)
   p.run("insert into outside_effects values(?,?,'publish','[]',0)", first, lead)
   p.run('insert into outside_effects values(?,?,\'publish\',\'["github","web"]\',1)', second, lead)
+  p.run("insert into outside_asks values(?,?,'publish','[]',1,?)", first, lead, now - 300)
+  p.run("insert into outside_asks values(?,?,'publish','[]',0,?)", second, lead, now - 200)
   p.db.close()
 
   const report = harnessReport(root, { now })
+  assert.deepEqual(report.asks, { actions: 2, alreadyRequested: 1, jobsAsked: 1 })
   assert.equal(report.packs, 1)
   assert.deepEqual(report.skipped, ['no Pack database'])
   assert.equal(report.calls, 16)
