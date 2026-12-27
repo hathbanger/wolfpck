@@ -130,6 +130,8 @@ function shareableBrief(raw: string, agent: string): { brief?: string; block?: S
     // "Leave any uncommitted files alone" protects work on disk, not who may do the job.
     // Only listed objects count, so a person or a bare "leave it alone" stays restricted.
     .replace(/\bleave\s+(?:(?:any|all|of|the|my|our|your|these|those|this|that|other|existing|uncommitted|untracked|unstaged|staged|unrelated|modified|dirty|local|open)\s+){0,5}(?:files?|changes?|edits?|branch(?:es)?|commits?|worktrees?|checkouts?|director(?:y|ies)|folders?|repos?|repositor(?:y|ies)|prs?|pull requests?|issues?|tests?|code|config|settings|docs)\s+alone\b/giu, '')
+    // "Several small PRs, each useful alone" describes the deliverables, not who may work on them.
+    .replace(/\b(each|every one|all)(\s+(?:of\s+(?:them|these|which)\s+)?(?:is\s+|are\s+)?(?:useful|usable|valuable|complete|reviewable|shippable|mergeable|releasable))\s+(?:alone|independently)\b/giu, '$1$2')
     // In a canonical macOS temporary path, "private" is a filesystem prefix.
     // Keep checking the rest of the path and keep the original text for the handoff.
     .replace(/(^|[\s([{=:"'`“‘])\/private(?=\/(?:tmp|var\/tmp|var\/folders\/[\w-]{2}\/[\w-]+\/T)\/)/gmu, '$1')
@@ -608,6 +610,9 @@ export function prepareConsultation(
     if (!build) throw new KitError('denied', 'This build has no active backlog lead.')
     args = {member:build.reviewer,focus:'constraint'}
   }
+  // Work received from a teammate can only ask and wait, so a background request becomes that.
+  const waits = !!dependency && !appDraft && !args.additional?.length && (args.mode === 'assign' || args.background === true)
+  if (waits) args = { ...args, mode: 'ask', background: false }
   if (args.den) {
     if (args.member || args.capacityCandidates || args.additional || args.deliveryText || args.mode==='assign' ||
         args.background || args.approval || args.issueTarget || args.reviewTarget || args.sentryIssue ||
@@ -767,7 +772,7 @@ export function prepareConsultation(
     const shared = dependency ? workBrief(p,task.id,member.id) : undefined
     const allowedText = dependency ? [shared?.question,shared?.criteria,shared?.attachedReply?.text,shared?.contextReply?.text,...(shared?.evidence.map(e=>e.id) ?? []),published?.url] : [brief,published?.url,...(spec.useOwnerRequest ? [topic] : []),...(ownerChat ? ownerAnswersNaming(p,task,member.name) : [])]
     if (spec.issueTarget && spec.focus !== 'implement')
-      throw new KitError('failed', 'Use issueTarget with focus=implement.', undefined, 'invalid-input')
+      throw new KitError('failed', 'issueTarget assigns the issue to be built and needs focus=implement. For focus=' + spec.focus + ', omit issueTarget and quote the owner’s passage about the issue as topic.', undefined, 'invalid-input')
     const lookup = !spec.useOwnerRequest && spec.replyId && !offeredReplies.has(spec.replyId) ? spec.replyId : undefined
     const target = githubItemLink(spec.issueTarget)
     // An issue URL supplied by the owner can already travel as ordinary assigned text.
@@ -828,14 +833,17 @@ export function prepareConsultation(
     const notices = [
       movedTopic && 'topic was not an exact quote, so your wording was sent in note as the brief.',
       movedSuccess && 'success was not an exact quote, so it moved to note.',
+      waits && 'This assignment came from a teammate, so the question was sent as ask and wait instead of background work.',
     ].filter(Boolean) as string[]
     // A note is lead-written text, so it follows the same sharing rule as other coordination.
-    // A handoff that would arrive without the lead's brief is refused. A filed issue or an exact quote
-    // is a brief of its own, so unshareable success criteria alone are only left out.
+    // A filed issue or an exact quote of the owner is a brief of its own, so only the note is left out and the
+    // lead is told. Wording that replaced the quote, and limits on a change, would be lost silently, so those are refused.
     if (note && !mayPublishCoordination(p, c, [task.owner, member.id])) {
-      if (!issueWork && (spec.note || movedTopic))
+      if (!issueWork && (movedTopic || spec.note && (replaced || spec.focus === 'implement')))
         throw new KitError('denied', 'Your brief was not delivered: this run holds material that teammate may not receive. ' +
-          'Retry with an exact passage of the assignment as topic and no note.' +
+          (movedTopic && passage && passage.length <= 420 && scrub(passage) === passage
+            ? 'Omit note and retry with this passage of the owner’s request as topic: ' + JSON.stringify(passage) + '.'
+            : 'Retry with an exact passage of the assignment as topic and no note.') +
           (plans.length ? ' An exact passage of the plan the owner said yes to also works if it names this teammate.' : ''), undefined, 'topic-not-shared')
       note = undefined
       notices.push('note was not shared: this run holds material that teammate may not receive.')

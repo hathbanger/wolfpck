@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { leadNote } from '../runtime/turn/request-prompt.ts'
+import { consultationBlock } from '../runtime/goal-consultation.ts'
+import { handoff } from './fixtures/handoff.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
 
 const binding = { provider: 'ollama' as const, model: 'fixture' }
@@ -53,13 +55,24 @@ test('a changed or stale source quote creates no teammate task', async (t) => {
   assert.equal(current.outcome, 'ok', current.summary)
 })
 
-test('an unshareable note refuses the handoff, unshareable success criteria alone do not', async (t) => {
-  const { call, count, withhold } = fixture(t)
+test('an unshareable note stays with the lead while an exact quote is still delivered', async (t) => {
+  const { p, call, count, withhold } = fixture(t)
   withhold()
-  const noted = await call('Ridge', 'Stop the chamber legend overlapping.', { note: 'Only touch the legend.' })
-  assert.equal(noted.outcome, 'denied', noted.summary)
-  assert.match(noted.summary, /may not receive/)
+  const quote = 'Stop the chamber legend overlapping.'
+  // Limits on a change must not disappear, and neither may wording that replaced the quote.
+  const build = await call('Ridge', quote, { note: 'Only touch the legend.', focus: 'implement' })
+  assert.equal(build.outcome, 'denied', build.summary)
+  const reworded = await call('Ridge', 'Please look at how the chamber legend is overlapping')
+  assert.equal(reworded.outcome, 'denied', reworded.summary)
+  assert.ok(reworded.summary.includes('as topic: ' + JSON.stringify(quote)), reworded.summary)
   assert.equal(count(), 0)
+  const noted = await call('Probe', quote, { note: 'Background from a private file.' })
+  assert.equal(noted.outcome, 'ok', noted.summary)
+  assert.match(String((noted.data as Row).notice), /note was not shared/)
+  const child = String((noted.data as Row).child)
+  assert.ok(p.one('select input from tasks where id=?', child).input.includes(quote))
+  for (const { body } of p.rows('select body from outbox union all select body from events where task=?', child))
+    assert.doesNotMatch(body, /private file/)
   const exact = await call('Ridge', 'Stop the chamber legend overlapping.', { success: 'A passing legend check.' })
   assert.equal(exact.outcome, 'ok', exact.summary)
   assert.match(String((exact.data as Row).notice), /note was not shared/)
@@ -73,4 +86,24 @@ test('an issue handoff keeps unquoted wording as the lead’s note', async (t) =
   const child = String((sent.data as Row).child)
   assert.doesNotMatch(p.one('select input from tasks where id=?', child).input, /refusal visible/)
   assert.match(leadNote(p, child), /Keep the refusal visible to the lead/)
+})
+
+test('background work asked for inside a received assignment becomes one question that waits', async (t) => {
+  const f = await handoff(t, ['Scout'])
+  const input = { member: 'Scout', topic: 'Fix the failing chart test.', focus: 'fact', mode: 'assign' }
+  const sent = await f.call('team.consult', input)
+  assert.equal(sent.outcome, 'ok', sent.summary)
+  assert.match(sent.summary, /Queued a question/)
+  assert.match(String((sent.data as Row).notice), /ask and wait/)
+  const child = String((sent.data as Row).child)
+  assert.equal(f.p.rows('select 1 from background_assignments where child=?', child).length, 0)
+  assert.equal(f.p.one('select continuation from consultations where child=?', child).continuation, f.child)
+  const several = await f.call('team.consult', { ...input, additional: [{ ...input, mode: undefined }] })
+  assert.notEqual(several.outcome, 'ok', several.summary)
+})
+
+test('deliverables that are useful alone do not make the job solo work', () => {
+  assert.equal(consultationBlock('Ask Probe to help. Open several small PRs, each useful alone.', 'Lead'), undefined)
+  assert.equal(consultationBlock('Open several PRs, each useful alone. Do this alone.', 'Lead'), 'solo')
+  assert.equal(consultationBlock('Each of you work alone.', 'Lead'), 'solo')
 })

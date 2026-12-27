@@ -31,9 +31,9 @@ export function project(t: TestContext) {
 }
 
 
-export async function handoff(t: TestContext) {
+export async function handoff(t: TestContext, others: string[] = []) {
   const { root } = project(t)
-  const { p, threads } = tempPack(t, { agents: ['Lead', 'Worker'] })
+  const { p, threads } = tempPack(t, { agents: ['Lead', 'Worker', ...others] })
   await mount(p, root)
   p.run('update pack_workspace set homebase=? where id=1', root)
   const agent = (name: string) =>
@@ -72,7 +72,10 @@ export async function handoff(t: TestContext) {
   p.run("update outbox set state='persisted' where id=?", question.id)
   const running = claim()
   assert.equal(running.id, child)
-  const principal = start(running)
+  const principal = start(
+    running,
+    others.map((name) => ({ id: agent(name).id, name })),
+  )
   const run = (command: string, args: string[]) =>
     invoke(p, principal, 'computer.run', { command, args, location: 'workspace' })
   const finish = async () => {
