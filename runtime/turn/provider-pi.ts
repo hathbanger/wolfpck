@@ -69,7 +69,6 @@ export async function runPiModel(turn: Turn, plan: TurnReady) {
       : toolsFor(p, t, suspend, segment, availableTeammates.length ? availableTeammates : undefined)
     )
       .filter((tool) => {
-        if (principal.reviewId) return false
         if (
           tool.name === 'request_secret' &&
           (recallLabel(t.input) || (handoffMembers.length && /\b(?:secret|surprise|message|note)\b/i.test(t.input)))

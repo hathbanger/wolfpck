@@ -43,7 +43,6 @@ export async function describeManifest(
     path,
     memoryContext,
     catalogSkills,
-    selectedReview,
     workspace,
     profile,
     working,
@@ -135,7 +134,6 @@ export async function describeManifest(
     memoryContext,
     effectiveSkills: catalogSkills,
     skillGuidanceVersion: 1,
-    ...(selectedReview && { workshopReview: selectedReview }),
     workspace: workspace.manifest,
     privateRevision,
     ...(profile.length ? { profileSources: profile.map((fact) => fact.source) } : {}),
@@ -161,7 +159,7 @@ export async function describeManifest(
   const residentContext = personalWorkContext ? packResidentContext(p, ch.id, t.owner) : undefined
   const builds = personalWorkContext ? issueBuildSupervisorContext(p, t.owner, ch.id) : undefined
   const issueQueue =
-    personalWorkContext && !readNotebookOnly && !editing && !composing && !composeWorking && !selectedReview
+    personalWorkContext && !readNotebookOnly && !editing && !composing && !composeWorking && !path.assignmentOnly
       ? issueQueueReplyContext(p, t.owner, ch.id)
       : undefined
   const buildCheckpoint = issueCheckpointContext(p, t.id)

@@ -30,6 +30,7 @@ function questionAboutBuild(p: Pack, t: Task): Partial<JobPath> | undefined {
       savesSession: false,
       ownOperations: true,
       homebase: false,
+      alone: true,
       answerOnly: true,
       chatTools: false,
       guidance: () =>

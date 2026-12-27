@@ -35,7 +35,6 @@ export async function addGuidance(
 ) {
   const { controller, p, t } = turn
   const {
-    selectedReview,
     path,
     replyIds,
     appContext,
@@ -62,7 +61,7 @@ export async function addGuidance(
   } = plan
   let { sys } = plan
   const attachedContext = () =>
-    selectedReview || path.assignmentOnly
+    path.assignmentOnly
       ? ''
       : (replyIds.size
           ? '\nIn team.consult, pass the prior work or completed handoff result as replyId. If a separate reply supplies criteria or feedback, pass it as contextReplyId. The next specialist receives both selected replies in full, including links.'
@@ -144,8 +143,7 @@ export async function addGuidance(
     personalWorkContext &&
     !assignment &&
     !path.assignmentOnly &&
-    !selectedReview &&
-    !path.answerOnly &&
+    !path.alone &&
     !principal.scheduled &&
     !editing &&
     !composeWorking

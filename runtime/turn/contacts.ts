@@ -50,7 +50,6 @@ export function readContacts(
     browserHandoff,
     agent,
     deliveries,
-    selectedReview,
     buildContext,
     nativeSenderPrompt,
     chiefReview,
@@ -61,7 +60,7 @@ export function readContacts(
     chiefSlack,
     toolkitAllowed,
   } = plan
-  const attachments = path.assignmentOnly ? { context: '', images: [] } : turnAttachments(p, ch.id, t.id)
+  const attachments = path.attachments ? turnAttachments(p, ch.id, t.id) : { context: '', images: [] }
   const appContext = p.rows(
     "select json_extract(body,'$.appContext') data from events where task=? and thread=? and json_type(body,'$.appContext')='object' and not exists(select 1 from expired_context where context=?) limit 1",
     t.id,
@@ -157,7 +156,7 @@ export function readContacts(
       ? mentionedPeople(join(p.dir, '..', '..'), p.id, t.input)
       : []
   const agentContext = () =>
-    selectedReview || path.assignmentOnly
+    path.assignmentOnly
       ? ''
       : deliveryGuidance +
         buildContext +

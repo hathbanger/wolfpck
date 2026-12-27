@@ -77,8 +77,6 @@ export function settleTurn(
     stillOwnsSelection,
     ch,
     principal,
-    automaticReview,
-    investigation,
     hostReply,
     path,
     editing,
@@ -132,28 +130,7 @@ export function settleTurn(
       if (stillOwnsSelection()) p.run('update threads set previous_binding=NULL where id=?', ch.id)
       return
     }
-    if (
-      principal.reviewId &&
-      ['submitted', 'changes-requested'].includes(
-        p.rows('select status from improvement_reviews where id=? and task=?', principal.reviewId, t.id)[0]?.status,
-      )
-    ) {
-      if (!automaticReview)
-        p.event(ch.id, t.id, 'system', 'error', {
-          text: 'Dexter ended this turn before recording a review decision. Retry the review to continue with the same evidence.',
-        })
-      p.finish(t, 'blocked')
-      return
-    }
-    if (investigation) {
-      p.run('update dexter_investigations set diagnosis=? where task=?', scrub(result.text).slice(0, 4000), t.id)
-      finish('completed')
-      return
-    }
-    if (automaticReview) {
-      finish('completed')
-      return
-    }
+    if (path.settle?.(result.text, finish)) return
     if (settleRepair(p, t, principal, finish)) return
     if (hostReply === undefined && path.savesSession && !principal.swarmRole && stillOwnsSelection())
       p.run('update threads set file=?,previous_binding=NULL where id=?', result.file, ch.id)

@@ -60,7 +60,6 @@ export function restoreSession(
     ...path.sessionKey,
     ...(chiefSlack ? ['chief-slack', chiefSlack] : []),
     ...(nativeMode ? [codexSandbox(workspace.manifest.homebase ?? undefined, nativeToolkit)] : []),
-    ...(principal.reviewId ? ['selected-review', principal.reviewId] : []),
     ...(catalogSkills.length ? ['skill-catalog', catalogSkills.map((x) => [x.name, x.scope, x.version, x.ref])] : []),
     t.owner,
     digest(JSON.stringify([agent.name, agent.role, agent.description, agent.ownership, agent.dayToDay])),
@@ -157,7 +156,7 @@ export function restoreSession(
                 : ''
             } order by rowid desc limit 16`,
             ch.id,
-            taskScopedContext || path.ownSession || principal.reviewId || (ch.peer && t.parent) ? t.id : null,
+            taskScopedContext || path.ownSession || path.ownMessages || (ch.peer && t.parent) ? t.id : null,
             t.id,
             ...(chiefSlack ? [chiefSlack, chiefSlack] : []),
             personal && memory.previous ? memory.boundary : 0,

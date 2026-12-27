@@ -8,8 +8,6 @@ import { saveScoutExample, scoutExampleForTask } from '../workshop/skill-scout.t
 import { conversationDelivery, trackConversationMerges, workForTask } from '../conversation-work.ts'
 import { verifyPlanWork } from '../page-work.ts'
 import { startIssueBatch, configureIssueBuildWorkflow } from '../issue-batches.ts'
-import { workshopOf } from '../workshop/workspace.ts'
-import { reviewForTask } from '../workshop/reviews.ts'
 import { checkReleaseGoal } from '../release-goals.ts'
 import { requestOwnerWatchMerge, runWatchCheck } from '../github-watches.ts'
 import { supersededReview } from '../task-inbox.ts'
@@ -149,10 +147,8 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
     else saveScoutExample(p, t, result.text)
     return
   }
-  const { answerOnly } = readJobPath(p, t)
-  const selectedReview = workshopOf(p) === p && reviewForTask(p, t.id)
-  const clarification =
-    !planAssignment && !selectedReview && !answerOnly && ownerMergeClarification(p, t, mergeApprovalQuestion)
+  const { alone } = readJobPath(p, t)
+  const clarification = !planAssignment && !alone && ownerMergeClarification(p, t, mergeApprovalQuestion)
   if (clarification) {
     p.tx(() => {
       p.guard(t)
@@ -161,7 +157,7 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
     })
     return
   }
-  const mergeReply = !planAssignment && !selectedReview && !answerOnly && (await quickMerge(p, t, controller.signal))
+  const mergeReply = !planAssignment && !alone && (await quickMerge(p, t, controller.signal))
   if (mergeReply) {
     p.tx(() => {
       p.guard(t)
@@ -181,8 +177,7 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
   }
   if (
     !planAssignment &&
-    !selectedReview &&
-    !answerOnly &&
+    !alone &&
     (configureIssueBuildWorkflow(p, t) || (await startIssueBatch(p, t, controller.signal)))
   )
     return
@@ -191,5 +186,5 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
     return
   }
 
-  return { planAssignment, selectedReview }
+  return { planAssignment }
 }

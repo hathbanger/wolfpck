@@ -108,7 +108,7 @@ Five files sit in the path of almost every change: `ui/main.tsx`, `runtime/servi
 - Four functions have their own limit under `functions`: `App`, `Engine.run`, `invoke` and the `Pack` constructor. Each used to hold the logic and now only calls it. If one is over, the change belongs in what it calls. Renaming or moving one fails the test until its budget moves too.
 - Do not raise a budget to make room. Lower it after a change that shrinks the file.
 - A turn runs in stages. `Engine.run` calls `selectBinding`, `runSpecialJob`, `buildContext`, `executeTurn` and `settleTurn`, with `failTurn` for errors. Each lives in `runtime/turn/`, and `runtime/turn/plan.ts` types what one stage hands to the next. `buildContext` never opens a model, so test prompt and permission changes the way `tests/turn-context.test.ts` does.
-- A job type that needs different history, tools, session or prompt states that in one file, as `runtime/turn/pr-repair.ts` and `runtime/turn/issue-build.ts` do. Stages read the answers from `path` (`runtime/turn/job-path.ts`) and don't test which type is running. Workshop reviews and other types still have older checks inside the stages.
+- A job type that needs different history, tools, session or prompt states that in one file, as `runtime/turn/pr-repair.ts`, `runtime/turn/issue-build.ts` and `runtime/turn/workshop-review.ts` do. Stages read the answers from `path` (`runtime/turn/job-path.ts`) and don't test which type is running. Private notes, held messages and other types still have older checks inside the stages.
 - Each budget sits about 150 lines above the file's size when it was set, so a pull request that was already open is not the one that trips it.
 
 ## Agent follow-through

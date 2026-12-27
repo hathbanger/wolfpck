@@ -2,7 +2,6 @@ import { recoveryForTask } from '../subscription-recovery.ts'
 import { assignmentModelTaskClass, modelPlacementForTask } from '../model-placement.ts'
 import { goalForTask } from '../durable-goals.ts'
 import { memoryReviewForTask } from '../workshop/memory-reviews.ts'
-import { workshopOf } from '../workshop/workspace.ts'
 import { nativeModelReview } from '../workshop/model-finding.ts'
 import { JobBudgetError } from '../store.ts'
 import { limits } from '../store.ts'
@@ -72,9 +71,6 @@ export function selectBinding(turn: Turn) {
   const remainingMs = Math.max(1, limits.computeMs * root.budget_windows - root.ms)
   const deadline = awakeNow() + remainingMs
   const timeout = awakeTimeout(() => controller.abort(new JobBudgetError()), remainingMs)
-  const investigation =
-    workshopOf(p) === p && p.rows('select 1 from dexter_investigations where task=?', t.id).length > 0
-  const automaticReview = workshopOf(p) === p && p.rows('select 1 from dexter_jobs where task=?', t.id).length > 0
   const reflection = memoryReviewForTask(p, t.id)
   const live: TurnState = { binding, tier, suspended: false }
 
@@ -90,8 +86,6 @@ export function selectBinding(turn: Turn) {
     recovery,
     recovered,
     deadline,
-    investigation,
-    automaticReview,
     reflection,
     live,
     timeout,

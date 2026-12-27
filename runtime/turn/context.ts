@@ -27,7 +27,6 @@ export async function buildContext(turn: Turn, start: TurnSelection & TurnJob) {
   const recall =
     permitted.toolkitAllowed &&
     !permitted.path.assignmentOnly &&
-    !permitted.selectedReview &&
     !permitted.publicIssueOnly &&
     !permitted.principal.scheduled &&
     !p.rows('select 1 from segments where task=? limit 1', t.id).length

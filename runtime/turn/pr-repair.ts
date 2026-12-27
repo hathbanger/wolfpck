@@ -39,7 +39,10 @@ function watchedRepair(p: Pack, t: Task): Partial<JobPath> {
     resumes: false,
     history: false,
     assignmentOnly: true,
+    attachments: false,
+    workGuidance: false,
     chatTools: false,
+    readsToolLimits: false,
     keepsTools: true,
     prompt: (inputLimit) =>
       Buffer.byteLength(t.input) <= inputLimit

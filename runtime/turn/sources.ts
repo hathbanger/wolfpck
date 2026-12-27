@@ -57,7 +57,7 @@ export function trackSources(
     replyOptions,
     principal,
     chiefConnector,
-    selectedReview,
+    path,
     recipientContext,
     workingRevision,
     compatibleSession,
@@ -123,7 +123,7 @@ export function trackSources(
       ]
     : []
   const privatePeerReply =
-    !!selectedReview ||
+    path.privateReply ||
     !!recipientContext ||
     replies.some((r) => JSON.parse(r.response).verbatim) ||
     historyForAccess.some((e) => JSON.parse(e.body).forwardedFrom) ||

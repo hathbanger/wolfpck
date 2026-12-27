@@ -62,7 +62,6 @@ export function fitPrompt(
     section,
     librarianContext,
     ops,
-    selectedReview,
     path,
     contextPrompt,
     replyOptions,
@@ -157,7 +156,6 @@ export function fitPrompt(
       ? '\nAn operation on this task may already have reached its destination. Verify the destination before retrying it.'
       : '') + recoveryHandoff(p, t.id)
   const renderPrompt = (history: typeof historyCandidates, shortened = false) => {
-    if (selectedReview) return t.input + extraContext()
     if (path.assignmentOnly) return contextPrompt(history) + extraContext()
     const resumedReplies = replyOptions.filter((reply) => readingSource || !history.some((e) => e.id === reply.id))
     const replyContext = resumedReplies.length
@@ -213,7 +211,6 @@ export function fitPrompt(
   }
   const { history: quotedHistory, prompt: promptWithLibrarian } = prepared
   const taskUpdates =
-    !selectedReview &&
     !noTools &&
     !editing &&
     !composing &&
@@ -251,7 +248,7 @@ export function fitPrompt(
       ? promptWithUpdates + linkedContext
       : promptWithUpdates
   const slackGuidance =
-    personalWork && !composeWorking && !editing && !readNotebookOnly && !selectedReview
+    personalWork && !composeWorking && !editing && !readNotebookOnly && !path.assignmentOnly
       ? slackReplyGuidance(p, ch.id) + (sessionAllows(principal, 'slack.channel') ? slackOwnerActionGuidance : '')
       : ''
   const withoutMemory =

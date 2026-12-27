@@ -25,7 +25,6 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
     document,
     retiredAnswer,
     live,
-    selectedReview,
     group,
     followup,
     composing,
@@ -66,7 +65,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
   const accountMode = String(binding.provider) === 'codex-account'
   const nativeMode = accountMode || String(binding.provider) === 'codex-local'
   const directory =
-    !selectedReview && !path.answerOnly && nativeMode && !ch.peer && !group && !followup && !composing
+    !path.alone && nativeMode && !ch.peer && !group && !followup && !composing
       ? (publicRoster(p, t.owner) as (Teammate & { role: string })[])
       : []
   const brief = assignment && !ch.peer && !group && !t.parent ? assignmentBrief(p, t.owner, t.id, t.thread) : undefined
@@ -91,8 +90,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
   const draftRecipient = !sendQuestion && candidates.length === 1 ? candidates[0].id : undefined
   const roster = p.rows('select id,name from roster_agents') as Teammate[]
   const delegation =
-    !selectedReview &&
-    !path.answerOnly &&
+    !path.alone &&
     !assignment &&
     !reviewLaunch &&
     !telegramRepository &&
@@ -131,8 +129,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
   const privateRevision = personalContext && memory.body ? memory.id : null
   const noTools =
     !!modelEvaluationBinding ||
-    (!selectedReview &&
-      !path.keepsTools &&
+    (path.readsToolLimits &&
       /\b(?:no tools|without (?:using )?tools|do not use (?:any )?tools|don[’']t use (?:any )?tools)\b/i.test(t.input))
 
   return {

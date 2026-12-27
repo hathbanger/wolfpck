@@ -204,7 +204,7 @@ export function writeInstructions(
         JSON.stringify(profile.map(({ field, value }) => ({ field, value }))) +
         '. Answer in character using relevant facts, including when someone paraphrases the field. These current values supersede older remarks.'
       : '') +
-    (toolkitAllowed && !path.assignmentOnly
+    (toolkitAllowed && path.workGuidance
       ? '\nCarry the assignment through to a verified result using the tools available here. For assigned engineering work, publish the requested PR with github.pull_request, using draft=true for a draft. Return its URL and confirmed head. When the work is done and verified, end the turn with the result. Do not ask the owner about optional follow-ups such as opening a PR, deploying or a remote URL; name them in the answer instead. When only the owner can resolve a dependency that blocks the requested result, ask with team.ask_owner. Offer two or three grounded next steps with short buttons if a real choice exists. If one path needs additional access, offer any useful work you can do with current access. Ask for free text when an exact detail is required. The host resumes this assignment after their answer.'
       : '') +
     (toolkitAllowed

@@ -27,7 +27,6 @@ export function composeSections(
     composing,
     retiredSession,
     refreshed,
-    selectedReview,
     path,
     toolkitAllowed,
     principal,
@@ -57,7 +56,6 @@ export function composeSections(
   const contextBudget = managedContext()
   const capacity = { inputLimit: managedInputBytes, recoveringContext: false }
   const canPageContext =
-    !selectedReview &&
     !path.assignmentOnly &&
     toolkitAllowed &&
     sessionAllows(principal, 'assignment.brief') &&

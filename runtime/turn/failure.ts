@@ -20,17 +20,7 @@ import { ReviewHeadChanged } from './review-head.ts'
 
 export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
   const { engine, controller, p, t } = turn
-  const {
-    live,
-    placement,
-    ch,
-    modelEvaluationBinding,
-    preferred,
-    reflection,
-    investigation,
-    automaticReview,
-    stillOwnsSelection,
-  } = plan
+  const { live, placement, ch, modelEvaluationBinding, preferred, reflection, stillOwnsSelection } = plan
   const state = p.one('select state from tasks where id=?', t.id).state
   const changed =
     state === 'running' && (e instanceof ReviewHeadChanged || controller.signal.reason instanceof ReviewHeadChanged)
@@ -81,6 +71,7 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         p.finish(t, 'queued', false)
         return
       }
+      const path = readJobPath(p, t)
       const next =
         quota &&
         !modelEvaluationBinding &&
@@ -96,8 +87,7 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         (next.provider !== live.binding.provider || next.model !== live.binding.model) &&
         movableRecoveryTask(p, { id: t.id, root: t.root }) &&
         !reflection &&
-        !investigation &&
-        !automaticReview
+        path.changesModel
       ) {
         p.guard(t)
         p.event(ch.id, t.id, 'system', 'model_recovery', {
@@ -126,33 +116,8 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         p.finish(t, controller.signal.aborted ? 'interrupted' : 'blocked')
         return
       }
-      if (investigation) {
-        p.finish(t, controller.signal.aborted ? 'interrupted' : 'blocked')
-        return
-      }
-      if (automaticReview) {
-        const review = p.one('select status from improvement_reviews where task=?', t.id)
-        p.finish(
-          t,
-          ['published', 'no-change', 'engineering'].includes(review.status)
-            ? 'completed'
-            : controller.signal.aborted
-              ? 'interrupted'
-              : 'blocked',
-        )
-        if (review.status === 'submitted')
-          p.run(
-            'insert into improvement_log(kind,subject,detail,at) values(?,?,?,?)',
-            'review-interrupted',
-            t.id,
-            budgetLimit
-              ? 'Review reached its execution limit.'
-              : 'Review interrupted before Dexter recorded a decision.',
-            Date.now(),
-          )
-        return
-      }
-      const { reports } = readJobPath(p, t)
+      if (path.stopped?.({ budgetLimit, aborted: controller.signal.aborted })) return
+      const { reports } = path
       if (reports?.decision()) return
       const providerLimit = e instanceof AntigravityQuotaError ? e : undefined
       const restoreBinding =

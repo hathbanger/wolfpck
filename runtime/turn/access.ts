@@ -39,7 +39,6 @@ export function grantAccess(
     group,
     ch,
     planAssignment,
-    selectedReview,
     personalWork,
     handoffContinuation,
     delegation,
@@ -108,7 +107,7 @@ export function grantAccess(
     ).length > 0
   const contactContext =
     !planAssignment &&
-    !selectedReview &&
+    !path.alone &&
     toolkitAllowed &&
     (personalWork || handoffContinuation || !!groupMembers || (!!delegation && !ch.peer && !group && !t.parent))
   const canContact = contactContext && canShareBrief
@@ -223,7 +222,7 @@ export function grantAccess(
           principal.audience,
           taskScopedContext || !principal.privateAccess,
           t.input,
-          !!principal.reviewId,
+          path.reviewSkill,
         )
       : []
   const nativeToolkit =
