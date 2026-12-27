@@ -107,6 +107,30 @@ test('an edition keeps only stories backed by real facts and known follow-ups', 
   assert.deepEqual(view.stories, [])
 })
 
+test('finished work is read from its latest visible reply, and expired work takes no place in the list', async (t) => {
+  const f = fixture(t)
+  const reply = (task: string, text: string) => f.pack.event(f.thread, task, f.member, 'text', { text })
+  const old = f.finish('Old job.', 'Old reply.')
+  f.pack.run('update events set at=? where task=?', Date.now() - 31 * 60 * minute, old)
+  const tasks = Array.from({ length: 9 }, (_, i) => f.finish(`Job ${i}.`, `Result ${i}.`))
+  reply(tasks[0], 'Corrected result 0.')
+  const hidden = f.finish('Hidden job.', 'Earlier reply.')
+  f.pack.showMessage(f.thread, reply(hidden, 'Removed reply.') as string, false)
+  for (const task of f.pack.rows('select id from tasks').map((row) => row.id as string))
+    f.pack.run('update events set at=at+? where task=?', tasks.length - tasks.indexOf(task), task)
+  const expired = f.finish('Expired job.', 'Expired reply.')
+  f.pack.run('update events set at=at+50 where task=?', expired)
+  f.pack.run("insert into source_context(context,doc,version,name) values(?,'gone','1','Gone')", expired)
+  let seen: HowlFact[] = []
+  const howl = new DailyHowl(writer((facts) => ((seen = facts), {})))
+  await howl.refresh(f.center, f.packs, () => [])
+  const results = seen.filter((fact) => fact.kind === 'result')
+  assert.equal(results.length, 8)
+  assert(!results.some((fact) => [old, hidden, expired].includes(fact.id.slice(7))))
+  assert.equal(new Set(results.map((fact) => fact.id)).size, 8)
+  assert.equal(results.find((fact) => fact.id === `result:${tasks[0]}`)?.text, 'Corrected result 0.')
+})
+
 test('only a new major story interrupts the owner, and never twice for the same news', async (t) => {
   const f = fixture(t)
   let now = Date.now()

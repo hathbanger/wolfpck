@@ -200,17 +200,22 @@ function progressFacts(p: Pack, now: number): HowlFact[] {
   const pack = p.id,
     packName = nameOf(p),
     since = now - lookback
-  const results = p.rows(
-    `select t.id,a.name agent,e.at,t.input,json_extract(e.body,'$.text') text
-    from tasks t join app_threads h on h.id=t.thread join active_agents a on a.id=t.owner
-    join events e on e.rowid=(select max(last.rowid) from events last where last.task=t.id and last.author=t.owner and last.kind='text')
-    where t.state='completed' and t.parent is null and h.peer is null and e.at>?
+  const recent = p.rows(
+    `select t.id,a.name agent,e.at,t.input,json_extract(e.body,'$.text') text,json_extract(e.body,'$.segment') segment
+    from events e cross join tasks t on t.id=e.task join app_threads h on h.id=t.thread join active_agents a on a.id=t.owner
+    where e.at>? and e.kind='text' and e.author=t.owner and t.state='completed' and t.parent is null and h.peer is null
+      and not exists(select 1 from events later where later.task=t.id and later.author=t.owner and later.kind='text' and later.rowid>e.rowid)
       and not exists(select 1 from github_watch_checks c where c.task=t.id)
       and not exists(select 1 from hidden_messages m where m.event=e.id)
-      and not context_expired(json_extract(e.body,'$.segment')) and not expired_task(t.id)
-    order by e.at desc limit 8`,
+    order by e.at desc`,
     since,
   )
+  const results: typeof recent = []
+  for (const row of recent) {
+    if (results.length === 8) break
+    if (p.one('select context_expired(?) or expired_task(?) expired', row.segment, row.id).expired) continue
+    results.push(row)
+  }
   return [
     ...mergedFacts(p, now),
     ...results.map((row) => ({
