@@ -2358,6 +2358,23 @@ input[type='file'] {
 .chat-next-actions button:hover { background: var(--hover); }
 .chat-next-actions button:disabled { opacity: .65; cursor: default; }
 
+[data-desktop-renderer] .markdown > .chat-next-actions {
+  flex-wrap: nowrap;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+[data-desktop-renderer] .markdown > .chat-next-actions button {
+  flex: none;
+  max-inline-size: none;
+  white-space: nowrap;
+}
+[data-desktop-renderer] .markdown > .chat-next-actions button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
 .issue-reader .issue-detail-head + .issue-actions {
   flex-wrap: nowrap;
   align-items: stretch;
