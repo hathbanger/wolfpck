@@ -130,6 +130,10 @@ function shareableBrief(raw: string, agent: string): { brief?: string; block?: S
     // "Leave any uncommitted files alone" protects work on disk, not who may do the job.
     // Only listed objects count, so a person or a bare "leave it alone" stays restricted.
     .replace(/\bleave\s+(?:(?:any|all|of|the|my|our|your|these|those|this|that|other|existing|uncommitted|untracked|unstaged|staged|unrelated|modified|dirty|local|open)\s+){0,5}(?:files?|changes?|edits?|branch(?:es)?|commits?|worktrees?|checkouts?|director(?:y|ies)|folders?|repos?|repositor(?:y|ies)|prs?|pull requests?|issues?|tests?|code|config|settings|docs)\s+alone\b/giu, '')
+    // A standalone disk constraint can also qualify a folder by its path or location.
+    // Change only the solo-work cue for this check; keep inspecting the path and keep
+    // the original words for exact quotes. This does not grant access to the folder.
+    .replace(/((?:^|[.!?\n][ \t]*)(?:please )?leave (?:the )?(?:`(?:~|\.{1,2})?\/(?:[\w.-]+\/)*[\w.-]+\/?` (?:folder|directory)|(?:folder|directory) on disk) )alone(?=$|[.!?\n])/giu, '$1untouched')
     // "Several small PRs, each useful alone" describes the deliverables, not who may work on them.
     .replace(/\b(each|every one|all)(\s+(?:of\s+(?:them|these|which)\s+)?(?:is\s+|are\s+)?(?:useful|usable|valuable|complete|reviewable|shippable|mergeable|releasable))\s+(?:alone|independently)\b/giu, '$1$2')
     // In a canonical macOS temporary path, "private" is a filesystem prefix.
@@ -284,6 +288,20 @@ function resumedChain(p: Pack, run: string) {
     chain.push(String(lead.id))
   }
   return chain
+}
+
+// The pull requests named in the passage a teammate is sent, as links the host recorded in this Pack's own repository.
+// A withheld note never chooses them: that alone would tell the teammate which pull request it was about.
+function recordedPulls(p: Pack, leads: string, member: string, passage: string): string[] {
+  if (p.rows(`select 1 from kit_disabled where tool='github.issue_update'
+    union all select 1 from kit_denials where resource='github.issue_update' and member=? limit 1`, member).length) return []
+  const urls = new Set((passage.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*/giu) ?? [])
+    .map(url => githubItemLink(url)?.url))
+  const numbers = new Set([...passage.matchAll(/(?<![\w/])#([1-9]\d*)\b/gu)].map(match => Number(match[1])))
+  return p.rows(`select distinct url from consultation_pr_targets where home_repo=1
+    and task in (select value from json_each(?)) order by url`, leads)
+    .map(row => String(row.url))
+    .filter(url => urls.has(url) || numbers.has(githubItemLink(url)?.number ?? 0))
 }
 
 function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: ReturnType<typeof chiefConsultation>, chain: string[] = []) {
@@ -845,8 +863,10 @@ export function prepareConsultation(
             ? 'Omit note and retry with this passage of the owner’s request as topic: ' + JSON.stringify(passage) + '.'
             : 'Retry with an exact passage of the assignment as topic and no note.') +
           (plans.length ? ' An exact passage of the plan the owner said yes to also works if it names this teammate.' : ''), undefined, 'topic-not-shared')
-      note = undefined
-      notices.push('note was not shared: this run holds material that teammate may not receive.')
+      const pulls = groupMembers ? [] : recordedPulls(p, leads, member.id, quoted && !replaced ? topic ?? '' : '')
+      note = pulls.length ? 'Pull requests this is about: ' + pulls.join(', ') : undefined
+      notices.push('note was not shared: this run holds material that teammate may not receive.' +
+        (pulls.length ? ' These links from your quoted passage were added: ' + pulls.join(', ') + '.' : ''))
     }
     if (spec.contextReplyId && (!replyId || spec.contextReplyId === spec.replyId))
       throw new KitError('denied', 'Choose the work to share and a separate reply for its context.')

@@ -60,6 +60,7 @@ for (const [name, extra] of [
     'a request to leave files alone',
     ' Tell Robin to branch from main and open pull requests against main. Leave any uncommitted files alone.',
   ],
+  ['a protected folder on disk', ' Leave the folder on disk alone.'],
 ] as const) {
   test(`${name} reaches the teammate once`, async (t) => {
     const { check, sent, children } = await ownerTurn(t, work + extra)
@@ -77,6 +78,8 @@ for (const [extra, reason] of [
   [' Leave any uncommitted files alone. Do this alone.', /Blocked by: wording that asks for solo work/],
   [' Leave any uncommitted files alone. Don’t involve anyone else.', /Blocked by: an instruction not to contact/],
   [' Leave any uncommitted files alone. Keep this private.', /Blocked by: wording about private or secret material/],
+  [' Leave the folder on disk alone. Do this alone.', /Blocked by: wording that asks for solo work/],
+  [' Leave the folder on disk alone. Keep this private.', /Blocked by: wording about private or secret material/],
   [' Wait until I approve.', /Blocked by: a condition or approval step/],
 ] as const) {
   test(`“${extra.trim()}” stays blocked and names the cause`, async (t) => {

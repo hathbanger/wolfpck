@@ -516,6 +516,19 @@ for (const card of [true, false])
   )
 
 const shortPlan = 'Have Link1 run date in the terminal.'
+test('a direct yes carries only the selected passage of a plan that protects a folder on disk', async (t) => {
+  const topic = 'Have Link1 review the release notes.'
+  const limit = 'Leave the `./local-fixture` folder alone.'
+  const f = approved(t, topic + ' ' + limit, { yes: 'Yes.' })
+  refused(await f.send(topic, { note: 'Extra detail from our chat.' }))
+  const sent = await f.send(topic)
+  ok(sent)
+  const { task } = f.receive(sent)
+  assert.ok(String(task.input).includes(topic))
+  assert.ok(!String(task.input).includes(limit))
+  assert.ok(!String(task.input).includes('Extra detail from our chat.'))
+})
+
 for (const [reason, plan, reply, topic] of [
   ['the owner said no', shortPlan, { yes: 'No', card: true }, shortPlan],
   ['the yes has a condition', shortPlan, { yes: 'Yes, but wait for me' }, shortPlan],

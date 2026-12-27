@@ -39,6 +39,9 @@ function fixture(t: TestContext, message = request) {
     call: (member: string, topic?: string, extra = {}) =>
       invoke(p, c, 'team.consult', { member, focus: 'fact', mode: 'assign', ...(topic ? { topic } : {}), ...extra }),
     count: () => p.rows('select 1 from consultations').length,
+    seen: (url: string, home: boolean, by = String(task.id)) =>
+      p.run('insert into consultation_pr_targets values(?,?,?,0,?)', by, url, 'a'.repeat(40), +home),
+    old,
     withhold: () => p.run('update segments set manifest=? where id=?', '{"privatePeerReply":1}', run),
   }
 }
@@ -78,6 +81,40 @@ test('an unshareable note stays with the lead while an exact quote is still deli
   assert.match(String((exact.data as Row).notice), /note was not shared/)
 })
 
+test('only the passage a teammate is sent adds links to recorded pull requests, never a withheld note', async (t) => {
+  const quote = 'Compare #7 and #8 with #11, #12 and #13.'
+  const { p, call, seen, old, withhold } = fixture(t, request + ' ' + quote)
+  const pull = (n: number, repo = 'example/product') => `https://github.com/${repo}/pull/${n}`
+  seen(pull(7), true)
+  seen(pull(8), true)
+  seen(pull(9), true)
+  seen(pull(11, 'someone/else'), false)
+  seen(pull(12), true, old)
+  withhold()
+  const note = `Private finding about #7 and ${pull(9)}.`
+  const plain = await call('Scout', 'Stop the chamber legend overlapping.', { note })
+  assert.equal(plain.outcome, 'ok', plain.summary)
+  const unlinked = String((plain.data as Row).child)
+  assert.equal(leadNote(p, unlinked), '')
+  for (const { body } of p.rows('select body from outbox union all select body from events where task=?', unlinked))
+    assert.doesNotMatch(body, /Private finding|pull\/\d/)
+  const sent = await call('Probe', quote, { note })
+  assert.equal(sent.outcome, 'ok', sent.summary)
+  const child = String((sent.data as Row).child)
+  assert.ok(leadNote(p, child).endsWith(JSON.stringify(`Pull requests this is about: ${pull(7)}, ${pull(8)}`)))
+  assert.match(String((sent.data as Row).notice), /links from your quoted passage/)
+  for (const { body } of p.rows('select body from outbox union all select body from events where task=?', child))
+    assert.doesNotMatch(body, /Private finding|pull\/(?:9|11|12|13)\b/)
+  // A teammate without GitHub access is not given the links.
+  p.run("insert into kit_denials(member,resource) select id,'github.issue_update' from agents where name='Ridge'")
+  const denied = await call('Ridge', quote, { note })
+  assert.equal(denied.outcome, 'ok', denied.summary)
+  assert.equal(leadNote(p, String((denied.data as Row).child)), '')
+  // Limits on a change are still refused, not dropped.
+  const build = await call('Ridge', quote, { note: 'Only touch #7.', focus: 'implement' })
+  assert.equal(build.outcome, 'denied', build.summary)
+})
+
 test('an issue handoff keeps unquoted wording as the lead’s note', async (t) => {
   const url = 'https://github.com/example/project/issues/7'
   const { p, call } = fixture(t, 'Please implement ' + url)
@@ -106,4 +143,25 @@ test('deliverables that are useful alone do not make the job solo work', () => {
   assert.equal(consultationBlock('Ask Probe to help. Open several small PRs, each useful alone.', 'Lead'), undefined)
   assert.equal(consultationBlock('Open several PRs, each useful alone. Do this alone.', 'Lead'), 'solo')
   assert.equal(consultationBlock('Each of you work alone.', 'Lead'), 'solo')
+})
+
+test('an issue handoff never links a pull request that only the lead’s withheld wording names', async (t) => {
+  const url = 'https://github.com/example/project/issues/7'
+  const pull = 'https://github.com/example/project/pull/9'
+  const { p, call, seen, withhold } = fixture(t, 'Please implement ' + url)
+  seen(pull, true)
+  withhold()
+  for (const [member, topic] of [
+    ['Probe', 'Private finding about #9'],
+    ['Scout', pull],
+  ]) {
+    const sent = await call(member, topic, { focus: 'implement', issueTarget: url, note: 'Also private.' })
+    if (sent.outcome !== 'ok') continue
+    const child = String((sent.data as Row).child)
+    assert.equal(leadNote(p, child), '')
+    for (const { body } of p.rows('select body from outbox union all select body from events where task=?', child))
+      assert.doesNotMatch(String(body), /pull\/9|Private finding|Also private/)
+    if (member === 'Probe') t.diagnostic('handed over')
+  }
+  assert.ok(p.rows('select 1 from consultations').length, 'at least one handoff reached the teammate')
 })
