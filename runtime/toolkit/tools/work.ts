@@ -128,7 +128,7 @@ export const workTools = {
       'Team',
       'Wolfpack',
       'compose',
-      'Deliver one change brief with the change, impact, owner, evidence and any decision needed. Reuse the same stream on subsequent checks. Empty or identical reports stay quiet on scheduled turns. Wolfpack renders a card, Slack renders the same report in its reply, and codexText is ready for an authorized Codex thread.',
+      'Deliver a change brief. Reuse the stream on later checks. Empty or identical scheduled reports stay quiet. codexText is for an authorized Codex thread.',
       workBriefInput.shape,
     ),
     z.object({ changed: z.boolean(), card: str.nullable(), codexText: str }),

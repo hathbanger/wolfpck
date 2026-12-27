@@ -12,8 +12,10 @@ export const workBriefInput = z.strictObject({
   title:line(120),
   changes:z.array(z.strictObject({
     key:z.string().regex(/^[a-z0-9][a-z0-9-]{0,43}$/),
-    change:line(140), impact:line(220), owner:line(80).optional(),
-    evidence:z.string().refine(externalEvidenceUrl,{params:{expects:'a GitHub, Sentry or other supported evidence link. Without one, omit evidence and put the source in impact'}}).optional(),
+    change:line(140).describe('Under 140 characters.'),
+    impact:line(220).describe('Under 220 characters.'), owner:line(80).optional(),
+    evidence:z.string().refine(externalEvidenceUrl,{params:{expects:'a GitHub, Sentry or other supported evidence link. Without one, omit evidence and put the source in impact'}}).optional()
+      .describe('GitHub, Sentry or other supported link only. Otherwise omit; name the source in impact.'),
   })).max(8),
   decision:z.strictObject({question:line(240),owner:line(80).optional()}).optional(),
 })

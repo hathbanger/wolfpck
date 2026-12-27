@@ -149,8 +149,8 @@ function jsonArgs(value: string | undefined) {
   return parsed as Record<string, unknown>
 }
 
-async function packContext(call: Call, flags: PackFlags) {
-  const pack = resolvePack(await command(call, 'packs', {}), flags.pack)
+async function packContext(call: Call, flags: PackFlags, resolve = async () => resolvePack(await command(call, 'packs', {}), flags.pack)) {
+  const pack = await resolve()
   const snapshot = await packView(call, pack.id)
   return { pack, snapshot, agents: summarizeAgents(snapshot) }
 }
@@ -304,7 +304,7 @@ async function runChat(client: Client, flags: PackFlags) {
 }
 
 async function runAnswer(call: Call, argv: string[], flags: PackFlags) {
-  const { pack, agents } = await packContext(call, flags)
+  const { pack, agents } = await packContext(call, flags, () => resolveChatPack(call, flags.pack))
   const thread = resolveThread(agents, flags)
   const view = await chatRead(call, pack.id, thread)
   if (argv.length !== 1) {

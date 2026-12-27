@@ -33,7 +33,11 @@ test('one brief renders in Slack, updates its Wolfpack card in place, and quiet 
     const request=JSON.parse(args.body)
     const reading=request.messages.at(-1)?.role==='tool'
     if (!reading) {
-      assert(request.tools.some((tool:any)=>tool.function.name==='pack_work_brief'))
+      const offered=request.tools.find((tool:any)=>tool.function.name==='pack_work_brief')
+      assert(offered)
+      const fields=JSON.stringify(offered.function.parameters)
+      for (const rule of [/supported link only\. Otherwise omit/,/Under 140 characters/,/Under 220 characters/])
+        assert.match(fields,rule,'the model sees each limit before its first report')
       submissions++
     }
     const delta=reading ? {role:'assistant',content:'Generic reply from the model'} : {

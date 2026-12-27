@@ -156,7 +156,7 @@ test('wolfpackctl prints a Page-backed reply in full from chat --wait, snapshot 
   assert.match(plain.stderr, /ownerPageRead/)
 })
 
-test('wolfpackctl chat finds the Workshop by name or id, while other commands keep the project Pack list', { timeout: 120_000 }, async t => {
+test('wolfpackctl chat and answer find the Workshop by name or id, while other commands keep the project Pack list', { timeout: 120_000 }, async t => {
   const ollama = await scriptedOllama(t)
   const root = mkdtempSync(join(tmpdir(), 'wolfpack-ctl-workshop-'))
   const projects = mkdtempSync(join(tmpdir(), 'wolfpack-ctl-projects-'))
@@ -188,6 +188,7 @@ test('wolfpackctl chat finds the Workshop by name or id, while other commands ke
   for (const ref of ['workshop', workshop]) {
     const sent = await json('chat', '--pack', ref, '--agent', 'Ada', '--text', 'ping', '--wait', '--timeout', '60')
     assert.deepEqual([sent.pack, sent.code, sent.reply], [workshop, 0, 'Pong from the fixture.'])
+    assert.deepEqual(await json('answer', '--pack', ref, '--agent', 'Ada'), [], 'answer reaches the same chats as chat')
   }
 
   const unknown = await cli('chat', '--pack', 'Nowhere', '--agent', 'Ada', '--text', 'hi')

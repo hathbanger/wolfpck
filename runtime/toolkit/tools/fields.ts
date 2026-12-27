@@ -102,7 +102,7 @@ export const teammateMember = z.string().trim().min(1).max(160).describe('Eligib
 export const specialist = z.strictObject({
   member: teammateMember,
   background: z.boolean().optional().describe('Work independently and report back.'),
-  topic: z.string().trim().min(2).max(8000).optional().describe('Excerpt of the request or brief.'),
+  topic: z.string().trim().min(2).max(8000).optional().describe('Exact request or brief words.'),
   useOwnerRequest: z.literal(true).optional().describe('Whole personal chat request. Omit topic.'),
   focus: z.enum(['recommendation', 'constraint', 'fact', 'review', 'implement', 'revision', 'plan', 'closeout']),
   replyId: z.uuid().optional().describe('Attach an offered reply or handoff result by ID.'),
