@@ -500,11 +500,7 @@ struct WolfpackRootView: View {
             }
         })
         .overlay(alignment: .top) {
-            if loadedPacks, scenePhase == .active, let destination = model.notifications.destination {
-                notificationBanner(waiting: waitingForNotification == destination)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
-            } else if homePack == nil, setup == nil, workspaceEditor == nil, agentNote == nil,
+            if homePack == nil, setup == nil, workspaceEditor == nil, agentNote == nil,
                !showsChatDirectory, !showsSettings, !showsLibrary, !showsSavedMessages, model.agentMessageBanners, scenePhase == .active, let alert = messageAlerts.first {
                 messageBanner(alert)
                     .id(alert.id)
@@ -512,13 +508,23 @@ struct WolfpackRootView: View {
                     .padding(.top, 6)
             }
         }
-        .allowsHitTesting(openingPack == nil)
-        .accessibilityHidden(openingPack != nil)
+        .allowsHitTesting(openingPack == nil && model.notifications.destination == nil)
+        .accessibilityHidden(openingPack != nil || model.notifications.destination != nil)
         .overlay {
-            if let openingPack, let pack = packs.first(where: { $0.id == openingPack }) {
+            // Covers the previous chat from the tap, including a cold launch, until the message is ready.
+            if let destination = model.notifications.destination {
+                PackOpeningView(name: "message", palette: palette,
+                                detail: loadError ?? (reconnecting || waitingForNotification == destination
+                                    ? "Waiting for a connection…" : "Loading the conversation…"),
+                                error: nil, retry: {}, close: cancelNotificationOpening)
+            } else if let openingPack, let pack = packs.first(where: { $0.id == openingPack }) {
                 PackOpeningView(name: pack.name, palette: palette, error: packError,
                                 retry: { requestPackSwitch(pack.id) }, close: dismissPackOpening)
             }
+        }
+        .onChange(of: model.notifications.destination, initial: true) { _, destination in
+            guard destination != nil else { return }
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
         .modifier(WolfpackLeadingSwipe(enabled: sizeClass == .compact && allowsPackNavigation
                                        && (homePack != nil || showsChatDirectory), action: moveUpPackNavigation))
@@ -609,6 +615,7 @@ struct WolfpackRootView: View {
         showsSettings || showsLibrary || showsSavedMessages || modelTarget != nil || setup != nil
             || workspaceEditor != nil || agentToEdit != nil || agentNote != nil || openingPack != nil
             || externalPack != nil
+            || model.notifications.destination != nil
     }
 
     private var mainSurface: some View {
@@ -1549,25 +1556,6 @@ struct WolfpackRootView: View {
         messageAlerts.removeAll { $0.id == id }
     }
 
-    private func notificationBanner(waiting: Bool) -> some View {
-        HStack(spacing: 8) {
-            WolfpackLoadingLine(waiting ? "Waiting to open message" : "Opening message…", palette: palette)
-            Spacer(minLength: 0)
-            Button("Cancel", action: cancelNotificationOpening)
-                .font(WolfpackType.font(13, relativeTo: .footnote, weight: .semibold))
-                .foregroundStyle(palette.accent)
-                .frame(minHeight: 44)
-                .padding(.horizontal, 4)
-                .contentShape(Rectangle())
-                .accessibilityLabel("Cancel opening notification")
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 12)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(palette.line).allowsHitTesting(false) }
-        .shadow(radius: 3, y: 2)
-    }
-
     private var members: [WolfpackMember] {
         snapshot?.agents.map(WolfpackMember.init(agent:)) ?? []
     }
@@ -1942,9 +1930,21 @@ struct WolfpackRootView: View {
                 }
                 let result = try await model.client.snapshot(pack: destination.pack)
                 guard !Task.isCancelled, model.notifications.destination == destination else { return }
-                guard case .snapshot(let value) = result else {
+                guard case .snapshot(var value) = result else {
                     failNotification("This conversation could not be loaded.")
                     return
+                }
+                // An older message needs its history page before the chat can open on it.
+                if let event = destination.event, value.olderCursors[destination.thread] != nil,
+                   !value.events.contains(where: { $0.id == event && $0.thread == destination.thread }) {
+                    do {
+                        if let loaded = try await model.client.messages(pack: destination.pack, thread: destination.thread, through: event) {
+                            value = loaded
+                        }
+                    } catch let error as WolfpackError where error == .signedOut || error.isTransientConnectionFailure {
+                        throw error
+                    } catch {}
+                    guard !Task.isCancelled, model.notifications.destination == destination else { return }
                 }
                 openNotificationMessage(destination, in: value)
                 return

@@ -4,6 +4,7 @@ import WolfpackUI
 struct PackOpeningView: View {
     let name: String
     let palette: WolfpackPalette
+    var detail = "Loading Pack data…"
     let error: String?
     let retry: () -> Void
     let close: () -> Void
@@ -31,7 +32,7 @@ struct PackOpeningView: View {
             Text(error == nil ? "Opening \(name)" : "Couldn’t open \(name)")
                 .font(WolfpackType.font(27, relativeTo: .title, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
-            Text(error ?? "Loading Pack data…")
+            Text(error ?? detail)
                 .font(WolfpackType.font(15, relativeTo: .body))
                 .foregroundStyle(palette.quiet)
             if error != nil {
