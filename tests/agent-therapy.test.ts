@@ -336,6 +336,38 @@ test('owner corrections and repeated denials raise flags the Alpha sees, and a f
   assert.equal(therapyFlagNote(p), '')
 })
 
+test('flags keep one open row per refused tool, close when it goes quiet, and ignore relayed messages', () => {
+  const { p, dibs, dibsThread, incident } = setup()
+  incident()
+  const day = 86400000, start = Date.now()
+  const root = String(p.one('select root from tasks where owner=? order by rowid limit 1', dibs).root)
+  const deny = (at: number) => { for (let i = 0; i < 5; i++)
+    p.run("insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome) values(?,'agent',?,'default',?,?,?,'team.consult','core',1,?,'denied')",
+      uuid(), dibs, dibsThread, uuid(), root, at) }
+  const open = () => p.rows('select id, trigger, key from therapy_flags where session is null and dismissed is null')
+  deny(start)
+  detectFlags(p, start)
+  const [first] = open()
+  p.run("insert into therapy_flags(id,member,trigger,key,evidence,created) values(?,?,'repeated_denials','team.consult:old',?,?)", uuid(), dibs, JSON.stringify({ tool: 'team.consult' }), start - day)
+  deny(start + day)
+  detectFlags(p, start + day)
+  assert.deepEqual(open().map(f => f.id), [first.id], 'the next day updates the same flag and folds the older one')
+  detectFlags(p, start + 5 * day)
+  assert.deepEqual(open(), [], 'three quiet days close it')
+  deny(start + 6 * day)
+  detectFlags(p, start + 6 * day)
+  assert.equal(open().length, 1, 'a refusal that comes back raises a new flag')
+
+  const say = (text: string) => { p.message(dibsThread, text); return String(p.one("select id from events where thread=? and author='owner' order by rowid desc limit 1", dibsThread).id) }
+  const relayed = say('You must always file it. Stop doing that.')
+  p.run("update events set body=json_set(body,'$.lane','operator','$.operator','Claude Code') where id=?", relayed)
+  p.run("insert into therapy_flags(id,member,trigger,key,evidence,created) values(?,?,'owner_correction',?,'{}',?)", uuid(), dibs, relayed, start)
+  const typed = say('Why did you stop? You must always file it.')
+  detectFlags(p)
+  assert.deepEqual(open().filter(f => f.trigger === 'owner_correction').map(f => f.key), [typed])
+  assert.equal(therapyBoard(p).flags[0].trigger, 'owner_correction', 'the owner’s own corrections lead the list')
+})
+
 test('after apply, the watch checks the next real runs and raises a flag when the fix slips', async () => {
   const { p, alpha, dibs, incident } = setup()
   const { session } = openSession(p, alphaWho(alpha), { member: dibs, tasks: [incident('Make this card 10x. Screenshot.', Date.now() - 100000).task], note: 'Owner wants every report filed.' })

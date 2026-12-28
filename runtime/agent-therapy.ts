@@ -579,23 +579,48 @@ function flag(p: Pack, member: string, trigger: string, key: string, evidence: R
 const correction = /\b(no no|stop (doing|that)|don'?t (ever|keep|do that)|why (did|didn'?t|are|aren'?t|do|don'?t|is|isn'?t) (you|he|she|they|it)\b|you (should|must|need to) (always|never)|(must|should) always|cannot wait|can'?t wait for me|not what i (asked|wanted)|that'?s wrong|you keep)\b/i
 const shouting = (text: string) => { const words = text.match(/[A-Za-z]{3,}/g) ?? []; return words.length >= 4 && words.filter(w => w === w.toUpperCase()).length / words.length >= 0.5 }
 
+const correctionLimit = 600
+const quietDenials = 3 * 86400000
+
+function tidyFlags(p: Pack, now: number) {
+  p.run(`update therapy_flags set dismissed=? where trigger='owner_correction' and session is null and dismissed is null
+    and exists(select 1 from events e where e.id=therapy_flags.key
+      and (json_extract(e.body,'$.lane')='operator' or length(json_extract(e.body,'$.text'))>?))`, now, correctionLimit)
+  const recent = new Set(p.rows("select distinct member, tool from kit_activity where outcome='denied' and actor='agent' and at>?", now - quietDenials)
+    .map(row => JSON.stringify([row.member, row.tool])))
+  const seen = new Set<string>()
+  for (const row of p.rows(`select id, member, json_extract(evidence,'$.tool') tool from therapy_flags
+      where trigger='repeated_denials' and session is null and dismissed is null and json_valid(evidence) order by created desc, rowid desc`)) {
+    if (!row.tool) continue
+    const pair = JSON.stringify([row.member, row.tool])
+    const active = !seen.has(pair) && recent.has(pair)
+    seen.add(pair)
+    if (!active) p.run('update therapy_flags set dismissed=? where id=?', now, row.id)
+  }
+}
+
 export function detectFlags(p: Pack, now = Date.now()) {
   ensureTherapy(p)
   const since = now - 86400000
   for (const row of p.rows(`select e.id, e.task, e.at, json_extract(e.body,'$.text') text, t.owner member from events e
       join app_threads t on t.id=e.thread
-      where e.author='owner' and e.kind='text' and e.at>? and t.peer is null and not exists(select 1 from groups g where g.id=t.id)
+      where e.author='owner' and e.kind='text' and e.at>? and json_extract(e.body,'$.lane') is not 'operator' and t.peer is null and not exists(select 1 from groups g where g.id=t.id)
       and t.owner in (select id from active_agents)`, since)) {
     const text = String(row.text ?? '')
-    if (text.length > 600 || (!correction.test(text) && !shouting(text))) continue
+    if (text.length > correctionLimit || (!correction.test(text) && !shouting(text))) continue
     const previous = p.rows(`select task from events where thread=(select thread from events where id=?) and author=? and kind='text' and rowid<(select rowid from events where id=?) order by rowid desc limit 1`, row.id, row.member, row.id)[0]?.task
     flag(p, String(row.member), 'owner_correction', String(row.id), { quote: scrub(text).slice(0, 400), tasks: [previous, row.task].filter(Boolean) }, now)
   }
   for (const row of p.rows(`select member, tool, count(*) n, max(root) root from kit_activity where outcome='denied' and actor='agent' and at>?
-      group by member, tool having n>=5`, since))
-    flag(p, String(row.member), 'repeated_denials', `${row.tool}:${new Date(now).toISOString().slice(0, 10)}`,
-      { tool: row.tool, denials: Number(row.n), reasons: denialReasons(p, String(row.member), String(row.tool), since),
-        tasks: p.rows('select id from tasks where root=? and owner=? order by rowid limit 1', row.root, row.member).map(t => t.id) }, now)
+      group by member, tool having n>=5`, since)) {
+    const evidence = { tool: row.tool, denials: Number(row.n), reasons: denialReasons(p, String(row.member), String(row.tool), since),
+      tasks: p.rows('select id from tasks where root=? and owner=? order by rowid limit 1', row.root, row.member).map(t => t.id) }
+    const open = p.rows(`select id from therapy_flags where member=? and trigger='repeated_denials' and session is null and dismissed is null
+      and json_valid(evidence) and json_extract(evidence,'$.tool')=? order by created desc, rowid desc limit 1`, row.member, row.tool)[0]
+    if (open) p.run('update therapy_flags set evidence=? where id=?', JSON.stringify(evidence), open.id)
+    else flag(p, String(row.member), 'repeated_denials', `${row.tool}:${new Date(now).toISOString().slice(0, 10)}`, evidence, now)
+  }
+  tidyFlags(p, now)
   try { detectHabitFlags(p, since, now) } catch {}
 }
 
@@ -645,7 +670,7 @@ export function therapyBoard(p: Pack, input: { dismiss?: string[] } = {}, now = 
   for (const id of input.dismiss ?? []) p.run('update therapy_flags set dismissed=? where id=? and session is null', now, id)
   const name = (member: unknown) => String(p.rows('select name from agents where id=?', String(member))[0]?.name ?? member)
   return {
-    flags: p.rows('select id, member, trigger, evidence, created from therapy_flags where session is null and dismissed is null and member in (select id from active_agents) order by created desc limit 20')
+    flags: p.rows('select id, member, trigger, evidence, created from therapy_flags where session is null and dismissed is null and member in (select id from active_agents) order by case trigger when \'owner_correction\' then 0 when \'repeated_denials\' then 2 else 1 end, created desc limit 20')
       .map(row => ({ id: String(row.id), member: String(row.member), name: name(row.member), trigger: String(row.trigger), evidence: JSON.parse(String(row.evidence)) })),
     sessions: p.rows("select id, member, state, trigger, created from therapy_sessions where state in ('open','proposed','awaiting_owner') order by created desc limit 20")
       .map(row => ({ id: String(row.id), member: String(row.member), name: name(row.member), state: String(row.state), trigger: String(row.trigger) })),

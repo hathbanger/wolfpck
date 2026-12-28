@@ -19,7 +19,7 @@ Workshop agents can tune any agent in any Pack with `workshop.agents`. Their cha
 | Alpha or owner | Anyone with the authority to run therapy opens a session on runs they choose. |
 | Chief of Staff | The Pack's Chief of Staff opens a session on runs it chooses, in an owner-led run or an assignment from the Alpha. It cannot open one on itself. |
 
-Flags are checked at most every five minutes when the Alpha starts a turn, and whenever the normal `team.therapy_list` or the Therapy panel is opened. While flags wait, the Alpha's instructions name each flagged agent and its trigger.
+Flags are checked at most every five minutes when the Alpha starts a turn, and whenever the normal `team.therapy_list` or the Therapy panel is opened. While flags wait, the Alpha's instructions name each flagged agent and its trigger. Messages another tool or session sends for the owner do not count as corrections. Repeated refusals keep one open flag per agent and tool, updated in place and closed after three days without a new refusal. Owner corrections are listed first.
 
 **Therapy Night Shift pilot:** The Alpha or Chief can preview the recorded denial backlog on demand with `team.therapy_list` and `triage: true`. It does not refresh detection or run models. It groups overlapping flag rows only when the agent, tool and single incident match, without adding reported denial totals together. It reports access checks, tool-contract hints, and mixed or unclear evidence for human review. The preview shows the latest 20 groups from up to 1,000 active flags, with a marker when that sample is incomplete. A hint is not a permission finding or a therapy diagnosis. This pilot does not schedule work, open sessions, dismiss flags, change grants or instructions, or ping anyone.
 

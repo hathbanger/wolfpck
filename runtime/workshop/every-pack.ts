@@ -301,7 +301,11 @@ function flags(w: Pack, only?: string) {
       return {
         id: p.id,
         name: packName(p),
-        waiting: board.flags.length,
+        waiting: Number(
+          p.one(
+            'select count(*) n from therapy_flags where session is null and dismissed is null and member in (select id from active_agents)',
+          ).n,
+        ),
         flags: board.flags.slice(0, only ? 40 : 5),
         sessions: board.sessions,
         watches: board.watches,
