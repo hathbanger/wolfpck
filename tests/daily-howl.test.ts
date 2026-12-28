@@ -8,6 +8,7 @@ import { chiefChat, chiefMessage, setupCommandCenter } from '../runtime/command-
 import { commandCenterDeck } from '../runtime/command-center-home.ts'
 import { chiefNotifications } from '../runtime/chief-notifications.ts'
 import {
+  cardTitle,
   DailyHowl,
   dailyHowlArchive,
   dailyHowlView,
@@ -323,6 +324,20 @@ test('the ticker names routine jobs in plain words', () => {
     jobTitle(`please compare the page at commit ${sha} with today. Then stop.`),
     'Compare the page with today.',
   )
+})
+
+test('a card made from an order reads like a headline, and a written headline is left alone', () => {
+  const order =
+    'Assignment from Chief on behalf of the owner. Finish the till work from 7482a1e02b29, commit 9f3746f: no paper…'
+  assert.equal(cardTitle(order), 'Finish the till work: no paper…')
+  assert.equal(
+    cardTitle(
+      'Babysit this exact pull request: https://github.com/acme/till/pull/40. The current observation at e12d2',
+    ),
+    'Looking after till #40',
+  )
+  const written = 'Can I merge PR #4 into main once CI passes, knowing this redeploys the site? It takes a minute.'
+  assert.equal(cardTitle(written), written)
 })
 
 test('one malformed entry does not throw away the edition', () => {

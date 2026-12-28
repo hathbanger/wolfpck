@@ -711,8 +711,19 @@ export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Dat
     })
 }
 
+const shortLinks = (text: string) =>
+  text
+    .replace(/https?:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)\S*/giu, '$1 #$2')
+    .replace(/https?:\/\/\S+/giu, '')
+/** A card made from an order an agent was sent gets the same plain name as the ticker. Written headlines stay as they are. */
+export const cardTitle = (title: string) =>
+  /^(?:assignment from\b|\/goal\b)|https?:\/\//iu.test(title) ? jobTitle(line(shortLinks(title), 400)) : title
+
 export function jobTitle(title: string) {
   title = title
+    .replace(/^assignment from [^.\n]{1,120}\.\s*/iu, '')
+    .replace(/(?:,?\s*\b(?:from|at|on))?,?\s*\b(?:commit|head|revision)\s+(?=[a-f\d]*\d)[a-f\d]{7,40}\b/giu, '')
+    .replace(/\s+from\s+(?=[a-f\d]*\d)[a-f\d]{12,40}\b/giu, '')
     .replace(/^(?:owner:\s*|please\s+)+/iu, '')
     .replace(
       /\s*\b(?:(?:at|on)\s+)?(?:(?:the\s+)?exact\s+)?(?:commit|head|revision)?\s*\b(?=[a-f\d]*\d)[a-f\d]{12,40}\b/giu,
@@ -761,17 +772,7 @@ function jobs(packs: Pack[], asked: Map<string, string>) {
           thread: String(row.thread),
           agent: String(row.agent),
           running: row.state !== 'queued',
-          title:
-            asked.get(row.id) ??
-            asked.get(row.root) ??
-            jobTitle(
-              line(
-                String(row.title)
-                  .replace(/https?:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)\S*/giu, '$1 #$2')
-                  .replace(/https?:\/\/\S+/giu, ''),
-                400,
-              ),
-            ),
+          title: asked.get(row.id) ?? asked.get(row.root) ?? jobTitle(line(shortLinks(String(row.title)), 400)),
         }))
     })
     .sort((a, b) => Number(b.running) - Number(a.running))
@@ -1011,7 +1012,7 @@ function trackedActions(center: Pack, packs: Map<string, Pack>, rows: Record<str
     return {
       id: row.id as string,
       ids,
-      title: row.title as string,
+      title: cardTitle(row.title),
       label: row.label as string,
       state: row.state as ActionState,
       result: plainResult(row.result),
