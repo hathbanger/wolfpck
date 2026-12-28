@@ -315,32 +315,27 @@ function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openC
           {step.said && <p>“{plainText(step.said)}”</p>}
         </div>
       ))}
-      {action.state === 'needs' && (
+      {waiting && (
         <form
           className="howl-reply"
           onSubmit={(event) => {
             event.preventDefault()
-            if (note.trim()) void again()
+            if (note.trim() || action.state === 'stuck') void again()
           }}
         >
           <input
             value={note}
             maxLength={2000}
             onChange={(event) => setNote(event.target.value)}
-            aria-label={`Answer about ${action.title}`}
-            placeholder="Your answer"
+            aria-label={action.state === 'needs' ? `Answer about ${action.title}` : `Say how to finish ${action.title}`}
+            placeholder={action.state === 'needs' ? 'Your answer' : 'Say what to do differently, or just try again'}
           />
-          <button type="submit" disabled={!note.trim() || !!desk.busy}>
-            {desk.busy === action.id ? 'Sending…' : 'Send'}
+          <button type="submit" disabled={(action.state === 'needs' && !note.trim()) || !!desk.busy}>
+            {desk.busy === action.id ? 'Sending…' : action.state === 'needs' || note.trim() ? 'Send' : 'Try again'}
           </button>
         </form>
       )}
       <div className="howl-acts">
-        {action.state === 'stuck' && (
-          <button type="button" className="howl-go" disabled={!!desk.busy} onClick={() => void again()}>
-            {desk.busy === action.id ? 'Sending…' : 'Try again'}
-          </button>
-        )}
         <button type="button" className="howl-link" onClick={open}>
           {waiting ? 'Open the reply' : action.state === 'working' ? 'Chat with Chief' : 'Open chat'}
         </button>
@@ -811,7 +806,10 @@ export function DailyHowl({
               {!!view.stopped.length && (
                 <div className="howl-ask">
                   <h3>{plural(view.stopped.length, 'job')} stopped partway</h3>
-                  <p>Chief can check which still matter, get those finished, and drop the rest.</p>
+                  <p>
+                    Chief can check which still matter, get those finished, and drop the rest. You can undo a drop in
+                    Clear the deck.
+                  </p>
                   <div className="howl-acts">
                     <button
                       type="button"
@@ -843,6 +841,15 @@ export function DailyHowl({
                               onClick={() => void press(item.root, { do: 'stopped', pack: item.pack, root: item.root })}
                             >
                               Sort it out
+                            </button>
+                            <button
+                              type="button"
+                              className="howl-link"
+                              aria-label={`Drop ${item.ask}`}
+                              disabled={!!busy}
+                              onClick={() => void press(item.root, { do: 'drop', pack: item.pack, root: item.root })}
+                            >
+                              Drop it
                             </button>
                             <button type="button" className="howl-link" onClick={() => openChat(item)}>
                               Open chat

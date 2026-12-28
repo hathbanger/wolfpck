@@ -22,6 +22,7 @@ import {
   type HowlFact,
   type HowlWriter,
 } from '../runtime/daily-howl.ts'
+import { restoreDeckItem } from '../runtime/deck.ts'
 import { Pack } from '../runtime/store.ts'
 
 const minute = 60_000
@@ -504,4 +505,57 @@ test('advice to change nothing gets no button', async (t) => {
     writer(() => ({ words: [{ fact: id, headline: 'Keep things as they are', story: '', act: false }] })),
   ).refresh(f.center, f.packs, () => [recommendation])
   assert.deepEqual(dailyHowlView(f.center, f.packs, [], [recommendation]).money, [])
+})
+
+test('Chief can drop only the stopped jobs it was shown, once, and each can be restored', async (t) => {
+  const { pack, thread, center, packs, items, run } = fixture(t)
+  const stop = (text: string) => {
+    const task = pack.message(thread, text)
+    pack.run("update tasks set state='blocked' where id=?", task)
+    return task
+  }
+  const tasks = [stop('Old report'), stop('Newer report'), stop('Still needed')]
+  const outsider = () => pack.one("select state from tasks where input like '%Unlisted%'").state
+  const key = randomUUID()
+  await howlAct(center, { do: 'sweep' }, key, await items(), [], run)
+  stop('Unlisted work')
+  const row = center.one('select * from howl_actions where id=?', key)
+  const listed = JSON.parse(row.jobs) as { task: string; root: string }[]
+  const roots = listed.map((job) => job.root)
+  const shown = async () => dailyHowlView(center, [pack, center], await items(), []).stopped.map((item) => item.root)
+  assert.deepEqual(new Set(listed.map((job) => job.task)), new Set(tasks))
+  assert.equal((await shown()).length, 1, 'only the job Chief was not given is still offered')
+  assert.ok(!(await shown()).some((root) => roots.includes(root)))
+  const number = (task: string) => listed.findIndex((job) => job.task === task) + 1
+  pack.run('update tasks set epoch=epoch+1 where id=?', tasks[1])
+  const owner = center.one('select owner from tasks where id=?', row.task).owner
+  center.event(row.thread, row.task, owner, 'text', {
+    text: `Done: two were already covered.\n\nDrop: ${number(tasks[0])}, ${number(tasks[1])}, 9`,
+  })
+  center.run("update tasks set state='completed' where id=?", row.task)
+  settleHowlActions(center, packs)
+  const state = (task: string) => pack.one('select state from tasks where id=?', task).state
+  assert.equal(state(tasks[0]), 'cancelled')
+  assert.equal(state(tasks[1]), 'blocked', 'it ran again after Chief was asked')
+  assert.equal(state(tasks[2]), 'blocked')
+  assert.equal(outsider(), 'blocked')
+  const saved = center.one('select state,result from howl_actions where id=?', key)
+  assert.deepEqual(
+    { ...saved },
+    { state: 'done', result: 'Two were already covered. Dropped 1 job. Undo it in Clear the deck.' },
+  )
+  restoreDeckItem(pack, pack.one('select root from tasks where id=?', tasks[0]).root)
+  center.run("update howl_actions set state='stuck' where id=?", key)
+  settleHowlActions(center, packs)
+  assert.equal(state(tasks[0]), 'blocked', 'a restored job stays restored')
+})
+
+test('the owner can drop one stopped job from the page', async (t) => {
+  const { pack, thread, center, items, run, calls } = fixture(t)
+  const task = pack.message(thread, 'Old report')
+  pack.run("update tasks set state='blocked' where id=?", task)
+  const root = pack.one('select root from tasks where id=?', task).root
+  await howlAct(center, { do: 'drop', pack: pack.id, root }, randomUUID(), await items(), [], run)
+  assert.equal(calls[0].action, 'deckClear')
+  assert.equal(calls[0].args.root, root)
 })

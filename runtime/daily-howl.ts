@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { rootId } from './deck.ts'
+import { clearDeckItem, rootId } from './deck.ts'
 import { awakeNow } from './awake-clock.ts'
 import { chiefChat } from './command-center.ts'
 import { deckItems, type DeckItem } from './deck.ts'
@@ -35,6 +35,9 @@ function prepare(center: Pack) {
   center.db.exec(schema)
   if (!center.rows('pragma table_info(howl_actions)').some((column) => column.name === 'facts'))
     center.db.exec("alter table howl_actions add column facts text not null default '[]'")
+  if (!center.rows('pragma table_info(howl_actions)').some((column) => column.name === 'jobs'))
+    center.db.exec(`alter table howl_actions add column jobs text not null default '[]';
+      alter table howl_actions add column dropped integer not null default 0`)
   ready.add(center)
 }
 
@@ -363,7 +366,7 @@ function checkedStories(draft: Draft, facts: HowlFact[]): Stored {
 
 export const howlClosing =
   'Follow each repository’s own rules. Ask me before spending money, deleting anything, or making something public. ' +
-  'When it is over, reply in two or three plain sentences. Start with “Done:” only if you checked the real result, “Needs you:” only if I must decide or do something first, followed by that one thing, or “Not done:” with what is in the way.'
+  'When it is over, reply in two or three plain sentences. Start with “Done:” only if you checked the real result. That includes checking and finding that it is already fixed, over, or needs no change: say so and what you checked. Start with “Needs you:” only if I must decide or do something first, followed by that one thing. Otherwise start with “Not done:” and say what is in the way.'
 export const orders = {
   finish: {
     label: 'Finish it',
@@ -502,7 +505,59 @@ function lastReply(p: Pack, tasks: string[], since: number) {
     since,
   )[0]
 }
-const lastWords = (p: Pack, tasks: string[], since: number) => line(lastReply(p, tasks, since)?.text, 1200)
+const dropLine = /^[ \t>*_-]*drop[*_]*:[*_ \t]*((?:none|[\d,#& \t]|and)+)[.*_ \t]*$/gimu
+const lastWords = (p: Pack, tasks: string[], since: number) =>
+  line(String(lastReply(p, tasks, since)?.text ?? '').replace(dropLine, ''), 1200)
+
+type StoppedJob = { pack: string; root: string; task: string; epoch: number | null; ask: string }
+const stoppedJobs = (items: HowlItem[]): StoppedJob[] =>
+  items.map((item) => ({
+    pack: item.pack,
+    root: item.root,
+    task: item.task,
+    epoch: item.epoch ?? null,
+    ask: line(item.ask, 120),
+  }))
+
+/** Chief names jobs by number, so it can only drop ones from the list the owner pressed on, and each can be restored. */
+function dropJobs(center: Pack, packs: Map<string, Pack>, row: Record<string, any>) {
+  const listed = JSON.parse(row.jobs) as (StoppedJob | null)[]
+  if (!listed.some(Boolean)) return 0
+  const text = String(lastReply(center, [row.task, ...reviewTasks(center, row.task)], row.created)?.text ?? '')
+  const named = [...text.matchAll(dropLine)].at(-1)?.[1] ?? ''
+  const numbers = new Set([...named.matchAll(/\d+/gu)].map((match) => Number(match[0])))
+  let dropped = 0
+  for (const [index, job] of listed.entries()) {
+    if (!job || !numbers.has(index + 1)) continue
+    const p = packs.get(job.pack)
+    if (!p) continue
+    listed[index] = null
+    const task = p.rows('select state,epoch from tasks where id=? and root=?', job.task, job.root)[0]
+    if (!task || !['blocked', 'interrupted'].includes(task.state) || (job.epoch !== null && task.epoch !== job.epoch))
+      continue
+    if (
+      p.rows("select 1 from cards c join tasks t on t.id=c.task where t.root=? and c.state='pending' limit 1", job.root)
+        .length
+    )
+      continue
+    try {
+      if (
+        clearDeckItem(
+          p,
+          job.root,
+          'Chief checked this and it is no longer needed. You can restore it from Clear the deck.',
+        )
+      )
+        dropped++
+    } catch (error) {
+      console.error('Daily Howl drop:', error instanceof Error ? error.message : 'unexpected error')
+    }
+  }
+  if (numbers.size) center.run('update howl_actions set jobs=? where id=?', JSON.stringify(listed), row.id)
+  return dropped
+}
+const droppedNote = (count: number) =>
+  count ? ` Dropped ${count === 1 ? '1 job' : count + ' jobs'}. Undo it in Clear the deck.` : ''
 
 type ActionState = 'working' | 'done' | 'reported' | 'stuck' | 'needs'
 type Outcome = { state: ActionState; result: string; who?: string }
@@ -608,6 +663,9 @@ export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Dat
         )
         return []
       }
+      const dropped = Number(row.dropped) + (row.pack === center.id && chief ? dropJobs(center, byId, row) : 0)
+      next.result += droppedNote(dropped)
+      if (dropped !== Number(row.dropped)) center.run('update howl_actions set dropped=? where id=?', dropped, row.id)
       if (next.state === row.state && next.result === row.result) return []
       center.run(
         'update howl_actions set state=?,result=?,finished=?,notified=? where id=?',
@@ -737,6 +795,8 @@ export function dailyHowlView(
     now - 3 * day,
   )
   const taken = new Set(recent.filter((row) => !['stuck', 'needs'].includes(row.state)).map((row) => row.source))
+  for (const row of center.rows("select jobs from howl_actions where state='working' and dismissed=0"))
+    for (const job of JSON.parse(row.jobs) as (StoppedJob | null)[]) if (job) taken.add('stopped:' + job.root)
   const pressed = recent
     .filter((row) => row.source.startsWith('story:'))
     .map((row) => ({
@@ -1014,6 +1074,7 @@ export const howlAction = z.discriminatedUnion('do', [
   }),
   target.extend({ do: z.literal('resume') }),
   target.extend({ do: z.literal('stopped') }),
+  target.extend({ do: z.literal('drop') }),
   z.object({ do: z.literal('sweep') }),
   z.object({
     do: z.literal('story'),
@@ -1025,6 +1086,18 @@ export const howlAction = z.discriminatedUnion('do', [
   z.object({ do: z.literal('again'), id: z.uuid(), note: z.string().trim().max(2000).default('') }),
   z.object({ do: z.literal('dismiss'), ids: z.array(z.uuid()).min(1).max(200) }),
 ])
+
+const sortOut = (count: number) =>
+  (count === 1 ? 'Sort out this stopped job.' : `Sort out these ${count} stopped jobs, numbered in the order listed.`) +
+  ' For each one, check whether it still matters. If it does, get the right agent to finish it. Do not repeat a merge, release or publication an old request asked for: check whether it already happened, and ask me if it did not. Bring me only the decisions that truly need me. ' +
+  'You cannot drop a job yourself, but Wolfpack will drop the ones you name. End your final reply with one line of its own that lists the numbers of the jobs that are already done, replaced by newer work, or no longer needed, like “Drop: 1, 4”. Name only jobs someone checked. If there are none, write “Drop: none”.'
+const stoppedFact = (item: HowlItem, index: number) => ({
+  packName: item.packName,
+  agent: item.agent.name,
+  text: `Job ${index + 1}: ${line(item.ask)}`,
+  detail: line(item.reason),
+  url: item.refs[0]?.url,
+})
 
 type Run = (action: string, args: Record<string, unknown>) => Promise<unknown>
 
@@ -1055,9 +1128,10 @@ export async function howlAct(
     task: string
     source?: string
     facts?: string[]
+    jobs?: StoppedJob[]
   }) =>
     center.run(
-      'insert or ignore into howl_actions(id,kind,label,title,pack,thread,task,created,source,facts) values(?,?,?,?,?,?,?,?,?,?)',
+      'insert or ignore into howl_actions(id,kind,label,title,pack,thread,task,created,source,facts,jobs) values(?,?,?,?,?,?,?,?,?,?,?)',
       key,
       act.do,
       row.label,
@@ -1068,18 +1142,26 @@ export async function howlAct(
       now,
       row.source ?? '',
       JSON.stringify(row.facts ?? []),
+      JSON.stringify(row.jobs ?? []),
     )
   const find = (root: string, pack: string) => {
     const item = items.find((row) => row.root === root && row.pack === pack)
     if (!item) throw Error('This is already taken care of.')
     return item
   }
-  const send = async (label: string, title: string, text: string, source = '', facts: string[] = []) => {
+  const send = async (
+    label: string,
+    title: string,
+    text: string,
+    source = '',
+    facts: string[] = [],
+    jobs: StoppedJob[] = [],
+  ) => {
     const chief = chiefChat(center)
     if (!chief) throw Error('Set up Chief first.')
     const task = await run('chiefMessage', { pack: center.id, thread: chief.thread, key, text, connectedOwner: true })
     if (typeof task !== 'string') throw Error('Chief could not take this request.')
-    save({ label, title, pack: center.id, thread: chief.thread, task, source, facts })
+    save({ label, title, pack: center.id, thread: chief.thread, task, source, facts, jobs })
     return true
   }
   if (act.do === 'answer') {
@@ -1118,6 +1200,12 @@ export async function howlAct(
     })
     return true
   }
+  if (act.do === 'drop') {
+    const item = find(act.root, act.pack)
+    if (item.question) throw Error('This is waiting for your answer now. Answer it instead.')
+    await run('deckClear', { pack: act.pack, root: act.root, note: 'Dropped from The Daily Howl.' })
+    return true
+  }
   if (act.do === 'resume') {
     const item = find(act.root, act.pack)
     await run('deckResume', { pack: act.pack, root: act.root })
@@ -1136,6 +1224,8 @@ export async function howlAct(
     if (!row) throw Error('This was already cleared.')
     if (row.state === 'working') throw Error('This is still being worked on.')
     const packName = items.find((item) => item.pack === row.pack)?.packName ?? 'Command Center'
+    const asked = (JSON.parse(row.jobs) as (StoppedJob | null)[]).filter((job) => job !== null)
+    const left = asked.flatMap((job) => items.find((item) => item.root === job.root && item.pack === job.pack) ?? [])
     await send(
       act.note ? 'You said: ' + line(act.note, 120) : 'Trying again',
       row.title,
@@ -1144,13 +1234,15 @@ export async function howlAct(
           `Pick this back up: ${JSON.stringify(row.title)}.`,
           act.note && 'My answer: ' + act.note,
           'Check where it stands first, because what stopped it may be fixed by now. If the same thing is still in the way, look for another way that stays inside the permissions you already have.',
+          left.length > 0 && sortOut(left.length),
         ]
           .filter(Boolean)
           .join('\n\n'),
-        [{ packName, text: 'What happened last time', detail: plainResult(row.result) }],
+        [...left.map(stoppedFact), { packName, text: 'What happened last time', detail: plainResult(row.result) }],
       ),
       row.source,
       JSON.parse(row.facts),
+      stoppedJobs(left),
     )
     center.run(
       "update howl_actions set dismissed=1 where state!='working' and title=? and id!=? and created<=?",
@@ -1197,22 +1289,14 @@ export async function howlAct(
   }
   const chosen = act.do === 'stopped' ? [find(act.root, act.pack)] : splitDeck(items).stopped.slice(0, sweepLimit)
   if (!chosen.length) throw Error('Nothing is stopped right now.')
-  const text = order(
-    (chosen.length === 1 ? 'Sort out this stopped job.' : `Sort out these ${chosen.length} stopped jobs.`) +
-      ' For each one, check whether it still matters. If it is already done or no longer needed, say so. Otherwise get the right agent to finish it. Bring me only the decisions that truly need me.',
-    chosen.map((item) => ({
-      packName: item.packName,
-      agent: item.agent.name,
-      text: line(item.ask),
-      detail: line(item.reason),
-      url: item.refs[0]?.url,
-    })),
-  )
+  const text = order(sortOut(chosen.length), chosen.map(stoppedFact))
   await send(
     'Sort it out',
     chosen.length === 1 ? chosen[0].ask || 'Stopped work' : `${chosen.length} stopped jobs`,
     text,
     chosen.length === 1 ? 'stopped:' + chosen[0].root : '',
+    [],
+    stoppedJobs(chosen),
   )
   return true
 }
