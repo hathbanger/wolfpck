@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
-import { habitResults } from '../runtime/workshop/floor.ts'
+import { habitResults } from '../runtime/workshop/home.ts'
 import type { Pack } from '../runtime/store.ts'
 
 const { values, positionals } = parseArgs({

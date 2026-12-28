@@ -48,7 +48,9 @@ import { githubLinkStates } from '../github-link-states.ts'
 import { clearDeckItem, deckState, restoreDeckItem, resumeDeckItem } from '../deck.ts'
 import { designAgent } from '../agent-design.ts'
 import { packDashboard } from '../pack-dashboard.ts'
-import { workshopFloor } from '../workshop/floor.ts'
+import { workshopAct, workshopAction, workshopHome } from '../workshop/home.ts'
+import { howlAct } from '../daily-howl.ts'
+import { commandCenterDeck } from '../command-center-home.ts'
 import { setCapacityHiringPolicy } from '../pack-capacity-hire.ts'
 import { acceptSentryPrReviewReceipt } from '../sentry-pr-reviews.ts'
 import { addressDen, createDen, packDens } from '../dens.ts'
@@ -268,11 +270,18 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     if (action === 'workshopAuditBrief') return rt.homebaseAudits.brief(p, rt.findPack(uid(a.source)), uid(a.recipient), rt.str(a.home,4096), z.number().int().parse(a.checked))
     return rt.homebaseAudits.state(p, rt.packs)
   }
-  if (action === 'workshopFloor') {
-    if (p !== rt.workshop) throw Error('Open the Workshop to see its floor.')
-    const o = z.object({ pack: z.string().max(200).optional(), limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(-1440).max(1440).optional() })
-      .parse({ pack: a.team || undefined, limit: a.limit, offset: a.offset })
-    return workshopFloor(p, workshopPacks(p).filter(source => source !== rt.commandCenter && source !== p), o)
+  if (action === 'workshopHome' || action === 'workshopAct') {
+    if (p !== rt.workshop) throw Error('Open the Workshop first.')
+    const sources = workshopPacks(p).filter(source => source !== rt.commandCenter && source !== p)
+    const ledger = rt.commandCenter ?? p
+    if (action === 'workshopHome')
+      return workshopHome(p, sources, (await commandCenterDeck([p])).items, ledger, { all: a.all === true })
+    if (a.connectedOwner !== true) throw Error('Only the owner can do this.')
+    const key = uid(a.key)
+    const act = z.record(z.string(), z.unknown()).parse(a.act)
+    if (act.do === 'answer' || act.do === 'dismiss')
+      return howlAct(ledger, { ...act, pack: p.id }, key, (await commandCenterDeck([p])).items, [], rt.handleCommand)
+    return workshopAct(p, sources, ledger, workshopAction.parse(act), key, rt.handleCommand)
   }
   if (action.startsWith('workshop')) {
     if (p !== rt.workshop || a.thread !== workshopIdentity(p)?.thread)

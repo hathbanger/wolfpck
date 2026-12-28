@@ -1,0 +1,103 @@
+.app.app:has(> .quick-agent, > .quick-agent-space):not(:has(> .quick-agent > .quick-agent-panel:not(.point-chat-panel))) > main:has(> .panel:not([style*='display: none']) > .shop) { padding-right: 0; }
+.panel:has(> .shop) { padding: 0; overflow: auto; container: shop / inline-size; }
+.shop {
+  --shop-ease: cubic-bezier(.16, 1, .3, 1);
+  --shop-soft: color-mix(in oklab, var(--ink) 74%, var(--canvas));
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: clamp(30px, 6cqi, 72px) clamp(20px, 6cqi, 72px) 110px;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.shop :is(h1, h2, h3, p, ul) { margin: 0; padding: 0; }
+.shop ul { list-style: none; }
+.shop button { font: inherit; }
+.shop :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.shop-loading { padding: 48px; color: var(--quiet); }
+
+.shop del {
+  color: var(--shop-soft);
+  text-decoration: none;
+  background: linear-gradient(currentColor, currentColor) 0 58% / 100% .07em no-repeat;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.shop ins { color: var(--blue); text-decoration: none; }
+.panel .shop h1 {
+  max-width: 20ch;
+  font-size: clamp(2.1rem, 6.2cqi, 4.2rem);
+  font-weight: 600;
+  line-height: 1.06;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.shop h1 del { animation: shop-strike .7s .35s var(--shop-ease) backwards; }
+.shop h1 ins { animation: shop-arrive .6s .85s var(--shop-ease) backwards; }
+@keyframes shop-strike { from { background-size: 0 .07em; color: var(--ink); } }
+@keyframes shop-arrive { from { opacity: 0; } }
+.panel .shop .shop-proof { margin-top: 20px; max-width: 62ch; color: var(--shop-soft); }
+
+.shop-box { display: flex; gap: 6px; background: var(--surface); border: 1.5px solid var(--line); border-radius: 14px; padding: 6px; }
+.shop-box:focus-within { border-color: var(--blue); }
+.panel .shop .shop-box input { flex: 1; min-width: 0; margin: 0; border: 0; border-radius: 8px; box-shadow: none; outline: 0; background: none; color: inherit; font: inherit; padding: 9px 13px; }
+.shop-box input::placeholder { color: var(--shop-soft); opacity: 1; }
+.shop .shop-ask { margin-top: 42px; }
+.panel .shop .shop-ask input { font-size: 1.1rem; }
+.shop :is(.shop-go, .shop-plain) { min-height: 42px; padding: 8px 17px; border-radius: 9px; border: 1.5px solid var(--line); background: none; color: inherit; font-weight: 600; }
+.shop .shop-go { background: var(--blue); border-color: var(--blue); color: var(--canvas); }
+.shop .shop-go:hover:not(:disabled) { filter: brightness(1.08); }
+.shop .shop-plain:hover:not(:disabled) { background: var(--hover); }
+.shop .shop-link { border: 0; background: none; padding: 6px 0; color: var(--shop-soft); text-align: start; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.shop .shop-link:hover { color: var(--ink); }
+.panel .shop .shop-failed { margin-top: 8px; font-weight: 600; flex-basis: 100%; }
+
+.panel .shop .shop-fixes { margin-top: 14px; }
+.shop-fixes li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding: 10px 0; }
+.shop-fixes li > div { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.shop-fixes li p { color: var(--shop-soft); max-width: 74ch; }
+.shop-fixes [data-state='done'] strong { color: var(--blue); }
+.shop-fixes p .shop-link { padding: 0; color: inherit; }
+
+.shop-two { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: clamp(32px, 7cqi, 84px); margin-top: 62px; }
+.panel .shop h2 { font-size: 1rem; font-weight: 600; letter-spacing: 0; color: var(--shop-soft); }
+.panel .shop h3 { margin-top: 10px; font-size: 1.65rem; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; overflow-wrap: anywhere; }
+.shop-call article { animation: shop-arrive .4s var(--shop-ease); }
+.shop-call p { margin-top: 10px !important; max-width: 48ch; color: var(--shop-soft); overflow-wrap: anywhere; }
+.shop-call details { margin-top: 10px; }
+.shop-call summary { color: var(--shop-soft); }
+.shop-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 20px; }
+.shop .shop-reply { margin: 14px 0 8px; max-width: 440px; border-radius: 11px; padding: 4px; }
+.shop .shop-reply button { min-height: 34px; padding: 4px 13px; border-color: transparent; }
+.shop-slips li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 18px; padding: 14px 0; border-top: 1px solid var(--line); }
+.shop-slips li:first-child { border: 0; padding-top: 12px; }
+.shop-slips li > span { flex: 1 1 180px; min-width: 0; }
+.shop-slips strong { display: block; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.shop-slips :is(small, em, p) { font-size: .95rem; font-style: normal; color: var(--shop-soft); }
+.shop-slips > p { margin-top: 12px !important; }
+
+.shop-learned { margin-top: 72px; }
+.shop-learned > ul { margin-top: 8px !important; }
+.shop-learned > :is(p, .shop-box) { margin-top: 14px !important; }
+.shop-learned > ul > li { border-top: 1px solid var(--line); }
+.shop-learned > ul > li:first-child { border: 0; }
+.shop-learned summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 28px; align-items: baseline; padding: 19px 0; list-style: none; font-size: 1.36rem; font-weight: 500; line-height: 1.32; letter-spacing: -.012em; overflow-wrap: anywhere; }
+.shop-learned summary::-webkit-details-marker { display: none; }
+.shop-learned summary:hover span { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 6px; }
+.shop-learned summary small { font-size: .95rem; font-weight: 400; letter-spacing: 0; color: var(--shop-soft); white-space: nowrap; }
+.shop-learned details > div { display: grid; gap: 8px; max-width: 68ch; padding-bottom: 22px; color: var(--shop-soft); overflow-wrap: anywhere; }
+.shop-steps { padding-left: 16px; border-left: 1px solid var(--line); }
+.shop-steps :is(ol, ul) { padding-left: 20px !important; list-style: revert; }
+
+.shop footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; margin-top: 46px; color: var(--shop-soft); }
+.shop footer span { margin-right: auto; }
+
+@container shop (max-width: 760px) {
+  .shop-two { grid-template-columns: minmax(0, 1fr); margin-top: 48px; }
+  .shop-learned { margin-top: 52px; }
+  .shop-learned summary { grid-template-columns: minmax(0, 1fr); font-size: 1.18rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shop h1 :is(del, ins), .shop-call article { animation: none; }
+}

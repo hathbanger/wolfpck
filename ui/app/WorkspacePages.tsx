@@ -2,7 +2,7 @@ import { AppsWorkspace } from '../agent-apps/AppsWorkspace'
 import { type Row, api, Card } from '../cards'
 import { ownerInput, setOwnerInput } from '../owner-inputs'
 import { PackDashboard } from '../PackDashboard'
-import { WorkshopFloor } from '../WorkshopFloor'
+import { WorkshopHome } from '../WorkshopHome'
 import { RepositoryIssues } from '../RepositoryIssues'
 import { Routines } from '../Routines'
 import { TaskInbox } from '../TaskInbox'
@@ -116,7 +116,7 @@ export function WorkspacePages({
             addAgent={() => M('Add agent')}
           />
         ) : workspacePage === 'Dashboard' && data.workshop ? (
-          <WorkshopFloor
+          <WorkshopHome
             key={pack}
             pack={pack}
             alpha={data.workshop.alpha}
@@ -124,29 +124,6 @@ export function WorkspacePages({
             news={data.workshopNews ?? 0}
             go={goWorkspace}
             chat={nav}
-            openIn={(id, target) =>
-              selectPack(id, undefined, { pack: id, page: 'Chats', thread: target, maintenance: false })
-            }
-            question={(task) => {
-              const card = data.cards.findLast(
-                (c: Row) => c.task === task && c.kind === 'input' && c.state === 'pending',
-              )
-              return (
-                card && (
-                  <Card
-                    key={card.id}
-                    card={card}
-                    pack={pack}
-                    packName="Workshop"
-                    agent={member(data.tasks.find((t: Row) => t.id === task)?.owner ?? '')?.name ?? ''}
-                    maintenance={feed.maintenance}
-                    answerAssignment={answerAssignment}
-                    act={act}
-                    fail={E}
-                  />
-                )
-              )
-            }}
           />
         ) : workspacePage === 'Dashboard' || workspacePage === 'Network' ? (
           <PackDashboard

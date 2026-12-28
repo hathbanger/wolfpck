@@ -1,0 +1,318 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Pack } from '../runtime/store.ts'
+import { createWorkshop, developmentCheckout, workshopIdentity } from '../runtime/workshop/workspace.ts'
+import { installSkillTables } from '../runtime/workshop/skills.ts'
+import { installReviews } from '../runtime/workshop/reviews.ts'
+import {
+  WorkshopWords,
+  type Unwritten,
+  habitResult,
+  habitResults,
+  wordsSchema,
+  workshopAct,
+  workshopAction,
+  workshopHome,
+} from '../runtime/workshop/home.ts'
+import { escalateRepeatBlocks } from '../runtime/workshop/repeat-blocks.ts'
+import { installPermissionCases } from '../runtime/workshop/permissions-cases.ts'
+import { installOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
+import { settleHowlActions } from '../runtime/daily-howl.ts'
+import { commandCenterDeck } from '../runtime/command-center-home.ts'
+import { roleFor } from '../server/roles.ts'
+
+const binding = { provider: 'ollama', model: 'fixture' } as const
+const day = 86_400_000
+function shop(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'workshop-home-'))
+  const p = new Pack(dir, randomUUID(), 'Storefront')
+  const center = new Pack(dir, randomUUID(), 'Command Center')
+  const packs = new Set([p])
+  const w = createWorkshop(dir, packs, developmentCheckout)
+  t.after(() => {
+    for (const pack of new Set([...packs, w, center])) pack.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  installSkillTables(w)
+  installReviews(w)
+  const rivetThread = p.agent('Rivet', 'Builder', 'R', binding)
+  return {
+    p,
+    w,
+    center,
+    rivetThread,
+    rivet: p.one('select owner from threads where id=?', rivetThread).owner as string,
+  }
+}
+const home = (w: Pack, packs: Pack[], center = w, all = false) => workshopHome(w, packs, [], center, { all })
+function habit(w: Pack, owner: string, name: string, outcomes: string[], scope = 'agent') {
+  w.run("insert or ignore into skill_content(ref,body) values('fixture','1. Look at the page.')")
+  w.run(
+    "insert into skill_versions values(?,?,?,1,'Look first','fixture','Dexter',?)",
+    scope,
+    owner,
+    name,
+    Date.now() - 5 * day,
+  )
+  w.run("insert into skill_heads(scope,owner,name,version,status) values(?,?,?,1,'active')", scope, owner, name)
+  outcomes.forEach((outcome, n) =>
+    w.run(
+      'insert into skill_uses(id,scope,owner,name,version,run,at,outcome) values(?,?,?,?,1,?,?,?)',
+      randomUUID(),
+      scope,
+      owner,
+      name,
+      String(n),
+      Date.now() - 1000,
+      outcome,
+    ),
+  )
+}
+const never = async () => assert.fail('nothing else should run')
+
+test('viewers may read the Workshop, and only an owner or admin may press its buttons', () => {
+  assert.equal(roleFor('workshopHome'), 'viewer')
+  assert.equal(roleFor('workshopAct'), 'admin')
+  assert.equal(workshopAction.safeParse({ do: 'slip', id: 'x', text: 'do something else' }).success, true)
+  assert.equal(workshopAction.safeParse({ do: 'run', text: 'x' }).success, false)
+})
+
+test('a habit is judged by what agents reported, and a new one gets time', () => {
+  const now = Date.now()
+  const base = { status: 'active', created: now - 5 * day, used: 0, worked: 0, failed: 0 }
+  const state = (row: Partial<typeof base>) => habitResult({ ...base, ...row }, now).state
+  assert.equal(state({}), 'unused')
+  assert.equal(state({ created: now - 3600_000 }), 'early')
+  assert.equal(state({ used: 4, worked: 2 }), 'early')
+  assert.equal(state({ used: 9, worked: 8, failed: 1 }), 'working')
+  assert.equal(state({ used: 5, worked: 3, failed: 2 }), 'struggling')
+  assert.equal(state({ status: 'disabled', used: 9, worked: 9 }), 'removed')
+})
+
+test('a proven lesson is put into one corrected sentence, once', async (t) => {
+  const { p, w, rivet } = shop(t)
+  habit(w, `${p.id}/${rivet}`, 'check-the-live-page', ['applied', 'applied', 'applied', 'applied', 'failed'])
+  habit(w, p.id, 'check-the-live-page', ['applied', 'applied', 'applied'], 'pack')
+  habit(w, p.id, 'ask-one-question', ['applied', 'failed', 'failed'], 'pack')
+  habit(w, p.id, 'too-new', ['applied'], 'pack')
+  assert.deepEqual(habitResults(w).totals, { active: 4, working: 2, struggling: 1, unused: 0, early: 1 })
+  assert.equal(home(w, [p]).lead, null, 'no sentence is made up before one is written')
+  const asked: Unwritten[] = []
+  const words = new WorkshopWords(async (_, wanted) => {
+    asked.push(wanted)
+    return wordsSchema.parse({
+      lessons: [
+        ...wanted.lessons.map(({ id }) => ({
+          id,
+          before: 'Rivet checks',
+          was: 'the code',
+          now: 'the running page',
+          after: 'before saying it’s live.',
+          why: 'It said done too early.',
+        })),
+        { id: 'made-up', before: 'Agents', was: 'a', now: 'b' },
+        { id: 'broken' },
+      ],
+      slips: wanted.slips.map(({ id }) => ({ id, headline: 'Agents ask too many questions' })),
+    })
+  })
+  await words.refresh(w, [p])
+  assert.equal(asked[0].lessons.length, 1, 'the same habit taught twice is one lesson')
+  assert.equal(asked[0].lessons[0].who, 'Rivet in Storefront')
+  const view = home(w, [p])
+  assert.deepEqual(view.lead?.change, {
+    before: 'Rivet checks',
+    was: 'the code',
+    now: 'the running page',
+    after: 'before saying it’s live.',
+  })
+  assert.deepEqual([view.lead?.worked, view.lead?.judged], [4, 5])
+  assert.deepEqual(view.lessons, [], 'the headline is not repeated below')
+  assert.deepEqual(
+    view.slips.map((slip) => [slip.headline, slip.count]),
+    [['Agents ask too many questions', '2 of 3 tries']],
+  )
+  assert.equal(w.rows("select 1 from workshop_words where id='made-up'").length, 0)
+  assert.equal(view.all, undefined)
+  assert.equal(home(w, [p], w, true).all?.length, 4)
+  await words.refresh(w, [p], Date.now() + day)
+  assert.equal(asked.length, 1, 'nothing new means no model call')
+  habit(w, p.id, 'hard-to-explain', ['applied', 'applied', 'applied'], 'pack')
+  let calls = 0
+  const skips = new WorkshopWords(async () => {
+    calls++
+    return { lessons: [], slips: [] }
+  })
+  const now = Date.now()
+  await skips.refresh(w, [p], now)
+  await skips.refresh(w, [p], now + day)
+  assert.equal(calls, 1, 'a lesson the writer skipped is not asked about again the next day')
+  assert.equal(home(w, [p]).lessons.length, 0)
+  await skips.refresh(w, [p], now + 8 * day)
+  assert.equal(calls, 2)
+})
+
+test('Fix it starts one real job, and its result comes back to the page', async (t) => {
+  const { p, w, center } = shop(t)
+  const { dexter, thread } = workshopIdentity(w)!
+  const key = randomUUID()
+  const act = { do: 'fix', text: 'They say done before checking' } as const
+  await workshopAct(w, [p], center, act, key, never)
+  await workshopAct(w, [p], center, act, key, never)
+  const jobs = w.rows(
+    "select id,input from tasks where thread=? and input like '%They say done before checking%'",
+    thread,
+  )
+  assert.equal(jobs.length, 1, 'a repeated press does not start a second job')
+  assert.deepEqual(
+    home(w, [p], center).fixes.map((fix) => [fix.title, fix.state]),
+    [['They say done before checking', 'working']],
+  )
+  w.run("update tasks set state='completed' where id=?", jobs[0].id)
+  w.event(thread, jobs[0].id, dexter, 'text', { text: 'Done: Agents now open the page first.' })
+  const notices = settleHowlActions(center, [w, p])
+  assert.equal(notices.length, 1, 'the owner hears about it')
+  const [fix] = home(w, [p], center).fixes
+  assert.equal(fix.state, 'done')
+  assert.equal(fix.result, 'Agents now open the page first.')
+})
+
+test('without a Command Center the Workshop follows its own fixes', async (t) => {
+  const { p, w } = shop(t)
+  const { dexter, thread } = workshopIdentity(w)!
+  await workshopAct(w, [p], w, { do: 'fix', text: 'They skip the tests' }, randomUUID(), never)
+  assert.equal(home(w, [p]).fixes[0].state, 'working')
+  const task = w.one("select id from tasks where input like '%They skip the tests%'").id
+  w.run("update tasks set state='completed' where id=?", task)
+  w.event(thread, task, dexter, 'text', { text: 'Not done: I need access first.' })
+  settleHowlActions(w, [w])
+  assert.deepEqual([home(w, [p]).fixes[0].state, home(w, [p]).fixes[0].result], ['stuck', 'I need access first.'])
+})
+
+test('Fix it on a failing habit names it once and shows it is being worked on', async (t) => {
+  const { p, w, center } = shop(t)
+  habit(w, p.id, 'ask-one-question', ['applied', 'failed', 'failed'], 'pack')
+  const [slip] = home(w, [p], center).slips
+  assert.equal(slip.busy, false)
+  await workshopAct(w, [p], center, { do: 'slip', id: slip.id }, randomUUID(), never)
+  const after = home(w, [p], center)
+  assert.equal(after.slips[0].busy, true)
+  assert.deepEqual(after.fixes, [], 'it is not listed twice')
+  await assert.rejects(
+    workshopAct(w, [p], center, { do: 'slip', id: 'gone' }, randomUUID(), never),
+    /already stopped happening/,
+  )
+})
+
+test('a question that can be answered yes or no gets both buttons', async (t) => {
+  const { p, w } = shop(t)
+  const ask = (question: string) => {
+    const task = w.message(w.agent('Quill' + question.length, 'Reports', 'Q', binding), question)
+    w.run("update tasks set state='waiting_for_input' where id=?", task)
+    w.card(w.one('select * from tasks where id=?', task), 'input', { question, assignmentQuestion: true })
+  }
+  ask('Should I send the weekly report?')
+  ask('Should I send the weekly report or the monthly one?')
+  const { questions } = workshopHome(w, [p], (await commandCenterDeck([w])).items, w)
+  const labels = (start: string) =>
+    questions.find((row) => row.headline === start)?.choices.map((choice) => choice.label)
+  assert.deepEqual(labels('Should I send the weekly report?'), ['Yes', 'No'])
+  assert.deepEqual(labels('Should I send the weekly report or the monthly one?'), [])
+})
+
+test('agents that never picked up their answer start again together', async (t) => {
+  const { p, w, rivet, rivetThread } = shop(t)
+  installOwnerHandoffs(w)
+  const source = p.message(rivetThread, 'Publish the release notes')
+  p.run("update tasks set state='blocked' where id=?", source)
+  const work = w.message(workshopIdentity(w)!.thread, 'Hand-off')
+  w.run("update tasks set state='completed' where id=?", work)
+  w.run(
+    'insert into workshop_owner_handoffs(id,source_pack,source_task,source_thread,source_member,task,returned,created,resumed) values(?,?,?,?,?,?,?,?,0)',
+    'handoff',
+    p.id,
+    source,
+    rivetThread,
+    rivet,
+    work,
+    Date.now(),
+    Date.now(),
+  )
+  assert.deepEqual(home(w, [p]).stalled, { count: 1, agents: ['Rivet'] })
+  await assert.rejects(
+    workshopAct(w, [p], w, { do: 'restart' }, randomUUID(), async () => {
+      throw Error('The Pack is paused.')
+    }),
+    /None of them could start again. The Pack is paused/,
+  )
+  const calls: unknown[] = []
+  await workshopAct(w, [p], w, { do: 'restart' }, randomUUID(), async (action, args) => {
+    calls.push([action, args])
+    p.run("update tasks set state='queued' where id=?", source)
+  })
+  assert.deepEqual(calls, [['retry', { pack: p.id, id: source }]])
+  assert.equal(home(w, [p]).stalled.count, 0)
+})
+
+test('the third block on one tool becomes a single engineering job for the cause', (t) => {
+  const { p, w, rivet, rivetThread } = shop(t)
+  installPermissionCases(w)
+  const { thread } = workshopIdentity(w)!
+  const now = Date.now()
+  let n = 0
+  const block = (resource: string, created: number, mode = 'repair') => {
+    const task = w.message(thread, 'Permission case')
+    w.run("update tasks set state='completed' where id=?", task)
+    w.run(
+      `insert into workshop_permission_cases(id,source_pack,source_task,source_thread,source_member,source_root,authority,mode,original,request,task,created,target_resource)
+      values(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      randomUUID(),
+      p.id,
+      'source-' + n++,
+      rivetThread,
+      rivet,
+      'root',
+      'requester',
+      mode,
+      'x',
+      'Rivet was refused.',
+      task,
+      created,
+      resource,
+    )
+  }
+  const jobs = () => w.rows('select resource,cases from workshop_repeat_blocks order by opened')
+  block('team.consult', now - 3000)
+  block('team.consult', now - 2000)
+  block('team.consult', now - 2000, 'inspect')
+  block('team.consult', now - 20 * 86_400_000)
+  escalateRepeatBlocks(w, now)
+  assert.deepEqual(jobs(), [], 'two repairs, an inspection and an old case are not a pattern')
+  block('team.consult', now - 1000)
+  w.run('update pack set paused=1')
+  escalateRepeatBlocks(w, now)
+  w.run('update pack set paused=0')
+  assert.deepEqual(jobs(), [], 'a paused Workshop starts nothing')
+  escalateRepeatBlocks(w, now)
+  assert.deepEqual(
+    jobs().map((row) => ({ ...row })),
+    [{ resource: 'team.consult', cases: 3 }],
+  )
+  assert.equal(home(w, [p]).slips.find((row) => row.headline.includes('team.consult'))?.busy, true)
+  for (let i = 0; i < 4; i++) block('computer.run', now + 1000)
+  escalateRepeatBlocks(w, now + 2000)
+  assert.equal(jobs().length, 1, 'one of these jobs at a time')
+  w.run("update tasks set state='completed' where id=(select task from workshop_repeat_blocks)")
+  escalateRepeatBlocks(w, now + 3000)
+  assert.deepEqual(
+    jobs().map((row) => row.resource),
+    ['team.consult', 'computer.run'],
+  )
+  w.run("update tasks set state='completed' where id in (select task from workshop_repeat_blocks)")
+  escalateRepeatBlocks(w, now + 4000)
+  assert.equal(jobs().length, 2, 'cases already covered by a job do not reopen it')
+})

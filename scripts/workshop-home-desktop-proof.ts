@@ -9,9 +9,10 @@ import { createWorkshop, developmentCheckout, workshopIdentity } from '../runtim
 import { installSkillTables } from '../runtime/workshop/skills.ts'
 import { installReviews } from '../runtime/workshop/reviews.ts'
 import { installOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
+import { WorkshopWords } from '../runtime/workshop/home.ts'
 import { launchDesktop, tempRoot } from './proof/desktop.ts'
 
-const profile = tempRoot('workshop-floor-proof-'),
+const profile = tempRoot('workshop-home-proof-'),
   base = join(profile, 'packs')
 const binding = { provider: 'ollama' as const, model: 'fixture' }
 const shop = new Pack(base, randomUUID(), 'Storefront'),
@@ -122,7 +123,6 @@ lesson(
   'Each deploy ends with a look at the real page.',
   at(28),
 )
-const live = review(shop, rivet, 'submitted', 'Review prompt', at(0.1))
 const question = w.tx(() => w.message(helper, 'Which week should the crew report cover?'))
 w.card(w.one('select * from tasks where id=?', question), 'input', {
   question: 'Which week should the crew report cover?',
@@ -132,8 +132,6 @@ w.card(w.one('select * from tasks where id=?', question), 'input', {
   context: 'Two reports are ready to write.',
   nextStep: 'I’ll draft the report for the week you pick.',
 })
-const watch = w.tx(() => w.message(thread, 'Check GitHub #12'))
-w.run("update roots set objective='Check GitHub #12' where id=(select root from tasks where id=?)", watch)
 const stuck = shop.tx(() =>
   shop.message(shop.one('select id from threads where owner=?', rivet).id, 'Publish the release notes'),
 )
@@ -152,6 +150,27 @@ w.run(
   at(1),
   at(2),
 )
+const sentences: Record<string, [string, string, string, string]> = {
+  'Wait for checks before release': ['Rivet releases', 'right away', 'once every check passes', '.'],
+}
+await new WorkshopWords(async (_, wanted) => ({
+  lessons: wanted.lessons.flatMap(({ id, name }) => {
+    const words = sentences[name]
+    return words
+      ? [
+          {
+            id,
+            before: words[0],
+            was: words[1],
+            now: words[2],
+            after: words[3],
+            why: 'A release once went out broken.',
+          },
+        ]
+      : []
+  }),
+  slips: wanted.slips.map(({ id }) => ({ id, headline: 'Bug reports bury the broken screen' })),
+})).refresh(w, [shop, app2])
 for (const p of [w, shop, app2]) p.run('update pack set paused=1')
 const wId = w.id,
   dbPath = w.db.location()!
@@ -165,74 +184,62 @@ try {
   await page.setViewportSize({ width: 1360, height: 980 })
   await page.getByRole('button', { name: 'Workshop', exact: true }).click({ timeout: 45_000 })
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', wId)
-  const floor = page.getByRole('region', { name: 'Workshop', exact: true })
+  const home = page.getByRole('region', { name: 'Workshop', exact: true })
+  await expect(home.getByRole('heading', { level: 1 })).toContainText(
+    'Rivet releases right away once every check passes.',
+  )
+  await expect(home.getByText('Agents say this worked 4 of 5 times.')).toBeVisible()
   await page.evaluate(() => window.wolfpack.command('workshopAlpha', {}))
-  await expect(floor.getByRole('button', { name: 'Bring in a job' })).toBeVisible()
-  await expect(floor.getByRole('heading', { name: 'Shop closed' })).toBeVisible()
-  await expect(floor.getByText('Wait for checks before release')).toBeVisible()
+  await expect(home.getByRole('button', { name: 'Set up a Pack' })).toBeVisible()
   db = new DatabaseSync(dbPath, { timeout: 5000 })
   db.prepare("update tasks set state='waiting_for_input' where id=?").run(question)
-  db.prepare("update tasks set state='running',started=? where id=?").run(Date.now(), live.task)
-  db.prepare('update pack set paused=0').run()
-  await expect(floor.getByRole('heading', { name: '1 tool out' })).toBeVisible({ timeout: 15_000 })
-  const peg = floor.getByRole('listitem').filter({ has: page.getByRole('button', { name: /^Chat with Dexter\./ }) })
-  await expect(peg).toHaveAttribute('data-out', 'true')
-  const jobs = floor.getByRole('region', { name: 'On the bench' }).getByRole('listitem')
-  await expect(jobs.first()).toContainText('Answer')
-  await expect(jobs.filter({ hasText: 'Review what Rivet just finished' })).toContainText('Rivet in Storefront')
-  await expect(jobs.filter({ hasText: 'Check GitHub' })).toHaveCount(0)
-  const stalled = jobs.filter({ hasText: 'Publish the release notes' })
-  await expect(stalled).toContainText('Dexter answered, but Rivet hasn’t started again')
-  await jobs
-    .first()
-    .getByRole('button', { name: /Which week should the crew report cover/ })
-    .click()
-  await expect(jobs.first().getByRole('button', { name: 'Last week' })).toBeVisible()
-  const shot = process.env.WOLFPACK_FLOOR_CAPTURE
-  await page.waitForTimeout(700)
-  if (shot)
-    for (const [name, colorScheme, width] of [
-      ['light', 'light', 1360],
-      ['dark', 'dark', 1360],
-      ['narrow', 'dark', 640],
-    ] as const) {
-      await page.emulateMedia({ colorScheme })
-      await page.setViewportSize({ width, height: 980 })
-      await page.waitForTimeout(400)
-      await page.screenshot({ path: `${shot}-${name}.png` })
-      assert.ok(
-        await floor.evaluate((el) => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth),
-        name + ' has no sideways scroll',
-      )
-    }
-  await page.setViewportSize({ width: 1360, height: 980 })
-  await jobs.first().getByRole('button', { name: 'Last week' }).click()
-  await expect.poll(() => db!.prepare('select state from cards where task=?').get(question)?.state).toBe('submitted')
-  await expect(jobs.filter({ hasText: 'Which week should the crew report cover' })).toHaveCount(0, { timeout: 8000 })
-  await stalled.getByRole('button', { name: 'Start it again' }).click()
-  await expect(stalled).toHaveCount(0, { timeout: 8000 })
-  await expect(floor.getByText('Working: worked 4 of 5 times')).toBeVisible()
-  if (shot) {
-    await floor.getByText('Working: worked 4 of 5 times').scrollIntoViewIfNeeded()
-    await page.screenshot({ path: `${shot}-habits.png` })
+  const call = home.getByRole('region', { name: 'Needs you' })
+  await expect(call.getByRole('heading', { name: 'Which week should the crew report cover?' })).toBeVisible({
+    timeout: 15_000,
+  })
+  const shot = process.env.WOLFPACK_HOME_CAPTURE
+  await page.waitForTimeout(1600)
+  for (const [name, colorScheme, width] of [
+    ['light', 'light', 1360],
+    ['dark', 'dark', 1360],
+    ['narrow', 'dark', 640],
+  ] as const) {
+    await page.emulateMedia({ colorScheme })
+    await page.setViewportSize({ width, height: 980 })
+    await page.waitForTimeout(400)
+    if (shot) await page.screenshot({ path: `${shot}-${name}.png` })
+    assert.ok(
+      await home.evaluate((el) => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth),
+      name + ' has no sideways scroll',
+    )
   }
-  await floor.getByRole('button', { name: /^Mobile app/ }).click()
-  await expect(floor.getByRole('heading', { name: 'Sent to Mobile app' })).toBeVisible()
-  await expect(floor.getByText('Wait for checks before release')).toHaveCount(0)
-  await expect(floor.getByText('Not helping: worked 1 of 3 times')).toBeVisible()
-  await floor.getByText('Show the failing screen first').click()
-  await expect(floor.getByText('Bug reports open with the screen that broke.')).toBeVisible()
-  if (shot) await page.screenshot({ path: `${shot}-filtered.png` })
-  await floor.getByRole('button', { name: /^Chat with Dexter\./ }).click()
+  await page.setViewportSize({ width: 1360, height: 980 })
+  await call.getByRole('button', { name: 'Last week' }).click()
+  await expect.poll(() => db!.prepare('select state from cards where task=?').get(question)?.state).toBe('submitted')
+  await expect(call.getByRole('heading', { name: 'Nothing needs you' })).toBeVisible({ timeout: 8000 })
+  await home.getByRole('textbox', { name: 'What are your agents getting wrong?' }).fill('They say done too early')
+  await home.getByRole('button', { name: 'Fix it', exact: true }).click()
+  await expect(home.getByRole('list', { name: 'Your fixes' })).toContainText('On it: They say done too early')
+  const wrong = home.getByRole('region', { name: 'Still going wrong' })
+  await wrong.getByRole('button', { name: 'Start it' }).click()
+  await expect(wrong.getByText('never started again')).toHaveCount(0, { timeout: 8000 })
+  await wrong.getByRole('button', { name: 'Fix it: Bug reports bury the broken screen' }).click()
+  await expect(wrong.getByText('On it')).toBeVisible()
+  if (shot) await page.screenshot({ path: `${shot}-pressed.png` })
+  await home.getByRole('button', { name: 'See everything they’ve learned' }).click()
+  await home.getByRole('searchbox').fill('screen')
+  await home.getByText('Show the failing screen first').click()
+  await expect(home.getByText('Bug reports open with the screen that broke.')).toBeVisible()
+  if (shot) await page.screenshot({ path: `${shot}-all.png` })
+  await home.getByRole('button', { name: /^Improvements/ }).click()
   await expect(page.getByRole('complementary', { name: 'Improvements' })).toBeVisible()
   await page.getByRole('button', { name: 'Storefront', exact: true }).click()
   await page.getByRole('button', { name: 'Workspace tools', exact: true }).click()
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Pack dashboard', exact: true })).toContainText('Team workload')
-  await expect(floor).toHaveCount(0)
-  if (shot) await page.screenshot({ path: `${shot}-pack.png` })
+  await expect(home).toHaveCount(0)
   console.log(
-    'PASS the Workshop opens on its own floor, updates live, answers a question, restarts a stalled handoff, filters by Pack, and other Packs keep their dashboard',
+    'PASS the Workshop shows a corrected lesson, answers a question, starts fixes, restarts a stalled agent, searches every lesson, and other Packs keep their dashboard',
   )
 } finally {
   db?.close()

@@ -31,6 +31,7 @@ import { dispatchMemoryReviews } from './workshop/memory-reviews.ts'
 import { dispatchAutonomy } from './workshop/autonomy.ts'
 import { syncImpactReports } from './workshop/impact-reports.ts'
 import { syncOwnerHandoffs } from './workshop/owner-handoffs.ts'
+import { WorkshopWords } from './workshop/home.ts'
 import { DailyHowl, settleHowlActions, type HowlNotice } from './daily-howl.ts'
 import { howlMoney } from './commands/global.ts'
 import { resumeUnblockedJobs } from './workshop/permissions-cases.ts'
@@ -732,6 +733,7 @@ const summaryTimer = setInterval(() => {
 let nextLeadershipReportSync = 0
 const howl = new DailyHowl()
 let nextHowl = 0
+const workshopWords = new WorkshopWords()
 function runDailyHowl(center: Pack) {
   const chief = chiefChat(center)
   if (!chief || Date.now() < nextHowl) return
@@ -762,6 +764,9 @@ const indexTimer = setInterval(() => {
     catch (error) { console.error('Daily Howl:', error instanceof Error ? error.message : 'unexpected error') }
   }
   if (workshop) {
+    if (!commandCenter) settleHowlActions(workshop,[workshop])
+    void workshopWords.refresh(workshop,packs)
+      .catch(error=>console.error('Workshop wording:',error instanceof Error ? error.message : 'unexpected error'))
     try { syncOwnerHandoffs(workshop) }
     catch (error) { console.error('Workshop owner hand-offs:', error instanceof Error ? error.message : 'unexpected error') }
     try { resumeUnblockedJobs(workshop, buildInfo().commit) }
