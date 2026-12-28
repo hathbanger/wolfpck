@@ -13,6 +13,7 @@ import {
   wantsQuestionDraft,
   type Teammate,
 } from '../consultation.ts'
+import { withoutHowlBackground } from '../howl-background.ts'
 import { workingHead } from '../working-note.ts'
 import { taskOperatorLane } from '../operator-lane.ts'
 import { readJobPath } from './job-path.ts'
@@ -83,10 +84,11 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
       t.id,
       t.input,
     )[0]
-  const named = ownerRequest ? namedTeammates(t.input, directory) : []
-  const reviewLaunch = asksForAssignmentApproval(t.input)
-  const sendQuestion = !reviewLaunch && indirectConsultation(t.input, named, agent.name)
-  const candidates = !editing && !reviewLaunch && (sendQuestion || wantsQuestionDraft(t.input)) ? named : []
+  const request = withoutHowlBackground(t.input)
+  const named = ownerRequest ? namedTeammates(request, directory) : []
+  const reviewLaunch = asksForAssignmentApproval(request)
+  const sendQuestion = !reviewLaunch && indirectConsultation(request, named, agent.name)
+  const candidates = !editing && !reviewLaunch && (sendQuestion || wantsQuestionDraft(request)) ? named : []
   const draftRecipient = !sendQuestion && candidates.length === 1 ? candidates[0].id : undefined
   const roster = p.rows('select id,name from roster_agents') as Teammate[]
   const delegation =
@@ -96,7 +98,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
     !telegramRepository &&
     !workingRequest &&
     !followup &&
-    delegationTarget(t.input, roster, agent.name)
+    delegationTarget(request, roster, agent.name)
   const namedDelegate = delegation ? delegation.id : undefined
   const personal = path.personal && !editing && !group && !ch.peer && !composing && !candidates.length && !delegation
   const personalContext = personal && !taskScopedContext
@@ -121,16 +123,16 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
     personalWorkContext &&
     !telegramRepository &&
     !composeWorking &&
-    /\b(?:private|personal) notebook\b/i.test(t.input) &&
-    /\b(?:read|quote|show|recall|repeat|retrieve|return|what|look up|which|check)\b/i.test(t.input) &&
+    /\b(?:private|personal) notebook\b/i.test(request) &&
+    /\b(?:read|quote|show|recall|repeat|retrieve|return|what|look up|which|check)\b/i.test(request) &&
     !/\b(?:save|write|edit|update|replace|change|clear|delete|create|store|share|send|ask|consult|compare|publish|search|run|open|use (?:the )?(?:tool|toolkit))\b/i.test(
-      t.input,
+      request,
     )
   const privateRevision = personalContext && memory.body ? memory.id : null
   const noTools =
     !!modelEvaluationBinding ||
     (path.readsToolLimits &&
-      /\b(?:no tools|without (?:using )?tools|do not use (?:any )?tools|don[’']t use (?:any )?tools)\b/i.test(t.input))
+      /\b(?:no tools|without (?:using )?tools|do not use (?:any )?tools|don[’']t use (?:any )?tools)\b/i.test(request))
 
   return {
     path,

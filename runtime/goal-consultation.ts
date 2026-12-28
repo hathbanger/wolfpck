@@ -202,7 +202,7 @@ export function handoffCandidates(
   roster: Teammate[],
   speaker: string,
 ) {
-  const raw = ownerCommandText(input, speaker)
+  const raw = ownerCommandText(withoutHowlBackground(input), speaker)
   if (
     /\b(?:credential|password|token|api key|passphrase|notebook|hypothetical|example|pretend|roleplay|solo|alone|between us|off the record|never|unless|without (?:asking|contacting|sharing)|wait to send|hold off|no (?:contact|outreach|tools)|only if|after (?:my|our) approval)\b/iu.test(
       raw,

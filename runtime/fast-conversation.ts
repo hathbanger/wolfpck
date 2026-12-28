@@ -23,6 +23,7 @@ import { isSlackConversation, linkedOwnerContext, slackOwnerActionGuidance, slac
 import { ollamaCatalogRequest } from './providers.ts'
 import { notebook } from './private-memory.ts'
 import { ownerReplyStyle } from './prompts.ts'
+import { withoutHowlBackground } from './howl-background.ts'
 import { asksTeammateToHandOn, namedTeammates, ownerCommandText, requestsGroupDiscussion, wantsAgentCoordination, wantsQuestionDraft, type Teammate } from './consultation.ts'
 import { asksGroupTeammate, groupRoomContext } from './group-room.ts'
 import { consultationBrief, groupConsultationRoster } from './goal-consultation.ts'
@@ -80,7 +81,8 @@ class ForegroundMessage {
   }
 }
 
-function isAccountTeammateDraft(p: Pack, thread: string, text: string) {
+function isAccountTeammateDraft(p: Pack, thread: string, message: string) {
+  const text = withoutHowlBackground(message)
   if (!wantsQuestionDraft(text)) return false
   const chat = p.rows(`select owner,binding from active_threads where id=? and peer is null
     and id not in (select id from groups)`, thread)[0]
