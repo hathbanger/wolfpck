@@ -236,10 +236,11 @@ function resultFor(p: Pack, id: string) {
   )
 }
 
-function unconfirmedEffects(root: 't.root' | 'scope.root') {
+function unconfirmedEffects(root: 't.root' | 'scope.root', member?: 'scope.member') {
   return `exists(select 1 from operations o join tasks prior on prior.id=o.task
-      where prior.root=${root} and o.state in ('unknown','executing'))
-    or exists(select 1 from kit_activity k where k.root=${root} and k.outcome in ('unknown','running','interrupted'))
+      where prior.root=${root} and o.state in ('unknown','executing')${member ? ` and prior.owner=${member}` : ''})
+    or exists(select 1 from kit_activity k where k.root=${root} and k.outcome in ('unknown','running','interrupted')
+      ${member ? `and (k.member is null or k.member=${member})` : ''})
     or exists(select 1 from outbox o where json_extract(o.body,'$.root')=${root} and o.state in ('unknown','attempting','awaiting_receipt')
       and not (json_extract(o.body,'$.kind')='answer' and exists(
         select 1 from consultations c join events e on e.id=c.answer join inbox i on i.id=o.id
@@ -251,6 +252,12 @@ function unconfirmedEffects(root: 't.root' | 'scope.root') {
 export function conversationHasUnconfirmedEffects(p: Pack, root: string) {
   return !!p.one(`with scope(root) as (values (?))
     select (${unconfirmedEffects('scope.root')}) as uncertain from scope`, root).uncertain
+}
+
+/** The same check without teammates' own tool calls and operations. Messages between them still count. */
+export function memberHasUnconfirmedEffects(p: Pack, root: string, member: string) {
+  return !!p.one(`with scope(root,member) as (values (?,?))
+    select (${unconfirmedEffects('scope.root', 'scope.member')}) as uncertain from scope`, root, member).uncertain
 }
 
 const projection = `with delivery as materialized (select task,state,detail,updated from (select o.task,o.state,o.detail,o.updated,

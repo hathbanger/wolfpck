@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { steerConversationWork, trackConversationWork } from '../runtime/conversation-work.ts'
 import { Engine } from '../runtime/engine.ts'
 import { pauseForUpdate, restartLimit } from '../runtime/restart-recovery.ts'
 import { Pack } from '../runtime/store.ts'
@@ -108,6 +109,48 @@ test('work in the middle of a step, or with an unconfirmed action, is never paus
   assert.equal(pauseForUpdate(p, row), true)
   assert.equal(state(task), 'queued')
   assert.equal(pauseForUpdate(p, row), false, 'a paused attempt is not paused twice')
+})
+
+test('a teammate whose command never reported back does not keep the others running', (t) => {
+  const { p, thread, state, activity } = pack(t)
+  const side = p.agent('Birch', 'Works', 'B', { provider: 'ollama', model: 'fixture' })
+  const task = p.message(thread, 'Post the release notes.')
+  const lead = p.claim()! as any
+  const helper = p.message(side, 'Check the release notes.')
+  const row = p.claim()! as any
+  assert.equal(row.id, helper)
+  p.run('update tasks set root=?,parent=? where id=?', lead.root, task, helper)
+  row.root = lead.root
+  const stuck = activity(lead, 'computer.terminal', 'running')
+  assert.equal(pauseForUpdate(p, lead), false)
+  assert.equal(pauseForUpdate(p, row), true, 'a teammate mid-command holds up only itself')
+  const again = { ...(p.claim()! as any), root: lead.root }
+  assert.equal(again.id, helper)
+  p.run("update kit_activity set outcome='unknown' where id=?", stuck)
+  assert.equal(pauseForUpdate(p, lead), false)
+  const own = activity(again, 'github.issue_update', 'unknown')
+  assert.equal(pauseForUpdate(p, again), false, 'its own unconfirmed action still counts')
+  p.run("update kit_activity set outcome='ok' where id=?", own)
+  assert.equal(pauseForUpdate(p, again), true)
+  assert.equal(state(helper), 'queued')
+  assert.equal(state(task), 'running')
+})
+
+test('an owner message the agent has not read keeps the whole-job check', (t) => {
+  const { p, thread, state, activity } = pack(t)
+  const side = p.agent('Birch', 'Works', 'B', { provider: 'ollama', model: 'fixture' })
+  const peer = p.one('select owner from app_threads where id=?', side).owner
+  const text = 'Post the release notes.'
+  const task = p.tx(() => {
+    const id = p.message(thread, text)
+    trackConversationWork(p, thread, id, text)
+    return id
+  })
+  const row = p.claim()! as any
+  activity({ ...row, owner: peer }, 'computer.terminal', 'unknown')
+  p.tx(() => steerConversationWork(p, thread, task, 'Mention the new sidebar too.'))
+  assert.equal(pauseForUpdate(p, row), false)
+  assert.equal(state(task), 'running')
 })
 
 test('paused work is told what it already did, and keeps finishing if updates come too often', (t) => {

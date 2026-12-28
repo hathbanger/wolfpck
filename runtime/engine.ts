@@ -321,7 +321,7 @@ export class Engine {
   /** Stop work that can safely continue after an update. Anything mid-step keeps running and is tried again on the next tick. */
   pauseForUpdate() {
     for (const { p, t, abort } of this.active.values())
-      if (!abort.signal.aborted && pauseForUpdate(p, t as Row & { id: string; epoch: number; root: string })) abort.abort()
+      if (!abort.signal.aborted && pauseForUpdate(p, t as Row & { id: string; epoch: number; root: string; owner: string })) abort.abort()
   }
   stopTaskAttempts(p: Pack, ids: string[]) {
     for (const attempt of this.active.values())

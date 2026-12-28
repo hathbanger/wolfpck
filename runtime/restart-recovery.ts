@@ -1,4 +1,4 @@
-import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
+import { conversationHasUnconfirmedEffects, memberHasUnconfirmedEffects } from './conversation-work.ts'
 import type { Pack } from './store.ts'
 import type { ToolId } from './toolkit/contracts.ts'
 
@@ -90,18 +90,28 @@ export function resumeAfterRestart(p: Pack, now = Date.now()) {
 const pausable = `select 1 from tasks t join roots r on r.id=t.root where t.id=? and t.epoch=? and t.state='running' and r.cancelled=0
   and not exists(select 1 from conversation_work w where w.task=t.id and w.cancel_requested is not null)
   and not exists(select 1 from consultations where child=t.id and unavailable is not null)
-  and not exists(select 1 from kit_activity k where k.root=t.root and k.outcome in ('running','queued'))
+  and not exists(select 1 from kit_activity k where k.root=t.root and k.outcome in ('running','queued')
+    and (k.member is null or k.member=t.owner))
   and (select count(*) from restart_interruptions where task=t.id and at>?)<?`
 
 /**
- * Put work back in the queue for a server update, but only between steps: no tool call is in flight and no earlier action
- * is unconfirmed, so nothing can be sent or published twice. The queue starts it again after the update, or as soon as the
- * update is cancelled. The caller aborts the attempt in the same tick, before another tool call can begin.
+ * Put work back in the queue for a server update, but only between steps: this agent has no tool call in flight and no
+ * unconfirmed action, so nothing can be sent or published twice. A teammate's stuck call on the same job does not count.
+ * The queue starts it again after the update, or as soon as the update is cancelled. The caller aborts the attempt in the same tick, before another tool call can begin.
  */
-export function pauseForUpdate(p: Pack, task: { id: string; epoch: number; root: string }, now = Date.now()) {
+export function pauseForUpdate(
+  p: Pack,
+  task: { id: string; epoch: number; root: string; owner: string },
+  now = Date.now(),
+) {
   return p.tx(() => {
     if (!p.rows(pausable, task.id, task.epoch, now - crashWindow, restartLimit).length) return false
-    if (conversationHasUnconfirmedEffects(p, task.root)) return false
+    // An owner update the agent has not read yet is settled against the whole job, and would stop here to ask the owner.
+    const unread = p.rows('select 1 from conversation_work where task=? and revision>applied', task.id).length > 0
+    if (
+      unread ? conversationHasUnconfirmedEffects(p, task.root) : memberHasUnconfirmedEffects(p, task.root, task.owner)
+    )
+      return false
     p.run(
       `insert or ignore into restart_interruptions(task,epoch,at,outcome) values(?,?,?,'paused')`,
       task.id,
