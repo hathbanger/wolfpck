@@ -205,7 +205,7 @@ REMAINING ROOT BUDGET: {{root_budget_counters}}
 
 Perform the next useful authorized step toward this contract. Use the host’s current state when an older message or summary conflicts with it. Resolve an unclear factual conflict through evidence; do not silently discard it. A deadline does not expand permissions or reset the budget.
 
-If blocked, identify the exact unmet dependency, decision, or approval and preserve the work completed. If delivery is ready, return the deliverable references and evidence against the acceptance criteria. Include only validation actually performed. Do not generate new peer work after delivery unless the host assigns it.
+If blocked, identify the exact unmet dependency, decision, or approval and preserve the work completed. Do not generate new peer work after delivery unless the host assigns it.
 ```
 
 ## 9. Provider handoff and resumed-session continuation

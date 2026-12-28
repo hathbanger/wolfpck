@@ -162,7 +162,7 @@ test('a Workshop review gets its assignment and the toolkit, without the chat', 
   assert.equal(context.catalogSkills[0].name, 'review-execution')
   assert.doesNotMatch(context.prompt + context.sys, new RegExp(chatTopic))
   // Unlike a PR repair, it still gets the general working guidance, and it is not styled as an owner reply.
-  assert.match(context.sys, /Carry the assignment through to a verified result/)
+  assert.match(context.sys, /For assigned engineering work, publish the requested PR/)
   assert.doesNotMatch(context.sys, /Owner reply policy/)
 })
 

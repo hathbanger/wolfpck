@@ -140,7 +140,7 @@ test('a PR repair gets only its assignment: no chat history, session, operations
   assert.equal(context.principal.care?.task, task)
   assert.deepEqual(context.catalogSkills, [])
   assert.doesNotMatch(context.sys + context.prompt, new RegExp(secret))
-  assert.doesNotMatch(context.sys, /Carry the assignment through to a verified result/)
+  assert.doesNotMatch(context.sys, /For assigned engineering work, publish the requested PR/)
 })
 
 test('a PR repair keeps its tools when its text or an answered card would remove them', async (t) => {
@@ -243,7 +243,7 @@ test('a batch PR job keeps its own session but the ordinary prompt, guidance and
   assert.equal(context.principal.care, undefined)
   assert.match(context.attachedContext(), /Selected uploader/)
   assert.match(context.prompt, /Selected uploader/)
-  assert.match(context.sys, /Carry the assignment through to a verified result/)
+  assert.match(context.sys, /For assigned engineering work, publish the requested PR/)
   assert.match(context.prompt, /Quoted history: /)
   assert.match(context.prompt, /Current instruction: /)
   assert.doesNotMatch(context.prompt, new RegExp(secret))
