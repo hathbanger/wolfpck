@@ -150,7 +150,7 @@ async function workshopPermissionsTool(inv: InvokeState) {
   if (c.permissionsRole==='observer' && a.action==='inspect') {
     const resource=packTools(p).find(([id])=>id===a.resource)?.[0]
     if (!resource || Object.keys(a).some(key=>key!=='action' && key!=='resource'))
-      throw new KitError('denied','Inspect a single tool in this assignment.','context')
+      throw new KitError('denied','To check your own access, send only action=inspect and resource=<exact tool ID from this Pack>. Omit pack, member and request. No access changed.','context')
     // Check the actual invocation policy locally. No brief, participants or case leave this Pack.
     try {
       checkAccessPolicy(p,c,resource)

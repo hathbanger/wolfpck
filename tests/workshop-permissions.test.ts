@@ -808,6 +808,9 @@ test('a real work handoff keeps the signed owner scope on redelivery and checks 
   const count=()=>w.one('select count(*) n from tasks').n
   const before=count()
   const inspect=()=>call(w,receiving.principal,{action:'inspect',resource})
+  const extra=await call(w,receiving.principal,{action:'inspect',resource,member:member(w,a)})
+  assert.equal(extra.outcome,'denied')
+  assert.match(extra.summary,/send only action=inspect and resource=/)
   const blocked=await inspect()
   assert.equal(blocked.outcome,'ok',blocked.summary)
   assert.deepEqual(blocked.data,{resource,enabled:false,reason:'member_denied'})
