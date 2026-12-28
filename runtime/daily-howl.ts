@@ -495,10 +495,12 @@ export class DailyHowl {
 const trackedFor = 7 * day
 const busy = "('queued','claimed','running','waiting_for_teammate','review_pending')"
 
+/** The agent's own latest words. A permission notice is posted under the agent's name, but it is not their answer. */
 function lastReply(p: Pack, tasks: string[], since: number) {
   return p.rows(
     `select e.id,json_extract(e.body,'$.text') text from events e join tasks t on t.id=e.task
     where e.task in (select value from json_each(?)) and e.author=t.owner and e.kind='text' and e.at>=?
+    and json_extract(e.body,'$.permissionCase') is null
     and not exists(select 1 from hidden_messages m where m.event=e.id) order by e.rowid desc limit 1`,
     JSON.stringify(tasks),
     since,

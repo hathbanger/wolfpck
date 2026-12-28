@@ -735,3 +735,21 @@ test('a stopped helper does not overrule Chief, and a job that stopped itself is
     assert.equal(f.center.one('select state from howl_actions where id=?', key).state, state, reply + ' ' + lead)
   }
 })
+
+test('a permission notice under Chief’s name is not taken for Chief’s answer', async (t) => {
+  const f = fixture(t)
+  const key = randomUUID()
+  await howlAct(f.center, { do: 'ask', text: 'Check the docs' }, key, [], [], f.run)
+  const { task } = f.center.one('select task from howl_actions where id=?', key)
+  f.center.event(f.chief.thread, task, f.chief.member, 'text', { text: 'Waiting: Nova is checking the docs.' })
+  f.center.event(f.chief.thread, task, f.chief.member, 'text', {
+    text: 'Latch · Nova already has access, so this isn’t a permissions problem.',
+    permissionCase: randomUUID(),
+  })
+  f.center.run("update tasks set state='completed' where id=?", task)
+  settleHowlActions(f.center, f.packs)
+  assert.deepEqual(
+    { ...f.center.one('select state,result from howl_actions where id=?', key) },
+    { state: 'waiting', result: 'Nova is checking the docs.' },
+  )
+})
