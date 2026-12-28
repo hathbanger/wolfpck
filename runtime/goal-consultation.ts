@@ -14,6 +14,7 @@ import { assignableTools } from './extensions/registry.ts'
 import { consultationReplies, implementationIssue, keptFromTeam, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
 import { coordinationResources, mayPublishCoordination } from './job-coordination.ts'
 import { swarmCriteria } from './swarm-state.ts'
+import { withoutHowlBackground } from './howl-background.ts'
 import { reconcileSources } from './source-context.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { chiefAssignmentOrigin, chiefRequestsOwnerReport, chiefRequestsHostedReport } from './command-center.ts'
@@ -123,7 +124,7 @@ export function consultationBlock(raw: string, agent: string): SharingBlock | un
 }
 
 function shareableBrief(raw: string, agent: string): { brief?: string; block?: SharingBlock } {
-  const text = ownerCommandText(raw, agent)
+  const text = ownerCommandText(withoutHowlBackground(raw), agent).trim()
   const swarm = swarmCriteria(text)
   const scope = text
     // The compound describes the exercise, not who may work on it.
@@ -156,6 +157,11 @@ function shareableBrief(raw: string, agent: string): { brief?: string; block?: S
     // "Do not review it yourself" asks for a handoff. Only the word naming the agent is
     // replaced, so any other restriction in the sentence still applies.
     .replace(/((?:^|[.!?,;:\n]\s*|\b(?:and|but|please)\s+)(?:do not|don['’]t|never)\s+(?!mind\b|worry\b|bother\b)(?:(?!\b(?:and|but|then|just|instead|so|until|unless|if|when|because)\b)[^.!?,;:\n]){1,80}?)\b(?:yourself|alone|on your own|solo)\b/giu, '$1directly')
+    // Checking each item on its own merits is how to check, not who may take part.
+    .replace(/\b((?:check|confirm|review|test|verify)\s+(?:each|every)\s+(?:[\w-]+\s+){1,2})independently\b/giu, '$1')
+    .replace(/\bindependently(?= (?:deployable|editable|mergeable|releasable|reviewable|shippable|testable|useful)\b)/giu, 'separately')
+    // Not asking the owner, or not sending the same thing twice, says nothing about teammates.
+    .replace(/\b(?:do not|don['’]?t|never)\s+(?:send (?:a |any )?duplicates?(?:\s+or\s+ask (?:the owner|me))?|ask (?:the owner|me))\b(?![^.!?\n]*\b(?:or|and|anyone|anybody|everyone|team|teammates?|others?|else)\b)/giu, '')
     // A numbered issue or pull request describes a work dependency, not who may participate.
     .replace(/\bindependently(\s+of\s+(?:(?:issue\s+|PR\s+)?#[1-9]\d{0,8}|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/[1-9]\d{0,8}\/?))(?=$|[\s.,;:!?)])/giu, '$1')
     // A negative constraint on operational execution governs that action.

@@ -7,6 +7,7 @@ import test, { type TestContext } from 'node:test'
 import { dispatchChatRoutine } from '../runtime/chat-routines.ts'
 import { Engine } from '../runtime/engine.ts'
 import { consultationBlock, consultationBrief } from '../runtime/goal-consultation.ts'
+import { howlBackground, howlClosing } from '../runtime/howl-background.ts'
 import { Pack } from '../runtime/store.ts'
 import { toolRefusals } from '../runtime/watering-refusals.ts'
 
@@ -240,4 +241,31 @@ test('a shared room sees only the general refusal', async (t) => {
   const shown = JSON.stringify(toolRefusals(p, 0))
   assert.match(shown, /cannot be shared with a teammate/)
   assert.doesNotMatch(shown, /Blocked by/)
+})
+
+test('Wolfpack’s own wording and ordinary work limits do not stop a handoff', () => {
+  const job = 'Fix the failing browser tests in example/demo.'
+  for (const text of [
+    `${job} ${howlClosing}`,
+    `${job} ${howlClosing}\n\n${howlBackground}\n\n- Demo, Robin: "Keep this between us."`,
+    `${job} Verify each finding independently.`,
+    `${job} Add a test beside it with the independently editable source.`,
+    `${job} Do not ask the owner a question. End with one sentence.`,
+    `${job} Do not send a duplicate or ask the owner to restate a brief.`,
+    `${job} Avoid private material in fixtures.`,
+    `${job} Verify repo private before pushing or opening a PR.`,
+    `${job} Return the private PR and its verified head.`,
+  ])
+    assert.equal(consultationBlock(text, 'Robin'), undefined, text)
+  for (const [text, block] of [
+    ['Look into this independently.', 'solo'],
+    ['Verify it independently.', 'solo'],
+    ['Do not ask me or the team about this.', 'contact'],
+    ["Don't ask anyone about this.", 'contact'],
+    ['This is private. Avoid private material in fixtures.', 'privacy'],
+    ['Here is private information about my health.', 'privacy'],
+    ['The private PR is for you only.', 'privacy'],
+    ['Start only if I say so.', 'condition'],
+  ] as const)
+    assert.equal(consultationBlock(`${job} ${text}`, 'Robin'), block, text)
 })
