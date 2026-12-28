@@ -90,6 +90,26 @@ export function answerTakenBack(p: Pack, tasks: string[], thread: string, answer
     .some(later => takesBack.test(String(later.text))))
 }
 
+// A bare yes names no work, so it is never one of the texts a lead can hand on.
+const bareYes = /^(?:yes|yesh|yep|yeah|yup|ok(?:ay)?|sure|go ahead|do it)[\s.!]*$/iu
+
+// What the owner told this lead to do when answering its question cards, leaving out refusals and withdrawn answers.
+const ownerInstructions = (p: Pack, tasks: string[], thread: string, name: string): string[] =>
+  tasks.flatMap(id => ownerAnswers(p, id)).filter(text => consultationBrief(text, name) && !bareYes.test(text.trim()) &&
+    !refusesWork.test(text) && !answerTakenBack(p, tasks, thread, text))
+
+// Wolfpack opens some jobs itself, quoting what agents wrote. The owner did not write that opening, so its wording
+// cannot be them asking for secrecy, and their answer naming a teammate is the instruction. It opens only that teammate.
+export function answeredHandoffs(p: Pack, task: Row, name: string, tasks: string[] = [task.id]): { text: string; members: Teammate[] }[] {
+  if (task.parent || !p.rows(`select 1 from events where task=? and thread=? and author='system' and kind='text'
+      and json_extract(body,'$.text')=?`, tasks.at(-1)!, task.thread, task.input).length ||
+      p.rows(`select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.text')=?`,
+        tasks.at(-1)!, task.input).length) return []
+  const others = (p.rows('select id,name from roster_agents') as Teammate[]).filter(member => member.id !== task.owner)
+  return ownerInstructions(p, tasks, task.thread, name)
+    .map(text => ({ text, members: namedTeammates(text, others) })).filter(({ members }) => members.length)
+}
+
 const questions = {
   revision: 'Which exact commit, checkout or identifiable build should I test for',
   implement: 'Implement the requested change',
@@ -320,6 +340,10 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
       'denied',
       'An active owner request in this chat is required to contact a teammate.', undefined, 'owner-turn-required',
     )
+  const opened = !chief && !groupMembers && p.rows(`select t.*,a.name from segments s join tasks t on t.id=s.task
+    join active_agents a on a.id=t.owner where s.id=? and t.owner=?`, c.run, c.member)[0]
+  const answered = !!opened && (!consultationBrief(opened.input, opened.name) || !isWorkshopEngineer(p, c.member)) &&
+    answeredHandoffs(p, opened, opened.name, chain.length ? chain : undefined).length > 0
   const task = p.rows(
     `select t.*,a.name,e.id request,json_extract(s.manifest,'$.consultationReplies') replyIds,
       json_extract(e.body,'$.teammateAlternatives') teammateAlternatives,
@@ -348,7 +372,7 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
     origin,
     chief?.event ?? null,
     // The Workshop writes its engineer's jobs itself, so no owner message starts them.
-    !groupMembers && isWorkshopEngineer(p, c.member) ? 1 : 0,
+    !groupMembers && (isWorkshopEngineer(p, c.member) || answered) ? 1 : 0,
     chain.length > 1 ? 1 : 0,
     JSON.stringify(chain),
   )[0]
@@ -357,6 +381,7 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
       'denied',
       'This handoff needs the original owner request and any current teammate reply must arrive first.', undefined, 'owner-turn-required',
     )
+  task.answered = answered
   task.workshopJob = !chief && p.rows("select 1 from events where id=? and author='system'", task.request).length > 0
   if (chain.length) task.chain = chain
   return task
@@ -725,6 +750,9 @@ export function prepareConsultation(
     throw new KitError('denied', 'Use recipient perspective for a fact or recommendation in an owner conversation.', undefined, 'request-context')
   const brief = dependency || build
     ? task.input
+    : task.answered ? answeredHandoffs(p, task, task.name, task.chain)
+      .filter(({ members }) => specs.every(spec => members.some(member =>
+        member.id === spec.member || member.name.toLowerCase() === spec.member?.toLowerCase()))).map(({ text }) => text).join('\n')
     : chief?.brief ?? (task.scheduledModelEvaluation || task.workshopJob ? task.input : consultationBrief(task.input, task.name))
   if (!brief)
     throw new KitError('denied', 'This turn cannot start another consultation.', undefined, 'request-context')
@@ -740,12 +768,8 @@ export function prepareConsultation(
   // Assignments already sent for this request, including before a reply woke the lead.
   const leads = JSON.stringify(task.chain ?? [task.id])
   // An answer the owner gave on this task's question card is their instruction too.
-  // A bare yes names no work, so it is never one of the texts a lead can hand on.
-  const bareYes = /^(?:yes|yesh|yep|yeah|yup|ok(?:ay)?|sure|go ahead|do it)[\s.!]*$/iu
   const answers: string[] = ownerChat && !groupMembers && !chief
-    ? (task.chain ?? [task.id]).flatMap((id: string) => ownerAnswers(p, id))
-      .filter((text: string) => consultationBrief(text, task.name) && !bareYes.test(text.trim()) &&
-        !refusesWork.test(text) && !answerTakenBack(p, task.chain ?? [task.id], task.thread, text)) : []
+    ? ownerInstructions(p, task.chain ?? [task.id], task.thread, task.name) : []
   // An answer that names teammates is only for them. One that names nobody can go to whoever fits.
   const everyone = p.rows('select id,name from roster_agents') as Teammate[]
   const answersFor = (member: Teammate) => answers.filter((text) => {

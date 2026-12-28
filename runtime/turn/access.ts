@@ -4,6 +4,7 @@ import { type Principal } from '../toolkit/contracts.ts'
 import { taskSkillGuidance } from '../workshop/skill-guidance.ts'
 import { teammateDirectory } from '../teammate-profile.ts'
 import {
+  answeredHandoffs,
   backlogReviewTurn,
   chiefConsultation,
   consultationBlock,
@@ -124,6 +125,10 @@ export function grantAccess(
     (chiefAssignment
       ? chiefHandoff?.brief
       : (scheduledModelComparison?.instruction ?? consultationBrief(t.input, agent.name)))
+  const answered =
+    canContact && personalWork && !group && !chiefAssignment && !shareableRequest
+      ? answeredHandoffs(p, t, agent.name).flatMap(({ members }) => members.map(({ id }) => id))
+      : []
   const chiefOrigin = chiefAssignment ? chiefAssignmentOrigin(p, t.id) : undefined
   const sharingBlock =
     (!canShareBrief && assignedBrief ? consultationBlock(assignedBrief, agent.name) : undefined) ??
@@ -153,18 +158,19 @@ export function grantAccess(
             .map((teammate) => ({ ...teammate, specialties: '', ownership: '', examples: [] }))
         : dependency || shareableRequest
           ? peerDirectory
-          : []
+          : peerDirectory.filter((teammate) => answered.includes(teammate.id))
   // The diagnostic directory follows the same conversation scope as the
   // offered directory, before Pack and membership grants are applied.
   const consultationScope: Principal['consultationScope'] =
     groupCheckIn && responses.length
       ? { kind: 'answered' }
-      : buildReview || dependency || shareableRequest
+      : buildReview || dependency || shareableRequest || answered.length
         ? {
             kind: 'eligible',
             members: roster.filter(
               (member) =>
                 member.id !== t.owner &&
+                (!answered.length || answered.includes(member.id)) &&
                 (buildReview
                   ? member.id === buildReview.reviewer
                   : groupMembers
