@@ -1,4 +1,5 @@
 import { modelEvaluationInput } from '../../workshop/model-evaluation-schema.ts'
+import { expectationSchema } from '../../therapy-schema.ts'
 import { z } from 'zod'
 import { defineTool, tool, str, object } from './fields.ts'
 
@@ -84,6 +85,50 @@ export const workshopTools = {
         limit: z.number().int().min(1).max(50).optional(),
       },
     ),
+    object,
+  ),
+  'workshop.agents': defineTool(
+    {
+      ...tool(
+        'Workshop',
+        'Wolfpack',
+        'coordinate',
+        'Work with any agent in any of the owner’s Packs. directory lists Packs and agents. read returns one agent’s role, model, notebook, recent jobs and chat messages; pass before for older ones. For any other record use pack.query with pack. ask sends a job with a completion check to an agent’s own chat; the reply comes back to your chat when it settles, so do not poll. status lists jobs you sent. flags lists behavior flags waiting in each Pack. To change how an agent works: tune_open (member, note, and flag or tasks), tune_turn (message) until it proposes an edit, tune_case (expect) to save a check, then tune_submit (summary). A change applies only after it passes every rehearsal, and it is watched afterwards. versions and undo restore earlier settings; tune_close ends a session. Quote one Pack’s chats in another only when the job needs it.',
+        {
+          action: z.enum([
+            'directory',
+            'read',
+            'ask',
+            'status',
+            'flags',
+            'tune_open',
+            'tune_turn',
+            'tune_case',
+            'tune_submit',
+            'tune_close',
+            'versions',
+            'undo',
+          ]),
+          pack: z.string().trim().min(1).max(120).optional(),
+          member: z.string().trim().min(1).max(120).optional(),
+          before: z.number().int().positive().optional(),
+          limit: z.number().int().min(1).max(50).optional(),
+          request: z.string().trim().min(1).max(4000).optional(),
+          criteria: z.string().trim().min(1).max(800).optional(),
+          session: z.uuid().optional(),
+          flag: z.uuid().optional(),
+          tasks: z.array(z.uuid()).max(5).optional(),
+          note: z.string().trim().min(10).max(1200).optional(),
+          message: z.string().trim().min(1).max(3000).optional(),
+          prompt: z.string().trim().min(1).max(2000).optional(),
+          expect: expectationSchema.optional(),
+          retire: z.uuid().optional(),
+          summary: z.string().trim().min(10).max(1200).optional(),
+          version: z.number().int().positive().optional(),
+        },
+      ),
+      timeoutMs: 300000,
+    },
     object,
   ),
   'workshop.plugin_catalog': defineTool(

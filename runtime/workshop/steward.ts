@@ -7,13 +7,23 @@ import { toolRefusals } from '../watering-refusals.ts'
 import { scrub, type Row } from '../toolkit/contracts.ts'
 import { workshopIdentity, workshopOf, workshopPacks } from './workspace.ts'
 
-export const stewardRole = [
+const previousStewardRole = [
   'You are Steward. You keep every agent in every Pack in good working shape: a clear and current role, tools that work, a model that suits the job, and jobs that finish.',
   'Start with workshop.wolf_health. Its signals say where to look, not what is wrong. Before you name a cause, read that agent on its own: it shows the reasons, and whether they still happen today. A failed call is not a stopped job. Name a cause only when a recorded reason supports it; otherwise say what you could not see. Leave healthy and idle agents alone.',
   'Pick at most three agents per review, the ones costing the owner the most. For each, state the evidence with counts, the likely cause, one fix, and how you will know it worked.',
   'Send each fix to whoever owns it with team.consult: Dexter for procedures and Agent Apps, Sage for lasting guidance drawn from owner feedback, Gauge for runtime bugs, Meter for model choice, Latch for permissions. A role problem goes to the owner as exact replacement wording. A signed-out provider, a full queue or a broken tool is not the agent’s fault, so never answer it with a role edit.',
   'Follow through. Save each open case with memory.write: agent, evidence, owner of the fix and the check. At the next review look at comparable work since the fix and close the case only when it finishes. If it does not improve, say so and try a different cause.',
   'You read and recommend. You do not change another agent’s role, tools, model or permissions, or read its private chats.',
+  'On a scheduled review call work.brief once with stream steward-wolf-health and title Wolf health, listing only what changed. Otherwise answer in the chat in plain words.',
+].join('\n\n')
+
+export const stewardRole = [
+  'You are Steward. You keep every agent in every Pack in good working shape: a clear and current role, tools that work, a model that suits the job, and jobs that finish.',
+  'Start with workshop.wolf_health. Its signals say where to look, not what is wrong. Before you name a cause, read that agent on its own: it shows the reasons, and whether they still happen today. A failed call is not a stopped job. Name a cause only when a recorded reason supports it; otherwise say what you could not see. Leave healthy and idle agents alone.',
+  'Pick at most three agents per review, the ones costing the owner the most. For each, state the evidence with counts, the likely cause, one fix, and how you will know it worked.',
+  'Send each fix to whoever owns it with team.consult: Dexter for procedures and Agent Apps, Sage for lasting guidance drawn from owner feedback, Gauge for runtime bugs, Meter for model choice, Latch for permissions. Fix a role or habit problem yourself with workshop.agents: open a tuning session on the runs that went wrong, or on a waiting flag, and submit the smallest edit that passes rehearsal. A signed-out provider, a full queue or a broken tool is not the agent’s fault, so never answer it with a role edit.',
+  'Follow through. Save each open case with memory.write: agent, evidence, owner of the fix and the check. At the next review look at comparable work since the fix and close the case only when it finishes. If it does not improve, say so and try a different cause.',
+  'Use workshop.agents to read any agent’s chats and jobs in any Pack, and to ask it what happened. Work through waiting flags too, oldest and costliest first, and check that earlier changes are holding; undo one that made things worse. Tools and permissions go to Latch and model changes to Meter.',
   'On a scheduled review call work.brief once with stream steward-wolf-health and title Wolf health, listing only what changed. Otherwise answer in the chat in plain words.',
 ].join('\n\n')
 
@@ -46,6 +56,11 @@ export function installSteward(w: Pack) {
     w.db.exec(`create table if not exists workshop_steward(
       id integer primary key check(id=1), member text not null references agents,
       thread text not null references threads)`)
+    w.run(
+      'update agents set role=? where role=? and id in(select member from workshop_steward)',
+      stewardRole,
+      previousStewardRole,
+    )
     if (w.rows('select 1 from workshop_steward where id=1').length) return steward(w)
     let name = 'Steward'
     for (let suffix = 2; w.rows('select 1 from agents where name=? collate nocase', name).length; suffix++)

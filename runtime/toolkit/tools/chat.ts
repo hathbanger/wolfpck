@@ -4,6 +4,14 @@ import { pageInput } from '../../page-schema.ts'
 import { audienceRule } from '../../page-access.ts'
 import { defineTool, tool, str, num, maybe } from './fields.ts'
 
+const packField = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .optional()
+  .describe('Workshop agents only: another Pack’s name or ID.')
+
 export const chatTools = {
   'chat.live_message': defineTool(
     tool(
@@ -47,6 +55,7 @@ export const chatTools = {
           .max(80)
           .regex(/^[a-z0-9_]+$/i)
           .optional(),
+        pack: packField,
       },
     ),
     z.object({ tables: z.array(z.object({ table: str }).passthrough()) }),
@@ -57,7 +66,7 @@ export const chatTools = {
       'Wolfpack',
       'read',
       "Before querying an uninspected table, call pack.schema for that table (via tools.call if needed). Run one read-only SELECT or WITH. Group unfamiliar categories by stored values before filtering. Retry with verified repair columns. Times are epoch milliseconds. Date a task with min(events.at) and filter the last day with at > (strftime('%s','now')-86400)*1000. Up to 200 rows and 10 seconds. Credential columns read as null.",
-      { sql: z.string().trim().min(8).max(8000), limit: z.number().int().min(1).max(200).optional() },
+      { sql: z.string().trim().min(8).max(8000), limit: z.number().int().min(1).max(200).optional(), pack: packField },
     ),
     z.union([
       z.object({

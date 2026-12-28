@@ -457,7 +457,7 @@ function chiefCouncils(p: Pack, a: Row, task: string) {
       ...(r.phase==='assessed' && r.report && r.event ? {report:r.report as string,event:r.event as string} : {})}))
 }
 
-function destinationState(packs: Set<Pack>, a: Row, full = false) {
+export function destinationState(packs: Set<Pack>, a: Row, full = false) {
   const p = lookup(packs,a.pack)
   const d = p?.rows("select t.id,t.state from tasks t where t.root=? and t.thread=? and t.owner=? and t.parent is null",a.id,a.thread,a.member)[0]
   if (!p || !d) return {task:undefined,event:undefined,state:p ? 'pending' : 'unavailable',pack:a.pack,thread:a.thread,agent:a.member}
@@ -530,7 +530,7 @@ export type ChiefNativeXBinding = {
 
 type ForwardedEvidence = { quote?: Row; files: { name: string; type: string; size: number; hash: string; bytes: Uint8Array }[] }
 
-function sendAssignment(p: Pack, a: Row, {
+export function sendAssignment(p: Pack, a: Row, {
   connected, native, forwarded, choiceReview, readOnly, contactInstruction, alphaSource, previous = [],
 }: {
   connected?: ConnectedAssignment
@@ -539,7 +539,7 @@ function sendAssignment(p: Pack, a: Row, {
   choiceReview?: boolean
   readOnly?: ReadOnlyScope
   contactInstruction?: string
-  alphaSource?: {pack:string;member:string;name:string;origin:string;documentContext:string}
+  alphaSource?: {pack:string;member:string;name:string;origin:string;documentContext:string;workshop?:boolean}
   previous?: { request: string; criteria: string }[]
 }) {
   const existing = p.rows('select id from tasks where root=? and parent is null',a.id)[0]
@@ -551,7 +551,7 @@ function sendAssignment(p: Pack, a: Row, {
     const scope = strictestReadOnlyScope(readOnly, requestedReadOnlyScope(a.request), choiceReview ? 'task' : undefined)
     const sender = alphaSource?.name ?? chiefName
     const instruction = [
-      'Assignment from '+sender+' on behalf of the owner.',
+      'Assignment from '+sender+(alphaSource?.workshop ? ' in the Workshop, which keeps every Pack’s agents in good shape.' : ' on behalf of the owner.'),
       scope === 'task' ? 'Keep this task read-only.' : scope === 'workspace' && 'Keep the checkout read-only.',
       a.request,
       'Completion check\n' + a.criteria,

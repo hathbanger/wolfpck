@@ -141,7 +141,7 @@ test('Steward sees which agents need a look, and why, without any job text', asy
   await assert.rejects(wolfHealth(workshop, { pack: uuid() }), /unavailable/)
 })
 
-test('Only the registered Steward can read agent health, and only in its own private chat', async (t) => {
+test('Workshop agents can read agent health, but not from an outside chat or another Pack', async (t) => {
   const { harbor, workshop, resident } = fixture(t)
   const who = principal(workshop, resident.thread, 'Check everyone.')
   assert.equal(
@@ -151,7 +151,7 @@ test('Only the registered Steward can read agent health, and only in its own pri
   const copy = hire(workshop, 'Steward copy', 'Watches agent health')
   assert.equal(
     (await invoke(workshop, principal(workshop, copy.thread, 'Check'), 'workshop.wolf_health', {})).outcome,
-    'denied',
+    'ok',
   )
   const local = hire(harbor, 'Steward', 'Watches agent health')
   assert.equal(

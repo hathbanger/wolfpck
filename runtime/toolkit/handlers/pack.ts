@@ -8,13 +8,26 @@ KitError
 import {
 allowedSources
 } from '../sources.ts'
+import { everyPack } from '../../workshop/every-pack.ts'
+import { outsideReaders } from '../outside-readers.ts'
+import { workshopOf } from '../../workshop/workspace.ts'
 import { packQuery,packQueryRepair,packSchema,QueryError } from '../../pack-query.ts'
 import { access,discover,workspaceToolAccess,type InvokeState } from '../host.ts'
 
+function crewPack({ p, c, a, tool }: InvokeState) {
+  const target = workshopOf(p) === p && c.workshopCrew && !outsideReaders(p, c.root) ? everyPack(p, a.pack) : undefined
+  if (!target && (a.pack === p.id || a.pack.toLowerCase() === p.one('select name from pack').name.toLowerCase())) return p
+  if (!target) throw new KitError('denied', 'Leave pack out to read your own Pack. Only Workshop agents can read another one.', 'context')
+  if (target.rows('select 1 from kit_disabled where tool=?', tool).length)
+    throw new KitError('denied', 'Data access is turned off in that Pack.')
+  return target
+}
+
 export async function packSchemaTool(inv: InvokeState): Promise<void> {
+      const p = inv.a.pack ? crewPack(inv) : inv.p
       const t = inv.tool as "pack.schema" | "pack.query" | import("../contracts.ts").ExtensionToolId
       try {
-        const out = t === 'pack.schema' ? packSchema(inv.p, inv.a.table) : await packQuery(inv.p, inv.a.sql, inv.a.limit ?? 100)
+        const out = t === 'pack.schema' ? packSchema(p, inv.a.table) : await packQuery(p, inv.a.sql, inv.a.limit ?? 100)
         inv.result.data = out
         inv.result.summary = 'rows' in out ? out.rows.length + (out.truncated ? '+' : '') + ' rows in ' + out.ms + ' ms' : out.tables.length + ' tables'
       } catch (e) {
@@ -28,7 +41,7 @@ export async function packSchemaTool(inv: InvokeState): Promise<void> {
           if (error instanceof KitError && error.outcome === 'denied') throw new KitError('failed', e.message)
           throw error
         }
-        const repair = packQueryRepair(inv.p,inv.a.sql,e.schemaIssue)
+        const repair = packQueryRepair(p,inv.a.sql,e.schemaIssue)
         inv.result.outcome = 'failed'
         inv.result.data = {repair}
         inv.result.summary = e.message + ('columns' in repair

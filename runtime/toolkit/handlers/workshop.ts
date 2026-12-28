@@ -20,7 +20,9 @@ scrub,
 KitError,
 type Row
 } from '../contracts.ts'
-import { access,type InvokeState } from '../host.ts'
+import { outsideReaders } from '../outside-readers.ts'
+import { workshopAgents } from '../../workshop/every-pack.ts'
+import { access,therapyAsk,type InvokeState } from '../host.ts'
 
 export async function workshopOnboardTool(inv: InvokeState): Promise<void> {
       const t = inv.tool
@@ -112,14 +114,33 @@ async function workshopModelEvaluationTool(inv: InvokeState) {
       result.summary='Recorded matching model acceptance and cost observations for Command Center.'
 }
 
+// A guest can join after this run's access was worked out.
+function insideOnly({ p, c }: InvokeState) {
+  if (outsideReaders(p, c.root))
+    throw new KitError('denied', 'People outside the Pack can read this work, so other Packs stay out of it.', 'context')
+}
+
 async function workshopModelMetricsTool(inv: InvokeState) {
   const { p, a, result } = inv
+      insideOnly(inv)
       result.data = workshopModelMetrics(p,a)
       result.summary = 'Read aggregate model performance cohorts from authorized Packs.'
 }
 
+async function workshopAgentsTool(inv: InvokeState) {
+  const { p, c, a, result } = inv
+  result.data = await workshopAgents(p, c, a, therapyAsk)
+  result.summary =
+    a.action === 'ask'
+      ? `Sent to ${(result.data as Row).agent} in ${(result.data as Row).pack}. You get the reply in your chat when it settles; do not poll.`
+      : a.action === 'tune_submit'
+        ? 'Applied. The change passed every rehearsal, is being watched, and can be undone with action=undo.'
+        : 'Read or updated agents across Packs.'
+}
+
 async function wolfHealthTool(inv: InvokeState) {
   const { p, a, result } = inv
+      insideOnly(inv)
       result.data = await wolfHealth(p,a)
       result.summary = 'Read agent health from authorized Packs.'
 }
@@ -171,6 +192,7 @@ export const workshopHandlers = {
   'workshop.model_evaluation': workshopModelEvaluationTool,
   'workshop.model_metrics': workshopModelMetricsTool,
   'workshop.wolf_health': wolfHealthTool,
+  'workshop.agents': workshopAgentsTool,
   'workshop.plugin_catalog': pluginReadTool,
   'workshop.plugin_inventory': pluginReadTool,
   'workshop.permissions': workshopPermissionsTool,

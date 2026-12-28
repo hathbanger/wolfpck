@@ -11,7 +11,7 @@ import { workshopOf } from './workshop/workspace.ts'
 import { agentHabits, foldHabits, slippedHabits } from './workshop/skill-garden.ts'
 
 export type Ask = (system: string, prompt: string, slot: string) => Promise<string>
-export type TherapyActor = { actor: 'owner' | 'agent'; member?: string }
+export type TherapyActor = { actor: 'owner' | 'agent' | 'workshop'; member?: string }
 
 export const therapyCauses = ['instructions', 'context', 'permission', 'setup', 'model', 'none'] as const
 export type TherapyCause = typeof therapyCauses[number]
@@ -115,6 +115,7 @@ export function therapist(p: Pack, member: string | undefined) {
 
 function guard(p: Pack, s: Record<string, unknown>, who: TherapyActor) {
   if (who.actor === 'owner') return
+  if (who.actor === 'workshop' && who.member && s.opened_by === who.member) return
   if (!who.member || s.opened_by !== who.member || !therapist(p, who.member))
     fail('Only the Pack Alpha or Chief of Staff that opened this session, or the owner, can continue it.')
 }
@@ -182,7 +183,7 @@ export function openSession(p: Pack, who: TherapyActor, input: { member: string;
   p.tx(() => {
     p.run(`insert into therapy_sessions(id,member,opened_by,opened_actor,trigger,incident,state,base_role,base_memory,base_profile,created)
       values(?,?,?,?,?,?,'open',?,?,?,?)`, id, member, who.actor === 'owner' ? 'owner' : String(who.member), who.actor,
-      flag ? String(flag.trigger) : who.actor === 'owner' ? 'owner' : role ?? 'alpha', JSON.stringify(incident), state.draft.role, state.draft.memory,
+      flag ? String(flag.trigger) : who.actor === 'agent' ? role ?? 'alpha' : who.actor, JSON.stringify(incident), state.draft.role, state.draft.memory,
       JSON.stringify(profileFields(p, member)), now)
     if (flag) p.run('update therapy_flags set session=? where id=?', id, flag.id)
   })

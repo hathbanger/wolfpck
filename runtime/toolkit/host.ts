@@ -52,6 +52,7 @@ import { describeInputError } from './input-errors.ts'
 import { packSecondContacts } from '../command-center-home.ts'
 import { notificationAlpha } from '../notification-policy.ts'
 import { defaultAsk,type Ask } from '../agent-therapy.ts'
+import { outsideReaders } from './outside-readers.ts'
 import { checkPullRequestScope } from './pull-request.ts'
 import { signedInGoogle,isExternal,configureIntegration,connectionRecord,integrationSettings } from './integrations.ts'
 import { checkProjectScope } from './project.ts'
@@ -531,6 +532,9 @@ export function agentPrincipal(
     dexter: workshopOf(p) === p && workshopIdentity(p)?.dexter === c.owner,
     modelAdvisor: meter?.member === c.owner && meter?.thread === c.thread,
     steward: keeper?.member === c.owner && keeper?.thread === c.thread,
+    workshopCrew: workshopOf(p) === p && !telegram && !care && !issueBuild && !batchReview && !batchRepair && !isCouncil(p,c.thread) &&
+      !p.rows('select 1 from public_issue_handoffs where child=?',c.id).length && !p.rows('select 1 from app_build_assignments where task=?',c.id).length &&
+      !outsideReaders(p,c.root),
     modelEvaluator: evaluator?.member === c.owner && evaluator?.thread === c.thread,
     notifyAlpha: notificationAlpha(p) === c.owner,
     workshopAlpha: workshopOf(p) === p && !!p.rows("select 1 from sqlite_schema where type='table' and name='workshop_alpha'").length &&

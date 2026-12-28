@@ -49,6 +49,7 @@ export type Principal = {
   dexter?: boolean
   modelAdvisor?: boolean
   steward?: boolean
+  workshopCrew?: boolean
   modelEvaluator?: boolean
   workshopAlpha?: boolean
   packCapacityAlpha?: boolean
@@ -162,6 +163,7 @@ const readOnlyBlockedTools = new Set<ToolId>([
 // Mixed tools keep their inspection operations. Every dispatch uses this same policy.
 export const readOnlyActions: Partial<Record<ToolId, readonly string[]>> = {
   'github.create_issue': ['check'],
+  'workshop.agents': ['directory', 'read', 'status', 'flags', 'versions'],
   'github.issue_update': ['inspect', 'diff'],
   'github.pull_request': ['inspect', 'check'],
   'github.watch': ['list', 'report', 'stop', 'pause'],
@@ -372,18 +374,18 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (t === 'workshop.model_metrics' || t === 'workshop.wolf_health')
     return (
       c.actor === 'agent' &&
-      (t === 'workshop.model_metrics' ? c.modelAdvisor : c.steward) === true &&
-      c.privateAccess &&
+      (t === 'workshop.model_metrics' ? c.modelAdvisor || c.workshopCrew : c.steward || c.workshopCrew) === true &&
+      (c.privateAccess || c.workshopCrew === true) &&
       !c.externalConversation &&
       !c.telegramGuestLevel &&
-      !c.goalRecipient &&
-      !c.workHandoff &&
       !c.council &&
       !c.care &&
       !c.monitorAssist &&
       !c.reviewId &&
       !c.appDraft
     )
+  if (t === 'workshop.agents')
+    return c.actor === 'agent' && c.workshopCrew === true && !c.externalConversation && !c.telegramGuestLevel
   if (
     (c.modelAdvisor || c.steward) &&
     !c.ownerExecution &&
@@ -402,6 +404,8 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       'pages.publish',
       'assignment.brief',
       'chat.suggest_actions',
+      'pack.query',
+      'pack.schema',
     ].includes(t)
   )
     return false

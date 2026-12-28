@@ -4,6 +4,8 @@ Therapy is how a Pack changes the way one of its agents works. Use it instead of
 
 The Pack Alpha, or its [Chief of Staff](Server.md#chief-of-staff) when one is set, runs sessions with its teammates through the toolkit, and the owner can run them from **Agent details → Therapy**. Only the owner applies a change, unless the owner turns on auto-apply for the Pack.
 
+Workshop agents can tune any agent in any Pack with `workshop.agents`. Their change applies as soon as it passes every rehearsal, notebook edits included, because keeping agents tuned is the Workshop's job. It still needs a saved regression case, is recorded as a version with the Workshop agent's name, is watched afterwards and can be undone from the Therapy panel. A Workshop agent cannot tune itself.
+
 ## When a session starts
 
 | Trigger | What raises it |

@@ -13,6 +13,7 @@ import { isPublicIssueAnswer } from './public-issue-handoff.ts'
 import { chiefNotifications } from './chief-notifications.ts'
 import { reportNotifications } from './report-notifications.ts'
 import { answerNotifications } from './answer-notifications.ts'
+import { syncWorkshopJobs } from './workshop/every-pack.ts'
 import { chiefChat, linkCommandCenter, syncAlphaReceipts, syncChiefReceipts } from './command-center.ts'
 import { activityTranscript, } from './github-activity.ts'
 import { syncRoutineLeadershipReports } from './routine-page-reports.ts'
@@ -754,6 +755,8 @@ const indexTimer = setInterval(() => {
     try { if (workshop) syncImpactReports(workshop,packs) }
     catch (error) { console.error('Workshop impact report delivery:', error instanceof Error ? error.message : 'unexpected error') }
   }
+  try { if (workshop) syncWorkshopJobs(workshop) }
+  catch (error) { console.error('Workshop agent jobs:', error instanceof Error ? error.message : 'unexpected error') }
   try { syncAlphaReceipts(packs) }
   catch (error) { console.error('Pack handoff receipts:', error instanceof Error ? error.message : 'unexpected error') }
   if (commandCenter) {
