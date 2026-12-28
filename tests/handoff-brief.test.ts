@@ -44,7 +44,7 @@ test('a paraphrased handoff never carries a different owner quote', async (t) =>
   }
   assert.equal((await call('Ridge', 'Paint the fence')).outcome, 'denied')
   assert.equal((await call('Ridge', 'Check launch status', { replyId: randomUUID() })).outcome, 'denied')
-  p.run('update segments set manifest=? where id=?', '{"privatePeerReply":1}', run)
+  p.run('update segments set manifest=? where id=?', '{"privatePeerReply":1,"heldMessage":1}', run)
   const withheld = await call('Ridge', 'Check launch status')
   assert.notEqual(withheld.outcome, 'ok', withheld.summary)
   assert.equal(count(), 2)

@@ -478,7 +478,7 @@ function approved(t: TestContext, plan: string, { yes = 'Yes let’s do it', car
     lead = f.start(yes)
   }
   p.run(
-    "update segments set manifest=json_set(coalesce(manifest,'{}'),'$.privateRevision',1) where id=?",
+    "update segments set manifest=json_set(coalesce(manifest,'{}'),'$.heldMessage',1) where id=?",
     lead.principal.run,
   )
   const send = (topic: string, extra: Row = {}) =>

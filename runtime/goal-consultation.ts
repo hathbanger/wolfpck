@@ -10,7 +10,7 @@ import { bindingSchema, limits, type Pack } from './store.ts'
 import { approvedPlans, chainMembers, handoffChain, ownerAnswers } from './toolkit/owner-chain.ts'
 import { envelopeTextLimit } from './pack-envelope.ts'
 import { assignableTools } from './extensions/registry.ts'
-import { consultationReplies, implementationIssue, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
+import { consultationReplies, implementationIssue, keptFromTeam, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
 import { coordinationResources, mayPublishCoordination } from './job-coordination.ts'
 import { swarmCriteria } from './swarm-state.ts'
 import { reconcileSources } from './source-context.ts'
@@ -162,10 +162,12 @@ function shareableBrief(raw: string, agent: string): { brief?: string; block?: S
     .replace(/(\b(?:do not|don['’]t|never)\s+[^.!?\n]{0,160}\b(?:restart|deploy|roll\s+out|release|publish|merge)\s+)independently\b/giu, '$1without coordination')
     // A prior check described in the request is evidence, not an instruction to work alone.
     .replace(/((?:^|[.!?:\n][ \t]*)[ \t]*(?:the )?(?:(?:previous|earlier) )?(?:fixture|report|reviewer|auditor|tester|source)(?: [a-z]+[-_]?\d[\w-]*)? (?:already )?)independently (?=(?:checked|confirmed|found|observed|reported|tested|verified)\b)/gimu, '$1')
+  if (keptFromTeam(scope)) return { block: 'privacy' }
+  const packScope = scope.replace(/(?<![\w/])private(?:ly)?\b(?!\/)/giu, '')
   // The explicit swarm command authorizes collaboration. Words describing
   // individual worker results do not revoke that authorization.
   const swarmSolo = /(?:^|[.!?]\s+)(?:please\s+)?(?:work|operate|handle (?:this|it)|do (?:this|it|the work)|complete (?:this|it|the work))\s+(?:solo|alone|by yourself|on your own|independently)\b/iu
-  const permissionScope = swarm ? scope.replace(/\b(?:solo|alone|yourself|on your own|independently)\b/giu,'') : scope
+  const permissionScope = swarm ? packScope.replace(/\b(?:solo|alone|yourself|on your own|independently)\b/giu,'') : packScope
   if (swarm && swarmSolo.test(swarm)) return { block: 'solo' }
   const wording = restricted.exec(permissionScope)?.[0]
   if (wording) return { block: restrictedKinds.find(([, kind]) => kind.test(wording))?.[0] ?? 'contact' }
@@ -856,7 +858,7 @@ export function prepareConsultation(
     // A note is lead-written text, so it follows the same sharing rule as other coordination.
     // A filed issue or an exact quote of the owner is a brief of its own, so only the note is left out and the
     // lead is told. Wording that replaced the quote, and limits on a change, would be lost silently, so those are refused.
-    if (note && !mayPublishCoordination(p, c, [task.owner, member.id])) {
+    if (note && (keptFromTeam(note) || !mayPublishCoordination(p, c, [task.owner, member.id]))) {
       if (!issueWork && (movedTopic || spec.note && (replaced || spec.focus === 'implement')))
         throw new KitError('denied', 'Your brief was not delivered: this run holds material that teammate may not receive. ' +
           (movedTopic && passage && passage.length <= 420 && scrub(passage) === passage

@@ -205,7 +205,11 @@ async function connectionsSendTool(inv: InvokeState): Promise<'settled' | void> 
   }
   if (a.action === 'context') {
     const context = c.privateAccess && pack === p && agent === c.member ? resolved.context : undefined
-    if (context) p.run("update segments set manifest=json_set(manifest,'$.privatePeerReply',1) where id=?", c.run)
+    if (context)
+      p.run(
+        "update segments set manifest=json_set(manifest,'$.privatePeerReply',1,'$.heldMessage',1) where id=?",
+        c.run,
+      )
     result.data = { state: 'ready', context: context && scrub(context) }
     result.summary = 'The destination conversation is ready.'
     return 'settled'

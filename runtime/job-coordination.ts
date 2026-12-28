@@ -44,11 +44,13 @@ export function activeCoordinationTask(p: Pack, c: Principal) {
     c.run,c.root,c.session,c.member)[0]?.id as string | undefined
 }
 
+// Members of a Pack may share their notes, findings and test evidence with each other.
+// Messages meant for one person, revoked sources and each recipient's own limits still hold.
 export function mayPublishCoordination(p: Pack,c: Principal,audience: string[]) {
   return !(
     contextExpired(p,c.run) || p.rows(`select 1 from segments where id=? and
-      (json_extract(manifest,'$.privateRevision') is not null or json_extract(manifest,'$.privatePeerReply')=1)
-      union all select 1 from working_exposures where segment=? limit 1`,c.run,c.run).length ||
+      (json_extract(manifest,'$.heldMessage')=1 or json_extract(manifest,'$.chiefDeckReview')=1)`,c.run).length ||
+    p.rows('select 1 from json_each(?) where value not in (select id from agents) limit 1',JSON.stringify(audience)).length ||
     !permitsSharedEvidence(p,audience,coordinationResources(p,c.run))
   )
 }

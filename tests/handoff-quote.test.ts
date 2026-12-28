@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { migrations } from '../runtime/migrations.ts'
 import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { leadNote } from '../runtime/turn/request-prompt.ts'
@@ -42,7 +43,7 @@ function fixture(t: TestContext, message = request) {
     seen: (url: string, home: boolean, by = String(task.id)) =>
       p.run('insert into consultation_pr_targets values(?,?,?,0,?)', by, url, 'a'.repeat(40), +home),
     old,
-    withhold: () => p.run('update segments set manifest=? where id=?', '{"privatePeerReply":1}', run),
+    withhold: () => p.run('update segments set manifest=? where id=?', '{"privatePeerReply":1,"heldMessage":1}', run),
   }
 }
 
@@ -131,6 +132,51 @@ test('only the passage a teammate is sent adds links to recorded pull requests, 
   // Limits on a change are still refused, not dropped.
   const build = await call('Ridge', quote, { note: 'Only touch #7.', focus: 'implement' })
   assert.equal(build.outcome, 'denied', build.summary)
+})
+
+test('notes from private notebooks and test tools reach a teammate, within that teammate’s own limits', async (t) => {
+  const { p, call } = fixture(t)
+  const note = 'Focus clips four labels in the narrow window.'
+  p.run("update segments set manifest=json_set(manifest,'$.privateRevision','note','$.privatePeerReply',1)")
+  const run = String(p.one('select id from segments order by rowid desc limit 1').id)
+  const owner = String(p.one('select t.owner from tasks t join segments s on s.task=t.id where s.id=?', run).owner)
+  p.run('insert into kit_exposure(context,member,resource,epoch) values(?,?,?,0)', run, owner, 'desktop.verify')
+  p.run('insert into kit_exposure(context,member,resource,epoch) values(?,?,?,0)', run, owner, 'sentry.issues')
+  assert.ok(
+    p.rows(
+      "select 1 from kit_denials where resource='desktop.verify' and member=(select id from agents where name='Probe')",
+    ).length,
+  )
+  p.run("insert into kit_denials(member,resource) select id,'sentry.issues' from agents where name='Ridge'")
+  const sent = await call('Probe', 'Stop the chamber legend overlapping.', { note })
+  assert.equal(sent.outcome, 'ok', sent.summary)
+  assert.match(leadNote(p, String((sent.data as Row).child)), /clips four labels/)
+  const kept = await call('Scout', 'Stop the chamber legend overlapping.', {
+    note: 'Keep the findings within this conversation. ' + note,
+  })
+  assert.doesNotMatch(leadNote(p, String((kept.data as Row).child)), /clips four labels/)
+  const limited = await call('Ridge', 'Stop the chamber legend overlapping.', { note })
+  assert.doesNotMatch(leadNote(p, String((limited.data as Row).child)), /clips four labels/)
+})
+
+test('upgrading keeps messages meant for one person held and frees an agent’s own notes', (t) => {
+  const { p } = fixture(t)
+  const own = String(p.one('select id from segments order by rowid desc limit 1').id)
+  const { thread, task } = p.one('select thread,task from segments where id=?', own)
+  const sent = randomUUID()
+  p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)', sent, thread, task, '{}')
+  p.run("update segments set manifest=json_set(manifest,'$.privatePeerReply',1) where id in (?,?)", own, sent)
+  const columns = p.rows('pragma table_info(kit_activity)').filter((c) => c.notnull || c.name === 'run')
+  const values = { tool: 'connections.send', run: sent, outcome: 'ok', at: 1 } as Row
+  p.run(
+    `insert into kit_activity(${columns.map((c) => c.name)}) values(${columns.map(() => '?')})`,
+    ...columns.map((c) => values[c.name] ?? 'x'),
+  )
+  migrations['held-messages'].up(p)
+  const held = (id: string) =>
+    p.one("select json_extract(manifest,'$.heldMessage') held from segments where id=?", id).held
+  assert.equal(held(sent), 1)
+  assert.equal(held(own), null)
 })
 
 test('an issue handoff keeps unquoted wording as the lead’s note', async (t) => {

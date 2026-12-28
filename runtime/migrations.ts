@@ -50,6 +50,19 @@ export const migrations: Record<string, Migration> = {
         insert into sync_log(kind,key) values('work',new.task); end`)
     },
   },
+  // One mark covered both an agent's own notes and messages meant for one person. Keep the second kind held.
+  'held-messages': {
+    up(p) {
+      p.db.exec(`with held(thread) as (
+          select thread from events where kind='text' and (json_extract(body,'$.forwardedFrom') is not null or json_extract(body,'$.verbatim')=1)
+          union select lead.thread from events e join tasks child on child.id=e.task join tasks lead on lead.id=child.parent
+            where e.kind='text' and json_extract(e.body,'$.verbatim')=1)
+        update segments set manifest=json_set(manifest,'$.heldMessage',1) where json_extract(manifest,'$.privatePeerReply')=1
+          and (thread in (select thread from held)
+            or exists(select 1 from kit_activity a where a.run=segments.id and a.tool='connections.send')
+            or exists(select 1 from message_handoffs h where h.task=segments.task))`)
+    },
+  },
   'manual-work-watch-checks': {
     up(p) {
       p.db.exec(`create table manual_work_watch_checks(

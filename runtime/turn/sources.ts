@@ -122,17 +122,22 @@ export function trackSources(
         ...recalledMemory.notes.map((note) => 'memory/' + note.id),
       ]
     : []
-  const privatePeerReply =
+  const inheritsMark = (mark: 'heldMessage' | 'privatePeerReply') =>
+    p.rows(
+      `select 1 from segments where json_extract(manifest,?)=1
+          and (id in (select value from json_each(?)) or task in (select value from json_each(?))) limit 1`,
+      '$.' + mark,
+      JSON.stringify(historySegments),
+      JSON.stringify(inheritedTasks),
+    ).length > 0
+  // Meant for one person, so teammates never receive it.
+  const heldMessage =
     path.privateReply ||
     !!recipientContext ||
     replies.some((r) => JSON.parse(r.response).verbatim) ||
     historyForAccess.some((e) => JSON.parse(e.body).forwardedFrom) ||
-    p.rows(
-      `select 1 from segments where json_extract(manifest,'$.privatePeerReply')=1
-          and (id in (select value from json_each(?)) or task in (select value from json_each(?))) limit 1`,
-      JSON.stringify(historySegments),
-      JSON.stringify(inheritedTasks),
-    ).length > 0
+    inheritsMark('heldMessage')
+  const privatePeerReply = heldMessage || inheritsMark('privatePeerReply')
   const inherited = sourcesFor(p, {
     tasks: inheritedTasks,
     contexts: [t.id, ...(workingRevision ? [workingRevision] : []), ...historySegments],
@@ -165,6 +170,7 @@ export function trackSources(
             privatePeerReply: true,
           }),
           ...(privatePeerReply || (resumed && last?.privatePeerReply) ? { privatePeerReply: true } : {}),
+          ...(heldMessage || (resumed && last?.heldMessage) ? { heldMessage: true } : {}),
         }),
       )
       if (workingRevision) p.run('insert into working_exposures values(?,?)', segment, workingRevision)

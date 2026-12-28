@@ -61,6 +61,8 @@ for (const [name, extra] of [
     ' Tell Robin to branch from main and open pull requests against main. Leave any uncommitted files alone.',
   ],
   ['a protected folder on disk', ' Leave the folder on disk alone.'],
+  ['work kept private to the Pack', ' Fix reproduced bugs privately and rerun them.'],
+  ['a mention of private notes', ' Share your private notes and screenshots.'],
 ] as const) {
   test(`${name} reaches the teammate once`, async (t) => {
     const { check, sent, children } = await ownerTurn(t, work + extra)
@@ -73,6 +75,14 @@ for (const [name, extra] of [
 
 for (const [extra, reason] of [
   [' Keep this private.', /Blocked by: wording about private or secret material/],
+  [' Keep the findings private.', /Blocked by: wording about private or secret material/],
+  [' This is private.', /Blocked by: wording about private or secret material/],
+  [' Keep this between us.', /Blocked by: wording about private or secret material/],
+  [' I shared the findings privately with Alder only.', /Blocked by: wording about private or secret material/],
+  [
+    ' I shared the findings privately. They are for your eyes only.',
+    /Blocked by: wording about private or secret material/,
+  ],
   [' Do not share credentials with Robin.', /Blocked by: an instruction not to contact/],
   [' Handle this yourself.', /Blocked by: wording that asks for solo work/],
   [' Leave any uncommitted files alone. Do this alone.', /Blocked by: wording that asks for solo work/],
@@ -119,7 +129,52 @@ test('the allowed wording stays narrow', () => {
     assert.equal(consultationBlock(text, 'Alder'), block, text)
   }
   for (const text of [
+    'I’m sharing the findings privately with you, not with the team.',
+    'I told you privately what the numbers are.',
+    'Look at this privately, nobody else should see it.',
+    'These numbers are for you, privately.',
+    'Private: the numbers slipped.',
+    'Handle it privately without the other wolves.',
+    'The chart is private.',
+    'I shared the findings privately with Alder only.',
+    'I shared the findings privately. They are for your eyes only.',
+    'I passed these along privately.',
+    'I shared the test results privately with Alder.',
+    'I sent the build report privately.',
+    'Fix it privately. This is just for you.',
+    'Handle it privately with Alder only.',
+    'Fix it privately and leave the others out.',
+    'My private notes are for Alder.',
+    'These private notes must stay with Alder.',
+    'The private findings belong to Alder.',
+    'Keep the findings within this conversation.',
+    'Keep this in our chat.',
+    'What I found stays between us two.',
+    'Don’t repeat this to anyone.',
+    'The findings are not for the team.',
+    'These findings are exclusively for Alder.',
+    'Please do not circulate them.',
+    'No further distribution.',
+    'The results are not to be shared.',
+    'Keep it under wraps.',
+    'These are private findings.',
+    'Keep the private notes to yourself.',
+    'Here is something private about Robin.',
+    'Privately, I think the launch slips.',
+  ])
+    assert.equal(consultationBlock(work + ' ' + text, 'Alder'), 'privacy', text)
+  for (const text of [
     work,
+    work + ' Fix reproduced bugs privately and rerun affected journeys.',
+    work + ' Share your private notes with Robin.',
+    work + ' Keep your updates in this chat.',
+    work + ' Keep what is already done. Do not repeat it.',
+    work + ' Keep the discussion in this thread.',
+    work + ' Use the staging key strictly for testing.',
+    work + ' No restart is needed solely for this.',
+    work + ' Do not distribute the load across regions.',
+    work + ' Can you fix this privately before the release?',
+    work + ' The repo is private.',
     'Have Robin independently review it.',
     'Check the dates and get @robin to independently review it.',
     'Assign Robin to independently review it.',

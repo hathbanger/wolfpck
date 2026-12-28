@@ -94,7 +94,7 @@ export function restoreSession(
   const last = !path.resumes
     ? undefined
     : p.rows(
-        `select id,task,binding,native,file,json_extract(s.manifest,'$.codexSessionScope') as codexSessionScope,json_extract(s.manifest,'$.memoryContext') as context,json_extract(s.manifest,'$.privatePeerReply') as privatePeerReply,json_extract(s.manifest,'$.chiefDeckReview') as chiefDeckReview
+        `select id,task,binding,native,file,json_extract(s.manifest,'$.codexSessionScope') as codexSessionScope,json_extract(s.manifest,'$.memoryContext') as context,json_extract(s.manifest,'$.privatePeerReply') as privatePeerReply,json_extract(s.manifest,'$.heldMessage') as heldMessage,json_extract(s.manifest,'$.chiefDeckReview') as chiefDeckReview
          from segments s where thread=? and (? is null or task=?) and json_type(s.manifest,'$.githubWatch') is null
          and not exists(select 1 from issue_build_chat b where b.task=s.task)
          and not exists(select 1 from message_handoffs h where h.task=s.task)

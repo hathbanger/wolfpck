@@ -43,6 +43,22 @@ export type WorkBrief = {
 }
 type ConsultationReply = { id: string; text: string; segment: string; resources: string[]; readOnly?: boolean }
 
+// Private work stays inside the Pack, so teammates may still receive it. Only wording about how to work, or about
+// an agent's own material, counts. Any other use of "private" may be meant for one person and keeps the text from them.
+const privateWork =
+  /(?<=^|[.!?\n,;:]\s*|\b(?:and|then|to|please|also|you|must|should)\s+)(?:fix|repair|reproduce|test|retest|verify|investigate|debug|diagnose|triage|build|work|handle|review|run|rerun)\b[^.!?\n]{0,60}\bprivately\b|(?<!(?:['’]s|\bis|\bare|\bin|\bstay|\bkeep) (?:\w+ )?)(?<![\w/])private\s+(?:(?:working|test)\s+)?(?:notes?|notebooks?|findings?|evidence|screenshots?|repros?|repo(?:sitor(?:y|ies))?s?|branch(?:es)?|builds?|previews?)\b(?!\s*:)|\brepo(?:sitory)? is private\b/giu
+const onePerson =
+  /\b(?:with|to|for|between|just|only)\s+(?:you|me|us)\b|\b(?:tell|told|telling|show\w*|send\w*|sent|giv\w+|gave|confid\w+)\s+you\b|\b(?:you|me|us|eyes|ears)\s+(?:only|alone)\b|\b(?:with|to|for)\s+@?[\p{L}\p{N}_-]+\s+(?:only|alone)\b|\b(?:not|never|without|don['’]?t|nobody|no one|except)\b[^.!?\n]{0,40}\b(?:team|teammates?|pack|others?|anyone|anybody|everyone|else|wol(?:f|ves)|agents?)\b|\b(?:anyone|anybody) else\b|\byour (?:eyes|ears)\b|\b(?:is|are|was|were|meant|intended)\s+(?:\w+\s+)?for\b|\b(?:stay|stays|remain|remains|belong|belongs|keep|keeps|kept|left|leave)\b[^.!?\n]{0,40}\b(?:with|to|between|among)\b|\bsay nothing\b|\bleave\b[^.!?\n]{0,40}\bout\b/iu
+const markedPrivate = /(?<![\w/])private(?:ly)?\b(?!\/)/iu
+// Asks to keep something in this chat without saying "private". "Keep updates in this chat" only says where to reply.
+const staysHere =
+  /\b(?:keep|leave|hold)\s+(?!(?:the |all |any |your |our )?(?:\w+ )?(?:updates?|repl(?:y|ies)|discussion|status|progress|reports?|answers?|questions?|follow-?ups?)\b)[^.!?\n]{1,50}?\s(?:within|inside|in|to)\s+(?:this|our)\s+(?:chat|conversation|thread|dm)\b|\b(?:stays?|remains?)\s+(?:here|(?:within|inside|in|between)\s+(?:this|our|us)\b)|\bbetween (?:you and me|me and you|the two of us|ourselves)\b|\b(?:do not|don['’]?t|never)\s+(?:repeat|forward|pass|relay|mention|disclose|reveal)\s+(?:this|it|that|these|those|them|any of (?:this|it)|the (?:findings|results|numbers|details))\s+(?:on\b|to (?:anyone|anybody|others?|the (?:team|pack|others?)|\p{Lu}))|\bfor your eyes\b|\bnot for (?:the (?:team|pack|others?)|anyone else|sharing)\b/iu
+const limitedDistribution =
+  /\b(?:exclusively|solely|strictly)\s+for\s+(?!(?:testing|review|verification|this|that|it|wolfpack|the (?:test|build|release))\b)[\p{L}@]|\b(?:no|not for|without|limit(?:ed)?|restrict(?:ed)?)\s+(?:any\s+)?(?:further\s+|wider\s+|onward\s+|broader\s+)?(?:distribution|circulation|dissemination|disclosure)\b|\b(?:do not|don['’]?t|never|must not|should not|shouldn['’]?t|not to be|avoid)\s+(?:be\s+)?(?:circulat|distribut|disseminat|divulg|leak|spread)\w*\s+(?:(?:this|it|that|these|those|them|any|anything|the (?:findings|results|numbers|details|notes?))\b|$|[.,;!])|\bnot to be (?:circulated|distributed|shared|disclosed|forwarded|passed on)\b|\bneed[- ]to[- ]know\b|\bunder wraps\b|\bon the (?:quiet|down ?low)\b|\bunder embargo\b/iu
+export const keptFromTeam = (text: string) =>
+  staysHere.test(text) ||
+  limitedDistribution.test(text) || (markedPrivate.test(text) && (onePerson.test(text) || markedPrivate.test(text.replace(privateWork, ''))))
+
 // The sender can nominate its own published replies. Resolve them again for the
 // recipient on delivery so hidden messages and revoked sources stay out of briefs.
 export function consultationReplies(p: Pack, task: string, ids: string[], audience: string[]): ConsultationReply[] {
@@ -59,10 +75,8 @@ export function consultationReplies(p: Pack, task: string, ids: string[], audien
      join conversation_roots_view current on current.id=lead.root and current.context=origin.context
      where lead.id=? and json_extract(request.body,'$.text')=lead.input
        and json_extract(e.body,'$.forwardedFrom') is null and json_extract(e.body,'$.verbatim') is null
-       and json_extract(e.body,'$.privateRevision') is null and json_extract(s.manifest,'$.privateRevision') is null
-       and coalesce(json_extract(s.manifest,'$.privatePeerReply'),0)=0
+       and coalesce(json_extract(s.manifest,'$.heldMessage'),0)=0 and coalesce(json_extract(s.manifest,'$.chiefDeckReview'),0)=0
        and e.rowid > (select boundary from private_revisions where member=lead.owner order by rowid desc limit 1)
-       and not exists(select 1 from working_exposures where segment=s.id)
        and not exists(select 1 from hidden_messages where event=e.id)
        and not expired_task(source.id)
      order by e.rowid`,
@@ -79,14 +93,13 @@ export function consultationReplies(p: Pack, task: string, ids: string[], audien
         (c.child is null and child.parent=? and child.state in ('review_pending','completed')))
       and e.id in (select value from json_each(?))
       and json_extract(e.body,'$.verbatim') is null
-      and json_extract(s.manifest,'$.privateRevision') is null and coalesce(json_extract(s.manifest,'$.privatePeerReply'),0)=0
-      and not exists(select 1 from working_exposures where segment=s.id)
+      and coalesce(json_extract(s.manifest,'$.heldMessage'),0)=0 and coalesce(json_extract(s.manifest,'$.chiefDeckReview'),0)=0
       and not exists(select 1 from hidden_messages where event=e.id)
       and not expired_task(child.id)
     order by e.rowid`, task, task, JSON.stringify(ids))
-  const confidential = /\b(?:private|confidential|between us|off the record|do not share|don['’]t share|secret)\b/i
+  const confidential = /\b(?:confidential|between us|off the record|do not share|don['’]t share|secret)\b/i
   return [...rows,...results].flatMap(({ id, text, input, segment, author, readOnly }) => {
-    if (!text || confidential.test(input) || confidential.test(text) || scrub(text) !== text) return []
+    if (!text || [input, text].some((part) => confidential.test(part) || keptFromTeam(part)) || scrub(text) !== text) return []
     const resources = p.rows('select distinct resource from kit_exposure where context=?', segment).map(r => String(r.resource))
     if (author) resources.push('team.consult')
     return permitsSharedEvidence(p, author ? [...audience,author] : audience, resources) ? [{ id, text, segment, resources, readOnly:!!readOnly }] : []
@@ -101,16 +114,21 @@ export function checkHeldMessageSources(p: Pack, task: Row, context: string) {
   if (!permitsSharedEvidence(p, [String(task.owner), recipient], resources))
     throw Error('This message draws on something that teammate can’t see. Leave it with someone else, or send the exact words to pass on.')
 }
+// Lacking a test or edit tool stops a teammate from running it, not from seeing what it showed.
+const actionTools = JSON.stringify(['desktop.verify', 'browser.verify', 'workspace.edit', 'workspace.push'])
+
 export function permitsSharedEvidence(p: Pack, audience: string[], resources: string[]) {
   const keys = JSON.stringify(resources)
   return !p.rows(
     `select 1 from kit_disabled where tool in(select value from json_each(?))
     union all select 1 from kit_denials where member in(select value from json_each(?)) and resource in(select value from json_each(?))
+      and resource not in(select value from json_each(?))
     union all select 1 from kit_sources where kind='disk' and owner is not null and id in(select value from json_each(?))
     union all select 1 from removed_members where member in(select value from json_each(?)) limit 1`,
     keys,
     JSON.stringify(audience),
     keys,
+    actionTools,
     keys,
     JSON.stringify(audience),
   ).length
