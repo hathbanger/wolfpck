@@ -40,7 +40,7 @@ function assignment(t: TestContext, text = 'Merge em') {
   return { p, thread, start, work, answer, covered, merges }
 }
 
-const lookup = (base: string) =>
+const lookup = (base: string, draft = false) =>
   (async (_p: unknown, _c: unknown, _tool: unknown, { number }: { number: number }) => ({
     repository: 'org/repo',
     configuredRepository: 'org/repo',
@@ -57,7 +57,7 @@ const lookup = (base: string) =>
           providerId: 'pr' + number,
           repositoryId: 'repo',
           head: 'a'.repeat(40),
-          draft: false,
+          draft,
           comments: 0,
           reviews: 0,
           linked: [],
@@ -80,6 +80,21 @@ test('a yes that lists several pull requests with commas approves each one, into
     assert.match(reply!.text, /Merge when ready is on/)
   }
   assert.equal(f.merges(), 2)
+})
+
+test('the merge confirmation says a draft is marked ready without anyone clicking', async (t) => {
+  const f = assignment(t)
+  f.answer(yes)
+  const confirm = async (number: number, draft: boolean) =>
+    (await requestDelegatedMerge(
+      f.p,
+      f.work.principal(),
+      url(number),
+      AbortSignal.timeout(5000),
+      lookup('dev', draft),
+    ))!.text
+  assert.match(await confirm(1, true), /still a draft, so I’ll mark it ready for review myself/)
+  assert.doesNotMatch(await confirm(2, false), /draft/)
 })
 
 test('a pull request on another branch or in another repository is not merged', async (t) => {

@@ -752,7 +752,9 @@ function confirmChatWatchMerge(p: Pack, task: Row, w: Row, ownerEvent: string, h
   if (head || w.thread !== task.thread || w.member !== task.owner) recordMergeRequest(p,w.id,task.thread,task.owner,ownerEvent,head)
   // Install consent first so optional CI failures do not enqueue a repair.
   setCare(p,w,state,true)
-  const detail = 'Merge when ready is on for '+label+' into `'+state.baseBranch+'`. I’ll recheck the required checks and reviews before merging. I can’t skip them to merge it sooner.'
+  const detail = 'Merge when ready is on for '+label+' into `'+state.baseBranch+'`. I’ll recheck the required checks and reviews before merging. I can’t skip them to merge it sooner.'+
+    (state.draft && !p.one('select ready_observed from watch_merge where watch=?',w.id).ready_observed
+      ? ' It’s still a draft, so I’ll mark it ready for review myself. Don’t ask anyone to do that.' : '')
   p.run('insert into watch_events(watch,stamp,detail,at) values(?,?,?,?)',w.id,stamp,detail,Date.now())
   chatMergeStatuses(p,w.id)
   return {id:w.id,ids:[w.id],text:detail,...pinned}
