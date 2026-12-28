@@ -1,13 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Pack } from '../runtime/store.ts'
 import { agentApps, appsCommand } from '../runtime/apps/runtime.ts'
 import { accountToolkit, piToolkit } from '../runtime/toolkit/adapters.ts'
-import { agentPrincipal, ownerPrincipal, invoke } from '../runtime/toolkit/host.ts'
+import { agentPrincipal, ownerPrincipal, invoke, syncHomebase, updateAutomaticSearch } from '../runtime/toolkit/host.ts'
+import { resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
 import { build, isolated } from '../runtime/apps/compiler.ts'
 import { galleryFixtures, templates } from '../runtime/apps/templates.ts'
 import { inspectAppLayout } from '../runtime/apps/layout.ts'
@@ -848,6 +849,41 @@ test('Babysitting read markers belong to the selected feedback and conversation'
   }
 })
 
+test('an open app view survives Wolfpack setting up search in the background, and closes when access is taken away', async (t) => {
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'wolfpack-view-access-'))), home=join(dir,'home'), packs=join(dir,'profile','packs')
+  mkdirSync(home)
+  mkdirSync(packs,{recursive:true})
+  const p=new Pack(packs,crypto.randomUUID(),'View access')
+  t.after(()=>{p.db.close();rmSync(dir,{recursive:true,force:true})})
+  const thread=p.agent('Tally','Review','T',{provider:'ollama',model:'fixture'})
+  const other=p.one('select owner from threads where id=?',p.agent('Patch','Watch','P',{provider:'ollama',model:'fixture'})).owner
+  const member=p.one('select owner from threads where id=?',thread).owner
+  const call=(action:string,args:Record<string,unknown>={})=>appsCommand(p,action,{thread,...args})
+  const draft=await call('appsInstall',{template:'babysitting'})
+  await call('appsManage',{action:'activate',app:draft.app,version:draft.version})
+  const open=async()=>(await call('appsOpen',{app:'babysitting'})).token
+  const snapshot=(token:string)=>call('appsCall',{token,method:'snapshot'})
+
+  saveWorkspace(p,'Test',resolveWorkspace({homebase:home},packs).settings)
+  const early=await open()
+  const known=p.rows('select id from kit_sources').length
+  await syncHomebase(p)
+  assert.equal(p.rows('select id from kit_sources').length,known+1,'the homebase became a source')
+  await snapshot(early)
+
+  const chosen=t.mock.method(p.semantic,'selectInstalled',async()=>true)
+  await updateAutomaticSearch(p)
+  assert.equal(chosen.mock.callCount(),1)
+  await snapshot(early)
+
+  const source=p.one("select id from kit_sources where kind='disk'").id
+  const later=await open()
+  p.run('update kit_sources set owner=? where id=?',other,source)
+  await assert.rejects(snapshot(later),/App permissions changed/,'a source it could read is gone')
+  const denied=await open()
+  p.run('insert into kit_denials values(?,?)',member,'github.watch')
+  await assert.rejects(snapshot(denied),/App permissions changed/)
+})
 test('PR review displays the finding and fix separately with their source coordinates', async () => {
   const url = 'https://github.com/example/demo/pull/3#discussion_r321'
   const note = {

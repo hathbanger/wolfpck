@@ -1518,11 +1518,10 @@ export async function updateAutomaticSearch(p: Pack, now = Date.now()) {
   try {
     const changed = await p.semantic.selectInstalled()
     localSearchState.set(p, changed === null ? 'no model' : 'available')
-    if (changed) {
-      p.run('update kit_settings set revision=revision+1')
+    // Finding a search model changes nobody's access, so open app views and waiting approvals stay valid.
+    if (changed)
       for (const source of p.rows('select id from kit_sources'))
         queue(p, source.id)
-    }
   } catch {
     localSearchState.set(p, 'offline')
   } finally {

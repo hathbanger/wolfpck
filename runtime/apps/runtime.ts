@@ -40,6 +40,7 @@ type View = Context & {
   revision: number
   token: string
   authority: string
+  sources: Set<string>
   opened: number
   count: number
   epoch: number
@@ -53,9 +54,6 @@ function authority({ p, c }: Context) {
   return hash(
     JSON.stringify([
       p.one('select revision from kit_settings').revision,
-      allowedSources(p, c)
-        .map((r) => r.id)
-        .sort(),
       p.rows(
         'select resource from kit_denials where member=? order by resource',
         c.member,
@@ -63,6 +61,14 @@ function authority({ p, c }: Context) {
       p.rows('select tool from kit_disabled order by tool'),
     ]),
   )
+}
+const sourceIds = ({ p, c }: Context) => new Set(allowedSources(p, c).map((r) => String(r.id)))
+// Every read checks access again, so a source added since the view opened, such as the homebase
+// Wolfpack indexes in the background, is safe to ignore. Losing one closes the view.
+function accessChanged(view: View) {
+  if (view.authority !== authority(view)) return true
+  const now = sourceIds(view)
+  return [...view.sources].some((id) => !now.has(id))
 }
 const own = (o: object, k: string) => Object.hasOwn(o, k)
 const uid = (x: unknown) => z.uuid().parse(x)
@@ -1160,6 +1166,7 @@ function open(
     revision: i.revision,
     token,
     authority: authority(ctx),
+    sources: sourceIds(ctx),
     opened: now,
     epoch: now,
     count: 0,
@@ -1197,7 +1204,7 @@ function open(
 function bound(p: Pack, a: Row) {
   const view = views.get(uid(a.token))
   if (!view || view.p !== p) throw Error('This view has closed.')
-  if (view.authority !== authority(view)) {
+  if (accessChanged(view)) {
     release(view.token)
     throw Error('App permissions changed. Reopen this view.')
   }
