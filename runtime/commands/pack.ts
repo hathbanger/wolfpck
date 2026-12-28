@@ -45,7 +45,7 @@ import { browseSkills, inspectSkill, installSkill, installedSkills, setSkillOn }
 import { sourceCheckout, workshopIdentity, workshopPacks } from '../workshop/workspace.ts'
 import { appsCommand, messageAppSelection, saveMessageSelection, startPullRequestWatch } from '../apps/runtime.ts'
 import { githubLinkStates } from '../github-link-states.ts'
-import { clearDeckItem, deckState, restoreDeckItem, resumeDeckItem } from '../deck.ts'
+import { clearDeckItem, deckState, restoreDeckItem, resumeDeckItem, rootId } from '../deck.ts'
 import { designAgent } from '../agent-design.ts'
 import { packDashboard } from '../pack-dashboard.ts'
 import { workshopAct, workshopAction, workshopHome } from '../workshop/home.ts'
@@ -426,9 +426,9 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'routineRun') return dispatchRoutine(p,Date.now(),uid(a.request),a.routine)
   if (action === 'githubLinkStates') return githubLinkStates(p,a.urls)
   if (action === 'deck') return deckState(p)
-  if (action === 'deckClear') return clearDeckItem(p,uid(a.root),a.note === undefined ? 'Cleared from the deck.' : rt.str(a.note,500))
-  if (action === 'deckRestore') return restoreDeckItem(p,uid(a.root))
-  if (action === 'deckResume') return resumeDeckItem(p,uid(a.root))
+  if (action === 'deckClear') return clearDeckItem(p,rootId.parse(a.root),a.note === undefined ? 'Cleared from the deck.' : rt.str(a.note,500))
+  if (action === 'deckRestore') return restoreDeckItem(p,rootId.parse(a.root))
+  if (action === 'deckResume') return resumeDeckItem(p,rootId.parse(a.root))
   if (action === 'agentInterviewState') return interviewState(p, uid(a.member))
   if (action === 'agentInterviewTurn') return interviewTurn(p, uid(a.member), a, rt.broker)
   if (action === 'agentInterviewApply') return applyInterview(p, uid(a.member), a.revision, a.draft)

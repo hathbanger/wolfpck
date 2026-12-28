@@ -413,3 +413,95 @@ test('the tracker opens each reply, and clearing or retrying never uncovers an o
   await howlAct(f.center, { do: 'dismiss', ids: view()[0].ids }, randomUUID(), [], [], f.run)
   assert.deepEqual(view(), [])
 })
+
+test('a question asked inside a job Wolfpack started itself can be answered', async (t) => {
+  const f = fixture(t)
+  const { task, card } = f.question('Clear the old build files?')
+  const root = 'a'.repeat(64)
+  f.pack.db.exec('pragma foreign_keys=off')
+  f.pack.run('update roots set id=? where id=(select root from tasks where id=?)', root, task)
+  f.pack.run('update tasks set root=? where id=?', root, task)
+  f.pack.db.exec('pragma foreign_keys=on')
+  const [question] = dailyHowlView(f.center, f.packs, await f.items(), []).questions
+  assert.equal(question.root, root)
+  await howlAct(
+    f.center,
+    { do: 'answer', pack: f.pack.id, root, card, version: question.version, answer: 'Yes.' },
+    randomUUID(),
+    await f.items(),
+    [],
+    f.run,
+  )
+  assert.equal(f.calls[0].action, 'answerInput')
+})
+
+test('a pressed story stays put, and still knows it was pressed after the paper rewrites it', async (t) => {
+  const f = fixture(t)
+  const tasks = [f.finish('Check the shop.', 'The shop is broken.'), f.finish('Check the till.', 'The till is broken.')]
+  const facts = tasks.map((task) => `result:${task}`)
+  const print = (headline: string, on: string[], at: number) =>
+    new DailyHowl(writer(() => ({ trouble: [{ ...story(on, headline), next: ['fix'] }] }))).refresh(
+      f.center,
+      f.packs,
+      () => [],
+      at,
+    )
+  await print('The shop is broken', facts, Date.now())
+  const view = async () => dailyHowlView(f.center, f.packs, await f.items(), [])
+  const [first] = (await view()).trouble
+  assert.equal(first.asked, undefined)
+  await howlAct(f.center, { do: 'story', story: first.id, next: 'fix' }, randomUUID(), await f.items(), [], f.run)
+  assert.equal((await view()).trouble[0].asked, 'working')
+  f.finish('Unrelated.', 'Something else happened.')
+  await print('Shoppers still can’t pay', facts.slice(0, 1), Date.now() + 60 * minute)
+  const [again] = (await view()).trouble
+  assert.equal(again.headline, 'Shoppers still can’t pay')
+  assert.notEqual(again.id, first.id)
+  assert.equal(again.asked, 'working')
+  f.center.run("update howl_actions set state='done',finished=?", Date.now())
+  assert.deepEqual((await view()).trouble, [], 'fixed trouble leaves the page')
+})
+
+test('work under way says who has it, and the ticker uses the name the owner pressed', async (t) => {
+  const f = fixture(t)
+  const press = (text: string) => howlAct(f.center, { do: 'ask', text }, randomUUID(), [], [], f.run)
+  await press('Fix the till')
+  await press('Fix the sign')
+  const view = async () => dailyHowlView(f.center, f.packs, await f.items(), [])
+  const row = async (title: string) => (await view()).actions.find((action) => action.title === title)!
+  assert.equal((await row('Fix the till')).note, 'Chief is picking who does this.')
+  assert.match((await row('Fix the sign')).note!, /^In line\. Chief has 1 request/)
+  const lead = f.center.one("select task from howl_actions where title='Fix the till'").task
+  const work = f.pack.message(f.thread, 'Have the right agent find the cause, fix it, and check.')
+  const root = f.pack.one('select root from tasks where id=?', work).root
+  f.pack.run("update tasks set state='running',started=? where id=?", Date.now(), work)
+  f.pack.event(f.thread, work, f.member, 'text', { text: 'The till had no paper.' })
+  f.center.run("update tasks set state='completed' where id=?", lead)
+  f.center.run(
+    'insert into chief_assignments(id,lead,pack,member,thread,request,criteria,created) values(?,?,?,?,?,?,?,?)',
+    root,
+    lead,
+    f.pack.id,
+    f.member,
+    f.thread,
+    'Fix it',
+    'It prints',
+    Date.now(),
+  )
+  const { note, steps } = await row('Fix the till')
+  assert.equal(note, '')
+  assert.deepEqual(
+    steps?.map(({ who, does, said }) => [who, does, said]),
+    [['Nova', 'is working on it', 'The till had no paper.']],
+  )
+  assert.equal((await view()).jobs.find((job) => job.agent === 'Nova')?.title, 'Fix the till')
+})
+
+test('advice to change nothing gets no button', async (t) => {
+  const f = fixture(t)
+  const id = moneyId(recommendation)
+  await new DailyHowl(
+    writer(() => ({ words: [{ fact: id, headline: 'Keep things as they are', story: '', act: false }] })),
+  ).refresh(f.center, f.packs, () => [recommendation])
+  assert.deepEqual(dailyHowlView(f.center, f.packs, [], [recommendation]).money, [])
+})

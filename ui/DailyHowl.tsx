@@ -12,8 +12,9 @@ type Target = { pack: string; thread: string; event?: string }
 type Card = { id: string; name: string; icon?: string | null }
 type Act = Record<string, unknown> & { do: string }
 type Press = (id: string, act: Act) => Promise<boolean>
-type StoryView = DailyHowlView['stories'][number]
-type Desk = { press: Press; busy: string; failed?: { id: string; message: string } }
+type StoryView = Omit<DailyHowlView['stories'][number], 'asked'> &
+  Pick<Partial<DailyHowlView['stories'][number]>, 'asked'>
+type Desk = { press: Press; busy: string; failed?: { id: string; message: string }; follow: () => void }
 
 const plural = (count: number, one: string, many = one + 's') => `${count} ${count === 1 ? one : many}`
 const dollars = (value: number) =>
@@ -31,11 +32,25 @@ function Failure({ desk, id }: { desk: Desk; id: string }) {
 
 function Next({ story, desk, drawn = false }: { story: StoryView; desk: Desk; drawn?: boolean }) {
   const links = drawn && story.links.length >= 3 ? [] : story.links
-  if (!story.next.length && !links.length) return null
+  const settled = story.asked === 'working' || story.asked === 'done' || story.asked === 'reported'
+  if (!story.next.length && !links.length && !story.asked) return null
   return (
     <>
       <div className="howl-acts">
-        {story.next.map((next, index) => (
+        {story.asked && (
+          <button type="button" className="howl-asked" data-state={story.asked} onClick={desk.follow}>
+            {
+              {
+                working: 'On it. Follow along',
+                done: 'Done. See the result',
+                reported: 'Finished. See the result',
+                needs: 'Needs your answer',
+                stuck: 'Couldn’t finish. See why',
+              }[story.asked]
+            }
+          </button>
+        )}
+        {(settled ? [] : story.next).map((next, index) => (
           <button
             type="button"
             key={next.id}
@@ -238,6 +253,8 @@ const ago = (at: number) => {
   return plural(Math.floor(minutes / 1440), 'day') + ' ago'
 }
 
+const plainText = (text: string) => text.replace(/\[([^\]]*)\]\([^)\s]*[)…]?/gu, '$1').replace(/[*_`#]+/gu, '')
+
 function Told({ text, open }: { text: string; open: () => void }) {
   const components = useMemo<Components>(
     () => ({
@@ -277,6 +294,7 @@ function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openC
   const open = useMemo(() => () => openChat(target.current), [openChat])
   const again = () => desk.press(action.id, { do: 'again', id: action.id, note: note.trim() })
   const waiting = action.state === 'needs' || action.state === 'stuck'
+  const steps = action.steps ?? []
   const tries = action.ids.length
   return (
     <li>
@@ -286,6 +304,17 @@ function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openC
         {tries > 1 ? `, asked ${tries} times` : ''}
       </small>
       {action.result && action.state !== 'working' && <Told text={action.result} open={open} />}
+      {action.note && <p className="howl-step">{action.note}</p>}
+      {steps.map((step) => (
+        <div className="howl-step" key={step.pack + step.who}>
+          <button type="button" className="howl-link" onClick={() => openChat(step)}>
+            {step.who}
+          </button>{' '}
+          {step.does}
+          {step.busy && step.at > 0 ? `, last heard from ${ago(step.at)}` : ''}.
+          {step.said && <p>“{plainText(step.said)}”</p>}
+        </div>
+      ))}
       {action.state === 'needs' && (
         <form
           className="howl-reply"
@@ -313,7 +342,7 @@ function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openC
           </button>
         )}
         <button type="button" className="howl-link" onClick={open}>
-          {waiting ? 'Open the reply' : 'Open chat'}
+          {waiting ? 'Open the reply' : action.state === 'working' ? 'Chat with Chief' : 'Open chat'}
         </button>
         {action.state !== 'working' && (
           <button
@@ -332,7 +361,9 @@ function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openC
   )
 }
 
+const shownFirst = 6
 function Tracker({ actions, desk, openChat }: { actions: Action[]; desk: Desk; openChat: (target: Target) => void }) {
+  const [open, setOpen] = useState<string[]>([])
   if (!actions.length)
     return (
       <section className="howl-tracker" aria-label="Tracker">
@@ -368,10 +399,15 @@ function Tracker({ actions, desk, openChat }: { actions: Action[]; desk: Desk; o
             </header>
             <Failure desk={desk} id={clearing} />
             <ul>
-              {rows.map((action) => (
+              {(title === 'On it' || open.includes(title) ? rows : rows.slice(0, shownFirst)).map((action) => (
                 <Tracked key={action.id} action={action} desk={desk} openChat={openChat} />
               ))}
             </ul>
+            {title !== 'On it' && rows.length > shownFirst && !open.includes(title) && (
+              <button type="button" className="howl-link" onClick={() => setOpen((titles) => [...titles, title])}>
+                Show {rows.length - shownFirst} older
+              </button>
+            )}
           </section>
         )
       })}
@@ -500,7 +536,7 @@ function Money({ view, desk, openChat }: { view: DailyHowlView; desk: Desk; open
                     title="Chief has the right agent confirm the cause, make the change if it’s safe and easy to undo, and compare the numbers."
                     onClick={() => void desk.press(change.id, { do: 'money', id: change.id })}
                   >
-                    {change.taken ? 'On it' : desk.busy === change.id ? 'Sending…' : 'Make it happen'}
+                    {change.taken ? 'On it' : desk.busy === change.id ? 'Sending…' : 'Look into it'}
                   </button>
                 </div>
                 <Failure desk={desk} id={change.id} />
@@ -610,6 +646,7 @@ export function DailyHowl({
   const [failed, setFailed] = useState<Desk['failed']>()
   const [ask, setAsk] = useState('')
   const attempt = useRef<{ act: string; key: string }>(undefined)
+  const top = useRef<HTMLDivElement>(null)
   const press: Press = async (id, act) => {
     const wanted = JSON.stringify(act)
     if (attempt.current?.act !== wanted) attempt.current = { act: wanted, key: crypto.randomUUID() }
@@ -627,7 +664,11 @@ export function DailyHowl({
       setBusy('')
     }
   }
-  const desk: Desk = { press, busy, failed }
+  const follow = () => {
+    setPage('tracker')
+    top.current?.scrollIntoView({ block: 'start' })
+  }
+  const desk: Desk = { press, busy, failed, follow }
   const send = (event: FormEvent) => {
     event.preventDefault()
     if (ask.trim() && !busy)
@@ -643,7 +684,7 @@ export function DailyHowl({
   }))
   const other = view.stories.filter((story) => !packs.some((pack) => pack.id === story.pack))
   return (
-    <div className="howl">
+    <div className="howl" ref={top}>
       <header className="howl-mast">
         <CommandCenterIcon size={50} />
         <h1 id="command-center-title">The Daily Howl</h1>

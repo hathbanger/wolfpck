@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { rootId } from './deck.ts'
 import { awakeNow } from './awake-clock.ts'
 import { chiefChat } from './command-center.ts'
 import { deckItems, type DeckItem } from './deck.ts'
@@ -32,6 +33,8 @@ const ready = new WeakSet<Pack>()
 function prepare(center: Pack) {
   if (ready.has(center)) return
   center.db.exec(schema)
+  if (!center.rows('pragma table_info(howl_actions)').some((column) => column.name === 'facts'))
+    center.db.exec("alter table howl_actions add column facts text not null default '[]'")
   ready.add(center)
 }
 
@@ -50,7 +53,7 @@ export type HowlFact = {
 export type Recommendation = { title: string; detail: string }
 export type HowlItem = DeckItem & { pack: string; packName: string }
 type Stored = { lead: Story | null; stories: Story[]; trouble: Story[]; words: Record<string, Words> }
-type Words = { headline: string; story: string }
+type Words = { headline: string; story: string; act?: boolean }
 type Next = keyof typeof orders
 type Story = Words & { id: string; facts: HowlFact[]; next: Next[] }
 
@@ -243,7 +246,12 @@ const storySchema = z.object({
   facts: z.array(z.string()),
   next: z.array(z.string()).default([]).catch([]),
 })
-const wordsSchema = z.object({ fact: z.string(), headline: words(140), story: z.string().default('') })
+const wordsSchema = z.object({
+  fact: z.string(),
+  headline: words(140),
+  story: z.string().default(''),
+  act: z.boolean().default(true).catch(true),
+})
 const listOf = <T>(schema: z.ZodType<T>, limit: number) =>
   z
     .array(z.unknown())
@@ -272,9 +280,9 @@ const system = [
   'stories: other good or notable news, up to 4 per Pack, grouping related facts into one story. trouble: up to 5 real problems, from stopped and result facts only. Never repeat the same facts in two stories.',
   'facts: the exact ids each story rests on. Every story needs at least one.',
   'next: zero to two follow-ups the owner would really press, best first, from: "finish" (work that is close but not done), "check" (finished work nobody has tried for real), "fix" (something broken), "explain" (important but hard to follow). Use an empty list for work that is simply done.',
-  'words: one entry for every question fact and money fact. For a question, the headline is the decision itself as a short plain question, and the story says what it affects and why it matters. For money, the headline is what is being wasted or could improve, and the story says it in ordinary words.',
+  'words: one entry for every question fact and money fact. For a question, the headline is the decision itself as a short plain question, and the story says what it affects and why it matters. For money, the headline is what is being wasted or could improve, and the story says it in ordinary words. Set "act" to false when a money fact recommends changing nothing, or only waiting for more evidence.',
   'major: true only when the lead is big enough to interrupt someone at dinner: something shipped, broke badly, or unblocked a long-awaited goal. Routine merges are not major.',
-  'Put one JSON object inside the answer string, shaped exactly like {"major":false,"lead":{"headline":"","story":"","facts":["merged:owner/repo#1"],"next":["check"]},"stories":[{"headline":"","story":"","facts":[""],"next":[]}],"trouble":[{"headline":"","story":"","facts":[""],"next":["fix"]}],"words":[{"fact":"question:id","headline":"","story":""}]}. Return empty notes, sources and next in the outer object.',
+  'Put one JSON object inside the answer string, shaped exactly like {"major":false,"lead":{"headline":"","story":"","facts":["merged:owner/repo#1"],"next":["check"]},"stories":[{"headline":"","story":"","facts":[""],"next":[]}],"trouble":[{"headline":"","story":"","facts":[""],"next":["fix"]}],"words":[{"fact":"question:id","headline":"","story":"","act":true}]}. Return empty notes, sources and next in the outer object.',
 ].join('\n')
 
 type Draft = z.infer<typeof editionSchema>
@@ -346,7 +354,7 @@ function checkedStories(draft: Draft, facts: HowlFact[]): Stored {
     words: Object.fromEntries(
       draft.words.flatMap((row) =>
         ['question', 'money'].includes(known.get(row.fact)?.kind ?? '')
-          ? [[row.fact, { headline: line(row.headline, 140), story: line(row.story, 400) }]]
+          ? [[row.fact, { headline: line(row.headline, 140), story: line(row.story, 400), act: row.act }]]
           : [],
       ),
     ),
@@ -628,19 +636,34 @@ export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Dat
 }
 
 export function jobTitle(title: string) {
+  title = title.replace(/^owner:\s*/iu, '')
   const routine = /^(?:\/goal\s+)?(babysit|review|check)\b[^#]{0,60}?([\w.-]+) #(\d+)/iu.exec(title)
   if (routine)
     return `${{ babysit: 'Looking after', review: 'Reviewing', check: 'Checking' }[routine[1].toLowerCase()]} ${routine[2]} #${routine[3]}`
   return clip(title.replace(/^\/goal\s+/iu, '').split(/(?<=[.!?])\s/u)[0], 90) || 'Open work'
 }
 
-function jobs(packs: Pack[]) {
+/** Work the owner started from here keeps the title they pressed, whoever is carrying it. */
+function askedTitles(center: Pack) {
+  const titles = new Map<string, string>()
+  const chief = hasChief(center)
+  for (const row of center.rows("select task,title from howl_actions where state='working' and dismissed=0")) {
+    titles.set(row.task, row.title)
+    if (!chief) continue
+    for (const task of reviewTasks(center, row.task)) titles.set(task, row.title)
+    for (const job of center.rows('select id from chief_assignments where lead=?', row.task))
+      titles.set(job.id, row.title)
+  }
+  return titles
+}
+
+function jobs(packs: Pack[], asked: Map<string, string>) {
   return packs
     .flatMap((p) => {
       const packName = nameOf(p)
       return p
         .rows(
-          `select t.id,t.thread,t.state,a.name agent,coalesce(t.started,0) at,
+          `select t.id,t.root,t.thread,t.state,a.name agent,coalesce(t.started,0) at,
         coalesce(nullif(w.title,''),nullif(r.objective,''),t.input,'') title
       from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread join active_agents a on a.id=t.owner
       left join conversation_work w on w.task=t.id
@@ -656,14 +679,17 @@ function jobs(packs: Pack[]) {
           thread: String(row.thread),
           agent: String(row.agent),
           running: row.state !== 'queued',
-          title: jobTitle(
-            line(
-              String(row.title)
-                .replace(/https?:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)\S*/giu, '$1 #$2')
-                .replace(/https?:\/\/\S+/giu, ''),
-              400,
+          title:
+            asked.get(row.id) ??
+            asked.get(row.root) ??
+            jobTitle(
+              line(
+                String(row.title)
+                  .replace(/https?:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)\S*/giu, '$1 #$2')
+                  .replace(/https?:\/\/\S+/giu, ''),
+                400,
+              ),
             ),
-          ),
         }))
     })
     .sort((a, b) => Number(b.running) - Number(a.running))
@@ -705,22 +731,35 @@ export function dailyHowlView(
     'select * from howl_actions where dismissed=0 and created>? order by coalesce(finished,created) desc,rowid desc limit 200',
     now - trackedFor,
   )
-  const taken = new Set(
-    center
-      .rows(
-        "select source from howl_actions where source!='' and created>? and state not in ('stuck','needs')",
-        now - 3 * day,
-      )
-      .map((action) => action.source),
+  const recent = center.rows(
+    `select id,source,facts,state from howl_actions where source!='' and created>?
+    and (dismissed=0 or state in ('done','reported')) order by created desc,rowid desc`,
+    now - 3 * day,
   )
+  const taken = new Set(recent.filter((row) => !['stuck', 'needs'].includes(row.state)).map((row) => row.source))
+  const pressed = recent
+    .filter((row) => row.source.startsWith('story:'))
+    .map((row) => ({
+      source: row.source,
+      state: row.state as ActionState,
+      facts: new Set<string>(JSON.parse(row.facts)),
+    }))
+  /** A rewritten story rests on the same facts, so it still knows what the owner already started. */
+  const asked = (story: Story) =>
+    pressed.find(
+      (row) =>
+        row.source === 'story:' + story.id ||
+        story.facts.filter((fact) => row.facts.has(fact.id)).length * 2 >= story.facts.length,
+    )?.state
+  const show = (story: Story, limit?: number) => ({ ...storyView(story, limit), asked: asked(story) })
   return {
     written: row ? Number(row.at) : null,
-    lead: edition?.lead ? storyView(edition.lead, 10) : null,
-    stories: (edition?.stories ?? []).map((story) => storyView(story)),
+    lead: edition?.lead ? show(edition.lead, 10) : null,
+    stories: (edition?.stories ?? []).map((story) => show(story)),
     trouble: (edition?.trouble ?? [])
       .filter((story) => story.facts.some((fact) => fact.kind !== 'stopped' || live.has(fact.id)))
-      .filter((story) => !taken.has('story:' + story.id))
-      .map((story) => storyView(story)),
+      .map((story) => show(story))
+      .filter((story) => story.asked !== 'done' && story.asked !== 'reported'),
     merged: Object.fromEntries(
       sources.map((p) => [
         p.id,
@@ -770,9 +809,10 @@ export function dailyHowlView(
         reason: line(item.reason, 200),
       })),
     sweep: Math.min(sweepLimit, stopped.length),
-    money: money.slice(0, 6).map((change) => {
+    money: money.slice(0, 6).flatMap((change) => {
       const id = moneyId(change),
         words = edition?.words[id]
+      if (words?.act === false) return []
       return {
         id,
         headline: words?.headline ?? line(change.title, 180),
@@ -781,9 +821,83 @@ export function dailyHowlView(
       }
     }),
     actions: trackedActions(center, new Map(sources.map((p) => [p.id, p])), actions),
-    jobs: jobs([...sources, center]),
+    jobs: jobs([...sources, center], askedTitles(center)),
   }
 }
+const doing: Record<string, string> = {
+  running: 'is working on it',
+  claimed: 'is starting',
+  queued: 'will start soon',
+  waiting_for_teammate: 'is waiting for a teammate',
+  review_pending: 'is getting it reviewed',
+  waiting_for_input: 'has a question for you',
+  completed: 'finished their part',
+}
+type Step = { who: string; does: string; said: string; at: number; pack: string; thread: string; busy: boolean }
+
+/** Who has a job right now, and the last thing they said about it. */
+function progress(center: Pack, packs: Map<string, Pack>, row: Record<string, any>, chief: boolean) {
+  const step = (p: Pack, thread: string, tasks: Record<string, any>[]): Step[] => {
+    const task = tasks[0]
+    if (!task) return []
+    const said = lastReply(
+      p,
+      tasks.map((item) => item.id),
+      row.created,
+    )
+    return [
+      {
+        who: task.name,
+        does: doing[task.state] ?? 'stopped before finishing',
+        said: task.state === 'completed' ? '' : line(said?.text, 220),
+        at: Number(
+          p.rows(
+            'select max(at) at from events where task in (select value from json_each(?))',
+            JSON.stringify(tasks.map((item) => item.id)),
+          )[0]?.at ?? 0,
+        ),
+        pack: p.id,
+        thread,
+        busy: task.state !== 'completed' && task.state in doing,
+      },
+    ]
+  }
+  const select = 'select t.id,t.state,a.name from tasks t join agents a on a.id=t.owner where '
+  if (row.pack !== center.id || !chief) {
+    const p = row.pack === center.id ? center : packs.get(row.pack)
+    return { note: '', steps: p ? step(p, row.thread, p.rows(select + 't.id=?', row.task)) : [] }
+  }
+  const steps = center
+    .rows('select id,pack,thread from chief_assignments where lead=? order by created,rowid', row.task)
+    .flatMap((job) => {
+      const p = packs.get(job.pack)
+      return p
+        ? step(p, job.thread, p.rows(select + 't.root=? and t.parent is null order by t.rowid desc', job.id))
+        : []
+    })
+  const latest = [...new Map(steps.map((item) => [item.pack + item.who, item])).values()]
+  if (latest.some((item) => item.busy)) return { note: '', steps: latest }
+  const lead = center.rows('select rowid,state from tasks where id=?', row.task)[0]
+  const ahead =
+    lead?.state === 'queued'
+      ? Number(
+          center.one(
+            "select count(*) n from tasks where thread=? and rowid<? and state in ('queued','claimed','running')",
+            row.thread,
+            lead.rowid,
+          ).n,
+        )
+      : 0
+  return {
+    note: latest.length
+      ? 'Chief is checking the result.'
+      : ahead
+        ? `In line. Chief has ${ahead === 1 ? '1 request' : ahead + ' requests'} to hand out first.`
+        : 'Chief is picking who does this.',
+    steps: latest,
+  }
+}
+
 /** One row per thing asked for. Asking again replaces the earlier attempt, and each row opens at its own reply. */
 function trackedActions(center: Pack, packs: Map<string, Pack>, rows: Record<string, any>[]) {
   const chief = hasChief(center)
@@ -817,6 +931,7 @@ function trackedActions(center: Pack, packs: Map<string, Pack>, rows: Record<str
       thread: row.thread as string,
       event: (reply || asked || undefined) as string | undefined,
       at: Number(row.finished ?? row.created),
+      ...(row.state === 'working' && progress(center, packs, row, chief)),
     }
   })
 }
@@ -889,7 +1004,7 @@ export function dailyHowlArchive(center: Pack) {
 }
 export type DailyHowlArchive = ReturnType<typeof dailyHowlArchive>
 
-const target = z.object({ pack: z.uuid(), root: z.uuid() })
+const target = z.object({ pack: z.uuid(), root: rootId })
 export const howlAction = z.discriminatedUnion('do', [
   target.extend({
     do: z.literal('answer'),
@@ -932,9 +1047,17 @@ export async function howlAct(
     return true
   }
   if (center.rows('select 1 from howl_actions where id=?', key).length) return true
-  const save = (row: { label: string; title: string; pack: string; thread: string; task: string; source?: string }) =>
+  const save = (row: {
+    label: string
+    title: string
+    pack: string
+    thread: string
+    task: string
+    source?: string
+    facts?: string[]
+  }) =>
     center.run(
-      'insert or ignore into howl_actions(id,kind,label,title,pack,thread,task,created,source) values(?,?,?,?,?,?,?,?,?)',
+      'insert or ignore into howl_actions(id,kind,label,title,pack,thread,task,created,source,facts) values(?,?,?,?,?,?,?,?,?,?)',
       key,
       act.do,
       row.label,
@@ -944,18 +1067,19 @@ export async function howlAct(
       row.task,
       now,
       row.source ?? '',
+      JSON.stringify(row.facts ?? []),
     )
   const find = (root: string, pack: string) => {
     const item = items.find((row) => row.root === root && row.pack === pack)
     if (!item) throw Error('This is already taken care of.')
     return item
   }
-  const send = async (label: string, title: string, text: string, source = '') => {
+  const send = async (label: string, title: string, text: string, source = '', facts: string[] = []) => {
     const chief = chiefChat(center)
     if (!chief) throw Error('Set up Chief first.')
     const task = await run('chiefMessage', { pack: center.id, thread: chief.thread, key, text, connectedOwner: true })
     if (typeof task !== 'string') throw Error('Chief could not take this request.')
-    save({ label, title, pack: center.id, thread: chief.thread, task, source })
+    save({ label, title, pack: center.id, thread: chief.thread, task, source, facts })
     return true
   }
   if (act.do === 'answer') {
@@ -1026,6 +1150,7 @@ export async function howlAct(
         [{ packName, text: 'What happened last time', detail: plainResult(row.result) }],
       ),
       row.source,
+      JSON.parse(row.facts),
     )
     center.run(
       "update howl_actions set dismissed=1 where state!='working' and title=? and id!=? and created<=?",
@@ -1050,6 +1175,7 @@ export async function howlAct(
       story.headline,
       order(chosen.text, story.facts),
       act.next === 'explain' ? '' : 'story:' + story.id,
+      story.facts.map((fact) => fact.id),
     )
   }
   if (act.do === 'money') {
@@ -1059,7 +1185,7 @@ export async function howlAct(
       headline: change.title,
     }
     return send(
-      'Make it happen',
+      'Look into it',
       words.headline,
       order(
         'Act on this cost recommendation from Meter. Have the right agent confirm the cause, make the change if it is safe and easy to undo, and compare the numbers before and after. ' +

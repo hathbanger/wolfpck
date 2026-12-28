@@ -309,8 +309,11 @@ function supersededWatchCheck(p: Pack, root: string) {
     return 'A later check of ' + name + ' recorded current evidence.'
 }
 
+/** Jobs people start use UUIDs. Jobs Wolfpack starts itself use a digest. */
+export const rootId = z.string().regex(/^[\w-]{8,128}$/)
+
 export function resumeDeckItem(p: Pack, root: string, retry: (task: string) => void = (task) => p.retry(task)) {
-  const id = z.uuid().parse(root)
+  const id = rootId.parse(root)
   const item = candidates(p).find((r) => r.root === id)
   if (!item) throw Error('This work is no longer waiting on you.')
   if (item.state === 'waiting_for_input') throw Error('Answer the question to continue this work.')
@@ -332,7 +335,7 @@ export function resumeDeckItem(p: Pack, root: string, retry: (task: string) => v
 }
 
 export function clearDeckItem(p: Pack, root: string, note: string, automatic = false) {
-  const id = z.uuid().parse(root)
+  const id = rootId.parse(root)
   const tasks = p.rows('select id,state,thread from tasks where root=? order by depth,rowid', id)
   if (!tasks.length) throw Error('That work no longer exists.')
   if (p.rows('select 1 from roots where id=? and cancelled=1', id).length) return false
@@ -349,7 +352,7 @@ export function clearDeckItem(p: Pack, root: string, note: string, automatic = f
 }
 
 export function restoreDeckItem(p: Pack, root: string) {
-  const id = z.uuid().parse(root)
+  const id = rootId.parse(root)
   const row = p.rows("select detail from deck_actions where root=? and action in ('cleared','auto_cleared') order by at desc limit 1", id)[0]
   if (!row) throw Error('Only work cleared from the deck can be restored.')
   const detail = JSON.parse(row.detail) as { tasks: { id: string; state: string }[]; cards: string[] }

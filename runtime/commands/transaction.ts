@@ -1,4 +1,5 @@
 import { setRecoveryPolicy } from '../subscription-recovery.ts'
+import { rootId } from '../deck.ts'
 import { setModelPlacementPolicy } from '../model-placement.ts'
 import { swarmCriteria, swarmStatus } from '../swarm-state.ts'
 import { slackDMFilesInput } from '../slack-attachments.ts'
@@ -498,7 +499,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         if (a.paused) rt.engine.stop(p)
         return
       case 'cancel': {
-        const root = uid(a.root)
+        const root = rootId.parse(a.root)
         const task = p.rows('select w.task,w.thread from conversation_work w join tasks t on t.id=w.task where t.root=?',root)[0]
         const cancelled = task ? requestConversationCancellation(p,task.thread,task.task) : (p.cancel(root),root)
         if (cancelled) queueMicrotask(()=>rt.engine.stop(p,cancelled))

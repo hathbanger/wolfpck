@@ -61,6 +61,11 @@
 .howl-tracker h3 { font-size: 16.5px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
 .howl-tracker small { font-size: 14px; color: var(--howl-soft); }
 .howl-tracker .howl-acts { gap: 8px 16px; }
+.howl-step { margin-top: 8px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.howl-step p { margin: 2px 0 0; color: var(--howl-soft); }
+.howl-step .howl-link { padding: 0; font-weight: 600; }
+.howl .howl-acts .howl-asked { border: 0; padding: 7px 0; color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.howl .howl-acts .howl-asked:is([data-state='stuck'], [data-state='needs']) { color: inherit; }
 .howl-told { margin-top: 7px; overflow-wrap: anywhere; }
 .howl-told :is(p, ul, ol) { margin: 0 0 6px; columns: auto; }
 .howl-told .howl-link { display: inline; padding: 0; text-align: left; font: inherit; }
