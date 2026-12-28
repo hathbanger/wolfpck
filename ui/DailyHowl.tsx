@@ -33,7 +33,8 @@ function Failure({ desk, id }: { desk: Desk; id: string }) {
 
 function Next({ story, desk, drawn = false }: { story: StoryView; desk: Desk; drawn?: boolean }) {
   const links = drawn && story.links.length >= 3 ? [] : story.links
-  const settled = story.asked === 'working' || story.asked === 'done' || story.asked === 'reported'
+  const settled =
+    story.asked === 'working' || story.asked === 'waiting' || story.asked === 'done' || story.asked === 'reported'
   if (!story.next.length && !links.length && !story.asked) return null
   return (
     <>
@@ -43,6 +44,7 @@ function Next({ story, desk, drawn = false }: { story: StoryView; desk: Desk; dr
             {
               {
                 working: 'On it. Follow along',
+                waiting: 'Waiting. See on what',
                 done: 'Done. See the result',
                 reported: 'Finished. See the result',
                 needs: 'Needs your answer',
@@ -241,6 +243,7 @@ type Action = DailyHowlView['actions'][number]
 const groups = [
   { title: 'Needs you', states: ['needs'] },
   { title: 'On it', states: ['working'] },
+  { title: 'Waiting', states: ['waiting'] },
   { title: 'Couldn’t finish', states: ['stuck'] },
   { title: 'Finished', states: ['done', 'reported'] },
 ] as const
@@ -420,6 +423,7 @@ function Following({ actions, see }: { actions: Action[]; see: () => void }) {
   const latest = actions.reduce((a, b) => (b.at > a.at ? b : a))
   const said = {
     working: 'On it',
+    waiting: 'Waiting',
     done: 'Done',
     reported: 'Finished',
     needs: 'Needs you',

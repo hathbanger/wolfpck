@@ -163,6 +163,7 @@ function Call({
 
 const said: Record<Fix['state'], string> = {
   working: 'On it',
+  waiting: 'Waiting',
   done: 'Fixed',
   reported: 'Finished',
   needs: 'Needs you',

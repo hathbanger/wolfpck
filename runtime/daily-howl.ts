@@ -284,8 +284,8 @@ const system = [
   'lead: the single most important development, at most 11 words in the headline and 3 sentences in the story. Prefer finished outcomes that matter over routine changes. null only when there are no merged or result facts.',
   'stories: other good or notable news, up to 4 per Pack, grouping related facts into one story. trouble: up to 5 real problems, from stopped and result facts only. Never repeat the same facts in two stories.',
   'facts: the exact ids each story rests on. Every story needs at least one.',
-  'next: zero to two follow-ups the owner would really press, best first, from: "finish" (work that is close but not done), "check" (finished work nobody has tried for real), "fix" (something broken), "explain" (important but hard to follow). Use an empty list for work that is simply done.',
-  'words: one entry for every question fact and money fact. For a question, the headline is the decision itself as a short plain question, and the story says what it affects and why it matters. For money, the headline is what is being wasted or could improve, and the story says it in ordinary words. Set "act" to false when a money fact recommends changing nothing, or only waiting for more evidence.',
+  'next: zero to two follow-ups the owner would really press, best first, from: "finish" (work that is close but not done), "check" (finished work nobody has tried for real), "fix" (something broken), "explain" (important but hard to follow). Offer “check” only for something a person can open and use themselves, never for rules, approvals, hand-offs or error messages between agents. Offer “finish” or “fix” only when an agent can take the next step now: not when the owner paused it, when it is waiting for a review, a check or someone already working on it, or when another fact shows it is already fixed. Use an empty list for work that is simply done.',
+  'words: one entry for every question fact and money fact. For a question, the headline is the decision itself as a short plain question, and the story says what it affects and why it matters. For money, the headline is what is being wasted or could improve, and the story says it in ordinary words. Set "act" to false when a money fact recommends changing nothing, or only waiting for more evidence, or says the records are too incomplete to choose a change.',
   'major: true only when the lead is big enough to interrupt someone at dinner: something shipped, broke badly, or unblocked a long-awaited goal. Routine merges are not major.',
   'Put one JSON object inside the answer string, shaped exactly like {"major":false,"lead":{"headline":"","story":"","facts":["merged:owner/repo#1"],"next":["check"]},"stories":[{"headline":"","story":"","facts":[""],"next":[]}],"trouble":[{"headline":"","story":"","facts":[""],"next":["fix"]}],"words":[{"fact":"question:id","headline":"","story":"","act":true}]}. Return empty notes, sources and next in the outer object.',
 ].join('\n')
@@ -558,14 +558,25 @@ function dropJobs(center: Pack, packs: Map<string, Pack>, row: Record<string, an
 const droppedNote = (count: number) =>
   count ? ` Dropped ${count === 1 ? '1 job' : count + ' jobs'}. Undo it in Clear the deck.` : ''
 
-type ActionState = 'working' | 'done' | 'reported' | 'stuck' | 'needs'
+type ActionState = 'working' | 'waiting' | 'done' | 'reported' | 'stuck' | 'needs'
 type Outcome = { state: ActionState; result: string; who?: string }
 
-const verdict = /^\W*(done|not done|needs you)\b[\s:.*,–-]*/iu
+const verdict = /^\W*(done|not done|needs you|waiting(?=\W*:))\b[\s:.*,–-]*/iu
+const verdicts: Record<string, ActionState> = {
+  done: 'done',
+  'not done': 'stuck',
+  'needs you': 'needs',
+  waiting: 'waiting',
+}
 function verdictOf(words: string): ActionState | undefined {
   const said = verdict.exec(words)?.[1].toLowerCase()
-  if (said) return said === 'done' ? 'done' : said === 'needs you' ? 'needs' : 'stuck'
+  if (said) return verdicts[said]
   return /\?\W*$/u.test(words) ? 'needs' : undefined
+}
+/** Chief's own verdict stands when only a helper stopped. A job that stopped itself is never done, whatever it said. */
+function unfinished(words: string, leadFinished: boolean): ActionState {
+  const said = verdictOf(words)
+  return said === 'needs' || (leadFinished && said) ? said : 'stuck'
 }
 /** Drops the machine-readable opening and a link the length limit cut in half. */
 function plainResult(words: string) {
@@ -578,6 +589,14 @@ const hasChief = (center: Pack) =>
   center.rows("select 1 from sqlite_master where type='table' and name='chief_review_turns'").length > 0
 const reviewTasks = (center: Pack, lead: string) =>
   center.rows('select task from chief_review_turns where lead=?', lead).map((row) => row.task as string)
+
+/** The question Chief is still waiting on for this card, from the first reply or any later check. */
+const openQuestion = (center: Pack, lead: string) =>
+  center.rows(
+    `select id,version,json_extract(scope,'$.question') question from cards
+    where kind='input' and state='pending' and task in (select value from json_each(?)) order by rowid desc limit 1`,
+    JSON.stringify([lead, ...reviewTasks(center, lead)]),
+  )[0]
 
 function chiefOutcome(center: Pack, packs: Map<string, Pack>, row: Record<string, any>, now: number): Outcome {
   const lead = center.rows('select state from tasks where id=?', row.task)[0]?.state
@@ -602,10 +621,12 @@ function chiefOutcome(center: Pack, packs: Map<string, Pack>, row: Record<string
   const isBusy = (state?: string) => !!state && busy.includes(`'${state}'`)
   if (isBusy(lead) || reviews.some((review) => isBusy(review.state)) || jobs.some((job) => isBusy(job.state)))
     return { state: 'working', result: '', who }
+  const question = openQuestion(center, row.task)?.question
+  if (question) return { state: 'needs', result: line(question, 1200), who }
   const waiting = [lead, ...jobs.map((job) => job.state)].find((state) => state && state !== 'completed')
   if (waiting)
     return {
-      state: verdictOf(words) === 'needs' ? 'needs' : 'stuck',
+      state: unfinished(words, lead === 'completed'),
       result: plainResult(words) || 'It stopped before finishing.',
       who,
     }
@@ -632,25 +653,29 @@ function jobOutcome(p: Pack | undefined, row: Record<string, any>): Outcome {
   return task.state === 'completed'
     ? { state: verdictOf(words) ?? 'reported', result: plainResult(words) || 'The job finished.', who: task.name }
     : {
-        state: verdictOf(words) === 'needs' ? 'needs' : 'stuck',
+        state: unfinished(words, false),
         result: plainResult(words) || 'It stopped before finishing.',
         who: task.name,
       }
 }
 
-/** An answer that only asked for a merge is finished once those pull requests have merged. */
-export function mergedSince(outcome: Outcome, merged: Merged): Outcome {
+/** An answer that only asked for a merge is finished once those pull requests have merged. So is a finish order that only a merge was holding up. */
+export function mergedSince(outcome: Outcome, merged: Merged, finishing = false): Outcome {
+  if (finishing && outcome.state === 'stuck' && asksToMerge(outcome.result)) {
+    const named = namedPullRequests(outcome.result)
+    if (named.length && named.every((ref) => merged.has(ref)))
+      return { ...outcome, state: 'done', result: mergedNote(named) }
+  }
   const [ask, ...rest] = outcome.result.split(/(?<=[.!?])\s+/u)
   const asked = namedPullRequests(ask)
   if (outcome.state !== 'needs' || !asksToMerge(ask) || !asked.length || !asked.every((ref) => merged.has(ref)))
     return outcome
-  const names = asked.map((ref) => '#' + ref.split('#')[1])
+  return { ...outcome, state: 'done', result: [mergedNote(asked), ...rest].join(' ') }
+}
+function mergedNote(refs: string[]) {
+  const names = refs.map((ref) => '#' + ref.split('#')[1])
   const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0]
-  return {
-    ...outcome,
-    state: 'done',
-    result: [`${list} ${names.length > 1 ? 'have' : 'has'} merged, so nothing is waiting on you.`, ...rest].join(' '),
-  }
+  return `${list} ${names.length > 1 ? 'have' : 'has'} merged, so nothing is waiting on you.`
 }
 
 /** Follows every pressed button to its real result. Returns one notice per newly finished action. */
@@ -661,13 +686,14 @@ export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Dat
   const merged = mergedPullRequests([...byId.values()])
   return center
     .rows(
-      "select * from howl_actions where state in ('working','stuck','needs') and dismissed=0 and created>?",
+      "select * from howl_actions where state in ('working','waiting','stuck','needs') and dismissed=0 and created>?",
       now - trackedFor,
     )
     .flatMap((row) => {
       const next = mergedSince(
         row.pack === center.id && chief ? chiefOutcome(center, byId, row, now) : jobOutcome(byId.get(row.pack), row),
         merged,
+        row.label === orders.finish.label,
       )
       if (next.state === 'working') {
         const lead =
@@ -704,7 +730,9 @@ export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Dat
                 ? 'Finished: ' + row.title
                 : next.state === 'needs'
                   ? 'Needs you: ' + row.title
-                  : 'Couldn’t finish: ' + row.title,
+                  : next.state === 'waiting'
+                    ? 'Waiting: ' + row.title
+                    : 'Couldn’t finish: ' + row.title,
           body: next.result,
         },
       ]
@@ -992,7 +1020,9 @@ function trackedActions(center: Pack, packs: Map<string, Pack>, rows: Record<str
     const seen = shown.find(
       (other) =>
         (other.row.state === 'working') === (row.state === 'working') &&
-        (other.row.title === row.title || (!!row.source && other.row.source === row.source)),
+        (other.row.title === row.title ||
+          (!!row.source && other.row.source === row.source) ||
+          (other.row.pack === row.pack && other.row.task === row.task)),
     )
     if (seen) seen.ids.push(row.id)
     else shown.push({ row, ids: [row.id] })
@@ -1285,6 +1315,18 @@ export async function howlAct(
     const row = center.rows('select * from howl_actions where id=? and dismissed=0', act.id)[0]
     if (!row) throw Error('This was already cleared.')
     if (row.state === 'working') throw Error('This is still being worked on.')
+    const question = act.note && row.pack === center.id && hasChief(center) && openQuestion(center, row.task)
+    if (question) {
+      await run('answerInput', {
+        pack: center.id,
+        id: question.id,
+        version: question.version,
+        answer: act.note,
+        connectedOwner: true,
+      })
+      center.run("update howl_actions set state='working',result='',finished=null,settled=null where id=?", row.id)
+      return true
+    }
     const packName = items.find((item) => item.pack === row.pack)?.packName ?? 'Command Center'
     const asked = (JSON.parse(row.jobs) as (StoppedJob | null)[]).filter((job) => job !== null)
     const left = asked.flatMap((job) => items.find((item) => item.root === job.root && item.pack === job.pack) ?? [])

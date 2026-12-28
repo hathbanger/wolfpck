@@ -12,7 +12,7 @@ import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Owner', '-c', 'user.email=owner@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
 
-test('owner chat agents commit, branch and stash in the homebase and its worktree but never write git config or hooks', { skip: process.platform !== 'darwin' }, async () => {
+test('owner chat agents commit, branch and stash in the homebase and its worktree and create new repositories, but never change its own git config or hooks', { skip: process.platform !== 'darwin' }, async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'wp-agent-git-')))
   const main = join(dir, 'main'), worktree = join(dir, 'worktree')
   const p = new Pack(join(dir, 'profile', 'packs'), randomUUID(), 'Git')
@@ -51,6 +51,13 @@ test('owner chat agents commit, branch and stash in the homebase and its worktre
         assert.equal(git(main, 'branch', '--list', 'merged-work'), '')
       }
       for (const script of ['echo x >> .git/config', 'git config core.hooksPath /tmp', 'mkdir -p .git/hooks && echo x > .git/hooks/pre-commit', 'printf "gitdir: /tmp\\n" > .git'])
+        assert.equal((await sh(script)).outcome, 'failed', script)
+      const made = await sh('git init -q -b main samples/shop && cd samples/shop && git config user.name Sample && git config user.email sample@example.com && git remote add origin https://github.com/acme/shop.git && echo hi > a.txt && git add . && git commit -qm First && mkdir -p .git/hooks && echo exit > .git/hooks/pre-push')
+      assert.equal(made.outcome, 'ok', JSON.stringify(made.data))
+      assert.equal(git(join(repo, 'samples/shop'), 'log', '-1', '--format=%s'), 'First')
+      const cloned = await sh('git clone -q samples/shop samples/copy && git -C samples/copy log -1 --format=%s')
+      assert.equal(cloned.outcome, 'ok', JSON.stringify(cloned.data))
+      for (const script of ['mv .git old-git', 'git init -q --template=samples/copy .; test "$(git config core.bare)" = true'])
         assert.equal((await sh(script)).outcome, 'failed', script)
       assert(tools.tools.some(tool => tool.id === 'workspace.push'))
       assert.equal((await tools.call('workspace.push', { branch: '-x' })).outcome, 'failed')

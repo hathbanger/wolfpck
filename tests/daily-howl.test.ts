@@ -17,6 +17,7 @@ import {
   howlAct,
   jobTitle,
   mergedSince,
+  trackHowlAction,
   moneyId,
   namedPullRequests,
   settleHowlActions,
@@ -212,6 +213,9 @@ test('a pressed button is good news only when Chief confirms the real result', a
   for (const [reply, state, title] of [
     ['Done: retries are back to normal.', 'done', 'Done: '],
     ['Not done: Dexter needs a new login.', 'stuck', 'Couldn’t finish: '],
+    ['Waiting: you paused the Slack report.', 'waiting', 'Waiting: '],
+    ['**Waiting:** Flint is still reviewing #4.', 'waiting', 'Waiting: '],
+    ['Waiting times are back to normal.', 'reported', 'Finished: '],
     ['Needs you: choose a launch day.', 'needs', 'Needs you: '],
     ['I looked into it.', 'reported', 'Finished: '],
     ['What must happen before I merge #4?', 'needs', 'Needs you: '],
@@ -642,4 +646,92 @@ test('a job that only needed a merge finishes once that pull request has merged'
     'Approve merging it into main.',
   ])
     assert.equal(mergedSince(needs(open), merged).state, 'needs')
+  const stuck = (result: string) => ({ state: 'stuck' as const, result })
+  const refused = `Wolfpack refused to merge. ${link(16)} and ${link(17)} passed CI.`
+  assert.equal(mergedSince(stuck(refused), merged, true).state, 'done')
+  assert.equal(mergedSince(stuck(refused), merged).state, 'stuck', 'only a finish order ends with the merge')
+  assert.equal(mergedSince(stuck(`I can’t merge ${link(18)}.`), merged, true).state, 'stuck')
+  assert.equal(mergedSince(stuck(`${link(16)} still fails on phones.`), merged, true).state, 'stuck')
+})
+
+test('a question Chief is waiting on shows on its card, and a reply there answers it', async (t) => {
+  const f = fixture(t)
+  const ask = async (question: string) => {
+    const key = randomUUID(),
+      card = randomUUID()
+    await howlAct(f.center, { do: 'ask', text: 'Tidy up ' + key }, key, [], [], f.run)
+    const task = f.center.one('select task from howl_actions where id=?', key).task
+    f.center.event(f.chief.thread, task, f.chief.member, 'text', { text: 'Not done: I need a decision.' })
+    f.center.run("update tasks set state='waiting_for_input' where id=?", task)
+    f.center.run(
+      "insert into cards(id,task,kind,scope,state) values(?,?,'input',?,'pending')",
+      card,
+      task,
+      JSON.stringify({ question }),
+    )
+    settleHowlActions(f.center, f.packs)
+    return { key, card, task, row: () => f.center.one('select state,result from howl_actions where id=?', key) }
+  }
+  const { key, card, row } = await ask('May Nova trim the old cache?')
+  assert.deepEqual({ ...row() }, { state: 'needs', result: 'May Nova trim the old cache?' })
+  const before = f.calls.length
+  await howlAct(f.center, { do: 'again', id: key, note: 'Yes, trim it.' }, randomUUID(), [], [], f.run)
+  assert.deepEqual(
+    f.calls.slice(before).map(({ action, args }) => [action, args.id, args.answer]),
+    [['answerInput', card, 'Yes, trim it.']],
+  )
+  assert.equal(row().state, 'working')
+})
+
+test('answering the same job twice leaves one card, and clearing it clears both answers', async (t) => {
+  const f = fixture(t)
+  const task = f.pack.message(f.thread, 'Book the room.')
+  const track = (key: string, title: string, at: number) =>
+    trackHowlAction(
+      f.center,
+      { key, kind: 'answer', label: 'You said: Yes', title, pack: f.pack.id, thread: f.thread, task, source: '' },
+      at,
+    )
+  const [first, second] = [randomUUID(), randomUUID()]
+  track(first, 'Book Thursday?', Date.now() - 1000)
+  track(second, 'Book the large room?', Date.now())
+  f.pack.event(f.thread, task, f.member, 'text', { text: 'Needs you: pick a time.' })
+  f.pack.run("update tasks set state='completed' where id=?", task)
+  settleHowlActions(f.center, f.packs)
+  const { actions } = dailyHowlView(f.center, f.packs, await f.items(), [])
+  assert.deepEqual(
+    actions.map(({ title, ids }) => [title, [...ids].sort()]),
+    [['Book the large room?', [first, second].sort()]],
+  )
+})
+
+test('a stopped helper does not overrule Chief, and a job that stopped itself is never done', async (t) => {
+  const f = fixture(t)
+  for (const [reply, lead, state] of [
+    ['Done: the till prints again.', 'completed', 'done'],
+    ['Waiting: you paused this.', 'completed', 'waiting'],
+    ['The till is still broken.', 'completed', 'stuck'],
+    ['Done: the till prints again.', 'blocked', 'stuck'],
+  ]) {
+    const key = randomUUID()
+    await howlAct(f.center, { do: 'ask', text: 'Fix the till ' + key }, key, [], [], f.run)
+    const task = f.center.one('select task from howl_actions where id=?', key).task
+    const work = f.pack.message(f.thread, 'Fix it.')
+    f.pack.run("update tasks set state='blocked' where id=?", work)
+    f.center.run(
+      'insert into chief_assignments(id,lead,pack,member,thread,request,criteria,created) values(?,?,?,?,?,?,?,?)',
+      f.pack.one('select root from tasks where id=?', work).root,
+      task,
+      f.pack.id,
+      f.member,
+      f.thread,
+      'Fix it',
+      'It prints',
+      Date.now(),
+    )
+    f.center.event(f.chief.thread, task, f.chief.member, 'text', { text: reply })
+    f.center.run('update tasks set state=? where id=?', lead, task)
+    settleHowlActions(f.center, f.packs)
+    assert.equal(f.center.one('select state from howl_actions where id=?', key).state, state, reply + ' ' + lead)
+  }
 })

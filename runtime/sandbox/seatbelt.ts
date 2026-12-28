@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 
@@ -76,7 +77,15 @@ export function commandPolicy(
       : []),
     // AppKit aborts on registration in this headless sandbox. This also covers Playwright child launches.
     '(deny process-exec (regex #"/Electron[.]app/Contents/MacOS/Electron$"))',
-    '(deny file-write* (regex #"/[.]git$") (regex #"/[.]git/(.+/)?(config|config[.]worktree|commondir|gitdir)$") (regex #"/[.]git/(.+/)?hooks(/|$)") (regex #"/[.]git/(.+/)?info/attributes$"))',
+    // Agents may create repositories anywhere they can write. Only the workspace's own repository keeps its settings
+    // and hooks, because the owner's Git runs those outside the sandbox.
+    ...[join(root, '.git'), ...(workspace?.gitDirs ?? [])]
+      .filter((path) => workspace && existsSync(path))
+      .map((path) => {
+        const own = (pattern: string) => '(require-all ' + tree(path) + ' (regex #"' + pattern + '"))'
+        return '(deny file-write* (literal ' + JSON.stringify(path) + ') ' +
+          own('/(config|config[.]worktree|commondir|gitdir)$') + ' ' + own('/hooks(/|$)') + ' ' + own('/info/attributes$') + ')'
+      }),
     '(deny file-read* file-write* (regex #"/([.]env([.][^/]*)?|[.]npmrc|[.]netrc|[.]pypirc|[.]git-credentials|[.]ssh|[.]gnupg|[.]aws|credentials[.]json|[^/]*[.](pem|p12|key))(/|$)"))',
     ...(workspace?.excluded ?? []).map(
       (path) =>
