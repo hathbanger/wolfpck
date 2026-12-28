@@ -916,7 +916,7 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
       if (existing) return
       const engineer=workshopEngineer(w)
       const root=stableId(['permission-engineering',row.id])
-      const brief=`Latch permission case ${row.id} found an upstream Wolfpack access blocker. Reproduce in a disposable Pack and coordinate the engineering fix with Anvil using the repository contribution workflow. Verify the original entry point. Preserve authority boundaries and return the evidence and PR to Latch; no live permission changes or deployment are authorized by this handoff. Sanitized blocker: ${reason}`
+      const brief=`Latch permission case ${row.id} found an upstream Wolfpack access blocker. Reproduce in a disposable Pack and open the engineering fix yourself using the repository contribution workflow. Verify the original entry point. Preserve authority boundaries and return the evidence and PR to Latch; no live permission changes or deployment are authorized by this handoff. Sanitized blocker: ${reason}`
       w.run('insert into roots(id,objective) values(?,?)',root,brief)
       const assigned=w.task(root,engineer.owner,engineer.thread,brief)
       const origin=w.event(engineer.thread,assigned,'system','text',{text:brief,permissionCase:row.id})

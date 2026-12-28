@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import {seedCloudUsage} from '../tests/fixtures/cloud-usage.ts'
@@ -223,8 +224,15 @@ try {
   await center.getByRole('searchbox',{name:'Search every article'}).fill('experience checks')
   await expect(center.getByRole('region',{name:'Back issues'}).getByRole('article')).toHaveCount(1)
   await center.getByRole('button',{name:'Front page',exact:true}).click()
+  const askBox = center.getByRole('textbox',{name:'Ask or tell your Packs anything'})
+  const oneLine = (await askBox.boundingBox())!.height
+  await askBox.fill('Look at every release from this month and tell me which ones people noticed. '.repeat(4))
+  assert((await askBox.boundingBox())!.height > oneLine * 1.8, 'the box grows so the whole message is readable')
+  await askBox.fill('First line')
+  await askBox.press('Shift+Enter')
+  assert.equal(await askBox.inputValue(),'First line\n')
   await center.getByRole('textbox',{name:'Ask or tell your Packs anything'}).fill('Which release is next?')
-  await center.getByRole('button',{name:'Send',exact:true}).first().click()
+  await askBox.press('Enter')
   await expect(following).toContainText('Which release is next?')
   await center.getByRole('button',{name:'Finish it',exact:true}).click()
   await expect(following).toContainText('Acme’s approved work is merged and waiting to ship')

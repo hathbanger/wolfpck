@@ -20,7 +20,7 @@ export const workTools = {
         action: z.enum(['start', 'list', 'stop', 'report']),
         id: z.uuid().optional(),
         title: z.string().trim().min(1).max(140).optional(),
-        condition: z.string().trim().min(1).max(700).optional(),
+        condition: z.string().trim().min(1).max(1500).optional(),
         everyMinutes: z.number().int().min(1).max(525600).optional(),
         githubWatch: z.uuid().optional(),
         ...workWatchReportFields,
@@ -107,7 +107,7 @@ export const workTools = {
       'Record a verified or unconfirmed outcome. Use the action’s top-level id as attempt. Evidence uses a later read’s top-level id or after.id. For desktop input, read the same window or Chrome tab and page. List proofs before retrying.',
       {
         action: z.enum(['record', 'list']).optional(),
-        target: z.string().trim().min(1).max(140).optional(),
+        target: z.string().trim().min(1).max(300).optional(),
         observation: z.string().trim().min(1).max(1200).optional(),
         status: z.enum(['confirmed', 'unconfirmed']).optional(),
         attempt: z.uuid().optional(),

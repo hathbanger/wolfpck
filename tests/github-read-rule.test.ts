@@ -195,14 +195,18 @@ test('files over 2 MB are refused', async () => {
   await assert.rejects(repo.read('docs/huge.md'), { outcome: 'limited' })
 })
 
-test('an edit cannot save a page over a file larger than 256 KB', async (t) => {
+test('an edit changes one passage of a large file and cannot replace the file with a page of it', async (t) => {
   const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'read-rule-')))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const source = 'first line\n' + 'x'.repeat(300 * 1024)
   await fs.writeFile(join(root, 'big.md'), source)
-  for (const before of ['first line', ''])
-    await assert.rejects(applyEdits(root, [{ path: 'big.md', before, after: source.slice(0, 6000) }]))
+  await assert.rejects(
+    applyEdits(root, [{ path: 'big.md', before: '', after: source.slice(0, 6000) }]),
+    /already exists/,
+  )
   assert.equal(await fs.readFile(join(root, 'big.md'), 'utf8'), source)
+  await applyEdits(root, [{ path: 'big.md', before: 'first line', after: 'new line' }])
+  assert.equal(await fs.readFile(join(root, 'big.md'), 'utf8'), source.replace('first line', 'new line'))
 })
 
 test('a named commit is read after its branch has moved, under the same read rule', async (t) => {

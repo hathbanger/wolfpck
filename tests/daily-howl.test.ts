@@ -212,6 +212,7 @@ test('a pressed button is good news only when Chief confirms the real result', a
     ['Not done: Dexter needs a new login.', 'stuck', 'Couldn’t finish: '],
     ['Needs you: choose a launch day.', 'needs', 'Needs you: '],
     ['I looked into it.', 'reported', 'Finished: '],
+    ['What must happen before I merge #4?', 'needs', 'Needs you: '],
   ]) {
     const key = randomUUID()
     await howlAct(f.center, { do: 'money', id: moneyId(recommendation) }, key, [], [recommendation], f.run)
@@ -300,6 +301,14 @@ test('a merge question is settled only when every pull request it names has merg
   assert.equal(groupQuestions(items, new Set(['a/b#27', 'a/b#28']))[0].settled, true)
 })
 
+test('a request to approve merging is settled once the pull request has merged', async (t) => {
+  const f = fixture(t)
+  f.question('Approve merging a/b PR #31 into main once its checks pass?')
+  const items = await f.items()
+  assert.equal(groupQuestions(items)[0].settled, false)
+  assert.equal(groupQuestions(items, new Set(['a/b#31']))[0].settled, true)
+})
+
 test('the ticker names routine jobs in plain words', () => {
   assert.equal(
     jobTitle('Babysit this exact pull request: acme-app #15150 The current observation at c70ee is'),
@@ -307,6 +316,12 @@ test('the ticker names routine jobs in plain words', () => {
   )
   assert.equal(jobTitle('Review wolfpack #1543 on exact commit f2485d. This pull request'), 'Reviewing wolfpack #1543')
   assert.equal(jobTitle('/goal Ship the icon. Then rest.'), 'Ship the icon.')
+  const sha = '25eec4b82912079ee5d6e7f6a8fc2fc4a1d72184'
+  assert.equal(jobTitle(`Please review wolfpack #1642 at commit ${sha}. Andrew asked.`), 'Reviewing wolfpack #1642')
+  assert.equal(
+    jobTitle(`please compare the page at commit ${sha} with today. Then stop.`),
+    'Compare the page with today.',
+  )
 })
 
 test('one malformed entry does not throw away the edition', () => {

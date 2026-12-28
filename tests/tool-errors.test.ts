@@ -24,8 +24,8 @@ test('a rejected input states the rule it broke without repeating the value', ()
   assert.doesNotMatch(rejection('github.repository', { revision: 'main-private' }), /main-private/)
   assert.match(rejection('github.repository', { directory: '/abs' }), /directory expects repo-relative path/)
   assert.match(
-    rejection('github.watch', { action: 'work', dependency: 'x'.repeat(500) }),
-    /dependency exceeds the limit of 420 characters \(sent 500\)/,
+    rejection('github.watch', { action: 'work', dependency: 'x'.repeat(1500) }),
+    /dependency exceeds the limit of 1000 characters \(sent 1500\)/,
   )
   assert.match(rejection('github.repository', { nonsense_private: 1 }), /unexpected fields/)
   assert.doesNotMatch(rejection('github.repository', { nonsense_private: 1 }), /nonsense/)

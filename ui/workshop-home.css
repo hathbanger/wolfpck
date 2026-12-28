@@ -41,10 +41,11 @@
 
 .shop-box { display: flex; gap: 6px; background: var(--surface); border: 1.5px solid var(--line); border-radius: 14px; padding: 6px; }
 .shop-box:focus-within { border-color: var(--blue); }
-.panel .shop .shop-box input { flex: 1; min-width: 0; margin: 0; border: 0; border-radius: 8px; box-shadow: none; outline: 0; background: none; color: inherit; font: inherit; padding: 9px 13px; }
-.shop-box input::placeholder { color: var(--shop-soft); opacity: 1; }
+.panel .shop .shop-box :is(input, textarea) { flex: 1; min-width: 0; margin: 0; border: 0; border-radius: 8px; box-shadow: none; outline: 0; background: none; color: inherit; font: inherit; padding: 9px 13px; }
+.shop-box :is(input, textarea)::placeholder { color: var(--shop-soft); opacity: 1; }
 .shop .shop-ask { margin-top: 42px; }
-.panel .shop .shop-ask input { font-size: 1.1rem; }
+.panel .shop .shop-box textarea { resize: none; field-sizing: content; min-height: 0; max-height: 220px; line-height: 1.45; }
+.panel .shop .shop-ask textarea { font-size: 1.1rem; }
 .shop :is(.shop-go, .shop-plain) { min-height: 42px; padding: 8px 17px; border-radius: 9px; border: 1.5px solid var(--line); background: none; color: inherit; font-weight: 600; }
 .shop .shop-go { background: var(--blue); border-color: var(--blue); color: var(--canvas); }
 .shop .shop-go:hover:not(:disabled) { filter: brightness(1.08); }

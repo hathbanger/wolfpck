@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import { api } from './api'
+import { SayBox } from './SayBox'
 import { CommandCenterCost } from './CommandCenterCost'
 import { CommandCenterIcon, PackIcon } from './PackIcon'
 import { startVisibleInterval } from './visible-interval'
@@ -217,10 +218,10 @@ function Question({
             })
         }}
       >
-        <input
+        <SayBox
           value={text}
           maxLength={2000}
-          onChange={(event) => setText(event.target.value)}
+          onText={setText}
           aria-label={`Answer ${question.agent} in your own words`}
           placeholder="Or say it your way"
         />
@@ -323,10 +324,10 @@ function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openC
             if (note.trim() || action.state === 'stuck') void again()
           }}
         >
-          <input
+          <SayBox
             value={note}
             maxLength={2000}
-            onChange={(event) => setNote(event.target.value)}
+            onText={setNote}
             aria-label={action.state === 'needs' ? `Answer about ${action.title}` : `Say how to finish ${action.title}`}
             placeholder={action.state === 'needs' ? 'Your answer' : 'Say what to do differently, or just try again'}
           />
@@ -707,10 +708,10 @@ export function DailyHowl({
         {chief}
       </nav>
       <form className="howl-box" onSubmit={send}>
-        <input
+        <SayBox
           value={ask}
           maxLength={8000}
-          onChange={(event) => setAsk(event.target.value)}
+          onText={setAsk}
           aria-label="Ask or tell your Packs anything"
           placeholder="Ask or tell your Packs anything"
         />

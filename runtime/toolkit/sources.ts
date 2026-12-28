@@ -81,6 +81,8 @@ export async function safeFile(root: string, file: string, max = 256 * 1024) {
 export async function safeJson(root:string,file:string,max:number) {
   return JSON.parse((await confinedText(root,file,max)).body)
 }
+// Agents can already read files this large a page at a time, so they can edit and merge them too.
+export const editableFileLimit = 2 * 1024 * 1024
 export async function confinedText(root: string, file: string, max = 256 * 1024) {
   const {bytes, stamp} = await confinedBytes(root, file, max)
   const body = bytes.toString('utf8')
@@ -96,10 +98,12 @@ export async function confinedBytes(root: string, file: string, max: number) {
   )
   try {
     const stat = await handle.stat()
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > max)
+    if (!stat.isFile() || stat.nlink !== 1)
+      throw new KitError('limited', relative(root, real) + ' is not a regular file with a single link, so it cannot be read here.')
+    if (stat.size > max)
       throw new KitError(
         'limited',
-        'File exceeds the supported text source limits.',
+        `${relative(root, real)} is ${Math.ceil(stat.size / 1024)} KB. The limit here is ${Math.floor(max / 1024)} KB.`,
       )
     const checked = await fs.stat(real)
     if (

@@ -47,7 +47,7 @@ export const computerTools = {
             .array(
               z
                 .string()
-                .max(2000)
+                .max(16000)
                 .regex(/^[^\x00]*$/),
             )
             .max(32)

@@ -22,7 +22,7 @@ export function helperTurn(
     const member: string | undefined =
       named ??
       packAlphaContacts(p).alpha?.member ??
-      p.rows('select id from active_agents order by rowid limit 1')[0]?.id
+      p.rows('select id from active_agents order by portrait_index limit 1')[0]?.id
     const preferred: Binding = { provider: 'codex-account', model: input.model }
     const backup = () => {
       const next = member && nextRecoveryBinding(p, member, preferred, 'chat')

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { claudeCodeReply } from '../runtime/claude-code.ts'
 import type { ceremonyTurn } from '../runtime/codex-account.ts'
+import { packAlphaContacts } from '../runtime/command-center-home.ts'
 import { helperTurn } from '../runtime/helper-turn.ts'
 import { NativeSubscriptionQuotaError } from '../runtime/provider-errors.ts'
 import { Pack } from '../runtime/store.ts'
@@ -72,6 +73,19 @@ test('a helper follows the Alpha when the Pack is switched to Claude', async (t)
   s.p.run('update agents set binding=? where id=?', JSON.stringify(claudeBinding), s.member)
   assert.equal((await helperTurn(s.p, undefined, s.models)(s.input())).text, 'from claude')
   assert.deepEqual(s.calls, ['codex', 'claude'])
+})
+
+test('a helper works in a Pack that has members but no Alpha', async (t) => {
+  const s = fixture(t)
+  const other = new Pack(mkdtempSync(join(tmpdir(), 'helper-no-alpha-')), randomUUID(), 'Workbench')
+  t.after(() => {
+    other.db.close()
+    rmSync(other.dir, { recursive: true, force: true })
+  })
+  other.agent('Dexter', 'Engineer', 'D', codexBinding)
+  other.agent('Gauge', 'Engineer', 'G', claudeBinding)
+  assert.equal(packAlphaContacts(other).alpha, null)
+  assert.equal((await helperTurn(other, undefined, s.models)(s.input())).text, 'from codex')
 })
 
 test('a helper that switches part way keeps the earlier exchange', async (t) => {

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Pack } from '../runtime/store.ts'
 import { resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
-import { agentPrincipal, checkHostAction, discover } from '../runtime/toolkit/host.ts'
+import { agentPrincipal, checkCommandSource, checkHostAction, discover } from '../runtime/toolkit/host.ts'
 import { accountToolkit } from '../runtime/toolkit/adapters.ts'
 import { assignmentLimits } from '../runtime/toolkit/assignment-limits.ts'
 import type { Principal } from '../runtime/toolkit/contracts.ts'
@@ -110,6 +110,21 @@ test('homebase requests are recognized however the sentence is ordered', (t) => 
     'Verify with location=inputs instead of in the homebase.',
   ])
     assert.doesNotThrow(send(topic), topic)
+})
+
+test('a refused homebase read names the tool that can do it', (t) => {
+  const { p, consult } = fixture(t)
+  const run =
+    (command: string, ...args: string[]) =>
+    () =>
+      checkCommandSource(p, consult, 'computer.run', { location: 'workspace', command, args })
+  assert.throws(run('git', 'grep', '-n', 'Share', 'origin/main'), /homebase is unavailable.*knowledge\.search/)
+  assert.throws(
+    run('git', 'show', 'origin/main:README.md'),
+    /homebase is unavailable.*github\.repository with revision and path/,
+  )
+  assert.throws(run('git', 'ls-remote', 'origin'), /homebase is unavailable.*github\.pull_request with action=inspect/)
+  assert.throws(run('xcodebuild', '-version'), /homebase is unavailable.*report it as unverified/)
 })
 
 test('turn instructions name only the limits that apply', (t) => {

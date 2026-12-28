@@ -20,7 +20,7 @@ import { stagedReviewSuite, verifyRepairContract, verifyReviewCases, type Behavi
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
 import { baseReadFailure } from './pr-base-read.ts'
 import { gitFailure } from './pr-git-failure.ts'
-import { confinedText, safeFile } from './sources.ts'
+import { confinedText, editableFileLimit, safeFile } from './sources.ts'
 import { branchPattern, editablePath, environment, ghBin, inspectPath, MissingPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
 import { recordThreadDecision, type WatchThread } from '../apps/watch-threads.ts'
 export { editablePath } from './github-repository.ts'
@@ -91,7 +91,7 @@ export async function applyEdits(repo: string, edits: Row[], reviewed?: Readonly
           )
         })
     } else {
-      const { body } = await confinedText(repo, file).catch(error => {
+      const { body } = await confinedText(repo, file, editableFileLimit).catch(error => {
         if (error instanceof KitError && error.outcome === 'denied')
           throw new ReviewFileDenied(path,'The reviewed path must be a regular file in the checkout.')
         throw error
@@ -720,7 +720,7 @@ export async function pullRequest(
         const blocked = locked.length ? 'Cannot be edited here, so resolve on the branch: '+scrub(JSON.stringify(locked))+'\n' : ''
         if (locked.includes(path))
           throw new ReviewFileDenied(path,'Merge conflict. Unresolved files: '+scrub(JSON.stringify(conflicts))+'. '+blocked.trim())
-        const {body} = await confinedText(work,join(work,path)).catch(handoff)
+        const {body} = await confinedText(work,join(work,path),editableFileLimit).catch(handoff)
         const offset = input.offset ?? 0
         const text = scrub(body)
         const end = Math.min(offset+7000,text.length)

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import type { WorkshopHomeView } from '../runtime/workshop/home'
 import { api } from './api'
+import { SayBox } from './SayBox'
 import { startVisibleRefresh } from './visible-interval'
 
 type Act = Record<string, unknown> & { do: string }
@@ -141,10 +142,10 @@ function Call({
           if (text.trim()) void answer(text.trim())
         }}
       >
-        <input
+        <SayBox
           value={text}
           maxLength={2000}
-          onChange={(event) => setText(event.target.value)}
+          onText={setText}
           aria-label={`Answer ${question.agent} in your own words`}
           placeholder="Or say it your way"
         />
@@ -354,10 +355,10 @@ export function WorkshopHome({
           : 'When an agent gets something wrong, the crew works out why and teaches it a better way.'}
       </p>
       <form className="shop-box shop-ask" onSubmit={send}>
-        <input
+        <SayBox
           value={wrong}
           maxLength={4000}
-          onChange={(event) => setWrong(event.target.value)}
+          onText={setWrong}
           aria-label="What are your agents getting wrong?"
           placeholder="What are your agents getting wrong?"
         />

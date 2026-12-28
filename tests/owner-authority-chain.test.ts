@@ -8,6 +8,8 @@ import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { asksTeammateToHandOn, consultation } from '../runtime/consultation.ts'
 import { chiefMessage, chiefStaff } from '../runtime/command-center.ts'
 import { approvesPlan } from '../runtime/toolkit/owner-chain.ts'
+import { howlBackground, howlClosing } from '../runtime/howl-background.ts'
+import { isWorkshopEngineer } from '../runtime/conversation-profile.ts'
 import { binding, fixture } from './fixtures/workshop-permissions.ts'
 
 type Turn = { task: Row; principal: Principal }
@@ -580,4 +582,106 @@ test('only a clear yes approves a plan', () => {
     'Yes. Don’t send it.',
   ])
     assert.ok(!approvesPlan(text), text)
+})
+
+async function chiefJob(t: TestContext, asked: string, request: string) {
+  const f = fixture(t)
+  const { center, chief, pack } = f
+  center.tx(() => chiefMessage(center, chief.thread, uuid(), asked, { ownerComposer: true, reportAuthorized: true }))
+  const lead = f.claim(center) as Turn
+  const sent = chiefStaff(center, lead.principal, {
+    action: 'dispatch',
+    pack: pack.id,
+    member: f.member(pack, f.worker),
+    request,
+    criteria: 'Return the output.',
+  }) as Row
+  const worker = f.claim(pack, sent.task) as Turn
+  return invoke(pack, worker.principal, 'computer.terminal', echo)
+}
+
+for (const request of [
+  'Fix the settings check. Avoid duplicate repairs and don’t replay uncertain writes.',
+  'Find the cause from authorized read-only evidence, then fix it. No shared settings changes, spending or publication.',
+])
+  test('blocked case: Chief’s wording does not turn a repair into a look: ' + request.slice(0, 40), async (t) => {
+    ok(await chiefJob(t, 'Have Rook fix the settings check.', request))
+  })
+
+test('blocked case: agents’ notes in a Daily Howl order are not the owner’s limits', async (t) => {
+  const notes =
+    '\n\n' + howlBackground + '\n\n- Widgets, Rook: "Read-only check. Nothing was changed; do not edit the lab."'
+  ok(await chiefJob(t, 'Have Rook fix the settings check.' + notes, 'Fix the settings check.'))
+  refused(
+    await chiefJob(
+      t,
+      'Have Rook explain the settings check. Do not change anything.' + notes,
+      'Run the settings check.',
+    ),
+  )
+})
+
+test('a Daily Howl order keeps its command line despite its closing line and a described state', async (t) => {
+  const order = (ask: string) => ask + '\n\n' + howlClosing
+  ok(await chiefJob(t, order('Have Rook fix the settings check.'), 'Fix the settings check.'))
+  ok(
+    await chiefJob(
+      t,
+      order('Have Rook fix the settings check. It may be skipped only when its relay is not installed.'),
+      'Fix the settings check.',
+    ),
+  )
+  refused(await chiefJob(t, order('Have Rook run the settings check. Make no changes.'), 'Run the settings check.'))
+  refused(
+    await chiefJob(
+      t,
+      order('Have Rook run the settings check. If you do not edit files, it is not fixed.'),
+      'Run the settings check.',
+    ),
+  )
+})
+
+for (const request of [
+  'Read-only check, please. Run the settings check.',
+  'Run the settings check and make no changes.',
+  'Run the settings check. Do not modify any files.',
+])
+  test('still refused: commands when Chief limits the whole job: ' + request.slice(-28), async (t) => {
+    refused(await chiefJob(t, 'Have Rook run the settings check.', request))
+  })
+
+test('blocked case: the Workshop’s engineer can ask a teammate about a job the Workshop gave it', async (t) => {
+  const { w, latch, claim, call, pack } = fixture(t)
+  const direct = claim(w, w.message(latch.thread, 'Find and fix Rook’s access friction in Widgets.'))
+  const opened = await call(w, direct.principal, {
+    action: 'repair',
+    pack: pack.id,
+    member: 'Rook',
+    resource: 'pack.query',
+  })
+  ok(opened)
+  const escalated = await call(w, direct.principal, { action: 'escalate', request: 'Reproduced a context denial.' })
+  ok(escalated)
+  const job = claim(w, (escalated.data as Row).escalation.task) as Turn
+  assert.ok(isWorkshopEngineer(w, job.task.owner))
+  const consult = (turn: Turn) => {
+    const mates = w.rows('select id,name from active_agents where id!=?', turn.task.owner) as {
+      id: string
+      name: string
+    }[]
+    return invoke(w, agentPrincipal(w, turn.task as never, turn.principal.run, mates), 'team.consult', {
+      member: 'Latch',
+      focus: 'fact',
+      mode: 'ask',
+      topic: 'Verify the original entry point.',
+    })
+  }
+  ok(await consult(job))
+  const thread = w.agent('Bystander', 'Worker', 'B', binding)
+  const owner = w.one('select owner from threads where id=?', thread).owner
+  const text = 'Verify the original entry point.'
+  w.run("insert into roots(id,objective) values('bystander',?)", text)
+  const task = w.task('bystander', owner, thread, text)
+  w.event(thread, task, 'system', 'text', { text })
+  refused(await consult(claim(w, task) as Turn))
 })

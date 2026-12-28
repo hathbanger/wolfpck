@@ -40,8 +40,8 @@
 .howl-pages > button[aria-current], .howl-pages > button:not([class]) { border: 0; border-bottom: 3px solid transparent; background: none; padding: 6px 0; font-weight: 600; color: var(--howl-soft); }
 .howl-pages > button[aria-current] { border-color: var(--blue); color: var(--ink); }
 .howl-box { display: flex; border: 2px solid var(--ink); background: var(--surface); }
-.command-center.panel .howl .howl-box input { flex: 1; min-width: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: none; color: inherit; padding: 14px 16px; font-size: 17px; }
-.howl-box input::placeholder { color: var(--howl-soft); opacity: 1; }
+.command-center.panel .howl .howl-box textarea { flex: 1; min-width: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: none; color: inherit; padding: 14px 16px; resize: none; field-sizing: content; min-height: 0; max-height: 220px; font: inherit; line-height: 1.45; font-size: 17px; }
+.howl-box textarea::placeholder { color: var(--howl-soft); opacity: 1; }
 .howl-box button { border: 0; background: var(--ink); color: var(--canvas); font-weight: 650; padding: 0 26px; }
 .command-center .howl-box button:disabled { opacity: 1; color: var(--howl-flip-soft); }
 .howl-failed { margin-top: 8px !important; font-weight: 600; }
@@ -101,8 +101,8 @@
 .howl-ask li { padding: 12px 0; border-top: 1px solid var(--howl-flip-line); }
 .howl-ask li :is(b, span) { display: block; }
 .howl-reply { display: flex; margin: 10px 0 6px; border: 1.5px solid var(--howl-flip-soft); }
-.command-center.panel .howl .howl-reply input { flex: 1; min-width: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: none; color: inherit; padding: 8px 11px; }
-.howl-reply input::placeholder { color: var(--howl-flip-soft); opacity: 1; }
+.command-center.panel .howl .howl-reply textarea { flex: 1; min-width: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: none; color: inherit; padding: 8px 11px; resize: none; field-sizing: content; min-height: 0; max-height: 220px; font: inherit; line-height: 1.45; }
+.howl-reply textarea::placeholder { color: var(--howl-flip-soft); opacity: 1; }
 .howl-reply button { border: 0; }
 
 .howl-trouble, .howl-packs, .howl-spenders { border-top: 4px solid var(--ink); margin-top: 32px; padding-top: 14px; }

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Pack } from './store.ts'
+import { homebaseUnavailable } from './toolkit/assignment-limits.ts'
 import { catalog, isCoreTool } from './toolkit/contracts.ts'
 import { missingPathReason } from './toolkit/github-repository.ts'
 
@@ -82,7 +83,7 @@ export const refusalReasons = [
   'A newer run owns this task. Use its current tool session.',
   'Workspace editing is disabled for this assignment. Unrestricted Terminal commands could write to the homebase. Use computer.run for a read-only workspace check, or have the owner restore the workspace.edit grant.',
   'Workspace write permission was revoked.',
-  'The live homebase is unavailable to this assignment. Use location=inputs with approved indexed files or stdin.',
+  homebaseUnavailable,
   'Use source and revision-pinned files together in the temporary directory.',
 ]
 
@@ -99,6 +100,7 @@ const listedFields = (tool: string, field: string) => {
 }
 const fixedReason = (detail: string, tool: string) => {
   if (reasons.has(detail)) return detail
+  if (detail.startsWith(homebaseUnavailable)) return homebaseUnavailable
   // The suggested paths name files, so only the fixed part is printed.
   if (detail.startsWith(missingPathReason + ' ')) return missingPathReason
   // A shared room must not learn which kind of private wording stopped a handoff.

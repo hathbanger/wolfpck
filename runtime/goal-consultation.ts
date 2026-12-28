@@ -1,3 +1,4 @@
+import { isWorkshopEngineer } from './conversation-profile.ts'
 import { createHash } from 'node:crypto'
 import { inheritAccess } from './toolkit/access.ts'
 import { rememberSources, sourcesFor } from './source-context.ts'
@@ -322,7 +323,8 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
     where s.id=? and s.thread=? and t.root=? and t.owner=? and t.state='running' and t.parent is null
     and h.peer is null and (?=1 or not exists(select 1 from groups where id=h.id))
     and ((e.task=coalesce(?,t.id) and e.author='owner' and json_extract(e.body,'$.text')=t.input and json_extract(e.body,'$.workingRequest') is null)
-      or (e.author='system' and e.id=?))
+      or (e.author='system' and e.id=?)
+      or (?=1 and e.author='system' and e.task=t.id and json_extract(e.body,'$.text')=t.input))
     and (?=0 or (not exists(select 1 from hidden_messages where event=e.id) and not context_expired(e.task)
       and not exists(select 1 from conversation_instructions where task in (select value from json_each(?)))))
     and not exists(select 1 from consultations c where c.continuation=t.id and (
@@ -339,6 +341,8 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
     groupMembers ? 1 : 0,
     origin,
     chief?.event ?? null,
+    // The Workshop writes its engineer's jobs itself, so no owner message starts them.
+    !groupMembers && isWorkshopEngineer(p, c.member) ? 1 : 0,
     chain.length > 1 ? 1 : 0,
     JSON.stringify(chain),
   )[0]
@@ -347,6 +351,7 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
       'denied',
       'This handoff needs the original owner request and any current teammate reply must arrive first.', undefined, 'owner-turn-required',
     )
+  task.workshopJob = !chief && p.rows("select 1 from events where id=? and author='system'", task.request).length > 0
   if (chain.length) task.chain = chain
   return task
 }
@@ -413,17 +418,26 @@ function scheduledModelEvaluationTurn(p:Pack,c:Principal,args:Row):Row|undefined
     where s.id=? and s.thread=? and t.root=? and t.owner=? and t.state='running' and t.parent is null`,c.run,c.session,c.root,c.member)[0]
   const origin=task && scheduledModelEvaluationOrigin(p,task.id)
   if (!origin) return
-  const second=args.additional?.[0]
-  const topFields=['member','focus','topic','success','tier','mode','additional']
-  const childFields=['member','focus','topic','success','tier']
-  const validFields=(value:Row,allowed:string[])=>Object.keys(value).every(key=>value[key]===undefined || allowed.includes(key))
-  if (!second || args.additional.length!==1 || args.mode && args.mode!=='ask' ||
-      !validFields(args,topFields) || !validFields(second,childFields) ||
-      args.focus!=='fact' || second.focus!=='fact' || args.tier!=='standard' || second.tier!=='standard' ||
-      !args.member || !second.member || !args.topic || args.topic!==second.topic || args.success!==second.success ||
-      args.topic.length>2000 || !consultationBrief(args.topic,task.name) ||
-      (args.success && !consultationBrief(args.success,task.name)))
-    throw new KitError('denied','Use one matched, sanitized fact question with the same topic and success criteria for two named workers, both tier=standard and mode=ask.')
+  if (args.additional?.length!==1)
+    throw new KitError('denied','A comparison sends one question to two workers in a single call. Put the second worker in additional.')
+  const second=args.additional[0]
+  if (args.mode && args.mode!=='ask') throw new KitError('denied','Use mode=ask, so the comparison waits for both replies.')
+  for (const [field,only] of [['focus','fact'],['tier','standard']])
+    if ([args[field],second[field]].some(value=>value!==undefined && value!==only))
+      throw new KitError('denied',`Use ${field}=${only} for both workers.`)
+  // Both workers get the same question. Anything else on the call would make the trial uneven, so it is not sent.
+  for (const [value,allowed] of [[args,['member','focus','topic','success','tier','mode','additional']],[second,['member']]] as [Row,string[]][])
+    for (const key of Object.keys(value)) if (!allowed.includes(key)) {
+      if (value===second && ['topic','success'].includes(key) && value[key]!==undefined && value[key]!==args[key])
+        throw new KitError('denied',`Both workers need the same ${key}. Send it once and leave it out of additional.`)
+      delete value[key]
+    }
+  Object.assign(args,{focus:'fact',tier:'standard'})
+  Object.assign(second,{focus:'fact',tier:'standard',topic:args.topic,...(args.success!==undefined && {success:args.success})})
+  const unsafe=[args.topic,args.success].some(text=>text && ['transcript','credential'].includes(consultationBlock(text,task.name) ?? ''))
+  if (!args.member || !second.member || !args.topic) throw new KitError('denied','Name both workers and give the question in topic.')
+  if (args.topic.length>2000) throw new KitError('denied',`The question is ${args.topic.length} characters. Shorten it to 2,000 or fewer.`)
+  if (unsafe) throw new KitError('denied','The question refers to a private conversation or holds a credential. Use supplied facts only.')
   if (p.rows('select 1 from tasks where parent=?',task.id).length)
     throw new KitError('limited','This scheduled occurrence already dispatched its comparison. Use the receiving results.')
   return {...task,scheduledOrigin:origin,scheduledModelEvaluation:true,replyIds:'[]'}
@@ -705,7 +719,7 @@ export function prepareConsultation(
     throw new KitError('denied', 'Use recipient perspective for a fact or recommendation in an owner conversation.', undefined, 'request-context')
   const brief = dependency || build
     ? task.input
-    : chief?.brief ?? (task.scheduledModelEvaluation ? task.input : consultationBrief(task.input, task.name))
+    : chief?.brief ?? (task.scheduledModelEvaluation || task.workshopJob ? task.input : consultationBrief(task.input, task.name))
   if (!brief)
     throw new KitError('denied', 'This turn cannot start another consultation.', undefined, 'request-context')
   // Only authenticated operator work originates in this ledger. A room post,

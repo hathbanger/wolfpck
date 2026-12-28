@@ -37,7 +37,7 @@ export const missingPathReason = 'This path does not exist at the selected revis
 /** Names in the last folder that exists, so a wrong path comes back with a path that works. */
 export class MissingPath extends KitError {
   readonly near: string
-  constructor(folder: string, wanted: string, names: string[]) {
+  constructor(folder: string, wanted: string, names: string[], elsewhere: string[] = []) {
     const stem = wanted.toLowerCase()
     const close = names
       .map((name) => {
@@ -50,7 +50,9 @@ export class MissingPath extends KitError {
       .sort((a, b) => a.distance - b.distance || a.name.localeCompare(b.name))
       .slice(0, 3)
       .map(({ name }) => (folder ? folder + '/' : '') + name)
-    const near = close.length
+    const near = elsewhere.length
+      ? ' Same name elsewhere: ' + elsewhere.slice(0, 3).join(', ') + '.'
+      : close.length
       ? ' Closest paths: ' + close.join(', ') + '.'
       : ' List ' + (folder || 'the top folder') + ' to see what is there.'
     super('failed', missingPathReason + near)
@@ -344,6 +346,22 @@ function readableNames(entries: Row[], folder: string) {
   return names
 }
 
+// Agents often know a file's name but guess its folder.
+async function sameNameElsewhere(api: ReadApi, revision: string, components: string[], signal: AbortSignal) {
+  const wanted = components.at(-1)!
+  if (components.length < 2 || !wanted.includes('.') || /^(?:index|readme|package|page|route)\./i.test(wanted)) return []
+  try {
+    const { tree } = await api('git/trees/' + revision + '?recursive=1')
+    const shared = (name: string) => name.split('/').filter((part) => components.includes(part)).length
+    return readableNames(tree, '')
+      .filter((name) => name.endsWith('/' + wanted) || name === wanted)
+      .sort((a, b) => shared(b) - shared(a) || a.localeCompare(b))
+  } catch {
+    signal.throwIfAborted()
+    return []
+  }
+}
+
 export async function inspectPath(
   api: ReadApi,
   revision: string,
@@ -379,7 +397,8 @@ export async function inspectPath(
     if (!entry || !oid.test(entry.sha)) {
       const folder = components.slice(0, index).join('/')
       const start = folder ? folder.length + 1 : 0
-      throw new MissingPath(folder, components[index], readableNames(tree.tree, folder).map((name) => name.slice(start)))
+      const names = readableNames(tree.tree, folder).map((name) => name.slice(start))
+      throw new MissingPath(folder, components[index], names, await sameNameElsewhere(api, revision, components, signal))
     }
     sha = entry.sha
     if (entry.type === 'tree' && entry.mode === '040000') continue

@@ -31,7 +31,8 @@ function redactCredentials(s: string, preserveLines: boolean) {
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, redact)
     .replace(bearer, redact)
     .replace(
-      /(["']?[\w-]*(?:password|secret|api[_-]?key|access[_-]?token|credential|authorization)["']?\s*[:=]\s*)(["'][^"'\n]+["']|[^,\s;]+)/gi,
+      // Starting only where a word starts keeps this linear on a long unbroken string, such as encoded image data.
+      /(["']?(?<![\w-])[\w-]*(?:password|secret|api[_-]?key|access[_-]?token|credential|authorization)["']?\s*[:=]\s*)(["'][^"'\n]+["']|[^,\s;]+)/gi,
       (match, name: string, _value: string, at: number, text: string) =>
         /authorization["']?\s*[:=]\s*$/i.test(name) && emptyAuthorization.test(text.slice(at + name.length, at + name.length + 400))
           ? match

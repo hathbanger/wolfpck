@@ -3,6 +3,8 @@ import { hasWorkspaceSession, KitError, sessionAllows, type Principal, type Row 
 // Wording for assignments whose host checks refuse part of what a tool generally offers.
 // Nothing here grants or removes access: checkHostAction and checkCommandSource decide every call.
 
+export const homebaseUnavailable =
+  'The live homebase is unavailable to this assignment. Use location=inputs with approved indexed files or stdin.'
 const inputsRoute = 'location=inputs with source and revision-pinned files, or stdin'
 const edits =
   'Each edit replaces one unique before string, or creates a new file when before is empty. Supply test file paths in tests.'

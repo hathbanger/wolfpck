@@ -7,7 +7,7 @@ import * as prettier from 'prettier-runtime'
 import ignore from 'ignore'
 import { parse as parseYaml } from 'yaml'
 import { editablePath } from './github-repository.ts'
-import { confinedText, safeFile, safeJson } from './sources.ts'
+import { confinedText, editableFileLimit, safeFile, safeJson } from './sources.ts'
 import { KitError, scrub, type Row } from './contracts.ts'
 
 const unsupported = (reason: string) => new KitError('setup_required', reason)
@@ -125,7 +125,7 @@ async function formatPaths(work: string, paths: string[], signal: AbortSignal, h
   for (const path of included) {
     signal.throwIfAborted()
     const file = join(work,path)
-    const {body:raw} = await confinedText(work,file)
+    const {body:raw} = await confinedText(work,file,editableFileLimit)
     if (raw!==scrub(raw)) {
       if (!automatic) throw new KitError('denied',path+' contains protected material and cannot be rewritten.')
       deferred.push(path)

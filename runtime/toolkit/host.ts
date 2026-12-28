@@ -45,7 +45,7 @@ import { retireSerena } from './coding/serena.ts'
 import { decideEdit } from './coding/edits.ts'
 import { stopChatRoutine } from '../chat-routines.ts'
 import { assignedReviewInput,checkIssueUpdateScope } from './issue-update.ts'
-import { checkHandoffHomebase, scopedDescription } from './assignment-limits.ts'
+import { checkHandoffHomebase, homebaseUnavailable, scopedDescription } from './assignment-limits.ts'
 import { checkProjectDirectoryScope,projectDirectory,type RepositoryProvider } from './github-repository.ts'
 import { commandSetupError } from './computer.ts'
 import { describeInputError } from './input-errors.ts'
@@ -1124,6 +1124,14 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
     throw new KitError('failed','Attach desktop evidence when opening a new PR in the homebase repository.')
 }
 
+function homebaseRoute(a: Row) {
+  const args: string[] = Array.isArray(a.args) ? a.args.map(String) : []
+  if (a.command !== 'git') return ' If the check needs this Mac or the homebase itself, report it as unverified and say that an owner chat assignment can run it.'
+  if (args[0] === 'grep') return ' To search code, use knowledge.search. To read a file at an exact commit, use github.repository with revision and path.'
+  if (['show','cat-file','ls-tree'].includes(args[0])) return ' To read a file or folder at an exact commit, use github.repository with revision and path.'
+  return ' For branch heads, commits and pull request changes, use github.repository or github.pull_request with action=inspect.'
+}
+
 export function checkCommandSource(p: Pack,c: Principal,t: ToolId,a: Row) {
   const patch = t === 'workspace.edit'
   if (patch) access(p,c,'computer.run')
@@ -1137,7 +1145,7 @@ export function checkCommandSource(p: Pack,c: Principal,t: ToolId,a: Row) {
     (!a.location && !pinned && direct && !!storedWorkspace(p).homebase)
   if (!useWorkspace && !pinned) return {useWorkspace,source:undefined}
   if (useWorkspace && !direct)
-    throw new KitError('denied','The live homebase is unavailable to this assignment. Use location=inputs with approved indexed files or stdin.','context')
+    throw new KitError('denied',homebaseUnavailable + homebaseRoute(a),'context')
   access(p,c,'source.read')
   const source = useWorkspace ? homeSource(p,c) : getSource(p,c,a.source,true)
   if (source.kind !== 'disk') deny()

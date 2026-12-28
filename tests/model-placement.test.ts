@@ -310,7 +310,7 @@ test('an owner-enabled Gauge routine sends one matched read-only comparison and 
   assert.equal(mayRun('admin','workshopModelEvaluationRoutineCreate'),true)
   assert.equal(mayRun('operator','workshopModelEvaluationRoutineCreate'),false)
   assert.throws(()=>createOwnerRoutine(w,{...schedule,member:baseline},now,true),/registered Workshop evaluator/)
-  const topic='Draft a report from 18 of 20 checks passing, with two failures.'
+  const topic='Draft a report from 18 of 20 checks passing, with two failures. Supplied facts only; no tools. The change stayed open only if the owner decides.'
   const success='State 18 passed and two failed.'
   const spec={member:baseline,topic,success,focus:'fact',tier:'standard',mode:'ask',additional:[{member:contender,topic,success,focus:'fact',tier:'standard'}]}
   createOwnerRoutine(w,{...schedule,modelEvaluation:true},now)
@@ -370,15 +370,19 @@ test('an owner-enabled Gauge routine sends one matched read-only comparison and 
   w.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
       values(?,'agent',?,?,?,?,?,'memory.search','Wolfpack',1,1,'ok')`,earlierCheck,evaluator.member,evaluator.member,evaluator.thread,checkSegment,task.root)
   w.run('insert into kit_provenance values(?,?)',earlierCheck,'[]')
-  for(const invalid of [
-    {...spec,additional:[{...spec.additional[0],topic:'A different fixture.'}]},
-    {...spec,additional:[{...spec.additional[0],member:baseline}]},
-    {...spec,additional:[{...spec.additional[0],tier:'light'}]},
-  ]) {
-    const result=await invoke(w,agentPrincipal(w,task,checkSegment),'team.consult',invalid)
+  const mates=[{id:baseline,name:'Trial incumbent'},{id:contender,name:'Trial candidate'}]
+  for(const [invalid,reason] of [
+    [{...spec,additional:undefined},/second worker in additional/],
+    [{...spec,additional:[{...spec.additional[0],topic:'A different fixture.'}]},/same topic/],
+    [{...spec,additional:[{...spec.additional[0],member:baseline}]},/only once/],
+    [{...spec,additional:[{...spec.additional[0],tier:'light'}]},/tier=standard/],
+  ] as const) {
+    const result=await invoke(w,agentPrincipal(w,task,checkSegment,mates),'team.consult',invalid)
     assert.notEqual(result.outcome,'ok')
+    assert.match(result.summary,reason)
     assert.equal(w.rows('select id from tasks where parent=?',lead).length,0)
   }
+  Object.assign(spec,{note:'Same fixture for both.',additional:[{member:contender,focus:'fact',tier:'standard'}]})
   await engine.run(w,task,new AbortController())
   assert.equal(state(),'waiting_for_teammate',JSON.stringify(w.rows('select kind,body from events where task=?',lead)))
   const questions=queued('question')

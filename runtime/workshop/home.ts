@@ -5,12 +5,12 @@ import { scrub } from '../credential-redaction.ts'
 import {
   type HowlItem,
   groupQuestions,
-  howlClosing,
   howlWords,
   mergedPullRequests,
   packActions,
   trackHowlAction,
 } from '../daily-howl.ts'
+import { howlClosing } from '../howl-background.ts'
 import { helperTurn } from '../helper-turn.ts'
 import type { Pack } from '../store.ts'
 import { awakeNow } from '../awake-clock.ts'

@@ -68,3 +68,11 @@ test('an edit away from protected text applies, and one that would expose it doe
     await rm(work, { recursive: true, force: true })
   }
 })
+
+test('a long unbroken string is checked quickly and a credential after it is still hidden', () => {
+  const started = performance.now()
+  const text = scrub('x'.repeat(1_000_000) + ' api_key=hunter2hunter2')
+  assert.ok(performance.now() - started < 2000)
+  assert.ok(text.endsWith(' api_key=[redacted]'))
+  assert.ok(scrub('x'.repeat(5000) + '_secret: hunter2').endsWith('_secret: [redacted]'))
+})
