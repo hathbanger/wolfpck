@@ -93,7 +93,7 @@ export function editablePath(path: string, reviewed?: ReadonlySet<string>) {
   )
     throw new ReviewFileDenied(
       path,
-      'Choose a regular project source, test, or documentation path.',
+      'Choose a regular project source, test, or documentation path. Use a repository-relative path. If the intended file is restricted, leave it unchanged and report the blocked edit.',
     )
   return path
 }
@@ -233,7 +233,7 @@ function readablePath(path: string, kind: 'file' | 'tree' | 'any') {
     // A credential or secret name, on the file or a folder above it, is readable only as source code.
     (kind === 'file' && parts.some(part => sensitiveName.test(part)) && !codeFile.test(parts[last]))
   if (refused)
-    throw new ReviewFileDenied(path, 'Choose a regular project source, test, or documentation path.')
+    throw new ReviewFileDenied(path, 'Choose a regular project source, test, or documentation path. List the nearest readable parent to check the repository-relative name. If the file is restricted, report the missing read.')
   return path
 }
 const textLimit = 256 * 1024

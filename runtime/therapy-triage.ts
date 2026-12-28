@@ -22,7 +22,7 @@ function signal(tool: string | null, reason: unknown): Signal {
     (kind === 'permission' || kind === 'context') &&
     ((tool === 'team.consult' && detail.startsWith('Quote an exact passage from the assignment')) ||
       (tool?.startsWith('github.') &&
-        (detail === 'Choose a regular project source, test, or documentation path.' ||
+        (detail.startsWith('Choose a regular project source, test, or documentation path.') ||
           detail === 'Use the exact pull request assigned to this watch.')))
   )
     return 'tool_contract'

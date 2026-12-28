@@ -193,3 +193,11 @@ test('what was refused today ranks above a larger count that has stopped', async
     ],
   )
 })
+
+test('a restricted path refusal with advice counts as the fixed reason', async (t) => {
+  const s = pack(t)
+  const reason = 'Choose a regular project source, test, or documentation path.'
+  s.record(reason, { outcome: 'denied' })
+  s.record(reason + ' If the file is restricted, report the missing read. /Users/private/name', { outcome: 'denied' })
+  assert.deepEqual(await items(s.p), [{ tool: 'github.repository', reason, times: 2, lastDay: 2, jobs: 1 }])
+})

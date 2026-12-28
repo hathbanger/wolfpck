@@ -13,6 +13,8 @@ const quote = 'Quote an exact passage from the assignment this teammate can acce
 export const sharingDenial =
   'The current request cannot be shared with a teammate. Continue directly within its scope, or ask for a new shareable instruction if a handoff is essential.'
 
+const restrictedPath = 'Choose a regular project source, test, or documentation path.'
+
 export const refusalReasons = [
   'Access is unavailable for this membership.',
   'This workspace changed. Reindex the source and retry.',
@@ -62,7 +64,7 @@ export const refusalReasons = [
   'Inspect, diff, comment or resolve a thread on the assigned pull request.',
   'Remove protected credential material from the tool input.',
   // Proof, watches and reads
-  'Choose a regular project source, test, or documentation path.',
+  restrictedPath,
   'GitHub could not find this resource with the signed-in account. Check the repository, branch or workflow ID.',
   missingPathReason,
   'The base changed or its revision is missing. Inspect the base and reapply the edits.',
@@ -104,6 +106,7 @@ const fixedReason = (detail: string, tool: string) => {
   if (detail.startsWith(homebaseUnavailable)) return homebaseUnavailable
   // The suggested paths name files, so only the fixed part is printed.
   if (detail.startsWith(missingPathReason + ' ')) return missingPathReason
+  if (detail.startsWith(restrictedPath + ' ')) return restrictedPath
   // A shared room must not learn which kind of private wording stopped a handoff.
   if (detail.startsWith(sharingDenial + ' Blocked by: ')) return sharingDenial
   const input = detail.match(/^Correct [\w.]+ input \((\w*)(?:\[\d+\]\.(\w+))?/)
