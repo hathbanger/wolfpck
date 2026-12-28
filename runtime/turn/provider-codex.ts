@@ -186,6 +186,7 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
         reconcileSources(p)
         for (const ref of [...inherited, ...(prior ? priorSources : []), ...refreshed]) {
           if (editing && ref.id === document?.id) continue
+          if (ref.id.startsWith('memory/')) continue
           if (
             !p.rows(
               'select 1 from knowledge_docs where active=1 and id=? and head=? and name=?',

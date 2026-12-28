@@ -315,6 +315,51 @@ for (const change of ['unchanged', 'edit', 'delete', 'restrict'] as const) {
   })
 }
 
+for (const revoked of [false, true]) {
+  test(`a resumed Codex session with recalled notes ${revoked ? 'stops when access is revoked' : 'keeps working'}`, async (t) => {
+    const f = await fixture(t)
+    f.p.applySwitch(
+      f.p.one('select * from threads where id=?', f.threads.Ada),
+      JSON.stringify({ provider: 'codex-account', model: 'fixture' }),
+    )
+    const resumed: (string | undefined)[] = []
+    let beforeReserve: (() => Promise<unknown>) | undefined
+    const engine = new Engine(
+      new Set([f.p]),
+      async () => {
+        throw Error('Unexpected broker call')
+      },
+      undefined,
+      {
+        available: () => true,
+        turn: async (input) => {
+          resumed.push(input.prior)
+          const id = input.prior ?? randomUUID()
+          await beforeReserve?.()
+          input.reserve()
+          input.opened(id)
+          return { id, text: 'Done.', draft: undefined, usage: undefined, context: undefined, rateLimits: undefined }
+        },
+      },
+    )
+    const run = async (input: string) => {
+      const task = f.start(f.threads.Ada, input)
+      await engine.run(f.p, task, new AbortController())
+      const segment = f.p.rows('select id from segments where task=?', task.id)[0]?.id
+      return { state: f.p.one('select state from tasks where id=?', task.id).state, segment }
+    }
+    const first = await run('glacier')
+    assert.equal(first.state, 'completed')
+    assert.ok(f.p.rows("select 1 from source_context where context=? and doc like 'memory/%'", first.segment).length)
+    if (revoked)
+      beforeReserve = () =>
+        toolkitCommand(f.p, 'toolkitAccess', { member: f.ada, resource: 'memory.search', enabled: false })
+    const next = await run('glacier again')
+    assert.ok(resumed[1], 'the second turn resumes the first session')
+    assert.equal(next.state === 'completed', !revoked)
+  })
+}
+
 for (const change of ['self edit', 'teammate edit', 'operator note', 'permission revoked'] as const) {
   test(`in-flight recall after ${change}: permissions still apply and stale history is not reused`, async (t) => {
     const f = await fixture(t)
