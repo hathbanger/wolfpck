@@ -18,7 +18,7 @@ import { registeredModelEvaluator, recordModelEvaluation } from '../runtime/work
 import { installModelAdvisor } from '../runtime/workshop/model-advisor.ts'
 import { publishNativeLiveMessage } from '../runtime/live-messages.ts'
 import { briefRenderings, workBriefSource } from '../runtime/work-brief.ts'
-import { setupCommandCenter } from '../runtime/command-center.ts'
+import { chiefMessage, setupCommandCenter } from '../runtime/command-center.ts'
 import { sentryRoutine, githubRoutine } from '../runtime/routine-kinds.ts'
 
 const profile = mkdtempSync(join(tmpdir(),'wolfpack-command-center-desktop-'))
@@ -71,6 +71,20 @@ command.run("insert into howl_actions(id,kind,label,title,pack,thread,task,creat
 for (const [title,result] of [['Publish the notes','Not done: an old attempt failed.'],['Publish the notes','Not done: GitHub refused the change.'],['Fix the preview','Not done: [the preview](https://github.com/acme/app/pull/45) stops between commands.']])
   command.run("insert into howl_actions(id,kind,label,title,pack,thread,task,created,state,result,finished,notified) values(?,'story','Get it fixed',?,?,?,?,?,'stuck',?,?,'stuck')",
     randomUUID(),title,commandCenterPack,chief,randomUUID(),now-60_000,result,now-60_000)
+const quietSince = now-40*60_000
+const quietThread = target.pack.agent('Tess','Checks installers','T',{provider:'ollama',model:'fixture'})
+const quietJob = target.pack.message(quietThread,'Check the digest')
+const quietKey = randomUUID()
+command.tx(()=>chiefMessage(command,chief,quietKey,'Check the installer digest',{ownerComposer:true}))
+const quietLead = command.one('select result from commands where id=?',quietKey).result
+command.run("update tasks set state='completed' where id=?",quietLead)
+command.run('update events set at=? where task=?',quietSince,quietLead)
+target.pack.run('update events set at=? where task=?',quietSince,quietJob)
+command.run('insert into chief_assignments(id,lead,pack,member,thread,request,criteria,created) values(?,?,?,?,?,?,?,?)',
+  target.pack.one('select root from tasks where id=?',quietJob).root,quietLead,target.pack.id,
+  target.pack.one('select owner from threads where id=?',quietThread).owner,quietThread,'Check the digest','It matches',quietSince)
+command.run("insert into howl_actions(id,kind,label,title,pack,thread,task,created) values(?,'story','Double-check it','Check the installer digest',?,?,?,?)",
+  randomUUID(),commandCenterPack,chief,quietLead,quietSince)
 const workshop=createWorkshop(join(profile,'packs'),packs,developmentCheckout)
 workshop.run('update pack set paused=1')
 installReviews(workshop)
@@ -239,6 +253,10 @@ try {
   await following.click()
   const tracker = center.getByRole('region',{name:'Tracker'})
   await expect(tracker.getByRole('region',{name:'On it'}).getByRole('heading',{name:'Which release is next?'})).toBeVisible()
+  const quiet = tracker.getByRole('region',{name:'On it'}).getByRole('listitem').filter({hasText:'Check the installer digest'})
+  await expect(quiet.locator('[aria-current=step]')).toHaveText('Sent')
+  await expect(quiet).toContainText('Acme CLI is paused.')
+  await expect(quiet).toContainText('Tess hasn’t started yet.')
   const failed = tracker.getByRole('region',{name:'Couldn’t finish'})
   await expect(failed.getByRole('button',{name:'The preview',exact:true})).toBeVisible()
   await failed.getByRole('button',{name:'Clear Publish the notes'}).click()

@@ -33,6 +33,7 @@ import { dispatchAutonomy } from './workshop/autonomy.ts'
 import { syncImpactReports } from './workshop/impact-reports.ts'
 import { syncOwnerHandoffs } from './workshop/owner-handoffs.ts'
 import { WorkshopWords } from './workshop/home.ts'
+import { SettledQuestions } from './settled-questions.ts'
 import { DailyHowl, settleHowlActions, type HowlNotice } from './daily-howl.ts'
 import { howlMoney } from './commands/global.ts'
 import { resumeUnblockedJobs } from './workshop/permissions-cases.ts'
@@ -734,6 +735,8 @@ const summaryTimer = setInterval(() => {
 let nextLeadershipReportSync = 0
 const howl = new DailyHowl()
 let nextHowl = 0
+const settledQuestions = new SettledQuestions()
+let nextSettled = 0
 const workshopWords = new WorkshopWords()
 function runDailyHowl(center: Pack) {
   const chief = chiefChat(center)
@@ -757,6 +760,11 @@ const indexTimer = setInterval(() => {
   }
   try { if (workshop) syncWorkshopJobs(workshop) }
   catch (error) { console.error('Workshop agent jobs:', error instanceof Error ? error.message : 'unexpected error') }
+  if (Date.now() >= nextSettled) {
+    nextSettled = Date.now() + 60_000
+    void settledQuestions.refresh(packs)
+      .catch(error=>console.error('Settled questions:',error instanceof Error ? error.message : 'unexpected error'))
+  }
   try { syncAlphaReceipts(packs) }
   catch (error) { console.error('Pack handoff receipts:', error instanceof Error ? error.message : 'unexpected error') }
   if (commandCenter) {

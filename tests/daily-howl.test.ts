@@ -753,3 +753,91 @@ test('a permission notice under Chief’s name is not taken for Chief’s answer
     { state: 'waiting', result: 'Nova is checking the docs.' },
   )
 })
+
+test('a tracked job says how far it is, and what holds it up once it goes quiet', async (t) => {
+  const f = fixture(t)
+  await howlAct(f.center, { do: 'ask', text: 'Fix the till' }, randomUUID(), [], [], f.run)
+  const row = async (later = 0) =>
+    dailyHowlView(f.center, f.packs, await f.items(), [], Date.now() + later).actions.find(
+      (action) => action.title === 'Fix the till',
+    )!
+  assert.deepEqual([(await row()).stage, (await row()).quiet], ['sent', null])
+  const lead = f.center.one("select task from howl_actions where title='Fix the till'").task
+  const first = f.pack.message(f.thread, 'Sweep the floor')
+  const work = f.pack.message(f.thread, 'Fix the till')
+  f.pack.run("update tasks set state='running',started=? where id=?", Date.now(), first)
+  f.center.run("update tasks set state='completed' where id=?", lead)
+  f.center.run(
+    'insert into chief_assignments(id,lead,pack,member,thread,request,criteria,created) values(?,?,?,?,?,?,?,?)',
+    f.pack.one('select root from tasks where id=?', work).root,
+    lead,
+    f.pack.id,
+    f.member,
+    f.thread,
+    'Fix it',
+    'It prints',
+    Date.now(),
+  )
+  assert.equal((await row()).stage, 'sent')
+  const queued = (await row(20 * minute)).quiet
+  assert.deepEqual([queued?.who, queued?.held], ['Nova', '1 job is ahead of it.'])
+  f.pack.run("update tasks set state='completed' where id=?", first)
+  f.pack.run("update tasks set state='running',started=? where id=?", Date.now(), work)
+  assert.deepEqual([(await row()).stage, (await row()).quiet], ['working', null])
+  f.pack.run('update pack set paused=1')
+  assert.equal((await row(20 * minute)).quiet?.held, 'Acme is paused.')
+  f.pack.run('update pack set paused=0')
+  f.pack.run("update tasks set state='completed' where id=?", work)
+  assert.equal((await row()).stage, 'checking')
+  assert.equal((await row(20 * minute)).quiet?.who, 'Chief')
+})
+
+test('a card that stopped on a pull request says when it has merged since', async (t) => {
+  const f = fixture(t)
+  const work = f.pack.message(f.thread, 'Land it')
+  f.pack.event(f.thread, work, f.member, 'text', {
+    text: 'Not done: https://github.com/a/b/pull/7 still needs a review.',
+  })
+  f.pack.run("update tasks set state='completed' where id=?", work)
+  const track = (key: string) =>
+    trackHowlAction(
+      f.center,
+      {
+        key,
+        kind: 'fix',
+        label: 'Fix it',
+        title: 'Land it',
+        pack: f.pack.id,
+        thread: f.thread,
+        task: work,
+        source: '',
+      },
+      1,
+    )
+  const key = randomUUID()
+  track(key)
+  f.center.run('update howl_actions set created=? where id=?', Date.now() - minute, key)
+  const result = () => {
+    settleHowlActions(f.center, f.packs)
+    return f.center.one('select state,result from howl_actions where id=?', key)
+  }
+  assert.equal(result().state, 'stuck')
+  assert.doesNotMatch(result().result, /since this reply/)
+  const merged = (checked: number) => {
+    f.pack.run('delete from github_watches')
+    f.pack.run(
+      `insert into github_watches(id,member,thread,repository,number,url,status,snapshot,checked,next_at,resources)
+      values(?,?,?,'a/b',7,'https://github.com/a/b/pull/7','finished','{"state":"MERGED"}',?,0,'[]')`,
+      randomUUID(),
+      f.member,
+      f.thread,
+      checked,
+    )
+  }
+  merged(Date.now() - 2 * minute)
+  assert.doesNotMatch(result().result, /since this reply/, 'it had already merged when the agent wrote this')
+  merged(Date.now() + minute)
+  assert.match(result().result, /^#7 has merged since this reply\./)
+  assert.equal(result().state, 'stuck', 'a merge alone does not prove the job is finished')
+  assert.equal(result().result.match(/since this reply/g)?.length, 1)
+})

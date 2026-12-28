@@ -307,6 +307,14 @@ function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openC
         {action.label}, {ago(action.at)}
         {tries > 1 ? `, asked ${tries} times` : ''}
       </small>
+      {action.stage && <Stages stage={action.stage} />}
+      {action.quiet && (
+        <p className="howl-quiet">
+          <strong>Nothing new for {ago(action.quiet.at).replace(' ago', '')}.</strong>
+          {!steps.some((step) => step.busy) && ` ${action.quiet.who} has it.`}
+          {action.quiet.held && ' ' + action.quiet.held}
+        </p>
+      )}
       {action.result && action.state !== 'working' && <Told text={action.result} open={open} />}
       {action.note && <p className="howl-step">{action.note}</p>}
       {steps.map((step) => (
@@ -314,8 +322,8 @@ function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openC
           <button type="button" className="howl-link" onClick={() => openChat(step)}>
             {step.who}
           </button>{' '}
-          {step.does}
-          {step.busy && step.at > 0 ? `, last heard from ${ago(step.at)}` : ''}.
+          {action.quiet && step.state === 'queued' ? 'hasn’t started yet' : step.does}
+          {step.busy && step.at > 0 && !action.quiet ? `, last heard from ${ago(step.at)}` : ''}.
           {step.said && <p>“{plainText(step.said)}”</p>}
         </div>
       ))}
@@ -357,6 +365,25 @@ function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openC
       </div>
       <Failure desk={desk} id={action.id} />
     </li>
+  )
+}
+
+const stages = [
+  ['sent', 'Sent'],
+  ['working', 'Working'],
+  ['checking', 'Checking'],
+  ['done', 'Done'],
+] as const
+function Stages({ stage }: { stage: string }) {
+  const now = stages.findIndex(([id]) => id === stage)
+  return (
+    <ol className="howl-stages" aria-label="Progress">
+      {stages.map(([id, name], index) => (
+        <li key={id} data-past={index < now || undefined} aria-current={index === now ? 'step' : undefined}>
+          {name}
+        </li>
+      ))}
+    </ol>
   )
 }
 

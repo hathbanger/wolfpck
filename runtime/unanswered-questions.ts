@@ -43,11 +43,11 @@ export function wentUnanswered(p: Pack, task: string) {
   )
 }
 
-// A question must not hold work forever. Once its window passes, withdraw it and
-// let the agent finish without the answer. This never counts as consent.
-export function settleUnansweredQuestions(p: Pack, now = Date.now()) {
-  const asked = p.rows(
-    `select c.id,c.version,c.task,t.root,max(e.at) at from cards c
+// Questions that can be withdrawn without leaving a second question, a pause or an outside effect behind.
+export function openQuestions(p: Pack, before = Number.MAX_SAFE_INTEGER) {
+  return p
+    .rows(
+      `select c.id,c.version,c.scope,c.task,t.root,t.thread,max(e.at) at from cards c
     join tasks t on t.id=c.task join roots r on r.id=t.root join active_threads h on h.id=t.thread
     join events e on e.task=t.id and e.kind='card' and json_extract(e.body,'$.id')=c.id
     where c.state='pending' and c.kind='input' and t.state='waiting_for_input' and r.cancelled=0
@@ -59,18 +59,23 @@ export function settleUnansweredQuestions(p: Pack, now = Date.now()) {
       and not exists(select 1 from durable_goal_tasks where task=t.id)
       and not exists(select 1 from issue_batch_items where worker=t.id)
     group by c.id having max(e.at)<?`,
-    now - answerWindows.agent,
-  )
+      before,
+    )
+    .filter((card) => !conversationHasUnconfirmedEffects(p, card.root))
+}
+
+// A question must not hold work forever. Once its window passes, withdraw it and
+// let the agent finish without the answer. This never counts as consent.
+export function settleUnansweredQuestions(p: Pack, now = Date.now()) {
   let settled = 0
-  for (const card of asked) {
+  for (const card of openQuestions(p, now - answerWindows.agent)) {
     if (card.at >= now - answerWindows.owner && !startedByAgent(p, card.root)) continue
-    if (conversationHasUnconfirmedEffects(p, card.root)) continue
-    settled += p.tx(() => settle(p, card))
+    settled += p.tx(() => withdrawQuestion(p, card, unansweredContinuation))
   }
   return settled
 }
 
-function settle(p: Pack, card: Row) {
+export function withdrawQuestion(p: Pack, card: Row, continuation: string) {
   if (
     !p.run("update cards set state='cancelled' where id=? and version=? and state='pending'", card.id, card.version)
       .changes
@@ -86,7 +91,7 @@ function settle(p: Pack, card: Row) {
   )
   p.run("update tasks set state='queued' where id=? and state='waiting_for_input'", card.task)
   p.waitForTaskEvent(card.task, card.id)
-  p.continueTaskFromEvent(card.task, card.id, unansweredContinuation, 'system')
+  p.continueTaskFromEvent(card.task, card.id, continuation, 'system')
   return 1
 }
 

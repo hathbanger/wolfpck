@@ -138,8 +138,7 @@ export function namedPullRequests(text: string) {
   return [...new Set([...linked, ...numbers.map((number) => `${repository}#${number}`)])]
 }
 
-function pullRequestsAsked(item: HowlItem) {
-  const { text, context } = item.question!
+export function pullRequestsAsked(text: string, context?: string | null) {
   const named = namedPullRequests(text)
   if (named.length) return named
   const numbers = new Set([...text.matchAll(/#(\d+)\b/gu)].map((match) => match[1]))
@@ -150,7 +149,7 @@ function pullRequestsAsked(item: HowlItem) {
 }
 const asksToMerge = (text: string) => /\bmerg(?:e|ing)\b/iu.test(text)
 const alreadyMerged = (item: HowlItem, merged: Merged) => {
-  const asked = pullRequestsAsked(item)
+  const asked = pullRequestsAsked(item.question!.text, item.question!.context)
   return asksToMerge(item.question!.text) && asked.length > 0 && asked.every((ref) => merged.has(ref))
 }
 
@@ -178,6 +177,20 @@ export function mergedPullRequests(packs: Pack[]): Merged {
     where status='finished' and json_extract(snapshot,'$.state')='MERGED'`,
         )
         .map((row) => String(row.ref)),
+    ),
+  )
+}
+
+/** When Wolfpack saw each watched pull request merge. */
+function mergeTimes(packs: Pack[]) {
+  return new Map(
+    packs.flatMap((p) =>
+      p
+        .rows(
+          `select lower(repository)||'#'||number ref,checked from github_watches
+    where status='finished' and json_extract(snapshot,'$.state')='MERGED'`,
+        )
+        .map((row) => [String(row.ref), Number(row.checked ?? 0)] as const),
     ),
   )
 }
@@ -498,7 +511,7 @@ const busy = "('queued','claimed','running','waiting_for_teammate','review_pendi
 /** The agent's own latest words. A permission notice is posted under the agent's name, but it is not their answer. */
 function lastReply(p: Pack, tasks: string[], since: number) {
   return p.rows(
-    `select e.id,json_extract(e.body,'$.text') text from events e join tasks t on t.id=e.task
+    `select e.id,e.at,json_extract(e.body,'$.text') text from events e join tasks t on t.id=e.task
     where e.task in (select value from json_each(?)) and e.author=t.owner and e.kind='text' and e.at>=?
     and json_extract(e.body,'$.permissionCase') is null
     and not exists(select 1 from hidden_messages m where m.event=e.id) order by e.rowid desc limit 1`,
@@ -674,10 +687,25 @@ export function mergedSince(outcome: Outcome, merged: Merged, finishing = false)
     return outcome
   return { ...outcome, state: 'done', result: [mergedNote(asked), ...rest].join(' ') }
 }
-function mergedNote(refs: string[]) {
+function mergedList(refs: string[]) {
   const names = refs.map((ref) => '#' + ref.split('#')[1])
   const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0]
-  return `${list} ${names.length > 1 ? 'have' : 'has'} merged, so nothing is waiting on you.`
+  return `${list} ${names.length > 1 ? 'have' : 'has'} merged`
+}
+const mergedNote = (refs: string[]) => mergedList(refs) + ', so nothing is waiting on you.'
+
+/** What it was waiting for may have merged after the reply. Say so, since the reply can no longer know. */
+function sinceThen(
+  p: Pack | undefined,
+  tasks: string[],
+  row: Record<string, any>,
+  next: Outcome,
+  times: Map<string, number>,
+) {
+  if (!p || (next.state !== 'stuck' && next.state !== 'waiting')) return next
+  const said = Number(lastReply(p, tasks, row.created)?.at ?? 0)
+  const later = namedPullRequests(next.result).filter((ref) => said && (times.get(ref) ?? 0) > said)
+  return later.length ? { ...next, result: `${mergedList(later)} since this reply. ${next.result}` } : next
 }
 
 /** Follows every pressed button to its real result. Returns one notice per newly finished action. */
@@ -686,16 +714,24 @@ export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Dat
   const byId = new Map([...packs].map((p) => [p.id, p]))
   const chief = hasChief(center)
   const merged = mergedPullRequests([...byId.values()])
+  const times = mergeTimes([...byId.values()])
   return center
     .rows(
       "select * from howl_actions where state in ('working','waiting','stuck','needs') and dismissed=0 and created>?",
       now - trackedFor,
     )
     .flatMap((row) => {
-      const next = mergedSince(
-        row.pack === center.id && chief ? chiefOutcome(center, byId, row, now) : jobOutcome(byId.get(row.pack), row),
-        merged,
-        row.label === orders.finish.label,
+      const viaChief = row.pack === center.id && chief
+      const next = sinceThen(
+        viaChief ? center : byId.get(row.pack),
+        viaChief ? [row.task, ...reviewTasks(center, row.task)] : [row.task],
+        row,
+        mergedSince(
+          viaChief ? chiefOutcome(center, byId, row, now) : jobOutcome(byId.get(row.pack), row),
+          merged,
+          row.label === orders.finish.label,
+        ),
+        times,
       )
       if (next.state === 'working') {
         const lead =
@@ -935,7 +971,7 @@ export function dailyHowlView(
         taken: taken.has(id),
       }
     }),
-    actions: trackedActions(center, new Map(sources.map((p) => [p.id, p])), actions),
+    actions: trackedActions(center, new Map(sources.map((p) => [p.id, p])), actions, now),
     jobs: jobs([...sources, center], askedTitles(center)),
   }
 }
@@ -948,10 +984,90 @@ const doing: Record<string, string> = {
   waiting_for_input: 'has a question for you',
   completed: 'finished their part',
 }
-type Step = { who: string; does: string; said: string; at: number; pack: string; thread: string; busy: boolean }
+type Step = {
+  who: string
+  does: string
+  said: string
+  at: number
+  pack: string
+  thread: string
+  busy: boolean
+  state: string
+  held: string
+}
+type Stage = 'sent' | 'working' | 'checking'
+type Quiet = { who: string; held: string; at: number }
+const quietAfter = 15 * minute
+
+/** The last thing that happened on these jobs, tool calls included. */
+const lastMove = (p: Pack, tasks: string[]) =>
+  Number(
+    p.one(
+      `select max(coalesce((select max(at) from events where task=t.id),0),
+        coalesce((select max(k.at) from segments s join kit_activity k on k.run=s.id where s.task=t.id),0),
+        coalesce(t.started,0)) at
+      from tasks t where t.id in (select value from json_each(?)) order by 1 desc limit 1`,
+      JSON.stringify(tasks),
+    )?.at ?? 0,
+  )
+
+/** Why a job is not moving, from its recorded state alone. */
+function holdup(p: Pack, task: string) {
+  const row = p.rows('select rowid,state,owner,root from tasks where id=?', task)[0]
+  if (!row) return ''
+  if (p.one('select paused from pack').paused) return `${nameOf(p)} is paused.`
+  if (row.state === 'queued') {
+    const ahead = Number(
+      p.one(
+        "select count(*) n from tasks where owner=? and id!=? and (state in ('claimed','running') or state='queued' and rowid<?)",
+        row.owner,
+        task,
+        row.rowid,
+      ).n,
+    )
+    return ahead
+      ? `${ahead === 1 ? '1 job is' : ahead + ' jobs are'} ahead of it.`
+      : 'Nothing is ahead of it, but it hasn’t started.'
+  }
+  if (row.state === 'waiting_for_input') return 'It’s waiting for your answer.'
+  if (row.state !== 'waiting_for_teammate') return ''
+  const names = p
+    .rows(
+      `select distinct a.name from tasks t join agents a on a.id=t.owner where t.root=? and t.id!=? and t.owner!=?
+      and t.state in (${busy}) limit 4`,
+      row.root,
+      task,
+      row.owner,
+    )
+    .map((mate) => String(mate.name))
+  return names.length
+    ? `It’s waiting for ${names.join(' and ')}.`
+    : 'The teammate it’s waiting for has already stopped.'
+}
+
+/** Where a pressed job is, and what holds it up once nothing has happened for a while. */
+function whereItIs(
+  steps: Step[],
+  stage: Stage,
+  lead: { who: string; at: number; held: string },
+  now: number,
+): { stage: Stage; quiet: Quiet | null } {
+  const active = steps.filter((item) => item.busy)
+  const at = Math.max(lead.at, ...steps.map((item) => item.at))
+  if (now - at < quietAfter) return { stage, quiet: null }
+  const slowest = active.sort((a, b) => a.at - b.at)[0]
+  const who = slowest ? { who: slowest.who, held: slowest.held } : lead
+  return { stage, quiet: { who: who.who, held: who.held, at } }
+}
 
 /** Who has a job right now, and the last thing they said about it. */
-function progress(center: Pack, packs: Map<string, Pack>, row: Record<string, any>, chief: boolean) {
+function progress(
+  center: Pack,
+  packs: Map<string, Pack>,
+  row: Record<string, any>,
+  chief: boolean,
+  now: number,
+): { note: string; steps: Step[]; stage: Stage; quiet: Quiet | null } {
   const step = (p: Pack, thread: string, tasks: Record<string, any>[]): Step[] => {
     const task = tasks[0]
     if (!task) return []
@@ -965,22 +1081,28 @@ function progress(center: Pack, packs: Map<string, Pack>, row: Record<string, an
         who: task.name,
         does: doing[task.state] ?? 'stopped before finishing',
         said: task.state === 'completed' ? '' : line(said?.text, 220),
-        at: Number(
-          p.rows(
-            'select max(at) at from events where task in (select value from json_each(?))',
-            JSON.stringify(tasks.map((item) => item.id)),
-          )[0]?.at ?? 0,
+        at: lastMove(
+          p,
+          tasks.map((item) => item.id),
         ),
         pack: p.id,
         thread,
         busy: task.state !== 'completed' && task.state in doing,
+        state: task.state,
+        held: holdup(p, task.id),
       },
     ]
   }
   const select = 'select t.id,t.state,a.name from tasks t join agents a on a.id=t.owner where '
   if (row.pack !== center.id || !chief) {
     const p = row.pack === center.id ? center : packs.get(row.pack)
-    return { note: '', steps: p ? step(p, row.thread, p.rows(select + 't.id=?', row.task)) : [] }
+    const steps = p ? step(p, row.thread, p.rows(select + 't.id=?', row.task)) : []
+    const { who, held } = steps[0] ?? { who: 'The agent', held: '' }
+    return {
+      note: '',
+      steps,
+      ...whereItIs(steps, steps[0]?.state === 'queued' ? 'sent' : 'working', { who, held, at: row.created }, now),
+    }
   }
   const steps = center
     .rows('select id,pack,thread from chief_assignments where lead=? order by created,rowid', row.task)
@@ -991,7 +1113,17 @@ function progress(center: Pack, packs: Map<string, Pack>, row: Record<string, an
         : []
     })
   const latest = [...new Map(steps.map((item) => [item.pack + item.who, item])).values()]
-  if (latest.some((item) => item.busy)) return { note: '', steps: latest }
+  const mine = {
+    who: 'Chief',
+    held: '',
+    at: Math.max(row.created, lastMove(center, [row.task, ...reviewTasks(center, row.task)])),
+  }
+  if (latest.some((item) => item.busy))
+    return {
+      note: '',
+      steps: latest,
+      ...whereItIs(latest, latest.some((item) => item.busy && item.state !== 'queued') ? 'working' : 'sent', mine, now),
+    }
   const lead = center.rows('select rowid,state from tasks where id=?', row.task)[0]
   const ahead =
     lead?.state === 'queued'
@@ -1010,11 +1142,17 @@ function progress(center: Pack, packs: Map<string, Pack>, row: Record<string, an
         ? `In line. Chief has ${ahead === 1 ? '1 request' : ahead + ' requests'} to hand out first.`
         : 'Chief is picking who does this.',
     steps: latest,
+    ...whereItIs(
+      latest,
+      latest.length ? 'checking' : 'sent',
+      { ...mine, held: holdup(center, reviewTasks(center, row.task).at(-1) ?? row.task) },
+      now,
+    ),
   }
 }
 
 /** One row per thing asked for. Asking again replaces the earlier attempt, and each row opens at its own reply. */
-function trackedActions(center: Pack, packs: Map<string, Pack>, rows: Record<string, any>[]) {
+function trackedActions(center: Pack, packs: Map<string, Pack>, rows: Record<string, any>[], now: number) {
   const chief = hasChief(center)
   const shown: { row: Record<string, any>; ids: string[] }[] = []
   for (const row of rows) {
@@ -1052,7 +1190,7 @@ function trackedActions(center: Pack, packs: Map<string, Pack>, rows: Record<str
       thread: row.thread as string,
       event: (reply || asked || undefined) as string | undefined,
       at: Number(row.finished ?? row.created),
-      ...(row.state === 'working' && progress(center, packs, row, chief)),
+      ...(row.state === 'working' && progress(center, packs, row, chief, now)),
     }
   })
 }
@@ -1103,7 +1241,10 @@ export function packActions(center: Pack, p: Pack, kind: string, now = Date.now(
     now - trackedFor,
   )
   const sources = new Map(rows.map((row) => [row.id, row.source as string]))
-  return trackedActions(center, new Map([[p.id, p]]), rows).map((row) => ({ ...row, source: sources.get(row.id)! }))
+  return trackedActions(center, new Map([[p.id, p]]), rows, now).map((row) => ({
+    ...row,
+    source: sources.get(row.id)!,
+  }))
 }
 export type DailyHowlView = ReturnType<typeof dailyHowlView>
 

@@ -4,7 +4,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-export type ScriptedRequest = { model: string; text: string }
+export type ScriptedRequest = { model: string; text: string; tools: string[] }
 type ScriptedReply = (request: ScriptedRequest, json: boolean) => string | undefined
 
 const models = ['fixture', 'llama3.2:3b']
@@ -30,10 +30,11 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
 
 function chat(res: ServerResponse, request: any, log: ScriptedRequest[], reply?: ScriptedReply) {
   const text = lastUserText(request.messages)
-  log.push({ model: request.model, text })
+  const tools = (request.tools ?? []).map((tool: any) => String(tool.function?.name ?? ''))
+  log.push({ model: request.model, text, tools })
   // Fast conversation asks for a JSON object; answer it as a direct reply.
   const structured = request.response_format?.type === 'json_object'
-  const content = reply?.({model:request.model,text}, structured) ??
+  const content = reply?.({ model: request.model, text, tools }, structured) ??
     (structured ? JSON.stringify({ action: 'reply', text: plain(text) }) : plain(text))
   const message = { role: 'assistant', content }
   if (request.stream === false)
