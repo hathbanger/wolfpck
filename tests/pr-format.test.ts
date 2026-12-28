@@ -54,25 +54,32 @@ test('a different project-pinned Prettier runs from Homebase in isolation', {ski
   } finally { await fs.rm(dir,{recursive:true,force:true}) }
 })
 
-test('ordinary runner edits survive formatting even when the file contains protected text', async () => {
+test('a file that names a credential is formatted unless that would reveal hidden text', async () => {
   const dir=await fs.realpath(await fs.mkdtemp(join(tmpdir(),'pr-protected-format-')))
-  const signal=new AbortController().signal
   const path='protected.mjs'
-  const before="const access_token = 'fixture_value';\nconst feature = false;\n"
-  const after=before.replace('feature = false','feature = true')
+  const named="const headers = {'x-api-key': apiKey, on:1}\nconst env = {EXAMPLE_API_KEY: '', secret: 'fixture_value'}\nconst feature = false;\n"
+  const formatted='const headers = { "x-api-key": apiKey, on: 1 };\nconst env = { EXAMPLE_API_KEY: "", secret: "fixture_value" };\nconst feature = true;\n'
+  const revealing="const password = on?'fixture_one':'fixture_two'\n"
+  const signal=new AbortController().signal
   try {
     await fs.writeFile(join(dir,'package.json'),JSON.stringify({
       devDependencies:{prettier:'3.9.6'},scripts:{'format:check:changed':'prettier --check'},
     }))
-    await fs.writeFile(join(dir,path),before)
+    await fs.writeFile(join(dir,path),named)
+    await fs.writeFile(join(dir,'revealing.mjs'),revealing)
     await fs.writeFile(join(dir,'ordinary.mjs'),'const x=1;\n')
     await applyEdits(dir,[{path,before:'feature = false',after:'feature = true'}])
-    const checks=await formatEditedFiles(dir,[path,'ordinary.mjs'],signal)
-    assert.match(checks[0],/Formatting left to repository CI/)
-    assert.match(checks[1],/verified 1 changed file/)
-    assert.equal(await fs.readFile(join(dir,path),'utf8'),after)
+    const checks=await formatEditedFiles(dir,[path,'revealing.mjs','ordinary.mjs'],signal)
+    assert.match(checks[0],/Formatting left to repository CI for revealing\.mjs/)
+    assert.match(checks[1],/verified 2 changed file/)
+    assert.equal(await fs.readFile(join(dir,path),'utf8'),formatted)
     assert.equal(await fs.readFile(join(dir,'ordinary.mjs'),'utf8'),'const x = 1;\n')
-    await assert.rejects(formatPrFiles(dir,[{filename:path,status:'modified'}],[],signal),/contains protected material/)
-    assert.equal(await fs.readFile(join(dir,path),'utf8'),after)
+    await fs.writeFile(join(dir,path),named)
+    const asked=await formatPrFiles(dir,[{filename:path,status:'modified'}],[path],signal)
+    assert.deepEqual(asked.paths,[path])
+    assert.equal(asked.checks.join().includes('fixture_value'),false)
+    await assert.rejects(formatPrFiles(dir,[{filename:'revealing.mjs',status:'modified'}],[],signal),(error: Error) =>
+      /would reveal protected text.*as edits instead/.test(error.message) && !error.message.includes('fixture_'))
+    assert.equal(await fs.readFile(join(dir,'revealing.mjs'),'utf8'),revealing)
   } finally { await fs.rm(dir,{recursive:true,force:true}) }
 })

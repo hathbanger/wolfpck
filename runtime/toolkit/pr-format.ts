@@ -17,6 +17,17 @@ const options = new Set(['semi','singleQuote','tabWidth','useTabs','trailingComm
   'singleAttributePerLine','proseWrap','htmlWhitespaceSensitivity','embeddedLanguageFormatting',
   'objectWrap','experimentalTernaries','experimentalOperatorPosition'])
 
+export const formattingWouldReveal = ' would reveal protected text. Send the lines CI names as edits instead, and leave the protected value as it is. No extra permission is needed.'
+
+// The formatter never shows a file to the agent, so one that names a credential is safe to format.
+// Refuse only when moving code would leave text readable that is hidden today, such as a
+// one-line conditional split into separate words. Layout characters are ignored on both sides.
+export function hidesTheSameText(before: string, after: string) {
+  if (before === scrub(before) && after === scrub(after)) return true
+  const readable = (body: string) => scrub(body).replace(/[\s"'`()[\]{},;|&\\]/g,'').toLowerCase()
+  return readable(before) === readable(after)
+}
+
 async function exists(path: string) {
   return fs.lstat(path).then(() => true, (err: NodeJS.ErrnoException) => {
     if (err.code === 'ENOENT') return false
@@ -120,20 +131,15 @@ async function formatPaths(work: string, paths: string[], signal: AbortSignal, h
     if (automatic) return {paths:[],checks:[]}
     throw new KitError('failed','All selected PR files are ignored by the project formatter.')
   }
-  const deferred: string[] = []
+  const checks: string[] = []
   const inputs = new Map<string,string>()
   for (const path of included) {
     signal.throwIfAborted()
     const file = join(work,path)
     const {body:raw} = await confinedText(work,file,editableFileLimit)
-    if (raw!==scrub(raw)) {
-      if (!automatic) throw new KitError('denied',path+' contains protected material and cannot be rewritten.')
-      deferred.push(path)
-    } else inputs.set(path,raw)
+    inputs.set(path,raw)
   }
   signal.throwIfAborted()
-  const checks = deferred.map(path=>'Formatting left to repository CI for '+path+' because the file contains protected text.')
-  if (!inputs.size) return {paths:[],checks}
   const version = await formatterVersion(work)
   const format = await formatter(version,homebase,signal)
   const configs = new Map<string, prettier.Options | undefined>()
@@ -158,11 +164,17 @@ async function formatPaths(work: string, paths: string[], signal: AbortSignal, h
       if (version!==prettier.version && (await prettier.format(raw,settings)) !== (await prettier.format(formatted,settings)))
         throw new KitError('failed','The installed formatter changed more than the verified formatting of '+path+'.')
       if (await format(formatted,settings) !== formatted) throw new KitError('failed','Prettier could not verify '+path+'.')
+      if (!hidesTheSameText(raw,formatted)) {
+        if (!automatic) throw new KitError('conflict','Formatting '+path+formattingWouldReveal)
+        checks.push('Formatting left to repository CI for '+path+' because it would reveal protected text.')
+        continue
+      }
       edits.set(file,formatted)
     }
     checked.push(path)
   }
   signal.throwIfAborted()
   for (const [file,body] of edits) await fs.writeFile(file,body)
-  return {paths:[...edits.keys()].map(file => file.slice(work.length+1)),checks:[...checks,'Prettier '+version+' verified '+checked.length+' changed file(s).']}
+  if (checked.length) checks.push('Prettier '+version+' verified '+checked.length+' changed file(s).')
+  return {paths:[...edits.keys()].map(file => file.slice(work.length+1)),checks}
 }
