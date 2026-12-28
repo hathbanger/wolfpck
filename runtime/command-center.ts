@@ -211,6 +211,12 @@ export function chiefReviewTurn(p: Pack, task: string) {
     !!p.rows('select 1 from chief_review_turns where task=?',task).length
 }
 
+/** The owner request a review turn continues. The review itself carries no owner message. */
+export function chiefReviewLead(p: Pack, task: string) {
+  if (!chiefReviewTurn(p,task)) return
+  return p.one('select lead from chief_review_turns where task=?',task).lead as string
+}
+
 export function chiefSlackContext(p: Pack, task: string): string | undefined {
   if (p.id!==commandCenterPack) return
   return p.rows(`select coalesce(json_extract(e.body,'$.chiefSlackThread'),t.root) boundary
@@ -1182,9 +1188,11 @@ function prepareChiefAssignment(p: Pack,{packs,lead}:ReturnType<typeof staffScop
   const previous = review && p.rows('select * from chief_assignments where id=? and lead=?',input.assignment ?? null,review.lead)[0]
   if (review && (!previous || !JSON.parse(review.receipts).some((receipt: Row)=>receipt.assignment===previous.id)))
     throw new KitError('denied','Choose an assignment receipt from this review.')
-  let {request,criteria} = input
+  let request = input.request, criteria = input.criteria ?? previous?.criteria
   const pack = previous?.pack ?? input.pack, member = previous?.member ?? input.member
-  if (!pack || !member || !request || !criteria) throw new KitError('failed','Specify the Pack, agent, request and completion check.')
+  const missing = [[pack,'pack'],[member,'member'],[request,'request'],[criteria,'criteria']].flatMap(([value,name])=>value ? [] : [name])
+  if (missing.length) throw new KitError('failed',`${review ? 'A follow-up' : 'An assignment'} also needs ${missing.join(', ')}.`+
+    (review ? '' : ' Use directory for the pack and member IDs. criteria is how you will know the work is done.'))
   if (scrub(request)!==request || scrub(criteria)!==criteria)
     throw new KitError('denied','Remove credentials from the material shared with the destination Pack.')
   const target = lookup(packs,pack)
@@ -1264,7 +1272,7 @@ export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:Connect
     const directory = staffDirectory(p,packs,input)
     if (!input.tool) return {packs:directory}
     directory.sort((a,b)=>a.id.localeCompare(b.id))
-    const offset = input.offset ?? 0, limit = input.limit ?? 10
+    const offset = input.offset ?? 0, limit = Math.min(input.limit ?? 10,10)
     const count = directory.reduce((sum,pack)=>sum+pack.agents.length,0)
     let position = 0
     const page = directory.flatMap(pack=>{

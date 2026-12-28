@@ -205,7 +205,10 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
         or (a.tool='toolkit.check' and ?='blocked' and exists(
           select 1 from json_each(proof.refs) where substr(value,1,?)=?)))`,
       c.run,c.member,JSON.stringify(evidence),input.status,sourceAccessProof.length,sourceAccessProof)
-    if (reads.length !== evidence.length)
+    // The read that failed is what shows a watch is blocked, so naming it is fine. It is never kept as evidence.
+    const failed = input.status !== 'blocked' ? 0 : p.one(`select count(*) n from kit_activity where run=? and member=?
+      and outcome not in ('ok','running') and id in (select value from json_each(?))`,c.run,c.member,JSON.stringify(evidence)).n as number
+    if (reads.length + failed !== evidence.length)
       throw new KitError('failed','Use successful evidence receipts from this check. Copy each current read’s top-level result ID. A source access preflight can only support blocked.')
     const facts = input.facts
     if (facts && input.status === 'blocked' && !facts.blocker && !facts.decision)

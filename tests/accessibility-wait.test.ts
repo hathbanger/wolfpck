@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, writeFileSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -18,12 +18,13 @@ if [ "$1" = request-access ]; then
 fi
 if [ -f '${granted}' ]; then echo '{"allowed":true}'; else echo '{"allowed":false}'; fi
 `,{mode:0o700})
-  const gate = accessibilityGate(helper,{waitMs:1500,pollMs:25})
+  const gate = accessibilityGate(helper,{waitMs:15_000,pollMs:25})
   const controller = new AbortController()
   const continuing = gate(() => true,controller.signal)
   let stillActive = true
   const revocable = gate(() => stillActive,new AbortController().signal)
-  await delay(200)
+  for (const end = Date.now()+10_000; !existsSync(prompt) && Date.now()<end;) await delay(25)
+  assert.ok(existsSync(prompt),'the helper never asked for access')
   stillActive = false
   assert.equal((await revocable)?.outcome,'cancelled')
   writeFileSync(granted,'fixture grant')

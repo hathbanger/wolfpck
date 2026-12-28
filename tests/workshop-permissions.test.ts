@@ -61,6 +61,29 @@ test('Chief routes an owner screenshot to Latch and repairs one blocked member g
   assert.equal(center.rows("select 1 from events where task=? and json_extract(body,'$.permissionCase')=?",lead.task.id,item.case).length,1)
 })
 
+test('a Chief review can ask Latch to look into a block, but not to change access',async t=>{
+  const f=fixture(t),{pack,worker,center,w,claim,call}=f
+  const member=f.member(pack,worker)
+  await toolkitCommand(pack,'toolkitAccess',{member,resource:'pack.query',enabled:false})
+  const text='Chief, fix the blocked fixture report and grant Rook access to pack.query.'
+  const origin=chiefConnectorMessage(center,'slack:TTEST:UOWNER',uuid(),text)
+  const lead=claim(center,center.one('select task from events where id=?',origin).task)
+  center.finish(lead.task,'completed')
+  const id=center.message(lead.task.thread,'Review the teammates’ results for the original owner request.')
+  center.run("update events set author='system' where task=? and author='owner'",id)
+  center.run('insert into chief_requests values(?)',id)
+  const review=claim(center,id)
+  const args={action:'request',pack:'Widgets',member:'Rook',resource:'pack.query',mode:'repair',request:'Restore Rook’s pack.query access.'}
+  assert.equal((await call(center,review.principal,args)).outcome,'denied','no owner request behind it')
+  center.run('insert into chief_review_turns values(?,?,?)',id,lead.task.id,'[]')
+  const opened=await call(center,review.principal,args)
+  assert.equal(opened.outcome,'ok',opened.summary)
+  const delivery=claim(w,(opened.data as Row).task)
+  assert.equal((await call(w,delivery.principal,{action:'inspect',member:'Rook',resource:'pack.query'})).outcome,'ok')
+  assert.notEqual((await call(w,delivery.principal,{action:'repair',member:'Rook',resource:'pack.query'})).outcome,'ok')
+  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',member,'pack.query').length,1)
+})
+
 test('each Alpha can request its own Pack permission repair; ordinary wolves and cross-Pack privilege requests cannot',async t=>{
   const f=fixture(t),{pack,outside,alpha,worker,member,claim,call,w}=f
   const r=claim(pack,pack.message(alpha,'Ask Latch to restore the missing grant to Rook.'))

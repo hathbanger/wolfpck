@@ -488,6 +488,9 @@ test('resolving a review thread matches the PR, comment and reviewed head, and v
   }
   await resolveReviewThread(a,signal,guard,provider(node))
   await resolveReviewThread(a,signal,guard,provider({...node,isResolved:true}))
+  await resolveReviewThread({...a,target:url},signal,guard,provider({...node,isResolved:true}))
+  await assert.rejects(resolveReviewThread({...a,target:'https://github.com/example/repo/pull/5'},signal,guard,provider(node)),/does not belong/)
+  await assert.rejects(resolveReviewThread({target:url,revision},signal,guard,provider(node)),/comment permalink/)
   await assert.rejects(resolveReviewThread({...a,revision:'b'.repeat(40)},signal,guard,provider(node)),/head changed/)
   await assert.rejects(resolveReviewThread({...a,target:url+'#discussion_r16'},signal,guard,provider(node)),/does not belong/)
   await assert.rejects(resolveReviewThread(a,signal,guard,provider({...node,viewerCanResolve:false})),/cannot resolve/)

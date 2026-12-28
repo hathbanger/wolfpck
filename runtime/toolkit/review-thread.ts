@@ -18,7 +18,9 @@ async function request(query: string, id: string | undefined, signal: AbortSigna
 
 export async function resolveReviewThread(a: Row, signal: AbortSignal, guard: () => Promise<void>, graphql = request) {
   const ref = githubItemLink(a.target)
-  if (ref?.kind !== 'PR' || !/#discussion_r[1-9]\d*$/.test(a.target) || !a.revision)
+  const comment = /#discussion_r[1-9]\d*$/.test(a.target)
+  // A thread ID already names one thread. The read below still proves it belongs to this PR.
+  if (ref?.kind !== 'PR' || !a.revision || !comment && (!a.threadId || a.target.toLowerCase() !== ref.url))
     throw new KitError('failed', 'Resolve a specific thread with its comment permalink and the head revision you reviewed. Read both from github.issues with evidence=true.')
   if (!a.threadId) {
     const [owner, name] = ref.repo.split('/')
@@ -29,7 +31,7 @@ export async function resolveReviewThread(a: Row, signal: AbortSignal, guard: ()
     a = { ...a, threadId: found.id }
   }
   const sameThread = (node?: Row) => node?.id === a.threadId && githubItemLink(node?.pullRequest?.url)?.url === ref.url &&
-    node?.comments?.nodes?.[0]?.url?.toLowerCase() === a.target.toLowerCase()
+    (!comment || node?.comments?.nodes?.[0]?.url?.toLowerCase() === a.target.toLowerCase())
   const read = () => graphql('query($id:ID!){node(id:$id){... on PullRequestReviewThread{' + fields + '}}}', a.threadId, signal)
   await guard()
   const { node } = await read()

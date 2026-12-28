@@ -1128,6 +1128,8 @@ export function checkCommandSource(p: Pack,c: Principal,t: ToolId,a: Row) {
   const patch = t === 'workspace.edit'
   if (patch) access(p,c,'computer.run')
   const pinned = !!(a.files || a.source)
+  if (a.source && !a.files)
+    throw new KitError('failed','source is the ID of an indexed source and only works together with files. To run in the live homebase, use location=workspace and leave source out. It is not a separate copy.')
   if (!!a.files !== !!a.source || (pinned && a.location === 'workspace'))
     throw new KitError('failed','Use source and revision-pinned files together in the temporary directory.')
   const direct = hasWorkspaceSession(c)

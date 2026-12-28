@@ -144,7 +144,7 @@ export const peopleTools = {
             .optional(),
           root: z.uuid().optional(),
           offset: z.number().int().nonnegative().optional(),
-          limit: z.number().int().min(1).max(10).optional(),
+          limit: z.number().int().min(1).max(100).optional(),
           request: z.string().trim().min(1).max(4000).optional(),
           criteria: z.string().trim().min(1).max(800).optional(),
           assignment: z.uuid().optional(),

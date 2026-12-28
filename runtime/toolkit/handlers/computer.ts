@@ -40,6 +40,12 @@ readFile
 } from '../sources.ts'
 import { access,running,broker,ownerCommand,ownerRequest,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
 
+export function githubSignInHint(command: string, output: string) {
+  const signedOut = command === 'gh' && /gh auth login|GH_TOKEN|not logged in/i.test(output) ||
+    command === 'git' && /could not read (?:Username|Password)|Authentication failed|Permission denied \(publickey|Could not resolve host|unable to access/i.test(output)
+  return signedOut ? '. The command line here cannot use GitHub, so repeating it will fail again. Use github.repository to read files and commits, and github.pull_request or github.issues for the rest.' : ''
+}
+
 export async function computerTerminalTool(inv: InvokeState): Promise<void> {
       const t = inv.tool as "computer.terminal" | import("../contracts.ts").ExtensionToolId
       ownerCommand(inv.p,inv.c,'Ask for the command in your personal chat with this agent.')
@@ -551,6 +557,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       inv.result.summary = (webkit ? webkit.summary+' ' : '')+(miss ? miss.message : (patch ? (data.exitCode === 0 ? 'Applied the patch' : 'Patch failed')
         : noMatches ? 'rg found no matches' : inv.a.command+' exited with code '+data.exitCode)
         +(workspace?' in '+basename(workspace.root):'')+(workspace?.full?' with full access':'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':''))
+        +(workspace && data.exitCode!==0 ? githubSignInHint(inv.a.command,output) : '')
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??
         [process.platform === 'linux' ? 'Linux system PATH' : 'Desktop PATH']
     }

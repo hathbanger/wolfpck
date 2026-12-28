@@ -548,7 +548,6 @@ test('Chief reconciles conflicting teammate evidence in the originating Slack th
       assert.match(prompt,/appears ready for customers/)
       if (calls===1) delta={role:'assistant',tool_calls:[call(calls,{
         action:'follow_up',assignment:receipt,request:'Verify the public registry and the timestamp of the release artifact.',
-        criteria:'Report whether the registry offers the same version, and provide both source URLs.',
       })]}
       else if (stage==='final') {
         assert.match(prompt,/reached three follow-ups/)

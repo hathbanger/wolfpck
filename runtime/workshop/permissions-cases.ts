@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import type { Pack } from '../store.ts'
 import { chiefIntakeSource } from '../chief-intake.ts'
-import { chiefPrincipal } from '../command-center.ts'
+import { chiefPrincipal, chiefReviewLead } from '../command-center.ts'
 import { packAlphaContacts } from '../command-center-home.ts'
 import { storedIntakeFiles } from '../chat-uploads.ts'
 import { conversationHasUnconfirmedEffects, trackConversationWork } from '../conversation-work.ts'
@@ -169,7 +169,7 @@ function sourceCaseValid(w:Pack,row:Row) {
   if (row.target_routes && !p.rows(`select 1 from events where id=? and author='owner' and json_extract(body,'$.text')=?
     and (json_extract(body,'$.ownerReportAuthorized')=1 or json_extract(body,'$.nativeOwnerAnswer')=1 or json_type(body,'$.chiefIntake')='object')`,row.source_event,row.original).length) return false
   if (row.source_event && !p.rows(`select 1 from events e where e.id=? and e.task=? and e.thread=? and (e.author='owner' or e.author='system' and json_type(e.body,'$.slackRequester')='object') and e.kind='text'
-    and not exists(select 1 from hidden_messages h where h.event=e.id)`,row.source_event,row.source_task,row.source_thread).length) return false
+    and not exists(select 1 from hidden_messages h where h.event=e.id)`,row.source_event,row.mode==='inspect' && chiefReviewLead(p,row.source_task) || row.source_task,row.source_thread).length) return false
   return true
 }
 
@@ -250,10 +250,11 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
   const resident=permissionsResident(w)
   if (!resident) return fail('Latch is not currently available in the Workshop.')
   const observer=role==='observer'
+  const lead=chiefReviewLead(p,task.id)
   const event=observer ? undefined : p.rows(`select e.id,json_extract(e.body,'$.text') text,
       (e.author='owner' and (json_extract(e.body,'$.ownerReportAuthorized')=1 or json_extract(e.body,'$.nativeOwnerAnswer')=1 or json_type(e.body,'$.chiefIntake')='object')) authenticated
     from events e where e.task=? and e.thread=? and (e.author='owner' or e.author='system' and json_type(e.body,'$.slackRequester')='object') and e.kind='text'
-    and not exists(select 1 from hidden_messages h where h.event=e.id) order by e.rowid limit 1`,task.id,task.thread)[0]
+    and not exists(select 1 from hidden_messages h where h.event=e.id) order by e.rowid limit 1`,lead??task.id,task.thread)[0]
   if (!observer && role!=='alpha' && !event) return fail('A permission request needs the original authenticated owner message.')
   const original=observer ? 'Check my access to '+a.resource : String(event?.text ?? task.input ?? '')
   if (!original.trim()) return fail('Supply the permission problem or the affected task.')
@@ -269,7 +270,7 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
       return fail('Request a case for one of your own tools in this Pack.')
     if (requestsRoutes(original)) return fail('Send a standing route selection to Chief or Latch.')
   }
-  const selection=observer ? undefined : self ? selfAccessRequest(p,c.member,original,!!event?.authenticated) :
+  const selection=observer || lead ? undefined : self ? selfAccessRequest(p,c.member,original,!!event?.authenticated) :
     ownerRoutes(original,role!=='alpha' && !!event?.authenticated,workshopPacks(w),w)
   if (self && !selection) {
     if (a.mode==='repair' || !a.resource) return fail('Choose the blocked tool to check your access.')
@@ -288,7 +289,7 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
   const hasUpload=!!event && !!p.rows(`select 1 from events where task=? and thread=? and kind='upload' and author='owner'
     and json_extract(body,'$.captionEvent')=? and not exists(select 1 from hidden_messages h where h.event=events.id) limit 1`,task.id,task.thread,event.id).length
   const intent=selection ? {mayRepair:true,mayContact:false,enabled:selection.enabled,level:undefined} : permissionIntent(original,instruction,role,a,hasUpload)
-  const mode=a.mode==='inspect' || readOnlyEffects(c) || !intent.mayRepair ? 'inspect' : 'repair'
+  const mode=a.mode==='inspect' || lead || readOnlyEffects(c) || !intent.mayRepair ? 'inspect' : 'repair'
   const target=a.pack ? exactPack(w,a.pack) : role==='alpha' ? p : undefined
   if (role==='alpha' && target!==p) return fail('An Alpha can request permission repairs only for its own Pack. The instance owner can route a cross-Pack case through Chief or Latch.')
   let affectedMember=a.member && target ? memberOf(target,a.member)?.id : null

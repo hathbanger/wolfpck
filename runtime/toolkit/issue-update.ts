@@ -16,7 +16,35 @@ import {
 } from './github-repository.ts'
 
 type Api = (endpoint:string, method?:'GET'|'POST'|'PATCH', body?:Row)=>Promise<any>
-const busy = new Set<string>()
+const busy = new Map<string, Promise<void>>()
+
+/** Updates to one item run in the order they arrive. An agent often sends several at once. */
+export async function takeTurn(key: string, signal: AbortSignal, patience = 30_000) {
+  const before = busy.get(key)
+  let release = () => {}
+  const mine = new Promise<void>((done) => { release = done })
+  const tail = before ? before.then(() => mine) : mine
+  busy.set(key, tail)
+  void tail.then(() => { if (busy.get(key) === tail) busy.delete(key) })
+  if (!before) return release
+  let stop = () => {}
+  try {
+    await Promise.race([before, new Promise<never>((_, reject) => {
+      const late = setTimeout(() => reject(new KitError('limited',
+        'Another update is in progress on this item. Retry when it finishes.')), patience)
+      const abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      stop = () => { clearTimeout(late); signal.removeEventListener('abort', abort) }
+      if (signal.aborted) abort()
+    })])
+    return release
+  } catch (error) {
+    release()
+    throw error
+  } finally {
+    stop()
+  }
+}
 
 type ReviewAssignment = NonNullable<Principal['prReview']>
 
@@ -244,13 +272,9 @@ export async function updateIssue(
     throw new KitError('failed', 'Supply the issue or pull request to update.')
   const route = 'issues/' + number
   const lock = repo.toLowerCase() + '/' + number
-  if (busy.has(lock))
-    throw new KitError(
-      'limited',
-      'Another update is in progress on this item. Retry when it finishes.',
-    )
-  busy.add(lock)
+  const release = await takeTurn(lock, signal)
   try {
+    await check()
     if (action === 'retire_draft' && link && replacement) {
       if (!a.updated || !a.revision)
         throw new KitError('failed', 'Read the draft PR and supply its current updated time and head revision.')
@@ -707,6 +731,6 @@ export async function updateIssue(
       ...(slackPublisher && review && {revision:comment.commit_id}),
     }
   } finally {
-    busy.delete(lock)
+    release()
   }
 }

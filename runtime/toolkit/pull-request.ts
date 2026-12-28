@@ -391,7 +391,9 @@ export async function pullRequest(
       !oid.test(input.draftRevision) || input.draftRevision===input.revision))
     throw new KitError('failed','Use draftRevision only to check an unpublished saved draft on a different base revision.')
   if (input.reuseDraft) {
-    if (!draftTask || action==='inspect' || input.edits || input.formatPaths!==undefined || !oid.test(input.revision))
+    if (input.edits || input.formatPaths!==undefined)
+      throw new KitError('failed','reuseDraft sends the edits already saved for this job, so it cannot take new ones. To keep the saved edits, leave out edits and formatPaths. To change them, leave out reuseDraft and send every edit again.')
+    if (!draftTask || action==='inspect' || !oid.test(input.revision))
       throw new KitError('failed','Reuse a draft from this running task with the exact revision, without edits or formatPaths.')
     const ref = currentPR?.head.ref ?? input.base ?? (await api('')).default_branch
     if (!branchPattern.test(ref)) throw new KitError('failed','Inspect the intended branch before reusing the draft.')
@@ -534,7 +536,7 @@ export async function pullRequest(
     )
   const format = input.formatPaths !== undefined
   if (format && (!currentPR || !['check','update'].includes(action) || input.edits))
-    throw new KitError('failed','Use formatPaths on its own with check or update on an existing PR.')
+    throw new KitError('failed','formatPaths formats files already in an existing PR, so it cannot go with edits. Send the edits first without formatPaths, then call again with only formatPaths and the new head revision.')
   const contractJob = scopeReview || round?.strategy==='behavior_review'
   if (scopeReview && action==='update' && round.inspected_head!==sha)
     throw new KitError('failed','Inspect '+round.path+' at offset zero to review the original scope and accumulated changes on this revision.')
