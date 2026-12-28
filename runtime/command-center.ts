@@ -1272,7 +1272,7 @@ export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:Connect
     const directory = staffDirectory(p,packs,input)
     if (!input.tool) return {packs:directory}
     directory.sort((a,b)=>a.id.localeCompare(b.id))
-    const offset = input.offset ?? 0, limit = Math.min(input.limit ?? 10,10)
+    const offset = input.offset ?? 0, limit = Math.min(input.limit ?? 10,50)
     const count = directory.reduce((sum,pack)=>sum+pack.agents.length,0)
     let position = 0
     const page = directory.flatMap(pack=>{

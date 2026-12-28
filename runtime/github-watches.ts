@@ -939,10 +939,13 @@ export async function manageWatches(
         where watch=? and task=? and coalesce(disposition,'')!='needs_decision'`, a.disposition,note,a.disposition,assignment.task,w.id,assignment.task)
       if (!result.changes) throw new KitError('stale','The assignment has changed.')
       const round = careRecord(p,w.id)!
-      if (a.independentThreads?.length) {
-        const state = JSON.parse(w.snapshot)
-        if (!a.revision || state.head !== a.revision || p.one('select head from watch_repair_rounds where task=?',assignment.task).head !== a.revision)
-          throw new KitError('stale','Recheck the review threads on the assigned revision.')
+      const state = JSON.parse(w.snapshot)
+      const assigned = p.one('select head from watch_repair_rounds where task=?',assignment.task).head
+      // Marking a thread independent can release a merge, so it counts only on the commit this job was given.
+      const moved = !!a.independentThreads?.length && (state.head !== assigned || (!!a.revision && a.revision !== assigned))
+      if (a.independentThreads?.length && !a.revision)
+        throw new KitError('failed','Supply the revision whose review threads you checked: '+assigned+'.')
+      if (a.independentThreads?.length && !moved) {
         for (const id of a.independentThreads) {
           const thread = state.openThreads?.find((t:WatchThread) => t.id===id)
           if (!thread || thread.reviewer) throw new KitError('failed','Choose an open thread independent of the two requested reviewers.')
@@ -970,7 +973,8 @@ export async function manageWatches(
       if (a.disposition === 'critical' && p.run('insert or ignore into watch_care_alerts values(?,?,?)',w.id,a.evidence,a.impact).changes)
         p.event(w.thread,assignment.task,w.member,'text',{text:'Critical incident on [PR #'+w.number+']('+w.url+'). '+note+' [Evidence]('+a.evidence+')'})
       recordManagedPRWait(p,w.id,now)
-      return {watches:[view(currentWatch(p,w.id))],truncated:false}
+      return {watches:[view(currentWatch(p,w.id))],truncated:false,
+        ...(moved && {confirmation:'Report saved. The PR moved to a new commit during this job, so no thread was marked independent. The next check looks at the threads on the new commit. Do not send this report again.'})}
     })
   }
   const ref = target(a.target)

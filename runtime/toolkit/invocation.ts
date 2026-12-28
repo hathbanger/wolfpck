@@ -10,6 +10,7 @@ import { buildTurn, jobToolAllowance, jobToolkitCalls, takeLastAsk } from '../jo
 import { githubItemLink } from './evidence-url.ts'
 import { isCoding, config as codingConfig } from './coding/settings.ts'
 import { recordCareRead } from '../github-watches.ts'
+import { githubRead, githubReadMark } from '../work-proof.ts'
 import { type RepositoryProvider } from './github-repository.ts'
 import { describeInputError } from './input-errors.ts'
 import { describeFault, logFault } from './tool-fault.ts'
@@ -622,7 +623,9 @@ export function settleInvocation(inv: InvokeState) {
   const provenance =
     t === 'desktop.app' && c.nativeXHandoff?.chief && (input as Row)?.action === 'send'
       ? [...result.provenance, 'chief-native-x/send']
-      : result.provenance
+      : githubRead(t, (input as Row)?.action)
+        ? [...result.provenance, githubReadMark]
+        : result.provenance
   p.tx(() => {
     if (inv.chromeObservation && result.outcome === 'ok')
       p.run(

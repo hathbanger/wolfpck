@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Pack } from './store.ts'
+import { receivingRead } from './work-proof.ts'
 import { homebaseUnavailable } from './toolkit/assignment-limits.ts'
 import { catalog, isCoreTool } from './toolkit/contracts.ts'
 import { missingPathReason } from './toolkit/github-repository.ts'
@@ -70,7 +71,7 @@ export const refusalReasons = [
   'This handoff needs the original owner request and any current teammate reply must arrive first.',
   'Ask and wait for dependencies within a received assignment.',
   'This run includes private or unavailable evidence. Use an authorized shared task to publish the artifact.',
-  'Use a receipt from an evidence tool to verify the receiving side.',
+  receivingRead,
   'Use successful reads made after the attempted action, in this assignment.',
   'Use an actual attempted operation from this assignment.',
   'Use successful evidence receipts from this check. Copy each current read’s top-level result ID. A source access preflight can only support blocked.',

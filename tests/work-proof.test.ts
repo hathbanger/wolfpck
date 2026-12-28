@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
 import { Pack } from '../runtime/store.ts'
+import { githubRead, githubReadMark } from '../runtime/work-proof.ts'
 import { taskTrace } from '../runtime/task-trace.ts'
 import { agentPrincipal, bindDiagnostics, desktopImageStillShared, invoke } from '../runtime/toolkit/host.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
@@ -50,6 +51,36 @@ test('a later receiving-side read settles the same durable proof without repeati
   const recheck=await invoke(pack,next,'work.proof',{...args,status:'confirmed',observation:'Exactly one announcement is visible.',evidence:[seen.id]})
   assert.equal(recheck.outcome,'ok')
   assert.equal(pack.one('select revision from live_messages where id=?',proof).revision,2)
+})
+
+test('reading a pull request after a change proves it, and a GitHub write does not', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'wolfpack-proof-github-'))
+  const pack=new Pack(dir,randomUUID(),'GitHub proof')
+  t.after(()=>{pack.db.close();rmSync(dir,{recursive:true,force:true})})
+  const thread=pack.agent('Rook','Release verification','R',{provider:'ollama',model:'fixture'})
+  pack.message(thread,'Fix the title and prove it.')
+  const task=pack.claim()!, run=randomUUID()
+  pack.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,thread,task.id,'{}')
+  const agent=agentPrincipal(pack,task,run)
+  const url='https://github.com/example/demo/pull/17'
+  const github=async(tool:string,refs:string[])=>{
+    const {id}=await invoke(pack,agent,'pack.query',{sql:'select 1 as fixture'})
+    pack.run('update kit_activity set tool=? where id=?',tool,id)
+    pack.run('update kit_provenance set refs=? where invocation=?',JSON.stringify(refs),id)
+    return id
+  }
+  const attempt=await github('github.issue_update',[url])
+  const prove=async(evidence:string)=>(await invoke(pack,agent,'work.proof',
+    {target:url,attempt,evidence:[evidence],status:'confirmed',observation:'The new title is visible.'}))
+  const write=await prove(await github('github.issue_update',[url]))
+  assert.equal(write.outcome,'failed')
+  assert.match(write.summary,/inspect the item/)
+  for (const tool of ['github.issue_update','github.pull_request']) {
+    const read=await prove(await github(tool,[url,githubReadMark]))
+    assert.equal(read.outcome,'ok',read.summary)
+  }
+  assert.deepEqual([undefined,'inspect','diff','comment','close','check'].map(action=>githubRead('github.issue_update',action)),[true,true,true,false,false,false])
+  assert.equal(githubRead('github.create_issue','inspect'),false)
 })
 
 test('Chrome proof requires fresh readback from the same tab after uncertain input', async t => {

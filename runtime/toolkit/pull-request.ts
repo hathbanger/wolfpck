@@ -361,7 +361,7 @@ export async function pullRequest(
     const pr = await api('pulls/' + target!.number)
     if (c.authenticatedIssue && action==='update' && pr.draft!==true)
       throw new KitError('denied','Only the issue handoff’s existing draft may be updated.','context')
-    if (pr.number !== target!.number || pr.state !== 'open' ||
+    if (pr.number !== target!.number || (pr.state !== 'open' && action !== 'inspect') ||
         pr.base?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||
         pr.head?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||
         typeof pr.head.ref !== 'string' || typeof pr.base.ref !== 'string' ||
@@ -511,6 +511,8 @@ export async function pullRequest(
     ])
     result.text = file.text
     result.baseRevision = currentTarget
+    if (currentPR && currentPR.state !== 'open')
+      result.checks.push(`This pull request is already ${currentPR.merged ? 'merged' : 'closed'}, so it can only be read.`)
     if (scopeReview && assigned && currentPR && c.care && input.path===round.path && !input.offset) {
       const files = await api('pulls/'+target!.number+'/files?per_page=100')
       if (!Array.isArray(files)) throw new KitError('failed','GitHub could not read the accumulated PR changes.')

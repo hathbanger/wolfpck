@@ -812,6 +812,14 @@ test('a denied thread hands off once, wakes on new evidence, and keeps the merge
     const next=observeCare(p,w,state,link)!
     assert.ok(next)
     const resumed={...owner,care:{watch:w.id,task:next,url}}
+    const movedHead='b'.repeat(40)
+    p.run("update github_watches set snapshot=json_set(snapshot,'$.head',?) where id=?",movedHead,w.id)
+    const kept=await manageWatches(p,resumed,{action:'report',disposition:'waiting',note:'The branch moved while this was checked.',
+      target:url,revision:movedHead,independentThreads:[target.id]},async()=>({}),owner.guard)
+    assert.match('confirmation' in kept ? String(kept.confirmation) : '',/Report saved.*no thread was marked independent/)
+    assert.equal(p.one('select note from watch_repair_rounds where task=?',next).note,'The branch moved while this was checked.')
+    assert.equal(p.rows("select 1 from watch_thread_decisions where kind='independent'").length,0)
+    p.run('update github_watches set snapshot=? where id=?',JSON.stringify(state),w.id)
     await manageWatches(p,resumed,{action:'report',disposition:'waiting',note:'Maintainer interaction is independent of both reviews.',
       target:url,revision:head,independentThreads:[target.id]},async()=>({}),owner.guard)
     state.openThreads=read()

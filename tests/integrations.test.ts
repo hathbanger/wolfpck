@@ -957,6 +957,12 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       await git(['-c','user.name=Test','-c','user.email=fixture@example.invalid','commit','-qm','Advance the target'])
       await git(['push',remote,'staging'])
       observedBase = await git(['rev-parse','HEAD'])
+      pr = {...pr!,state:'closed',merged:true}
+      const landed = await call({action:'inspect',target:result.url,path:'sum.mjs'})
+      assert.ok(landed.text)
+      assert.match(landed.checks.join(' '),/already merged, so it can only be read/)
+      await assert.rejects(call({action:'check',target:result.url,revision:landed.revision,edits:[{path:'sum.mjs',before:'a',after:'b'}]}),/requires an open pull request/)
+      pr = {...pr!,state:'open',merged:false}
       const inspect = await call({action:'inspect',target:result.url})
       assert.equal(inspect.revision,head)
       assert.equal(inspect.baseRevision,observedBase)

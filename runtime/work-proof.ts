@@ -6,9 +6,16 @@ import type { Pack } from './store.ts'
 import { catalog, KitError, scrub, toolId, toolSpec, type Principal, type Row } from './toolkit/contracts.ts'
 import { externalEvidenceUrl } from './toolkit/evidence-url.ts'
 
+// These tools can also write, so only a call recorded as a pure read proves anything.
+export const githubReadMark = 'github-read'
+export const githubRead = (tool: string, action: unknown) =>
+  ['github.issue_update','github.pull_request'].includes(tool) && ['inspect','diff'].includes(String(action ?? 'inspect'))
+
 export function workProofSource(c:Principal, subject:string) {
   return 'work-proof/'+createHash('sha256').update(JSON.stringify([c.root,c.member,c.session,subject])).digest('hex')
 }
+
+export const receivingRead = 'Use a receipt from an evidence tool to verify the receiving side. For GitHub, inspect the item with github.issue_update or github.pull_request after the change and use that ID.'
 
 export function recordWorkProof(p:Pack,c:Principal,input:Row) {
   c.guard()
@@ -50,8 +57,9 @@ export function recordWorkProof(p:Pack,c:Principal,input:Row) {
           !row.desktopTarget || row.desktopTarget !== attempt.desktopTarget)
         throw new KitError('failed','Use a fresh observation of the same '+destination+' after the requested action.')
     } else if (!/^(read|verify|inspect)$/.test(toolSpec(tool).permission) &&
-      !['browser.verify','desktop.verify','desktop.app','computer.terminal','computer.run'].includes(tool))
-      throw new KitError('failed','Use a receipt from an evidence tool to verify the receiving side.')
+      !['browser.verify','desktop.verify','desktop.app','computer.terminal','computer.run'].includes(tool) &&
+      !(githubRead(tool,'inspect') && JSON.parse(row.refs ?? '[]').includes(githubReadMark)))
+      throw new KitError('failed',receivingRead)
     if (['toolkit.list','toolkit.check','computer.tools'].includes(tool))
       throw new KitError('failed','Tool discovery does not verify the destination.')
     if (tool === 'computer.output')
