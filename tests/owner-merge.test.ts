@@ -957,3 +957,24 @@ test('a refused merge quotes the sentence that held it, only to the agent the ow
   const plain = await chain(t, 'Review #42')
   assert.match(mergeRequestRefusal(plain.p, plain.lead.principal, url(42))!, /does not cover merging this PR/)
 })
+
+test('a step for after the sites update is not a condition on the merge, and anything unclear still is', () => {
+  const order = 'Merge #43 into main after its required checks pass.'
+  for (const next of [
+    'When the three sites have redeployed, run the live checks.',
+    'Once it’s live, tell me.',
+    'After the deploy finishes, check the redirect.',
+  ])
+    assert.equal(mergeScope([order + '\n\n' + next])?.savedGate, 'checks-pass', next)
+  for (const held of [
+    'When the three sites are live, test them. Then merge #43.',
+    'When the site is live, check it and merge #43.',
+    'Merge #43. When staging is live, check it first.',
+    'Merge #43. When the preview app is live, test it.',
+    'Merge #43. When the sites are live, check with Sam before you merge.',
+    'Merge #43. Once the sites are updated, confirm the owner signs off.',
+    'Merge #43. When Sam is done, tell me.',
+    'Merge #43 when the site is live, verify it.',
+  ])
+    assert.equal(mergeScope([held]), undefined, held)
+})

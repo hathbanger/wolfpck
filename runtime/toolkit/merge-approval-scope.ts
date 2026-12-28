@@ -35,12 +35,18 @@ const outside =
 // a condition that can't be checked.
 const pinned = /\s+at\s+(?:(?:the\s+)?(?:commit|head|sha|revision)\s+)?`?[a-f0-9]{7,40}`?$/i
 
+// “Merge #7. When the sites have redeployed, run the live checks” says what follows the merge. It counts only after the order.
+const afterDeploy =
+  /^(?:after|once|when|as soon as) (?:it|that|they|(?:all )?(?:the|both|all|these|those)(?: (?:\d+|two|three|four|public|live|production))* (?:sites?|apps?|deploy(?:ment)?s?|redeploy(?:ment)?s?))(?:['’](?:s|re|ve)| is| are| has| have)?(?: all)? (?:been )?(?:redeployed|deployed|live|updated|finish(?:es|ed)?|done),\s*(?:please\s+)?(?=(?:run|verify|tell|report|check|confirm|test|open)\b)/i
+const beforeMerging = /\b(?:first|before|merg\w*|land\w*|ship\w*|staging|preview|approv\w*|sign\w*|wait\w*|hold)\b/i
+
 // A prerequisite may be in a separate sentence. Anything outside the observable gates stays pending.
 export function approvalGate(clauses: string[], pins: (clause: string) => boolean): MergeApprovalGate | undefined {
   let checks = false
   let reviews = false
+  let ordered = false
   for (const clause of clauses) {
-    const text = clause
+    const text = (ordered && !beforeMerging.test(clause) ? clause.replace(afterDeploy, '') : clause)
       .replace(
         /^(?:ask|tell|message|ping|check with) me (?:first )?before (?:you )?(?:deploy|releas|publish|announc)\w*\b.*/i,
         '',
@@ -51,6 +57,7 @@ export function approvalGate(clauses: string[], pins: (clause: string) => boolea
         '',
       )
       .replace(/\b(?:[,;]\s*(?:and\s+)?|(?:and|then)\s+)(?:then\s+)?(?:let me know|tell me|report back)\b.*/i, '')
+    ordered ||= pins(clause)
     if (outside.test(text)) return
     for (const [, operator, phrase] of text.matchAll(condition)) {
       if (/^(?:before|unless)$/i.test(operator)) return
