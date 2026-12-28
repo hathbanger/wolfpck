@@ -668,7 +668,7 @@ In a group chat the desktop folds each run of consecutive code-tool results (`co
 | `server/events.ts` | Event stream fan-out and notice replay on reconnect. |
 | `server/relay.ts` | Desktop-only work, sent to the connected desktop. |
 | `server/lock.ts` | Single-writer lock. |
-| `server/ctl.ts` | `wolfpackctl`. |
+| `server/ctl.ts`, `server/ctl-commands.ts` | `wolfpackctl`: the entry file and its commands. |
 | `server/agents-cli.ts` | `wolfpackctl packs` and `agent`: Pack and agent name resolution, the default binding and idempotent requests. |
 | `server/pack-cli.ts` | The other Pack commands: `chat --wait`, `tasks`, `trace`, `group`, `snapshot`, `workshop`, `actions` and `run`. |
 | `server/interviews/` | Seat interview store, interviewer and pages. |

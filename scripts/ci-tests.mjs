@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { run } from 'node:test'
 import { spec } from 'node:test/reporters'
+import { stopWhenAbandoned } from './ci-abandoned.mjs'
 import { serverTestFiles } from './server-test-files.ts'
 import { globalSetup, globalTeardown } from '../tests/fixtures/pack-template-setup.ts'
 
@@ -91,6 +92,7 @@ console.log('Starting with', files.slice(0, workers).join(' '))
 process.exitCode = 1
 globalSetup()
 try {
+  await stopWhenAbandoned(globalTeardown)
   const stream = run({ files, concurrency: workers, execArgv: ['--import', './tests/fixtures/use-pack-template.ts'] })
   let passed = false
   stream.on('test:summary', (summary) => {
