@@ -73,7 +73,10 @@ test('the owner’s request to send a described report reaches one People contac
   assert.equal((await send(owner)).outcome, 'ok')
   assert.deepEqual(sent, [{ pack: pack.id, input: { to: 'U0FINCH001', text: 'https://pages.example.test/p/report' } }])
 
-  assert.equal((await send({})).outcome, 'denied')
+  const restricted = await send({})
+  assert.equal(restricted.outcome, 'denied')
+  assert.match(restricted.summary, /personal chat/)
+  assert.equal(sent.length, 1)
   contact('Other Finch', 'U0FINCH002')
   const unclear = await send(owner)
   assert.equal(unclear.outcome, 'failed')

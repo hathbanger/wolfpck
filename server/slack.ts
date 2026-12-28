@@ -306,10 +306,12 @@ export function slackInbox(file: string, config: SlackConfig, pinnedUser?: strin
 }
 
 class SlackRejected extends Error {
+  readonly method: string
   readonly code?: string
   readonly retryAfter: number
   constructor(method: string, code?: string, retryAfter = 0) {
     super('Slack rejected ' + method)
+    this.method = method
     this.code = code
     this.retryAfter = Number.isFinite(retryAfter) ? retryAfter : 0
   }
@@ -408,7 +410,6 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
     const canSend = () => !chief && authorized && !closed && allowed() && !signal.aborted && args.pack===config.pack &&
       (!scope || scope.team===config.team && scope.home===config.thread && inbox.ownerRequest(scope.key,scope.origin))
     if (!canSend()) return {failure:'The Pack’s Slack connection is unavailable.'}
-    const missing = 'The Slack app needs the im:write, users:read and users:read.email scopes to message people directly. Add them under OAuth & Permissions at api.slack.com/apps, reinstall the app, and copy the new bot token into slack-bot-token.'
     try {
       let user: string | undefined
       if ('self' in input) {
@@ -433,7 +434,11 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
       return {user,channel,ts:response.ts}
     } catch (error) {
       if (error instanceof SlackRejected) {
-        if (error.code==='missing_scope' || error.code==='not_allowed_token_type') return {failure:missing}
+        if (error.code==='not_allowed_token_type') return {failure:'Slack rejected the token type. Ask the Slack app manager to verify the existing connection uses the bot token for this workspace. Do not change agent grants.'}
+        if (error.code==='missing_scope') {
+          const scope = error.method==='conversations.open' ? 'im:write' : error.method==='chat.postMessage' ? 'chat:write' : 'users:read.email and users:read'
+          return {failure:`Slack rejected ${error.method}. Ask the Slack app manager to verify ${scope} on the installed bot in this workspace. If missing and approved, reinstall the same app with the required scope and refresh its credential securely. Do not change agent grants.`}
+        }
         if (error.code==='users_not_found') return {failure:'No Slack member uses that email.'}
         if (error.code==='cannot_dm_bot' || error.code==='user_disabled') return {failure:'That Slack member can’t receive direct messages.'}
         return {failure:'Slack refused the message ('+(error.code ?? 'unknown')+').'}

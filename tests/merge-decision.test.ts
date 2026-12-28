@@ -281,3 +281,22 @@ test('an agent can turn an approved merge back on after stopping its own watch, 
   await assert.rejects(asked.ask(), /is stopped/)
   assert.equal(asked.merges(), 0)
 })
+
+test('standing delegation neither repeats nor cancels an earlier merge instruction', async (t) => {
+  const f = assignment(t, 'Merge PR #36 into main.')
+  const watch = await watchedBy(f, f.thread, 36, 'main', false)
+  const input = { action: 'merge_when_ready', target: url(36) }
+  const call = (work: typeof f.work) => invoke(f.p, work.principal(), 'github.watch', input)
+  assert.match(JSON.stringify(await call(f.work)), /Merge when ready is on/)
+  const snapshot = () => ({
+    merge: f.p.rows('select * from watch_merge where watch=?', watch.id),
+    watch: f.p.one('select member,snapshot from github_watches where id=?', watch.id),
+    events: f.p.rows("select stamp from watch_events where watch=? and stamp like 'owner-merge:%'", watch.id),
+  })
+  const before = snapshot()
+  const next = f.start('You handle it from now on.')
+  const reply = await call(next)
+  assert.match(JSON.stringify(reply), refusal)
+  assert.deepEqual(snapshot(), before)
+  assert.match(JSON.stringify(reply), /check the existing watch and PR state before retrying/i)
+})

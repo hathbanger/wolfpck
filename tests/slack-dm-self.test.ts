@@ -6,11 +6,14 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { Pack } from '../runtime/store.ts'
+import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
+import { agentPrincipal, bindDiagnostics, invoke } from '../runtime/toolkit/host.ts'
 import { slackBridge } from '../server/slack.ts'
 
-async function bridgeFor(t: test.TestContext, owner?: string, dm?: string, onOpen?: (db: DatabaseSync) => void, allowed = () => true) {
+async function bridgeFor(t: test.TestContext, owner?: string, dm?: string, onOpen?: (db: DatabaseSync) => void, allowed = () => true, packId = randomUUID(), rejectMethod?: string) {
   const dir = mkdtempSync(join(tmpdir(),'wolfpack-slack-dm-self-'))
-  const config = {team:'T123',pack:randomUUID(),thread:randomUUID(),pairingHash:'0'.repeat(64),pairingExpires:1}
+  const config = {team:'T123',pack:packId,thread:randomUUID(),pairingHash:'0'.repeat(64),pairingExpires:1}
   for (const [file,body] of [['slack.json',JSON.stringify(config)],['slack-bot-token','xoxb-fixture'],['slack-app-token','xapp-fixture']])
     writeFileSync(join(dir,file),body,{mode:0o600})
   const db = new DatabaseSync(join(dir,'server.sqlite'))
@@ -34,6 +37,7 @@ async function bridgeFor(t: test.TestContext, owner?: string, dm?: string, onOpe
     if (method==='apps.connections.open') return Response.json({ok:true,url:'wss://fixture.slack.com'})
     const body = JSON.parse(String(init?.body ?? '{}'))
     calls.push({method,body})
+    if (method===rejectMethod) return Response.json({ok:false,error:'missing_scope'})
     if (method==='conversations.open') {
       if (onOpen) { const live = new DatabaseSync(join(dir,'server.sqlite')); onOpen(live); live.close() }
       return Response.json({ok:true,channel:{id:'D0OWNER01'}})
@@ -47,6 +51,30 @@ async function bridgeFor(t: test.TestContext, owner?: string, dm?: string, onOpe
   pairedDM()
   return {bridge,calls,pack:config.pack,scope}
 }
+
+test('a DM to a known Slack ID reports only the scope for opening the conversation', async t => {
+  const root = mkdtempSync(join(tmpdir(),'wolfpack-dm-scope-'))
+  const id = randomUUID(), pack = new Pack(join(root,'packs'),id,'Team')
+  t.after(() => { pack.db.close(); rmSync(root,{recursive:true,force:true}) })
+  const {bridge,calls} = await bridgeFor(t,undefined,undefined,undefined,() => true,id,'conversations.open')
+  bindDiagnostics(async (op,args,signal) => {
+    assert.equal(op,'slackDirectMessage')
+    return bridge.directMessage!(args,signal ?? new AbortController().signal)
+  })
+  t.after(() => bindDiagnostics(async () => { throw Error('unbound') }))
+  const thread = pack.agent('Nova','Analyst','N',{provider:'ollama',model:'fixture'})
+  const task = acceptConversationMessage(pack,thread,randomUUID(),'Will you send our 12 hr report to Finch on Slack?',{peopleOwner:true,connectedOwner:true},true).id
+  pack.run("update events set body=json_set(body,'$.peopleOwner',1) where task=? and author='owner'",task)
+  pack.run("update tasks set state='running' where id=?",task)
+  const run = randomUUID()
+  pack.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",run,thread,task)
+  const principal = agentPrincipal(pack,pack.one('select * from tasks where id=?',task),run)
+  const result = await invoke(pack,principal,'slack.dm',{to:'U0FINCH001',text:'Fixture report'})
+  assert.equal(result.outcome,'failed',result.summary)
+  assert.deepEqual(calls.map(x=>x.method),['conversations.open'])
+  assert.match(result.summary,/im:write/)
+  assert.doesNotMatch(result.summary,/users:read/)
+})
 
 test('a self DM goes to the paired Slack owner without a People email or member ID', async t => {
   const {bridge,calls,pack} = await bridgeFor(t,'U0OWNER01')

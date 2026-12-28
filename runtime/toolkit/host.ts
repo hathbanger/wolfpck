@@ -752,7 +752,9 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
       const blocked = consultationContextError(p,c)
       if (blocked) throw blocked
     }
-    const next = t === 'computer.chrome' || t === 'computer.terminal' || t === 'desktop.app' || t === 'computer.window'
+    const next = t === 'slack.dm'
+      ? 'Nothing was sent by this call. Ask the owner to request the DM in the agent’s personal chat, naming the recipient and the material to send. Check prior delivery before sending; do not change grants.'
+      : t === 'computer.chrome' || t === 'computer.terminal' || t === 'desktop.app' || t === 'computer.window'
       ? 'Open the agent’s personal chat on the Wolfpack Mac. Host actions need a direct owner request there.'
       : t === 'workspace.edit'
         ? 'Use a writable homebase assignment. For a temporary check, use computer.run with location=inputs if available.'

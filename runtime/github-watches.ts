@@ -692,7 +692,7 @@ export async function requestDelegatedMerge(p: Pack, c: Principal, wanted: strin
   },() => p.guard(running))
 }
 
-const mergeNotCovered = 'The owner’s request does not cover merging this PR. If they named other PRs, use one of those. If they did not ask for a merge, finish the rest and ask one question naming the PR. For a PR they did name, check its number or URL and retry.'
+const mergeNotCovered = 'The owner’s request does not cover merging this PR. This check uses the current task, not earlier chat turns. It neither confirms nor cancels a previous merge request. Check the existing watch and PR state before retrying. If a new merge request is needed, ask the owner to confirm the exact PR and base.'
 
 function mergeRefusal(p: Pack, task: Row | undefined, wanted: string) {
   const ref = target(wanted)

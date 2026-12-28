@@ -18,6 +18,7 @@ import { dirname, join, relative, sep } from 'node:path'
 import { isScalar, isSeq, parseDocument } from 'yaml'
 import { stagedReviewSuite, verifyRepairContract, verifyReviewCases, type BehaviorFix } from './review-suite.ts'
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
+import { baseReadFailure } from './pr-base-read.ts'
 import { gitFailure } from './pr-git-failure.ts'
 import { confinedText, safeFile } from './sources.ts'
 import { branchPattern, editablePath, environment, ghBin, inspectPath, MissingPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
@@ -457,6 +458,7 @@ export async function pullRequest(
   }
   const requested = input.base
   let base: string, sha: string
+  let readingBranch: string | undefined
   if (currentPR) {
     base = currentPR.head.ref
     sha = currentPR.head.sha
@@ -466,16 +468,13 @@ export async function pullRequest(
       JSON.parse(
         await run(gh, ['api', '--hostname', 'github.com', 'repos/' + repo]),
       ).default_branch
-    if (!branchPattern.test(base)) throw Error()
+    if (typeof base !== 'string' || !branchPattern.test(base)) throw new KitError('failed','Specify a valid base branch name for the Pack repository.')
+    readingBranch = base
     sha = (await api('branches/' + encodeURIComponent(base))).commit.sha
     if (!oid.test(sha)) throw Error()
   } catch (error) {
     signal.throwIfAborted()
-    if (error instanceof KitError && error.outcome === 'limited') throw error
-    throw new KitError(
-      'failed',
-      'GitHub could not read the requested base branch. Verify its name and gh repository access.',
-    )
+    throw baseReadFailure(error, repo, readingBranch)
   }
   const verifyCurrentPull = async () => {
     const fresh = await pullHead()
