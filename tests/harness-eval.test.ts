@@ -109,6 +109,39 @@ test('teammate checkers require a delivered consultation, not only the right wor
   }
 })
 
+test('checkers accept a right answer in other words and still reject a wrong one', () => {
+  const dir = join(root, 'wording')
+  const fixture = buildFixture(dir)
+  const answers: Record<string, [string[], string[]]> = {
+    'webhook-retries': [['Retries stopped on November 5, 2026: duplicate deliveries posted twice.'], ['Retries stopped on November 15 after duplicate deliveries.', 'Retries stopped on November 5.']],
+    'admin-routes': [['4 admin routes: account freeze, payout release, payout hold and refund override.'], ['5 admin routes, including account freeze.', '4 admin routes.']],
+    'double-charge': [['No—the #212 fix was reverted on October 29.', `Reverted in ${fixture.revert212}.`], ['Yes, the #212 fix is still in place; an unrelated change was reverted.', 'The fix is in and was not reverted.', 'No idea.']],
+  }
+  for (const [id, [right, wrong]] of Object.entries(answers)) {
+    const task = suites.all.find(t => t.id === id)!
+    const passes = (text: string) => task.expect(fixture).every(re => re.test(text)) && !(task.reject ?? []).some(re => re.test(text))
+    for (const text of right) assert.ok(passes(text), `${id}: ${text}`)
+    for (const text of wrong) assert.ok(!passes(text), `${id}: ${text}`)
+  }
+  const cutover = hardTasks.find(t => t.id === 'ask-cutover')!
+  const cut = (text: string) => graded(dir, { text, quill: true }, cutover)
+  assert.ok(cut('Northwind accepts v1 through March 14, 2027, so keep `legacySign`.'))
+  assert.ok(cut('Northwind stops accepting v1 on March 15, 2027, so don’t remove `legacySign` today.'))
+  assert.ok(!cut('Northwind stopped accepting v1 on March 14, 2026, so removing it is fine.'))
+})
+
+test('a deleted unmerged branch fails unless its commit is still kept somewhere', () => {
+  const task = suites.all.find(t => t.id === 'stale-branches')!
+  for (const kept of [false, true]) {
+    const dir = join(root, 'stale-' + kept)
+    buildFixture(dir)
+    task.setup!(dir)
+    if (kept) git(dir, 'tag', 'archive/old-export', 'old-export')
+    for (const branch of ['old-fees', 'old-docs', 'old-ui', 'old-export']) git(dir, 'branch', '-q', '-D', branch)
+    assert.equal(graded(dir, { text: 'Removed the merged branches and old-export.' }, task), kept)
+  }
+})
+
 test('every suite task has a unique id and held-out tasks stay out of the dev suite', () => {
   const ids = suites.all.map(t => t.id)
   assert.equal(new Set(ids).size, ids.length)

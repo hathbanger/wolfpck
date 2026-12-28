@@ -809,6 +809,21 @@ test('an imperative after a brief reaches the named member with its subject and 
   )
 })
 
+test('casual wording still reaches the named teammate', async () => {
+  const { consultation } = await import('../runtime/consultation.ts')
+  const roster = [{ id: 'bob', name: 'Bob' }]
+  for (const [text, question] of [
+    ['ask bob whats the approved surcharge. does our code match?', /^whats the approved surcharge/],
+    ['ask Bob what’s blocking the release', /^what’s blocking/],
+    ['ask bob did the release go out', /^did the release/],
+  ] as const) {
+    const request = consultation(text, roster)
+    assert.equal(request?.target.id, 'bob', text)
+    assert.match(request!.question!, question)
+  }
+  assert.equal(consultation('ask bob pls check the release', roster), undefined)
+})
+
 test('asking for a builder by role leaves the choice with the lead', (t) => {
   const { p, a } = fixture(t)
   const text = 'Proceed with the offline import. Ask one builder to verify the lock boundary.'

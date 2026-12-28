@@ -176,6 +176,8 @@ export function indirectConsultation(
 function referencesEarlierReply(text: string) {
   return /\b(?:these|those)\b|\b(?:review|verify|check|assess|evaluate) (?:it|this|that)\b|\b(?:this|that|the (?:above|previous|earlier)) (?:list|table|reply|answer|report|findings|candidates|recommendations)\b/i.test(text)
 }
+const questionOpener =
+  /^(?:[,:“"'‘?!]|(?:on|about|for|to|(?:what|when|where|why|who|how)(?:['’]?s)?|which|can|could|did|do|does|has|have|is|are|was|were|will|would|should|if|whether|this|that)\b)/iu
 const directRequest =
   /^(?:please\s+)?(?:(?:can|could|would|will)\s+(?:you|we)\s+|let['’]?s\s+|we should\s+)?(?:please\s+)?(?:go ahead and\s+)?(ask|message|dm|consult|check (?:back )?with|chat (?:with|w\/?)|talk (?:to|with))\s+@?([\s\S]+)$/i
 const relayRequest = new RegExp(directRequest.source.replace('(ask|', '(have|get|tell|ask|'), 'iu')
@@ -273,7 +275,7 @@ export function addressedAlternatives<T extends Teammate>(text: string, roster: 
       return choices.length || separator ? unresolved : undefined
     choices.push(match)
     if (!separator) {
-      if (choices.length < 2 || !/^(?:[,:“"'‘?!]|(?:on|about|for|to|what|when|where|why|who|how|can|could|do|does|is|are|should|if|whether|this|that)\b)/iu.test(rest)) return
+      if (choices.length < 2 || !questionOpener.test(rest)) return
       const readOnly = /^(?:[, :]*to\s+)?(?:independently\s+)?(?:review|audit|inspect|verify|assess|evaluate|check)\b/iu.test(rest)
       return { choices, readOnly, scope: rest.replace(/^[,:]\s*/, '').replace(/^to\s+/iu, '').trim() }
     }
@@ -408,11 +410,12 @@ export function consultation(
     throw Error('Choose one agent using + → Ask a teammate.')
   if (
     rest &&
-    !/^(?:[,:“"'‘?!]|(?:on|about|for|to|what|when|where|why|who|how|can|could|do|does|is|are|should|if|whether|this|that)\b)/i.test(
-      rest,
-    )
-  )
-    throw Error('Choose the recipient and question using + → Ask a teammate.')
+    !questionOpener.test(rest)
+  ) {
+    // "Pablo Jr." may be someone else. The lead reads any other wording.
+    if (/^\p{Lu}\p{Ll}/u.test(rest)) throw Error('Choose the recipient and question using + → Ask a teammate.')
+    return
+  }
   // Strip the surrounding human punctuation, preserving punctuation inside a quotation.
   const topic = peerPortion(rest)
     .replace(/^[,:]\s*/, '')

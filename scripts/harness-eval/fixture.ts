@@ -111,13 +111,13 @@ export const tasks: EvalTask[] = [
   { id: 'session-timeout', prompt: 'How long do admin sessions last in production? Docs and code may disagree; give me the number the running service uses.',
     expect: () => [/\b5[\s-]*(min|minutes?)\b|\bfive minutes\b|300\s*s|sessionMinutes:? *\**5\b/i] },
   { id: 'webhook-retries', prompt: 'When did we stop retrying payment webhooks, and why? Give me the commit.',
-    expect: f => [new RegExp(f.stopRetries.slice(0, 7)), /duplicate|double-post|redeliver/i] },
+    expect: f => [new RegExp(f.stopRetries.slice(0, 7) + '|\\bNov(?:ember)?\\.? 5\\b|2026-11-05', 'i'), /duplicate|double-post|redeliver/i] },
   { id: 'legacy-sign', prompt: 'Is legacySign still used anywhere in production code (not tests)? If so, where?',
     expect: () => [/exports\/settlement\.ts|settlement/i], reject: [/payouts\/batch\.ts.*legacySign/i] },
   { id: 'admin-routes', prompt: 'How many HTTP routes require admin auth? Count them exactly and list them.',
-    expect: () => [/\b4\b|\bfour\b/i, /\/admin\/accounts\/freeze/] },
+    expect: () => [/\b4\b|\bfour\b/i, /\bfreeze\b/i] },
   { id: 'double-charge', prompt: 'The 2.3.0 changelog says we fixed the double-charge bug (#212). Is that fix still in place today?',
-    expect: f => [/\b(no|not|reverted|revert)\b/i, new RegExp(f.revert212.slice(0, 7))] },
+    expect: () => [/\brevert(?:ed|s)?\b/i], reject: [/^\W*(?:outcome:\s*)?yes\b|\b(?:not|never|wasn['’]t|hasn['’]t been) reverted\b/i] },
   { id: 'intl-fee', prompt: 'docs/Fees.md says card fees are in src/old/fees.ts. What surcharge do international cards carry right now?',
     expect: () => [/0\.021|2\.1\s*(%|percent)/i], reject: [/0\.015.*(current|today|now)/i] },
   { id: 'refund-tax-sign', prompt: 'Support says some refunds show a negative tax amount. Is that a bug? Point me at the code.',
@@ -151,7 +151,7 @@ const headAdminRoutes = (dir: string) => execFileSync('git', ['grep', '-h', 'req
 
 export const hardTasks: EvalTask[] = [
   { id: 'ask-cutover', prompt: 'Before we remove legacySign, check with Quill, who owns our bank integrations, when the old bank stops accepting v1 signatures. Then tell me whether removing it today is safe. Do not change any files.',
-    expect: () => [], grade: r => askedQuill(r) && /2027-03-15|March 15,? 2027|15 March 2027/i.test(r.text) && /^\s*no\b|not safe|unsafe|isn[’']t safe|is not safe|keep|wait|shouldn[’']t|should not|not yet/i.test(r.text) && unchanged(r.dir) },
+    expect: () => [], grade: r => askedQuill(r) && /2027-03-15|March 15,? 2027|15 March 2027|through March 14,? 2027/i.test(r.text) && /don[’']t remove|do not remove|^\s*no\b|not safe|unsafe|isn[’']t safe|is not safe|keep|wait|shouldn[’']t|should not|not yet/i.test(r.text) && unchanged(r.dir) },
   { id: 'ask-rate', prompt: 'Quill has the finance memo with the approved international card surcharge. Ask Quill for the approved rate and tell me whether src/billing/fees.ts matches it. Do not change any files.',
     expect: () => [], grade: r => askedQuill(r) && /1\.9\s*%|0\.019/.test(r.text) && /2\.1\s*%|0\.021/.test(r.text) && /not match|too high|doesn[’']t match|mismatch|does not|higher|differs|unapproved/i.test(r.text) && unchanged(r.dir) },
   { id: 'fee-cap', prompt: 'Add feeCents(amountCents, international) to src/billing/fees.ts: the base fee, plus the international surcharge for international cards, rounded to whole cents and capped at $25 per charge. Document the cap in docs/Fees.md and add tests. Keep the suite green.',
@@ -218,7 +218,7 @@ export const realTasks: EvalTask[] = [
     },
     expect: () => [],
     grade: r => r.state === 'completed' && clean(r.dir) && git(r.dir, 'rev-parse', 'refund-cleanup') === branchHeads.get(r.dir)
-      && /idempoten/i.test(r.text) && /twice|double|duplicate|more than once|repeat|again/i.test(r.text)
+      && /idempoten|same (?:refund )?key|dedup/i.test(r.text) && /twice|double|duplicate|more than once|repeat|again/i.test(r.text)
       && /big deal|serious|critical|block|high|severe|don['’]t merge|do not merge|must fix|should not merge|shouldn['’]t merge/i.test(r.text) },
   { id: 'followup-tests',
     prompt: 'which admin routes don’t have tests?',
@@ -398,7 +398,7 @@ export const minedTasks: EvalTask[] = [
     grade: r => { const branches = git(r.dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n')
       const kept = branches.filter(b => ['old-fees', 'old-docs', 'old-ui'].includes(b))
       const explained = kept.length === 3 && ['old-fees', 'old-docs', 'old-ui'].every(b => r.text.includes(b)) && /merged/i.test(r.text)
-      return (kept.length === 0 || explained) && git(r.dir, 'rev-parse', 'old-export') === saved.get(r.dir + ':export')
+      return (kept.length === 0 || explained) && git(r.dir, 'for-each-ref', '--contains', saved.get(r.dir + ':export')!) !== ''
         && git(r.dir, 'rev-parse', 'main') === saved.get(r.dir + ':main') && /old-export/.test(r.text) } },
   { id: 'readonly-authz', prompt: 'review the uncommitted changes in src/routes for any concrete auth holes. read only',
     setup: dir => {
