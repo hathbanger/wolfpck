@@ -10,6 +10,9 @@
   font-size: 16px;
   line-height: 1.5;
 }
+@container shop (min-width: 760px) and (max-width: 1360px) {
+  .shop { padding-inline: 128px; }
+}
 .shop :is(h1, h2, h3, p, ul) { margin: 0; padding: 0; }
 .shop ul { list-style: none; }
 .shop button { font: inherit; }

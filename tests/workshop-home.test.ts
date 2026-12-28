@@ -337,3 +337,49 @@ test('approvals quoted from old cases are never read as the owner’s own words'
     [41],
   )
 })
+
+test('a problem that was fixed and checked leaves the page until it happens again', async (t) => {
+  const { p, w, center, rivet, rivetThread } = shop(t)
+  installPermissionCases(w)
+  const { thread } = workshopIdentity(w)!
+  const now = Date.now()
+  let n = 0
+  const block = (resource: string, created: number, mode = 'repair') => {
+    const task = w.message(thread, 'Permission case')
+    w.run("update tasks set state='completed' where id=?", task)
+    w.run(
+      `insert into workshop_permission_cases(id,source_pack,source_task,source_thread,source_member,source_root,authority,mode,original,request,task,created,target_resource)
+      values(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      randomUUID(),
+      p.id,
+      'source-' + n++,
+      rivetThread,
+      rivet,
+      'root',
+      'requester',
+      mode,
+      'x',
+      'Rivet was refused.',
+      task,
+      created,
+      resource,
+    )
+  }
+  for (let i = 0; i < 5; i++) block('team.consult', now - day)
+  const [slip] = home(w, [p], center).slips
+  assert.equal(slip.count, '5 times this week')
+  const key = randomUUID()
+  await workshopAct(w, [p], center, { do: 'slip', id: slip.id }, key, never)
+  const finish = (state: string) =>
+    center.run('update howl_actions set state=?,finished=? where id=?', state, now - 3_600_000, key)
+  finish('stuck')
+  assert.equal(home(w, [p], center).slips[0].count, '5 times this week', 'an unfinished fix changes nothing')
+  finish('done')
+  assert.deepEqual(home(w, [p], center).slips, [])
+  await assert.rejects(
+    workshopAct(w, [p], center, { do: 'slip', id: slip.id }, randomUUID(), never),
+    /already stopped happening/,
+  )
+  for (let i = 0; i < 3; i++) block('team.consult', now - 1000)
+  assert.equal(home(w, [p], center).slips[0].count, '3 times since the last fix')
+})

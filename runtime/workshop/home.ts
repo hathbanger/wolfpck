@@ -157,31 +157,61 @@ type Slip = {
   subject: string
   count: number
   of?: number
+  again?: boolean
   fallback: string
   evidence: string[]
 }
 
-function slips(w: Pack, known: Habit[], now: number): Slip[] {
-  const blocks = hasTable(w, 'workshop_permission_cases')
-    ? w.rows(
-        `select coalesce(target_resource,reported_resource) resource,count(*) n from workshop_permission_cases
-        where created>=? and resource is not null group by 1 having n>=3 order by n desc limit 6`,
-        now - 7 * day,
+/** When each problem was last fixed and checked. Only what goes wrong after that still counts. */
+function lastFixed(ledger: Pack, w: Pack) {
+  if (!hasTable(ledger, 'howl_actions')) return new Map<string, number>()
+  return new Map(
+    ledger
+      .rows(
+        `select source,max(finished) at from howl_actions
+        where pack=? and state='done' and finished is not null and source like 'slip:%' group by source`,
+        w.id,
       )
+      .map((row) => [String(row.source).slice('slip:'.length), Number(row.at)]),
+  )
+}
+
+function slips(w: Pack, known: Habit[], now: number, fixed = new Map<string, number>()): Slip[] {
+  const week = now - 7 * day
+  const since = (resource: string) => Math.max(week, fixed.get(digest('block:' + resource)) ?? 0)
+  const blocks = hasTable(w, 'workshop_permission_cases')
+    ? w
+        .rows(
+          `select coalesce(target_resource,reported_resource) resource,count(*) n from workshop_permission_cases
+        where created>=? and resource is not null group by 1 having n>=3 order by n desc`,
+          week,
+        )
+        .map((row) => ({
+          resource: String(row.resource),
+          n: Number(
+            w.one(
+              'select count(*) n from workshop_permission_cases where coalesce(target_resource,reported_resource)=? and created>=?',
+              row.resource,
+              since(String(row.resource)),
+            ).n,
+          ),
+        }))
+        .filter((row) => row.n >= 3)
     : []
   return [
     ...blocks.map((row) => ({
       id: digest('block:' + row.resource),
       kind: 'block' as const,
-      subject: row.resource as string,
-      count: row.n as number,
+      subject: row.resource,
+      count: row.n,
+      again: since(row.resource) > week,
       fallback: `Agents get blocked using ${row.resource}`,
       evidence: w
         .rows(
           `select request from workshop_permission_cases where coalesce(target_resource,reported_resource)=? and created>=?
           order by created desc limit 3`,
           row.resource,
-          now - 7 * day,
+          since(row.resource),
         )
         .map((example) => short(example.request, 240)),
     })),
@@ -451,12 +481,12 @@ export function workshopHome(
                 ],
         }
       }),
-    slips: slips(w, known, now).map((slip) => ({
+    slips: slips(w, known, now, lastFixed(ledger, w)).map((slip) => ({
       id: slip.id,
       headline: (words.get(slip.id)?.headline as string | undefined) ?? slip.fallback,
       count: slip.of
         ? `${slip.count} of ${plural(slip.of, 'try', 'tries')}`
-        : `${plural(slip.count, 'time')} this week`,
+        : `${plural(slip.count, 'time')} ${slip.again ? 'since the last fix' : 'this week'}`,
       busy: active.has('slip:' + slip.id) || digging.has(slip.subject),
     })),
     stalled: { count: Math.min(restartLimit, waiting.length), agents: [...new Set(waiting.map((row) => row.agent))] },
@@ -526,7 +556,7 @@ export async function workshopAct(
       '',
     )
   const known = habits(w, now)
-  const slip = slips(w, known, now).find((row) => row.id === act.id)
+  const slip = slips(w, known, now, lastFixed(ledger, w)).find((row) => row.id === act.id)
   if (!slip) throw Error('This has already stopped happening.')
   const title = (written(w).get(slip.id)?.headline as string | undefined) ?? slip.fallback
   if (slip.kind === 'block') {
