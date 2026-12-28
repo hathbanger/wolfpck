@@ -247,3 +247,39 @@ test('any recorded check at the current head is readable; a passing job returns 
     } finally { job.steps[1]!.conclusion = saved }
   }
 })
+
+test('an agent reads any finished job log with secrets removed, and watchers and guests cannot', async (t) => {
+  const { read, state, c } = fixture(t)
+  const reader = { ...c, care: undefined }
+  const jwt = [{ alg: 'none' }, { sub: 'fixture' }, 'signature'].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.')
+  state.log = [
+    '2026-12-18T10:00:05.1000000Z   COMMIT: ' + head,
+    '2026-12-18T10:00:05.2000000Z   FLY_API_TOKEN: fixture-fly-value',
+    '2026-12-18T10:00:05.3000000Z \x1b[31mSet-Cookie: id=fixture-cookie; Path=/\x1b[0m',
+    '2026-12-18T10:00:05.4000000Z cloning https://bot:fixture-pass@example.com/x.git',
+    '2026-12-18T10:00:05.5000000Z got ' + jwt,
+    '2026-12-18T10:00:05.6000000Z {"Cookie":"fixture-json-cookie"}',
+    ...Array.from({ length: 300 }, (_, index) => '2026-12-18T10:00:06.0000000Z step ' + index),
+    '2026-12-18T10:00:07.0000000Z deployed',
+  ].join('\n')
+  const log = (input = {}, principal: typeof c = reader) => read({ action: 'job_log', revision: undefined, ...input }, principal)
+
+  const found = await log({ find: 'commit' })
+  assert.equal(found.outcome, 'ok', found.summary)
+  assert.equal((found.data as { text: string }).text, '1:   COMMIT: ' + head)
+
+  const first = (await log({ offset: 0 })).data as { text: string; next: number }
+  assert.doesNotMatch(first.text, /fixture-|eyJ|\x1b/)
+  assert.match(first.text, /FLY_API_TOKEN: \[redacted\]/)
+  assert.equal(first.next, 200)
+  const last = (await log()).data as { text: string; next: number | null }
+  assert.match(last.text, /307: deployed$/)
+  assert.equal(last.next, null)
+  assert.equal(((await log({ find: 'fixture-fly' })).data as { text: string }).text, '')
+
+  const reads = state.logs
+  assert.equal((await log({}, c)).outcome, 'denied')
+  assert.notEqual((await log({}, { ...reader, externalConversation: true })).outcome, 'ok')
+  assert.notEqual((await log({}, { ...reader, telegramGuestLevel: 'read' as never })).outcome, 'ok')
+  assert.equal(state.logs, reads)
+})

@@ -1,5 +1,5 @@
 import { githubItemLink } from './evidence-url.ts'
-import { failedStepExcerpts } from './github-job-log.ts'
+import { failedStepExcerpts, jobLogPage } from './github-job-log.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { githubLimitError, spentGithubLimit } from './github-limit.ts'
@@ -779,6 +779,43 @@ export async function inspectRepository(
           excerpts: evidence}})
       }
     } else if (c.care) authorizeCareJob(p,c,repo,a.revision,url)
+  } else if (action === 'job_log') {
+    if (
+      c.care || c.externalConversation || c.publicIssueOnly || c.authenticatedIssue || c.slackOperator ||
+      c.telegramGuestLevel || c.connectorOperator || c.connectorPublisher || !c.privateAccess
+    )
+      throw new KitError('denied', 'Full job logs are not available in this kind of chat. Use job_diagnostics.', 'context')
+    if (!Number.isSafeInteger(a.job) || a.job < 1)
+      throw new KitError('failed', 'Choose a job ID. List them with action=jobs and the run ID.')
+    const job = await api('actions/jobs/' + a.job)
+    if (job.id !== a.job || !Number.isSafeInteger(job.run_id) || !oid.test(job.head_sha ?? ''))
+      throw new KitError('failed', 'GitHub did not return that job.')
+    if (job.status !== 'completed')
+      throw new KitError('failed', 'This job is still ' + job.status + '. GitHub serves its log when it ends.')
+    let log: string
+    try {
+      log = await provider.readJobLog(repo, a.job, signal)
+    } catch {
+      signal.throwIfAborted()
+      throw new KitError('failed', 'GitHub did not return this log. It may have expired or be over 6 MB.')
+    }
+    signal.throwIfAborted()
+    const result = jobLogPage(log, { find: a.find, offset: a.offset })
+    url = root + '/actions/runs/' + job.run_id + '/job/' + a.job
+    revision = job.head_sha
+    text = result.text
+    next = result.next
+    items = [
+      {
+        job: a.job,
+        run: job.run_id,
+        name: scrub(String(job.name)).slice(0, 180),
+        conclusion: job.conclusion,
+        lines: result.lines,
+        ...(a.find && { matched: result.matched }),
+        offset: result.start,
+      },
+    ]
   } else if (action === 'jobs') {
     if (!Number.isSafeInteger(a.run) || a.run < 1)
       throw new KitError('failed', 'Choose a workflow run ID from run history.')

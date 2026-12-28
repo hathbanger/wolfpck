@@ -68,3 +68,43 @@ export function failedStepExcerpts(raw: string, steps: Row[]) {
   }
   return excerpts.filter(entry => entry.evidence.length)
 }
+
+const control = /\x1b\][^\r\n]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g
+const invisible = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g
+const header = /(["']?\b(?:proxy-)?(?:authorization|(?:set-)?cookie)["']?\s*[:=]\s*)\S.*$/i
+const namedSecret =
+  /(["']?(?<![\w-])[\w-]*(?:token|passwd|passphrase|credentials?|private[_-]?key|session[_-]?id|signature)["']?\s*[:=]\s*)(["'][^"'\n]+["']|(?!\*\*\*|\[redacted\])[^,\s;]+)/gi
+const urlLogin = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi
+const jwt = /\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?/g
+const pageLines = 200
+const pageCharacters = 6000
+
+export function jobLogPage(raw: string, { find, offset }: { find?: string; offset?: number }) {
+  const lines = scrub(raw.replace(control, ''))
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '')
+        .replace(invisible, '')
+        .replace(header, '$1[redacted]')
+        .replace(namedSecret, '$1[redacted]')
+        .replace(urlLogin, '$1[redacted]@')
+        .replace(jwt, '[redacted]')
+        .slice(0, 500),
+    )
+  while (lines.length && !lines.at(-1)) lines.pop()
+  const wanted = find?.toLowerCase()
+  const numbered = lines.map((line, index) => ({ line, number: index + 1 }))
+  const matches = wanted ? numbered.filter(({ line }) => line.toLowerCase().includes(wanted)) : numbered
+  const start = offset ?? (wanted ? 0 : Math.max(0, matches.length - 60))
+  const page: string[] = []
+  let size = 0
+  for (const { line, number } of matches.slice(start, start + pageLines)) {
+    const entry = number + ': ' + line
+    if (page.length && size + entry.length > pageCharacters) break
+    page.push(entry)
+    size += entry.length + 1
+  }
+  const end = start + page.length
+  return { text: page.join('\n'), next: end < matches.length ? end : null, start, matched: matches.length, lines: lines.length }
+}
