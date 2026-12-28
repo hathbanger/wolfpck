@@ -100,6 +100,26 @@ test('an unshareable note stays with the lead while an exact quote is still deli
   assert.match(String((exact.data as Row).notice), /note was not shared/)
 })
 
+test('a lead can ask for a private reply, but a confidence stays out of the note', async (t) => {
+  const { p, call } = fixture(t)
+  const quote = 'Stop the chamber legend overlapping.'
+  const brief = (sent: Awaited<ReturnType<typeof call>>) => {
+    assert.equal(sent.outcome, 'ok', sent.summary)
+    const child = String((sent.data as Row).child)
+    return p
+      .rows('select body from outbox union all select body from events where task=?', child)
+      .map((row) => row.body)
+      .join('\n')
+  }
+  assert.match(
+    brief(await call('Probe', quote, { note: 'Reply privately with the earlier test receipt.' })),
+    /earlier test receipt/,
+  )
+  const held = await call('Scout', quote, { note: 'Robin told me privately that the launch slips.' })
+  assert.doesNotMatch(brief(held), /launch slips/)
+  assert.match(String((held.data as Row).notice), /note was not shared/)
+})
+
 test('only the passage a teammate is sent adds links to recorded pull requests, never a withheld note', async (t) => {
   const quote = 'Compare #7 and #8 with #11, #12 and #13.'
   const { p, call, seen, old, withhold } = fixture(t, request + ' ' + quote)

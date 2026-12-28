@@ -10,6 +10,7 @@ import { consultationBlock, consultationBrief } from '../runtime/goal-consultati
 import { howlBackground, howlClosing } from '../runtime/howl-background.ts'
 import { Pack } from '../runtime/store.ts'
 import { toolRefusals } from '../runtime/watering-refusals.ts'
+import { agentKeptFromTeam, keptFromTeam } from '../runtime/work-handoffs.ts'
 
 type Codex = NonNullable<ConstructorParameters<typeof Engine>[3]>
 type Result = { outcome: string; summary: string; data?: unknown }
@@ -268,4 +269,31 @@ test('Wolfpack’s own wording and ordinary work limits do not stop a handoff', 
     ['Start only if I say so.', 'condition'],
   ] as const)
     assert.equal(consultationBlock(`${job} ${text}`, 'Robin'), block, text)
+})
+
+test('an agent’s own mention of private work is not the owner asking for secrecy', () => {
+  for (const text of [
+    'Reply privately with the earlier receipt, or confirm none arrived.',
+    'Return the existing private artifact references only.',
+    'Verify private delivery if permitted.',
+    'Return one verified private draft URL and its head commit.',
+    'Check blocked, retry and blocked again in the private desktop preview.',
+    'Return results privately here.',
+  ])
+    assert.equal(agentKeptFromTeam(text), false, text)
+  for (const text of [
+    'Robin told me privately that the launch slips.',
+    'Alder shared this in a private chat.',
+    'The chart is private.',
+    'Something private about Robin came up.',
+    'Private: the numbers slipped.',
+    'These private numbers are for you only.',
+    'Look at this privately, nobody else should see it.',
+    'Keep this in our chat.',
+    'What I found stays between us two.',
+    'Please do not circulate them.',
+    'These findings are exclusively for Alder.',
+  ])
+    assert.equal(agentKeptFromTeam(text), true, text)
+  assert.equal(keptFromTeam('Return results privately here.'), true, 'the owner’s own words keep the stricter rule')
 })

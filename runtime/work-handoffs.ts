@@ -59,12 +59,21 @@ export const keptFromTeam = (text: string) =>
   staysHere.test(text) ||
   limitedDistribution.test(text) || (markedPrivate.test(text) && (onePerson.test(text) || markedPrivate.test(text.replace(privateWork, ''))))
 
+// Agents write "private preview" and "return it privately" about ordinary work, and Pack members share freely.
+// So an agent's own words are held only when they say who may not see them. The owner's words keep the stricter rule.
+const passedInConfidence =
+  /\b(?:told|tells?|said|says|shared|mentioned|confided|disclosed|revealed|admitted)\b[^.!?\n]{0,60}\bprivate(?:ly)?\b|\b(?:is|are|was|were|stays?|remains?|keep|kept)\s+(?:\w+\s+)?private\b(?!\s+[\p{L}\d])|\bprivate(?:ly)?\s+(?:about|matter|conversation|message|remark)\b|(?:^|[.!?\n]\s*)private(?:ly)?\s*[:,]/iu
+export const agentKeptFromTeam = (text: string) =>
+  staysHere.test(text) ||
+  limitedDistribution.test(text) ||
+  (markedPrivate.test(text) && (onePerson.test(text) || passedInConfidence.test(text)))
+
 // The sender can nominate its own published replies. Resolve them again for the
 // recipient on delivery so hidden messages and revoked sources stay out of briefs.
 export function consultationReplies(p: Pack, task: string, ids: string[], audience: string[]): ConsultationReply[] {
   if (!ids.length) return []
   const rows = p.rows(
-    `select e.id,json_extract(e.body,'$.text') text,source.input,s.id segment from tasks lead
+    `select e.id,json_extract(e.body,'$.text') text,source.input,source.id task,s.id segment from tasks lead
      join active_threads h on h.id=lead.thread and h.peer is null
      join events request on request.task=lead.id and request.author='owner' and request.kind='text'
      join events e on e.id in (select value from json_each(?)) and e.thread=h.id
@@ -82,7 +91,7 @@ export function consultationReplies(p: Pack, task: string, ids: string[], audien
      order by e.rowid`,
     JSON.stringify(ids), task,
   )
-  const results = p.rows(`select e.id,json_extract(e.body,'$.text') text,child.input,s.id segment,
+  const results = p.rows(`select e.id,json_extract(e.body,'$.text') text,child.input,child.id task,s.id segment,
     child.owner author,step.read_only readOnly
     from work_handoffs w join tasks child on child.id=w.child
     left join consultations c on c.child=child.id
@@ -98,8 +107,11 @@ export function consultationReplies(p: Pack, task: string, ids: string[], audien
       and not expired_task(child.id)
     order by e.rowid`, task, task, JSON.stringify(ids))
   const confidential = /\b(?:confidential|between us|off the record|do not share|don['’]t share|secret)\b/i
-  return [...rows,...results].flatMap(({ id, text, input, segment, author, readOnly }) => {
-    if (!text || [input, text].some((part) => confidential.test(part) || keptFromTeam(part)) || scrub(text) !== text) return []
+  const askedByOwner = (source: string, input: string) =>
+    p.rows("select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.text')=? limit 1", source, input).length > 0
+  return [...rows,...results].flatMap(({ id, text, input, task: source, segment, author, readOnly }) => {
+    if (!text || [input, text].some((part) => confidential.test(part)) || scrub(text) !== text) return []
+    if (agentKeptFromTeam(text) || (askedByOwner(source, input) ? keptFromTeam : agentKeptFromTeam)(input)) return []
     const resources = p.rows('select distinct resource from kit_exposure where context=?', segment).map(r => String(r.resource))
     if (author) resources.push('team.consult')
     return permitsSharedEvidence(p, author ? [...audience,author] : audience, resources) ? [{ id, text, segment, resources, readOnly:!!readOnly }] : []

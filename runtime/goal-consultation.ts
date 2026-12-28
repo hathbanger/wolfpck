@@ -11,7 +11,7 @@ import { bindingSchema, limits, type Pack } from './store.ts'
 import { approvedPlans, chainMembers, handoffChain, ownerAnswers } from './toolkit/owner-chain.ts'
 import { envelopeTextLimit } from './pack-envelope.ts'
 import { assignableTools } from './extensions/registry.ts'
-import { consultationReplies, implementationIssue, keptFromTeam, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
+import { agentKeptFromTeam, consultationReplies, implementationIssue, keptFromTeam, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
 import { coordinationResources, mayPublishCoordination } from './job-coordination.ts'
 import { swarmCriteria } from './swarm-state.ts'
 import { withoutHowlBackground } from './howl-background.ts'
@@ -878,7 +878,7 @@ export function prepareConsultation(
     // A note is lead-written text, so it follows the same sharing rule as other coordination.
     // A filed issue or an exact quote of the owner is a brief of its own, so only the note is left out and the
     // lead is told. Wording that replaced the quote, and limits on a change, would be lost silently, so those are refused.
-    if (note && (keptFromTeam(note) || !mayPublishCoordination(p, c, [task.owner, member.id]))) {
+    if (note && (agentKeptFromTeam(note) || !mayPublishCoordination(p, c, [task.owner, member.id]))) {
       if (!issueWork && (movedTopic || spec.note && (replaced || spec.focus === 'implement')))
         throw new KitError('denied', 'Your brief was not delivered: this run holds material that teammate may not receive. ' +
           (movedTopic && passage && passage.length <= 420 && scrub(passage) === passage
