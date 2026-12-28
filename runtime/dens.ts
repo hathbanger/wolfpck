@@ -94,7 +94,7 @@ export function denPreview(p: Pack, task: string) {
   const command = 'Create Den '+draft.code
   const roster = plan.wolves.map((w,i)=>`• ${w.name}${i?'':' (lead)'} — ${w.member?'existing Pack member':'new wolf · '+w.role}`)
   const destination = plan.wolves.length>1 ? 'a new work group' : 'the wolf’s personal chat'
-  return {text:[`**${plan.name}**`,plan.mission,'',...roster,'',`Uses ${destination}. No schedule is added. To approve, send “${command}”.`].join('\n'),
+  return {text:[`**${plan.name}**`,plan.mission,'',...roster,'',`Uses ${destination}. No schedule is added. To approve, choose Create Den or reply “yes”.`].join('\n'),
     replyOptions:[command],replyLabels:{[command]:'Create Den'}}
 }
 
@@ -131,6 +131,40 @@ export function createDen(p: Pack, alpha: string, request: string, input: unknow
 }
 
 export const denApproval = /^create den ([a-f0-9]{8})$/i
+
+const agree = String.raw`(?:yes|yep|yeah|yup|ok(?:ay)?|sure|approved?|go ahead|go for it|do it|(?:make|create) (?:it|them)|sounds good|looks good|lgtm|👍)`
+const bareYes = new RegExp(String.raw`^\s*${agree}(?:[\s,.!]+(?:${agree}|please|pls|plz|thanks|now))*[\s.!]*$`, 'iu')
+const denOrder = /^\s*(?:(?:no|yes|yep|yeah|yup|ok(?:ay)?|sure|please|pls|just|go ahead and)[\s,.!]+)*(?:make|create|add|build|set up|spin up) (?:(?:the|this|that) )?(.+?)(?:[\s,]+(?:please|pls|plz|now))*[\s.!]*$/iu
+const answerWindow = 10 * 60000
+
+// Resolve a typed yes against the one proposal it can only mean. Anything unclear stays an ordinary message.
+export function denAnswer(p: Pack, thread: string, text: string, replyTo?: string) {
+  const named = denOrder.exec(text)?.[1].toLowerCase()
+  const agreed = bareYes.test(text)
+  if (!agreed && !named) return
+  const alpha = packAlphaContacts(p).alpha
+  if (!alpha || alpha.thread!==thread || toolGrantDenial(p,'team.den',[alpha.member])) return
+  const now = Date.now()
+  const shown = p.rows(`select d.code,d.plan,d.accepted,e.rowid seq,e.id event,e.at from den_proposals d
+    join tasks t on t.id=d.task join roots r on r.id=t.root
+    join events e on e.thread=d.thread and e.author=d.alpha and e.kind='text' and e.at>=d.created
+      and exists(select 1 from json_each(e.body,'$.replyOptions') where value='Create Den '||d.code)
+    where d.thread=? and d.alpha=? and d.created>? and t.state='completed' and r.cancelled=0
+    order by e.rowid desc limit 1`,thread,alpha.member,now-7*86400000)[0]
+  if (!shown || shown.accepted || (replyTo && replyTo!==shown.event)) return
+  const plan = denPlan.parse(JSON.parse(shown.plan))
+  if (!agreed && named!=='den' && named!==plan.name.toLowerCase() && named!==plan.name.toLowerCase()+' den') return
+  if (!replyTo) {
+    const since = p.rows(`select author,json_extract(body,'$.text') text,json_extract(body,'$.replyOptions') options
+      from events where thread=? and rowid>? and kind='text'`,thread,shown.seq)
+    if (since.length && now-shown.at>answerWindow) return
+    if (agreed && since.some(e=>e.author==='owner' || e.options || String(e.text).includes('?'))) return
+    if (agreed && p.rows(`select 1 from cards c join tasks t on t.id=c.task
+      where t.thread=? and c.state='pending'`,thread).length) return
+  }
+  try { checkPlan(p,plan) } catch { return }
+  return String(shown.code)
+}
 
 export function acceptDen(p: Pack, thread: string, key: string, text: string, code: string) {
   const draft = p.rows(`select d.* from den_proposals d join tasks t on t.id=d.task

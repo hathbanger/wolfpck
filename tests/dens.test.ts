@@ -8,7 +8,7 @@ import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { packAlphaContacts, setPackAlpha } from '../runtime/command-center-home.ts'
-import { acceptDen, addressDen, createDen, denPreview, packDens } from '../runtime/dens.ts'
+import { acceptDen, addressDen, createDen, denAnswer, denPreview, packDens } from '../runtime/dens.ts'
 import { createDenRoutines } from '../runtime/owner-routines.ts'
 import { chatRoutineList, dispatchChatRoutine, stopChatRoutine } from '../runtime/chat-routines.ts'
 import { mayRun } from '../server/roles.ts'
@@ -158,4 +158,76 @@ test('wolfpackd exposes shared Dens on roster snapshots and addresses the right 
   const groups=sidebarWolfGroups<{id:string}>(snapshot.agents,layout,w=>w.id)
   assert.deepEqual(groups.get('pack-'+den.id)?.map(w=>w.id),den.wolves.map((w:any)=>w.id))
   assert.ok(groups.get('den')?.some(w=>w.id===alpha))
+})
+
+async function propose(p:Pack, f:Pick<ReturnType<typeof fixture>,'thread'|'alpha'|'ask'>, name=plan.name) {
+  const {task,c}=f.ask('Please propose a den called '+name+'.')
+  const result=await invoke(p,c,'team.den',{...plan,name})
+  assert.equal(result.outcome,'ok',result.summary)
+  const preview=denPreview(p,task)!
+  p.run("update tasks set state='completed' where id=?",task)
+  const event=p.event(f.thread,task,f.alpha,'text',preview)
+  return {code:(result.data as {code:string}).code,event,task}
+}
+
+test('a plain yes answers the proposal just shown, and an unclear reply does not',async t=>{
+  const f=fixture(t), {p,thread,alpha}=f
+  assert.equal(denAnswer(p,thread,'yes'),undefined)
+  const {code,event}=await propose(p,f)
+  for(const text of ['yes','ok!','Yes please','yep, do it.','make the den','no. make the den','create Daily UX','ok make the Daily UX den please'])
+    assert.equal(denAnswer(p,thread,text),code,text)
+  for(const text of ['no','yes?','yes but drop Relay','ok later','ok what does Lens do','make the page','make a den','add Warden to the den','don’t make the den','yes, make it five wolves'])
+    assert.equal(denAnswer(p,thread,text),undefined,text)
+  setPackAlpha(p,alpha)
+  assert.equal(denAnswer(p,p.agent('River','Designer','R',binding),'yes'),undefined)
+
+  p.event(thread,null,alpha,'text',{text:'The extension is built. The den is waiting for your OK.'})
+  assert.equal(denAnswer(p,thread,'ok!'),code)
+  p.event(thread,null,alpha,'text',{text:'Should I merge the other change too?'})
+  assert.equal(denAnswer(p,thread,'ok!'),undefined)
+  assert.equal(denAnswer(p,thread,'ok!',event),code)
+  assert.equal(denAnswer(p,thread,'yes',uuid()),undefined)
+  assert.equal(denAnswer(p,thread,'make the den'),code)
+  p.run('update events set at=at-660000,body=body where id=?',event)
+  p.run('update den_proposals set created=created-660000')
+  assert.equal(denAnswer(p,thread,'make the den'),undefined)
+  assert.equal(denAnswer(p,thread,'yes',event),code)
+
+  p.run("insert into kit_denials values(?,'team.den')",alpha)
+  assert.equal(denAnswer(p,thread,'yes',event),undefined)
+  p.run("delete from kit_denials where resource='team.den'")
+  p.run('update den_proposals set created=created-7*86400000')
+  assert.equal(denAnswer(p,thread,'yes',event),undefined)
+})
+
+test('a yes takes the newest proposal and never one already created',async t=>{
+  const f=fixture(t), {p,thread}=f
+  await propose(p,f,'First')
+  const {code}=await propose(p,f,'Second')
+  assert.equal(denAnswer(p,thread,'yes'),code)
+  assert.equal(denAnswer(p,thread,'create First'),undefined)
+  p.tx(()=>acceptDen(p,thread,uuid(),'yes',code))
+  assert.deepEqual(packDens(p).map(d=>d.name),['Second'])
+  for(const text of ['yes','make the den','create First']) assert.equal(denAnswer(p,thread,text),undefined)
+})
+
+test('a typed yes creates the proposed Den through the server, and an agent relaying one does not',async t=>{
+  const {command,root}=await wolfpackd(t)
+  const pack=await command('createPack',{name:'Test'})
+  const thread=await command('agent',{pack,name:'Rowan',role:'Lead',avatar:'R',binding})
+  const p=new Pack(join(root,'packs'),pack)
+  t.after(()=>p.db.close())
+  const alpha=packAlphaContacts(p).alpha!.member
+  const task=p.tx(()=>p.message(thread,'Propose a den.'))
+  p.run("update tasks set state='completed' where id=?",task)
+  const code='1a2b3c4d'
+  p.run('insert into den_proposals(code,task,alpha,thread,plan,created) values(?,?,?,?,?,?)',code,task,alpha,thread,JSON.stringify(plan),Date.now())
+  p.event(thread,task,alpha,'text',denPreview(p,task)!)
+  await command('message',{pack,thread,key:uuid(),text:'make the den',operator:'Claude Code'})
+  assert.deepEqual(await command('packDens',{pack}),[])
+  const key=uuid()
+  const sent=await command('message',{pack,thread,key,text:'make the den'})
+  assert.equal(await command('message',{pack,thread,key,text:'make the den'}),sent)
+  const dens=await command('packDens',{pack})
+  assert.deepEqual(dens.map((d:any)=>[d.name,d.wolves.map((w:any)=>w.name)]),[[plan.name,['Lens','Relay']]])
 })

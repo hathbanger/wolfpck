@@ -919,7 +919,7 @@ Owner Pack commands take the task ID as `id`:
 
 ## Pack Dens
 
-Ask a project Pack’s Alpha in personal chat to propose a Den. For example, “Propose a Den of three wolves to try our onboarding flow every day.” Review the named lead, mission and each existing or new member, then choose **Create Den** within seven days. The authenticated owner approves exactly that plan. Scheduling is a separate action. Sidebar layout changes stay local to each device.
+Ask a project Pack’s Alpha in personal chat to propose a Den. For example, “Propose a Den of three wolves to try our onboarding flow every day.” Review the named lead, mission and each existing or new member, then choose **Create Den** within seven days. You can also type “yes” or “make the den” right after the proposal. If another question came up since, Wolfpack treats the yes as an ordinary message. The authenticated owner approves exactly that plan. Scheduling is a separate action. Sidebar layout changes stay local to each device.
 
 One Den has a stable ID and a unique name within its Pack. The first member leads. A single wolf keeps their personal thread. A crew of two to eight gets a work group. A wolf can belong to one shared Den. Every member keeps their individual chat and tool restrictions. Archiving the group or removing a member prevents new commands to that Den until restored.
 

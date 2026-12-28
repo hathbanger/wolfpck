@@ -24,7 +24,7 @@ import { workshopIdentity } from '../workshop/workspace.ts'
 import { messageAppSelection, saveMessageSelection } from '../apps/runtime.ts'
 import { continueOwnerGoal, namedOwnerGoal, registerOwnerGoal } from '../durable-goals.ts'
 import { accessApproval, openAccess } from '../access-proposals.ts'
-import { acceptDen, addressDen, bindDenMessage, denApproval } from '../dens.ts'
+import { acceptDen, addressDen, bindDenMessage, denAnswer, denApproval } from '../dens.ts'
 import { isReleaseGoalCommand, releaseGoalCommand } from '../release-goals.ts'
 import { wateringRecall } from '../watering-recall.ts'
 import { acceptSlackReportRequest } from '../slack-report-ingress.ts'
@@ -245,6 +245,11 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
               a.draft || a.recipient || a.groupRecipient || a.appSelection || a.replyTo || a.copiedQuote || a.incomingShare || a.linkedMessage)
             throw Error('Approve this proposal directly in the Alpha’s personal owner chat.')
           if (approval) return acceptDen(p,thread,key,text,approval[1])
+        } else if (!slack && p!==rt.workshop && p.id!==commandCenterPack && a.connectedOwner===true && a.peopleOwner===true &&
+            a.operator===undefined && a.den===undefined && !a.draft && !a.recipient && !a.groupRecipient && !a.appSelection &&
+            !a.copiedQuote && !a.incomingShare && !a.linkedMessage && !p.rows('select 1 from commands where id=?',key).length) {
+          const code = denAnswer(p,thread,text,a.replyTo===undefined ? undefined : uid(a.replyTo))
+          if (code) return acceptDen(p,thread,key,text,code)
         }
         if (isReleaseGoalCommand(text)) {
           if (slack || a.connectedOwner !== true || a.draft || a.recipient || a.groupRecipient || a.appSelection)

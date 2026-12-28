@@ -196,7 +196,7 @@ async function teamDenTool(inv: InvokeState): Promise<'settled' | void> {
   const draft = proposeDen(p, c, a)
   result.data = draft
   result.summary =
-    'Den proposed. The exact roster and a Create Den action will appear with your reply. No wolves or schedules created.'
+    'Den proposed. The exact roster and a Create Den action will appear with your reply. The owner can choose it or answer yes. Never ask them to type a code. No wolves or schedules created.'
   return 'settled'
 }
 
