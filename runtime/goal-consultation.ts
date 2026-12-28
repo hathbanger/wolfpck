@@ -5,7 +5,7 @@ import { rememberSources, sourcesFor } from './source-context.ts'
 import { handoffKey } from './workshop/operational-feed.ts'
 import { routineHandoffOrigin } from './chat-routines.ts'
 import { registeredModelEvaluator } from './workshop/model-evaluations.ts'
-import { ownerAnswersNaming, ownerRequestFor, publishedReviewTarget } from './pr-review-handoff.ts'
+import { feedbackReviewTarget, ownerAnswersNaming, ownerRequestFor, publishedReviewTarget } from './pr-review-handoff.ts'
 import { deferredDelivery } from './relay-memory.ts'
 import { bindingSchema, limits, type Pack } from './store.ts'
 import { approvedPlans, chainMembers, handoffChain, ownerAnswers } from './toolkit/owner-chain.ts'
@@ -905,7 +905,14 @@ export function prepareConsultation(
     if (ids.some(id => !offeredReplies.has(id)) ||
       sharedReplies.length !== ids.length)
       throw new KitError('denied', 'Use an offered chat reply ID for replyId. To hand off a GitHub issue, look it up with github.issues and use its URL as issueTarget.', undefined, 'reply-not-shared')
-    const review = !dependency && !build && !appDraft && publishedReviewTarget(p, task, member.name, spec.reviewTarget)
+    const offered = spec.focus === 'review' && !dependency && !build && !appDraft
+      ? feedbackReviewTarget(p, task, member.name, spec.reviewTarget) : undefined
+    const feedback = offered && mayPublishCoordination(p, c, [task.owner, member.id]) &&
+      permitsSharedEvidence(p, [member.id], ['github.issue_update']) ? offered : undefined
+    if (feedback)
+      notices.push('Sent for private feedback only. Nothing will be posted on GitHub, because the owner has not asked ' +
+        member.name + ' to post this review.')
+    const review = !feedback && !dependency && !build && !appDraft && publishedReviewTarget(p, task, member.name, spec.reviewTarget)
     if (replaced && review)
       throw new KitError('denied', 'Quote an exact passage from the assignment this teammate can access.', undefined, 'topic-not-shared')
     if (review && c.readOnlyScope === 'task')
@@ -921,7 +928,7 @@ export function prepareConsultation(
     const explicitQa = ownerChat && !background && !replyId && !spec.answerAs && (focus === 'fact' || focus === 'review') ?
       assignableTools(p,c).find(tool => !tool.assign.refuse?.test(brief) &&
         new RegExp(String.raw`^(?:please\s+)?(?:ask|tell|have)\s+@?${qaRecipient}\s+(?:to\s+)?(?:use|run|call)\s+\x60?${tool.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\x60?(?=$|[\s.,!?])`, 'iu').test(brief)) : undefined
-    const readOnly = !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly) ||
+    const readOnly = !!feedback || !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly) ||
       replaced && (explicitlyReadOnly(topic!) || explicitlyReadOnly(ownerWords(member)))
     let criteria = success ?? (chief && spec.useOwnerRequest
       ? 'Return the worker’s actual deliverables and evidence. The Pack lead already owns the selection and assignment receipt. Overall completion check: '+chief.criteria
@@ -956,6 +963,10 @@ export function prepareConsultation(
     } else if (review) {
       criteria = [success, 'Read the assigned diff and return the verified GitHub review permalink.'].filter(Boolean).join(' ')
       question = 'Read and review the PR diff at '+review.url+' on commit '+review.head+'. Use github.issue_update with action diff, then action review to post a formal GitHub review and return its permalink. The owner asked: “'+topic+'”'
+    } else if (feedback) {
+      criteria = [success, 'Return each finding with its file and line to ' + task.name + '. Do not post anything on GitHub.'].filter(Boolean).join(' ')
+      question = 'Read and review the PR diff at ' + feedback.url + ' on commit ' + feedback.head +
+        '. Use github.issue_update with action diff. Return private feedback to ' + task.name + '. The owner asked: “' + topic + '”'
     } else if (issueWork) {
       const directions = ownerLink && ownerIssues.size === 1
         ? directedIssueInstructions(brief, member.name) : ''

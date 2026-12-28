@@ -522,6 +522,34 @@ test('work under way says who has it, and the ticker uses the name the owner pre
   assert.equal((await view()).jobs.find((job) => job.agent === 'Nova')?.title, 'Fix the till')
 })
 
+test('trying again tells Chief who had it last time and what they found', async (t) => {
+  const f = fixture(t)
+  const key = randomUUID()
+  await howlAct(f.center, { do: 'ask', text: 'Fix the till' }, key, [], [], f.run)
+  const lead = f.center.one('select task from howl_actions where id=?', key).task
+  const work = f.finish('Find the cause.', 'The till had no paper, and I could not order more.')
+  f.center.run(
+    'insert into chief_assignments(id,lead,pack,member,thread,request,criteria,created) values(?,?,?,?,?,?,?,?)',
+    f.pack.one('select root from tasks where id=?', work).root,
+    lead,
+    f.pack.id,
+    f.member,
+    f.thread,
+    'Find out why the till stopped',
+    'It prints',
+    Date.now(),
+  )
+  f.center.run("update howl_actions set state='stuck',result='No paper.' where id=?", key)
+  const retry = randomUUID()
+  await howlAct(f.center, { do: 'again', id: key }, retry, [], [], f.run, Date.now(), f.packs)
+  const sent = f.center.one('select input from tasks where id=(select task from howl_actions where id=?)', retry).input
+  assert.match(sent, /Send the next step to them as a new assignment/)
+  const [ordered, background] = sent.split('Background from The Daily Howl')
+  assert.ok(background.includes(f.pack.id) && background.includes(f.member) && background.includes('Acme, Nova'), sent)
+  assert.match(background, /Asked: Find out why the till stopped · Last said: The till had no paper/)
+  assert.doesNotMatch(ordered, /no paper/, 'an agent’s words stay out of the owner’s order')
+})
+
 test('advice to change nothing gets no button', async (t) => {
   const f = fixture(t)
   const id = moneyId(recommendation)

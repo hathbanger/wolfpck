@@ -65,6 +65,28 @@ test('review handoff distinguishes private feedback from permission to publish',
   assert.ok(p.one('select input from tasks where id=?', child).input.includes(url))
 })
 
+test('a review nobody may post still reaches the teammate as private feedback', async (t) => {
+  const url = 'https://github.com/example/project/pull/42'
+  const { call, p, seen } = fixture(t, 'You decide what merges. I am stepping back.')
+  seen('https://github.com/elsewhere/project/pull/7', false)
+  const outside = await call('Probe', 'You decide what merges.', {
+    focus: 'review',
+    reviewTarget: 'https://github.com/elsewhere/project/pull/7',
+  })
+  assert.equal(outside.outcome, 'denied', outside.summary)
+  seen(url, true)
+  const sent = await call('Probe', 'You decide what merges.', { focus: 'review', reviewTarget: url })
+  assert.equal(sent.outcome, 'ok', sent.summary)
+  assert.match(String((sent.data as Row).notice), /private feedback only/)
+  const child = String((sent.data as Row).child)
+  assert.equal(p.rows('select 1 from consultation_pr_reviews where child=?', child).length, 0, 'no right to post')
+  assert.equal(p.one('select read_only from consultation_steps where child=?', child).read_only, 1)
+  const envelope = JSON.parse(p.one("select body from outbox where json_extract(body,'$.task')=?", child).body)
+  p.receive(envelope.to, p.one('select peer from agents where id=?', envelope.from).peer, envelope)
+  const received = p.one('select input from tasks where id=?', child).input
+  assert.ok(received.includes(url) && /private feedback/.test(received), received)
+})
+
 test('a changed or stale source quote creates no teammate task', async (t) => {
   const { call, count } = fixture(t)
   for (const topic of ['“Stop the chamber legend flickering.”', '"Where are we on the old launch?"', earlier]) {

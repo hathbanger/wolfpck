@@ -147,7 +147,7 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
     if (a.connectedOwner!==true) throw Error('Only the owner can do this.')
     if (!rt.commandCenter) throw Error('Set up Chief in Command Center.')
     const deck = await commandCenterDeck([...rt.packs].filter(p=>p.id!==commandCenterPack))
-    return howlAct(rt.commandCenter,a.act,uid(a.key),deck.items,howlMoney(rt),rt.handleCommand)
+    return howlAct(rt.commandCenter,a.act,uid(a.key),deck.items,howlMoney(rt),rt.handleCommand,Date.now(),rt.packs)
   }
   if (action==='commandCenterCost') return rt.commandCenterCosts.read(dirname(rt.base), rt.workshop)
   if (action==='commandCenterHome' || action==='commandCenter' && a.home===true) {

@@ -1129,6 +1129,38 @@ const stoppedFact = (item: HowlItem, index: number) => ({
 
 type Run = (action: string, args: Record<string, unknown>) => Promise<unknown>
 
+/** Who had this last time and how it ended, so a retry goes back to them instead of starting cold. */
+function earlierWork(center: Pack, packs: Iterable<Pack>, row: Record<string, any>) {
+  if (row.pack !== center.id || !hasChief(center)) return []
+  const byId = new Map([...packs].map((p) => [p.id, p]))
+  return center
+    .rows(
+      'select id,pack,member,request from chief_assignments where lead=? order by created desc,rowid desc',
+      row.task,
+    )
+    .filter((job, at, all) => all.findIndex((other) => other.pack === job.pack && other.member === job.member) === at)
+    .slice(0, 6)
+    .flatMap((job) => {
+      const p = byId.get(job.pack)
+      const agent = p?.rows('select name from active_agents where id=?', job.member)[0]?.name as string | undefined
+      if (!p || !agent) return []
+      const tasks = p
+        .rows('select id from tasks where root=? and owner=?', job.id, job.member)
+        .map((task) => String(task.id))
+      const said = lastWords(p, tasks, row.created)
+      return [
+        {
+          packName: nameOf(p),
+          agent,
+          text: `Had this last time (pack ${p.id}, member ${job.member})`,
+          detail: ['Asked: ' + clip(line(job.request, 400), 110), said && 'Last said: ' + clip(said, 160)]
+            .filter(Boolean)
+            .join(' · '),
+        },
+      ]
+    })
+}
+
 export async function howlAct(
   center: Pack,
   input: unknown,
@@ -1137,6 +1169,7 @@ export async function howlAct(
   money: Recommendation[],
   run: Run,
   now = Date.now(),
+  packs: Iterable<Pack> = [],
 ) {
   prepare(center)
   const act = howlAction.parse(input)
@@ -1254,6 +1287,7 @@ export async function howlAct(
     const packName = items.find((item) => item.pack === row.pack)?.packName ?? 'Command Center'
     const asked = (JSON.parse(row.jobs) as (StoppedJob | null)[]).filter((job) => job !== null)
     const left = asked.flatMap((job) => items.find((item) => item.root === job.root && item.pack === job.pack) ?? [])
+    const earlier = earlierWork(center, packs, row)
     await send(
       act.note ? 'You said: ' + line(act.note, 120) : 'Trying again',
       row.title,
@@ -1262,11 +1296,17 @@ export async function howlAct(
           `Pick this back up: ${JSON.stringify(row.title)}.`,
           act.note && 'My answer: ' + act.note,
           'Check where it stands first, because what stopped it may be fixed by now. If the same thing is still in the way, look for another way that stays inside the permissions you already have.',
+          earlier.length > 0 &&
+            'The background says who had this last time. Send the next step to them as a new assignment, with what they already found, unless someone else is better placed now.',
           left.length > 0 && sortOut(left.length),
         ]
           .filter(Boolean)
           .join('\n\n'),
-        [...left.map(stoppedFact), { packName, text: 'What happened last time', detail: plainResult(row.result) }],
+        [
+          ...left.map(stoppedFact),
+          ...earlier,
+          { packName, text: 'What happened last time', detail: plainResult(row.result) },
+        ],
       ),
       row.source,
       JSON.parse(row.facts),

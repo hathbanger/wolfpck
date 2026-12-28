@@ -67,6 +67,19 @@ function answeredReviews(p: Pack, task: Row, member: string) {
     .flatMap(match => (match[1] ?? match[2]).match(/#\d+|https:\S+?\/pull\/\d+/gi) ?? []).map(one => one.toLowerCase())
 }
 
+// Posting needs the owner's word, but reviewing does not. A home repository PR the lead already opened can still go
+// to the teammate, who returns private feedback. Once the owner has said who reviews what, only that choice counts.
+export function feedbackReviewTarget(p: Pack, task: Row, member: string, selected?: string) {
+  const wanted = githubItemLink(selected)
+  if (!wanted || requestsPublishedReview(task.input, member)) return
+  if (ownerAnswers(p, task).some((text) => /\breview/iu.test(text))) return
+  return p.rows(
+    'select url,head from consultation_pr_targets where task=? and url=? and home_repo=1',
+    task.id,
+    wanted.url,
+  )[0] as { url: string; head: string } | undefined
+}
+
 export function publishedReviewTarget(p: Pack, task: Row, member: string, selected?: string) {
   if (!requestsPublishedReview(task.input, member)) {
     const wanted = selected && githubItemLink(selected)
