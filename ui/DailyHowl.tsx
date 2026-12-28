@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import Markdown, { type Components } from 'react-markdown'
 import { api } from './api'
 import { CommandCenterCost } from './CommandCenterCost'
 import { CommandCenterIcon, PackIcon } from './PackIcon'
@@ -220,45 +221,186 @@ function Question({
   )
 }
 
-const states = { done: 'Good news', reported: 'Finished', stuck: 'Needs a look', working: 'On it' } as const
+type Action = DailyHowlView['actions'][number]
+const groups = [
+  { title: 'Needs you', states: ['needs'] },
+  { title: 'On it', states: ['working'] },
+  { title: 'Couldn’t finish', states: ['stuck'] },
+  { title: 'Finished', states: ['done', 'reported'] },
+] as const
+const inGroup = (actions: Action[], states: readonly string[]) =>
+  actions.filter((action) => states.includes(action.state))
+const ago = (at: number) => {
+  const minutes = Math.max(0, Math.floor((Date.now() - at) / 60_000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`
+  return plural(Math.floor(minutes / 1440), 'day') + ' ago'
+}
 
-function Results({
-  actions,
-  desk,
-  openChat,
-}: {
-  actions: DailyHowlView['actions']
-  desk: Desk
-  openChat: (target: Target) => void
-}) {
-  if (!actions.length) return null
+function Told({ text, open }: { text: string; open: () => void }) {
+  const components = useMemo<Components>(
+    () => ({
+      a: ({ href, children }) =>
+        href?.startsWith('#owner-page/') ? (
+          <button
+            type="button"
+            className="howl-link"
+            title="Opens the chat, where you can read this page"
+            onClick={open}
+          >
+            {children}
+          </button>
+        ) : href?.startsWith('https://') ? (
+          <button type="button" className="howl-link" onClick={() => openLink(href)}>
+            {children}
+          </button>
+        ) : (
+          <>{children}</>
+        ),
+    }),
+    [open],
+  )
   return (
-    <section className="howl-results" aria-label="What your buttons did" aria-live="polite">
-      {actions.map((action) => (
-        <article key={action.id} data-state={action.state}>
-          <strong>{states[action.state as keyof typeof states]}</strong>
-          <div>
-            <h3>{action.title}</h3>
-            <p>{action.state === 'working' ? `${action.label}. You’ll hear back here.` : action.result}</p>
-          </div>
-          <div className="howl-acts">
-            <button type="button" className="howl-link" onClick={() => openChat(action)}>
-              Open chat
-            </button>
-            {action.state !== 'working' && (
-              <button
-                type="button"
-                className="howl-link"
-                disabled={!!desk.busy}
-                aria-label={`Clear ${action.title}`}
-                onClick={() => void desk.press(action.id, { do: 'dismiss', id: action.id })}
-              >
-                Clear
-              </button>
-            )}
-          </div>
-        </article>
-      ))}
+    <div className="howl-told">
+      <Markdown disallowedElements={['img']} components={components}>
+        {text}
+      </Markdown>
+    </div>
+  )
+}
+
+function Tracked({ action, desk, openChat }: { action: Action; desk: Desk; openChat: (target: Target) => void }) {
+  const [note, setNote] = useState('')
+  const target = useRef(action)
+  target.current = action
+  const open = useMemo(() => () => openChat(target.current), [openChat])
+  const again = () => desk.press(action.id, { do: 'again', id: action.id, note: note.trim() })
+  const waiting = action.state === 'needs' || action.state === 'stuck'
+  const tries = action.ids.length
+  return (
+    <li>
+      <h3>{action.title}</h3>
+      <small>
+        {action.label}, {ago(action.at)}
+        {tries > 1 ? `, asked ${tries} times` : ''}
+      </small>
+      {action.result && action.state !== 'working' && <Told text={action.result} open={open} />}
+      {action.state === 'needs' && (
+        <form
+          className="howl-reply"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (note.trim()) void again()
+          }}
+        >
+          <input
+            value={note}
+            maxLength={2000}
+            onChange={(event) => setNote(event.target.value)}
+            aria-label={`Answer about ${action.title}`}
+            placeholder="Your answer"
+          />
+          <button type="submit" disabled={!note.trim() || !!desk.busy}>
+            {desk.busy === action.id ? 'Sending…' : 'Send'}
+          </button>
+        </form>
+      )}
+      <div className="howl-acts">
+        {action.state === 'stuck' && (
+          <button type="button" className="howl-go" disabled={!!desk.busy} onClick={() => void again()}>
+            {desk.busy === action.id ? 'Sending…' : 'Try again'}
+          </button>
+        )}
+        <button type="button" className="howl-link" onClick={open}>
+          {waiting ? 'Open the reply' : 'Open chat'}
+        </button>
+        {action.state !== 'working' && (
+          <button
+            type="button"
+            className="howl-link"
+            disabled={!!desk.busy}
+            aria-label={`Clear ${action.title}`}
+            onClick={() => void desk.press(action.id, { do: 'dismiss', ids: action.ids })}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+      <Failure desk={desk} id={action.id} />
+    </li>
+  )
+}
+
+function Tracker({ actions, desk, openChat }: { actions: Action[]; desk: Desk; openChat: (target: Target) => void }) {
+  if (!actions.length)
+    return (
+      <section className="howl-tracker" aria-label="Tracker">
+        <p>Nothing to track yet. Press a button on any story and you can follow it here until it’s finished.</p>
+      </section>
+    )
+  return (
+    <section className="howl-tracker" aria-label="Tracker">
+      {groups.map(({ title, states }) => {
+        const rows = inGroup(actions, states)
+        if (!rows.length) return null
+        const clearing = 'clear ' + title
+        return (
+          <section key={title} aria-label={title}>
+            <header>
+              <h2>{title}</h2>
+              <span>{rows.length}</span>
+              {title !== 'On it' && rows.length > 1 && (
+                <button
+                  type="button"
+                  className="howl-link"
+                  disabled={!!desk.busy}
+                  onClick={() =>
+                    void desk.press(clearing, {
+                      do: 'dismiss',
+                      ids: rows.flatMap((row) => row.ids).slice(0, 200),
+                    })
+                  }
+                >
+                  {desk.busy === clearing ? 'Clearing…' : `Clear all ${rows.length}`}
+                </button>
+              )}
+            </header>
+            <Failure desk={desk} id={clearing} />
+            <ul>
+              {rows.map((action) => (
+                <Tracked key={action.id} action={action} desk={desk} openChat={openChat} />
+              ))}
+            </ul>
+          </section>
+        )
+      })}
+    </section>
+  )
+}
+
+function Following({ actions, see }: { actions: Action[]; see: () => void }) {
+  if (!actions.length) return null
+  const counts = groups.flatMap(({ title, states }) => {
+    const count = inGroup(actions, states).length
+    return count ? [{ title, count }] : []
+  })
+  const latest = actions.reduce((a, b) => (b.at > a.at ? b : a))
+  const said = {
+    working: 'On it',
+    done: 'Good news',
+    reported: 'Finished',
+    needs: 'Needs you',
+    stuck: 'Couldn’t finish',
+  }[latest.state]
+  return (
+    <section aria-label="What you asked for">
+      <button type="button" className="howl-following" onClick={see}>
+        <span aria-live="polite">
+          <b>{said}:</b> {latest.title}
+        </span>
+        <span>{counts.map(({ title, count }) => `${count} ${title.toLowerCase()}`).join(', ')}</span>
+      </button>
     </section>
   )
 }
@@ -463,7 +605,7 @@ export function DailyHowl({
   chief: ReactNode
   tools: ReactNode
 }) {
-  const [page, setPage] = useState<'front' | 'money' | 'back'>('front')
+  const [page, setPage] = useState<'front' | 'tracker' | 'money' | 'back'>('front')
   const [busy, setBusy] = useState('')
   const [failed, setFailed] = useState<Desk['failed']>()
   const [ask, setAsk] = useState('')
@@ -516,6 +658,9 @@ export function DailyHowl({
         <button type="button" aria-current={page === 'front' ? 'page' : undefined} onClick={() => setPage('front')}>
           Front page
         </button>
+        <button type="button" aria-current={page === 'tracker' ? 'page' : undefined} onClick={() => setPage('tracker')}>
+          Tracker
+        </button>
         <button type="button" aria-current={page === 'money' ? 'page' : undefined} onClick={() => setPage('money')}>
           Money
         </button>
@@ -538,8 +683,10 @@ export function DailyHowl({
         </button>
       </form>
       <Failure desk={desk} id="ask" />
-      <Results actions={view.actions} desk={desk} openChat={openChat} />
-      {page === 'back' ? (
+      {page !== 'tracker' && <Following actions={view.actions} see={() => setPage('tracker')} />}
+      {page === 'tracker' ? (
+        <Tracker actions={view.actions} desk={desk} openChat={openChat} />
+      ) : page === 'back' ? (
         <BackIssues desk={desk} />
       ) : page === 'money' ? (
         <Money view={view} desk={desk} openChat={openChat} />

@@ -355,7 +355,7 @@ function checkedStories(draft: Draft, facts: HowlFact[]): Stored {
 
 const closing =
   'Follow each repository’s own rules. Ask me before spending money, deleting anything, or making something public. ' +
-  'When it is over, reply in two or three plain sentences. Start with “Done:” only if you checked the real result, or “Not done:” with the one thing that is in the way.'
+  'When it is over, reply in two or three plain sentences. Start with “Done:” only if you checked the real result, “Needs you:” only if I must decide or do something first, followed by that one thing, or “Not done:” with what is in the way.'
 export const orders = {
   finish: {
     label: 'Finish it',
@@ -482,25 +482,43 @@ export class DailyHowl {
   }
 }
 
+const trackedFor = 7 * day
 const busy = "('queued','claimed','running','waiting_for_teammate','review_pending')"
 
-function lastWords(p: Pack, tasks: string[], since: number) {
-  return line(
-    p.rows(
-      `select json_extract(e.body,'$.text') text from events e join tasks t on t.id=e.task
+function lastReply(p: Pack, tasks: string[], since: number) {
+  return p.rows(
+    `select e.id,json_extract(e.body,'$.text') text from events e join tasks t on t.id=e.task
     where e.task in (select value from json_each(?)) and e.author=t.owner and e.kind='text' and e.at>=?
     and not exists(select 1 from hidden_messages m where m.event=e.id) order by e.rowid desc limit 1`,
-      JSON.stringify(tasks),
-      since,
-    )[0]?.text,
-    700,
-  )
+    JSON.stringify(tasks),
+    since,
+  )[0]
+}
+const lastWords = (p: Pack, tasks: string[], since: number) => line(lastReply(p, tasks, since)?.text, 1200)
+
+type ActionState = 'working' | 'done' | 'reported' | 'stuck' | 'needs'
+type Outcome = { state: ActionState; result: string; who?: string }
+
+const verdict = /^\W*(done|not done|needs you)\b[\s:.*,–-]*/iu
+function verdictOf(words: string): ActionState | undefined {
+  const said = verdict.exec(words)?.[1].toLowerCase()
+  return said === 'done' ? 'done' : said === 'needs you' ? 'needs' : said ? 'stuck' : undefined
+}
+/** Drops the machine-readable opening and a link the length limit cut in half. */
+function plainResult(words: string) {
+  const text = words.replace(verdict, '').replace(/\[([^\]]*)\]\([^)\s]*…$/u, '$1…')
+  return text.replace(/^\W*\p{Ll}/u, (start) => start.toUpperCase())
 }
 
-type Outcome = { state: 'working' | 'done' | 'reported' | 'stuck'; result: string; who?: string }
+const reviewTasks = (center: Pack, lead: string) =>
+  center.rows('select task from chief_review_turns where lead=?', lead).map((row) => row.task as string)
 
 function chiefOutcome(center: Pack, packs: Map<string, Pack>, row: Record<string, any>, now: number): Outcome {
   const lead = center.rows('select state from tasks where id=?', row.task)[0]?.state
+  if (!lead)
+    return row.state === 'working'
+      ? { state: 'stuck', result: 'This job is no longer available.' }
+      : { state: row.state, result: row.result }
   const reviews = center.rows(
     'select r.task,t.state from chief_review_turns r join tasks t on t.id=r.task where r.lead=?',
     row.task,
@@ -519,7 +537,12 @@ function chiefOutcome(center: Pack, packs: Map<string, Pack>, row: Record<string
   if (isBusy(lead) || reviews.some((review) => isBusy(review.state)) || jobs.some((job) => isBusy(job.state)))
     return { state: 'working', result: '', who }
   const waiting = [lead, ...jobs.map((job) => job.state)].find((state) => state && state !== 'completed')
-  if (waiting) return { state: 'stuck', result: words || 'It stopped before finishing.', who }
+  if (waiting)
+    return {
+      state: verdictOf(words) === 'needs' ? 'needs' : 'stuck',
+      result: plainResult(words) || 'It stopped before finishing.',
+      who,
+    }
   if (jobs.length && !(row.settled && now - row.settled > 10 * minute)) {
     const unread = center.rows(
       `select 1 from chief_assignments a where a.lead=? and not exists(
@@ -529,8 +552,8 @@ function chiefOutcome(center: Pack, packs: Map<string, Pack>, row: Record<string
     if (unread) return { state: 'working', result: '', who }
   }
   return {
-    state: /^\W*not done\b/iu.test(words) ? 'stuck' : /^\W*done\b/iu.test(words) ? 'done' : 'reported',
-    result: words.replace(/^\W*(?:not )?done\b[\s:.*,–-]*/iu, '') || 'Finished without a note.',
+    state: verdictOf(words) ?? 'reported',
+    result: plainResult(words) || 'Finished without a note.',
     who,
   }
 }
@@ -550,7 +573,10 @@ export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Dat
   prepare(center)
   const byId = new Map([...packs].map((p) => [p.id, p]))
   return center
-    .rows("select * from howl_actions where state in ('working','stuck') and dismissed=0 and created>?", now - 3 * day)
+    .rows(
+      "select * from howl_actions where state in ('working','stuck','needs') and dismissed=0 and created>?",
+      now - trackedFor,
+    )
     .flatMap((row) => {
       const next = row.pack === center.id ? chiefOutcome(center, byId, row, now) : jobOutcome(byId.get(row.pack), row)
       if (next.state === 'working') {
@@ -582,7 +608,9 @@ export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Dat
               ? 'Good news: ' + row.title
               : next.state === 'reported'
                 ? 'Finished: ' + row.title
-                : 'Needs a look: ' + row.title,
+                : next.state === 'needs'
+                  ? 'Needs you: ' + row.title
+                  : 'Couldn’t finish: ' + row.title,
           body: next.result,
         },
       ]
@@ -664,14 +692,15 @@ export function dailyHowlView(
   const groups = groupQuestions(items, mergedPullRequests(sources))
   const live = new Set(stopped.map((item) => `stopped:${item.root}`))
   const actions = center.rows(
-    `select * from howl_actions where dismissed=0 and (state in ('working','stuck') or finished>?) and created>?
-    order by (state='working'),coalesce(finished,created) desc limit 12`,
-    now - day,
-    now - 3 * day,
+    'select * from howl_actions where dismissed=0 and created>? order by coalesce(finished,created) desc,rowid desc limit 200',
+    now - trackedFor,
   )
   const taken = new Set(
     center
-      .rows("select source from howl_actions where source!='' and created>? and state!='stuck'", now - 3 * day)
+      .rows(
+        "select source from howl_actions where source!='' and created>? and state not in ('stuck','needs')",
+        now - 3 * day,
+      )
       .map((action) => action.source),
   )
   return {
@@ -741,18 +770,43 @@ export function dailyHowlView(
         taken: taken.has(id),
       }
     }),
-    actions: actions.map((action) => ({
-      id: action.id as string,
-      title: action.title as string,
-      label: action.label as string,
-      state: action.state as string,
-      result: action.result as string,
-      pack: action.pack as string,
-      thread: action.thread as string,
-      at: Number(action.finished ?? action.created),
-    })),
+    actions: trackedActions(center, new Map(sources.map((p) => [p.id, p])), actions),
     jobs: jobs([...sources, center]),
   }
+}
+/** One row per thing asked for. Asking again replaces the earlier attempt, and each row opens at its own reply. */
+function trackedActions(center: Pack, packs: Map<string, Pack>, rows: Record<string, any>[]) {
+  const shown = new Map<string, { row: Record<string, any>; ids: string[] }>()
+  for (const row of rows) {
+    const key = JSON.stringify([row.title, row.state === 'working'])
+    const seen = shown.get(key)
+    if (seen) seen.ids.push(row.id)
+    else shown.set(key, { row, ids: [row.id] })
+  }
+  return [...shown.values()].map(({ row, ids }) => {
+    const p = row.pack === center.id ? center : packs.get(row.pack)
+    const reply =
+      p && lastReply(p, p === center ? [row.task, ...reviewTasks(center, row.task)] : [row.task], row.created)?.id
+    const asked =
+      p &&
+      !reply &&
+      p.rows(
+        "select id from events where task=? and author='owner' and kind='text' order by rowid limit 1",
+        row.task,
+      )[0]?.id
+    return {
+      id: row.id as string,
+      ids,
+      title: row.title as string,
+      label: row.label as string,
+      state: row.state as ActionState,
+      result: plainResult(row.result),
+      pack: row.pack as string,
+      thread: row.thread as string,
+      event: (reply || asked || undefined) as string | undefined,
+      at: Number(row.finished ?? row.created),
+    }
+  })
 }
 export type DailyHowlView = ReturnType<typeof dailyHowlView>
 
@@ -792,7 +846,8 @@ export const howlAction = z.discriminatedUnion('do', [
   }),
   z.object({ do: z.literal('money'), id: z.string().max(60) }),
   z.object({ do: z.literal('ask'), text: z.string().trim().min(1).max(8000) }),
-  z.object({ do: z.literal('dismiss'), id: z.uuid() }),
+  z.object({ do: z.literal('again'), id: z.uuid(), note: z.string().trim().max(2000).default('') }),
+  z.object({ do: z.literal('dismiss'), ids: z.array(z.uuid()).min(1).max(200) }),
 ])
 
 type Run = (action: string, args: Record<string, unknown>) => Promise<unknown>
@@ -809,7 +864,10 @@ export async function howlAct(
   prepare(center)
   const act = howlAction.parse(input)
   if (act.do === 'dismiss') {
-    center.run('update howl_actions set dismissed=1 where id=?', act.id)
+    center.run(
+      "update howl_actions set dismissed=1 where state!='working' and id in (select value from json_each(?))",
+      JSON.stringify(act.ids),
+    )
     return true
   }
   if (center.rows('select 1 from howl_actions where id=?', key).length) return true
@@ -886,6 +944,34 @@ export async function howlAct(
       task: item.task,
       source: 'stopped:' + act.root,
     })
+    return true
+  }
+  if (act.do === 'again') {
+    const row = center.rows('select * from howl_actions where id=? and dismissed=0', act.id)[0]
+    if (!row) throw Error('This was already cleared.')
+    if (row.state === 'working') throw Error('This is still being worked on.')
+    const packName = items.find((item) => item.pack === row.pack)?.packName ?? 'Command Center'
+    await send(
+      act.note ? 'You said: ' + line(act.note, 120) : 'Trying again',
+      row.title,
+      order(
+        [
+          `Pick this back up: ${JSON.stringify(row.title)}.`,
+          act.note && 'My answer: ' + act.note,
+          'Check where it stands first, because what stopped it may be fixed by now. If the same thing is still in the way, look for another way that stays inside the permissions you already have.',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        [{ packName, text: 'What happened last time', detail: plainResult(row.result) }],
+      ),
+      row.source,
+    )
+    center.run(
+      "update howl_actions set dismissed=1 where state!='working' and title=? and id!=? and created<=?",
+      row.title,
+      key,
+      now,
+    )
     return true
   }
   if (act.do === 'ask') return send('You asked', act.text, act.text)

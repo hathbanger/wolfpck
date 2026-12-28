@@ -208,7 +208,8 @@ test('a pressed button is good news only when Chief confirms the real result', a
   const f = fixture(t)
   for (const [reply, state, title] of [
     ['Done: retries are back to normal.', 'done', 'Good news: '],
-    ['Not done: Dexter needs a new login.', 'stuck', 'Needs a look: '],
+    ['Not done: Dexter needs a new login.', 'stuck', 'Couldn’t finish: '],
+    ['Needs you: choose a launch day.', 'needs', 'Needs you: '],
     ['I looked into it.', 'reported', 'Finished: '],
   ]) {
     const key = randomUUID()
@@ -341,4 +342,74 @@ test('back issues keep every article, and a rewrite of the same news appears onc
     dailyHowlArchive(f.center).map((row) => row.headline),
     ['Third story', 'Second story', 'First, rewritten'],
   )
+})
+
+test('a failed job whose chat is gone stays failed', (t) => {
+  const f = fixture(t)
+  dailyHowlView(f.center, f.packs, [], [])
+  const add = (state: string) =>
+    f.center.run(
+      "insert into howl_actions(id,kind,label,title,pack,thread,task,created,state,result) values(?,'ask','You asked',?,?,?,?,?,?,'Kept.')",
+      randomUUID(),
+      state,
+      f.center.id,
+      f.chief.thread,
+      randomUUID(),
+      Date.now(),
+      state,
+    )
+  add('stuck')
+  add('working')
+  settleHowlActions(f.center, f.packs)
+  assert.deepEqual(
+    f.center.rows('select title,state from howl_actions order by title').map((row) => [row.title, row.state]),
+    [
+      ['stuck', 'stuck'],
+      ['working', 'stuck'],
+    ],
+  )
+  assert.equal(f.center.one("select result from howl_actions where title='stuck'").result, 'Kept.')
+})
+
+test('the tracker opens each reply, and clearing or retrying never uncovers an older attempt', async (t) => {
+  const f = fixture(t)
+  const press = async (reply: string) => {
+    const key = randomUUID()
+    await howlAct(f.center, { do: 'ask', text: 'Ship the icon' }, key, [], [], f.run)
+    const { task } = f.center.one('select task from howl_actions where id=?', key)
+    f.center.event(f.chief.thread, task, f.chief.member, 'text', { text: reply })
+    f.center.run("update tasks set state='completed' where id=?", task)
+    settleHowlActions(f.center, f.packs)
+    return { key, task }
+  }
+  const view = () => dailyHowlView(f.center, f.packs, [], []).actions
+  await press('Not done: the first try failed.')
+  const second = await press('Not done: [the preview](https://example.com/a) is down.')
+  const [row, ...others] = view()
+  assert.deepEqual(others, [])
+  assert.equal(row.ids.length, 2)
+  assert.equal(row.result, '[The preview](https://example.com/a) is down.')
+  assert.equal(
+    row.event,
+    f.center.one("select id from events where task=? and author!='owner' and kind='text'", second.task).id,
+  )
+
+  const retry = randomUUID()
+  await howlAct(f.center, { do: 'again', id: second.key, note: 'Use the new preview' }, retry, [], [], f.run)
+  const [only, ...rest] = view()
+  assert.deepEqual(rest, [])
+  assert.equal(only.id, retry)
+  assert.equal(only.state, 'working')
+  const sent = f.center.one('select input from tasks where id=(select task from howl_actions where id=?)', retry).input
+  assert.match(sent, /My answer: Use the new preview/)
+  await assert.rejects(
+    howlAct(f.center, { do: 'again', id: retry }, randomUUID(), [], [], f.run),
+    /still being worked on/,
+  )
+
+  await howlAct(f.center, { do: 'dismiss', ids: [retry] }, randomUUID(), [], [], f.run)
+  assert.equal(view().length, 1)
+  f.center.run("update howl_actions set state='stuck' where id=?", retry)
+  await howlAct(f.center, { do: 'dismiss', ids: view()[0].ids }, randomUUID(), [], [], f.run)
+  assert.deepEqual(view(), [])
 })
