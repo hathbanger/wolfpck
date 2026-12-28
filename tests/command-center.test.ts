@@ -611,6 +611,9 @@ test('Chief hands an unfinished job to another agent from its review, within one
   }
   const first = principal()
   const start = chiefStaff(center,first.agent,{action:'dispatch',pack:team.id,member:rook,request:'Fix the release page.',criteria:'The page loads.'})
+  const other = await invoke(center,first.agent,'work.watch',{action:'start',title:'Vendor notice',condition:'The vendor publishes its notice.'})
+  assert.equal(other.outcome,'ok',other.summary)
+  assert.equal(center.one('select count(*) n from work_watches').n,1)
   center.run("update tasks set state='completed' where id=?",lead)
   const finish = (id: string, member: string, text: string) => {
     const task = team.one('select * from tasks where id=?',id)
@@ -634,6 +637,10 @@ test('Chief hands an unfinished job to another agent from its review, within one
   assert.equal(hand(1).assignment,next.assignment,'a repeated call is the same assignment')
   assert.equal(center.one('select lead from chief_assignments where id=?',next.assignment).lead,lead)
   assert.equal(center.one('select count(*) n from chief_followups').n,1)
+  const watch = await invoke(center,review.agent,'work.watch',{action:'start',title:'Release page',condition:'Check chief.staff assignment '+next.assignment+' for a result.'})
+  assert.equal(watch.outcome,'ok',watch.summary)
+  assert.match(watch.summary,/called back when each assignment returns/)
+  assert.equal(center.one('select count(*) n from work_watches').n,1,'a check that could never open the assignment is not created')
   for (let n=2;n<=15;n++) hand(n)
   assert.throws(()=>hand(16),/used all its assignments/)
   assert.throws(()=>chiefStaff(center,review.agent,{action:'dispatch',assignment:randomUUID(),pack:team.id,member:robin,request:'Other work.',criteria:'Done.'}),

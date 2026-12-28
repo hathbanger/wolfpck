@@ -405,8 +405,6 @@ export async function pullRequest(
       !oid.test(input.draftRevision) || input.draftRevision===input.revision))
     throw new KitError('failed','Use draftRevision only to check an unpublished saved draft on a different base revision.')
   if (input.reuseDraft) {
-    if (input.formatPaths!==undefined)
-      throw new KitError('failed','formatPaths formats files already in the PR, so it cannot go with a saved draft. Send reuseDraft first, then formatPaths on its own with the new head revision.')
     if (!draftTask || action==='inspect' || !oid.test(input.revision))
       throw new KitError('failed','Use reuseDraft with check, open or update and the full revision the draft was made for.')
     const ref = currentPR?.head.ref ?? input.base ?? (await api('')).default_branch
@@ -559,8 +557,8 @@ export async function pullRequest(
       'The base changed or its revision is missing. Inspect the base and reapply the edits.',
     )
   const format = input.formatPaths !== undefined
-  if (format && (!currentPR || !['check','update'].includes(action) || input.edits))
-    throw new KitError('failed','formatPaths formats files already in an existing PR, so it cannot go with edits. Send the edits first without formatPaths, then call again with only formatPaths and the new head revision.')
+  if (format && (!currentPR || !['check','update'].includes(action)))
+    throw new KitError('failed','formatPaths formats files in an existing PR. Supply its URL as target and use check or update.')
   const contractJob = scopeReview || round?.strategy==='behavior_review'
   if (scopeReview && action==='update' && round.inspected_head!==sha)
     throw new KitError('failed','Inspect '+round.path+' at offset zero to review the original scope and accumulated changes on this revision.')
@@ -815,7 +813,12 @@ export async function pullRequest(
     }
     let changed = syncBase ? 'Integrated the target branch at '+input.baseRevision : 'Tested unmodified revision '+sha
     if (!baseline && !syncBase) {
-      let paths: string[]
+      let paths: string[] = []
+      if (input.edits?.length) {
+        await applyEdits(work, input.edits,reviewed).catch(handoff)
+        paths = input.edits.map((e: Row) => editablePath(e.path,reviewed))
+        result.checks.push(...await formatEditedFiles(work,paths,signal,homebase,reviewed))
+      }
       if (format) {
         const files: Row[] = []
         for (let page=1; page<=30; page++) {
@@ -828,17 +831,13 @@ export async function pullRequest(
         }
         if (!input.formatPaths.length && files.length !== currentPR.changed_files)
           throw new KitError('limited','The complete PR file list is unavailable. Select files identified by CI.')
-        const outcome = await formatPrFiles(work,files,input.formatPaths,signal,homebase,reviewed).catch(handoff)
+        const outcome = await formatPrFiles(work,[...files,...paths.map(filename=>({filename,status:'modified'}))],input.formatPaths,signal,homebase,reviewed).catch(handoff)
         result.checks.push(...outcome.checks)
-        paths = outcome.paths
-      } else {
-        await applyEdits(work, input.edits,reviewed).catch(handoff)
-        paths = input.edits.map((e: Row) => editablePath(e.path,reviewed))
-        result.checks.push(...await formatEditedFiles(work,paths,signal,homebase,reviewed))
+        paths = [...new Set([...paths,...outcome.paths])]
       }
       if (paths.length) await git('add', '--', ...paths)
       changed = await git('diff', '--cached', '--name-only')
-      if (!changed && !format) throw new KitError('failed', 'The edits produced no staged changes.')
+      if (!changed && (!format || input.edits?.length)) throw new KitError('failed', 'The edits produced no staged changes.')
       try {
         await git('diff', '--cached', '--check')
       } catch {

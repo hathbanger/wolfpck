@@ -64,7 +64,7 @@ async function workWatchTool(inv: InvokeState) {
       const data = workWatch(p,c,a)
       result.data = data
       result.summary = a.action === 'report' ? a.status === 'done' ? 'Finish condition recorded. The watch has ended.' : 'Watch check recorded.'
-        : a.action === 'start' ? 'Work watch scheduled.' : a.action === 'stop' ? 'Watch stopped.' : data.watches.length+' work watches'
+        : 'note' in data && data.note ? data.note : a.action === 'start' ? 'Work watch scheduled.' : a.action === 'stop' ? 'Watch stopped.' : data.watches.length+' work watches'
 }
 
 async function artifactTool(inv: InvokeState) {

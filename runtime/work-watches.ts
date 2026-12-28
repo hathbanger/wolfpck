@@ -253,6 +253,12 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
   }
   const title = watchText(input.title,'a title')
   const condition = watchText(input.condition,'a finish condition')
+  // An assignment's result already starts Chief's next turn. A scheduled check cannot open assignments, so it would only end blocked.
+  if (c.chiefStaff && !input.githubWatch) {
+    const ids = `${title} ${condition}`.match(/\b[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\b/giu) ?? []
+    if (p.rows('select 1 from chief_assignments where id in (select value from json_each(?))',JSON.stringify(ids)).length || /\bchief\.staff\b/iu.test(condition)) return { watches: [],
+      note: 'No watch is needed. You are called back when each assignment returns. If one already came back unfinished, nobody is working on it now: use chief.staff to hand on the next step, or tell the owner what is in the way.' }
+  }
   const instruction = `Check the work watch “${title}”. The finish condition is “${condition}”. Use authorized tools to collect current evidence. Call work.watch with action=report and provide the observation and receipt IDs returned by your evidence tools. Report done only when the evidence satisfies the finish condition. Ask the owner only for a decision they need to make. Keep updates to changes, blockers and completion.`
   return p.tx(() => {
     if (input.githubWatch && !workWatchSource(p,input.githubWatch,c.member,c.session))

@@ -872,6 +872,10 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
     const clean = await call({...repair,revision:formatted.revision,action:'update'})
     assert.equal(clean.revision,formatted.revision)
     assert.match(clean.text,/already satisfy/)
+    const together = await call({...repair,revision:clean.revision,formatPaths:['added.mjs'],edits:[{path:'added.mjs',before:'',after:'export const added=7\n'}]})
+    assert.match(together.text,/added\.mjs/)
+    assert.match(together.checks.join(' '),/Prettier 3.9.6 verified 1/)
+    await assert.rejects(call({...repair,revision:clean.revision,formatPaths:['elsewhere.mjs'],edits:[{path:'added.mjs',before:'',after:'export const added=7\n'}]}),/changed by this PR/)
     const edits = [
       {path:'package.json',before:'{"devDependencies"',after:'{"scripts":{"format:check:changed":"exit 91"},"devDependencies"'},
       {path:'new.mjs',before:'',after:'export const value=42\n'},
