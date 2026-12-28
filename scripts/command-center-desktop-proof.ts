@@ -208,7 +208,7 @@ try {
   await expect(center.getByRole('heading',{name:'Acme’s approved work is merged and waiting to ship'})).toBeVisible()
   await expect(center.getByRole('heading',{name:'1 thing needs you'})).toBeVisible()
   const following = center.getByRole('region',{name:'What you asked for'}).getByRole('button')
-  await expect(following).toContainText('Good news: Ship the new icon')
+  await expect(following).toContainText('Done: Ship the new icon')
   const shot = process.env.WOLFPACK_PROOF_SCREENSHOT
   if (shot) for (const [name,width,height,scheme,open] of [['front',1360,1000,'light',''],['dark',1360,1000,'dark',''],['narrow',720,1000,'light',''],['tracker',1360,1000,'dark','Tracker'],['tracker-narrow',720,1000,'light','Tracker'],['money',1360,900,'light','Money'],['back',1360,900,'light','Back issues']] as const) {
     await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(size[0],size[1]),[width,height] as const)

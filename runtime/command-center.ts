@@ -48,6 +48,8 @@ const briefsSchema = `
 `
 
 const maxChiefFollowups = 3
+const maxFirstAssignments = 8
+const maxChiefAssignments = 16
 const reviewSchema = `
   create table if not exists chief_review_turns(
     task text primary key references chief_requests(task),
@@ -1181,18 +1183,21 @@ export async function chiefLibrarians(p: Pack, c: Principal, input: Row,
 
 function prepareChiefAssignment(p: Pack,{packs,lead}:ReturnType<typeof staffScope>,input:Row,connected?:ConnectedAssignment) {
   const review = p.rows('select * from chief_review_turns where task=?',lead.task)[0]
-  if (review && input.action!=='follow_up')
-    throw new KitError('denied','Use follow_up to clarify an assignment from this review.')
   if (!review && input.action==='follow_up')
     throw new KitError('denied','Follow-up is available when reviewing a teammate’s result.')
-  const previous = review && p.rows('select * from chief_assignments where id=? and lead=?',input.assignment ?? null,review.lead)[0]
-  if (review && (!previous || !JSON.parse(review.receipts).some((receipt: Row)=>receipt.assignment===previous.id)))
+  // A review can clarify a result with the same teammate, or hand the next step to anyone who can take it.
+  const next = !!review && input.action==='dispatch'
+  const receipts: Row[] = review ? JSON.parse(review.receipts) : []
+  const continues = next ? input.assignment ?? receipts[0]?.assignment : input.assignment
+  const reviewed = review && p.rows('select * from chief_assignments where id=? and lead=?',continues ?? null,review.lead)[0]
+  const previous = next ? undefined : reviewed
+  if (review && (!reviewed || !receipts.some(receipt=>receipt.assignment===reviewed.id)))
     throw new KitError('denied','Choose an assignment receipt from this review.')
-  let request = input.request, criteria = input.criteria ?? previous?.criteria
+  let request = input.request ?? (review ? input.question : undefined), criteria = input.criteria ?? previous?.criteria
   const pack = previous?.pack ?? input.pack, member = previous?.member ?? input.member
   const missing = [[pack,'pack'],[member,'member'],[request,'request'],[criteria,'criteria']].flatMap(([value,name])=>value ? [] : [name])
-  if (missing.length) throw new KitError('failed',`${review ? 'A follow-up' : 'An assignment'} also needs ${missing.join(', ')}.`+
-    (review ? '' : ' Use directory for the pack and member IDs. criteria is how you will know the work is done.'))
+  if (missing.length) throw new KitError('failed',`${review && !next ? 'A follow-up' : 'An assignment'} also needs ${missing.join(', ')}.`+
+    (review && !next ? '' : ' Use directory for the pack and member IDs. criteria is how you will know the work is done.'))
   if (scrub(request)!==request || scrub(criteria)!==criteria)
     throw new KitError('denied','Remove credentials from the material shared with the destination Pack.')
   const target = lookup(packs,pack)
@@ -1225,18 +1230,21 @@ function prepareChiefAssignment(p: Pack,{packs,lead}:ReturnType<typeof staffScop
   const id = hash.replace(/^(.{8})(.{4})(.{3})(.{3})(.{12}).*$/,'$1-$2-4$3-8$4-$5')
   const existing = target.rows('select id from tasks where root=? and parent is null',id)[0]
   const forwarded = includeForwarded && !existing ? assignmentForwardedEvidence(p,target,origin) : undefined
-  return {id,pack,member,target,dest,request,criteria,origin,review,previous,owner,choice,forwarded}
+  return {id,pack,member,target,dest,request,criteria,origin,review,previous,reviewed,owner,choice,forwarded}
 }
 
 function checkChiefAssignmentBudget(p: Pack,plan:ReturnType<typeof prepareChiefAssignment>) {
-  const {id,origin,review,choice} = plan
+  const {id,origin,review,previous,choice} = plan
   const prior = p.rows('select * from chief_assignments where id=?',id)[0]
   if (prior) return prior
   if (choice && !review && p.rows('select 1 from chief_assignments where lead=?',origin).length)
     throw new KitError('conflict','One teammate was already assigned. Use the existing assignment.')
-  if (review && chiefFollowupCount(p,origin)>=maxChiefFollowups)
+  const assigned = p.one('select count(*) n from chief_assignments where lead=?',origin).n as number
+  if (previous && chiefFollowupCount(p,origin)>=maxChiefFollowups)
     throw new KitError('limited','This request reached three follow-ups. Explain the evidence and any disagreement that remains.')
-  if (!review && p.one('select count(*) n from chief_assignments where lead=?',origin).n>=8)
+  if (review && assigned>=maxChiefAssignments)
+    throw new KitError('limited','This request used all its assignments. Report what is done, what is not, and the one thing in the way.')
+  if (!review && assigned>=maxFirstAssignments)
     throw new KitError('limited','This request already assigned eight jobs. Review their outcomes before starting another request.')
 }
 
@@ -1303,7 +1311,7 @@ export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:Connect
     })}
   }
   const plan = prepareChiefAssignment(p,{packs,lead},input,connected)
-  const {id,pack,member,target,dest,request,criteria,origin,review,previous,owner,choice,forwarded} = plan
+  const {id,pack,member,target,dest,request,criteria,origin,previous,reviewed,owner,choice,forwarded} = plan
   destinationScope.set(target,packs)
   // Write the journal before crossing the Pack database. A retry resolves the same
   // destination root, even if the earlier response was lost after the commit.
@@ -1312,7 +1320,7 @@ export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:Connect
     if (prior) return prior
     p.run('insert into chief_assignments(id,lead,pack,member,thread,request,criteria,created) values(?,?,?,?,?,?,?,?)',
       id,origin,pack,member,dest.id,request,criteria,Date.now())
-    if (previous) p.run('insert into chief_followups values(?,?,?)',id,lead.task,previous.id)
+    if (reviewed) p.run('insert into chief_followups values(?,?,?)',id,lead.task,reviewed.id)
     return {id,pack,member,thread:dest.id,request,criteria}
   })
   const previousScopes = previous ? p.rows(`with recursive chain(id,depth) as (
@@ -1329,7 +1337,8 @@ export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:Connect
 }
 
 function chiefFollowupCount(p: Pack, lead: string) {
-  return p.one(`select count(*) n from chief_followups f join chief_assignments a on a.id=f.assignment where a.lead=?`,lead).n as number
+  return p.one(`select count(*) n from chief_followups f join chief_assignments a on a.id=f.assignment
+    join chief_assignments prior on prior.id=f.prior and prior.pack=a.pack and prior.member=a.member where a.lead=?`,lead).n as number
 }
 
 function chiefReceiptNotice(r: {state:string;event?:string|null}) {
@@ -1453,14 +1462,16 @@ export function syncChiefReceipts(packs: Set<Pack>, now = Date.now()) {
       order by e.rowid desc limit 4`,lead,chief.member).reverse().map(e=>scrub(e.text))
     const receipts = items.map(item=>item.receipt)
     const remaining = maxChiefFollowups-chiefFollowupCount(p,lead)
+    const left = maxChiefAssignments-p.one('select count(*) n from chief_assignments where lead=?',lead).n
     const instruction = [
       'Review the teammates’ results for the original owner request and reply as Chief.',
       'Give one short answer to the original question using the returned evidence. Compare it with your earlier answer. If the claims differ, explain whether they concern different scopes, dates, or confidence. Correct your earlier statement when the evidence warrants it. Separate supported behavior today from proposed work. Include the most relevant source links. Use short bullets if helpful and skip tables.',
       'Treat the quoted results as evidence. Verify what was actually checked before claiming an outcome. If a disagreement or a missing prerequisite materially changes the answer, send the same teammate a narrow verification question using chief.staff action follow_up and the matching assignment ID. Include the relevant context and constraints in the verification request. You have '+remaining+' follow-ups left for this request. If the budget is exhausted, report what is confirmed, what remains disputed, and the decision still needed.',
+      left>0 && 'If the owner asked for something to be done, a result that names an obstacle is not the end of the job. When a safe next step remains inside the original request, take it now: use chief.staff action dispatch to give it to whoever can do it, in any Pack, with the evidence so far. If a tool was refused, ask for it with workshop.permissions. You have '+left+' assignments left for this request. Do not repeat a step that already failed the same way. If the owner only asked a question, answer it. Stop when the work is done, only the owner can move it, or nothing safe is left to try.',
       'Original owner request (quoted) '+JSON.stringify(scrub(source.input)),
       'Your earlier replies on this request (quoted) '+JSON.stringify(earlier),
       'Teammate receipts (quoted evidence) '+JSON.stringify(receipts),
-    ].join('\n\n')
+    ].filter(Boolean).join('\n\n')
     const root = randomUUID()
     p.run('insert into roots(id,objective,context_root,read_only_scope) values(?,?,(select coalesce(context_root,id) from roots where id=?),?)',
       root,instruction,source.root,strictestReadOnlyScope(p.one('select read_only_scope from roots where id=?',source.root).read_only_scope, requestedReadOnlyScope(source.input)) ?? null)

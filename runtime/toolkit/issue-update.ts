@@ -272,7 +272,9 @@ export async function updateIssue(
     throw new KitError('failed', 'Supply the issue or pull request to update.')
   const route = 'issues/' + number
   const lock = repo.toLowerCase() + '/' + number
-  const release = await takeTurn(lock, signal)
+  // Reading never waits for a writer. An assigned review keeps its turn because each page moves its saved place.
+  const reads = !assignment && (action === 'inspect' || action === 'diff')
+  const release = reads ? () => {} : await takeTurn(lock, signal)
   try {
     await check()
     if (action === 'retire_draft' && link && replacement) {

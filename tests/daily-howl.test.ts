@@ -209,7 +209,7 @@ test('answering sends the owner’s words to the exact question and reports the 
 test('a pressed button is good news only when Chief confirms the real result', async (t) => {
   const f = fixture(t)
   for (const [reply, state, title] of [
-    ['Done: retries are back to normal.', 'done', 'Good news: '],
+    ['Done: retries are back to normal.', 'done', 'Done: '],
     ['Not done: Dexter needs a new login.', 'stuck', 'Couldn’t finish: '],
     ['Needs you: choose a launch day.', 'needs', 'Needs you: '],
     ['I looked into it.', 'reported', 'Finished: '],

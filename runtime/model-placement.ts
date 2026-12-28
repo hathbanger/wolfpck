@@ -115,7 +115,7 @@ function total(values:(number|undefined)[]) {
 // A scheduled comparison records one case at a time. Count the unbroken run of
 // accepted single cases with the same scope, newest first, as one evaluation. A
 // miss on either side, stale evidence or a live failure ends the run. The scope
-// is never widened: shared cases still cannot promote a model in a Pack.
+// is never widened: shared cases still cannot promote a model outside the Workshop.
 function consecutiveCases(latest:Evaluation,matching:Evaluation[],failedAt:number,now:number):Evaluation {
   if (latest.cases!==1) return latest
   const run:Evaluation[]=[]
@@ -137,8 +137,13 @@ function consecutiveCases(latest:Evaluation,matching:Evaluation[],failedAt:numbe
 }
 
 function evaluationRows(p:Pack,policy:Policy,member:string) {
-  return modelEvaluations(workshopOf(p),{taskClass:policy.taskClass,pack:p.id,member,baseline:policy.primary.provider,model:policy.primary.model})
+  const workshop=workshopOf(p)
+  // Comparisons run in the Workshop, so ones without a Pack are its own evidence
+  // there. In every other Pack they stay shared.
+  const own=workshop?.id===p.id
+  return modelEvaluations(workshop,{taskClass:policy.taskClass,pack:p.id,member,baseline:policy.primary.provider,model:policy.primary.model})
     .filter(row=>same(row.baseline,policy.primary))
+    .map(row=>own && row.cohort && !row.cohort.pack ? {...row,cohort:{...row.cohort,pack:p.id}} : row)
 }
 
 function writeRoute(p:Pack,t:Task,route:Route) {

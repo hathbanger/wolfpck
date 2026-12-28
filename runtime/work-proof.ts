@@ -28,19 +28,19 @@ export function recordWorkProof(p:Pack,c:Principal,input:Row) {
   if (missing.length) throw new KitError('failed','Supply a destination, observation and proof status. Missing: '+missing.join(', ')+'.')
   if ([target,observation].some(text=>scrub(text)!==text)) throw new KitError('denied','Remove credentials from the proof.')
   const task = p.one('select task from segments where id=? and thread=?',c.run,c.session).task
-  const read = (id:string) => p.rows(`select k.rowid seq,k.tool,k.outcome,k.run,refs.refs,
+  const read = (id:string, earlier = false) => p.rows(`select k.rowid seq,k.tool,k.outcome,k.run,refs.refs,
       segment.task,coalesce(chrome.kind,window.kind) desktopKind,coalesce(chrome.target,window.target) desktopTarget
     from kit_activity k left join kit_provenance refs on refs.invocation=k.id
     left join segments segment on segment.id=k.run and segment.thread=k.session
     left join kit_chrome_receipts chrome on chrome.invocation=k.id
     left join kit_window_receipts window on window.invocation=k.id
-    where k.id=? and k.root=? and k.member=? and k.session=? and k.finished is not null`,
-    id,c.root,c.member,c.session)[0]
-  const attempt = input.attempt ? read(input.attempt) : undefined
+    where k.id=? and (k.root=? or ?) and k.member=? and k.session=? and k.finished is not null`,
+    id,c.root,Number(earlier),c.member,c.session)[0]
+  const attempt = input.attempt ? read(input.attempt,true) : undefined
   if (attempt && ['denied','stale','limited'].includes(attempt.outcome))
     throw new KitError('failed','That call was refused before it did anything, so there is no attempt to prove. Report the refusal, or leave out attempt.')
   if (input.attempt && (!attempt || !['ok','unknown','failed','partial'].includes(attempt.outcome)))
-    throw new KitError('failed','Use an actual attempted operation from this assignment.')
+    throw new KitError('failed','Use the ID of an action you took yourself in this chat. To confirm someone else’s work, leave out attempt and give your own reads as evidence.')
   const desktopAction = attempt?.tool === 'computer.chrome' || attempt?.tool === 'computer.window'
   const destination = attempt?.tool === 'computer.chrome' ? 'Chrome tab and page' : 'Mac window'
   if (desktopAction && (attempt.desktopKind !== 'action' || attempt.task !== task || !['ok','unknown'].includes(attempt.outcome)))

@@ -48,7 +48,7 @@ export const workshopTools = {
       'Workshop model evaluation',
       'Wolfpack',
       'write',
-      'Record Gauge’s matched model comparison from this owner-evaluation task. Include actual matching fixture counts, accepted results and measured costs. For automatic placement include the exact task-class cohort, affected Pack/member when measured there, provider/model/effort, median and tail latency. Distinguish reference rates and reported charges. A failed or outdated comparison removes qualification for new work. This does not establish cash savings.',
+      'Record Gauge’s matched model comparison from this owner-evaluation task. Include actual matching fixture counts, accepted results and measured costs. For automatic placement include the exact task-class cohort, affected Pack/member when measured there (a comparison without a Pack counts as the Workshop’s own and can promote a model only there), provider/model/effort, median and tail latency. Distinguish reference rates and reported charges. A failed or outdated comparison removes qualification for new work. This does not establish cash savings.',
       modelEvaluationInput.shape,
     ),
     object,

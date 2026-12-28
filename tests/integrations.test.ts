@@ -1015,7 +1015,15 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       await assert.rejects(draftFor(resumed.principal,{...reuse,baseRevision:revision}),/no staged edits/)
       observedBase = integration.baseRevision
       const otherIntegration = makeJob()
-      await assert.rejects(draftFor(otherIntegration,reuse),/no staged edits/)
+      await assert.rejects(draftFor(otherIntegration,reuse),/no staged edits/,'the first job is still running')
+      p.run("update tasks set state='completed' where id=?",resumed.task.id)
+      await assert.rejects(draftFor(otherIntegration,{...reuse,action:'update',title:'Not checked here yet'}),/no staged edits/)
+      const added = {path:'sum.mjs',before:'Number(a)+Number(b)',after:'Number(b)+Number(a)'}
+      const later = await draftFor(otherIntegration,{...reuse,edits:[added]})
+      assert.ok(later.checks.includes('Passed sum.test.mjs'))
+      assert.deepEqual(JSON.parse(p.one('select edits from pr_job_drafts where task=?',otherIntegration.task).edits),[resolution,added])
+      assert.equal(JSON.parse(p.one('select edits from pr_job_drafts where task=?',resumed.task.id).edits).length,1)
+      p.run("update tasks set state='running' where id=?",resumed.task.id)
       const updated = await draftFor(resumed.principal,{...reuse,action:'update',title:'Incorporate the target and resolve addition'})
       assert.equal(p.rows('select * from pr_job_drafts where task=?',resumed.task.id).length,0)
       assert.equal(await git(['--git-dir',remote,'show','-s','--format=%P',updated.revision]),head+' '+observedBase)

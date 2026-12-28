@@ -547,7 +547,7 @@ test('Chief reconciles conflicting teammate evidence in the originating Slack th
       assert.match(prompt,/newest version is absent from the public registry/)
       assert.match(prompt,/appears ready for customers/)
       if (calls===1) delta={role:'assistant',tool_calls:[call(calls,{
-        action:'follow_up',assignment:receipt,request:'Verify the public registry and the timestamp of the release artifact.',
+        action:'follow_up',assignment:receipt,[stage==='verify'?'question':'request']:'Verify the public registry and the timestamp of the release artifact.',
       })]}
       else if (stage==='final') {
         assert.match(prompt,/reached three follow-ups/)
@@ -594,6 +594,50 @@ test('Chief reconciles conflicting teammate evidence in the originating Slack th
     'Correction. GitHub has the release artifact, but the public registry does not offer that version yet.',
   ])
   assert.deepEqual(chiefConnectorReplies(p,'slack:TOTHER:UOWNER123',[origin]),[])
+})
+
+test('Chief hands an unfinished job to another agent from its review, within one limit for the whole request', async t=>{
+  const {dir,packs,team} = fixture(t)
+  const owner = (thread: string) => team.one('select owner from threads where id=?',thread).owner
+  const rook = owner(team.agent('Rook','Release checks','R',binding))
+  const robin = owner(team.agent('Robin','Browser tests','B',binding))
+  const center = setupCommandCenter(dir,packs)
+  const chief = chiefChat(center)!
+  const lead = center.tx(()=>chiefMessage(center,chief.thread,randomUUID(),'Get the release page fixed. Keep every change read-only.'))
+  const principal = () => {
+    const task = center.claim()!, run = randomUUID()
+    center.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",run,task.thread,task.id)
+    return {task,agent:agentPrincipal(center,task,run)}
+  }
+  const first = principal()
+  const start = chiefStaff(center,first.agent,{action:'dispatch',pack:team.id,member:rook,request:'Fix the release page.',criteria:'The page loads.'})
+  center.run("update tasks set state='completed' where id=?",lead)
+  const finish = (id: string, member: string, text: string) => {
+    const task = team.one('select * from tasks where id=?',id)
+    team.event(task.thread,id,member,'text',{text})
+    team.run("update tasks set state='completed' where id=?",id)
+    syncChiefReceipts(packs)
+  }
+  assert.ok('task' in start)
+  finish(String(start.task),rook,'Not done: I cannot open a browser here.')
+  const review = principal()
+  assert.match(review.task.input,/an obstacle is not the end of the job/)
+  assert.match(review.task.input,/You have 15 assignments left/)
+  const hand = (n: number) => {
+    const sent = chiefStaff(center,review.agent,
+      {action:'dispatch',pack:team.id,member:robin,request:'Check the release page in a browser, part '+n+'.',criteria:'The page loads.'})
+    assert.ok('assignment' in sent && 'task' in sent)
+    return sent
+  }
+  const next = hand(1)
+  assert.equal(team.one('select owner from tasks where id=?',next.task).owner,robin)
+  assert.equal(hand(1).assignment,next.assignment,'a repeated call is the same assignment')
+  assert.equal(center.one('select lead from chief_assignments where id=?',next.assignment).lead,lead)
+  assert.equal(center.one('select count(*) n from chief_followups').n,1)
+  for (let n=2;n<=15;n++) hand(n)
+  assert.throws(()=>hand(16),/used all its assignments/)
+  assert.throws(()=>chiefStaff(center,review.agent,{action:'dispatch',assignment:randomUUID(),pack:team.id,member:robin,request:'Other work.',criteria:'Done.'}),
+    /assignment receipt from this review/)
 })
 
 test('Chief waits for the exact Council report after the recipient returns, including already reviewed legacy assignments', async t=>{

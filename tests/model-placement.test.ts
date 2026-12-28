@@ -140,6 +140,29 @@ test('single-case shared or other-Pack comparisons never promote a model beyond 
   assert.equal(modelPlacementReceipts(f.first).find(row=>row.task===task)?.decision,'canary')
 })
 
+test('the Workshop’s own comparisons promote a model in the Workshop and nowhere else',async t=>{
+  const f=fixture(t),calls:string[]=[]
+  const thread=f.workshop.agent('Drafter','Report drafts','D',primary)
+  const member=f.workshop.one('select owner from threads where id=?',thread).owner
+  f.workshop.run('insert into grants values(?,?,?,1)',uuid(),member,candidate.provider)
+  const w={...f,first:f.workshop,thread,member}
+  const rule={...policy,minimumCases:3,canaryPercent:100}
+  setModelPlacementPolicy(f.workshop,member,rule)
+  setModelPlacementPolicy(f.first,f.member,rule)
+  const decision=async(at:typeof f)=>{const task=await run(at,calls);return modelPlacementReceipts(at.first).find(row=>row.task===task)?.decision}
+  await evaluate(f,'one',{cases:1})
+  await evaluate(f,'two',{cases:1})
+  assert.equal(await decision(w),'canary')
+  await evaluate(f,'other-pack',{pack:f.first.id,cases:1,accepted:0})
+  await evaluate(f,'three',{cases:1})
+  assert.equal(await decision(w),'qualified')
+  assert.equal(await decision(f),'baseline','another Pack keeps its own miss')
+  await evaluate(f,'miss',{cases:1,accepted:0})
+  assert.equal(await decision(w),'baseline')
+  await evaluate(f,'after-miss',{cases:1})
+  assert.equal(await decision(w),'canary','cases before the miss do not count')
+})
+
 test('a later failed or slow-tail comparison rolls new work back and a revoked grant cannot activate a candidate',async t=>{
   const f=fixture(t),calls:string[]=[]
   setModelPlacementPolicy(f.first,f.member,policy)

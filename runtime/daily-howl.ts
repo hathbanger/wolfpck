@@ -699,7 +699,7 @@ export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Dat
           event: randomUUID(),
           title:
             next.state === 'done'
-              ? 'Good news: ' + row.title
+              ? 'Done: ' + row.title
               : next.state === 'reported'
                 ? 'Finished: ' + row.title
                 : next.state === 'needs'

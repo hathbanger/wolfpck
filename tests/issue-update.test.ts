@@ -15,7 +15,7 @@ import {
 } from '../runtime/toolkit/host.ts'
 import { createIssue } from '../runtime/toolkit/create-issue.ts'
 import { sessionAllows } from '../runtime/toolkit/contracts.ts'
-import { updateIssue } from '../runtime/toolkit/issue-update.ts'
+import { takeTurn, updateIssue } from '../runtime/toolkit/issue-update.ts'
 import { GithubWriteRejected } from '../runtime/toolkit/github-repository.ts'
 import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url.ts'
 import { replyActions } from '../runtime/reply-actions.ts'
@@ -191,7 +191,8 @@ test('authorized issue updates inspect, publish evidence once, and close only th
         () => access(p, c, 'github.issue_update'),
         connect,
       )
-    const info = await call({ action: 'inspect', target })
+    const writer = await takeTurn(new URL(target).pathname.slice(1).replace('/issues/', '/'), AbortSignal.timeout(5000))
+    const info = await call({ action: 'inspect', target }).finally(writer)
     assert.equal(info.updated, initial)
     assert.match((await call({action:'inspect',target:target+'#issuecomment-52'})).text!,/Release date was corrected/)
     await assert.rejects(call({action:'inspect',target:target+'#issuecomment-53'}))

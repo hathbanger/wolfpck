@@ -1,3 +1,5 @@
+import { howlBackground, howlClosing, withoutHowlBackground } from '../runtime/howl-background.ts'
+import { mergeApprovalQuestion, mergeScope } from '../runtime/toolkit/owner-merge.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -199,6 +201,9 @@ test('Fix it on a failing habit names it once and shows it is being worked on', 
   const [slip] = home(w, [p], center).slips
   assert.equal(slip.busy, false)
   await workshopAct(w, [p], center, { do: 'slip', id: slip.id }, randomUUID(), never)
+  const order = String(w.one("select input from tasks where input like '%helping%'").input)
+  assert.ok(!withoutHowlBackground(order).includes(howlBackground))
+  assert.match(withoutHowlBackground(order), /Rewrite the habit/)
   const after = home(w, [p], center)
   assert.equal(after.slips[0].busy, true)
   assert.deepEqual(after.fixes, [], 'it is not listed twice')
@@ -315,4 +320,20 @@ test('the third block on one tool becomes a single engineering job for the cause
   w.run("update tasks set state='completed' where id in (select task from workshop_repeat_blocks)")
   escalateRepeatBlocks(w, now + 4000)
   assert.equal(jobs().length, 2, 'cases already covered by a job do not reopen it')
+})
+
+test('approvals quoted from old cases are never read as the owner’s own words', () => {
+  const quoted = ['Yes, merge PR #36 into main.', 'Merge #26 into dev once legal is happy.']
+  const order = [
+    'Fix the cause of these refusals.',
+    howlClosing,
+    howlBackground,
+    quoted.map((text) => '- ' + text).join('\n'),
+  ]
+  assert.equal(mergeScope([order.join('\n\n')]), undefined)
+  assert.equal(mergeApprovalQuestion(order.join('\n\n')), undefined)
+  assert.deepEqual(
+    mergeScope(['Merge #41 into main.\n\n' + order.slice(1).join('\n\n')])?.refs.map((ref) => ref.number),
+    [41],
+  )
 })

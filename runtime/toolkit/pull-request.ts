@@ -405,10 +405,10 @@ export async function pullRequest(
       !oid.test(input.draftRevision) || input.draftRevision===input.revision))
     throw new KitError('failed','Use draftRevision only to check an unpublished saved draft on a different base revision.')
   if (input.reuseDraft) {
-    if (input.edits || input.formatPaths!==undefined)
-      throw new KitError('failed','reuseDraft sends the edits already saved for this job, so it cannot take new ones. To keep the saved edits, leave out edits and formatPaths. To change them, leave out reuseDraft and send every edit again.')
+    if (input.formatPaths!==undefined)
+      throw new KitError('failed','formatPaths formats files already in the PR, so it cannot go with a saved draft. Send reuseDraft first, then formatPaths on its own with the new head revision.')
     if (!draftTask || action==='inspect' || !oid.test(input.revision))
-      throw new KitError('failed','Reuse a draft from this running task with the exact revision, without edits or formatPaths.')
+      throw new KitError('failed','Use reuseDraft with check, open or update and the full revision the draft was made for.')
     const ref = currentPR?.head.ref ?? input.base ?? (await api('')).default_branch
     if (!branchPattern.test(ref)) throw new KitError('failed','Inspect the intended branch before reusing the draft.')
     draftScope = [draftTask, repo.toLowerCase(), target?.url ?? '', ref, input.revision, draftBase]
@@ -426,10 +426,18 @@ export async function pullRequest(
         where resumed.id=? and prior.state='interrupted'
           and d.repository=? and d.target=? and d.branch=? and d.revision=? and d.base_revision=?`,...draftScope)[0]
     }
+    // Each repair of a pull request is a new job. The same agent picks its own saved edits back up, tested again on the same commit.
+    if (!saved && action==='check' && !input.draftRevision && target)
+      saved = p.rows(`select d.edits from pr_job_drafts d join tasks prior on prior.id=d.task join tasks now on now.id=?
+        join roots r on r.id=prior.root
+        where prior.id!=now.id and prior.owner=now.owner and prior.thread=now.thread and r.cancelled=0
+          and prior.state in ('completed','blocked','failed','interrupted') and json_array_length(d.edits)>0
+          and d.repository=? and d.target=? and d.branch=? and d.revision=? and d.base_revision=?
+        order by d.rowid desc limit 1`,...draftScope)[0]
     if (!saved) throw new KitError('stale','This job has no staged edits for that branch and revision'+
       (syncBase ? ' and baseRevision.' : '.')+' Inspect it before preparing new edits.')
     if (input.draftRevision) sourceDraft = {scope:sourceScope,edits:saved.edits}
-    input = { ...input, edits:JSON.parse(saved.edits), ...(currentPR ? {} : {base:ref}) }
+    input = { ...input, edits:[...JSON.parse(saved.edits),...(input.edits ?? [])], ...(currentPR ? {} : {base:ref}) }
   }
   const assigned = currentPR && c.care && p.rows(`select w.snapshot from github_watches w join watch_care a on a.watch=w.id
     where w.id=? and w.member=? and a.task=? and lower(w.url)=? and w.status='watching'`,c.care.watch,c.member,c.care.task,target!.url)[0]

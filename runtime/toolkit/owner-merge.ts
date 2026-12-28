@@ -1,3 +1,4 @@
+import { withoutHowlBackground } from '../howl-background.ts'
 import { requestedReadOnlyScope } from '../read-only.ts'
 import type { Pack } from '../store.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
@@ -291,7 +292,9 @@ const keepNumber = (text: string) => text.replace(/(^|[.!?]\s+|\n[ \t]*)#(?=[1-9
 // “You have my approval to merge #42” gives it. “Once you have my approval” still waits for it.
 const given =
   /(^|[.!?]\s+|\n[ \t]*)((?:(?:yes|yep|yeah|ok(?:ay)?)[\s,]+)*)you(?:['’]ve| have)(?: got)? (?:my|our) (?:full )?(?:ok(?:ay)?|approval|permission|go[- ]?ahead) to (?=(?:merge|land|ship)\b)/gi
-const normal = (message: string) => keepNumber(plainNumbers(withoutPage(message))).replace(given, '$1$2you can ')
+// Agents' notes under a Daily Howl or Workshop order quote old approvals. They are not the owner's words.
+const normal = (message: string) =>
+  keepNumber(plainNumbers(withoutPage(withoutHowlBackground(message)))).replace(given, '$1$2you can ')
 const holding = (clause: string) => refuses(clause) || withdrawal.test(clause)
 const isOrder = (clause: string) => !holding(clause) && asksToLand(clause)
 const heldFor = (clause: string) => {

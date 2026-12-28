@@ -420,7 +420,7 @@ function Following({ actions, see }: { actions: Action[]; see: () => void }) {
   const latest = actions.reduce((a, b) => (b.at > a.at ? b : a))
   const said = {
     working: 'On it',
-    done: 'Good news',
+    done: 'Done',
     reported: 'Finished',
     needs: 'Needs you',
     stuck: 'Couldn’t finish',
