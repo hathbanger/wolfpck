@@ -140,6 +140,7 @@ const readOnlyBlockedTools = new Set<ToolId>([
   'council.convene',
   'workspace.edit',
   'workspace.push',
+  'github.run_workflow',
   'builders.retry',
   'apps.delegate',
   'pack.handoff',
@@ -729,6 +730,19 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     )
   if (c.appDraft) return t === 'apps.author'
   if (t === 'workspace.edit') return hasWorkspaceSession(c) && !c.readOnlyTask
+  if (t === 'github.run_workflow')
+    return (
+      c.actor === 'agent' &&
+      (c.privateAccess || !!c.workHandoff) &&
+      !c.readOnlyTask &&
+      !readOnlyEffects(c) &&
+      !c.ownerRestraint &&
+      !c.externalConversation &&
+      !c.scheduled &&
+      !c.council &&
+      !c.publicIssueOnly &&
+      !c.issueBuild
+    )
   if (t === 'workspace.push')
     return (
       hasWorkspaceSession(c) &&

@@ -32,6 +32,7 @@ export const toolLabels: Record<string, string> = {
   'github.create_issue': 'File a GitHub issue',
   'github.issue_update': 'Comment on issues and pull requests',
   'github.repository': 'Read GitHub Actions and repository files',
+  'github.run_workflow': 'Start an approved GitHub workflow',
   'npm.trust': 'Inspect npm trusted publishers',
   'project.context': 'Discover project context',
   'routine.chat': 'Manage chat routines',

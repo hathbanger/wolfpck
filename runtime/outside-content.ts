@@ -57,6 +57,7 @@ const always: Record<string, string> = {
   'github.create_issue': 'publish',
   'pages.publish': 'publish',
   'workspace.push': 'publish',
+  'github.run_workflow': 'publish',
   'workspace.edit': 'edit',
   'memory.write': 'remember',
   'memory.update': 'remember',

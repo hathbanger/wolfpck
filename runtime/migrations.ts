@@ -196,6 +196,13 @@ export const migrations: Record<string, Migration> = {
         tries integer not null default 0, next_at integer not null default 0, failed integer, error text, primary key(page,request))`)
     },
   },
+  'workflow-run-approvals': {
+    up(p) {
+      p.db.exec(`create table workflow_run_approvals(card text primary key references cards on delete cascade, root text not null,
+        repository text not null, workflow integer not null, path text not null, branch text not null, head text not null,
+        inputs text not null, state text not null check(state in ('asked','starting','started','rejected')), run integer, created integer not null)`)
+    },
+  },
   // Workshop results used to replace an assignment's input, which hid the owner's request from every later approval check.
   'workshop-handoff-inputs': {
     up(p) {

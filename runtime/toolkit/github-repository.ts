@@ -524,7 +524,7 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
       }
       const output = (await request).stdout
       // GitHub may return an empty 201 for workflow approval or a rerun.
-      if (!output.trim() && method === 'POST' && /^actions\/runs\/\d+\/(?:approve|rerun-failed-jobs)$/.test(endpoint)) return null
+      if (!output.trim() && method === 'POST' && /^actions\/runs\/\d+\/(?:approve|rerun-failed-jobs)$|^actions\/workflows\/\d+\/dispatches$/.test(endpoint)) return null
       return JSON.parse(output)
     } catch (err) {
       signal.throwIfAborted()
@@ -623,7 +623,7 @@ async function signedInLogin(signal: AbortSignal): Promise<string> {
   }
 }
 
-const repositoryProvider = {connect: githubRepositoryApi, readJobLog, resolveRemotes: checkoutRemotes, login: signedInLogin}
+export const repositoryProvider = {connect: githubRepositoryApi, readJobLog, resolveRemotes: checkoutRemotes, login: signedInLogin}
 export type RepositoryProvider = Omit<typeof repositoryProvider, 'login'> & { login?: typeof signedInLogin }
 
 function authorizeCareJob(p: Pack, c: Principal, repo: string, revision: string, url: string) {

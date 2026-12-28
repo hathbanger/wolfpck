@@ -1290,7 +1290,7 @@ export async function checkAction(
       checkIssueCreateInput(c,input)
       checkProjectDirectoryScope(p,c,input,new Set())
     }
-    if (id === 'github.repository' || id === 'npm.trust' || id === 'workspace.push') {
+    if (id === 'github.repository' || id === 'npm.trust' || id === 'workspace.push' || id === 'github.run_workflow') {
       if (id === 'workspace.push') access(p,c,'source.read')
       checkProjectDirectoryScope(p,c,input,new Set())
     }

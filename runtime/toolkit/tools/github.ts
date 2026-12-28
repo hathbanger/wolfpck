@@ -66,6 +66,39 @@ export const githubTools = {
       checkedAt: num,
     }),
   ),
+  'github.run_workflow': defineTool(
+    {
+      ...tool(
+        'Project',
+        'GitHub CLI',
+        'publish',
+        'Start a GitHub Actions workflow by hand on the default branch, such as a deploy or a rollback, once the owner approves that exact run. First call with workflow, its inputs and a short reason: the owner sees them on one card and this turn pauses. After a yes, call again with only approval, the card ID, to start it. One yes starts one run. Then follow it with github.repository jobs and job_log.',
+        {
+          directory,
+          workflow: z
+            .string()
+            .regex(/^(?:[\w.-]+\.ya?ml|[1-9]\d{0,14})$/)
+            .optional(),
+          inputs: z
+            .record(z.string().max(80), z.string().max(200))
+            .refine((value) => Object.keys(value).length <= 10)
+            .optional(),
+          reason: z.string().trim().min(1).max(400).optional(),
+          approval: z.uuid().optional(),
+        },
+      ),
+      timeoutMs: 60000,
+    },
+    z.object({
+      state: z.enum(['asked', 'started']),
+      card: str,
+      repository: str,
+      workflow: str,
+      commit: str,
+      run: num.nullable(),
+      url: maybe,
+    }),
+  ),
   'npm.trust': defineTool(
     tool(
       'Project',

@@ -1,3 +1,4 @@
+import { runWorkflow } from '../workflow-runs.ts'
 import { rememberAuthor } from '../../apps/pr-finish.ts'
 import { finishOpened, finishRequested } from '../../apps/pr-finish-watch.ts'
 import { projectContextTool } from './knowledge.ts'
@@ -125,6 +126,19 @@ async function workspacePushTool(inv: InvokeState) {
       result.summary = (data.unchanged ? data.remoteBranch+' already points at '+data.sha.slice(0,12)+'.' : (data.created ? 'Created ' : data.forced ? 'Force-updated ' : 'Updated ')+data.repo+':'+data.remoteBranch+' at '+data.sha.slice(0,12)+'.')+(data.pullRequest ? ' PR: '+data.pullRequest : '')
 }
 
+async function githubRunWorkflowTool(inv: InvokeState): Promise<'settled'> {
+  const { p, c, a, signal, result, projectResources, repositoryProvider, tool: t } = inv
+  const data = await runWorkflow(p, c, a, signal, () => { access(p,c,t); c.guard(); signal.throwIfAborted() }, projectResources, repositoryProvider)
+  result.data = data
+  result.provenance = data.url ? [data.url] : []
+  result.summary = data.state === 'asked'
+    ? 'Nothing has started. The owner sees this exact run on a card. After a yes, call again with approval=' + data.card + '.'
+    : data.run
+      ? 'Started run ' + data.run + '. Starting is not finishing: read its jobs before you report the result.'
+      : 'GitHub accepted the start but has not listed the run yet. Find it in the workflow’s runs. Do not start it again.'
+  return 'settled'
+}
+
 async function githubRepositoryTool(inv: InvokeState) {
   const { p, c, a, signal, result, projectResources, repositoryProvider } = inv
       const data = await inspectRepository(p,c,a,signal,projectResources,repositoryProvider)
@@ -159,6 +173,7 @@ async function githubReviewBuildTool(inv: InvokeState) {
 export const githubHandlers = {
   'workspace.push': workspacePushTool,
   'github.repository': githubRepositoryTool,
+  'github.run_workflow': githubRunWorkflowTool,
   'npm.trust': npmTrustTool,
   'github.create_issue': githubCreateIssueTool,
   'github.issue_update': githubIssueUpdateTool,

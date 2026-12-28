@@ -193,6 +193,7 @@ const toolPhrase = (tool: string) => {
   const [family, action = ''] = tool.split('.')
   if (tool === 'workspace.edit') return 'Edited files'
   if (tool === 'workspace.push') return 'Push'
+  if (tool === 'github.run_workflow') return 'Workflow start'
   if (tool === 'team.consult') return 'Brought in a teammate'
   if (tool === 'team.ask_owner') return 'Asked you'
   if (tool === 'pages.publish') return 'Page publish'
@@ -208,7 +209,7 @@ const toolPhrase = (tool: string) => {
   return 'Used ' + family + (action ? ' ' + action.replace(/_/g, ' ') : '')
 }
 /** Effects whose ok outcome is only an attempt, not a delivery. Delivery success comes from conversation_deliveries receipts. */
-const effectTools = new Set(['workspace.push', 'pages.publish', 'connections.send', 'agentmail.send'])
+const effectTools = new Set(['workspace.push', 'github.run_workflow', 'pages.publish', 'connections.send', 'agentmail.send'])
 const failedOutcomes = new Set(['failed', 'denied', 'limited', 'conflict', 'setup_required'])
 const unconfirmedOutcomes = new Set(['unknown', 'interrupted'])
 const lifecycle: Record<string, (revision: number, attempt: number | null) => string | null> = {
