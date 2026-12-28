@@ -298,16 +298,16 @@ export async function updateIssue(
       p.run("update github_watches set next_at=min(next_at,?) where url=? collate nocase and status='watching'", Date.now(), link.url)
       return {...receipt,status:'superseded draft closed',updated:String(closed.updated_at)}
     }
-    // A canonical PR URL can start with the exact head read needed for the diff.
-    const diffTarget = action === 'diff' && link?.kind === 'PR' ? await api('pulls/' + number) : undefined
-    const issue = diffTarget ?? await api(route)
+    // Canonical PR reads need no issue lookup to discover the item type.
+    const initialPull = (action === 'diff' || action === 'inspect') && link?.kind === 'PR' ? await api('pulls/' + number) : undefined
+    const issue = initialPull ?? await api(route)
     await check()
     const item = githubItemLink(issue.html_url)
     if (
       !item ||
       item.repo !== repo.toLowerCase() ||
       item.number !== number ||
-      (item.kind === 'PR') !== !!(diffTarget || issue.pull_request) ||
+      (item.kind === 'PR') !== !!(initialPull || issue.pull_request) ||
       (link?.kind === 'PR' && item.kind !== 'PR') ||
       !['open', 'closed'].includes(issue.state)
     )
@@ -367,7 +367,7 @@ export async function updateIssue(
       if (item.kind !== 'PR') throw new KitError('failed','Choose a pull request to read its diff.')
       const page = a.page ?? 1, offset = a.offset ?? 0
       const pull = 'pulls/'+number
-      const pr = diffTarget ?? await api(pull)
+      const pr = initialPull ?? await api(pull)
       if (pr.html_url?.toLowerCase() !== item.url || !/^[a-f0-9]{40}$/.test(pr.head?.sha) ||
           !/^[a-f0-9]{40}$/.test(pr.base?.sha) || !Number.isSafeInteger(pr.changed_files)) deny()
       const start = page === 1 && offset === 0
@@ -412,7 +412,7 @@ export async function updateIssue(
       let baseRevision: string | undefined
       let totalComments: number | undefined = issue.comments
       if (item.kind === 'PR') {
-        const pr = await api('pulls/' + number)
+        const pr = initialPull ?? await api('pulls/' + number)
         if (pr.html_url?.toLowerCase() !== url.toLowerCase()) deny()
         if (managed && (pr.head?.sha !== managed.head || pr.state !== 'open'))
           throw new KitError('stale','The assigned PR changed. Inspect the current head before continuing.')

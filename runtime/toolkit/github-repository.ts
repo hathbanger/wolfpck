@@ -546,6 +546,11 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
             repo +
             '. Reading these settings requires repository administration read access.',
         )
+      if (status === '403' && /^pulls\/\d+$/.test(endpoint))
+        throw new KitError(
+          'denied',
+          `GitHub denied the pull request read for ${repo}. Ask the owner to verify that the connected GitHub account has Pull requests: read on this repository before retrying.`,
+        )
       if (/HTTP (401|403)/.test(diagnostic))
         throw new KitError(
           'denied',

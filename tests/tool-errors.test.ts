@@ -167,6 +167,10 @@ exit 1
     const api = await githubRepositoryApi('example/repo', AbortSignal.timeout(20_000), join(dir, 'gh'))
     await assert.rejects(api('spent'), { outcome: 'limited' })
     await assert.rejects(api('private'), { outcome: 'denied' })
+    await assert.rejects(api('pulls/17'), {
+      outcome: 'denied',
+      message: /pull request.*example\/repo.*Pull requests: read/i,
+    })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
