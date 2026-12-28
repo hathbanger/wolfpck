@@ -43,7 +43,7 @@ import { access,running,broker,ownerCommand,ownerRequest,requireDesktopProof,scr
 export function githubSignInHint(command: string, output: string) {
   const signedOut = command === 'gh' && /gh auth login|GH_TOKEN|not logged in/i.test(output) ||
     command === 'git' && /could not read (?:Username|Password)|Authentication failed|Permission denied \(publickey|Could not resolve host|unable to access/i.test(output)
-  return signedOut ? '. The command line here cannot use GitHub, so repeating it will fail again. Use github.repository to read files and commits, and github.pull_request or github.issues for the rest.' : ''
+  return signedOut ? '. The command line here cannot use GitHub, so repeating it will fail again. Use github.repository to read files, commits, CI runs (run) and job logs (job), and github.pull_request or github.issues for the rest.' : ''
 }
 
 export async function computerTerminalTool(inv: InvokeState): Promise<void> {

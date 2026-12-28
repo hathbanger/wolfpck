@@ -4,7 +4,7 @@ import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from './fixtures/pack.ts'
 import { inspectPath } from '../runtime/toolkit/github-repository.ts'
-import { applyEdits } from '../runtime/toolkit/pull-request.ts'
+import { applyEdits, runSelectedTests } from '../runtime/toolkit/pull-request.ts'
 import { editableFileLimit } from '../runtime/toolkit/sources.ts'
 
 const oid = (n: number) => String(n).repeat(40)
@@ -52,3 +52,18 @@ test('a large file can be edited, and one past the limit is named with its size'
   writeFileSync(join(dir, 'huge.ts'), 'const start = 1\n' + ' '.repeat(editableFileLimit))
   await assert.rejects(edit('huge.ts'), /huge\.ts is 2049 KB\. The limit here is 2048 KB/)
 })
+
+test(
+  'an isolated run accepts a test file as large as the ones agents can edit',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const scratch = realpathSync(tempDir(t))
+    writeFileSync(
+      join(scratch, 'large.test.mjs'),
+      "import test from 'node:test'\ntest('runs',()=>{})\n" + ('//' + 'x'.repeat(98) + '\n').repeat(3500),
+    )
+    assert.deepEqual(await runSelectedTests(scratch, ['large.test.mjs'], AbortSignal.timeout(30_000)), [
+      'Passed large.test.mjs',
+    ])
+  },
+)

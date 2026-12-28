@@ -15,6 +15,7 @@ import {
   groupQuestions,
   howlAct,
   jobTitle,
+  mergedSince,
   moneyId,
   namedPullRequests,
   settleHowlActions,
@@ -410,6 +411,14 @@ test('the tracker opens each reply, and clearing or retrying never uncovers an o
     f.center.one("select id from events where task=? and author!='owner' and kind='text'", second.task).id,
   )
 
+  f.center.run("update howl_actions set source='story:a'")
+  f.center.run("update howl_actions set title='An older headline' where id!=?", second.key)
+  assert.deepEqual(
+    view().map((item) => [item.title, item.ids.length]),
+    [['Ship the icon', 2]],
+  )
+  f.center.run("update howl_actions set title='Ship the icon'")
+
   const retry = randomUUID()
   await howlAct(f.center, { do: 'again', id: second.key, note: 'Use the new preview' }, retry, [], [], f.run)
   const [only, ...rest] = view()
@@ -573,4 +582,21 @@ test('the owner can drop one stopped job from the page', async (t) => {
   await howlAct(center, { do: 'drop', pack: pack.id, root }, randomUUID(), await items(), [], run)
   assert.equal(calls[0].action, 'deckClear')
   assert.equal(calls[0].args.root, root)
+})
+
+test('a job that only needed a merge finishes once that pull request has merged', () => {
+  const link = (n: number) => `[#${n}](https://github.com/example/demo/pull/${n})`
+  const needs = (result: string) => ({ state: 'needs' as const, result })
+  const merged = new Set(['example/demo#16', 'example/demo#17'])
+  assert.deepEqual(mergedSince(needs(`Approve merging ${link(16)} into main. The test passed.`), merged), {
+    state: 'done',
+    result: '#16 has merged, so nothing is waiting on you. The test passed.',
+  })
+  assert.match(mergedSince(needs(`Merge ${link(16)} and ${link(17)}?`), merged).result, /^#16 and #17 have merged/)
+  for (const open of [
+    `Approve merging ${link(16)} and ${link(18)}.`,
+    `Should we undo ${link(16)}?`,
+    'Approve merging it into main.',
+  ])
+    assert.equal(mergedSince(needs(open), merged).state, 'needs')
 })

@@ -960,6 +960,9 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       pr = {...pr!,state:'closed',merged:true}
       const landed = await call({action:'inspect',target:result.url,path:'sum.mjs'})
       assert.ok(landed.text)
+      assert.equal((await call({action:'inspect',target:'#17',path:'sum.mjs'})).text,landed.text)
+      await assert.rejects(call({action:'check',target:'#17',revision:landed.revision}),/existing pull request URL/)
+      await assert.rejects(call({action:'inspect',target:result.url,base:'staging'}),/Leave out base/)
       assert.match(landed.checks.join(' '),/already merged, so it can only be read/)
       await assert.rejects(call({action:'check',target:result.url,revision:landed.revision,edits:[{path:'sum.mjs',before:'a',after:'b'}]}),/requires an open pull request/)
       pr = {...pr!,state:'open',merged:false}

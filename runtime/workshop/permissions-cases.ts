@@ -260,8 +260,10 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
   if (!original.trim()) return fail('Supply the permission problem or the affected task.')
   const self = role==='requester' || observer
   if (observer) {
-    if (!packTools(p).some(([id])=>id===a.resource) || !toolGrantDenial(p,a.resource,[c.member]))
-      return fail('Choose a disabled tool for this agent.')
+    if (!packTools(p).some(([id])=>id===a.resource))
+      return fail('Choose a disabled tool for this agent. No tool in this Pack has that name.')
+    if (!toolGrantDenial(p,a.resource,[c.member]))
+      return fail('This tool is already switched on for you, so there is no access to request. A refusal here is about this job or this call: follow the reason it gave, or hand the step to a teammate with team.consult.')
   } else if (self) {
     if (privateOwnerRequest(p,task.id)?.id!==event?.id || p.rows('select 1 from conversation_instructions where task=?',task.id).length ||
         a.scope || a.recipient || a.notify || a.kind==='telegram_guest' ||

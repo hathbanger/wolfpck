@@ -119,7 +119,11 @@ export const workTools = {
       },
     ),
     z.union([
-      z.object({ proof: str, status: z.enum(['confirmed', 'unconfirmed']) }),
+      z.object({
+        proof: str,
+        status: z.enum(['confirmed', 'unconfirmed']),
+        notCounted: z.array(z.uuid()).max(12).optional(),
+      }),
       z.object({ proofs: z.array(object).max(20) }),
     ]),
   ),

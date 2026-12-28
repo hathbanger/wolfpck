@@ -638,19 +638,37 @@ function jobOutcome(p: Pack | undefined, row: Record<string, any>): Outcome {
       }
 }
 
+/** An answer that only asked for a merge is finished once those pull requests have merged. */
+export function mergedSince(outcome: Outcome, merged: Merged): Outcome {
+  const [ask, ...rest] = outcome.result.split(/(?<=[.!?])\s+/u)
+  const asked = namedPullRequests(ask)
+  if (outcome.state !== 'needs' || !asksToMerge(ask) || !asked.length || !asked.every((ref) => merged.has(ref)))
+    return outcome
+  const names = asked.map((ref) => '#' + ref.split('#')[1])
+  const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0]
+  return {
+    ...outcome,
+    state: 'done',
+    result: [`${list} ${names.length > 1 ? 'have' : 'has'} merged, so nothing is waiting on you.`, ...rest].join(' '),
+  }
+}
+
 /** Follows every pressed button to its real result. Returns one notice per newly finished action. */
 export function settleHowlActions(center: Pack, packs: Iterable<Pack>, now = Date.now()): HowlNotice[] {
   prepare(center)
   const byId = new Map([...packs].map((p) => [p.id, p]))
   const chief = hasChief(center)
+  const merged = mergedPullRequests([...byId.values()])
   return center
     .rows(
       "select * from howl_actions where state in ('working','stuck','needs') and dismissed=0 and created>?",
       now - trackedFor,
     )
     .flatMap((row) => {
-      const next =
-        row.pack === center.id && chief ? chiefOutcome(center, byId, row, now) : jobOutcome(byId.get(row.pack), row)
+      const next = mergedSince(
+        row.pack === center.id && chief ? chiefOutcome(center, byId, row, now) : jobOutcome(byId.get(row.pack), row),
+        merged,
+      )
       if (next.state === 'working') {
         const lead =
           row.pack === center.id &&
@@ -967,14 +985,18 @@ function progress(center: Pack, packs: Map<string, Pack>, row: Record<string, an
 /** One row per thing asked for. Asking again replaces the earlier attempt, and each row opens at its own reply. */
 function trackedActions(center: Pack, packs: Map<string, Pack>, rows: Record<string, any>[]) {
   const chief = hasChief(center)
-  const shown = new Map<string, { row: Record<string, any>; ids: string[] }>()
+  const shown: { row: Record<string, any>; ids: string[] }[] = []
   for (const row of rows) {
-    const key = JSON.stringify([row.title, row.state === 'working'])
-    const seen = shown.get(key)
+    // A rewritten headline is still the same story, so its earlier attempts belong with the newest one.
+    const seen = shown.find(
+      (other) =>
+        (other.row.state === 'working') === (row.state === 'working') &&
+        (other.row.title === row.title || (!!row.source && other.row.source === row.source)),
+    )
     if (seen) seen.ids.push(row.id)
-    else shown.set(key, { row, ids: [row.id] })
+    else shown.push({ row, ids: [row.id] })
   }
-  return [...shown.values()].map(({ row, ids }) => {
+  return shown.map(({ row, ids }) => {
     const p = row.pack === center.id ? center : packs.get(row.pack)
     const reply =
       p &&

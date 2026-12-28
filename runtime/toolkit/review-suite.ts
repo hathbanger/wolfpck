@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { editablePath } from './github-repository.ts'
-import { safeFile, safeJson } from './sources.ts'
+import { editableFileLimit, safeFile, safeJson } from './sources.ts'
 import { KitError, type Row } from './contracts.ts'
 
 export type BehaviorFix = {
@@ -45,7 +45,7 @@ export async function verifyRepairContract(fix: BehaviorFix, pr: Row, read: (rou
 export async function stagedReviewSuite(scratch: string, fix: BehaviorFix, reviewed?: ReadonlySet<string>) {
   if (fix.supportedTest.trim() === fix.restrictedTest.trim())
     throw new KitError('failed','Identify two distinct test cases for supported and restricted behavior.')
-  if (!['owner','pr-description'].includes(fix.source)) await safeFile(scratch,join(scratch,repositoryFile(fix.source,reviewed)))
+  if (!['owner','pr-description'].includes(fix.source)) await safeFile(scratch,join(scratch,repositoryFile(fix.source,reviewed)),editableFileLimit)
   const manifest = repositoryFile(fix.ciManifest)
   const {body} = await safeFile(scratch,join(scratch,manifest),1024*1024)
   let runs: unknown[] = []

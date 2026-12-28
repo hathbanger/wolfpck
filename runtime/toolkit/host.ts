@@ -1110,6 +1110,8 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
       throw new KitError('denied','Hand off work only for the pull request assigned to this watch.','context')
     if (['github.pull_request','github.issue_update','github.watch'].includes(t)) {
       if (read) a.target ??= c.care.url
+      const short = read && t === 'github.pull_request' && /^#([1-9]\d{0,8})$/.exec(String(a.target).trim())?.[1]
+      if (short) a.target = 'https://github.com/'+pr.repo+'/pull/'+short
       const target = githubItemLink(a.target)
       const listAssignment = t === 'github.watch' && a.action === 'list'
       if (read ? target?.repo !== pr.repo : !listAssignment && target?.url !== pr.url)

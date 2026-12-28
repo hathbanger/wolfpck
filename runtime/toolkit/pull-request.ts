@@ -130,6 +130,8 @@ function missingTestDependency(error: unknown, scratch: string) {
 
 // Run selected tests against a disposable copy of the staged tree. The test process
 // cannot read user accounts, access the network, or alter the commit being published.
+const isolatedTestLimit = 90_000
+
 export async function runSelectedTests(
   scratch: string,
   paths: string[],
@@ -149,7 +151,7 @@ export async function runSelectedTests(
     )
   for (const path of paths) {
     editablePath(path,reviewed)
-    await safeFile(scratch, join(scratch, path)).catch((error: unknown) => {
+    await safeFile(scratch, join(scratch, path), editableFileLimit).catch((error: unknown) => {
       const code = (error as NodeJS.ErrnoException)?.code
       if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
       throw new KitError('failed', 'Isolated test failed: '+path+
@@ -199,7 +201,7 @@ export async function runSelectedTests(
               ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
             },
             signal,
-            timeout: 20000,
+            timeout: isolatedTestLimit,
             maxBuffer: 160000,
           }),
         })
@@ -235,7 +237,7 @@ export async function runSelectedTests(
       const detail = !missing && !failure.killed && !run.label.endsWith('.py') &&
         /^  error: 'listen EPERM: operation not permitted 127\.0\.0\.1(?::\d+)?'$/m.test(failure.stdout ?? '')
         ? ' Node reported a denied IPv4 loopback listen (EPERM); no local pass.' : ''
-      const cause = failure.killed ? 'Reached the 20-second test limit.' :
+      const cause = failure.killed ? `Reached the ${isolatedTestLimit/1000}-second test limit. Select fewer test files, or rely on this repository’s CI for this one.` :
         missing ? 'A dependency is missing in the isolated checkout.' :
         /(?:EPERM|Operation not permitted|PermissionError)/.test(output) ? 'The test requested an operation outside its sandbox.' :
         /(?:ERR_ASSERTION|AssertionError)/.test(output) ? 'An assertion failed.' :
@@ -252,12 +254,21 @@ export async function runSelectedTests(
   if (behavior) await packageSuites()
   return results
 }
+// Agents often write #17 for a pull request in the Pack's own repository. A read can follow that; a write needs the full URL.
+function shortPullRequest(c: Principal, input: Row) {
+  if ((input.action ?? 'inspect') !== 'inspect' || input.base || c.authenticatedIssue || c.issueBuild) return
+  return /^#([1-9]\d{0,8})$/.exec(String(input.target ?? '').trim())?.[1]
+}
+
 export function checkPullRequestScope(p: Pack,c: Principal,input: Row) {
   checkReadOnlyAction(c,'github.pull_request',input)
   if (!c.privateAccess && (!c.workHandoff || c.readOnlyTask || (input.directory && input.directory !== '.') || input.remote))
     throw new KitError('denied','Use a writable work handoff in the Pack’s homebase or a personal assignment.','context')
   const action = input.action ?? 'inspect'
   const target = githubItemLink(input.target)
+  if (target?.kind === 'PR' && input.base && action === 'inspect')
+    throw new KitError('failed','Leave out base when target names a pull request: inspect already reads its own branch. To read another branch, supply base without target.')
+  if (shortPullRequest(c,input)) return {action,target}
   if ((input.target || action === 'update') && (target?.kind !== 'PR' || input.base || action === 'open'))
     throw new KitError('failed','Supply the existing pull request URL in the Pack repository for inspect, check or update.')
   if (c.authenticatedIssue) {
@@ -302,7 +313,8 @@ export async function pullRequest(
   output?: BuildOutput,
   checkpoint?: (stage: Row) => void,
 ) {
-  const {action,target} = checkPullRequestScope(p,c,input)
+  const scope = checkPullRequestScope(p,c,input)
+  const {action} = scope
   const publisher = action === 'open' && !c.connectorOperator ? c.connectorPublisher : undefined
   if (publisher && (hostCommand || !c.privateAccess)) deny()
   publisher?.admit(input)
@@ -310,6 +322,8 @@ export async function pullRequest(
   const repo = await repository(p, c, input, signal, resources),
     gh = await ghBin(),
     env = profile ? {...environment(), GH_CONFIG_DIR: profile} : environment()
+  const short = shortPullRequest(c,input)
+  const target = short ? githubItemLink('https://github.com/'+repo+'/pull/'+short) : scope.target
   const reviewPolicy = action === 'open' && !publisher ? policyForPublication(p,c,repo) : undefined
   const draft=input.draft===true || c.draftRequested===true || !!reviewPolicy || !!publisher
   const execute = (file: string, args: string[], cwd: string) => {

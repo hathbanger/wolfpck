@@ -24,7 +24,8 @@ export function recordWorkProof(p:Pack,c:Principal,input:Row) {
     json_extract(body,'$.summary') observation,updated from live_messages
     where thread=? and author=? and source like 'work-proof/%' order by updated desc,id limit 20`,c.session,c.member)}
   const { target, observation, status } = input
-  if (!target || !observation || !status) throw new KitError('failed','Supply a destination, observation and proof status.')
+  const missing = Object.entries({target,observation,status}).flatMap(([name,value])=>value ? [] : [name])
+  if (missing.length) throw new KitError('failed','Supply a destination, observation and proof status. Missing: '+missing.join(', ')+'.')
   if ([target,observation].some(text=>scrub(text)!==text)) throw new KitError('denied','Remove credentials from the proof.')
   const task = p.one('select task from segments where id=? and thread=?',c.run,c.session).task
   const read = (id:string) => p.rows(`select k.rowid seq,k.tool,k.outcome,k.run,refs.refs,
@@ -36,6 +37,8 @@ export function recordWorkProof(p:Pack,c:Principal,input:Row) {
     where k.id=? and k.root=? and k.member=? and k.session=? and k.finished is not null`,
     id,c.root,c.member,c.session)[0]
   const attempt = input.attempt ? read(input.attempt) : undefined
+  if (attempt && ['denied','stale','limited'].includes(attempt.outcome))
+    throw new KitError('failed','That call was refused before it did anything, so there is no attempt to prove. Report the refusal, or leave out attempt.')
   if (input.attempt && (!attempt || !['ok','unknown','failed','partial'].includes(attempt.outcome)))
     throw new KitError('failed','Use an actual attempted operation from this assignment.')
   const desktopAction = attempt?.tool === 'computer.chrome' || attempt?.tool === 'computer.window'
@@ -44,12 +47,16 @@ export function recordWorkProof(p:Pack,c:Principal,input:Row) {
     throw new KitError('failed','Use an input action from this task as the attempt.')
   if (desktopAction && status === 'confirmed' && !attempt.desktopTarget)
     throw new KitError('failed','The action has no verified '+destination+' identity.')
-  const ids = [...new Set<string>(input.evidence ?? [])]
+  const usable = (row: Row | undefined) => row && row.run===c.run && row.outcome==='ok' && !(attempt && row.seq <= attempt.seq)
+  const given = [...new Set<string>(input.evidence ?? [])]
+  // Receipts that failed or came too early prove nothing, so the later reads have to stand without them.
+  const later = given.filter(id=>usable(read(id)))
+  const ids = later.length ? later : given
   if (status === 'confirmed' && !ids.length)
     throw new KitError('failed','Confirm the result with a receiving-side evidence read.')
   const evidence = ids.map(id=>{
     const row = read(id)
-    if (!row || row.run!==c.run || row.outcome!=='ok' || (attempt && row.seq <= attempt.seq))
+    if (!usable(row))
       throw new KitError('failed','Use successful reads made after the attempted action, in this assignment.')
     const tool = toolId(row.tool)
     if (tool === 'computer.chrome' || tool === 'computer.window') {
@@ -104,6 +111,6 @@ export function recordWorkProof(p:Pack,c:Principal,input:Row) {
       actions:links.map((url,i)=>({kind:'open_evidence',id:'evidence-'+i,label:'Open evidence '+(i+1),url})),
     },anchor)
     submit(message.id)
-    return {proof:message.id,status}
+    return {proof:message.id,status,...(ids.length < given.length && {notCounted:given.filter(id=>!ids.includes(id))})}
   })
 }
