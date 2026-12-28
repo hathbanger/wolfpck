@@ -10,7 +10,7 @@ import { githubSlug, checkoutRemotes } from '../team-evidence.ts'
 import { storedWorkspace } from '../pack-config.ts'
 import type { Pack } from '../store.ts'
 import { executable, executableDirs } from './integrations.ts'
-import { approvedRoot, allowedSources } from './sources.ts'
+import { approvedRoot, approvedScratch, allowedSources, inScratch } from './sources.ts'
 import { KitError, deny, scrub, type Principal, type Row } from './contracts.ts'
 
 export const branchPattern =
@@ -167,9 +167,10 @@ export function checkProjectDirectoryScope(
   return dir
 }
 const missingPath = (error: unknown) => ['ENOENT','ENOTDIR'].includes((error as NodeJS.ErrnoException)?.code ?? '')
-export async function projectDirectory(p: Pack,c: Principal,input: Row,resources: Set<string>) {
+export async function projectDirectory(p: Pack,c: Principal,input: Row,resources: Set<string>,scratch = false) {
   const dir = checkProjectDirectoryScope(p,c,input,resources)
-  const root = await approvedRoot(p,dir).catch(async error => {
+  const home = storedWorkspace(p).homebase
+  const root = await (scratch && inScratch(home,dir) ? approvedScratch(p,home,dir) : approvedRoot(p,dir)).catch(async error => {
     if (!missingPath(error)) throw error
     const mounted = await fs.stat(storedWorkspace(p).homebase).then(() => true, () => false)
     throw mounted

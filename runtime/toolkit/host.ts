@@ -1218,7 +1218,7 @@ export async function desktopProofDirectory(p: Pack,c: Principal,input: Row,reso
   const source=homeSource(p,c)
   await mountedRoot(p,source)
   const directory=input.directory ?? '.'
-  const root=await projectDirectory(p,c,{directory},resources)
+  const root=await projectDirectory(p,c,{directory},resources,true)
   return {source,root,directory}
 }
 

@@ -73,6 +73,23 @@ export async function approvedRoot(p: Pack, path: string) {
     deny()
   return root
 }
+// Agents keep their checkouts in the homebase's .build/scratch. Everything below that folder follows the usual rules.
+const scratch = ['.build', 'scratch']
+export const inScratch = (home: string, path: string) => path.startsWith(join(home, ...scratch) + sep)
+export async function approvedScratch(p: Pack, home: string, path: string) {
+  const [root, real] = [await approvedRoot(p, home), await fs.realpath(path)]
+  if (
+    root !== home ||
+    real !== path ||
+    !inScratch(root, real) ||
+    relative(join(root, ...scratch), real)
+      .split(sep)
+      .some((part) => exclude.test(part)) ||
+    !(await fs.stat(real)).isDirectory()
+  )
+    deny()
+  return real
+}
 // Resolve and bound each open, including installed docs. Never follow a link outside the mount.
 export async function safeFile(root: string, file: string, max = 256 * 1024) {
   const {body, stamp} = await confinedText(root,file,max)
