@@ -424,7 +424,8 @@ export async function desktopVerifyTool(inv: InvokeState): Promise<void> {
       const checks=Object.values(proof.report.checks)
       if (!checks.length || checks.some(check=>check!==true)) {
         inv.result.outcome='failed'
-        inv.result.summary='The native desktop check failed. Open the screenshot and check results.'
+        const failed=Object.entries(proof.report.checks).filter(([,check])=>check!==true).map(([name])=>name)
+        inv.result.summary='The native desktop check failed'+(failed.length ? ' at '+failed.join(', ') : '')+'. Open the screenshot to see what the window showed.'
       }
     }
 

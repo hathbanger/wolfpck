@@ -317,7 +317,7 @@ bindDiagnostics(async (op, args, signal) => {
       }
       if (args.scene==='task-activity') {
         const thread=fixture.one("select h.id from threads h join agents a on a.id=h.owner where a.name='Rivet' and h.peer is null").id
-        const title='Review the desktop activity feed.'
+        const title='Review the desktop activity feed'
         const task=fixture.message(thread,title)
         trackConversationWork(fixture,thread,task,title)
         const claimed=fixture.claim()!

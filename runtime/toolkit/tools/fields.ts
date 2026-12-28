@@ -53,6 +53,12 @@ export const directory = z
   .max(380)
   .regex(/^(?:\.|[\w@-][\w.@ -]*(?:\/[\w@-][\w.@ -]*)*)$/)
   .optional()
+// Checkouts belong under .build/scratch, so a folder to verify can start with a dot. The host still confines the real path to the homebase.
+export const checkoutDirectory = z
+  .string()
+  .max(380)
+  .regex(/^(?:\.|(?!\.git(?:\/|$))\.?[\w@-][\w.@ -]*(?:\/(?!\.git(?:\/|$))\.?[\w@-][\w.@ -]*)*)$/)
+  .optional()
 export const reviewFix = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('independent'), reason: text }),
   z.strictObject({

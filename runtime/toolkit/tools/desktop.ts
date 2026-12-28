@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defineTool, directory, tool, str, object } from './fields.ts'
+import { checkoutDirectory, defineTool, tool, str, object } from './fields.ts'
 
 export const desktopTools = {
   'desktop.app': defineTool(
@@ -82,7 +82,7 @@ export const desktopTools = {
         'Verify a built Wolfpack renderer in a disposable Pack (directory selects a checkout in the homebase). showPreview opens the fixture on the owner’s Mac when the owner asks to see the local build. Default checks the sidebar; flow selects up to six buttons and a heading. Scenes: project-library, sent-attachments, task-activity. Capture a baseline before editing and replay its ID after rebuilding. Return screenshots and comparison ID for github.pull_request. Requires source.read and member opt-in.',
         {
           baseline: z.uuid().optional(),
-          directory,
+          directory: checkoutDirectory,
           showPreview: z.boolean().optional(),
           scene: z.enum(['sent-attachments', 'project-library', 'task-activity']).optional(),
           flow: z

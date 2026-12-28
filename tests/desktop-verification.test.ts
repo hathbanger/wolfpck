@@ -19,6 +19,7 @@ import {
   toolkitCommand,
 } from '../runtime/toolkit/host.ts'
 import { accountToolkit } from '../runtime/toolkit/adapters.ts'
+import { catalog } from '../runtime/toolkit/contracts.ts'
 import { mount } from '../runtime/toolkit/sources.ts'
 import {
   readDesktopBuild,
@@ -262,3 +263,11 @@ test(
     }
   },
 )
+
+test('a checkout under .build/scratch can be verified, but git internals and parent folders cannot', () => {
+  const input = catalog['desktop.verify'].input
+  for (const directory of ['.', 'preview-candidate', '.build/scratch/my-fix', 'apps/.cache/site'])
+    assert.equal(input.safeParse({ directory }).success, true, directory)
+  for (const directory of ['..', '../other', '.build/../..', '.build/./x', '.git', '.git/worktrees', 'apps/.git/hooks', '/tmp', '.build//x'])
+    assert.equal(input.safeParse({ directory }).success, false, directory)
+})

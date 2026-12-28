@@ -39,7 +39,7 @@ export const computerTools = {
         'Computer',
         'Local workspace',
         'execute',
-        'Run a local command with literal arguments. Use location=workspace for persistent project reads and writes in the mounted homebase, including git; push with workspace.push. workspace.edit controls writes. Use location=inputs for temporary or revision-pinned files. For truncated output, pass outputEvidence to computer.output.',
+        'Run a local command with literal arguments. Use location=workspace for persistent project reads and writes in the mounted homebase, including git; push with workspace.push. workspace.edit controls writes. Use location=inputs for temporary or revision-pinned files. Everything a command starts is stopped when it ends, so start a server and test it inside one command. For truncated output, pass outputEvidence to computer.output.',
         {
           location: z.enum(['workspace', 'inputs']).optional(),
           command: z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9_+.@-]{0,119}$/),

@@ -96,7 +96,7 @@ try {
   await expect(feed.locator('[data-outcome] svg')).toHaveCount(12)
   await expect(preview.getByRole('link',{name:'View task'})).toHaveCount(2)
   await preview.getByRole('link',{name:'View task'}).last().click()
-  await expect(preview.getByRole('heading',{name:'Review the desktop activity feed.',exact:true})).toBeVisible()
+  await expect(preview.getByRole('heading',{name:'Review the desktop activity feed',exact:true})).toBeVisible()
   await preview.getByRole('button',{name:'Open chat',exact:true}).click()
   await expect(preview.getByRole('link',{name:'View task'})).toHaveCount(0)
   await preview.locator('.task-activity-current').click()
@@ -225,6 +225,7 @@ try {
     JSON.stringify(after.data, null, 2),
   )
   console.log('Proof files', evidence)
+  await page.getByLabel('Engineering', { exact: true }).click()
   await page.getByRole('button', { name: 'Chat with UI Scribe' }).click()
   await expect(
     page.getByRole('heading', { name: 'UI Scribe', exact: true }),

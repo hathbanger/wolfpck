@@ -73,7 +73,11 @@ exports.closeDesktopPreview = function closeDesktopPreview({id}) {
 function fixtureBridge(fixture) {
   localStorage.setItem('pack', fixture.packs[0].id)
   const ownerInputs = {}
+  const refused = new Set()
+  window.fixtureRefused = refused
+  const start = { pack: fixture.packs[0].id, page: 'Chats' }
   window.wolfpack = Object.freeze({
+    maintenanceStorage: (op) => (op === 'readNavigation' ? start : undefined),
     command: async (op, args) => {
       if (op === 'ownerInputState') return {values: ownerInputs}
       if (op === 'saveOwnerInput') {
@@ -82,6 +86,11 @@ function fixtureBridge(fixture) {
         return
       }
       if (op === 'packs') return fixture.packs
+      if (op === 'packNotificationCounts') return args?.includeDirectory ? { packs: fixture.packs, counts: {} } : {}
+      if (op === 'firstRun') return { stage: 'done' }
+      if (op === 'appearance') return 'light'
+      if (op === 'workshopInfo' || op === 'chiefHandoffDraft') return null
+      if (op === 'browserSessions') return []
       if (op==='composerFileDraft' && args?.action==='read' && args.pack===fixture.packs[0].id && fixture.snapshot.threads.some(thread=>thread.id===args.thread)) return null
       if (op === 'snapshot' && args?.pack === fixture.packs[0].id)
         return fixture.snapshot
@@ -103,6 +112,7 @@ function fixtureBridge(fixture) {
         op === 'toolkitProfiles'
       )
         return []
+      refused.add(op)
       throw Error('This control is outside the desktop proof fixture.')
     },
   })
@@ -329,7 +339,7 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
   const close = () => {
     if (!win.isDestroyed()) win.destroy()
   }
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(16000)])
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)])
   deadline.addEventListener('abort', close, { once: true })
   let stage = 'open the disposable window'
   try {
@@ -350,8 +360,8 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
       wc.executeJavaScriptInIsolatedWorld(1001, [
         { code: '(' + inspectSidebar.toString() + ')()' },
       ])
-    const waitFor = async (condition, probe = inspect) => {
-      const until = Date.now() + 5000
+    const waitFor = async (condition, probe = inspect, wait = 5000) => {
+      const until = Date.now() + wait
       do {
         deadline.throwIfAborted()
         const state = await probe()
@@ -361,11 +371,17 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
     }
     stage = 'find Rivet’s sidebar wolf'
     const start = await waitFor(() => true)
-    if (!start)
+    if (!start) {
+      const seen = await wc.executeJavaScript(
+        '({text: document.body.innerText.replace(/\\s+/g, " ").trim().slice(0, 300), refused: [...(window.fixtureRefused ?? [])].slice(0, 12)})',
+      )
       return {
         problem:
-          'The built renderer did not show Rivet’s sidebar wolf in the disposable Pack.',
+          'The built renderer did not show Rivet’s sidebar wolf in the disposable Pack. ' +
+          (seen.text ? 'The window showed: “' + seen.text + '”.' : 'The window was blank.') +
+          (seen.refused.length ? ' The sample data has no answer for: ' + seen.refused.join(', ') + '.' : ''),
       }
+    }
     // Start on Scout even when the database returns Rivet’s thread first.
     const click = async (x, y) => {
       for (const type of ['mousePressed', 'mouseReleased'])
@@ -409,22 +425,20 @@ exports.captureDesktop = async function captureDesktop(build, signal) {
       await click(collapsed.trigger.x,collapsed.trigger.y)
       const state=await waitFor(s=>s.ready,activity)
       if (!state) return {problem:'The fixture did not expand the recorded activity history.'}
-      let navigated=false,returned=false
-      if (state.trigger) {
-        await click(state.trigger.x,state.trigger.y)
-        navigated=!!(await waitFor(Boolean,()=>locate('heading',title)))
-        if (navigated) {
-          const chat=await waitFor(Boolean,()=>locate('button','Open chat'))
-          if (chat) {
-            await click(chat.x,chat.y)
-            const back=await waitFor(s=>!s.expanded && s.trigger,activity)
-            if (back) {
-              await click(back.trigger.x,back.trigger.y)
-              returned=!!(await waitFor(s=>s.ready && s.checks.exactOrder,activity))
-            }
-          }
+      // The page can still be moving when a control is measured. Measure and click again until the page responds.
+      const press = async (find, arrived) => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const point = await waitFor(Boolean, find, 2000)
+          if (point) await click(point.x, point.y)
+          const result = await waitFor(Boolean, arrived, 2000)
+          if (result) return result
         }
       }
+      const expanded=async()=>{const s=await activity();return s?.expanded ? s.trigger : null}
+      const collapsedAgain=async()=>{const s=await activity();return s && !s.expanded ? s.trigger : null}
+      const navigated=!!(await press(expanded,()=>locate('heading',title)))
+      const back=navigated && await press(()=>locate('button','Open chat'),collapsedAgain)
+      const returned=!!back && !!(await press(collapsedAgain,async()=>{const s=await activity();return s?.ready && s.checks.exactOrder}))
       checks={...collapsed.checks,...state.checks,viewTaskNavigatesToOriginal:navigated,activityVisibleAfterReturn:returned}
       measurements=state.measurements
     } else if (build.scene === 'sent-attachments') {
