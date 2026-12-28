@@ -2367,8 +2367,9 @@ input[type='file'] {
 }
 [data-desktop-renderer] .markdown > .chat-next-actions button {
   flex: none;
-  max-inline-size: none;
-  white-space: nowrap;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 [data-desktop-renderer] .markdown > .chat-next-actions button:focus-visible {
   outline: 2px solid var(--blue);

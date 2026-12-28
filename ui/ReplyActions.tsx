@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, type FocusEvent } from 'react'
 import {
   ArrowUpRight,
   Check,
@@ -47,6 +47,27 @@ async function messageKey(event: string, text: string) {
     hex.slice(16, 20),
     hex.slice(20),
   ].join('-')
+}
+
+function revealFocusedReply(event: FocusEvent<HTMLDivElement>) {
+  const row = event.currentTarget
+  const button = event.target
+  if (
+    !(button instanceof HTMLButtonElement) ||
+    !row.matches('[data-desktop-renderer] .markdown > .chat-next-actions')
+  )
+    return
+
+  // Run after Chromium's focus scroll. It can leave a partly visible chip clipped.
+  requestAnimationFrame(() => {
+    if (button !== row.ownerDocument.activeElement || !button.matches(':focus-visible')) return
+    const bounds = row.getBoundingClientRect()
+    const chip = button.getBoundingClientRect()
+    const left = bounds.left + row.clientLeft
+    const right = left + row.clientWidth
+    const delta = chip.left < left ? chip.left - left : Math.max(0, chip.right - right)
+    if (delta) row.scrollBy({ left: delta, behavior: 'instant' })
+  })
 }
 
 export function ReplyActions({
@@ -117,7 +138,12 @@ export function ReplyActions({
   )
   if (pending) items.set(pending.url, pending)
   return (
-    <div className="chat-next-actions" aria-label="Reply actions" role="group">
+    <div
+      className="chat-next-actions"
+      aria-label="Reply actions"
+      role="group"
+      onFocus={revealFocusedReply}
+    >
       {comments.map((url) => (
         <button
           key={url}
