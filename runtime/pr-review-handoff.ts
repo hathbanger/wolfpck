@@ -76,7 +76,7 @@ export function publishedReviewTarget(p: Pack, task: Row, member: string, select
       if (known) return known as {url:string;head:string}
       throw new KitError('failed','Inspect the owner-named PR using github.issue_update or github.pull_request on this turn, then retry.')
     }
-    if (selected) throw new KitError('denied','The owner must ask this specialist to publish a PR review.', undefined, 'approval-required')
+    if (selected) throw new KitError('denied','For feedback only, omit reviewTarget and quote the review task and PR from a brief the teammate may receive. To publish on GitHub, ask the owner to name the specialist and the PR and explicitly ask them to post the review. No handoff was sent.', undefined, 'approval-required')
     return
   }
   const named = Array.from(String(task.input).matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*(?!\d)/gi), m => m[0].toLowerCase())

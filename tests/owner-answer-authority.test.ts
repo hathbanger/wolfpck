@@ -11,7 +11,7 @@ const yes = 'Yes: merge PR #26 into dev, and Proof, review PR #27 and PR #28 and
 const no = 'No, do not merge PR #26, and do not have Proof review PR #27'
 const url = (number: number) => 'https://github.com/org/repo/pull/' + number
 const notCovered = /does not cover merging this PR/
-const notNamed = /Quote an exact passage from the assignment|must ask this specialist to publish/
+const notNamed = /Quote an exact passage from the assignment|ask the owner to name the specialist and the PR/
 
 function fixture(t: TestContext, reply?: string, ask = question) {
   const { p } = tempPack(t)

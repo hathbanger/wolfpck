@@ -46,6 +46,24 @@ function fixture(t: TestContext, message = request) {
   }
 }
 
+test('review handoff distinguishes private feedback from permission to publish', async (t) => {
+  const url = 'https://github.com/example/project/pull/42'
+  const { call, count, p } = fixture(t, `Finish ${url} and check the labels.`)
+  const result = await call('Probe', 'check the labels', { focus: 'review', reviewTarget: url })
+  assert.equal(result.outcome, 'denied', result.summary)
+  assert.equal(count(), 0)
+  assert.equal(p.rows('select 1 from outbox').length, 0)
+  assert.match(result.summary, /feedback only.*omit reviewTarget/i)
+  assert.match(result.summary, /owner.*name the specialist.*PR.*post/i)
+  const feedback = await call('Probe', `Finish ${url} and check the labels.`, { focus: 'review' })
+  assert.equal(feedback.outcome, 'ok', feedback.summary)
+  const child = String((feedback.data as Row).child)
+  assert.equal(p.rows('select 1 from consultation_pr_reviews where child=?', child).length, 0)
+  const envelope = JSON.parse(p.one("select body from outbox where json_extract(body,'$.task')=?", child).body)
+  p.receive(envelope.to, p.one('select peer from agents where id=?', envelope.from).peer, envelope)
+  assert.ok(p.one('select input from tasks where id=?', child).input.includes(url))
+})
+
 test('a changed or stale source quote creates no teammate task', async (t) => {
   const { call, count } = fixture(t)
   for (const topic of ['“Stop the chamber legend flickering.”', '"Where are we on the old launch?"', earlier]) {

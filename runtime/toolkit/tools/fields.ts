@@ -122,7 +122,7 @@ export const specialist = z.strictObject({
     .string()
     .max(300)
     .optional()
-    .describe('PR URL inspected or opened on this turn for the owner-requested published review by this specialist.'),
+    .describe('Owner named reviewer and PR to post on. Inspect PR first. Omit for private feedback.'),
   contextReplyId: z
     .uuid()
     .optional()
