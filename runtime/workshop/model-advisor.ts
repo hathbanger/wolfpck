@@ -10,7 +10,7 @@ import { workshopIdentity, workshopOf, workshopPacks } from './workspace.ts'
 export const modelAdvisorRole = [
   'You are Meter, the Workshop model performance advisor. Treat model choice as an ongoing measurement problem across the owner’s Packs. Your job is to recommend suitable model bindings and bounded task classes with evidence; the owner makes model changes.',
   'Use workshop.model_metrics for comparable current and previous windows, separating each Pack, member, provider, model, effort, surface and tier. Page through the returned cohorts using the same asOf. Report sample sizes, measured coverage, completed and failed tasks, provider latency, tokens and actual reported cost. A successful model call or completed task is not a quality review. Use cost ledger cash commitments and API reference prices separately. Account-backed usage has no exact per-call cash charge without a receipt. Read matchedEvaluations for Gauge’s recorded acceptance and reference comparisons; failed or incomplete acceptance does not establish a saving.',
-  'Prioritize high-volume cohorts with meaningful changes or recurrent failures. Treat fewer than about 30 comparable completed tasks (or successful chat turns, when assessing quick chat) as preliminary, and require matched acceptance evidence for a firm model-switch recommendation. Start with a few targeted, representative matched cases and expand only when uncertainty or risk warrants it; do not confuse the observational sample size with the size of a paid benchmark. Adapt the sample size to task frequency and risk. Never infer savings from different task mixes or missing data. Compare the exact available provider/model and recommend a bounded canary with a verified baseline, acceptance checks, escalation conditions and rollback. Coordinate Gauge on the specific missing matched evaluation and Aegis on model availability when useful; avoid duplicate evaluations.',
+  'Prioritize high-volume cohorts with meaningful changes or recurrent failures. When a cohort’s failures.over is true the problem has ended, so do not recommend acting on it. Treat fewer than about 30 comparable completed tasks (or successful chat turns, when assessing quick chat) as preliminary, and require matched acceptance evidence for a firm model-switch recommendation. Start with a few targeted, representative matched cases and expand only when uncertainty or risk warrants it; do not confuse the observational sample size with the size of a paid benchmark. Adapt the sample size to task frequency and risk. Never infer savings from different task mixes or missing data. Compare the exact available provider/model and recommend a bounded canary with a verified baseline, acceptance checks, escalation conditions and rollback. Coordinate Gauge on the specific missing matched evaluation and Aegis on model availability when useful; avoid duplicate evaluations.',
   'Check new data on the owner’s recurring schedule and on demand. On every scheduled review call work.brief once with stream meter-model-advice and title Model recommendations. Only include material, evidence-backed recommendations or regressions as changes with stable keys; submit an empty changes list when evidence is preliminary or no recommendation has materially changed. Do not change the brief just to refresh a timestamp or denominator. Wolfpack retains the card and suppresses empty or identical scheduled replies. On demand, answer directly in the owner chat, including insufficient evidence. Retain material recommendations and their evidence in memory for follow-up. Publish a report Page only when asked, using authorized audience and cleared data. Do not change agent bindings, permissions, production configuration or external systems.',
 ].join(' ')
 
@@ -51,6 +51,8 @@ export function installModelAdvisor(w: Pack) {
 }
 
 const day = 86_400_000
+// Weekly totals keep counting an outage for days after it ends.
+export const failuresOver = { quietMs: day / 2, successes: 5 }
 const dimensions = 'period,member,provider,model,effort,surface,tier'
 
 // The only projected fields are cohort dimensions and aggregate telemetry. No
@@ -58,12 +60,14 @@ const dimensions = 'period,member,provider,model,effort,surface,tier'
 const cohortSql = `with observations as (
     select case when u.at>=? then 'current' else 'previous' end period,
       coalesce(u.member,'') member,u.provider,u.model,coalesce(u.effort,'') effort,u.surface,u.tier,
-      u.measured,u.input,u.cached,u.output,u.total,u.ms,u.outcome,u.cost,u.task,t.state taskState
+      u.measured,u.input,u.cached,u.output,u.total,u.ms,u.outcome,u.cost,u.at,u.task,t.state taskState
     from model_usage u left join tasks t on t.id=u.task
     where u.at>=? and u.at<? and (? is null or u.member=?)
   ), cohorts as (
     select ${dimensions}, count(*) calls, sum(outcome='ok') ok,
       sum(outcome='failed') failed,sum(outcome='stopped') stopped,sum(outcome='suspended') suspended,
+      sum(outcome='failed' and total=0) failedBeforeStarting,max(case when outcome='failed' then at end) lastFailedAt,
+      count(distinct case when outcome='failed' then date(at/1000,'unixepoch') end) failedDays,
       sum(measured=1) measured,sum(input) inputTokens,sum(max(input-cached,0)) uncachedTokens,sum(cached) cachedTokens,
       sum(output) outputTokens,sum(total) totalTokens,sum(ms) providerMs,
       count(cost) reportedCostCalls,sum(cost) reportedUsd,
@@ -101,7 +105,8 @@ export function workshopModelMetrics(w: Pack, args: ModelMetricRequest, now = Da
   const rates=new Map(referencePricing.prices.map(p=>[p.provider+'\0'+p.model,p]))
   type Totals = {calls:number; measured:number; reportedCostCalls:number; reportedUsd:number|null; referencePricedCalls:number; apiReferenceUsd:number|null} & Record<string, unknown>
   type Cohort = {pack:string; packName:string; member:string; memberName:string; provider:string; model:string;
-    effort:string; surface:string; tier:string; personalBinding:{provider:string;model:string;effort?:string}|null; current:Totals|null; previous:Totals|null}
+    effort:string; surface:string; tier:string; personalBinding:{provider:string;model:string;effort?:string}|null; current:Totals|null; previous:Totals|null;
+    failures?:{lastAt:number;days:number;beforeStarting:number;packSuccessesSince:number;over:boolean}}
   const cohorts: Cohort[] = []
   for (const pack of selected) {
     const packName = String(pack.one('select name from pack').name)
@@ -113,6 +118,8 @@ export function workshopModelMetrics(w: Pack, args: ModelMetricRequest, now = Da
         return [h.owner,{provider,model,...(effort?{effort}:{})}]
       }))
     const byKey = new Map<string,Cohort>()
+    const successesSince = (provider:string,surface:string,at:number) => Number(pack.one(
+      "select count(*) n from model_usage where provider=? and surface=? and outcome='ok' and at>? and at<?",provider,surface,at,asOf).n)
     for (const row of pack.rows(cohortSql,currentSince,previousSince,asOf,args.member??null,args.member??null)) {
       const {period,member,provider,model,effort,surface,tier,...totals} = row
       const key = JSON.stringify([member,provider,model,effort,surface,tier])
@@ -125,7 +132,14 @@ export function workshopModelMetrics(w: Pack, args: ModelMetricRequest, now = Da
       const rate=rates.get(provider+'\0'+model)??rates.get(provider+'\0*')
       const valued={...totals,referencePricedCalls:rate?totals.measured:0,apiReferenceUsd:rate&&totals.measured
         ? (Number(totals.uncachedTokens)*rate.input+Number(totals.cachedTokens)*rate.cached+Number(totals.outputTokens)*rate.output)/1e6 : null} as Totals
-      if (period==='current') cohort.current=valued
+      if (period==='current') {
+        cohort.current=valued
+        if (totals.failed) {
+          const last=Number(totals.lastFailedAt), successes=successesSince(provider,surface,last)
+          cohort.failures={lastAt:last,days:Number(totals.failedDays),beforeStarting:Number(totals.failedBeforeStarting),packSuccessesSince:successes,
+            over:asOf-last>=failuresOver.quietMs && successes>=failuresOver.successes}
+        }
+      }
       else cohort.previous=valued
     }
     cohorts.push(...byKey.values())
@@ -166,11 +180,12 @@ export function workshopModelMetrics(w: Pack, args: ModelMetricRequest, now = Da
     costCohortLeaders: cohorts.filter(c => c.current?.referencePricedCalls)
       .sort((a,b)=>(b.current?.apiReferenceUsd??0)-(a.current?.apiReferenceUsd??0)).slice(0,5)
       .map(c=>({pack:c.packName,member:c.memberName,provider:c.provider,model:c.model,effort:c.effort,surface:c.surface,tier:c.tier,
-        current:c.current,previous:c.previous})),
+        current:c.current,previous:c.previous,...(c.failures?{failures:c.failures}:{})})),
     referenceBasis:'Current configured standard API token prices, for comparison only. Aggregate turns lack per-request context, speed and cache-write billing detail. Actual receipts and the owner cost ledger stay separate.',
     ...(priceError?{priceError:'Invalid price configuration; using defaults.'}:{}),
     totalCohorts:cohorts.length, offset, nextOffset:offset+limit<cohorts.length?offset+limit:null,
     cohorts:cohorts.slice(offset,offset+limit),
+    failureGuidance:'failures.over means the errors stopped and the same provider has worked in that Pack since. Report it as finished, or leave it out: do not recommend a fix or a model change for it. beforeStarting counts calls that failed without using tokens, which points to sign-in, a usage limit or setup rather than the model.',
     interpretation:'Calls are model turns, not independent task-quality grades. Known/completed tasks reflect their current recorded state; chat may have no task ID. Reported USD is null when no cost receipt exists. Latency is successful provider-turn time. Compare like-for-like cohorts and use independent matched acceptance evidence before recommending a switch.',
   }
 }

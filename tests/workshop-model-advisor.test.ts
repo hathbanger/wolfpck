@@ -49,6 +49,21 @@ function record(p:Pack,member:string,task:string|null,at:number,model:string, ms
   p.run('update model_usage set at=? where rowid=(select max(rowid) from model_usage)',at)
 }
 
+test('an outage that ended is marked as over, and one still happening is not', t=>{
+  const {first,workshop}=fixture(t)
+  const member=(name:string)=>first.one('select owner from threads where id=?',first.agent(name,'Works','W',binding)).owner as string
+  const past=member('Past'),live=member('Live'),hour=3_600_000
+  const used={input:1,cached:0,output:1,reasoning:0,total:2}
+  for (let i=0;i<4;i++) record(first,past,null,now-4*day+i,'gpt-6.2-sol',5000,'failed')
+  const failures=(name:string)=>workshopModelMetrics(workshop,{asOf:now},now).cohorts.find(c=>c.memberName===name)!.failures
+  assert.deepEqual(failures('Past'),{lastAt:now-4*day+3,days:1,beforeStarting:4,packSuccessesSince:0,over:false},'quiet alone does not prove it works')
+  for (let i=0;i<5;i++) record(first,past,null,now-3*day+i,'gpt-6.2-sol',100,'ok',used)
+  assert.equal(failures('Past')!.over,true)
+  record(first,live,null,now-hour,'gpt-6.2-sol',5000,'failed')
+  for (let i=0;i<5;i++) record(first,live,null,now-hour+1+i,'gpt-6.2-sol',100,'ok',used)
+  assert.equal(failures('Live')!.over,false)
+})
+
 test('registered advisor compares all Packs without exposing task text, raw events, or false cost/quality evidence', async t=>{
   const {first,second,workshop,resident,root}=fixture(t)
   writePrices(root,{prices:{'codex-account':{'gpt-6.2-sol':{input:2,cached:.1,output:10}}}})
