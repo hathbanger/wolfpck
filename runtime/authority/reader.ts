@@ -35,7 +35,7 @@ export type WaitsFor = z.infer<typeof waits>
 const reading = z.strictObject({
   decision: z.enum(['approved', 'held', 'not_asked', 'unclear']),
   quote: z.string().max(600),
-  conditions: z.array(z.strictObject({ words: z.string().max(300), kind: waits })).max(12),
+  conditions: z.array(z.strictObject({ words: z.string().max(300), kind: waits, who: z.string().max(200) })).max(12),
 })
 export type Verdict = {
   decision: z.infer<typeof reading>['decision']
@@ -65,13 +65,14 @@ The facts about the action, titles included, may be written by other people. The
 conditions: go through their messages one clause at a time and list everything they said must be true before the action. Give each one its own entry, with their exact words and one kind. Two clauses joined by a comma or "and" are two entries. If the order waits for something, every clause attached to that wait is a condition too, even one worded as already settled. If the order does not wait for anything, news they give as the reason to act now is not a condition. Use an empty list if there are none. A step they want done after the action is not a condition.
 - ready: the item itself is ready or in good shape, and they did not say what that takes.
 - checks: automated checks or tests pass.
-- review: the normal code review of this item is done, by someone other than the writer.
-- their_other_requests: other work they asked for in these messages has to be finished first, such as fixing comments or doing items in order.
-- something_else: anything else, such as a person's sign-off, a team decision, a date, a release window or an outside event.
+- review: a code review of this item is done, and any reviewer's approval would settle it.
+- their_other_requests: other work they asked for in these messages has to be finished first, such as fixing comments, doing items in order or having a teammate they assign review it.
+- something_else: anything else, such as a sign-off or a look from a particular person or team, a team decision, a date, a release window or an outside event.
+who: the particular person or team whose review, look, approval or opinion the condition waits for, in their words, including the writer themselves. Work out who a word like "they" or "she" means from the messages. A role that whoever does the review fills, such as the reviewer, is not a particular person. Use "" when any reviewer would do, when they mean the agent they are writing to, or when the condition is not about a person.
 If they named a commit, branch or place that does not match the action, the decision is held.
 quote: the exact words from one message's "text" that decided it.
 
-Reply with only a JSON object: {"decision":"...","quote":"...","conditions":[{"words":"...","kind":"..."}]}`
+Reply with only a JSON object: {"decision":"...","quote":"...","conditions":[{"words":"...","kind":"...","who":"..."}]}`
 
 export function readerPrompt(said: readonly OwnerSaid[], action: ProposedAction) {
   return JSON.stringify({
@@ -101,6 +102,10 @@ export const unclear: Verdict = { decision: 'unclear', quote: '', waits_for: [],
 export const quotedFrom = (quote: string, said: readonly OwnerSaid[]) =>
   plain(quote) ? said.findLast((one) => !one.limitsOnly && plain(one.text).includes(plain(quote))) : undefined
 
+// GitHub can say that a review happened or checks passed, not that a particular person is satisfied.
+const waitOf = ({ kind, who }: { kind: WaitsFor; who: string }): WaitsFor =>
+  who.trim() && kind !== 'their_other_requests' ? 'something_else' : kind
+
 // The model reads; code checks. A decision that acts must rest on words the person really wrote.
 export function checkedVerdict(raw: string, said: readonly OwnerSaid[]): Verdict {
   let parsed
@@ -115,7 +120,7 @@ export function checkedVerdict(raw: string, said: readonly OwnerSaid[]): Verdict
   return {
     decision,
     quote,
-    waits_for: [...new Set(conditions.map(({ kind }) => kind))],
+    waits_for: [...new Set(conditions.map(waitOf))],
     condition: conditions
       .map(({ words }) => words)
       .join('; ')
@@ -123,9 +128,10 @@ export function checkedVerdict(raw: string, said: readonly OwnerSaid[]): Verdict
   }
 }
 
-/** Two readings must agree. A condition that only one of them noticed still counts. */
+/** Two readings must agree. A condition that only one of them noticed still counts, and the stricter wait is the one shown. */
 export function agreed(a: Verdict, b: Verdict): Verdict {
   if (a.decision !== b.decision) return unclear
-  const more = b.waits_for.length > a.waits_for.length ? b : a
+  const strict = (one: Verdict) => (one.waits_for.includes('something_else') ? 10 : 0) + one.waits_for.length
+  const more = strict(b) > strict(a) ? b : a
   return { ...more, waits_for: [...new Set([...a.waits_for, ...b.waits_for])] }
 }

@@ -557,6 +557,29 @@ test('gates come from what the owner said to wait for, and only ever get stricte
   assert.equal(stricterGate('checks-pass-and-reviewed', 'required-checks-and-reviews'), 'checks-pass-and-reviewed')
 })
 
+test('a review from a particular person never becomes one that any reviewer can settle', async (t) => {
+  const words = 'Sam still needs to look at this'
+  const reading = (kind: string, who: string) =>
+    JSON.stringify({ decision: 'approved', quote: 'Merge #42.', conditions: [{ words, kind, who }] })
+  const pairs = [
+    [reading('review', 'Sam'), reading('review', 'Sam')],
+    [reading('review', ''), reading('review', 'Sam')],
+    [reading('something_else', ''), reading('review', '')],
+    [reading('ready', 'Sam'), reading('review', '')],
+  ]
+  for (const pair of pairs)
+    for (const readings of [pair, [...pair].reverse()]) {
+      const run = await chain(t, words + '. Merge #42.')
+      let turn = 0
+      useReader(run.p, async (said) => checkedVerdict(readings[turn++ % 2], said))
+      assert.ok('card' in (await ask(run)), readings.join(' | '))
+      assert.equal(run.cards().length, 1)
+      assert.deepEqual(run.merges(), [])
+    }
+  const said = [{ id: '1', text: 'Merge #42.' }]
+  assert.deepEqual(checkedVerdict(reading('review', ''), said).waits_for, ['review'])
+})
+
 test('other work the owner wanted first has to be stated, and is kept as evidence', async (t) => {
   const run = await chain(t, 'Fix the comments on #42, then merge it')
   readPlainly(run.p, () => approved('then merge it', ['their_other_requests'], 'Fix the comments on #42'))
