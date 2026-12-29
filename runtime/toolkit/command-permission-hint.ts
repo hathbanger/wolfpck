@@ -1,0 +1,30 @@
+// Describe what the child reported, not which filesystem or sandbox rule enforced it.
+// This also reaches the saved summary; never copy paths or command output into it.
+export function commandPermissionHint(stderr: string) {
+  const denied = stderr
+    .split('\n')
+    .filter((line) => /\b(?:EPERM|EACCES|operation not permitted|permission denied)\b/i.test(line))
+  if (!denied.length) return ''
+  const prefix = '. The command ran and reported a permission error. '
+  if (denied.some((line) => /\blisten\b/i.test(line) && /\.sock\b/.test(line)))
+    return (
+      prefix +
+      'Use an already authorized test runner that supports local sockets, or report the socket test as unverified.'
+    )
+  if (denied.some((line) => /(?:^|[\\/])\.npmrc\b/.test(line)))
+    return (
+      prefix +
+      'Use a credential-free fixture with installed dependencies, or report the install as blocked. Do not copy the registry config.'
+    )
+  if (denied.some((line) => /\bElectron(?:\.app)?\b/i.test(line)))
+    return (
+      prefix +
+      'For a supported UI preview, use desktop.verify if offered. Report any interaction it cannot check as unverified.'
+    )
+  if (denied.some((line) => /\b(?:simctl|xcrun)\b/i.test(line)))
+    return prefix + 'Use an already authorized Simulator runner for a device check, or report that check as unverified.'
+  return (
+    prefix +
+    'Check which operation failed in stderr. Report that step as blocked if the assignment has no authorized route; the exit code is not a missing tool grant.'
+  )
+}

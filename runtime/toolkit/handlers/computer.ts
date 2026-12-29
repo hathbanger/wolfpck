@@ -8,6 +8,7 @@ import { checkProjectDirectoryScope, inspectRepository } from '../github-reposit
 import { finishedElsewhere,gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
 import { remoteCheck } from '../../extensions/registry.ts'
 import { isCheck,projectFiles,recordCheck } from '../check-receipts.ts'
+import { commandPermissionHint } from '../command-permission-hint.ts'
 import { webkitBlocker } from '../webkit-check.ts'
 import { commandLogKind,type CommandLog } from '../command-output.ts'
 import { runTerminal,type TerminalInput } from '../terminal.ts'
@@ -423,6 +424,8 @@ export async function desktopVerifyTool(inv: InvokeState): Promise<void> {
         inv.result.outcome='failed'
         const failed=Object.entries(proof.report.checks).filter(([,check])=>check!==true).map(([name])=>name)
         inv.result.summary='The native desktop check failed'+(failed.length ? ' at '+failed.join(', ') : '')+'. Open the screenshot to see what the window showed.'
+        if (proof.report.flow && failed.some(name => name === 'buttonsClicked' || name === 'headingVisible'))
+          inv.result.summary += ' The verifier ran; this is not a permission denial. Check the button labels and expected heading against the screenshot. If the flow needs an approval card or other state the sample does not contain, use a disposable test that sets up that state. This button flow cannot resize the window or send Tab.'
       }
     }
 
@@ -557,6 +560,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
         : noMatches ? 'rg found no matches' : inv.a.command+' exited with code '+data.exitCode)
         +(workspace?' in '+basename(workspace.root):'')+(workspace?.full?' with full access':'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':''))
         +(workspace && data.exitCode!==0 ? githubSignInHint(inv.a.command,output) : '')
+        +(!patch && !webkit && !elsewhere && !workspace?.full && data.exitCode!==0 && !noMatches ? commandPermissionHint(data.log?.stderr ?? data.stderr) : '')
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??
         [process.platform === 'linux' ? 'Linux system PATH' : 'Desktop PATH']
     }

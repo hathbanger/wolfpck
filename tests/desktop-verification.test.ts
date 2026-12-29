@@ -107,14 +107,14 @@ test(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6D3MAAAAASUVORK5CYII=',
         'base64',
       )
-      bindDiagnostics(async (op) => {
+      bindDiagnostics(async (op, args) => {
         assert.equal(op, 'desktopCapture')
         return {
           png: image.toString('base64'),
           electron: 'fixture',
           viewport: { width: 1000, height: 720, zoom: 1 },
           measurements: { wolfWidth: 32, wolfHeight: 32 },
-          checks: {
+          checks: args.flow ? { buttonsClicked: false, headingVisible: false } : {
             opensRivetChat: passed,
             wolfFitsButton: true,
             buttonHitTarget: true,
@@ -166,6 +166,12 @@ test(
         () => desktopPublication(p, principal, failed.id, source),
         /passing/,
       )
+      const missing = await adapter().call('desktop.verify', {
+        flow: { buttons: ['Allow once'], heading: 'Waiting for merge conditions' },
+      })
+      assert.equal(missing.outcome, 'failed')
+      assert.match(missing.summary, /not a permission denial/)
+      assert.match(missing.summary, /disposable test that sets up that state/)
       await allow(false)
       await allow(true)
       assert.throws(
