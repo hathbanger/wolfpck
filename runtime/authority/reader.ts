@@ -3,6 +3,12 @@ import { z } from 'zod'
 /** How long an approval lasts, from when they wrote it. */
 export const decisionLifetime = 24 * 60 * 60 * 1000
 
+// A model that has reached its rate limit answers after the limit resets, which takes up to a minute.
+export const limitedReadingMs = 75_000
+export const readingMs = 45_000
+/** The longest the check on sharing takes, whichever models answer and however often they are asked. */
+export const sharingCheckMs = 2 * limitedReadingMs
+
 /** One thing the person said. The caller decides who counts as that person and which messages belong here. */
 export type OwnerSaid = {
   id: string

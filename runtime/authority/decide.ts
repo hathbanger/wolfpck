@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Pack } from '../store.ts'
+import { whileReading } from '../toolkit/slots.ts'
 import {
   agreed,
   decisionLifetime,
@@ -170,7 +171,7 @@ export async function decide(
   try {
     // Loaded on first use. The provider code reaches back to the tools that ask for these decisions.
     const read = readers.get(p) ?? (await import('./providers.ts')).packReader(p, scope)
-    verdict = await readTwice(read, said, action, signal)
+    verdict = await whileReading(() => readTwice(read, said, action, signal))
   } catch {
     signal.throwIfAborted()
     noteOutage(p)

@@ -1,3 +1,4 @@
+import { pausableTimeout } from './slots.ts'
 import { recordPluginRead } from '../workshop/permissions-cases.ts'
 import { recordRefusal, type Refusal } from '../authority/refusals.ts'
 import { captureGoalReceipt, goalReceiptTool } from '../owner-goal-assessment.ts'
@@ -243,13 +244,14 @@ export function claimSlot(inv: InvokeState, abort: AbortController, waiting: Abo
   inv.signal.throwIfAborted()
   access(p, c, t)
   const all = [...running.values()]
-  const active = all.filter((x) => x.p === p)
+  const held = all.filter((x) => x.p === p)
+  const active = held.filter((x) => !x.reading)
   const first = [...queued].find(
     ([, x]) =>
       x.p === p &&
       !x.abort.signal.aborted &&
-      !(x.task && active.some((r) => r.task === x.task && r.c.run !== x.c.run)) &&
-      (x.tool !== 'knowledge.librarian' || !active.some((r) => r.tool === x.tool && r.c.member === x.c.member)) &&
+      !(x.task && held.some((r) => r.task === x.task && r.c.run !== x.c.run)) &&
+      (x.tool !== 'knowledge.librarian' || !held.some((r) => r.tool === x.tool && r.c.member === x.c.member)) &&
       (!x.c.buildLead || active.filter((r) => r.c.buildLead).length < 3) &&
       active.filter((r) => r.tool === x.tool).length < x.limit &&
       (x.tool !== 'desktop.verify' || !all.some((r) => r.tool === 'desktop.verify')),
@@ -257,10 +259,8 @@ export function claimSlot(inv: InvokeState, abort: AbortController, waiting: Abo
   if (active.length >= 4 || first?.[0] !== key) return false
   queued.delete(key)
   p.run("update kit_activity set outcome='running' where id=?", key)
-  inv.signal = AbortSignal.any([
-    waiting,
-    AbortSignal.timeout(isCoding(t) ? codingConfig(p, t).timeout * 1000 : d.timeoutMs),
-  ])
+  const clock = pausableTimeout(isCoding(t) ? codingConfig(p, t).timeout * 1000 : d.timeoutMs)
+  inv.signal = AbortSignal.any([waiting, clock.signal])
   running.set(key, {
     p,
     c,
@@ -268,8 +268,19 @@ export function claimSlot(inv: InvokeState, abort: AbortController, waiting: Abo
     abort,
     tool: t,
     source,
+    clock,
   })
   return true
+}
+
+export function readingInSlot(key: string, change: 1 | -1) {
+  const entry = running.get(key)
+  if (!entry) return
+  const before = entry.reading ?? 0
+  entry.reading = before + change
+  if (!before) entry.clock.pause()
+  if (!entry.reading) entry.clock.resume()
+  if (entry.reading) for (const next of queued.values()) if (next.p === entry.p) next.wake()
 }
 
 export async function nextTurn(inv: InvokeState) {

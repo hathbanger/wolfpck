@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { Pack } from '../store.ts'
 import { scrub } from '../toolkit/contracts.ts'
+import { whileReading } from '../toolkit/slots.ts'
 import { askPack } from './providers.ts'
+import { limitedReadingMs, sharingCheckMs } from './reader.ts'
 
 /** One message the owner wrote. The rest is what they were shown when they wrote it. */
 export type OwnerWords = { id: string; text: string; asked?: string; shown?: string }
@@ -82,7 +84,6 @@ export const wordsDigest = (words: readonly OwnerWords[]) =>
 /** Without a decision, no model answered or its answer could not be checked. */
 export type Sharing = { digest: string; decision?: SharingVerdict['decision']; quote: string }
 
-const readingMs = 20_000
 const longest = 150_000
 const remembered = new WeakMap<Pack, Map<string, Sharing>>()
 
@@ -101,13 +102,15 @@ export async function readSharing(
   const known = cache.get(prompt)
   if (known) return { ...known, digest }
   if (prompt.length > longest) return { digest, quote: '' }
-  const signal = AbortSignal.any([outer, AbortSignal.timeout(readingMs)])
+  const signal = AbortSignal.any([outer, AbortSignal.timeout(sharingCheckMs)])
   const read = readers.get(p)
   if (!read) return { digest, quote: '' }
   let verdict
   try {
-    verdict = await read(words, request, signal, scope)
-    if (verdict?.decision === 'unclear') verdict = await read(words, request, signal, scope)
+    verdict = await whileReading(async () => {
+      const first = await read(words, request, signal, scope)
+      return first?.decision === 'unclear' ? read(words, request, signal, scope) : first
+    })
   } catch (error) {
     outer.throwIfAborted()
     console.error(
@@ -131,7 +134,7 @@ const packReader =
         name: 'sharing',
         system: sharingInstructions,
         prompt: sharingPrompt(words, request),
-        ms: readingMs,
+        ms: limitedReadingMs,
         check: (text) => checkedSharing(text, words),
       },
       signal,

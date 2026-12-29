@@ -12,7 +12,8 @@ import { resumeStopped } from '../run-stops.ts'
 import { noteInspection, refuseCommandWhileHeld } from '../unknown-writes.ts'
 import { commandHint, commandInput } from './command-input.ts'
 import { refreshMounts } from './mount-identity.ts'
-import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot, recordRefusedCall } from './invocation.ts'
+import { inSlot, type PausableTimeout } from './slots.ts'
+import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot, readingInSlot, recordRefusedCall } from './invocation.ts'
 import { executionTool, prAction, prTool } from './contracts.ts'
 import { runPrTool } from './pr-tool.ts'
 import { toolHandler } from './handlers/index.ts'
@@ -165,6 +166,9 @@ export const running = new Map<
     source?: string
     task?: string
     abort: AbortController
+    clock: PausableTimeout
+    /** Readings of the owner's words it is waiting for. Its place is free and its clock stopped meanwhile. */
+    reading?: number
   }
 >()
 export const queued = new Map<string,{
@@ -1507,11 +1511,12 @@ export async function invoke(
     parseToolInput(inv)
     refuseCommandWhileHeld(p,c.root,t)
     noteInspection(p,key,c.root,t,inv.a)
-    if (await toolHandler(t)(inv) === 'settled') return result
+    if (await inSlot(change=>readingInSlot(key,change),()=>toolHandler(t)(inv)) === 'settled') return result
     await recordUse(inv)
   } catch (e) {
     explainFailure(inv, e)
   } finally {
+    running.get(key)?.clock.pause()
     running.delete(key)
     queued.delete(key)
     settleInvocation(inv)
