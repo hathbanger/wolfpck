@@ -9,6 +9,7 @@ import type { Pack } from '../store.ts'
 import { scrub, type Principal, type Row } from '../toolkit/contracts.ts'
 import {
   dexterRole,
+  miniappDexterRole,
   previousDexterRole,
   skillReviewerRole,
   workshopOf,
@@ -77,9 +78,10 @@ export function installReviews(w: Pack) {
     workshopEngineer(w)
   }
   w.run(
-    'update agents set role=? where id=(select dexter from workshop_identity) and role in (?,?,?)',
+    'update agents set role=? where id=(select dexter from workshop_identity) and role in (?,?,?,?)',
     dexterRole,
     previousDexterRole,
+    miniappDexterRole,
     'Improve team procedures and Workshop miniapps, including Babysitting. Review authorized executions, inspect existing skills and app versions, and choose a tested functional fix, a reusable procedure, or no change. Follow each review’s release policy. In direct chat, use apps.list, apps.invoke and apps.author to work with the installed miniapps. Base release news on the observed results.',
     skillReviewerRole,
   )
@@ -151,40 +153,7 @@ export function previewReview(p: Pack, source: string) {
   const catalog =
     recorded.at(-1)?.skills ??
     skillCatalog(p, t.owner, audience, audience.length > 1 || !!t.parent)
-  const w = workshopOf(p)
-  const visible = messages
-    .filter((m) => m.author === 'owner')
-    .map((m) => String(m.text).toLowerCase())
-    .join(' ')
-  const words = (value: string) =>
-    ' ' +
-    value
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim() +
-    ' '
-  const ownerText = words(visible)
-  const selected = p.rows(
-    `select json_extract(e.body,'$.appContext.app') ref from events e where e.task=? and e.author='owner' and e.kind in ('text','upload') and not exists(select 1 from hidden_messages h where h.event=e.id)
-     union select app from app_requests where task=?
-     union select app from app_builds where task=?`,
-    source,
-    source,
-    source,
-  )
-  const apps = (
-    w?.rows(
-      'select a.id,a.title,i.version from apps a join app_installs i on i.app=a.id where i.enabled=1 and i.version is not null',
-    ) ?? []
-  ).filter(
-    (a) =>
-      selected.some((s) => s.ref === a.title || s.ref === a.id) ||
-      [a.id, a.title, ...(a.id === 'babysitting' ? ['babysitter'] : [])].some(
-        (label) => ownerText.includes(words(label)),
-      ),
-  )
   const snapshot = {
-    ...(apps.length ? { apps } : {}),
     pack: p.id,
     packName: p.one('select name from pack').name,
     session: t.thread,
@@ -261,12 +230,6 @@ export function submitReview(
     const id = randomUUID()
     const automatic =
       w.rows('select 1 from dexter_sources where pack=?', p.id).length > 0
-    const appInstructions =
-      automatic && snapshot.apps?.length
-        ? ' For a miniapp product defect or missing feature, use apps.improve to inspect and publish the tested change in the Workshop copy. Available app versions: ' +
-          JSON.stringify(snapshot.apps) +
-          '. Prefer a functional fix over documenting a workaround.'
-        : ''
     const task = queueReview(
       w,
       identity,
@@ -276,8 +239,7 @@ export function submitReview(
         ('nomination' in snapshot ? ' This is an agent nomination. Read the proposed lesson and reproducible verification with sessions.inspect.' : '') +
         (automatic
           ? ' The owner enabled autonomous reviews for this Pack. Publish a useful Pack or agent procedure through skills.propose. Use no-change for routine successes, a disabled procedure, or an existing skill that already covers the work. Wolfpack delivers release news.'
-          : ' The owner will review your proposal.') +
-        appInstructions,
+          : ' The owner will review your proposal.'),
       automatic,
     )
     w.run(
@@ -406,7 +368,7 @@ export function propose(w: Pack, c: Principal, a: Row) {
   validateReviewEvidence(w, c, r, a)
   return w.tx(() => {
     if (a.decision === 'engineering') {
-      if (!snapshot.incident) throw Error('Engineering handoffs require a Babysitting incident.')
+      if (!snapshot.incident) throw Error('Engineering handoffs require a pull request watch incident.')
       w.run("update improvement_reviews set status='engineering' where id=?",r.id)
       log(w,'engineering-requested',r.id,JSON.stringify({ reason: a.problem, evidence: a.evidence }))
       return { review: r.id, status: 'engineering' }
@@ -424,7 +386,7 @@ export function propose(w: Pack, c: Principal, a: Row) {
       )
       return { review: r.id, status: 'no-change' }
     }
-    if (snapshot.incident) throw Error('This assignment covers Babysitting functionality. Use apps.improve for a tested change or record a no-change diagnosis with evidence.')
+    if (snapshot.incident) throw Error('This assignment covers Wolfpack’s own watch code. Record decision=engineering or no-change with evidence.')
     if (!a.scope || !a.package || !a.benefit || !a.verification)
       throw Error(
         'Include the package, scope, benefit and verification method.',

@@ -46,15 +46,6 @@ window.addEventListener('message', function connect(event) {
       document.body.appendChild(document.createElement('main'))
   )
   const root = createRoot(container)
-  // Measure content, not the viewport: short watches must be able to shrink again.
-  const size = event.data.fitContent ? new ResizeObserver(() => {
-    const height = Math.ceil(container.getBoundingClientRect().height)
-    void call('contentHeight', { height }).catch(() => {})
-  }) : null
-  if (size) {
-    container.style.display = 'flow-root'
-    size.observe(container)
-  }
   let snapshot: any,
     preferences = event.data.preferences || {},
     selected: string | undefined = event.data.selected,
@@ -78,13 +69,6 @@ window.addEventListener('message', function connect(event) {
             await refresh()
             return r.value
           },
-          rowAction: event.data.watchRowActions ? async (id: string, action: string, task?: string) => {
-            const row = snapshot.records.find((record: { id: string }) => record.id === id)
-            if (!row) throw Error('This watch is no longer visible.')
-            const receipt = await call('rowAction', { id, action, revision: row.revision, feedbackId: row.feedback?.id, task })
-            await refresh()
-            return receipt
-          } : undefined,
           select: async (id: string) => {
             const current = ++selectionSequence
             await call('select', { id })
@@ -154,7 +138,6 @@ window.addEventListener('message', function connect(event) {
   window.addEventListener(
     'pagehide',
     () => {
-      size?.disconnect()
       port.close()
       pending.clear()
     },

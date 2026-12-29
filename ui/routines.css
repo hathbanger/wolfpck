@@ -66,3 +66,16 @@
 .routine-presets { display: flex; flex-wrap: wrap; gap: 8px; }
 .routine-cadence { display: grid; grid-template-columns: 90px 120px minmax(0, 1fr); gap: 10px; }
 .routine-cadence input, .routine-cadence select { width: 100%; }
+.routine-page .watch-merge { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+.watch-merge span { display: grid; gap: 1px; min-width: 0; }
+.watch-merge strong { font-size: 13px; font-weight: 610; color: var(--ink); }
+.routine-page .watch-merge input { appearance: none; position: relative; flex: none; width: 30px; height: 18px; margin: 0; padding: 0; border: 1px solid var(--quiet); border-radius: 12px; background: var(--bubble); cursor: pointer; }
+.watch-merge input::after { content: ''; position: absolute; inset: 2px auto auto 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--quiet); }
+.routine-page .watch-merge input:checked { background: var(--ink); border-color: var(--ink); }
+.watch-merge input:checked::after { left: 14px; background: var(--surface); }
+.watch-follow-ups { display: grid; justify-items: start; gap: 6px; }
+.watch-follow-ups > button:not(.button) { font-size: 13px; text-align: start; text-decoration: underline; text-underline-offset: .18em; }
+.routine-page .watch-polling { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.routine-page .watch-polling select { width: auto; }
+.routine-page .routine-find { margin-bottom: 10px; }
+.routine-page .modal .routine-actions { margin-top: 12px; }

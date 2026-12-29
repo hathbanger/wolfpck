@@ -27,7 +27,7 @@ export async function approveWorkflowRun(target:WorkflowTarget & {path:string}, 
       String(run.id)!==runId || run.run_attempt!==attempt || run.head_sha!==head ||
       run.event!=='pull_request' || run.path!==target.path ||
       !run.pull_requests?.some((p:Row)=>p.number===number && p.head?.sha===head && p.base?.ref===base && p.base?.repo?.id===pr.base.repo.id))
-    throw Error('The PR or workflow run changed. Refresh Babysitting to see the current run.')
+    throw Error('The PR or workflow run changed. Check the watch again to see the current run.')
   if (run.conclusion!=='action_required') return 'This workflow run no longer needs approval.'
   if (jobs.total_count!==0) throw Error('This workflow run has jobs already. Open it on GitHub to review the action it needs.')
   guard()

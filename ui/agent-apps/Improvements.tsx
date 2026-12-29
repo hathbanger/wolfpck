@@ -22,8 +22,8 @@ function SkillStats({ uses, label }: { uses: Row[]; label: string }) {
 const activityLabel: Record<string, string> = {
   'autonomy-enabled': 'Assignment reviews enabled',
   'autonomy-paused': 'Assignment reviews paused',
-  'babysitting-monitor-enabled': 'Babysitting monitor started',
-  'babysitting-monitor-paused': 'Babysitting monitor paused',
+  'babysitting-monitor-enabled': 'Pull request monitor started',
+  'babysitting-monitor-paused': 'Pull request monitor paused',
   'babysitting-incident': 'Watch problem detected',
   'engineering-requested': 'Native repair requested',
   'engineering-assigned': 'Engineering assignment delivered',
@@ -152,29 +152,29 @@ export function Improvements({
     setNotes((prev) => ({ ...prev, [id]: value }))
   }
   const monitors =
-    data?.sources.filter((s: Row) => s.babysitting?.enabled || s.monitor) ?? []
+    data?.sources.filter((s: Row) => s.managed || s.monitor) ?? []
   const findings: Row[] = data?.reviews.filter((r: Row) => r.snapshot.incident) ?? []
   const monitorPanel = (
-    <section className="dexter-monitor" aria-label="Babysitting monitor">
-      <h3><Radio size={18} aria-hidden="true" /> Babysitting monitor</h3>
+    <section className="dexter-monitor" aria-label="Pull request monitor">
+      <h3><Radio size={18} aria-hidden="true" /> Pull request monitor</h3>
       <p>
         Dexter checks for missed polls and repeated repairs while Wolfpack is
         open. Verified fixes and recoveries appear in chat and Inbox.
       </p>
       {!monitors.length && (
-        <small>Monitoring starts when a Pack installs Babysitting.</small>
+        <small>Monitoring starts when an agent looks after a pull request.</small>
       )}
       {monitors.map((s: Row) => (
         <label key={s.id}>
           <input
             type="checkbox"
-            aria-label={'Monitor Babysitting in ' + s.name}
+            aria-label={'Monitor pull requests in ' + s.name}
             checked={
               pendingMonitor && pendingMonitor.id === s.id
                 ? pendingMonitor.enabled
                 : !!s.monitor
             }
-            disabled={busy || (!s.babysitting?.enabled && !s.monitor)}
+            disabled={busy || (!s.managed && !s.monitor)}
             onChange={(e) => {
               const enabled = e.target.checked
               setPendingMonitor({ id: s.id, enabled })
@@ -188,8 +188,8 @@ export function Improvements({
             <small>
               {!s.monitor
                 ? 'Monitoring off'
-                : !s.babysitting?.enabled
-                  ? 'Miniapp disabled'
+                : !s.managed
+                  ? 'No watched pull requests'
                   : data?.monitorPaused
                     ? 'Workshop paused'
                     : s.paused
@@ -244,7 +244,7 @@ export function Improvements({
               for (let i = 0; i < ids.length; i += 25)
                 await call('inboxReview', {events: ids.slice(i, i + 25), reviewed})
             })} />
-            <details><summary>Babysitting monitor settings</summary>{monitorPanel}</details>
+            <details><summary>Pull request monitor settings</summary>{monitorPanel}</details>
             {data.scout && <details className="autonomy-sources">
               <summary>Skill scout</summary>
               <label><input type="checkbox" checked={data.scout.enabled} disabled={busy}
@@ -567,8 +567,8 @@ export function Improvements({
                 ))}
               </details>
             )}
-            <section className="watch-findings" aria-label="Babysitting findings">
-              <h3>Babysitting findings <small>{findings.length}</small></h3>
+            <section className="watch-findings" aria-label="Pull request findings">
+              <h3>Pull request findings <small>{findings.length}</small></h3>
               {!findings.length && <p>No watch findings yet.</p>}
               {findings.slice(0, 4).map(findingRow)}
               {findings.length > 4 && <details className="older-findings"><summary>Earlier findings ({findings.length - 4})</summary>{findings.slice(4).map(findingRow)}</details>}

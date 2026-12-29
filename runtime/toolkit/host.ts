@@ -538,7 +538,6 @@ export function agentPrincipal(
     leadLimit,
     ownerMerge: !telegram && !c.grouped && !care && !issueBuild && !batchReview && !batchRepair && mayAskToMerge(ownerWords(p,c),!!schedule),
     pluginRead,
-    reviewApps: workshopOf(p) === p && !!p.rows("select 1 from improvement_reviews r join dexter_review_access a on a.task=r.task where r.task=? and json_array_length(r.snapshot,'$.apps')>0",c.id).length,
     reviewId: workshopOf(p) === p ? reviewForTask(p,c.id) : undefined,
     dexter: workshopOf(p) === p && workshopIdentity(p)?.dexter === c.owner,
     modelAdvisor: meter?.member === c.owner && meter?.thread === c.thread,

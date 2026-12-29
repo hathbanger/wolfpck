@@ -1,7 +1,6 @@
 import { initializeCursor, pumpFeed, startStream, stopStream } from './operational-feed.ts'
 import { scanRoutineHandoffs } from './routine-handoffs.ts'
 import { scanBabysitting, queueBabysittingIncident } from './babysitting.ts'
-import { reconcileBabysittingReleases } from './miniapps.ts'
 import type { Pack } from '../store.ts'
 import { previewReview, submitReview } from './reviews.ts'
 import { releaseSkill, skillCatalog, log } from './skills.ts'
@@ -82,7 +81,6 @@ export function setAutonomy(w: Pack, source: Pack, enabled: boolean) {
 export function dispatchAutonomy(w: Pack, packs: Set<Pack>, now = Date.now()) {
   if (w.one('select paused from pack').paused) return
   scanBabysitting(w, packs, now)
-  reconcileBabysittingReleases(w)
   sweepStaleWorkshopQueues(w, packs, now)
   const sources = w.rows('select pack from dexter_sources order by rowid')
   let changed = false

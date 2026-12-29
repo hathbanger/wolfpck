@@ -504,8 +504,7 @@ export function explainFailure(inv: InvokeState, e: unknown) {
         ? 'The owner sent new instructions, so this turn is over and nothing ran. Stop calling tools and end the turn; the next turn starts with the new message.'
         : ended === 'stopped'
           ? 'This run was stopped, paused or cancelled, so nothing ran. Stop calling tools and end the turn.'
-          : (t.startsWith('skills.') || t === 'sessions.inspect' || t === 'apps.improve' || t === 'workshop.onboard') &&
-              e instanceof Error
+          : (t.startsWith('skills.') || t === 'sessions.inspect' || t === 'workshop.onboard') && e instanceof Error
             ? scrub(e.message)
             : describeFault(t, e)
   if (

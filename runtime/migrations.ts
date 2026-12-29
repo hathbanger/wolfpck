@@ -2,6 +2,7 @@ import type { Pack } from './store.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
 import { ownerDecisionSchema } from './authority/decide.ts'
 import { refusalSchema } from './authority/refusals.ts'
+import { retireBabysitting } from './apps/retired.ts'
 import { savedMergeApprovalSchema } from './apps/saved-merge-approval.ts'
 import { memorySourceContextMigration } from './source-context.ts'
 
@@ -160,6 +161,7 @@ export const migrations: Record<string, Migration> = {
     },
   },
   // One record of every stop and one of every write replace the two tables that covered only some of each.
+  'retired-babysitting-app': { up: retireBabysitting },
   'run-stops': {
     after: ['self-continuations'],
     up(p) {

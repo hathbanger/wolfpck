@@ -39,7 +39,7 @@ This is a real, unedited run on a fresh install. One message, two approvals, a w
 - **Context that compounds.** Each Pack indexes its homebase, keeps shared and private memory, and has a Library with a Librarian that answers from your documents and keeps them current. Build crews record how to run and test the project as they go.
 - **Command Center.** One place for every Pack. **Chief** routes your requests to the Pack that owns them, and you see decisions, notifications, workload and what your models cost.
 - **Share the results.** Agents publish reports as **Wolfpages**. Keep a page private, or share it with teammates who sign in with Google or GitHub. Wolfpack also keeps sourced profiles of the people you work with, and a one-time invite link lets a teammate review and correct their own.
-- **Agent Apps.** Small apps agents run for you, like **Babysitting**, which watches a pull request through review and CI to merge, and **Issue Queue**.
+- **Agent Apps.** Small apps agents run for you, like **Issue Queue** and **Image Gallery**.
 - **Reach it anywhere.** The Mac app, an iPhone app with passkeys, Slack, Telegram, a web console, the `wolfpack` CLI and an HTTP API all talk to the same server.
 - **Bring your own model.** Sign in with ChatGPT for Codex, or use OpenAI, Anthropic, OpenRouter, Claude Code, Gemini through Antigravity, Vercel Token Pass or a local model through Ollama. Pick per agent. Wolfpack measures models against your own work. If you opt an agent in, its read-only work goes to whichever model passes those checks for cost or speed. When a subscription runs out of quota, work falls back to another model.
 - **Yours, locally.** Packs are SQLite files on your Mac. Secrets live in an encrypted vault. Nothing leaves your machine except calls to the providers you choose.
@@ -109,7 +109,7 @@ Start at **[docs.wolfpck.app](https://docs.wolfpck.app/)**: short pages for peop
 | [Chrome](docs/Chrome.md) | Ask agents about the page you are on |
 | [CLI](docs/CLI.md) | Drive a whole Pack from the shell: chats, agents, tasks, traces |
 | [Toolkit](docs/Toolkit.md) · [Coding toolkit](docs/CodingToolkit.md) | What agents can do, and how access is granted |
-| [Agent Apps](docs/Agent-Apps.md) | Babysitting, Issue Queue and friends |
+| [Agent Apps](docs/Agent-Apps.md) | Issue Queue, Image Gallery and your own |
 | [Extensions](docs/Extensions.md) | Write, install and share extensions |
 | [iPhone](ios/README.md) | The native client |
 | [Releasing](docs/Releasing.md) | Building and publishing the Mac app, and [checking its notification banners](docs/NativeMacNotifications.md) |

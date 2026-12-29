@@ -28,7 +28,6 @@ import {conversationModelSettings, FastConversation, warmConversationModels} fro
 import {conversationTasksById, trackConversationWork} from './conversation-work.ts'
 import { cachedIssueRemote } from './repository-issues.ts'
 import { indexFinishedGardening, dispatchLibrarySweep } from './library-garden.ts'
-import { installWorkshopBabysitting } from './workshop/miniapps.ts'
 import { dispatchMemoryReviews } from './workshop/memory-reviews.ts'
 import { dispatchAutonomy } from './workshop/autonomy.ts'
 import { syncImpactReports } from './workshop/impact-reports.ts'
@@ -696,10 +695,6 @@ host.onResume(() => {
   for (const p of packs) resumeWatchReads(p)
 })
 const managementServer=startManagement(base,packs,command)
-if (workshop) {
-  try { await installWorkshopBabysitting(workshop) }
-  catch (error) { console.error('Workshop Babysitting setup:', error instanceof Error ? error.message : 'unexpected error') }
-}
 if ([...packs].some(p=>p.rows("select 1 from active_agents where json_extract(binding,'$.provider')='codex-account' limit 1").length))
   warmConversationModels()
 for (const p of packs) {

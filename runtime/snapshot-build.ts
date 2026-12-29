@@ -112,8 +112,8 @@ export function snapshotEventRows(p: Pack, scope: string, ...params: SQLInputVal
             select json_extract(r.operation,'$.action') || coalesce(
               ' · ' || case json_extract(w.snapshot,'$.kind') when 'pull_request' then 'PR #' else 'Issue #' end || w.number,'')
             from app_requests r left join watch_details d on 'github:'||d.provider_id=json_extract(r.operation,'$.id')
-            left join github_watches w on w.id=d.watch or 'watch:'||w.id=json_extract(r.operation,'$.id')
-            where r.task=e.task and r.thread=e.thread and r.app in ('babysitting','pr-desk') limit 1
+            join github_watches w on w.id=d.watch or 'watch:'||w.id=json_extract(r.operation,'$.id')
+            where r.task=e.task and r.thread=e.thread limit 1
           ) end as watch_action,c.result as sent_task,l.label as relay_label,a.name as relay_audience from events e left join owner_relays l on l.source=e.id left join agents a on a.id=l.audience join active_threads h on h.id=e.thread left join commands c on c.id=e.id
     where ${visibleEvent} and ${scope} order by e.rowid`,
     ...params,

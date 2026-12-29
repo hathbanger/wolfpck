@@ -22,7 +22,7 @@ Shared pages, Council watch links and guest invites are served on the public por
 | How the pieces fit and why | [docs/Architecture.md](Architecture.md) |
 | Changing Wolfpack: setup, tests, desktop proofs | [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) |
 | Agent tools and grants | [docs/Toolkit.md](Toolkit.md), [docs/CodingToolkit.md](CodingToolkit.md) |
-| Agent Apps (Babysitting, Issue Queue, Image Gallery) | [docs/Agent-Apps.md](Agent-Apps.md) |
+| Agent Apps (Issue Queue, Image Gallery) | [docs/Agent-Apps.md](Agent-Apps.md) |
 | Extensions: install, enable per Pack, write and share your own tools | [docs/Extensions.md](Extensions.md) |
 | Council seats and hearings | [docs/Council_Seat_Interview.md](Council_Seat_Interview.md) |
 | Agent prompt templates | [docs/Wolfpack_Agent_Prompts.md](Wolfpack_Agent_Prompts.md) |
@@ -113,7 +113,7 @@ On macOS, point the installed app at an existing local profile with `defaults wr
 
 While Wolfpack is running, new agent messages and Dexter’s published improvements can appear as native macOS notifications. Click a banner to open its Pack and conversation, including after closing the window. The chat you’re actively reading stays quiet. **Pack settings → General → Desktop notifications** controls banners across all Packs and includes **Send test**. macOS controls banner style, previews and Focus in **System Settings → Notifications**. Development uses a signed Wolfpack launcher with the same notification identity as the packaged app.
 
-Open **Workshop** in the sidebar to work on Wolfpack with Dexter. Dexter watches installed Babysitting miniapps in the background while its daemon is running. Repeated watch failures go to Dexter automatically, and he posts verified fixes and recoveries in chat and the Workshop inbox. He can use its tools, test a change against the current version and publish it in Workshop. Enable autonomous reviews for a Pack to have Dexter turn evidence from completed assignments into miniapp fixes or reusable skills. Releases appear in the Workshop inbox. [Set up Workshop and submit a review](../CONTRIBUTING.md#workshop-and-execution-reviews).
+Open **Workshop** in the sidebar to work on Wolfpack with Dexter. Dexter checks in the background that pull request watches keep working while its daemon is running. Repeated watch failures go to Dexter automatically, and confirmed recoveries appear in chat and the Workshop inbox. Enable autonomous reviews for a Pack to have Dexter turn evidence from completed assignments into reusable skills. Releases appear in the Workshop inbox. [Set up Workshop and submit a review](../CONTRIBUTING.md#workshop-and-execution-reviews).
 
 Workshop agents can read and work with every agent in every Pack: its role, notebook, chats, jobs and token use. They can send an agent a job (the reply returns to the Workshop agent's chat), and tune how it works. Work that outside people or agents started or can read, such as a group chat with a guest, a Watering Hole, a shared page or Slack, does not get this access. Credentials stay hidden, a Pack that turned off `pack.query` keeps it off, and agents in other Packs still see only their own Pack. See [Agent therapy](Agent_Therapy.md).
 
@@ -210,9 +210,9 @@ Each run checks recent activity and up to 800 open issues within the Pack’s to
 
 ## GitHub watches
 
-In an agent’s personal chat, send “Babysit #42” or “Keep an eye on this PR” with its GitHub link. Wolfpack uses the Pack homebase’s Git remote and the GitHub CLI sign-in available to the daemon on its host. Select its row in **Routines → Current** to see the last status, check now, or stop. You can also ask the agent “What are you watching?” or “Stop watching #42.”
+In an agent’s personal chat, send “Babysit #42” or “Keep an eye on this PR” with its GitHub link. Wolfpack uses the Pack homebase’s Git remote and the GitHub CLI sign-in available to the daemon on its host. Select its row in **Routines → Current** to see the last status, check now, pause, resume or stop. The same row turns **Merge when ready** on or off, approves a held Sentinel run, and has the agent **Fix problems too** on a pull request it only follows. To add one by link, choose **New routine → Watch a pull request** and pick the agent. You can also ask the agent “What are you watching?” or “Stop watching #42.”
 
-Babysitting checks managed PRs about once a minute while wolfpackd is running and its host is awake. The interval selector beside **Babysit** changes the default for this Pack. Notification watches default to 15 minutes. They resume after restart. The agent reports changes to comments, assignees, linked closing PRs, reviews, checks and merge conflicts in its chat. A merge or closure finishes the watch. Monitoring only reads GitHub. Ask separately for a fix or PR.
+Babysitting checks managed PRs about once a minute while wolfpackd is running and its host is awake. The interval selector under the current routines changes the default for this Pack. Notification watches default to 15 minutes. They resume after restart. The agent reports changes to comments, assignees, linked closing PRs, reviews, checks and merge conflicts in its chat. A merge or closure finishes the watch. Monitoring only reads GitHub. Ask separately for a fix or PR.
 
 ## Project library
 

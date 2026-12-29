@@ -4,14 +4,14 @@ import { assessReviewReady, reviewOnlyWatch, reviewReadyPolicy, reviewReadyWatch
 import { projectLookup } from './toolkit/project.ts'
 import { recordManagedPRWait } from './apps/managed-pr-wait.ts'
 import { storedWorkspace } from './pack-config.ts'
-import { pendingCheck, requiredAtObservation, requiredEntries, requirementMet, type RequiredChecks } from './apps/required-checks.ts'
+import { pendingCheck, pendingSentinelApproval, requiredAtObservation, requiredEntries, requirementMet, type RequiredChecks } from './apps/required-checks.ts'
 import { failedCheck, summarizeChecks } from './apps/pr-observation.ts'
 import { externalEvidenceUrl, githubItemLink } from './toolkit/evidence-url.ts'
 import { asksDecision, carePresentation, careRecord, observeCare, setCare, suspendCare } from './apps/watch-care.ts'
 import { checkWatchMerge, enableWatchMerge, recordMergeRequest, mergeBlockers, readMergeEvidence, recurringReviewFiles, rememberReportFindings, reviewersForHead, type ReportFinding, type WatchReviewers } from './apps/watch-merge.ts'
 import { archiveIssueBatchReviews,authorizesExistingIssuePR,endedBatchMerge,issueBatchHasOtherWork,issueReviewsRequired,repositoryReviewBots, reviewSetupStep } from './issue-autonomy.ts'
 import { temporaryGithubRead } from './apps/github-read.ts'
-import { approveHeldWorkflows } from './apps/workflow-approval.ts'
+import { approvalStamp, approveHeldWorkflows } from './apps/workflow-approval.ts'
 import { repository } from './toolkit/github-repository.ts'
 import { guardReview, requestSentinelReview, sentinelRequest } from './apps/watch-rereview.ts'
 import { openWatchThreads, recordThreadDecision, type WatchThread } from './apps/watch-threads.ts'
@@ -247,7 +247,7 @@ function currentWatch(p: Pack, id: string) {
 export function packWatchList(p: Pack, limit = 100) {
   return p
     .rows(
-      "select w.*,a.name,d.minutes from github_watches w left join watch_details d on d.watch=w.id join active_agents a on a.id=w.member order by (w.status='watching') desc,w.checked desc limit ?",
+      "select w.*,a.name,d.minutes,m.consent from github_watches w left join watch_details d on d.watch=w.id left join watch_merge m on m.watch=w.id join active_agents a on a.id=w.member order by (w.status='watching') desc,w.checked desc limit ?",
       limit,
     )
     .map((row) => ({
@@ -255,6 +255,7 @@ export function packWatchList(p: Pack, limit = 100) {
       id: row.id,
       name: row.name,
       thread: row.thread,
+      ...(['watching','paused'].includes(row.status) && JSON.parse(row.snapshot).state === 'OPEN' && {controlRevision:watchControlRevision(row)}),
     }))
 }
 
@@ -272,12 +273,12 @@ export function watchObservation(p: Pack, watch: Row, baseline: Snapshot = JSON.
   return { snapshot, checked: live.observed as number }
 }
 
-function watchControlRevision(watch: Row) {
+export function watchControlRevision(watch: Row) {
   const approval = watch.consent ? '.'+createHash('sha256').update(watch.consent).digest('hex').slice(0,16) : ''
   return String(watch.generation)+approval
 }
 
-function pullRequestMergeRevision(watch: Row, snapshot: Snapshot) {
+export function pullRequestMergeRevision(watch: Row, snapshot: Snapshot) {
   if (watch.status !== 'watching' || snapshot.kind !== 'pull_request' || snapshot.state !== 'OPEN' ||
       !snapshot.baseBranch || !/^[a-f0-9]{40}$/.test(snapshot.head)) return undefined
   return createHash('sha256').update(JSON.stringify([
@@ -305,15 +306,31 @@ function watchFeedback(s: Snapshot, repository: string, number: number) {
   }).sort((a,b) => b.at.localeCompare(a.at))
 }
 
-export function packPullRequestWatches(p: Pack, expanded?: string) {
+export function sentinelApproval(p: Pack, watch: string, s: Snapshot) {
+  const run = s.baseBranch ? pendingSentinelApproval(s.requiredChecks,s.head,s.baseBranch,s.reviewers?.Sentinel) : undefined
+  if (!run) return
+  const attempt = run.attempt ?? 1, stamp = approvalStamp(run.url,attempt)
+  const seen = new Set(p.rows('select stamp from watch_events where watch=? and stamp in (?,?)',watch,stamp,'declined:'+stamp).map(e => e.stamp))
+  return {url:run.url,attempt,status:seen.has(stamp) ? 'sent' as const : seen.has('declined:'+stamp) ? 'declined' as const : 'waiting' as const}
+}
+
+function watchFollowUps(s: Snapshot, sentinel?: string) {
+  return [
+    ...(s.requiredChecks?.workflowApprovals?.runs ?? []).filter(run => run.url!==sentinel).map(run => ({
+      label:(run.status==='admin-needed' ? 'Admin needed · ' : run.status==='accepted' ? 'Approval accepted · ' : 'Workflow waiting · ')+run.name,url:run.url})),
+    ...(s.openThreads ?? []).filter(thread => thread.disposition==='access').map(thread => ({label:'Maintainer needed · '+thread.path,url:thread.url})),
+  ].filter(item => externalEvidenceUrl(item.url))
+}
+
+export function packPullRequestWatches(p: Pack, expanded?: string, only = false) {
   const paused = !!p.one('select paused from pack').paused
   const watches = p.rows(`select w.*,a.name owner,m.consent,m.base merge_base,m.detail merge_detail,m.head merge_head,
       (select t.state from github_watch_checks x join tasks t on t.id=x.task
        where x.watch=w.id and x.generation=w.generation and t.state in ('queued','running') limit 1) pollState
     from github_watches w join active_agents a on a.id=w.member
     left join watch_merge m on m.watch=w.id
-    where w.status!='consolidated' and json_extract(w.snapshot,'$.kind')='pull_request'
-    order by w.checked desc`).map(w => {
+    where w.status!='consolidated' and json_extract(w.snapshot,'$.kind')='pull_request' and (? is null or w.id=?)
+    order by w.checked desc`, only ? expanded ?? '' : null, only ? expanded ?? '' : null).map(w => {
     const {snapshot: s, checked} = watchObservation(p,w)
     const care = careRecord(p,w.id)
     const activity = care && carePresentation(care,w,s,paused,w.thread)
@@ -331,6 +348,8 @@ export function packPullRequestWatches(p: Pack, expanded?: string) {
         s.baseBranch && s.baseBranch!==w.merge_base ? 'The pull request now targets '+s.baseBranch+'.' :
         w.merge_head && w.merge_head===s.head ? w.merge_detail : null,
     } : {enabled:false,...(left && {detail:left})}
+    const approval = expanded===w.id && care && w.status==='watching' ? sentinelApproval(p,w.id,s) : undefined
+    const followUps = expanded===w.id && s.state==='OPEN' ? watchFollowUps(s,approval?.url) : []
     return {
       id:w.id, title:s.title, number:w.number, repository:w.repository, url:w.url,
       watcher:w.owner, thread:w.thread, status:w.status, state:s.state, checked,
@@ -344,6 +363,7 @@ export function packPullRequestWatches(p: Pack, expanded?: string) {
           name,state,result:watchCheckResult(state),...(externalEvidenceUrl(url) && {url}),
         })),
         checkCoverage:s.coverage?.split(' · ')[0], feedback:watchFeedback(s,w.repository,w.number),
+        ...(approval && {approval}), ...(followUps.length>0 && {followUps}),
       }}),
       care:activity && {group:activity.group, summary:activity.summary},
       mergeRevision:care ? pullRequestMergeRevision(w,s) : undefined,
@@ -391,7 +411,7 @@ export function setPullRequestWatchPaused(p: Pack, id: string, revision: string,
       join active_agents a on a.id=w.member left join watch_merge m on m.watch=w.id where w.id=?`,id)[0]
     if (!watch || watch.status !== (paused?'watching':'paused') || watchControlRevision(watch) !== revision) return false
     const {snapshot: observed} = watchObservation(p,watch)
-    if (observed.kind !== 'pull_request' || observed.state !== 'OPEN') return false
+    if (observed.state !== 'OPEN') return false
     changeWatchPause(p,id,paused,now)
     return true
   })

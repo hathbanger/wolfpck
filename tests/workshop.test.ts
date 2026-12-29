@@ -14,7 +14,6 @@ import { searchBirdSkills } from '../runtime/toolkit/integrations.ts'
 import { dispatchSkillScout, queueScoutExample, saveScoutExample, scoutExampleForTask, scopedScoutReceipt, setSkillScout, skillScoutState } from '../runtime/workshop/skill-scout.ts'
 import { sessionAllows, type Row } from '../runtime/toolkit/contracts.ts'
 import { setBabysittingMonitor } from '../runtime/workshop/babysitting.ts'
-import { installWorkshopBabysitting } from '../runtime/workshop/miniapps.ts'
 import { appsCommand } from '../runtime/apps/runtime.ts'
 import { createCouncil, openSession, startAssessment } from '../runtime/council.ts'
 import { workshopEngineer } from '../runtime/workshop/watch-engineering.ts'
@@ -893,132 +892,8 @@ test('autonomous reviews publish once, deliver only releases and honor the Pack 
   assert.equal(w.rows('select * from improvement_reviews').length, 3)
 })
 
-test('Dexter publishes a fixture-tested Babysitting improvement only to the named Workshop installation', async (t) => {
-  const { pack, packs, w, member, thread, system } = fixture(t)
-  await installWorkshopBabysitting(w)
-  const view = await appsCommand(w, 'appsOpen', {
-    thread: system.thread,
-    app: 'babysitting',
-  })
-  setAutonomy(w, pack, true)
-  const task = complete(
-    pack,
-    thread,
-    'The Babysitter needs a tool that counts only pull requests waiting on CI.',
-  )
-  dispatchAutonomy(w, packs)
-  const review = w.one('select * from improvement_reviews where source=?', task)
-  const call = start(w, review.task)
-  for (const [tool, args] of [
-    ['skills.read', { id: 'review-execution' }],
-    ['skills.list', {}],
-    ['sessions.inspect', { review: review.id }],
-  ] as const)
-    assert.equal((await call(tool, args)).outcome, 'ok')
-  const q = { review: review.id, app: 'babysitting' }
-  const inspect = await call('apps.improve', {
-    ...q,
-    action: 'inspect',
-    file: 'fixtures.json',
-  })
-  assert.equal(inspect.outcome, 'ok', inspect.summary)
-  assert.equal(
-    (
-      await call('apps.improve', {
-        ...q,
-        app: 'issue-queue',
-        action: 'inspect',
-      })
-    ).outcome,
-    'failed',
-  )
-  const a = {
-    ...q,
-    action: 'publish',
-    version: view.version,
-    summary: 'Added a count of pull requests with failing checks.',
-    evidence: [JSON.parse(review.snapshot).messages[0].id],
-    newTool: {
-      name: 'failing_prs',
-      description: 'Count pull requests with failing checks.',
-      input: { type: 'object' },
-      output: { type: 'integer' },
-      code: 'function handle(ctx){return {value:ctx.records.filter(r=>r.kind==="pull_request"&&r.ci==="FAILURE").length}}',
-    },
-    edits: [
-      {
-        file: 'View.tsx',
-        before: 'function View(',
-        after: '/* Updated Workshop view */ function View(',
-      },
-    ],
-    test: { tool: 'failing_prs', input: {}, expected: 1 },
-  }
-  const denied = await call('apps.improve', {
-    ...a,
-    test: { ...a.test, expected: 200 },
-  })
-  assert.equal(denied.outcome, 'failed')
-  assert.equal(
-    w.one("select version from app_installs where app='babysitting'").version,
-    view.version,
-  )
-  const result = await call('apps.improve', a)
-  assert.equal(result.outcome, 'ok', result.summary)
-  assert.equal((await call('apps.improve', a)).outcome, 'ok')
-  const release = w.one(
-    'select * from dexter_app_releases where review=?',
-    review.id,
-  )
-  assert.notEqual(release.version, view.version)
-  assert.equal(release.base, view.version)
-  assert.equal(inboxUpdates(w).length, 1)
-  const updated = await appsCommand(w, 'appsOpen', {
-    thread: system.thread,
-    app: 'babysitting',
-  })
-  assert.equal(updated.watchInspector, true)
-  assert.equal(updated.watchRowActions, false)
-  assert.equal(
-    (
-      await appsCommand(w, 'appsCall', {
-        thread: system.thread,
-        token: updated.token,
-        method: 'invoke',
-        args: { tool: 'failing_prs', input: {} },
-      })
-    ).value,
-    0,
-  )
-  assert.deepEqual(pack.rows('select * from app_installs'), [])
-  assert.ok(
-    !effectiveSkills(pack, member).some((k) => k.name === 'failing-prs'),
-  )
-  await appsCommand(w, 'appsManage', {
-    thread: system.thread,
-    app: 'babysitting',
-    action: 'rollback',
-    version: view.version,
-  })
-  assert.equal(
-    w.one("select version from app_installs where app='babysitting'").version,
-    view.version,
-  )
-})
-
-test('Babysitting independently detects operational friction, publishes to the affected installation, and keeps routine poll recovery out of chat and Inbox', async (t) => {
+test('the monitor covers any Pack with a managed watch, keeps private details out and keeps routine poll recovery out of chat and Inbox', async (t) => {
   const { w, pack, packs, thread, member, system } = fixture(t)
-  await installWorkshopBabysitting(w)
-  const preview = await appsCommand(pack, 'appsInstall', {
-    thread,
-    template: 'babysitting',
-  })
-  await appsCommand(pack, 'appsManage', {
-    thread,
-    app: 'babysitting',
-    action: 'activate',
-    version: preview.version,
-  })
   const id = randomUUID(),
     now = Date.now()
   pack.run(
@@ -1038,6 +913,9 @@ test('Babysitting independently detects operational friction, publishes to the a
     now - 1000,
     now + 60000,
   )
+  dispatchAutonomy(w, packs, now)
+  assert.equal(w.rows('select * from dexter_babysitting_sources').length, 0, 'a watch nobody looks after is not monitored')
+  assert.throws(() => setBabysittingMonitor(w, pack, true), /No agent in this Pack/)
   pack.run('insert into watch_care(watch) values(?)', id)
   pack.run(
     'insert into watch_details(watch,attempt,errors) values(?,?,2)',
@@ -1048,11 +926,12 @@ test('Babysitting independently detects operational friction, publishes to the a
     "update github_watches set error='private provider diagnostic' where id=?",
     id,
   )
-  dispatchAutonomy(w, packs, now)
+  dispatchAutonomy(w, packs, now + 60_005)
+  assert.equal(w.rows('select pack from dexter_babysitting_sources').length, 1)
   assert.equal(w.rows('select pack from dexter_sources').length, 0)
   assert.equal(w.rows('select * from dexter_watch_incidents').length, 0)
   pack.run('update watch_details set errors=3 where watch=?', id)
-  dispatchAutonomy(w, packs, now + 60_010)
+  dispatchAutonomy(w, packs, now + 120_010)
   const r = w.one('select * from improvement_reviews')
   assert.doesNotMatch(
     r.snapshot,
@@ -1066,62 +945,21 @@ test('Babysitting independently detects operational friction, publishes to the a
     ['sessions.inspect', { review: r.id }],
   ] as const)
     assert.equal((await call(tool, args)).outcome, 'ok')
-  const args = {
+  const closed = await call('skills.propose', {
     review: r.id,
-    app: 'babysitting',
-    action: 'publish',
-    version: preview.version,
-    summary:
-      'Added a fixture-tested count of open PRs for checking displayed watch totals.',
+    decision: 'no-change',
+    problem: 'GitHub reads failed three times and the watch retries by itself.',
     evidence: [JSON.parse(r.snapshot).messages[0].id],
-    newTool: {
-      name: 'open_prs',
-      description: 'Count open pull requests.',
-      input: { type: 'object' },
-      output: { type: 'integer' },
-      code: 'function handle(ctx){ return {value:ctx.records.filter(r=>r.kind==="pull_request" && r.state==="OPEN").length} }',
-    },
-    test: { tool: 'open_prs', input: {}, expected: 2 },
-  }
-  const result = await call('apps.improve', args)
-  assert.equal(result.outcome, 'ok', result.summary)
-  const updated = pack.one(
-    "select version from app_installs where app='babysitting'",
-  ).version
-  assert.notEqual(updated, preview.version)
-  assert.equal(
-    w.one("select version from app_installs where app='babysitting'").version,
-    preview.version,
-  )
-  assert.equal(w.one('select count(*) n from dexter_app_releases').n, 1)
-  assert.equal((await call('apps.improve', args)).outcome, 'ok')
-  assert.equal(
-    pack.one('select count(*) n from dexter_babysitting_releases').n,
-    1,
-  )
-  const opened = await appsCommand(pack, 'appsOpen', {
-    thread,
-    app: 'babysitting',
   })
-  assert.equal(
-    (
-      await appsCommand(pack, 'appsCall', {
-        thread,
-        token: opened.token,
-        method: 'invoke',
-        args: { tool: 'open_prs', input: {} },
-      })
-    ).value,
-    1,
-  )
+  assert.equal(closed.outcome, 'ok', closed.summary)
   w.run("update tasks set state='completed' where id=?", r.task)
-  dispatchAutonomy(w, packs, now + 120_020)
+  dispatchAutonomy(w, packs, now + 180_020)
   assert.equal(w.rows('select * from dexter_watch_incidents').length, 1)
   pack.run('update watch_details set errors=0 where watch=?', id)
   const chatCount = () => w.one('select count(*) n from events where thread=?', system.thread).n
   const beforeChat = chatCount(), beforeInbox = inboxUpdates(w).length
   for (let poll = 0; poll < 10; poll++) {
-    const checked = now + 180_030 + poll * 60_010
+    const checked = now + 240_030 + poll * 60_010
     pack.run('update github_watches set checked=?,next_at=?,error=null where id=?', checked, checked + 60_000, id)
     dispatchAutonomy(w, packs, checked)
     assert.ok(w.one('select resolved from dexter_watch_incidents').resolved)
@@ -1130,16 +968,8 @@ test('Babysitting independently detects operational friction, publishes to the a
     assert.equal(inboxUpdates(w).length, beforeInbox)
   }
   assert.equal(w.one('select count(*) n from dexter_watch_recoveries').n, 0)
-  assert.equal(inboxUpdates(w).length, 1)
-  assert.equal(
-    w.rows(
-      "select id from events where thread=? and json_type(body,'$.skillRelease') is not null",
-      system.thread,
-    ).length,
-    1,
-  )
   setBabysittingMonitor(w, pack, false)
-  dispatchAutonomy(w, packs, now + 780_130)
+  dispatchAutonomy(w, packs, now + 900_130)
   assert.equal(
     w.rows('select pack from dexter_babysitting_sources where pack=?', pack.id)
       .length,
@@ -1149,16 +979,6 @@ test('Babysitting independently detects operational friction, publishes to the a
 
 test('a blocked third repair raises one incident; a changed head or an ordinary CI wait does not', async (t) => {
   const { pack, w, packs, thread, member } = fixture(t)
-  const view = await appsCommand(pack, 'appsInstall', {
-    thread,
-    template: 'babysitting',
-  })
-  await appsCommand(pack, 'appsManage', {
-    thread,
-    app: 'babysitting',
-    action: 'activate',
-    version: view.version,
-  })
   const now = Date.now(),
     watch = randomUUID(),
     task = pack.message(thread, 'repair fixture')
@@ -1216,8 +1036,6 @@ test('a blocked third repair raises one incident; a changed head or an ordinary 
 
 for (const archived of [false, true]) test(`Dexter hands a runner defect to one engineer and verifies every source suite (archived=${archived})`, async (t) => {
   const {dir, pack, packs, thread, member, w} = fixture(t)
-  const view = await appsCommand(pack,'appsInstall',{thread,template:'babysitting'})
-  await appsCommand(pack,'appsManage',{thread,app:'babysitting',action:'activate',version:view.version})
   const watch=randomUUID(), now=Date.now(), head='a'.repeat(40), nextHead='b'.repeat(40)
   const paths=['tests/discovery.test.ts','tests/listings.test.ts']
   const original=pack.message(thread,'Verify both tests.')

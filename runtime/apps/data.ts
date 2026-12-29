@@ -1,6 +1,3 @@
-import { pendingSentinelApproval, requiredEntries, requirementMet } from './required-checks.ts'
-import { approvalStamp } from './workflow-approval.ts'
-import { leftOpen } from './pr-finish.ts'
 import { managedPRWait } from './managed-pr-wait.ts'
 import { careRecord, carePresentation, careStep } from './watch-care.ts'
 import { githubWatchFacts } from '../ceremony-services.ts'
@@ -232,7 +229,7 @@ export function readModel(
       .map((j) => { const op=JSON.parse(j.operation); return { ...j, subject: op.id, action: op.action } })
     for (const w of p.rows(
       `select w.*,a.name owner,(select t.state from github_watch_checks x join tasks t on t.id=x.task
-          where x.watch=w.id and x.generation=w.generation and t.state in ('queued','running') limit 1) pollState,d.provider_id,d.policy,d.assist,d.attempt,d.minutes,m.consent,m.detail merge_detail,m.base merge_base,m.head merge_head from github_watches w join agents a on a.id=w.member left join watch_details d on d.watch=w.id left join watch_merge m on m.watch=w.id where w.status!='consolidated' order by w.checked desc`,
+          where x.watch=w.id and x.generation=w.generation and t.state in ('queued','running') limit 1) pollState,d.provider_id,d.policy,d.assist,d.attempt,d.minutes,m.consent from github_watches w join agents a on a.id=w.member left join watch_details d on d.watch=w.id left join watch_merge m on m.watch=w.id where w.status!='consolidated' order by w.checked desc`,
     )) {
       const baseline = JSON.parse(w.snapshot),
         resources = JSON.parse(w.resources)
@@ -269,10 +266,6 @@ export function readModel(
           !/^\d+ unresolved review threads?$/.test(part) || part.startsWith(s.threads+' ')).join(' · ')
       }
       const care = careRecord(p,w.id)
-      const heldSentinel = s.baseBranch ? pendingSentinelApproval(s.requiredChecks,s.head,s.baseBranch,s.reviewers?.Sentinel) : undefined
-      const approvalKey = heldSentinel && approvalStamp(heldSentinel.url,heldSentinel.attempt ?? 1)
-      const approvalEvents = approvalKey ? p.rows('select stamp from watch_events where watch=? and stamp in (?,?)',
-        w.id,approvalKey,'declined:'+approvalKey) : []
       const workActivity = care?.root && w.thread === thread && pkg.capabilities.includes('tasks')
         ? p.rows(`select k.tool,k.outcome,coalesce(k.finished,k.at) at,step.action from kit_activity k left join watch_work_steps step on step.invocation=k.id
           where k.root=? and k.member=? and k.session=? and k.tool in ('github.issues','github.repository','github.pull_request','github.issue_update','github.watch')
@@ -291,13 +284,6 @@ export function readModel(
       records.push({
         ...s,
         ...(care && {care:presentation,careNote:care.note}),
-        ...(care && s.kind==='pull_request' && s.state==='OPEN' && w.status==='watching' && w.thread===thread && w.member===c.member && s.baseBranch &&
-          {mergePolicy:{enabled:!!w.consent,draft:!!s.draft,base:s.baseBranch,detail:w.merge_head && w.merge_head!==s.head ? 'Checking merge conditions on the new commit' : w.merge_detail || (!w.consent && leftOpen(p,w)) || '',number:w.number,reviewers:s.reviewers,workflowApprovals:s.requiredChecks?.workflowApprovals,
-            sentinelApprovalUrl:heldSentinel?.url, sentinelAttempt:heldSentinel?.attempt ?? 1,
-            sentinelApprovalSent:approvalEvents.some(e=>e.stamp===approvalKey),
-            sentinelApprovalDeclined:approvalEvents.some(e=>e.stamp==='declined:'+approvalKey),
-            threadHandoffs:s.openThreads?.filter((t:Row)=>t.disposition==='access').map((t:Row)=>({path:t.path,url:t.url})),
-            requiredCiMet:!!s.requiredChecks?.complete && s.requiredChecks.head===s.head && s.requiredChecks.base===s.baseBranch && requiredEntries(s.requiredChecks).every(requirementMet)}}),
         feedback: feedback?.detail && !(care && (feedback.url !== care.feedback ||
           (s.threads === 0 && feedback.url?.includes('#discussion_r')))) ? feedback : undefined,
         subscribed: !!p.rows('select 1 from watch_subscribers where watch=? and thread=?', w.id, thread).length,

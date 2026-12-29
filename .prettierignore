@@ -69,7 +69,6 @@ runtime/agent-therapy.ts
 runtime/agentmail.ts
 runtime/answer-notifications.ts
 runtime/antigravity.ts
-runtime/apps/babysitting-view.ts
 runtime/apps/compiler.ts
 runtime/apps/data.ts
 runtime/apps/frame.tsx
@@ -392,7 +391,6 @@ runtime/workshop/handoff-reasons.ts
 runtime/workshop/homebase-audit.ts
 runtime/workshop/impact-reports.ts
 runtime/workshop/memory-reviews.ts
-runtime/workshop/miniapps.ts
 runtime/workshop/model-advisor.ts
 runtime/workshop/model-evaluation-schema.ts
 runtime/workshop/model-evaluations.ts
@@ -422,8 +420,6 @@ scripts/agent-builder-background.test.ts
 scripts/agent-builder-drop.test.ts
 scripts/agent-interview-proof.ts
 scripts/assignment-approval-desktop-proof.ts
-scripts/babysitting-desktop-proof.ts
-scripts/babysitting-monitor-proof.ts
 scripts/bench-server.ts
 scripts/browser-renderer-proof.ts
 scripts/build-codex-guard.mjs
@@ -625,8 +621,6 @@ tests/archived-replay.test.ts
 tests/assignment-answer.test.ts
 tests/assignment-title.test.ts
 tests/attachment-send-status.test.ts
-tests/babysitting-pager.test.ts
-tests/babysitting-queue.test.ts
 tests/backup-worker.test.ts
 tests/boundaries.test.ts
 tests/browser-renderer.test.ts

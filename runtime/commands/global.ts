@@ -18,7 +18,6 @@ import {provisionPackResident} from '../pack-resident.ts'
 import { chiefForwardOptions, chiefForwardReply } from '../chief-forward.ts'
 import { chiefIntake, chiefIntakeOptions, chiefIntakeRecovery, chiefIntakeSource } from '../chief-intake.ts'
 import { externalForwardOptions, externalForwardSend } from '../external-forward.ts'
-import { installWorkshopBabysitting } from '../workshop/miniapps.ts'
 import { ownerHandoff } from '../workshop/owner-handoffs.ts'
 import { installHomebaseAuditor } from '../workshop/homebase-audit.ts'
 import { installPermissionsResident } from '../workshop/permissions-resident.ts'
@@ -294,7 +293,6 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
       installSteward(rt.workshop)
       rt.teamAudits.sync(rt.workshop)
       await syncHomebase(rt.workshop)
-      await installWorkshopBabysitting(rt.workshop)
     }
     if (action === 'workshopNewPack') return {pack:rt.workshop.id,since:Date.now(),...masonNewPackPrompt(rt.workshop)}
     return {pack:rt.workshop.id,...workshopAlpha(rt.workshop)}
@@ -314,7 +312,6 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
     installSteward(rt.workshop)
     rt.teamAudits.sync(rt.workshop)
     await syncHomebase(rt.workshop)
-    await installWorkshopBabysitting(rt.workshop)
     return rt.workshop.id
   }
   if (action === 'packNotificationCounts') {

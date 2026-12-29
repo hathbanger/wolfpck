@@ -28,7 +28,9 @@ import { repositoryIssues, repositoryIssueDetail, repositoryIssueOptions } from 
 import { importOwnerInputs, ownerInputState, saveOwnerInput } from '../owner-inputs.ts'
 import { interviewState, interviewTurn, applyInterview } from '../agent-interview.ts'
 import { therapyCommand, therapyCommands } from '../agent-therapy.ts'
-import { setBabysittingMonitor } from '../workshop/babysitting.ts'
+import { packPolling, setPackPolling } from '../apps/watch-policy.ts'
+import { approvePullRequestRun, startPullRequestCare } from '../watch-controls.ts'
+import { hasManagedWatches, setBabysittingMonitor } from '../workshop/babysitting.ts'
 import { memoryVerdict, recordMemoryFeedback, undoMemoryReview } from '../workshop/memory-reviews.ts'
 import { setAutonomy } from '../workshop/autonomy.ts'
 import { impactReportRoutes, setImpactReport } from '../workshop/impact-reports.ts'
@@ -102,6 +104,8 @@ import { z } from 'zod'
 import { Pack, bindingSchema, uid } from '../store.ts'
 import { commandError } from '../host.ts'
 import { unhandled, type RuntimeContext } from './context.ts'
+
+const watchRevision = z.string().regex(/^\d+(?:\.[0-9a-f]{16})?$/)
 
 export async function packCommands(rt: RuntimeContext, p: Pack, action: string, a: Record<string, any>, attachmentSession?: string): Promise<any> {
   if (action === 'answerNotificationRead') return directAnswerForPush(p,uid(a.thread),uid(a.event),a.manual===true)
@@ -290,7 +294,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
       case 'workshopState':
         return {...improvementsState(p), impactReports:impactReportRoutes(p), unavailableReviewSources:p.rows('select pack from dexter_sources order by pack').filter(row=>![...rt.packs].some(source=>source.id===row.pack)), overdueReviews:p.rows(`select r.id,r.pack,t.state,j.retries from improvement_reviews r join dexter_jobs j on j.task=r.task join tasks t on t.id=r.task where r.status='submitted' and r.created<=? and t.state in ('blocked','interrupted') order by r.created,r.id`,Date.now()-48*3600000), scout:skillScoutState(p), monitorPaused:!!p.one('select paused from pack').paused, sources:[...rt.packs].filter(source=>source!==rt.commandCenter).map(source => ({
           id:source.id,name:source===p?'Workshop':source.one('select name from pack').name,
-          babysitting:source.rows("select enabled,version from app_installs where app='babysitting' and version is not null")[0],
+          managed:hasManagedWatches(source),
           monitor:p.rows('select checked from dexter_babysitting_sources where pack=?',source.id)[0],
           paused:!!source.one('select paused from pack').paused,
           enabled:!!p.rows('select 1 from dexter_sources where pack=?',source.id).length,
@@ -377,10 +381,15 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'managementConnection') return connection(p,a.enable===undefined?undefined:z.boolean().parse(a.enable))
   if (action === 'inboxReview') return reviewUpdates(p,a.events,a.reviewed)
   if (action === 'githubTriageAction') return actOnGithubFinding(p,a)
-  if (action === 'packPullRequestWatches') return packPullRequestWatches(p,a.expanded === undefined ? undefined : uid(a.expanded))
+  if (action === 'packPullRequestWatches') return packPullRequestWatches(p,a.expanded === undefined ? undefined : uid(a.expanded),a.only === true)
+  if (action === 'setPullRequestPolling') return setPackPolling(p,z.number().parse(a.minutes))
+  if (action === 'startPullRequestCare') return startPullRequestCare(p,uid(a.id),watchRevision.parse(a.revision))
+  if (action === 'approvePullRequestRun') return approvePullRequestRun(p,z.object({
+    id:z.uuid(), revision:z.string().regex(/^[0-9a-f]{64}$/), url:z.string().max(500), attempt:z.number().int().min(1),
+  }).parse(a))
   if (action === 'startPullRequestWatch') return startPullRequestWatch(p,a)
   if (action === 'setPullRequestWatchPaused') return setPullRequestWatchPaused(p,uid(a.id),
-    z.string().regex(/^\d+(?:\.[0-9a-f]{16})?$/).parse(a.revision),z.boolean().parse(a.paused))
+    watchRevision.parse(a.revision),z.boolean().parse(a.paused))
   if (action === 'setPullRequestWatchMerge') return setPullRequestWatchMerge(p,uid(a.id),
     z.string().regex(/^[0-9a-f]{64}$/).parse(a.revision),z.boolean().parse(a.enabled))
   if (action === 'routineState') {
@@ -389,6 +398,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
       return {
         presets: { [sentryRoutine]: routineState(p, sentryRoutine), [githubRoutine]: routineState(p, githubRoutine) },
         watches: packWatchList(p, -1),
+        pollMinutes: packPolling(p),
         chatRoutines: chatRoutineList(p, undefined, undefined, -1),
         selected: delivery?.routine,
       }

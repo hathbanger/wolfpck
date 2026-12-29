@@ -437,6 +437,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
       const input = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
       if (!mayRun(device.role, action, input.pack)) deny(403, 'This device cannot access that Pack')
       const result = await d.command(action, input).catch(e => { throw new HttpError(400, commandError(e)) })
+      if ((result as { retired?: string }).retired) return json(res, 200, { result })
       try {
         // Revocation can happen while the compiler/runtime is opening the view.
         if (!d.devices.list().some(d => d.id === device.id && d.revoked === null)) throw new HttpError(401, 'Pair this device with wolfpackd first')

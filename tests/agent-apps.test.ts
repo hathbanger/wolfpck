@@ -24,6 +24,16 @@ import {
 } from '../runtime/apps/watch-policy.ts'
 import { manageWatches } from '../runtime/github-watches.ts'
 
+async function watchList(p: Pack, thread: string) {
+  const { version, bundle, compiled, preview, pkg } = await build({
+    ...templates['issue-queue'], id: 'watch-list', title: 'Watch List', capabilities: ['watches', 'tasks'], watchItems: 'all',
+  })
+  const builder = p.one('select owner from threads where id=?', thread).owner
+  p.run('insert into apps values(?,?,?,?)', 'watch-list', 'Watch List', builder, thread)
+  p.run('insert into app_installs(app,version,grants) values(?,?,?)', 'watch-list', version, JSON.stringify(pkg.capabilities))
+  p.run('insert into app_versions values(?,?,?,?,?,?,?)', version, 'watch-list', JSON.stringify(pkg), bundle, JSON.stringify(compiled), preview, Date.now())
+}
+
 test('layout broker rejects invalid and cancelled work before starting a browser', async () => {
   const signal = new AbortController().signal
   await assert.rejects(inspectAppLayout(['one view'], signal), /Invalid preview/)
@@ -274,7 +284,7 @@ test('bounded app compiler rejects invalid declarations and unavailable dependen
     'undefined undefined undefined',
   )
   await assert.rejects(isolated('for(;;){}'), /interrupt/i)
-  const base = templates['pr-desk']
+  const base = templates['issue-queue']
   for (const bad of [
     { ...base, ui: 'import X from "fs";function View(){return null}' },
     { ...base, ui: 'function View({records}){return records.length ? <p>Full</p> : null}' },
@@ -446,7 +456,7 @@ test('state schema activation is transactional, checks running work and rollback
         Record<string, any>
       >
     const app = 'migration-lab'
-    const saved = await author({ action: 'draft', app, template: 'pr-desk' })
+    const saved = await author({ action: 'draft', app, template: 'issue-queue' })
     const base = await author({ action: 'build', draft: saved.draft })
     await author({ action: 'activate', app, version: base.version })
     const { draft } = await author({ action: 'draft', app })
@@ -678,7 +688,7 @@ test('a draft can travel through Pack collaboration while its preview and activa
     const d = await lead.call('apps.author', {
       action: 'draft',
       app: 'team-panel',
-      template: 'pr-desk',
+      template: 'issue-queue',
     })
     assert.equal(d.outcome, 'ok')
     const draft = (d.data as Record<string, any>).draft
@@ -806,16 +816,14 @@ test('inline breakdown reads the exact repository and number and distinguishes l
   }
 })
 
-test('Babysitting read markers belong to the selected feedback and conversation', async () => {
+test('watch read markers in an app belong to the selected feedback and conversation', async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(),'watch-sidebar-')))
   const p = new Pack(dir,randomUUID(),'Feedback')
   try {
     const member = (name: string) => p.agent(name,'Watch',name,{provider:'ollama',model:'fixture'})
     const thread = member('Triage'), second = member('Patch')
     const call = (command:string, input:Record<string,unknown>) => appsCommand(p,command,{thread,...input})
-    const preview = await call('appsInstall',{template:'babysitting'})
-    await assert.rejects(call('appsAction',{token:preview.token,action:'Watch',target:'#7'}),/installed watch list/)
-    await call('appsManage',{action:'activate',app:preview.app,version:preview.version})
+    await watchList(p,thread)
     const watcher = ownerPrincipal(p,p.one('select owner from threads where id=?',thread).owner)
     const url='https://github.com/example/demo/issues/7'
     await manageWatches(p,watcher,{action:'start',target:url},async()=>({
@@ -829,7 +837,7 @@ test('Babysitting read markers belong to the selected feedback and conversation'
       return id
     }
     const first=feedback('first')
-    const {token}=await call('appsOpen',{app:'babysitting'})
+    const {token}=await call('appsOpen',{app:'watch-list'})
     const snapshot=async(token:string,chat:string)=>(await call('appsCall',{token,thread:chat,method:'snapshot'})).records[0]
     const row=await snapshot(token,thread)
     assert.equal(row.kind,'issue')
@@ -838,7 +846,7 @@ test('Babysitting read markers belong to the selected feedback and conversation'
     await assert.rejects(call('appsAction',{...mark,feedbackId:first}),/latest update/)
     await call('appsAction',{...mark,feedbackId:latest})
     assert.equal((await snapshot(token,thread)).feedback,undefined)
-    const other=await call('appsOpen',{app:'babysitting',thread:second})
+    const other=await call('appsOpen',{app:'watch-list',thread:second})
     assert.equal((await snapshot(other.token,second)).feedback.id,latest)
     const remove={token:other.token,thread:second,action:'Stop watching',id:row.id,revision:row.revision,requestId:randomUUID()}
     assert.equal((await call('appsAction',remove)).status,'stopped')
@@ -860,9 +868,8 @@ test('an open app view survives Wolfpack setting up search in the background, an
   const other=p.one('select owner from threads where id=?',p.agent('Patch','Watch','P',{provider:'ollama',model:'fixture'})).owner
   const member=p.one('select owner from threads where id=?',thread).owner
   const call=(action:string,args:Record<string,unknown>={})=>appsCommand(p,action,{thread,...args})
-  const draft=await call('appsInstall',{template:'babysitting'})
-  await call('appsManage',{action:'activate',app:draft.app,version:draft.version})
-  const open=async()=>(await call('appsOpen',{app:'babysitting'})).token
+  await watchList(p,thread)
+  const open=async()=>(await call('appsOpen',{app:'watch-list'})).token
   const snapshot=(token:string)=>call('appsCall',{token,method:'snapshot'})
 
   saveWorkspace(p,'Test',resolveWorkspace({homebase:home},packs).settings)
@@ -902,92 +909,25 @@ test('PR review displays the finding and fix separately with their source coordi
   }])
 })
 
-test('a legacy PR Desk installation moves its pin once and old links open Babysitting', async () => {
-  const dir=realpathSync(mkdtempSync(join(tmpdir(),'watch-app-upgrade-')))
-  const p=new Pack(dir,randomUUID(),'Old pack')
-  try {
-    const thread=p.agent('Patch','Reviews','P',{provider:'ollama',model:'fixture'})
-    const member=p.one('select owner from threads where id=?',thread).owner
-    const desk=await build(templates['pr-desk'])
-    p.run('insert into apps values(?,?,?,?)','pr-desk','PR Desk',member,thread)
-    p.run('insert into app_installs(app,version,grants) values(?,?,?)','pr-desk',desk.version,JSON.stringify(desk.pkg.capabilities))
-    p.run('insert into app_versions values(?,?,?,?,?,?,?)',desk.version,'pr-desk',JSON.stringify(desk.pkg),desk.bundle,JSON.stringify(desk.compiled),desk.preview,Date.now())
-    p.run('insert into app_pins values(?,?)','pr-desk',thread)
-    p.run("insert into app_upgrades values('babysitting')")
-    const list=await appsCommand(p,'appsList',{thread})
-    assert.deepEqual(list.apps.map((r:{id:string})=>r.id),['babysitting'])
-    assert.deepEqual(list.apps[0].pins,[thread])
-    assert.ok(!list.templates.some((r:{id:string})=>r.id==='pr-desk'))
-    assert.equal((await appsCommand(p,'appsOpen',{thread,app:'pr-desk'})).title,'Babysitting')
-    await appsCommand(p,'appsList',{thread})
-    assert.equal(p.one("select count(*) n from app_history where event='Updated Babysitting'").n,1)
-  } finally {
-    p.db.close()
-    rmSync(dir,{recursive:true,force:true})
-  }
-})
-
-for (const [previous, upgrade] of [
-  ['1c9130d9a3d4798a67902077', 'Installed split view'],
-  ['5339c6c99eee305df280196b', 'Installed grouped watch cards'],
-]) test(`the Babysitting upgrade "${upgrade}" keeps its pin, preferences and selection`, async () => {
-  const dir=realpathSync(mkdtempSync(join(tmpdir(),'watch-split-upgrade-')))
-  const p=new Pack(dir,randomUUID(),'Prior installation')
-  try {
-    const thread=p.agent('Triage','Reviews','T',{provider:'ollama',model:'fixture'})
-    const member=p.one('select owner from threads where id=?',thread).owner
-    const original={...templates.babysitting,ui:templates['pr-desk'].ui}
-    const pkg=await build(original)
-    p.run('insert into apps values(?,?,?,?)','babysitting','Babysitting',member,thread)
-    p.run('insert into app_installs(app,version,grants) values(?,?,?)','babysitting',previous,JSON.stringify(pkg.pkg.capabilities))
-    p.run('insert into app_versions values(?,?,?,?,?,?,?)',previous,'babysitting',JSON.stringify(pkg.pkg),pkg.bundle,JSON.stringify(pkg.compiled),pkg.preview,Date.now())
-    p.run("insert into app_pins values('babysitting',?)",thread)
-    p.run("insert into app_preferences values('babysitting',?,?)",thread,JSON.stringify({mode:'Finished'}))
-    p.run("insert into app_selections values('babysitting',?,?,?)",thread,'watch:previous','abc')
-    const open=()=>appsCommand(p,'appsOpen',{thread,app:'babysitting'})
-    const [a,b]=await Promise.all([open(),open()])
-    assert.equal(a.version,b.version)
-    assert.notEqual(a.version,previous)
-    assert.ok(a.watchInspector && a.watchRowActions)
-    assert.deepEqual(a.preferences,{mode:'Finished'})
-    assert.equal(a.selected.id,'watch:previous')
-    assert.equal(p.one('select count(*) n from app_history where event=?',upgrade).n,1)
-    assert.equal(p.one("select count(*) n from app_pins where app='babysitting'").n,1)
-    p.run("insert into app_history(app,version,thread,event,at) values('babysitting',?,?,'Activated',1)", previous, thread)
-    const rollback = (version: string) => appsCommand(p, 'appsManage', { thread, app: 'babysitting', action: 'rollback', version })
-    await rollback(previous)
-    assert.equal((await open()).version, previous)
-    await rollback(a.version)
-    assert.equal((await open()).version, a.version)
-  } finally {p.db.close();rmSync(dir,{recursive:true,force:true})}
-})
-
-
 test('teammates discover and invoke a shared app without pinning it or supplying its version', async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(),'wp-app-teammates-')))
   const p = new Pack(dir,randomUUID(),'Team apps')
   try {
     const add = (name:string) => p.agent(name,'Engineer',name[0],{provider:'ollama',model:'fixture'})
     const triage=add('Triage'), prune=add('Prune')
-    const preview=await appsCommand(p,'appsInstall',{thread:triage,template:'babysitting'})
-    await appsCommand(p,'appsManage',{thread:triage,app:preview.app,version:preview.version,action:'activate'})
+    await watchList(p,triage)
     const c=ownerPrincipal(p,p.one('select owner from threads where id=?',prune).owner)
     const teammate={...c,privateAccess:false,goalRecipient:true}
     const catalog=await invoke(p,teammate,'apps.list',{})
     assert.equal(catalog.outcome,'ok',catalog.summary)
-    const app=(catalog.data as {apps:{id:string,builder:string,tools:{name:string}[]}[]}).apps.find(a=>a.id==='babysitting')!
+    const app=(catalog.data as {apps:{id:string,builder:string,tools:{name:string}[]}[]}).apps.find(a=>a.id==='watch-list')!
     assert.equal(app.builder,'Triage')
-    assert(app.tools.some(t=>t.name==='babysit'))
     assert(app.tools.some(t=>t.name==='count'))
     const count=await invoke(p,teammate,'apps.invoke',{app:app.id,tool:'count',input:{}})
     assert.equal(count.outcome,'ok',count.summary)
     assert.equal((count.data as {value:number}).value,0)
     const old=await invoke(p,teammate,'apps.invoke',{app:app.id,version:'old',tool:'count',input:{}})
     assert.notEqual(old.outcome,'ok')
-    p.run('insert into kit_denials values(?,?)',teammate.member,'github.watch')
-    const refused=await invoke(p,teammate,'apps.invoke',{app:app.id,tool:'babysit',requestId:randomUUID(),input:{target:'#21'}})
-    assert.equal(refused.outcome,'denied')
-    assert.equal(p.one('select count(*) n from github_watches').n,0)
   } finally {
     p.db.close()
     rmSync(dir,{recursive:true,force:true})

@@ -48,7 +48,7 @@ export function WorkshopSetup({
     <section className="pack-management workshop-setup">
       <h1>Open Workshop</h1>
       <p>
-        Dexter watches Babysitting in the background, tests improvements and sends you verified updates.
+        Dexter checks in the background that pull request watches keep working, and tells you when a problem is found and fixed.
       </p>
       <label>
         Workspace

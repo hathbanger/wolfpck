@@ -786,6 +786,7 @@ handle('wolfpack:command', async (e, action, args) => {
   if (action === 'appsOpen' || action === 'appsInstall') {
     const generation=frameGeneration
     const {bundle,...view} = await rpc(action,args)
+    if (view.retired) return view
     if (generation!==frameGeneration || typeof bundle !== 'string' || Buffer.byteLength(bundle) > 768000) {
       await rpc('appsClose',{pack:args.pack,token:view.token})
       throw Error(generation!==frameGeneration?'App window closed.':'App bundle exceeds the supported size.')

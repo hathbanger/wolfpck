@@ -20,6 +20,7 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case answerNotificationNotify
     case answerTeam
     case approve
+    case approvePullRequestRun
     case artifact
     case attachFiles
     case attachmentSendStatus
@@ -237,6 +238,7 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case serverUpdateCheck
     case serverUpdateRun
     case setMessageReaction
+    case setPullRequestPolling
     case setPullRequestWatchMerge
     case setPullRequestWatchPaused
     case shareMemory
@@ -247,6 +249,7 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case skillSet
     case snapshot
     case startFirstAssignment
+    case startPullRequestCare
     case startPullRequestWatch
     case startRunbook
     case subscriptionRecoverySet

@@ -76,6 +76,7 @@ try {
   let page = await app.firstWindow()
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
   const win = await app.browserWindow(page)
+  await page.getByRole('button', { name: /App workshop/ }).first().click()
   await manage(page)
   await page.locator('.apps-thread select').selectOption(first)
   await page.getByRole('button', { name: 'Image Gallery', exact: true }).click()
@@ -104,20 +105,20 @@ try {
   await expect(
     page.getByRole('button', { name: 'Unpin', exact: true }),
   ).toBeVisible()
-  await view.getByRole('button', { name: /Dawn studies.*v1/i }).click()
+  await view.getByRole('button', { name: /^Dawn studies.*v1/i }).click()
   await expect(
     page.getByRole('button', { name: 'Discuss', exact: true }),
   ).toBeVisible()
   await view
-    .getByRole('button', { name: 'Favorite', exact: true })
+    .getByRole('button', { name: /^Favorite / })
     .first()
     .click()
   await expect(
-    view.getByRole('button', { name: 'Remove favorite', exact: true }),
+    view.getByRole('button', { name: /^Remove favorite / }),
   ).toBeVisible()
   await page.getByRole('button', { name: 'Expand', exact: true }).click()
   await expect(
-    view.getByRole('button', { name: 'Remove favorite', exact: true }),
+    view.getByRole('button', { name: /^Remove favorite / }),
   ).toBeVisible()
   await capture(page, 'gallery-expanded')
   await view.getByRole('heading', { name: 'Image Gallery' }).press('Escape')
@@ -129,7 +130,7 @@ try {
   await page.getByRole('button', { name: 'Inline', exact: true }).click()
   await expect(page.locator('.agent-app-inline iframe')).toBeVisible()
   await expect(
-    view.getByRole('button', { name: /Dawn studies.*v1/i }),
+    view.getByRole('button', { name: /^Dawn studies.*v1/i }),
   ).toBeVisible()
   await expect(
     page.getByRole('button', { name: 'Discuss', exact: true }),
@@ -182,15 +183,11 @@ try {
     .getByRole('button', { name: 'Remove selected item from message' })
     .click()
   await expect(page.locator('.app-draft-chip')).toHaveCount(0)
-  await view.getByRole('button',{name:/Dawn studies.*v2/i}).click()
+  await view.getByRole('button',{name:/^Dawn studies.*v2/i}).click()
   await page.getByRole('button',{name:'Investigate',exact:true}).click()
   await expect(page.locator('.app-recent-work')).toContainText('Investigate')
   await manage(page)
-  await page.getByRole('button', { name: 'Babysitting', exact: true }).click()
-  await expect(view.getByRole('region', { name: 'Watch summary' })).toBeVisible()
-  await expect(
-    view.getByRole('heading',{name:/Retry interrupted uploads|Align the release notes/}),
-  ).toBeVisible()
+  await page.getByRole('button', { name: 'Issue Queue', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Activate', exact: true }),
   ).toBeEnabled()
@@ -203,7 +200,7 @@ try {
       })
       const build = inventory.drafts.find(
         (d: { app: string; status: string }) =>
-          d.app === 'babysitting' && d.status === 'previewed',
+          d.app === 'issue-queue' && d.status === 'previewed',
       )
       await window.wolfpack.command('appsManage', {
         pack,
@@ -215,30 +212,26 @@ try {
     },
     { pack: id, thread: first },
   )
-  await expect(view.getByText('No active watches in this view.')).toBeVisible({
-    timeout: 12000,
-  })
   await expect(
     page.getByRole('button', { name: 'Activate', exact: true }),
   ).toHaveCount(0)
   await page
     .getByRole('button', { name: 'Chat with Mina', exact: true })
     .click()
-  for (const title of ['Babysitting', 'Image Gallery'])
+  for (const title of ['Issue Queue', 'Image Gallery'])
     await expect(
       page
         .locator('.chat-app-list')
         .getByRole('button', { name: title, exact: true }),
     ).toBeVisible()
-  const babysittingPin=page.locator('.chat-app-list').getByRole('button',{name:'Babysitting',exact:true})
-  await expect(babysittingPin).toHaveAttribute('aria-pressed', 'true')
-  await expect(view.getByRole('region', { name: 'Watch summary' })).toBeVisible()
+  const queuePin=page.locator('.chat-app-list').getByRole('button',{name:'Issue Queue',exact:true})
+  await expect(queuePin).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Unpin', exact: true }).click()
   await expect(page.locator('iframe')).toHaveCount(0)
   await expect(
     page
       .locator('.chat-app-list')
-      .getByRole('button', { name: 'Babysitting', exact: true }),
+      .getByRole('button', { name: 'Issue Queue', exact: true }),
   ).toHaveCount(0)
   await page.getByRole('button',{name:'Chat with Pax',exact:true}).click()
   await expect(page.locator('iframe')).toHaveCount(0)
@@ -310,7 +303,7 @@ try {
   await expect(
     page
       .frameLocator('iframe')
-      .getByRole('button', { name: 'Remove favorite', exact: true }),
+      .getByRole('button', { name: /^Remove favorite / }),
   ).toBeVisible()
   await page.locator('.app-recent-work summary').click()
   await page.locator('.app-recent-work').getByRole('button',{name:/Investigate/}).click()

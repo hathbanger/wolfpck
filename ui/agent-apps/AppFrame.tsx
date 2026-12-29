@@ -10,8 +10,6 @@ const guestMethods = new Set([
   'preferences',
   'ready',
   'dismiss',
-  'rowAction',
-  'contentHeight',
 ])
 const frameColors = ['canvas', 'surface', 'ink', 'quiet', 'line', 'hover', 'blue']
 
@@ -31,7 +29,6 @@ export function AppFrame({
   onJobs,
   onSelection,
   onDismiss,
-  onRowAction,
   onReopen,
   refresh,
   clearSequence,
@@ -40,9 +37,8 @@ export function AppFrame({
   pack: string
   thread: string
   onReady: () => void
-  onJobs: (jobs:AppJob[], records:Row[], pollMinutes?:number)=>void
+  onJobs: (jobs:AppJob[])=>void
   onSelection: (s: Selected | null) => void
-  onRowAction: (args: Row) => Promise<string>
   onDismiss: () => void
   onReopen: () => void
   refresh: string
@@ -53,8 +49,8 @@ export function AppFrame({
   const [error, setError] = useState('')
   const clearFromHost = useRef<() => void>(() => {}),
     previousClear = useRef(clearSequence)
-  const callbacks = useRef({ onReady, onSelection, onDismiss, onJobs, onReopen, onRowAction })
-  callbacks.current = { onReady, onSelection, onDismiss, onJobs, onReopen, onRowAction }
+  const callbacks = useRef({ onReady, onSelection, onDismiss, onJobs, onReopen })
+  callbacks.current = { onReady, onSelection, onDismiss, onJobs, onReopen }
   useEffect(() => {
     const element = iframe.current
     if (!element) return
@@ -127,14 +123,6 @@ export function AppFrame({
           result({ error: 'Invalid app request.' })
           return
         }
-        if (m.method === 'contentHeight') {
-          const height = m.args.height
-          if (view.watchInspector && Number.isSafeInteger(height) && height >= 0) {
-            element.style.flex = `0 1 ${Math.min(height, 100000)}px`
-          }
-          result({ result: true })
-          return
-        }
         if (m.method === 'dismiss') {
           result({ result: true })
           callbacks.current.onDismiss()
@@ -150,11 +138,6 @@ export function AppFrame({
         try {
           if (JSON.stringify(m.args).length > 64000)
             throw Error('App request exceeds the size limit.')
-          if (m.method === 'rowAction') {
-            if (!view.watchRowActions || view.preview) throw Error('Row actions unavailable for this view.')
-            result({ result: await callbacks.current.onRowAction(m.args) })
-            return
-          }
           const data = await api.command('appsCall', {
             pack,
             thread,
@@ -165,7 +148,7 @@ export function AppFrame({
           if (!isCurrent()) return
           if(m.method==='snapshot'){
             setError('')
-            callbacks.current.onJobs((data.jobs??[]).filter((j:AppJob)=>typeof j.task==='string').slice(0,12),data.records??[],data.pollMinutes)
+            callbacks.current.onJobs((data.jobs??[]).filter((j:AppJob)=>typeof j.task==='string').slice(0,12))
           }
           if (m.method === 'select' && selection === selectionSeq) {
             selected = data?.id
@@ -192,7 +175,7 @@ export function AppFrame({
             const problem = message(e)
             if (m.method === 'snapshot') {
               setError(problem)
-              callbacks.current.onJobs([],[])
+              callbacks.current.onJobs([])
             }
             if (!renewing && /App permissions changed|This view has closed/.test(problem)) {
               renewing = true
@@ -232,8 +215,6 @@ export function AppFrame({
             preferences: view.preferences,
             selected,
             preview: view.preview,
-            watchRowActions: view.watchRowActions,
-            fitContent: !!view.watchInspector,
           },
           '*',
           [port2],

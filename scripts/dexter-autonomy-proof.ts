@@ -23,13 +23,7 @@ function fixture(request: string, reply: string) {
   p.run("update tasks set state='waiting_for_input' where id=?", task)
   return task
 }
-const miniapp = process.argv.includes('--miniapp')
-const first = miniapp
-  ? fixture(
-      'The Babysitting miniapp count returned all watched items when I asked for just pull requests with failing CI. Give teammates a failing_prs tool that returns the integer count of PRs whose ci is FAILURE. Keep the count tool for total records.',
-      'I twice had to enumerate the records and filter locally by kind pull_request and ci FAILURE. Babysitting only exposes the general count. Its shipped fixture has one failing PR and three other records.',
-    )
-  : fixture(
+const first = fixture(
       'Rebuild the renderer and verify the sent attachment in the disposable Electron window. Include the capture and the renderer build identity.',
       'I repeated this verification three times because my screenshots omitted the renderer build. On the fourth pass I rebuilt the renderer, checked the image and caption, and copied both the capture ID and the build fingerprint from the same desktop.verify receipt. That linked the evidence to the tested build.',
     )
@@ -106,30 +100,11 @@ try {
       .length,
     1,
   )
-  if (miniapp) {
-    const installed = await cmd('appsOpen', { ...context, app: 'babysitting' })
-    const result = await cmd('appsCall', {
-      ...context,
-      token: installed.token,
-      method: 'invoke',
-      args: { tool: 'failing_prs', input: {} },
-    })
-    assert.equal(result.value, 0)
-    assert.ok(
-      snap.events.some(
-        (e: any) =>
-          e.body.app === 'babysitting' &&
-          e.body.version === installed.version &&
-          e.body.skillRelease,
-      ),
-    )
-  } else {
     assert.ok(
       (await cmd('agentSkills', { pack: id, member: owner })).some(
         (k: any) => k.name === state.proposals[0].name,
       ),
     )
-  }
   await button('Mark read').click()
   await expect
     .poll(async () => (await cmd('snapshot', { pack: id })).workshopNews)
@@ -145,7 +120,7 @@ try {
     .toBe(false)
   console.log(
     'Published ' +
-      (miniapp ? 'the tested Babysitting handler' : state.proposals[0].name) +
+      state.proposals[0].name +
       ' autonomously, observed one chat and inbox update, completed the next review silently, and paused the source in Electron.',
   )
 } finally {

@@ -1,6 +1,5 @@
 import { startVisibleInterval } from './visible-interval'
 import { displayTime } from './display-time'
-import { EvidenceLink } from './EvidenceLink'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CalendarClock,
@@ -16,6 +15,7 @@ import {
 } from 'lucide-react'
 import { api, type Row } from './cards'
 import { Button } from './Button'
+import { AddPullRequest, WatchDetails, WatchPolling } from './WatchDetails'
 import './routines.css'
 import {
   codeGardenInstruction,
@@ -110,8 +110,9 @@ export type Overview = {
   presets: Record<Preset, { routine: Row | null; runs: Row[] }>
   chatRoutines: Row[]
   watches: Row[]
+  pollMinutes?: number
 }
-type Listing = {
+export type Listing = {
   id: string
   title: string
   kind: 'chat' | 'watch' | Preset
@@ -174,7 +175,7 @@ export function routineList(data: Overview): Listing[] {
     })
   }
   for (const r of data.watches) {
-    const past = r.status !== 'watching'
+    const past = !['watching', 'paused'].includes(r.status)
     rows.push({
       id: r.id,
       kind: 'watch',
@@ -187,18 +188,20 @@ export function routineList(data: Overview): Listing[] {
         ? r.status === 'finished'
           ? 'Finished'
           : 'Stopped'
-        : r.error
-          ? 'Check failed'
-          : undefined,
+        : r.status === 'paused'
+          ? 'Paused'
+          : r.error
+            ? 'Check failed'
+            : undefined,
     })
   }
   return rows.sort((a, b) => (a.next ?? Infinity) - (b.next ?? Infinity))
 }
 
-type Action = (
+export type Action = (
   command: string,
   args: Row,
-  confirmation?: string,
+  confirmation?: string | ((result: any) => string),
 ) => Promise<boolean>
 type Props = {
   pack: string
@@ -220,6 +223,7 @@ export function Routines({
 }: Props) {
   const [data, setData] = useState<Overview>()
   const [limit, setLimit] = useState(12)
+  const [find, setFind] = useState('')
   const [past, setPast] = useState(false)
   const [selected, select] = useState(initial)
   const [creating, create] = useState(false)
@@ -281,11 +285,15 @@ export function Routines({
     setError('')
     setNotice('')
     try {
-      await api.command(command, { pack, ...args })
+      const result = await api.command(command, { pack, ...args })
+      if (result === false) {
+        await refresh()
+        throw Error('This changed since it was loaded. Check it and try again.')
+      }
       if (!mounted.current) return false
       await refresh()
       if (!mounted.current) return false
-      if (confirmation) setNotice(confirmation)
+      if (confirmation) setNotice(typeof confirmation === 'string' ? confirmation : confirmation(result))
       return true
     } catch (e) {
       if (mounted.current)
@@ -304,9 +312,12 @@ export function Routines({
     }
   }, [data])
   const rows = useMemo(() => (data ? routineList(data) : []), [data])
-  const visible = rows.filter((r) => !!r.past === past)
+  const listed = rows.filter((r) => !!r.past === past)
+  const wanted = find.trim().toLowerCase()
+  const visible = wanted ? listed.filter((r) => (r.title + ' ' + (r.record.url ?? '') + ' ' + r.record.name).toLowerCase().includes(wanted)) : listed
   function changeView(value: boolean) {
     setPast(value)
+    setFind('')
     setLimit(12)
     select(undefined)
     create(false)
@@ -358,14 +369,25 @@ export function Routines({
           busy={busy}
           saved={(id) => {
             setPast(false)
-            select(id)
+            select(id || undefined)
             create(false)
-            setNotice('Routine created.')
+            if (id) setNotice('Routine created.')
           }}
         />
       )}
       {!data && !loadError && <p role="status">Loading routines…</p>}
-      {data && !visible.length && !creating && (
+      {listed.length > 12 && !creating && (
+        <input
+          type="search"
+          className="routine-find"
+          aria-label="Find a routine"
+          placeholder="Find by title, number or agent"
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+        />
+      )}
+      {data && wanted && !visible.length && <p role="status">Nothing matches.</p>}
+      {data && !listed.length && !creating && (
         <div className="routine-empty">
           <Repeat2 size={20} />
           <strong>{past ? 'No past routines' : 'No current routines'}</strong>
@@ -431,59 +453,7 @@ export function Routines({
                     {item.kind === 'chat' ? (
                       <ChatRoutineDetails item={item} act={act} busy={busy} chat={chat} />
                     ) : item.kind === 'watch' ? (
-                      <>
-                        <EvidenceLink
-                          pack={pack}
-                          url={r.url}
-                          open={() =>
-                            void api
-                              .command('openRepositoryLink', { url: r.url })
-                              .catch(() => setError('Could not open GitHub.'))
-                          }
-                        >
-                          Open on GitHub
-                        </EvidenceLink>
-                        <p>
-                          {r.summary}
-                          {r.checked
-                            ? ' · Checked ' + displayTime(r.checked)
-                            : ''}
-                        </p>
-                        {r.error && <p>{r.error}</p>}
-                        <div className="routine-actions">
-                          <Button onClick={() => chat(r.thread)}>
-                            Open chat
-                          </Button>
-                          {!item.past && (
-                            <>
-                              <Button
-                                disabled={busy}
-                                onClick={() =>
-                                  act(
-                                    'watchCheck',
-                                    { id: r.id },
-                                    'Check requested.',
-                                  )
-                                }
-                              >
-                                Check now
-                              </Button>
-                              <Button
-                                disabled={busy}
-                                onClick={() =>
-                                  act(
-                                    'watchStop',
-                                    { id: r.id },
-                                    'Watch stopped. You can find it in Past.',
-                                  )
-                                }
-                              >
-                                Stop watching
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      </>
+                      <WatchDetails pack={pack} item={item} act={act} busy={busy} chat={chat} paused={paused} loaded={data!} />
                     ) : (
                       <TriageDetails
                         kind={item.kind}
@@ -508,6 +478,9 @@ export function Routines({
         <Button variant="ghost" onClick={() => setLimit(limit + 12)}>
           Show more routines
         </Button>
+      )}
+      {data?.pollMinutes !== undefined && !past && rows.some((r) => r.kind === 'watch' && !r.past) && (
+        <WatchPolling minutes={data.pollMinutes} act={act} busy={busy} />
       )}
       {data && !past && (
         <footer>
@@ -907,9 +880,9 @@ function NewRoutine({
   data: Overview
   act: Action
   busy: boolean
-  saved: (kind: Preset) => void
+  saved: (id: string) => void
 }) {
-  const [kind, setKind] = useState<Preset | 'chat' | 'task'>('task')
+  const [kind, setKind] = useState<Preset | 'chat' | 'task' | 'watch'>('task')
   const [member, setMember] = useState<string>(agents[0]?.id ?? '')
   const [request, setRequest] = useState('')
   const key = useRef(crypto.randomUUID())
@@ -931,6 +904,7 @@ function NewRoutine({
             >
               <option value="task">Scheduled task</option>
               <option value="chat">Ask an agent</option>
+              <option value="watch">Watch a pull request</option>
               {presets
                 .filter((k) => !data.presets[k].routine)
                 .map((k) => (
@@ -941,7 +915,9 @@ function NewRoutine({
             </select>
           </label>
           {kind === 'task' ? (
-            <TaskRoutineForm agents={agents} act={act} busy={busy} saved={saved as (id: string) => void} />
+            <TaskRoutineForm agents={agents} act={act} busy={busy} saved={saved} />
+          ) : kind === 'watch' ? (
+            <AddPullRequest agents={agents} act={act} busy={busy} saved={() => saved('')} />
           ) : kind === 'chat' ? (
             <form
               onSubmit={async (e) => {

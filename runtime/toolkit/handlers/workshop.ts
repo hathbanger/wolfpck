@@ -4,7 +4,6 @@ import { toolGrantDenial } from '../access.ts'
 import { readPlugins } from '../../workshop/permission-routes.ts'
 import { broker } from '../host.ts'
 import type { ToolHandler } from './index.ts'
-import { improveMiniapp } from '../../workshop/miniapps.ts'
 import { operationalActivity } from '../../workshop/operational-feed.ts'
 import { permissionCaseTool } from '../../workshop/permissions-cases.ts'
 import { recordModelEvaluation } from '../../workshop/model-evaluations.ts'
@@ -90,15 +89,6 @@ export async function appsTool(inv: InvokeState): Promise<void> {
       const {agentApps}=await import('../../apps/runtime.ts')
       try{inv.result.data=await agentApps(inv.p,inv.c,t,inv.a,inv.signal)}catch(e){if(e instanceof KitError)throw e;throw new KitError('failed',scrub(String((e as Error).message)).slice(0,1500))}
       inv.result.summary='Pack apps · '+(inv.a.action||inv.a.tool||'Catalog')
-      if (t === 'apps.invoke' && inv.a.app === 'babysitting' && inv.a.tool === 'babysit') {
-        const {value} = inv.result.data as Row
-        const item = githubItemLink(value.url)
-        if (item) {
-          const status = value.managed && value.status === 'watching' ? 'babysitting' : value.status
-          inv.result.summary = value.watcher+' · '+status+' · '+item.kind+' #'+item.number
-          inv.result.provenance = [value.url]
-        }
-      }
     }
 
 async function workshopActivityTool(inv: InvokeState) {
@@ -168,12 +158,6 @@ async function workshopPermissionsTool(inv: InvokeState) {
   result.summary=clipSummary(typeof text==='string' ? text : 'Read or updated the tracked Workshop permission case. Check the returned repair and delivery evidence.')
 }
 
-async function appsImproveTool(inv: InvokeState) {
-  const { p, c, a, signal, result } = inv
-      result.data=await improveMiniapp(p,c,a,signal)
-      result.summary=a.action==='inspect'?'Read the reviewed miniapp.':'Published the verified miniapp update.'
-}
-
 async function pluginReadTool(inv: InvokeState) {
   const { p, c, signal, result } = inv,
     t = inv.tool as Parameters<typeof readPlugins>[1]
@@ -200,7 +184,6 @@ export const workshopHandlers = {
   'workshop.permissions': workshopPermissionsTool,
   'builders.list': buildersListTool,
   'builders.retry': buildersRetryTool,
-  'apps.improve': appsImproveTool,
   'apps.list': appsTool,
   'apps.author': appsTool,
   'apps.invoke': appsTool,

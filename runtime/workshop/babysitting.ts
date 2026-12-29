@@ -1,5 +1,5 @@
 import { reconcileWatchEngineering, verificationTests } from './watch-engineering.ts'
-// The monitor shares operational facts from the installed app. It does not need a chat transcript or a GitHub connection.
+// The monitor shares operational facts about managed watches. It does not need a chat transcript or a GitHub connection.
 import { createHash, randomUUID } from 'node:crypto'
 import type { Pack } from '../store.ts'
 import { temporaryGithubRead } from '../apps/github-read.ts'
@@ -7,6 +7,9 @@ import type { Row } from '../toolkit/contracts.ts'
 import { workshopIdentity, workshopOf } from './workspace.ts'
 import { log } from './skills.ts'
 import { queueReview } from './reviews.ts'
+
+const looksAfter = `select 1 from github_watches w join watch_care c on c.watch=w.id where w.status='watching' limit 1`
+export const hasManagedWatches = (p: Pack) => p.rows(looksAfter).length > 0
 
 export function setBabysittingMonitor(w: Pack, source: Pack, enabled: boolean) {
   if (workshopOf(source) !== w) throw Error('Choose a Pack in this Workshop.')
@@ -20,14 +23,7 @@ export function setBabysittingMonitor(w: Pack, source: Pack, enabled: boolean) {
         .length)
   )
     return
-  if (enabled) {
-    source.one(
-      "select 1 from app_installs where app='babysitting' and enabled=1 and version is not null",
-    )
-    source.db.exec(
-      'create table if not exists dexter_babysitting_releases(review text primary key, receipt text not null)',
-    )
-  }
+  if (enabled && !hasManagedWatches(source)) throw Error('No agent in this Pack looks after a pull request yet.')
   w.tx(() => {
     if (enabled) {
       w.run('delete from dexter_babysitting_paused where pack=?', source.id)
@@ -75,9 +71,7 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
   if ((nextDiscovery.get(w) ?? 0) <= now) {
     for (const p of packs) {
       if (
-        p.rows(
-          "select 1 from app_installs where app='babysitting' and enabled=1 and version is not null",
-        ).length &&
+        hasManagedWatches(p) &&
         !w.rows(
           'select 1 from dexter_babysitting_sources where pack=? union all select 1 from dexter_babysitting_paused where pack=?',
           p.id,
@@ -94,11 +88,9 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
   )) {
     const p = [...packs].find((p) => p.id === config.pack)
     if (!p) continue
-    const app = p.rows(
-      "select i.version from app_installs i,pack where pack.paused=0 and i.app='babysitting' and i.enabled=1 and i.version is not null",
-    )[0]
+    const active = !p.one('select paused from pack').paused
     w.tx(() => {
-      if (app) {
+      if (active) {
         // Allow queued checks to catch up after sleep, app startup, or a Pack pause.
         const previous = activeWindow.get(p)
         const since =
@@ -220,7 +212,7 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
               p.id,
               key,
               row.id,
-              app.version,
+              '',
               JSON.stringify(facts),
               now,
             )
@@ -230,7 +222,7 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
       w.run(
         'update dexter_babysitting_sources set next_scan=?,checked=case when ? then ? else checked end where pack=?',
         now + scanEvery,
-        Number(!!app),
+        Number(active),
         now,
         p.id,
       )
@@ -244,9 +236,6 @@ export function queueBabysittingIncident(w: Pack, p: Pack, i: Row) {
   const id = randomUUID(),
     source = 'babysitting/' + i.id,
     packName = p.one('select name from pack').name
-  const active = p.rows(
-    "select version from app_installs where app='babysitting' and enabled=1",
-  )[0]
   const snapshot = {
     pack: p.id,
     packName,
@@ -267,7 +256,6 @@ export function queueBabysittingIncident(w: Pack, p: Pack, i: Row) {
       },
     ],
     metrics: {},
-    apps: [{ id: 'babysitting', title: 'Babysitting', version: i.version }],
   }
   w.tx(() => {
     const task = queueReview(
@@ -275,7 +263,7 @@ export function queueBabysittingIncident(w: Pack, p: Pack, i: Row) {
       system,
       'Investigate Babysitting operational incident ' +
         id +
-        '. Read review-execution, use sessions.inspect and skills.list. The evidence comes from the running miniapp. Inspect the affected package with apps.improve. If a specific change to its view or a handler addresses observed friction, test and publish it to that installation. Separate external CI or provider waits from defects in Babysitting. For a native watch or test-runner defect use skills.propose with decision=engineering, citing the observation and the verification needed. Dexter will assign a Workshop engineer and have the source babysitter verify the repair. For external or already handled causes, record no-change with evidence. Never claim that presentation changes repaired a watch.',
+        '. Read review-execution, use sessions.inspect and skills.list. Separate external CI or provider waits from defects in Wolfpack’s own watch and repair code. For a native watch or test-runner defect use skills.propose with decision=engineering, citing the observation and the verification needed. Dexter will assign a Workshop engineer and have the source babysitter verify the repair. For external or already handled causes, record no-change with evidence.',
       true,
     )
     w.run(
@@ -291,10 +279,6 @@ export function queueBabysittingIncident(w: Pack, p: Pack, i: Row) {
       Date.now(),
     )
     w.run('update dexter_watch_incidents set review=? where id=?', id, i.id)
-    if (active?.version !== i.version) {
-      w.run("update improvement_reviews set status='superseded' where id=?", id)
-      w.run("update tasks set state='cancelled' where id=?", task)
-    }
     log(w, 'babysitting-incident', id, packName + ' · ' + facts.kind)
   })
 }

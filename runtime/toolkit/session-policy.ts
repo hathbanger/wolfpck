@@ -74,7 +74,6 @@ export type Principal = {
   ownerMerge?: boolean
   pluginRead?: (resource: string) => string | undefined
   permissionsRole?: import('../workshop/permissions-cases.ts').PermissionsRole
-  reviewApps?: boolean
   reviewId?: string
   readOnlyTask?: boolean
   readOnlyScope?: ReadOnlyScope
@@ -187,7 +186,6 @@ export const readOnlyActions: Partial<Record<ToolId, readonly string[]>> = {
   'slack.alert_watch': ['status'],
   'pages.access': ['check'],
   'apps.author': ['describe', 'preview'],
-  'apps.improve': ['inspect'],
 }
 
 export function checkReadOnlyAction(c: Principal, id: ToolId, input: Row) {
@@ -731,7 +729,6 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     if (t === 'sessions.inspect' || t === 'skills.propose') return !!c.dexter && c.privateAccess && !!c.reviewId
     return true
   }
-  if (t === 'apps.improve') return !!c.reviewApps && !!c.dexter && !!c.reviewId && c.privateAccess
   if (c.reviewId) return false
   if (c.care)
     return (

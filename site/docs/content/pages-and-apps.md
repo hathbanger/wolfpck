@@ -26,7 +26,6 @@ Small live panels that sit beside a chat. Open **Pack menu → Apps**.
 
 | App | Does |
 | --- | --- |
-| **Babysitting** | Follows pull requests through review and CI to merge |
 | **Issue Queue** | Sorts open issues and hands them out |
 | **Image Gallery** | Collects images from a chat |
 

@@ -219,9 +219,6 @@
   color: var(--ink);
   background: var(--surface);
 }
-:root[data-custom-palette] .agent-app-host--babysitting {
-  background-color: var(--rail, var(--surface));
-}
 .app-host-heading {
   min-height: 38px;
   gap: 4px;
@@ -455,49 +452,9 @@
 .agent-app-host .app-watch-add input { margin:0; padding:5px 6px; flex:1; min-width:0; font:inherit; font-size:.82rem; border:0; background:transparent; color:var(--ink); }
 .app-watch-add button, .watch-more summary { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border:1px solid var(--line); border-radius:8px; font-size:.8rem; cursor:pointer; }
 .agent-app-host .app-watch-add button { margin:0; background:var(--ink); color:var(--surface); }
-.app-poll-settings, .watch-reviewer-evidence { color:var(--muted); font-size:.78rem; }
-.app-poll-settings > summary, .watch-reviewer-evidence > summary { cursor:pointer; }
-.app-poll-cadence { display:inline-flex; align-items:center; gap:3px; flex:none; color:var(--muted); }
-.app-poll-cadence select { width:auto; margin:0; font:inherit; font-size:.78rem; color:var(--ink); background:transparent; border:0; cursor:pointer; }
 .app-watch-add button:disabled { opacity:.55; }
 .watch-more[open] { flex-basis:100%; }
 .watch-more > div { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
-
-/* A short, content-sized watch frame must not pull the PR controls up. */
-.agent-app-sidebar .watch-merge-policy {
-  margin-block-start: auto;
-}
-.watch-merge-policy {
-  border-top: 1px solid var(--line);
-  padding: 7px 12px;
-  flex: none;
-  font-size: .83rem;
-  overflow-wrap: anywhere;
-}
-.watch-merge-policy label, .watch-merge-policy label span {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.watch-merge-policy label { justify-content: space-between; cursor: pointer; }
-.watch-merge-policy label span { flex-wrap: wrap; }
-.watch-merge-policy small { color: var(--quiet); font-size: .73rem; }
-.watch-reviewers { display: flex; flex-wrap: wrap; gap: .25rem 1rem; color: var(--quiet); font-size: .74rem; }
-.watch-reviewers strong { color: var(--ink); font-weight: 600; }
-.watch-workflow-link { display: block; margin-bottom: 3px; font: inherit; font-size: .8rem; text-align: left; color: var(--ink); text-decoration: underline; text-underline-offset: .18em; cursor: pointer; }
-.watch-merge-policy input {
-  appearance: none;
-  width: 30px; height: 18px;
-  border: 1px solid var(--quiet); border-radius: 12px;
-  cursor: pointer; background: var(--bubble);
-  position: relative; flex: none; margin: 0;
-}
-.watch-merge-policy input::after {
-  content: ''; position: absolute; top: 2px; left: 2px;
-  width: 12px; height: 12px; background: var(--quiet); border-radius: 50%;
-}
-.watch-merge-policy input:checked { background: var(--ink); border-color: var(--ink); }
-.watch-merge-policy input:checked::after { left: 14px; background: var(--surface); }
 
 .watch-task-error { display:flex; align-items:baseline; flex-wrap:wrap; gap:.5rem; color:var(--ink); }
 .watch-task-error time { font-size:.85em; color:var(--quiet); }

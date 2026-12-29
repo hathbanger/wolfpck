@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { shellCommands } from '../runtime/command-surface.ts'
+import { enableWatchMerge } from '../runtime/apps/watch-merge.ts'
 import { manageWatches } from '../runtime/github-watches.ts'
 import { secretStore } from '../runtime/secrets.ts'
 import { Pack } from '../runtime/store.ts'
@@ -752,6 +753,7 @@ test(
         }),
         owner.guard,
       )
+      enableWatchMerge(pack, pack.one('select id from github_watches').id, 'main', false)
     } finally {
       pack.db.close()
     }
@@ -775,64 +777,26 @@ test(
     }
 
     const command = await start()
-    const preview = await command('appsInstall', { template: 'babysitting' })
-    await command('appsManage', { action: 'activate', app: preview.app, version: preview.version })
-    const open = async (c: typeof command) => {
-      const { token } = await c('appsOpen', { app: 'babysitting' })
-      const snapshot = async () => (await c('appsCall', { token, method: 'snapshot' })).records
-      return { token, snapshot }
-    }
-    const view = await open(command)
-    const [watched] = await view.snapshot()
+    const read = async (c: typeof command) => (await c('packPullRequestWatches', {})).watches
+    const [watched] = await read(command)
     assert.equal(watched.url, target)
-    assert.equal(watched.mergePolicy.base, 'main')
-    assert.equal(watched.mergePolicy.enabled, false)
-    const setMerge = {
-      token: view.token,
-      action: 'Set merge policy',
-      id: watched.id,
-      revision: watched.revision,
-      base: 'main',
-      enabled: true,
-    }
-    await assert.rejects(
-      command('appsAction', { ...setMerge, revision: 'b'.repeat(40), requestId: crypto.randomUUID() }),
-      /action or selection has changed/i,
-    )
-    await assert.rejects(
-      command('appsAction', { ...setMerge, base: 'other', requestId: crypto.randomUUID() }),
-      /current watched PR and target branch/i,
-    )
-    assert.equal((await view.snapshot())[0].mergePolicy.enabled, false)
-    const requestId = crypto.randomUUID()
-    assert.equal((await command('appsAction', { ...setMerge, requestId })).enabled, true)
-    assert.equal((await command('appsAction', { ...setMerge, requestId })).enabled, true)
+    assert.equal(watched.merge.enabled, true)
+    const setMerge = { id: watched.id, base: 'main', enabled: false }
+    assert.equal(await command('setPullRequestWatchMerge', { ...setMerge, revision: 'b'.repeat(64) }), false)
 
     assert(server)
     server.child.kill('SIGKILL')
     await exited(server.child)
     const restarted = await start()
-    const resumed = await open(restarted)
-    const rows = await resumed.snapshot()
+    const rows = await read(restarted)
     assert.equal(rows.length, 1)
     assert.equal(rows[0].id, watched.id)
     assert.equal(rows[0].url, target)
-    assert.equal(rows[0].head, head)
-    assert.equal(rows[0].mergePolicy.base, 'main')
-    assert.equal(rows[0].mergePolicy.enabled, true)
-    await restarted('appsAction', {
-      ...setMerge,
-      token: resumed.token,
-      revision: rows[0].revision,
-      enabled: false,
-      requestId: crypto.randomUUID(),
-    })
-    await restarted('appsAction', { ...setMerge, token: resumed.token, requestId })
-    assert.equal(
-      (await resumed.snapshot())[0].mergePolicy.enabled,
-      false,
-      'replaying the old request cannot authorize another merge',
-    )
+    assert.equal(rows[0].merge.enabled, true)
+    const off = { ...setMerge, revision: rows[0].mergeRevision }
+    assert.equal(await restarted('setPullRequestWatchMerge', off), true)
+    assert.equal(await restarted('setPullRequestWatchMerge', off), false)
+    assert.equal((await read(restarted))[0].merge.enabled, false)
   },
 )
 

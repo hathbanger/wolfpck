@@ -62,9 +62,6 @@ export type View = {
   src: string
   preferences: Row
   preview: boolean
-  pollMinutes?: number
-  watchInspector?: boolean
-  watchRowActions?: boolean
   watchList?: boolean
   selected?: { id: string; revision: string } | null
 }

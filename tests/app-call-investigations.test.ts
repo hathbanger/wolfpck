@@ -14,7 +14,7 @@ import { installReviews } from '../runtime/workshop/reviews.ts'
 import { installSkillTables } from '../runtime/workshop/skills.ts'
 import { createWorkshop, developmentCheckout } from '../runtime/workshop/workspace.ts'
 
-test('a Babysitting call the agent can correct opens no investigation, while a fault inside an app still does', async (t) => {
+test('a call to a retired app opens no investigation, while a fault inside an app still does', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'app-call-investigations-'))
   const pack = new Pack(dir, randomUUID(), 'Product')
   const thread = pack.agent('Rivet', 'Desktop engineer', 'R', { provider: 'ollama', model: 'fixture' })
@@ -26,10 +26,12 @@ test('a Babysitting call the agent can correct opens no investigation, while a f
     pack.db.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  for (const template of ['babysitting', 'image-gallery']) {
-    const { app, version } = await appsCommand(pack, 'appsInstall', { thread, template })
-    await appsCommand(pack, 'appsManage', { thread, app, version, action: 'activate' })
-  }
+  const { app, version } = await appsCommand(pack, 'appsInstall', { thread, template: 'image-gallery' })
+  await appsCommand(pack, 'appsManage', { thread, app, version, action: 'activate' })
+  const builder = pack.one('select owner from threads where id=?', thread).owner
+  pack.run("insert into apps values('babysitting','Babysitting',?,?)", builder, thread)
+  pack.run("insert into app_installs(app,version,enabled) values('babysitting','v1',0)")
+  pack.run("insert into app_retirements values('babysitting','Retired.','Call github.watch instead.',1)")
   setAutonomy(w, pack, true)
   pack.message(thread, 'Babysit my pull request')
   const task = pack.claim()!
@@ -45,17 +47,16 @@ test('a Babysitting call the agent can correct opens no investigation, while a f
     app: 'babysitting',
     tool: 'babysit',
     requestId: randomUUID(),
-    input: { target: 'the login pull request' },
+    input: { target: '#42' },
   })
   assert.equal(refused.outcome, 'failed')
-  assert.match(refused.summary, /Use a GitHub issue or pull request URL/)
-  assert.deepEqual(failures(), ['apps.invoke:input', 'github.watch:input'])
+  assert.match(refused.summary, /github\.watch/)
+  assert.deepEqual(failures(), ['apps.invoke:input'])
   pumpFeed(w, pack)
   const activity = operationalActivity(w)
-  assert.equal(
-    activity.events.filter((e) => e.kind === 'app-call' && e.state === 'failed').length,
-    1,
-    'the failure stays visible',
+  assert.deepEqual(
+    activity.events.filter((e) => e.kind === 'app-call'),
+    [],
   )
   assert.equal(activity.investigations.length, 0)
 

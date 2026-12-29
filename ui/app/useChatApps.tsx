@@ -107,7 +107,6 @@ export function useChatApps({
             if (page !== 'Chats') nav(thread)
           }}
           task={openWatchTask}
-          decisionRevision={watchDecisions.map((c: Row) => c.id).join(',')}
         />
       )
     )

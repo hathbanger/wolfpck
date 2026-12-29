@@ -79,7 +79,7 @@ test('the browser frame endpoint requires a paired device and cannot run other c
   const control = db.add('control'), ordinary = db.add('browser'), other = db.add('another browser')
   const serve = router([...apiRoutes({ frames, backup: backups(dir), version: 'test', started: 0, devices: db, controlDeviceId: control.id,
     events: eventHub(), relay: desktopRelay(() => undefined), interviews: interviewStore(dir), resume: () => {},
-    publicUrl: () => undefined, health: () => 'ready', command: async action => { calls.push(action); return view },
+    publicUrl: () => undefined, health: () => 'ready', command: async (action, args) => { calls.push(action); return args.app === 'retired' ? { retired: 'It moved.' } : view },
   }), ...frames.routes])
   async function command(action: string, token?: string, path = '/v1/apps/frame', args: object = { pack: 'pack', thread: 'thread' }) {
     const req = new IncomingMessage(new Socket())
@@ -103,6 +103,8 @@ test('the browser frame endpoint requires a paired device and cannot run other c
     assert.equal(Object.hasOwn(opened.payload.result, 'bundle'), false)
     assert.deepEqual(calls, ['appsOpen'])
     assert.equal((await request(serve, opened.payload.result.src)).status, 200)
+    assert.deepEqual((await command('appsOpen', ordinary.token, undefined, { pack: 'pack', thread: 'thread', app: 'retired' })).payload,
+      { result: { retired: 'It moved.' } })
     const follow = '/v1/apps/command', args = { pack:'pack', thread:'thread', token:view.token, method:'snapshot' }
     assert.equal((await command('appsList', ordinary.token, follow)).status, 200)
     assert.equal((await command('appsCall', ordinary.token, follow, args)).status, 200)
@@ -111,6 +113,6 @@ test('the browser frame endpoint requires a paired device and cannot run other c
     assert.equal((await command('appsCall', ordinary.token, '/v1/command', args)).status, 403)
     assert.equal((await command('appsClose', ordinary.token, follow, args)).status, 200)
     assert.equal((await command('appsCall', ordinary.token, follow, args)).status, 404)
-    assert.deepEqual(calls, ['appsOpen','appsList','appsCall','appsClose'])
+    assert.deepEqual(calls, ['appsOpen','appsOpen','appsList','appsCall','appsClose'])
   } finally { db.close(); rmSync(dir, { recursive: true, force: true }) }
 })

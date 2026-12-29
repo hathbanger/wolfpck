@@ -1,5 +1,3 @@
-import { babysittingView } from './babysitting-view.ts'
-import { watchDeskView } from './watch-desk-view.ts'
 import { queueView } from './issue-queue-view.ts'
 import type { Package } from './compiler.ts'
 
@@ -51,51 +49,6 @@ const recordPage = `
    return {rows: items.slice(start, start + size), pager};
  }
 `
-const desk: Package = {
-  ...base,
-  id: 'pr-desk',
-  title: 'PR Desk',
-  description:
-    'Pull requests your Pack is watching, their checks and the next decision.',
-  capabilities: ['watches', 'tasks'],
-  fixtures: [
-    {
-      id: 'fixture:pr',
-      title: 'Improve installation instructions',
-      source: 'GitHub',
-      repository: 'example/demo',
-      baseBranch: 'staging',
-      totalComments: 4,
-      kind: 'pull_request',
-      number: 24,
-      watch: 'watching',
-      state: 'OPEN',
-      ci: 'PENDING',
-      next: 'Waiting for CI',
-      head: 'a10dc31',
-      review: 'REVIEW_REQUIRED',
-      owner: 'Example agent',
-      coverage: 'First page',
-      events: [],
-    },
-  ],
-  ui: watchDeskView,
-}
-const babysitting: Package = {
-  ...desk,
-  id: 'babysitting',
-  ui: babysittingView,
-  title: 'Babysitting',
-  description: 'Follow issues and automatically address review feedback and failing checks on watched pull requests.',
-  watchItems: 'all',
-  fixtures: [
-    { ...desk.fixtures[0], id:'fixture:feedback', number:21, care:{group:'care',summary:'Working on review feedback'}, title:'Align the release notes with the new install flow', review:'CHANGES_REQUESTED', threads:2, kind:'pull_request', feedback:{id:1,detail:'New review from @nova'} },
-    { ...desk.fixtures[0], id:'fixture:ci', number:32, care:{group:'care',summary:'Queued · failing checks'}, baseBranch:'main', totalComments:0, title:'Retry interrupted uploads', ci:'FAILURE', requiredChecks:{base:'main',head:desk.fixtures[0].head,complete:true,checkedAt:0,checks:[{name:'Integration tests',state:'FAILURE',failedSteps:['Retry after disconnect']}],workflows:[]}, checks:[{name:'Integration tests',state:'FAILURE',required:true},{name:'Typecheck',state:'SUCCESS'},{name:'Docs',state:'SKIPPED'}], failed:['Integration tests'], kind:'pull_request' },
-    { ...desk.fixtures[0], id:'fixture:issue', number:48, title:'Document the invite flow', kind:'issue', ci:'', review:'' },
-    { ...desk.fixtures[0], id:'fixture:done', number:18, title:'Fix the empty inbox', kind:'pull_request', state:'MERGED', watch:'finished' },
-  ],
-  tests: [{ tool:'count', input:{}, expected:4 }],
-}
 const issues: Package = {
   ...base,
   id: 'issue-queue',
@@ -232,8 +185,6 @@ const gallery: Package = {
  {compare.length>0&&<section><h2>Selected versions</h2>{records.filter(r=>compare.includes(r.id)).map(r=><figure key={r.id}>{r.image&&<img src={r.image} alt={r.title}/>}<figcaption>{r.title} · v{r.revision}</figcaption></figure>)}<input placeholder="Collection name" value={name} onChange={e=>setName(e.target.value)}/><button disabled={!name.trim()} onClick={save}>Save collection</button></section>}</main>}`,
 }
 export const templates: Record<string, Package> = {
-  'pr-desk': desk,
-  babysitting,
   'issue-queue': issues,
   'image-gallery': gallery,
 }
