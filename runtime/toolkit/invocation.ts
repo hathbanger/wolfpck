@@ -162,7 +162,7 @@ export function recordRefusedCall(
 ) {
   const now = Date.now()
   const kind =
-    outcome === 'setup_required' ? 'dependency' : reason === 'grant' || reason === 'context' ? reason : 'permission'
+    outcome === 'setup_required' ? 'dependency' : ['grant', 'context', 'input'].includes(reason) ? reason : 'permission'
   p.tx(() => {
     p.run(
       `insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome)

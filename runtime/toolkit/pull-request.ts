@@ -21,6 +21,7 @@ import { stagedReviewSuite, verifyRepairContract, verifyReviewCases, type Behavi
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
 import { baseReadFailure } from './pr-base-read.ts'
 import { gitFailure } from './pr-git-failure.ts'
+import { earlierDraft, savedDraftHint } from './pr-drafts.ts'
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { confinedText, editableFileLimit, safeFile } from './sources.ts'
 import { branchPattern, editablePath, environment, ghBin, inspectPath, MissingPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
@@ -426,26 +427,9 @@ export async function pullRequest(
     draftScope = [draftTask, repo.toLowerCase(), target?.url ?? '', ref, input.revision, draftBase]
     const sourceScope = [...draftScope] as NonNullable<typeof draftScope>
     if (input.draftRevision) sourceScope[4] = input.draftRevision
-    let saved = p.rows('select edits from pr_job_drafts where task=? and repository=? and target=? and branch=? and revision=? and base_revision=?',...sourceScope)[0]
-    if (!saved && action==='check' && !input.draftRevision) {
-      // The host creates this continuation when an independent teammate
-      // replies. Recover through verification and keep the original draft.
-      saved = p.rows(`select d.edits from tasks resumed
-        join consultations c on c.continuation=resumed.id and c.answer is not null and c.unavailable is null
-        join background_assignments b on b.child=c.child
-        join tasks prior on prior.id=b.lead and prior.owner=resumed.owner and prior.root=resumed.root and prior.thread=resumed.thread
-        join pr_job_drafts d on d.task=prior.id
-        where resumed.id=? and prior.state='interrupted'
-          and d.repository=? and d.target=? and d.branch=? and d.revision=? and d.base_revision=?`,...draftScope)[0]
-    }
-    // Each repair of a pull request is a new job. The same agent picks its own saved edits back up, tested again on the same commit.
-    if (!saved && action==='check' && !input.draftRevision && target)
-      saved = p.rows(`select d.edits from pr_job_drafts d join tasks prior on prior.id=d.task join tasks now on now.id=?
-        join roots r on r.id=prior.root
-        where prior.id!=now.id and prior.owner=now.owner and prior.thread=now.thread and r.cancelled=0
-          and prior.state in ('completed','blocked','failed','interrupted') and json_array_length(d.edits)>0
-          and d.repository=? and d.target=? and d.branch=? and d.revision=? and d.base_revision=?
-        order by d.rowid desc limit 1`,...draftScope)[0]
+    let saved: Row | undefined = p.rows('select edits from pr_job_drafts where task=? and repository=? and target=? and branch=? and revision=? and base_revision=?',...sourceScope)[0]
+    if (!saved && action==='check' && !input.draftRevision)
+      saved = earlierDraft(p,draftTask,{repository:repo.toLowerCase(),target:target?.url ?? '',branch:ref,revision:input.revision,baseRevision:draftBase})
     if (!saved) throw new KitError('stale','This job has no staged edits for that branch and revision'+
       (syncBase ? ' and baseRevision.' : '.')+' Inspect it before preparing new edits.')
     if (input.draftRevision) sourceDraft = {scope:sourceScope,edits:saved.edits}
@@ -530,6 +514,8 @@ export async function pullRequest(
     text: '',
     checks: [] as string[],
     draftSaved: false,
+    path: undefined as string | undefined,
+    nextOffset: undefined as number | undefined,
   }
   const round = c.care && p.rows(`select r.strategy,q.path,q.inspected_head from watch_repair_rounds r
     left join watch_scope_reviews q on r.task=q.task where r.task=?`,c.care.task)[0]
@@ -551,6 +537,7 @@ export async function pullRequest(
       currentPR ? targetRevision(currentPR.base.ref).catch(() => undefined) : undefined,
     ])
     result.text = file.text
+    result.nextOffset = file.next ?? undefined
     result.baseRevision = currentTarget
     if (currentPR && currentPR.state !== 'open')
       result.checks.push(`This pull request is already ${currentPR.merged ? 'merged' : 'closed'}, so it can only be read.`)
@@ -769,6 +756,8 @@ export async function pullRequest(
         const text = scrub(body)
         const end = Math.min(offset+7000,text.length)
         if (offset>text.length) throw new KitError('failed','The offset exceeds the conflict file.')
+        result.path = path
+        result.nextOffset = end<text.length ? end : undefined
         result.text = 'Unresolved files: '+JSON.stringify(conflicts)+'\n'+blocked+path+' at offset '+offset+
           (end<text.length ? ' · next offset '+end : '')+'\n'+text.slice(offset,end)
         await verifyCurrentPull()
@@ -1122,8 +1111,7 @@ export async function pullRequest(
   } catch (e) {
     signal.throwIfAborted()
     if (e instanceof KitError) {
-      if (result.draftSaved) e.message += ' Staged edits are saved for this job. Use reuseDraft with the same revision'+
-        (syncBase ? ' and baseRevision.' : '.')
+      if (result.draftSaved) e.message += savedDraftHint(syncBase)
       throw e
     }
     throw new KitError(

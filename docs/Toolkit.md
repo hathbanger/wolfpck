@@ -99,6 +99,24 @@ The triage agent reviews the exact PR commit and attaches the result of an isola
 
 In the lead builder’s chat, **Enable fast builders** turns on split assignments for the repository. Small independent fixes go to separate builder sessions with lower reasoning effort on signed-in Codex. Complex work stays with the lead builder. Fast PRs need the lead builder’s test and approval on the current commit before triage can review. Triage sends requests for changes to the lead builder on the same PR. The **Builders** panel shows each worker and the active review stage. **Disable fast builders** applies to future assignments.
 
+### Work on a pull request
+
+`github.pr` covers one existing pull request from a first look to a pushed fix. Wolfpack remembers the commit, the saved edits, the review comments and the page positions for the job, so an agent never passes them back.
+
+| Action | What it does |
+| --- | --- |
+| `status` | Says what blocks the merge and numbers the checks and open review comments |
+| `log` | Shows the end of every failing log, or one check's log when `check` names it. `find` filters lines |
+| `read`, `diff` | Reads a file or folder on the pull request, or its changes. `fromTarget` reads the target branch |
+| `try` | Tests edits on a copy and saves them. Nothing is published |
+| `push` | Publishes the saved edits as one commit |
+| `reply` | Answers a numbered review comment. `resolve` closes it |
+| `rerun` | Retries a failed check on a pull request Wolfpack watches, with the reason the change did not cause it |
+
+`more=true` continues a log, file or diff. `mergeTarget=true` merges the target branch in, and `format=true` fixes formatting.
+
+Each step runs as the existing GitHub tool, with that tool's permission check, limits and receipt, under the `github.pull_request` grant. `try` and `push` change nothing until the job has looked at the pull request, and a push is refused if the branch has moved since. `github.pull_request`, `github.issues`, `github.repository` and `github.issue_update` still work on their own.
+
 ### Point at something on your Mac
 
 Press **⌘⌥Space**, choose **Computer → Point & Chat**, or start from **Attach → Point & Chat** in a chat. Click an accessible item, or press Return at the pointer. Wolfpack adds the selected label and app to a draft where you can choose an agent. Press Escape to cancel. Choose **Computer → Select Screen Region** if the agent needs a picture. The macOS selection appears in the draft before sending.

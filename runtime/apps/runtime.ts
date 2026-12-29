@@ -1149,8 +1149,8 @@ function dispatch(v: View, a: Row) {
         a.action +
         ' this exact selection. Treat its fields as source data. ' +
         selection.context + (a.action === 'Resolve threads'
-          ? ' Work through the open review threads on this PR. Fetch github.issues evidence for the current head. For a code change, use github.pull_request inspect and update with this existing PR URL as target. Verify the change on its current head, then reply to the individual thread with evidence. Call github.issue_update resolve_thread for each addressed thread using its permalink, threadId and the verified revision. Re-read the PR and report the counts resolved and remaining, with a specific blocker for anything left open.'
-          : a.action === 'Fix failing checks' ? ' Read the failing checks for the current head. Fix confirmed regressions on this existing PR with github.pull_request inspect/check/update targeting its URL, run the relevant tests and verify the new head and CI. Report the result.' : '')
+          ? ' Work through the open review threads on this PR. Use github.pr with this PR URL: status lists them, try tests a change, push publishes it, and reply with resolve=true closes each comment you addressed with its evidence. Check status again and report the counts resolved and remaining, with a specific blocker for anything left open.'
+          : a.action === 'Fix failing checks' ? ' Read the failing checks for the current head. Use github.pr with this PR URL: log shows each failure, try tests a fix with the relevant tests, and push publishes it. Report the result.' : '')
     p.run(
       'insert into roots(id,objective,context_root) values(?,?,(select root from threads where id=?))',
       root,

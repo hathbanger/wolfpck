@@ -12,8 +12,9 @@ import { resumeStopped } from '../run-stops.ts'
 import { noteInspection, refuseCommandWhileHeld } from '../unknown-writes.ts'
 import { commandHint, commandInput } from './command-input.ts'
 import { refreshMounts } from './mount-identity.ts'
-import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot } from './invocation.ts'
-import { executionTool, prAction } from './contracts.ts'
+import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot, recordRefusedCall } from './invocation.ts'
+import { executionTool, prAction, prTool } from './contracts.ts'
+import { runPrTool } from './pr-tool.ts'
 import { toolHandler } from './handlers/index.ts'
 import { requestedReadOnlyScope,strictestReadOnlyScope } from '../read-only.ts'
 import { nativeXHandoffIntent,requestsNativeX } from '../x-dm-intent.ts'
@@ -750,10 +751,9 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
     throw new KitError('denied', c.leadLimit && prInterfaceAllowed(withoutLimit(c), t) ? leadLimitText(c.leadLimit) : t+' is unavailable in this assignment.','context',undefined,
       {code:c.leadLimit && prInterfaceAllowed(withoutLimit(c), t) ? 'lead_limit' : 'job_scope'})
   const action = prAction(t)
-  if (action) {
-    t = executionTool(t)
-    if (input) input = { ...input, action }
-  }
+  if (action && input) input = { ...input, action }
+  else if (t === prTool) input = undefined
+  t = executionTool(t)
   if (c.authenticatedIssue && !publicIssueHandoffAllowed(p,c.authenticatedIssue.child))
     throw new KitError('denied','The issue handoff scope is no longer authorized.','grant')
   if (!isCoreTool(t) && !extensionEnabledFor(p,t.split('.',1)[0]))
@@ -1300,6 +1300,7 @@ export async function checkAction(
         status: 'needs_input',
         reason: describeInputError(schema,parsed.error) + (id === 'team.consult' ? consultInputHint(c, parsed.error) : commandHint(id, parsed.error)),
       }
+    if (interfaceTool === prTool) return {status:'available',reason:'Each action is checked again when it runs.'}
     const action = prAction(interfaceTool)
     const input: Row = action ? { ...parsed.data, action } : parsed.data
     checkHostAction(c,id,input)
@@ -1462,6 +1463,23 @@ export function requireDesktopProof(p:Pack,c:Principal,table:'kit_chrome_receipt
 
 export type { InvokeState } from './invocation.ts'
 
+async function callPrTool(p: Pack, c: Principal, input: unknown, parent?: AbortSignal, provider?: RepositoryProvider) {
+  let refused: KitError | undefined
+  const allowed = () => {
+    try { access(p,c,prTool) }
+    catch (error) {
+      if (error instanceof KitError) refused = error
+      throw error
+    }
+  }
+  const result = await runPrTool(p,c,input,allowed,(tool,args)=>invoke(p,c,tool,args,parent,undefined,false,undefined,provider))
+  // The switch and the record of a refusal belong to the tool that holds the permission.
+  if (refused) recordRefusedCall(p,c,executionTool(prTool),result,refused.reason ?? 'permission',refused.refusal)
+  else if (result.outcome !== 'ok' && !p.rows('select 1 from kit_activity where id=?',result.id).length)
+    recordRefusedCall(p,c,prTool,result,'input')
+  return result
+}
+
 export async function invoke(
   p: Pack,
   c: Principal,
@@ -1477,6 +1495,7 @@ export async function invoke(
   const waiting = AbortSignal.any([abort.signal, ...(parent ? [parent] : [])])
   const allowance = jobToolAllowance(p,c.root)
   const interfaceTool = toolId(id)
+  if (interfaceTool === prTool) return callPrTool(p,c,input,parent,repositoryProvider)
   const inv = beginInvocation({ p, c, tool: executionTool(interfaceTool), interfaceTool, input, signal: waiting, token, originalVaultFormat, librarianPreparation, repositoryProvider }, allowance)
   const { key, tool: t, result } = inv
   try {
@@ -1790,7 +1809,7 @@ export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<an
   if (action === 'toolkitAccess') {
     const resource = String(a.resource),
       yes = z.boolean().parse(a.enabled)
-    if (prAction(resource)) throw Error('Manage access to these PR interfaces through the github.pull_request grant.')
+    if (prAction(resource) || resource === prTool) throw Error('Manage access to these PR interfaces through the github.pull_request grant.')
     if (a.member) {
       active(p, a.member)
       if (!isCoreTool(resource) && !extensionTool(resource))

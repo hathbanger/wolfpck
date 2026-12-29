@@ -96,7 +96,15 @@ export function jobLogPage(raw: string, { find, offset }: { find?: string; offse
   const wanted = find?.toLowerCase()
   const numbered = lines.map((line, index) => ({ line, number: index + 1 }))
   const matches = wanted ? numbered.filter(({ line }) => line.toLowerCase().includes(wanted)) : numbered
-  const start = offset ?? (wanted ? 0 : Math.max(0, matches.length - 60))
+  // Cleanup follows the failure, so a first page ends just after the last error and holds as much before it as fits.
+  const error = lines.findLastIndex((line) => line.startsWith('##[error]'))
+  const last = error < 0 ? matches.length : Math.min(matches.length, error + 5)
+  let first = last
+  for (let room = pageCharacters; first > Math.max(0, last - 60); first--) {
+    room -= matches[first - 1]?.line.length + String(first).length + 3
+    if (room < 0) break
+  }
+  const start = offset ?? (wanted ? 0 : first)
   const page: string[] = []
   let size = 0
   for (const { line, number } of matches.slice(start, start + pageLines)) {

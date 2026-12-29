@@ -35,7 +35,7 @@ const scopedSpecs = new Map(
 )
 export const toolFind = 'tools.find', toolCall = 'tools.call'
 // Native chats register tool schemas when a provider thread starts.
-export const toolSurface = 'discovery-7'
+export const toolSurface = 'discovery-8'
 export const toolFindInput = z.strictObject({
   query: z.string().trim().max(300).optional().describe('What you need to do, in plain words. Leave out to list every tool on this turn.'),
   tools: z.array(z.string().max(80)).max(8).optional().describe('Exact tool ids to return with full inputs.'),
@@ -53,7 +53,7 @@ const metaSpecs = [
   { type: 'function', name: 'pack_tools_call', description: metaDescriptions[toolCall], inputSchema: modelSchema(z.toJSONSchema(toolCallInput)) },
 ]
 export const coreTools = new Set<string>([
-  'github.issues', 'github.pr_inspect', 'github.repository', 'github.issue_update', 'github.watch',
+  'github.issues', 'github.pr', 'github.repository', 'github.issue_update', 'github.watch',
   'computer.run', 'computer.terminal', 'workspace.edit', 'desktop.verify',
   'source.read', 'code.inspect', 'knowledge.search', 'project.context', 'assignment.brief',
   'toolkit.list', 'toolkit.check', 'team.consult', 'team.ask_owner', 'team.leave_message',
@@ -71,7 +71,7 @@ export function directTools(ids: readonly string[]) {
   if (ids.length <= directLimit) return new Set(ids)
   return new Set(ids.filter(id => coreTools.has(id) || contextTools.has(id) || scopedSpecs.has(id as any) || extensionDirect(id) || id.startsWith('council.')).concat(toolFind, toolCall))
 }
-const discoveryOnly = new Set(['pack_github_pull_request', 'pack_github_pr_check', 'pack_github_pr_open', 'pack_github_pr_update', 'pack_team_access', 'pack_team_den', 'pack_team_hire', 'pack_people_lookup', 'pack_people_suggest', 'pack_people_remember', 'pack_people_invite', 'pack_work_artifact_publish', 'pack_work_artifact_read'])
+const discoveryOnly = new Set(['pack_github_pull_request', 'pack_github_pr_inspect', 'pack_github_pr_check', 'pack_github_pr_open', 'pack_github_pr_update', 'pack_team_access', 'pack_team_den', 'pack_team_hire', 'pack_people_lookup', 'pack_people_suggest', 'pack_people_remember', 'pack_people_invite', 'pack_work_artifact_publish', 'pack_work_artifact_read'])
 export const catalogTools = specs.filter(tool => ![...scopedSpecs.values()].includes(tool) && !discoveryOnly.has(tool.name))
 export const dynamicTools = [...catalogTools.filter(tool => directTools(Object.keys(catalog)).has(registered(tool.name))).map(withFormats), ...metaSpecs]
 type SessionTool = {

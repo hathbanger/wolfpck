@@ -161,7 +161,7 @@ async function callTool(p: Pack, c: Principal, input: unknown, signal: AbortSign
     c.guard()
     const unavailable = unavailableTool(p,c,name,packTools(p, true))
     const refused = receipt(unavailable.outcome, unavailable.id + ' is not available on this turn. ' + unavailable.detail, shown(unavailable))
-    if (unavailable.reason !== 'unknown') recordRefusedCall(p, c, toolId(unavailable.id), refused, unavailable.reason, unavailable.refusal)
+    if (unavailable.reason !== 'unknown') recordRefusedCall(p, c, executionTool(toolId(unavailable.id)), refused, unavailable.reason, unavailable.refusal)
     return refused
   }
   const id = target[0] as ToolId

@@ -9,6 +9,7 @@ import { messagingTools } from './tools/messaging.ts'
 import { peopleTools } from './tools/people.ts'
 import { workspaceTools } from './tools/workspace.ts'
 import { computerTools } from './tools/computer.ts'
+import { prTools } from './tools/pr.ts'
 import { githubTools, prAction, prVariants, type PrVariant } from './tools/github.ts'
 export { prAction } from './tools/github.ts'
 import { chatTools } from './tools/chat.ts'
@@ -46,6 +47,7 @@ export const catalog = {
   ...computerTools,
   ...githubTools,
   ...prVariants,
+  ...prTools,
   ...chatTools,
   ...workTools,
   ...integrationsTools,
@@ -59,9 +61,11 @@ export const catalog = {
 export type CoreToolId = keyof typeof catalog
 export type ExtensionToolId = string & { readonly __extensionTool: true }
 export type ToolId = CoreToolId | ExtensionToolId
-export type ExecutionToolId = Exclude<ToolId, PrVariant>
+/** Its actions run as the tools they stand for, so it shares their grant and has no receipt of its own. */
+export const prTool = 'github.pr'
+export type ExecutionToolId = Exclude<ToolId, PrVariant | typeof prTool>
 export function executionTool(id: ToolId): ExecutionToolId {
-  return prAction(id) ? 'github.pull_request' : id as ExecutionToolId
+  return prAction(id) || id === prTool ? 'github.pull_request' : id as ExecutionToolId
 }
 setCoreTools(() => new Set(Object.keys(catalog)))
 export function isCoreTool(id: string): id is CoreToolId {
@@ -94,7 +98,7 @@ export function toolSpec(id: ToolId): ToolSpec {
 }
 export function packTools(p: import('../store.ts').Pack, includePrVariants = false): [ToolId, ToolSpec][] {
   return [
-    ...Object.entries(catalog).filter(([id]) => includePrVariants || !prAction(id)).map(([id, d]) => [id as ToolId, d as ToolSpec] as [ToolId, ToolSpec]),
+    ...Object.entries(catalog).filter(([id]) => includePrVariants || executionTool(id as ToolId) === id).map(([id, d]) => [id as ToolId, d as ToolSpec] as [ToolId, ToolSpec]),
     ...extensionToolIds(p).map(id => [id as ToolId, toolSpec(id as ToolId)] as [ToolId, ToolSpec]),
   ]
 }

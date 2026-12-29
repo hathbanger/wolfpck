@@ -43,7 +43,8 @@ export function checkEvidence(pr: Row) {
   const rollup = commit.statusCheckRollup,
     contexts = rollup?.contexts
   return summarizeChecks(contexts?.nodes ?? [],rollup?.state,
-    !Array.isArray(contexts?.nodes) || contexts.pageInfo?.hasNextPage !== false)
+    // GitHub answers null, rather than an empty list, for a commit no check has reported on.
+    rollup !== null && (!Array.isArray(contexts?.nodes) || contexts.pageInfo?.hasNextPage !== false))
 }
 
 export function failedCheck(state: string) {

@@ -350,6 +350,8 @@ export const githubTools = {
       text: str,
       checks: z.array(str),
       draftSaved: z.boolean().optional(),
+      path: str.optional(),
+      nextOffset: z.number().optional(),
       babysitting: z
         .discriminatedUnion('care', [
           z.object({ care: z.literal(true), id: z.uuid(), url: str }),

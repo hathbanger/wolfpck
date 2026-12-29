@@ -41,6 +41,7 @@ export const toolLabels: Record<string, string> = {
   'github.watch': 'Watch GitHub issues and pull requests',
   'github.issues': 'Read GitHub issues',
   'github.pull_request': 'Prepare and open pull requests',
+  'github.pr': 'Work on a pull request',
   'code.inspect': 'Inspect code',
   'docs.lookup': 'Look up documentation',
   'memory.search': 'Browse memory',
