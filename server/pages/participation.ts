@@ -78,6 +78,7 @@ export const participationStyles = `
 #wp-transcript strong{display:block;color:var(--muted);font-size:13px;margin-bottom:4px}
 #wp-composer:not([hidden]){display:flex;gap:10px;align-items:flex-end;margin:12px 0}
 #wp-composer textarea{flex:1;min-width:0;resize:vertical}#wp-composer button{color:white;background:#235ea2}
+#wp-composer button:disabled{background:#374f6a;cursor:wait}
 #wp-tools summary{cursor:pointer;font-weight:600}#wp-tools form:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:12px 0}
 #wp-tools label{font-size:15px;display:grid;gap:6px;min-width:0}#wp-tools input,#wp-tools textarea{font:inherit;background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0;width:100%;box-sizing:border-box}
 #wp-tools p,#wp-tools a,#wp-tools code{overflow-wrap:anywhere}#wp-tools button,#wp-follow button{margin:4px 6px 6px 0;font-size:15px}
@@ -90,7 +91,11 @@ export const participationStyles = `
 export const participationScript = `
 (()=>{
   const byId=id=>document.getElementById('wp-'+id)
-  const form=byId('composer'), input=form.querySelector('textarea'), status=byId('status')
+  const form=byId('composer'), input=form.querySelector('textarea'), submit=form.querySelector('button'), status=byId('status')
+  const setSending=sending=>{
+    input.disabled=submit.disabled=sending
+    submit.textContent=sending?'Sending…':'Send'
+  }
   const transcript=byId('transcript'), close=byId('close')
   const choices=[...document.querySelectorAll('.wp-option')]
   let busy=false, state, pending, timer
@@ -280,7 +285,7 @@ export const participationScript = `
     if(busy) return
     busy=true
     const asking=operation.action==='ask'
-    if(asking){ input.disabled=true; form.querySelector('button').disabled=true; status.textContent='Waiting for a reply…' }
+    if(asking){ setSending(true); status.textContent='Waiting for a reply…' }
     try{
       const response=await fetch(location.pathname+'/interact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(operation)})
       if(response.status===403 || response.status===404){
@@ -299,7 +304,7 @@ export const participationScript = `
         choices.forEach(button=>button.disabled=true)
         if(close) close.hidden=true
         byId('login').hidden=response.status!==403
-        status.textContent=response.status===403?'':'This page is unavailable.'
+        status.textContent=response.status===403?(asking?'Sign in again to send your question.':''):'This page is unavailable.'
         return
       }
       if(!response.ok) throw Object.assign(Error(),{refused:response.status<500})
@@ -317,7 +322,7 @@ export const participationScript = `
       status.textContent=asking?'Couldn’t load the reply. Try sending again.':'Couldn’t update. Refresh to check the latest result.'
     }finally{
       busy=false
-      if(asking){ input.disabled=false; form.querySelector('button').disabled=false; input.focus() }
+      if(asking){ setSending(false); input.focus() }
     }
   }
   form.addEventListener('submit',e=>{
