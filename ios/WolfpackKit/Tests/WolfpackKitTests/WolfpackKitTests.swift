@@ -494,6 +494,8 @@ final class WolfpackKitTests: XCTestCase {
             if args["rev"] as? Double == 7 { return (200, self.json(["result": ["unchanged": true, "rev": 7]])) }
             return (200, self.json(["result": [
                 "rev": 7,
+                "sectionVersion": "one",
+                "pack": ["id": "p1", "name": "Atlas"],
                 "agents": [["id": "a1", "name": "Tally", "role": "Lead", "portrait_index": 3, "color": NSNull()]],
                 "threads": [["id": "t1", "owner": "a1", "peer": NSNull(), "root": NSNull()]],
                 "events": [["id": "e1", "thread": "t1", "task": NSNull(), "author": "owner", "kind": "text", "body": ["text": "hi"], "at": 1797102179881, "hidden": 0]],
