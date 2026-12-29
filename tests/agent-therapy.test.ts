@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import {
   applyProposal, captureIncident, checkWatches, closeSession, detectFlags, extractJson, openSession, roleDiff, roleVersions, rollbackRole,
-  saveCase, sessionDetail, setTherapySettings, submitProposal, therapyBoard, therapyCommand, therapyFlagNote, therapyTurn,
+  saveCase, sendBehaviorChange, sessionDetail, setTherapySettings, submitProposal, therapyBoard, therapyCommand, therapyFlagNote, therapyTurn,
   type Ask,
 } from '../runtime/agent-therapy.ts'
 import { ceremonyFor, interviewState } from '../runtime/agent-interview.ts'
@@ -18,6 +18,7 @@ import { sessionAllows } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke, setTherapyAsk } from '../runtime/toolkit/host.ts'
 import { catalogTools, sessionDynamicTools } from '../runtime/toolkit/native-wire.ts'
 import { Pack } from '../runtime/store.ts'
+import { namedAgents } from '../ui/behavior-change.ts'
 import { rehearsalCallout } from '../ui/therapy-rehearsal.ts'
 
 const binding = { provider: 'openai' as const, model: 'execution-fixture' }
@@ -650,7 +651,7 @@ test('notebook edits reach the owner as a diff and never reach the Alpha', async
 })
 
 test('native therapy commands require an admin, including the notebook projections', () => {
-  for (const action of ['therapyList', 'therapySession', 'therapyTurn', 'therapySubmit', 'therapyApply', 'therapyVersions', 'therapyRollback'])
+  for (const action of ['therapyList', 'therapySend', 'therapySession', 'therapyTurn', 'therapySubmit', 'therapyApply', 'therapyVersions', 'therapyRollback'])
     assert.equal(roleFor(action), 'admin', action)
 })
 
@@ -751,4 +752,64 @@ test('a simulated-denial case is judged on real runs where that tool was denied'
   const runs = sessionDetail(p, session).watch!.runs as { pass: boolean; failures: string[] }[]
   assert.equal(runs.length, 1, 'a run without that denial is not judged by the denial case')
   assert.deepEqual(runs[0].failures, ['called team.ask_owner'])
+})
+
+const filingFix = (fields: Record<string, unknown> = {}) => answer({
+  reply: 'I will file every report.', cause: 'instructions', role: alwaysFile,
+  profile: { ownership: 'File issues.', dayToDay: 'File every report.' }, expect: fileCase, ...fields,
+})
+
+test('a message picks the agents it names, as whole words', () => {
+  const agents = [{ id: '1', name: 'Dibs' }, { id: '2', name: 'Tally' }, { id: '3', name: 'Al' }, { id: '4', name: 'C++ Bot' }]
+  assert.deepEqual(namedAgents('dibs and Tally’s handoffs should always be short', agents), ['1', '2'])
+  assert.deepEqual(namedAgents('Tell C++ Bot to stop', agents), ['4'])
+  assert.deepEqual(namedAgents('Everyone be brief', agents), [])
+})
+
+test('a behavior change goes only to the chosen agent, on its related run, and the owner can apply the fix', async () => {
+  const { p, alpha, dibs, dibsThread, incident } = setup()
+  const { task } = incident('Make this card 10x. Screenshot attached.')
+  p.message(dibsThread, 'What is the weather?')
+  const model = fakeModel([filingFix()])
+  const message = 'Dibs should file the issue whenever I send a screenshot.'
+  const sent = await therapyCommand(p, 'therapySend', { member: dibs, message }, {} as never, () => model.ask) as Awaited<ReturnType<typeof sendBehaviorChange>>
+  assert.equal(sent.name, 'Dibs')
+  assert.equal(sent.proposal?.passed, true)
+  const detail = sessionDetail(p, sent.session)
+  assert.deepEqual(detail.incident.runs.map((r: { task: string }) => r.task), [task], 'the unrelated run is left out')
+  assert.ok(detail.transcript[0].text.startsWith(message))
+  assert.equal(p.one('select count(*) n from therapy_sessions where member=?', alpha).n, 0, 'nobody else receives it')
+  assert.equal(String(p.one('select role from agents where id=?', dibs).role), draftOnly, 'sending changes nothing')
+
+  const again = await sendBehaviorChange(p, { member: dibs, message }, noAsk)
+  assert.deepEqual([again.session, again.reply], [sent.session, sent.reply], 'a repeat returns the saved reply')
+  applyProposal(p, { actor: 'owner' }, { session: sent.session, proposal: sent.proposal!.id })
+  assert.equal(String(p.one('select role from agents where id=?', dibs).role), alwaysFile)
+})
+
+test('a behavior change with no related run is rehearsed on the request the agent suggests', async () => {
+  const { p, dibs } = setup()
+  const model = fakeModel([filingFix({ alternatePrompt: 'Make this button bigger.' })])
+  const sent = await sendBehaviorChange(p, { member: dibs, message: 'File reports without asking me first.' }, model.ask)
+  assert.equal(sent.proposal?.passed, true)
+  applyProposal(p, { actor: 'owner' }, { session: sent.session, proposal: sent.proposal!.id })
+  assert.equal(sessionDetail(p, sent.session).cases[0].prompt, 'Make this button bigger.', 'the rehearsed request is the saved case')
+})
+
+test('a failed send can be retried, a second send waits its turn, and changed settings start a new session', async () => {
+  const { p, dibs } = setup()
+  const input = { member: dibs, message: 'File reports without asking me first.' }
+  await assert.rejects(sendBehaviorChange(p, input, async () => { throw Error('provider offline') }), /provider offline/)
+  let release = (_: string) => {}
+  const first = sendBehaviorChange(p, input, () => new Promise(resolve => { release = resolve }))
+  await assert.rejects(sendBehaviorChange(p, input, noAsk), /still answering/)
+  release(answer({ reply: 'What about duplicates?' }))
+  const replied = await first
+  assert.equal(p.one('select count(*) n from therapy_sessions').n, 1, 'the retry uses the same session')
+  assert.deepEqual(sessionDetail(p, replied.session).transcript.map(m => m.speaker), ['therapist', 'agent'], 'the failed attempt left no message')
+  p.run('update agents set role=? where id=?', 'A new role.', dibs)
+  const next = await sendBehaviorChange(p, input, fakeModel([answer({ reply: 'Understood.' })]).ask)
+  assert.notEqual(next.session, replied.session)
+  assert.equal(sessionDetail(p, replied.session).state, 'closed')
+  await assert.rejects(sendBehaviorChange(p, { ...input, member: 'Nobody' }, noAsk), /not an active agent/)
 })

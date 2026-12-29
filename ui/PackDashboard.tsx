@@ -4,6 +4,7 @@ import {
   CircleDashed, Clock3, Command, GitMerge, Layers3, Radio, Signal, UsersRound,
 } from 'lucide-react'
 import { api, type Row } from './cards'
+import { BehaviorChange } from './BehaviorChange'
 import { Face } from './Chrome'
 import { EvidenceLink } from './EvidenceLink'
 import { PackIcon } from './PackIcon'
@@ -307,7 +308,10 @@ export function PackDashboard({ pack, info, agents, network, go, chat }: {
         <>
           <section className="dash-card" aria-label="Team workload">
             <header><div><UsersRound size={16} /><h3>Team workload</h3></div>
-              <button type="button" onClick={() => go('Tasks')}>Open tasks <ArrowUpRight size={13} /></button>
+              <div>
+                {agents.length > 0 && <BehaviorChange pack={pack} agents={agents} />}
+                <button type="button" onClick={() => go('Tasks')}>Open tasks <ArrowUpRight size={13} /></button>
+              </div>
             </header>
             {capacityHiring?.alpha && <div className="dash-hiring-policy">
               <div><strong>Automatic recruitment</strong><small>{capacityHiring.alpha.name} can add one specialist for a verified sustained shortage when enabled.</small></div>

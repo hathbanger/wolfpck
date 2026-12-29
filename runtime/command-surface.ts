@@ -304,6 +304,7 @@ export const commands = {
   therapyOpen: { surface: 'runtime', role: 'admin' },
   therapyReject: { surface: 'runtime', role: 'admin' },
   therapyRollback: { surface: 'runtime', role: 'admin' },
+  therapySend: { surface: 'runtime', role: 'admin' },
   therapySession: { surface: 'runtime', role: 'admin' },
   therapySettings: { surface: 'runtime', role: 'admin' },
   therapySubmit: { surface: 'runtime', role: 'admin' },

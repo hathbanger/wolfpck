@@ -265,6 +265,7 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case therapyOpen
     case therapyReject
     case therapyRollback
+    case therapySend
     case therapySession
     case therapySettings
     case therapySubmit

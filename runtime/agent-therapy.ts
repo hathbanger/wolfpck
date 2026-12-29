@@ -335,6 +335,10 @@ export function latestProposal(p: Pack, id: string) {
 }
 
 const caseKey = (c: { prompt: string; expect: Expectation }) => JSON.stringify([c.prompt.slice(0, 2000), c.expect])
+const draftPrompt = (cases: unknown) => {
+  const first = (JSON.parse(String(cases ?? '[]')) as string[])[0]
+  return first ? String(JSON.parse(first)[0]) : ''
+}
 const unrehearsed = (p: Pack, member: string, rehearsed: string[]) => memberCases(p, member).filter(c => !rehearsed.includes(caseKey(c)))
 
 export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: string; message: string }, ask: Ask, now = Date.now()) {
@@ -361,8 +365,13 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
     conversation: transcript(p, String(s.id)).slice(-24),
   })
   let answer: z.infer<typeof answerSchema> | undefined
-  for (let attempt = 0; attempt < 3 && !answer; attempt++)
-    answer = parseJson(answerSchema, await ask(therapySystem, prompt, 'therapy'))
+  try {
+    for (let attempt = 0; attempt < 3 && !answer; attempt++)
+      answer = parseJson(answerSchema, await ask(therapySystem, prompt, 'therapy'))
+  } catch (error) {
+    p.run('delete from therapy_messages where session=? and seq=?', s.id, seq)
+    throw error
+  }
   if (!answer) {
     p.run('delete from therapy_messages where session=? and seq=?', s.id, seq)
     return fail(`${member} returned an incomplete therapy reply three times. Send the message again.`)
@@ -385,8 +394,11 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
   if (role !== draft.role || memory !== draft.memory || profileChanged) {
     const cases = memberCases(p, member)
     const sessionCase = cases.find(c => c.session === s.id)
-    const incidentRequest = JSON.parse(String(s.incident)).runs?.[0]?.request
-    const earlier = p.rows('select expect from therapy_proposals where session=? and expect is not null order by created desc limit 1', s.id)[0]?.expect
+    const earlierRow = p.rows('select expect, cases from therapy_proposals where session=? and expect is not null order by created desc, rowid desc limit 1', s.id)[0]
+    const earlier = earlierRow?.expect
+    const alternate = typeof answer.alternatePrompt === 'string' ? scrub(answer.alternatePrompt).trim().slice(0, 2000) : ''
+    // With no matching run to replay, rehearse the request the agent suggested so the fix can still be tested.
+    const incidentRequest = JSON.parse(String(s.incident)).runs?.[0]?.request || alternate || draftPrompt(earlierRow?.cases)
     const draftExpect = proposedExpect?.success ? proposedExpect.data : earlier ? expectationSchema.parse(JSON.parse(String(earlier))) : undefined
     const draftCase = !sessionCase && draftExpect && incidentRequest
       ? [{ id: 'proposed', prompt: String(incidentRequest).slice(0, 2000), expect: draftExpect }] : []
@@ -395,7 +407,6 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
     const focus = draftCase[0] ?? sessionCase
     const baseline = { role: String(s.base_role), memory: String(s.base_memory), profile: baseProfile }
     const before: BaselineRehearsal | null = focus ? (await rehearse(p, member, baseline, [focus], ask))[0] : null
-    const alternate = typeof answer.alternatePrompt === 'string' ? scrub(answer.alternatePrompt).trim().slice(0, 2000) : ''
     if (focus && before?.pass && alternate && !all.some(c => c.prompt.trim() === alternate)) {
       const candidate = [{ id: 'alternate', prompt: alternate, expect: focus.expect }]
       const [oldPlan] = await rehearse(p, member, baseline, candidate, ask, 'therapy-rehearsal-alternate-baseline')
@@ -476,7 +487,7 @@ export function applyProposal(p: Pack, who: TherapyActor, input: { session: stri
     const version = p.run('insert into agent_role_versions(member,role,memory,profile,session,approved_by,reason,at) values(?,?,?,?,?,?,?,?)',
       member, proposal.role, proposal.memory, JSON.stringify(proposal.profile), s.id, approvedBy, proposal.reason ?? String(s.summary ?? 'therapy change'), now).lastInsertRowid
     const suggested = p.rows('select expect from therapy_proposals where id=?', proposal.id)[0]?.expect
-    const incidentRequest = JSON.parse(String(s.incident)).runs?.[0]?.request
+    const incidentRequest = JSON.parse(String(s.incident)).runs?.[0]?.request || draftPrompt(JSON.stringify(proposal.cases))
     if (suggested && incidentRequest && !p.rows('select 1 from therapy_cases where session=?', s.id).length)
       p.run('insert into therapy_cases values(?,?,?,?,?,?,NULL)', randomUUID(), member, s.id, String(incidentRequest).slice(0, 2000), String(suggested), now)
     p.run("update therapy_sessions set state='applied', closed=? where id=?", now, s.id)
@@ -709,7 +720,50 @@ export function defaultAsk(p: Pack, member: string, broker: Broker): Ask {
   return (system, prompt, slot) => askAgent(p, member, binding, system, prompt, broker, slot)
 }
 
+const commonWords = new Set(['about', 'after', 'again', 'agent', 'agents', 'always', 'before', 'could', 'doing', 'every', 'instead', 'never', 'please', 'should', 'their', 'there', 'these', 'thing', 'things', 'those', 'until', 'where', 'which', 'while', 'would'])
+
+/** The agent's recent runs that share a distinctive word with the message, closest first. */
+function relatedRuns(p: Pack, member: string, message: string) {
+  const names = new Set(p.rows('select name from active_agents').flatMap(row => words(String(row.name))))
+  const topic = new Set(words(message).filter(w => w.length >= 5 && !commonWords.has(w) && !names.has(w)))
+  return p.rows('select id, input from tasks where owner=? and parent is null order by rowid desc limit 40', member)
+    .map(row => ({ id: String(row.id), shared: new Set(words(String(row.input ?? '')).filter(w => topic.has(w))).size }))
+    .filter(run => run.shared > 0)
+    .sort((a, b) => b.shared - a.shared)
+    .slice(0, 3)
+    .map(run => run.id)
+}
+
+const behaviorFooter = 'The owner may have sent this to several agents. Change only what applies to you. If the request is clear, propose the smallest lasting fix now, with its regression check and an alternatePrompt.'
+const answering = new WeakMap<Pack, Set<string>>()
+
+/** Send one agent the owner's behavior request: continue its open session, or open one on the runs it concerns. */
+export async function sendBehaviorChange(p: Pack, input: { member: string; message: string }, ask: Ask, now = Date.now()) {
+  ensureTherapy(p)
+  const owner = { actor: 'owner' as const }
+  const agent = activeAgent(p, input.member)
+  const member = String(agent.id), name = String(agent.name)
+  const busy = answering.get(p) ?? new Set<string>()
+  answering.set(p, busy)
+  if (busy.has(member)) fail(`${name} is still answering your last message.`)
+  busy.add(member)
+  try {
+    const text = scrub(`${input.message}\n\n${behaviorFooter}`).slice(0, 3000)
+    const open = p.rows('select * from therapy_sessions where member=? and state in (select value from json_each(?))', member, JSON.stringify(liveStates))[0]
+    const stale = !!open && drifted(p, open)
+    if (stale) closeSession(p, owner, { session: String(open.id), reason: 'The agent’s settings changed, so a new session was opened.' }, now)
+    const live = open && !stale ? String(open.id) : undefined
+    const last = live ? transcript(p, live).slice(-2) : []
+    const repeated = last.length === 2 && last[0].speaker === 'therapist' && last[0].text === text && last[1].speaker === 'agent'
+    const id = live ?? openSession(p, owner, { member, tasks: relatedRuns(p, member, input.message), note: input.message }, now).session
+    const reply = repeated ? last[1].text : (await therapyTurn(p, owner, { session: id, message: text }, ask, now)).reply
+    const proposal = latestProposal(p, id)
+    return { member, name, session: id, reply, proposal: proposal ? { id: proposal.id, passed: proposal.passed } : null }
+  } finally { busy.delete(member) }
+}
+
 const commandInput = {
+  therapySend: z.object({ member: z.string().min(1).max(80), message: z.string().trim().min(10).max(1200) }),
   therapyOpen: z.object({ member: z.string().min(1).max(80), tasks: z.array(z.uuid()).max(5).optional(), flag: z.uuid().optional(), note: z.string().trim().min(10).max(1200) }),
   therapyTurn: z.object({ session: z.uuid(), message: z.string().trim().min(1).max(3000) }),
   therapyCase: z.object({ session: z.uuid(), prompt: z.string().trim().min(1).max(2000).optional(), expect: expectationSchema }),
@@ -724,7 +778,7 @@ const commandInput = {
   therapyList: z.object({ member: z.string().max(80).optional(), dismiss: z.array(z.uuid()).max(20).optional() }),
 }
 
-export const therapyCommands = ['therapyList', 'therapySession', 'therapyOpen', 'therapyTurn', 'therapyCase', 'therapyCaseRetire', 'therapySubmit', 'therapyApply',
+export const therapyCommands = ['therapyList', 'therapySend', 'therapySession', 'therapyOpen', 'therapyTurn', 'therapyCase', 'therapyCaseRetire', 'therapySubmit', 'therapyApply',
   'therapyReject', 'therapyClose', 'therapyVersions', 'therapyRollback', 'therapySettings'] as const
 
 export async function therapyCommand(p: Pack, action: string, a: unknown, broker: Broker, askFor: (member: string) => Ask = member => defaultAsk(p, member, broker)) {
@@ -740,6 +794,10 @@ export async function therapyCommand(p: Pack, action: string, a: unknown, broker
     }
     case 'therapySession': return sessionDetail(p, commandInput.therapySession.parse(a).session)
     case 'therapyOpen': return openSession(p, owner, commandInput.therapyOpen.parse(a))
+    case 'therapySend': {
+      const input = commandInput.therapySend.parse(a)
+      return sendBehaviorChange(p, input, askFor(String(activeAgent(p, input.member).id)))
+    }
     case 'therapyTurn': {
       const input = commandInput.therapyTurn.parse(a)
       return therapyTurn(p, owner, input, askFor(String(session(p, input.session).member)))

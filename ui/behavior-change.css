@@ -1,0 +1,47 @@
+.behavior-change .interview-content {
+  display: grid;
+  gap: 12px;
+}
+.behavior-change textarea {
+  width: 100%;
+  font: inherit;
+}
+.behavior-change small {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.behavior-agents {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.behavior-agents legend {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.behavior-agents label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.behavior-replies {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.behavior-replies > li {
+  display: grid;
+  gap: 6px;
+}
+.behavior-message,
+.behavior-replies p {
+  margin: 0;
+  white-space: pre-wrap;
+}
