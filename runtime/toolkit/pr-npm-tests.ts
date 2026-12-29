@@ -22,7 +22,7 @@ export async function withNpmDiskReserve<T>(directory:string,signal:AbortSignal,
   const inspect=async()=>{
     const disk=await fs.statfs(directory).catch(()=>null)
     if (disk && disk.bavail*disk.bsize<768*1024*1024)
-      space.abort(unavailable('The Mac is low on disk space. The isolated npm install was stopped before the runtime could run out of space. Free disk space and retry this check.'))
+      space.abort(unavailable('The Mac is low on disk space. The isolated package install was stopped before the runtime could run out of space. Free disk space and retry this check.'))
   }
   await inspect()
   const combined=AbortSignal.any([signal,space.signal])

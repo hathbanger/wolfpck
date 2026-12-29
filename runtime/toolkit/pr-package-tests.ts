@@ -9,11 +9,13 @@ import { userInfo } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parse } from 'yaml'
 import { KitError, scrub } from './contracts.ts'
+import { withNpmDiskReserve, type TrustedPackageLock } from './pr-npm-tests.ts'
 import { confinedBytes, safeJson } from './sources.ts'
 import type { BuildOutput } from '../issue-builder-view.ts'
 
 const unavailable = (detail: string) => new KitError('setup_required', detail)
 const packageName = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
+const suiteFile = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const importerPath = /^(?:[a-zA-Z0-9_@-][\w.@-]*\/)*[a-zA-Z0-9_@-][\w.@-]*$/
 
 // pnpm resolves file: from the importer. Stage only files from the disposable
@@ -77,26 +79,20 @@ async function packageSuite(root: string, path: string) {
 export async function packageSuitePaths(root: string, paths: string[]) {
   const selected: string[] = []
   for (const path of paths)
-    if (/\.[cm]?[jt]s$/.test(path) && (await packageSuite(root, path)))
+    if (suiteFile.test(path) && (await packageSuite(root, path)))
       selected.push(path)
   return selected
 }
 
-export async function runPackageSuites(
+// Install the trusted lock into a staged tree. Neither the checkout's scripts nor its package configuration run.
+async function stageWorkspace(
   root: string,
-  paths: string[],
+  stage: string,
   signal: AbortSignal,
-  trustedLock: (oid: string) => Promise<boolean>,
-  record?: (path: string, outcome: string) => void,
+  trustedLock: TrustedPackageLock,
   output?: BuildOutput,
 ) {
-  const cases = []
-  for (const path of paths) {
-    if (!/\.[cm]?[jt]s$/.test(path)) continue
-    const suite = await packageSuite(root, path)
-    if (suite) cases.push({ path, ...suite })
-  }
-  if (!cases.length) return []
+  const phase = { preparing: true }
   const manifest = await safeJson(root, join(root, 'package.json'), 1024 * 1024)
   const version = /^pnpm@(9\.\d+\.\d+)(?:\+sha(?:224|512)\.[0-9a-f]+)?$/.exec(
     manifest.packageManager ?? '',
@@ -105,227 +101,223 @@ export async function runPackageSuites(
     throw unavailable(
       'This package suite needs a supported pinned pnpm 9 installation.',
     )
-  const stage = await fs.mkdtemp(join(dirname(root), 'suite-'))
-  const cleanup = () => fs.rm(stage, { recursive: true, force: true })
-  let preparing = true
-  try {
-    const { bytes } = await confinedBytes(
+  const { bytes } = await confinedBytes(
+    root,
+    join(root, 'pnpm-lock.yaml'),
+    8 * 1024 * 1024,
+  )
+  const oid = createHash('sha1')
+    .update('blob ' + bytes.length + '\0')
+    .update(bytes)
+    .digest('hex')
+  if (!(await trustedLock(oid)))
+    throw unavailable(
+      'The PR dependency lock differs from its trusted base. Verify the changed dependencies separately.',
+    )
+  const lock = parse(bytes.toString())
+  if (lock.lockfileVersion !== '9.0' || !lock.importers)
+    throw unavailable('This pnpm lockfile cannot prepare the package suite.')
+  const node = await fs.realpath(process.execPath)
+  // The service HOME is the Wolfpack profile. The user's Corepack cache and pnpm store belong to the OS account.
+  const manager = await fs
+    .realpath(
+      join(userInfo().homedir, '.cache/node/corepack/v1/pnpm', version),
+    )
+    .catch(() => null)
+  const store = await fs
+    .realpath(join(userInfo().homedir, 'Library/pnpm/store/v3'))
+    .catch(() => null)
+  if (!manager)
+    throw unavailable('The pinned pnpm version is missing on this Mac.')
+  // Only the host's download step writes here. Builds and tests cannot read or write it.
+  const cache = join(userInfo().homedir, 'Library/Caches/wolfpack/pnpm-store/v3')
+  await fs.mkdir(cache, { recursive: true, mode: 0o700 })
+  const fetchedStore = await fs.realpath(cache)
+  const installer = join(stage, 'install'),
+    home = join(stage, 'home'),
+    bin = join(home, 'bin')
+  await fs.mkdir(installer)
+  await fs.mkdir(bin, { recursive: true })
+  await fs.symlink(node, join(bin, 'node'))
+  const managerCli = join(manager, 'bin/pnpm.cjs')
+  await fs.symlink(managerCli, join(bin, 'pnpm'))
+  const importers = Object.keys(lock.importers)
+  // Generate data-only manifests; installation never loads checkout configuration, hooks or scripts.
+  for (const id of importers) {
+    if (id !== '.' && !importerPath.test(id))
+      throw unavailable('Invalid pnpm workspace directory.')
+    const original = await safeJson(
       root,
-      join(root, 'pnpm-lock.yaml'),
-      8 * 1024 * 1024,
+      join(root, id, 'package.json'),
+      1024 * 1024,
     )
-    const oid = createHash('sha1')
-      .update('blob ' + bytes.length + '\0')
-      .update(bytes)
-      .digest('hex')
-    if (!(await trustedLock(oid)))
-      throw unavailable(
-        'The PR dependency lock differs from its trusted base. Verify the changed dependencies separately.',
-      )
-    const lock = parse(bytes.toString())
-    if (lock.lockfileVersion !== '9.0' || !lock.importers)
-      throw unavailable('This pnpm lockfile cannot prepare the package suite.')
-    const node = await fs.realpath(process.execPath)
-    // The service HOME is the Wolfpack profile. The user's Corepack cache and pnpm store belong to the OS account.
-    const manager = await fs
-      .realpath(
-        join(userInfo().homedir, '.cache/node/corepack/v1/pnpm', version),
-      )
-      .catch(() => null)
-    const store = await fs
-      .realpath(join(userInfo().homedir, 'Library/pnpm/store/v3'))
-      .catch(() => null)
-    if (!manager)
-      throw unavailable('The pinned pnpm version is missing on this Mac.')
-    // Only the host's download step writes here. Builds and tests cannot read or write it.
-    const cache = join(userInfo().homedir, 'Library/Caches/wolfpack/pnpm-store/v3')
-    await fs.mkdir(cache, { recursive: true, mode: 0o700 })
-    const fetchedStore = await fs.realpath(cache)
-    const installer = join(stage, 'install'),
-      home = join(stage, 'home'),
-      bin = join(home, 'bin')
-    await fs.mkdir(installer)
-    await fs.mkdir(bin, { recursive: true })
-    await fs.symlink(node, join(bin, 'node'))
-    const managerCli = join(manager, 'bin/pnpm.cjs')
-    await fs.symlink(managerCli, join(bin, 'pnpm'))
-    const importers = Object.keys(lock.importers)
-    // Generate data-only manifests; installation never loads checkout configuration, hooks or scripts.
-    for (const id of importers) {
-      if (id !== '.' && !importerPath.test(id))
-        throw unavailable('Invalid pnpm workspace directory.')
-      const original = await safeJson(
-        root,
-        join(root, id, 'package.json'),
-        1024 * 1024,
-      )
-      const pkg: Record<string, unknown> = {
-        name: original.name,
-        version: original.version,
-        private: true,
-        peerDependencies: original.peerDependencies,
-        peerDependenciesMeta: original.peerDependenciesMeta,
-        dependenciesMeta: original.dependenciesMeta,
-      }
-      if (id === '.')
-        Object.assign(pkg, {
-          packageManager: 'pnpm@' + version,
-          pnpm: { overrides: original.pnpm?.overrides ?? {} },
-        })
-      for (const group of [
-        'dependencies',
-        'devDependencies',
-        'optionalDependencies',
-      ]) {
-        const entries = Object.entries(lock.importers[id][group] ?? {}) as [
-          string,
-          { specifier: string },
-        ][]
-        // Use the actual requested versions so frozen installation catches manifest drift.
-        pkg[group] = original[group] ?? {}
-        for (const [name, value] of entries) {
-          if (!value.specifier.startsWith('file:')) continue
-          await stageLocalPackage(root, installer, id, name, value.specifier, importers)
-        }
-      }
-      await fs.mkdir(join(installer, id), { recursive: true })
-      await fs.writeFile(
-        join(installer, id, 'package.json'),
-        JSON.stringify(pkg),
-      )
+    const pkg: Record<string, unknown> = {
+      name: original.name,
+      version: original.version,
+      private: true,
+      peerDependencies: original.peerDependencies,
+      peerDependenciesMeta: original.peerDependenciesMeta,
+      dependenciesMeta: original.dependenciesMeta,
     }
-    await fs.writeFile(join(installer, 'pnpm-lock.yaml'), bytes)
+    if (id === '.')
+      Object.assign(pkg, {
+        packageManager: 'pnpm@' + version,
+        pnpm: { overrides: original.pnpm?.overrides ?? {} },
+      })
+    for (const group of [
+      'dependencies',
+      'devDependencies',
+      'optionalDependencies',
+    ]) {
+      const entries = Object.entries(lock.importers[id][group] ?? {}) as [
+        string,
+        { specifier: string },
+      ][]
+      // Use the actual requested versions so frozen installation catches manifest drift.
+      pkg[group] = original[group] ?? {}
+      for (const [name, value] of entries) {
+        if (!value.specifier.startsWith('file:')) continue
+        await stageLocalPackage(root, installer, id, name, value.specifier, importers)
+      }
+    }
+    await fs.mkdir(join(installer, id), { recursive: true })
     await fs.writeFile(
-      join(installer, 'pnpm-workspace.yaml'),
-      'packages: ' + JSON.stringify(importers.filter((id) => id !== '.')),
+      join(installer, id, 'package.json'),
+      JSON.stringify(pkg),
     )
-    const run = async (args: string[], dir: string, packages?: string, download = false) => {
-      const install = !!packages
-      const readable = [
-        manager,
-        home,
-        install ? installer : root,
-        '/System',
-        '/usr/lib',
-        '/usr/share',
-        '/bin',
-        '/usr/bin',
-        ...(packages ? [packages] : []),
-      ]
-      const writable = [home, install ? installer : root, ...(download ? [fetchedStore] : [])]
-      const policy = download
-        ? packageFetchPolicy(node, readable, writable)
-        : packageTestPolicy(node, root, readable, writable, install)
-      try {
-        const result = await runSandbox(policy, {
-          argv: [node, managerCli, ...args],
-          launch: (command, argv) => runIsolatedProcess(command, argv,
-            dir,
-            signal,
-            false,
-            {
-              PATH: bin + ':/usr/bin:/bin',
-              HOME: home,
-              TMPDIR: home,
-              CI: '1',
-              COREPACK_ENABLE_NETWORK: '0',
-              npm_config_manage_package_manager_versions: 'false',
-              ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-            },
-            install ? undefined : output,
-          ),
-        })
-        if (result.code) {
-          if (install && result.code === 71 && result.stderr.includes('sandbox_apply: Operation not permitted'))
-            throw unavailable('macOS could not start the test sandbox. The offline dependency install did not run.')
-          if (install) {
-            const code = result.stdout.match(/ERR_PNPM_[A-Z0-9_]+/)?.[0]
-            if (download)
-              throw unavailable(
-                'The host could not download the locked packages (' + (code ?? 'network or setup unavailable') +
-                  '). Private packages need registry access that the host does not have.',
-              )
-            if (code && missingPackageCode.test(code)) throw new MissingLockedPackage(code)
-            throw unavailable('Frozen offline pnpm install failed (' + (code ?? 'cache or setup unavailable') + ').')
-          }
-          throw new KitError(
-            'failed',
-            preparing
-              ? 'Workspace dependencies failed to build in the isolated checkout.'
-              : 'The selected package test failed in the isolated checkout. ' + scrub((result.stderr || result.stdout).replace(/\x1b\[[0-9;]*m/g, '').trim().replaceAll(root, '.').slice(-1200)),
-          )
+  }
+  await fs.writeFile(join(installer, 'pnpm-lock.yaml'), bytes)
+  await fs.writeFile(
+    join(installer, 'pnpm-workspace.yaml'),
+    'packages: ' + JSON.stringify(importers.filter((id) => id !== '.')),
+  )
+  const run = async (args: string[], dir: string, packages?: string, download = false) => {
+    const install = !!packages
+    const readable = [
+      manager,
+      home,
+      install ? installer : root,
+      '/System',
+      '/usr/lib',
+      '/usr/share',
+      '/bin',
+      '/usr/bin',
+      ...(packages ? [packages] : []),
+    ]
+    const writable = [home, install ? installer : root, ...(download ? [fetchedStore] : [])]
+    const policy = download
+      ? packageFetchPolicy(node, readable, writable)
+      : packageTestPolicy(node, root, readable, writable, install)
+    try {
+      const result = await runSandbox(policy, {
+        argv: [node, managerCli, ...args],
+        launch: (command, argv) => runIsolatedProcess(command, argv,
+          dir,
+          signal,
+          false,
+          {
+            PATH: bin + ':/usr/bin:/bin',
+            HOME: home,
+            TMPDIR: home,
+            CI: '1',
+            COREPACK_ENABLE_NETWORK: '0',
+            npm_config_manage_package_manager_versions: 'false',
+            ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+          },
+          install ? undefined : output,
+        ),
+      })
+      if (result.code) {
+        if (install && result.code === 71 && result.stderr.includes('sandbox_apply: Operation not permitted'))
+          throw unavailable('macOS could not start the test sandbox. The offline dependency install did not run.')
+        if (install) {
+          const code = result.stdout.match(/ERR_PNPM_[A-Z0-9_]+/)?.[0]
+          if (download)
+            throw unavailable(
+              'The host could not download the locked packages (' + (code ?? 'network or setup unavailable') +
+                '). Private packages need registry access that the host does not have.',
+            )
+          if (code && missingPackageCode.test(code)) throw new MissingLockedPackage(code)
+          throw unavailable('Frozen offline pnpm install failed (' + (code ?? 'cache or setup unavailable') + ').')
         }
-      } catch (err) {
-        signal.throwIfAborted()
-        if (err instanceof KitError) throw err
-        throw unavailable(
-          download
-            ? 'Downloading the locked packages did not finish in time. Finished downloads are kept; retry.'
-            : 'The isolated package process could not finish. Check the runtime and the package build duration.',
+        throw new KitError(
+          'failed',
+          phase.preparing
+            ? 'Workspace dependencies failed to build in the isolated checkout.'
+            : 'The selected package test failed in the isolated checkout. ' + scrub((result.stderr || result.stdout).replace(/\x1b\[[0-9;]*m/g, '').trim().replaceAll(root, '.').slice(-1200)),
         )
       }
+    } catch (err) {
+      signal.throwIfAborted()
+      if (err instanceof KitError) throw err
+      throw unavailable(
+        download
+          ? 'Downloading the locked packages did not finish in time. Finished downloads are kept; retry.'
+          : 'The isolated package process could not finish. Check the runtime and the package build duration.',
+      )
     }
-    const filters = [...new Set(cases.map((c) => c.name))]
-    const npmrc = (await fs.lstat(join(root, '.npmrc')).catch(() => null))
-      ? (await confinedBytes(root, join(root, '.npmrc'), 64 * 1024)).bytes.toString()
-      : ''
-    await installLockedPackages({
-      ownerStore: store,
-      fetchedStore,
-      blocker: hostFetchBlocker(lock, npmrc),
-      reset: async () => {
-        for (const id of importers)
-          await fs.rm(join(installer, id, 'node_modules'), { recursive: true, force: true })
-      },
-      install: (packages) =>
-        run(
-          [
-            '--offline',
-            '--frozen-lockfile',
-            '--ignore-scripts',
-            '--ignore-pnpmfile',
-            '--store-dir',
-            dirname(packages),
-            '--config.package-import-method=copy',
-            'install',
-          ],
-          installer,
-          packages,
-        ),
-      fetch: () => {
-        output?.('status', 'Downloading the locked packages without install scripts')
-        return run(
-          [
-            '--config.store-dir=' + dirname(fetchedStore),
-            '--config.ignore-scripts=true',
-            '--config.ignore-pnpmfile=true',
-            '--config.registry=https://registry.npmjs.org/',
-            'fetch',
-          ],
-          installer,
-          fetchedStore,
-          true,
-        )
-      },
-    })
-    for (const id of importers) {
-      const modules = join(installer, id, 'node_modules')
-      if (!(await fs.lstat(modules).catch(() => null))) continue
-      const dest = join(root, id, 'node_modules')
-      if (await fs.lstat(dest).catch(() => null))
-        throw unavailable('The staged tree contains its own node_modules.')
-      await fs.rename(modules, dest)
-    }
-    // pnpm's executable shims can refer to the original absolute installation path.
-    // Restore those paths as links to the same disposable package tree.
-    for (const id of importers) {
-      const dest = join(root, id, 'node_modules')
-      if (await fs.lstat(dest).catch(() => null))
-        await fs.symlink(dest, join(installer, id, 'node_modules'))
-    }
-    await run(
+  }
+  const npmrc = (await fs.lstat(join(root, '.npmrc')).catch(() => null))
+    ? (await confinedBytes(root, join(root, '.npmrc'), 64 * 1024)).bytes.toString()
+    : ''
+  await installLockedPackages({
+    ownerStore: store,
+    fetchedStore,
+    blocker: hostFetchBlocker(lock, npmrc),
+    reset: async () => {
+      for (const id of importers)
+        await fs.rm(join(installer, id, 'node_modules'), { recursive: true, force: true })
+    },
+    install: (packages) =>
+      run(
+        [
+          '--offline',
+          '--frozen-lockfile',
+          '--ignore-scripts',
+          '--ignore-pnpmfile',
+          '--store-dir',
+          dirname(packages),
+          '--config.package-import-method=copy',
+          'install',
+        ],
+        installer,
+        packages,
+      ),
+    fetch: () => {
+      output?.('status', 'Downloading the locked packages without install scripts')
+      return run(
+        [
+          '--config.store-dir=' + dirname(fetchedStore),
+          '--config.ignore-scripts=true',
+          '--config.ignore-pnpmfile=true',
+          '--config.registry=https://registry.npmjs.org/',
+          'fetch',
+        ],
+        installer,
+        fetchedStore,
+        true,
+      )
+    },
+  })
+  for (const id of importers) {
+    const modules = join(installer, id, 'node_modules')
+    if (!(await fs.lstat(modules).catch(() => null))) continue
+    const dest = join(root, id, 'node_modules')
+    if (await fs.lstat(dest).catch(() => null))
+      throw unavailable('The staged tree contains its own node_modules.')
+    await fs.rename(modules, dest)
+  }
+  // pnpm's executable shims can refer to the original absolute installation path.
+  // Restore those paths as links to the same disposable package tree.
+  for (const id of importers) {
+    const dest = join(root, id, 'node_modules')
+    if (await fs.lstat(dest).catch(() => null))
+      await fs.symlink(dest, join(installer, id, 'node_modules'))
+  }
+  const build = (packages: string[]) =>
+    run(
       [
-        ...filters.flatMap((name) => ['--filter', name + '^...']),
+        ...packages.flatMap((name) => ['--filter', name + '^...']),
         '-r',
         '--workspace-concurrency=3',
         'run',
@@ -333,6 +325,55 @@ export async function runPackageSuites(
       ],
       root,
     )
+  return { run, home, phase, build }
+}
+
+// A plain Node test in a pnpm repository needs the same locked packages, plus its own package's built dependencies.
+export async function stagePnpmTestDependencies(
+  root: string,
+  path: string,
+  signal: AbortSignal,
+  trustedLock: TrustedPackageLock,
+  output?: BuildOutput,
+) {
+  const stage = await fs.mkdtemp(join(dirname(root), 'suite-'))
+  try {
+    await withNpmDiskReserve(stage, signal, async (installing) => {
+      const { build } = await stageWorkspace(root, stage, installing, trustedLock, output)
+      for (let dir = dirname(join(root, path)); dir.startsWith(root + '/'); dir = dirname(dir)) {
+        if (!(await fs.lstat(join(dir, 'package.json')).catch(() => null))) continue
+        const { name } = await safeJson(root, join(dir, 'package.json'), 1024 * 1024)
+        if (packageName.test(name)) await build([name])
+        return
+      }
+    })
+  } finally {
+    await fs.rm(stage, { recursive: true, force: true })
+  }
+}
+
+export async function runPackageSuites(
+  root: string,
+  paths: string[],
+  signal: AbortSignal,
+  trustedLock: TrustedPackageLock,
+  record?: (path: string, outcome: string) => void,
+  output?: BuildOutput,
+) {
+  const cases = []
+  for (const path of paths) {
+    if (!suiteFile.test(path)) continue
+    const suite = await packageSuite(root, path)
+    if (suite) cases.push({ path, ...suite })
+  }
+  if (!cases.length) return []
+  const stage = await fs.mkdtemp(join(dirname(root), 'suite-'))
+  const cleanup = () => fs.rm(stage, { recursive: true, force: true })
+  let preparing = true
+  try {
+    const { run, home, phase, build } = await stageWorkspace(root, stage, signal, trustedLock, output)
+    await build([...new Set(cases.map((c) => c.name))])
+    preparing = phase.preparing = false
     preparing = false
     for (const c of cases) {
       try {

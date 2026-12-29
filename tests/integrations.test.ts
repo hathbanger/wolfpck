@@ -7,6 +7,7 @@ import {
   mkdtemp,
   realpath,
   mkdir,
+  readdir,
   rm,
   writeFile,
   readFile,
@@ -39,7 +40,7 @@ test('isolated npm installs stop when the host runs low on disk during extractio
     signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
     free=120*1024*1024
   }))
-  await assert.rejects(pending,/isolated npm install was stopped/)
+  await assert.rejects(pending,/isolated package install was stopped/)
   assert.equal(started,true)
   await assert.rejects(withNpmDiskReserve(tmpdir(),new AbortController().signal,async()=>assert.fail('install must not start')),/low on disk/)
   free=2*1024*1024*1024
@@ -80,6 +81,30 @@ test('pnpm exec package suites require a trusted lock before running', { skip: p
     }
   } finally {
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a plain Node test in a pnpm repository installs only a lock trusted by the base', { skip: process.platform !== 'darwin' }, async () => {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'pr-pnpm-lock-')))
+  const root = join(parent, 'checkout')
+  try {
+    await mkdir(root)
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'fixture', packageManager: 'pnpm@9.15.4' }))
+    await writeFile(join(root, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'")
+    await writeFile(join(root, 'selected.test.mjs'), "import 'missing-fixture-package'\n")
+    await writeFile(join(root, 'view.test.tsx'), 'export {}\n')
+    const locks: (string | undefined)[] = []
+    const run = (path: string) => runSelectedTests(root, [path], AbortSignal.timeout(6000), undefined, undefined, undefined,
+      async (_, file) => { locks.push(file); return false })
+    await assert.rejects(run('selected.test.mjs'), { outcome: 'setup_required', message: /dependency lock differs from its trusted base/ })
+    assert.equal(locks.length, 1)
+    assert.deepEqual(await readdir(parent), ['checkout'])
+    await assert.rejects(run('view.test.tsx'), /Select Node or Python test files/)
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'fixture', packageManager: 'pnpm@9.15.4', scripts: { test: 'vitest run' } }))
+    await assert.rejects(run('view.test.tsx'), /dependency lock differs from its trusted base/)
+    assert.equal(locks.length, 2)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
   }
 })
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { openPrJobWorkspace, type PrJobBinding } from '../runtime/toolkit/pr-job-workspace.ts'
+import { openPrJobWorkspace, removePrJobAttempt, type PrJobBinding } from '../runtime/toolkit/pr-job-workspace.ts'
 import { tempDir } from './fixtures/pack.ts'
 
 const job: PrJobBinding = {
@@ -82,4 +82,27 @@ test('a missing or replaced checkout fails closed, including on retry', async t 
   await rejected
   await (await openPrJobWorkspace(pack, job)).close()
   assert(!existsSync(next.temp))
+})
+
+test('a job waits its turn for the branch, one writer at a time, and stops waiting when cancelled', async t => {
+  const pack = tempDir(t, 'pr-job-test-')
+  const first = await openPrJobWorkspace(pack, job)
+  const other = { ...job, task: 'second', revision: 'b'.repeat(40) }
+  const stop = new AbortController()
+  const cancelled = openPrJobWorkspace(pack, other, removePrJobAttempt, { signal: stop.signal, limit: 20_000 })
+  stop.abort()
+  await assert.rejects(cancelled, { name: 'AbortError' })
+  await assert.rejects(openPrJobWorkspace(pack, other, removePrJobAttempt, { limit: 50 }), { outcome: 'limited' })
+  let opened = false
+  const waiting = openPrJobWorkspace(pack, other, removePrJobAttempt, { limit: 20_000 }).then(workspace => {
+    opened = true
+    return workspace
+  })
+  await new Promise(done => setTimeout(done, 700))
+  assert.equal(opened, false)
+  first.assertOwned()
+  await first.close()
+  const second = await waiting
+  second.assertOwned()
+  await second.close()
 })

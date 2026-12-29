@@ -3,8 +3,8 @@ import { execGroup } from '../exec-group.ts'
 import { yieldToServer } from '../agent-priority.ts'
 import { enrollPublishedReview, policyForPublication } from '../apps/watch-review-ready.ts'
 import { checkReadOnlyAction } from './contracts.ts'
-import { run as runSandbox, testPolicy } from '../sandbox.ts'
-import { packageSuitePaths, runPackageSuites } from './pr-package-tests.ts'
+import { packageTestPolicy, run as runSandbox, testPolicy } from '../sandbox.ts'
+import { packageSuitePaths, runPackageSuites, stagePnpmTestDependencies } from './pr-package-tests.ts'
 import { stageNpmTestDependencies, type TrustedPackageLock } from './pr-npm-tests.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -13,7 +13,8 @@ import type { desktopPublication } from './desktop-proof.ts'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { userInfo } from 'node:os'
-import { openPrJobWorkspace } from './pr-job-workspace.ts'
+import { openPrJobWorkspace, removePrJobAttempt } from './pr-job-workspace.ts'
+import { fetchMergeFiles } from './pr-merge-objects.ts'
 import { dirname, join, relative, sep } from 'node:path'
 import { isScalar, isSeq, parseDocument } from 'yaml'
 import { stagedReviewSuite, verifyRepairContract, verifyReviewCases, type BehaviorFix } from './review-suite.ts'
@@ -39,6 +40,7 @@ const exec = promisify(execFile)
 const gitBin = '/usr/bin/git'
 const publisherWriteFlags = new Set(['-X','--method','-f','-F','--field','--raw-field','--input'])
 const oid = /^[a-f0-9]{40}$/
+const leaseWait = 60_000
 const activePublications = new Set<string>()
 
 function literalPrTrigger(text: string) {
@@ -158,7 +160,7 @@ export async function runSelectedTests(
       throw new KitError('failed', 'Isolated test failed: '+path+
         '. The selected test file is absent from the exact checkout. Choose an existing test path from the assigned PR.')
     })
-    if (!/\.(?:[cm]?[jt]s|py)$/.test(path))
+    if (!/\.(?:[cm]?[jt]s|py)$/.test(path) && !(trustedLock && (await packageSuitePaths(scratch, [path])).length))
       throw new KitError(
         'failed',
         'Select Node or Python test files for the isolated runner.',
@@ -184,14 +186,15 @@ export async function runSelectedTests(
     const selectors = await stagedReviewSuite(scratch,behavior,reviewed)
     runs.unshift({label:behavior.ciScript,command:[node,'--test','--test-reporter=tap',...selectors],suite:true})
   }
-  let npmPrepared = false
+  // The package suites above already installed the locked packages.
+  let prepared = !behavior && packagePaths.length > 0
   for (const run of runs) {
     signal.throwIfAborted()
     try {
       output?.('status','Running '+run.label)
-      const execute = () => {
-        const running = runSandbox(policy, {
-          argv: run.command,
+      const execute = (rules = policy, argv = run.command) => {
+        const running = runSandbox(rules, {
+          argv,
           launch: (command, args) => execGroup(command, args, {
             cwd: scratch,
             env: {
@@ -211,18 +214,28 @@ export async function runSelectedTests(
         return running
       }
       const {stdout}=await execute().catch(async (error) => {
-        if (!trustedLock || npmPrepared || run.label.endsWith('.py') || !missingTestDependency(error,scratch) ||
-          !(await fs.lstat(join(scratch, 'package-lock.json')).catch(() => null))) throw error
-        output?.('status','Preparing locked offline npm dependencies')
+        if (!trustedLock || prepared || run.label.endsWith('.py') || !missingTestDependency(error,scratch)) throw error
+        const has = (file: string) => fs.lstat(join(scratch, file)).then(() => true, () => false)
+        const npm = await has('package-lock.json')
+        if (!npm && !await has('pnpm-lock.yaml')) throw error
+        output?.('status','Preparing locked packages')
         try {
-          await stageNpmTestDependencies(scratch, signal, trustedLock)
+          if (npm) await stageNpmTestDependencies(scratch, signal, trustedLock)
+          else await stagePnpmTestDependencies(scratch, run.label, signal, trustedLock, output)
         } catch (error) {
           signal.throwIfAborted()
           record?.(run.label, 'missing-dependency')
           throw error
         }
-        npmPrepared = true
-        return execute()
+        prepared = true
+        return execute().catch(async (error) => {
+          // The repository's own locked TypeScript loader resolves imports that Node alone does not.
+          const loader = join(scratch,'node_modules/tsx/dist/loader.mjs')
+          if (npm || !missingTestDependency(error,scratch) || !await has('node_modules/tsx/dist/loader.mjs')) throw error
+          const tools = git ? [dirname(dirname(git))] : []
+          return execute(packageTestPolicy(node, scratch, [scratch,writable,'/System','/usr/lib','/usr/share','/bin','/usr/bin',...tools],[writable],false),
+            [node,'--import',loader,...run.command.slice(1)])
+        })
       })
       if (run.suite && behavior) verifyReviewCases(stdout,behavior)
     } catch (error) {
@@ -651,7 +664,7 @@ export async function pullRequest(
   const workspace = await openPrJobWorkspace(p.dir, {
     pack: p.id, repository: repo, task: draftTask ?? c.run, branch: result.branch,
     revision: sha, baseRevision: input.baseRevision, publication: !!publication,
-  })
+  }, removePrJobAttempt, {signal,limit:leaseWait})
   const { temp, work } = workspace
   const git = async (...args: string[]) => {
     workspace.assertOwned()
@@ -714,6 +727,7 @@ export async function pullRequest(
           throw new KitError('limited','This is not a merge conflict: the isolated checkout found no common ancestor in the history it fetched. Update the branch from its target.')
       }
       await git('checkout','--detach','-q',sha)
+      if (localObjects) await fetchMergeFiles(git,sha,input.baseRevision)
       const problem = await git('merge','--no-ff','--no-commit','--no-edit',input.baseRevision).then(() => undefined,error => error)
       if (problem) {
         signal.throwIfAborted()

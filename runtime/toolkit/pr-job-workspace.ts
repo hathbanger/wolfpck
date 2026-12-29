@@ -4,9 +4,12 @@ import {
   realpathSync, rmSync, writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { KitError } from './contracts.ts'
 import { identity, inspect, isPrivateDirectory, removePrJobAttempt, type RemovePrJobAttempt } from './pr-job-cleanup.ts'
+
+export { removePrJobAttempt }
 
 export type PrJobBinding = {
   pack: string
@@ -31,6 +34,7 @@ function privateDirectory(path: string) {
 // pinned revision and existing durable exact-edit draft, not the old index.
 export async function openPrJobWorkspace(
   packDir: string, binding: PrJobBinding, removeAttempt: RemovePrJobAttempt = removePrJobAttempt,
+  wait: { signal?: AbortSignal; limit: number } = { limit: 0 },
 ) {
   const root = join(realpathSync(packDir), 'pr-jobs')
   privateDirectory(root)
@@ -44,11 +48,22 @@ export async function openPrJobWorkspace(
   if (!gateFile?.isFile() || gateFile.nlink !== 1n)
     throw new KitError('conflict', 'The PR job lease file is not a regular Pack-owned file.')
   const gate = new DatabaseSync(gatePath)
-  try { gate.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE') }
-  catch (error) {
-    gate.close()
-    if ((error as { errcode?: number }).errcode !== 5) throw error
-    throw new KitError('limited', 'Another operation holds this PR job lease. Inspect the branch after it finishes.')
+  const deadline = Date.now() + wait.limit
+  for (;;) {
+    try {
+      gate.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE')
+      break
+    } catch (error) {
+      const held = (error as { errcode?: number }).errcode === 5
+      if (held && Date.now() < deadline && !wait.signal?.aborted) {
+        await pause(500, undefined, { signal: wait.signal }).catch(() => {})
+        continue
+      }
+      gate.close()
+      wait.signal?.throwIfAborted()
+      if (!held) throw error
+      throw new KitError('limited', 'Another operation holds this PR job lease. Inspect the branch after it finishes.')
+    }
   }
   try {
     const receipt = join(root, digest([leaseKey, scope]) + '.json')
