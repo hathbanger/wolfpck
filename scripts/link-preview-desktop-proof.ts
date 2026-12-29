@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, expect, type ElectronApplication } from '@playwright/test'
 import { Pack } from '../runtime/store.ts'
+import { createCouncil } from '../runtime/council.ts'
 
 const proof = resolve('.build/link-preview-proof')
 const profile = mkdtempSync(join(tmpdir(), 'wolfpack-link-preview-'))
@@ -18,6 +19,15 @@ try {
   p.event(thread, null, 'owner', 'text', { text: 'What do you think of [the new homepage](https://wolfpck.app/)?' })
   p.event(thread, null, member, 'text', {
     text: 'I’ll compare it with [the Node.js project](https://github.com/nodejs/node).',
+  })
+  const reviewer = p.agent('Quinn', 'Review', 'Q', { provider: 'ollama', model: 'fixture' })
+  createCouncil(p, {
+    name: 'Link review',
+    chair: member,
+    members: [
+      { agent: member, lens: 'Chair' },
+      { agent: p.one('select owner from threads where id=?', reviewer).owner, lens: 'Review' },
+    ],
   })
   p.db.close()
   app = await _electron.launch({
@@ -97,7 +107,54 @@ try {
     expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   }
   await capture('narrow.png')
-  console.log('Rich owner, draft and on-demand wolf previews passed, including text fallback and draft replacement.')
+  const remove = page.getByRole('button', { name: 'Remove link preview' })
+  const undo = page.locator('.link-only').getByRole('button', { name: 'Undo' })
+  await remove.click()
+  await expect(compact).toHaveCount(0)
+  await expect(draft).toHaveValue('https://wolfpck.app/')
+  await undo.click()
+  await imageLoaded('.composer .link-preview img')
+  await remove.click()
+  await draft.fill('https://example.com/')
+  await expect(compact).toContainText('Example Domain', { timeout: 30000 })
+  await remove.click()
+  const text = 'Share https://example.com/ as a plain link.'
+  await draft.fill(text)
+  await expect(undo).toBeVisible()
+  await page.reload()
+  await expect(draft).toHaveValue(text, { timeout: 20000 })
+  await expect(undo).toBeVisible()
+  await expect(compact).toHaveCount(0)
+  await capture('link-only.png')
+  await draft.press('Enter')
+  await expect(draft).toHaveValue('')
+  const plain = page.locator('.mine').filter({ hasText: text })
+  await expect(plain).toHaveCount(1)
+  await expect(plain.locator('.link-previews')).toHaveCount(0)
+  await page.reload()
+  await expect(plain).toBeVisible({ timeout: 20000 })
+  await expect(plain.locator('.link-previews')).toHaveCount(0)
+  await draft.fill(text)
+  await expect(compact).toContainText('Example Domain', { timeout: 30000 })
+  await atBottom()
+  await capture('plain-sent.png')
+  await draft.fill('')
+  await page.getByRole('button', { name: 'Council: Link review', exact: true }).click()
+  const objective = 'Assess https://example.com/ for us.'
+  await draft.fill(objective)
+  await remove.click()
+  await page.getByRole('button', { name: 'Assess proposal', exact: true }).click()
+  await expect(draft).toHaveValue('')
+  const proposal = page.locator('.mine').filter({ hasText: objective })
+  await expect(proposal).toBeVisible()
+  await expect(proposal.locator('.link-previews')).toHaveCount(0)
+  await atBottom()
+  await proposal.scrollIntoViewIfNeeded()
+  await expect(proposal).toBeInViewport()
+  await capture('council.png')
+  console.log(
+    'Rich previews, opt-in wolf links, draft changes, remove, undo, send, reload and Council assessment passed.',
+  )
 } catch (error) {
   await app
     ?.windows()[0]

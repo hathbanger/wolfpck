@@ -95,9 +95,13 @@ export async function conveneCouncil(p: Pack, c: Principal, a: { council: string
   checkBusy()
   let watch = ''
   try {
-    const session = startAssessment(p, thread, a.proposal, output, issue, session => {
-      if (!channelReview) watch = createCouncilWatch(p, { thread }).url
-      p.run('insert into council_requests values(?,?,?,?,?,?,null)', session, c.session, origin, c.member, watch, Date.now())
+    const session = startAssessment(p, thread, a.proposal, {
+      output,
+      issueDocument: issue,
+      register(session) {
+        if (!channelReview) watch = createCouncilWatch(p, { thread }).url
+        p.run('insert into council_requests values(?,?,?,?,?,?,null)', session, c.session, origin, c.member, watch, Date.now())
+      },
     })
     return result(session,watch)
   } catch (e) {

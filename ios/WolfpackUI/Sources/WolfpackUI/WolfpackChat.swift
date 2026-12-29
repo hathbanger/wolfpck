@@ -156,13 +156,14 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
     public let operatorLane: String?
     public let quietWork: Bool
     public let mentions: [AgentMention]
+    public let suppressLinkPreview: Bool
     /// Shown in place of a long reply; the reply itself stays under Work record.
     public let summary: String?
 
     public init(id: String, content: Content, timestamp: Date? = nil, quote: Quote? = nil,
                 reactions: [Reaction] = [], received: Bool = false, addressedTo: WolfpackMember? = nil,
                 canEditQueuedSend: Bool = false, isAddedInstruction: Bool = false, operatorLane: String? = nil,
-                quietWork: Bool = false, mentions: [AgentMention] = [], summary: String? = nil) {
+                quietWork: Bool = false, mentions: [AgentMention] = [], suppressLinkPreview: Bool = false, summary: String? = nil) {
         self.id = id
         self.content = content
         self.timestamp = timestamp
@@ -175,6 +176,7 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
         self.operatorLane = operatorLane
         self.quietWork = quietWork
         self.mentions = mentions
+        self.suppressLinkPreview = suppressLinkPreview
         self.summary = summary
     }
 }
@@ -2418,7 +2420,7 @@ public struct WolfpackChat: View {
                     openContent = .message(.init(entry: entry, text: text, author: author, canReply: replyGesture != nil))
                 }
                 .equatable()
-                if mine, LinkPreviewCard.firstLink(text) != nil { LinkPreviewCard(text: text, palette: palette) }
+                if mine, !entry.suppressLinkPreview, LinkPreviewCard.firstLink(text) != nil { LinkPreviewCard(text: text, palette: palette) }
             }
                 .padding(.vertical, 9)
                 .padding(.horizontal, 12)

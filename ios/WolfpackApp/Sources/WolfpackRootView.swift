@@ -3314,7 +3314,8 @@ private struct PackTimeline {
                                   isAddedInstruction: event.body["addedInstruction"]?.bool == true,
                                   operatorLane: event.operatorLane,
                                   quietWork: personal && PersonalChatProvenance.isOperational(event),
-                                  mentions: AgentMentions.saved(in: event.body, text: text)))
+                                  mentions: AgentMentions.saved(in: event.body, text: text),
+                                  suppressLinkPreview: event.body["suppressLinkPreview"]?.bool == true))
             } else if let author = agents[event.author] {
                 rows.append(.init(id: event.id, content: .reply(author, text), timestamp: event.date, quote: quote, reactions: reactions,
                                   operatorLane: event.operatorLane,

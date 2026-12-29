@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID as uuid } from 'node:crypto'
 import { Pack } from '../runtime/store.ts'
+import { packCommands } from '../runtime/commands/pack.ts'
+import { threadCommands } from '../runtime/commands/thread.ts'
 import { councilRunSettings, councilSeriesSettings, saveCouncilSettings, setCouncilArchived } from '../runtime/council-settings.ts'
 import { deliverCouncilIssue, prepareCouncilOutputs, queueCouncilIssuePost, resolveCouncilIssue } from '../runtime/council-outputs.ts'
 import { repositoryIssueAction } from '../runtime/repository-issue-actions.ts'
@@ -911,7 +913,7 @@ test('Council issue output uses the actual report verdict and reconciles a lost 
   assert.equal(mayRun('member','councilIssueRun'),false)
   assert.equal(mayRun('member','councilIssuePost'),false)
   const output=await resolveCouncilIssue(p,{issue,mode:'draft'})
-  const session=startAssessment(p,council,'Review issue #123.',output,{name:'Issue #123',body:'Exact GitHub issue content.'})
+  const session=startAssessment(p,council,'Review issue #123.',{output,issueDocument:{name:'Issue #123',body:'Exact GitHub issue content.'}})
   assert.match(councilContext(p,council,architecture),/Issue #123/)
   prepareCouncilOutputs(p)
   assert.equal(p.one('select state from council_issue_outputs').state,'waiting')
@@ -956,3 +958,18 @@ test('Council issue output uses the actual report verdict and reconciles a lost 
   assert.deepEqual({...p.one('select state,comment from council_issue_outputs')},{state:'posted',comment:issue+'#issuecomment-7'})
   assert.throws(()=>queueCouncilIssuePost(p,session),/no draft/)
 })
+
+for (const action of ['message', 'councilAssess']) {
+  test(`${action} keeps the Council objective plain when the sender removed its preview`, async t => {
+    const { p, council: thread, close } = fixture()
+    t.after(close)
+    const rt = {} as Parameters<typeof threadCommands>[0]
+    const text = 'Evaluate https://example.com/ for us.'
+    const session = action === 'message'
+      ? await threadCommands(rt, p, action, { thread, text, key: uuid(), suppressLinkPreview: true })
+      : await packCommands(rt, p, action, { thread, objective: text, suppressLinkPreview: true })
+    const body = JSON.parse(p.one("select body from events where thread=? and author='owner' and kind='text' and json_extract(body,'$.councilSession')=?", thread, session).body)
+    assert.equal(body.text, text)
+    assert.equal(body.suppressLinkPreview, true)
+  })
+}

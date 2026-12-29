@@ -584,7 +584,7 @@ export async function threadCommands(rt: RuntimeContext, p: Pack, action: string
   if (action === 'message' && typeof a.text === 'string' && typeof a.thread === 'string') {
     await attachCouncilIssues(p, a.thread, a.text)
     if (!a.replyTo && !a.copiedQuote && !a.recipient && !a.draft && a.text.trim() && opensRound(p, a.thread, a.text))
-      return startAssessment(p, a.thread, a.text)
+      return startAssessment(p, a.thread, a.text, { suppressLinkPreview: a.suppressLinkPreview === true })
   }
   if (action === 'agent' && a.binding?.effort) {
     const key = a.request === undefined ? undefined : 'agent:' + uid(a.request).toLowerCase()

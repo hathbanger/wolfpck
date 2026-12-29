@@ -1149,8 +1149,41 @@ a.link-preview:hover,
   letter-spacing: 0;
   font-weight: 400;
 }
-.composer .link-previews {
+.composer .link-previews,
+.composer .link-only {
   grid-column: 1 / -1;
+  position: relative;
+}
+.composer .link-only {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.link-only button,
+.link-dismiss {
+  padding: 4px;
+  border-radius: 6px;
+  border: none;
+  background: none;
+  color: var(--blue);
+  cursor: pointer;
+}
+.link-dismiss {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  padding: 6px;
+  color: var(--quiet);
+}
+.link-only button:hover,
+.link-dismiss:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 .composer .link-previews:not(:has(.link-preview)) {
   display: none;
@@ -1173,7 +1206,7 @@ a.link-preview:hover,
 .composer .link-details {
   flex: 1;
   gap: 2px;
-  padding: 3px 10px;
+  padding: 3px 35px 3px 10px;
 }
 .composer .link-details strong {
   font-size: 13px;

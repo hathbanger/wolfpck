@@ -34,6 +34,13 @@ export function assertSameMentions(saved: AgentMention[], mentions: AgentMention
   if (identity(saved) !== identity(mentions)) throw Error('This message was already sent with different agent tags.')
 }
 
+// Display options belong to the owner's text event, never to the prompt or the URL.
+export function saveMessageDisplay(p: Pack, id: string, mentions: AgentMention[], suppressLinkPreview: boolean) {
+  if (!mentions.length && !suppressLinkPreview) return
+  const fields = { ...(mentions.length && { mentions }), ...(suppressLinkPreview && { suppressLinkPreview }) }
+  p.run('update events set body=json_patch(body,?) where id=?', JSON.stringify(fields), id)
+}
+
 // Save tags on the owner’s own message. Nothing is sent to the tagged agents.
 export function sendWithMentions<T>(
   p: Pack,
@@ -71,10 +78,11 @@ export function sendWithMentions<T>(
     }
   }
   const result = run(mentions)
-  if (mentions.length && !replay) {
+  if (!replay && (mentions.length || a.suppressLinkPreview === true)) {
     const sent = find()
-    if (!sent) throw Error('Agent tags aren’t available for this command. Remove the tag and try again.')
-    p.run("update events set body=json_set(body,'$.mentions',json(?)) where id=?", JSON.stringify(mentions), sent.id)
+    if (!sent && mentions.length)
+      throw Error('Agent tags aren’t available for this command. Remove the tag and try again.')
+    if (sent) saveMessageDisplay(p, sent.id, mentions, a.suppressLinkPreview === true)
   }
   return result
 }

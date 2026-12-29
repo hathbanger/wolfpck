@@ -59,7 +59,7 @@ export function textContent({
   const pictured = files?.body.files.some((f: Row) => f.type?.startsWith('image/'))
   return (
     <ChatReply
-      linkPreviews
+      linkPreviews={e.body.suppressLinkPreview !== true}
       text={e.author === 'owner' ? withoutCardCode(String(e.body.text)) : e.body.text}
       mentions={e.author === 'owner' ? e.body.mentions : undefined}
       summary={summary ?? undefined}

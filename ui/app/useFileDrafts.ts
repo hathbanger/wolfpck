@@ -14,6 +14,7 @@ export type AttachmentIntent = {
   fresh: boolean
   selection: string[] | null
   mentions?: AgentMention[]
+  suppressLinkPreview?: boolean
   rejected?: boolean
 }
 

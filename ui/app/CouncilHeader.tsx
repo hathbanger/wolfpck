@@ -78,7 +78,7 @@ export function CouncilHeader({
         assess={async () => {
           const objective =
             draft.trim() || 'Evaluate the attached proposal from each lens and tell me whether we should pursue it.'
-          if (await act('councilAssess', { thread, objective })) {
+          if (await act('councilAssess', { thread, objective, suppressLinkPreview: compose.suppressLinkPreview })) {
             S('')
             setOwnerInput(pack, 'draft:' + thread, '')
           }

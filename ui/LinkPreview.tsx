@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, Check, Copy, Globe, Image as ImageIcon } from 'lucide-react'
+import { ArrowUpRight, Check, Copy, Globe, Image as ImageIcon, Link2, X } from 'lucide-react'
 import { api } from './cards'
 import { copyText } from './clipboard'
 import { useExtensionLink } from './extension-links'
@@ -10,7 +10,7 @@ import type { LinkPreview as Preview } from '../runtime/link-preview'
 type Props = {
   text: string
   pack: string
-  mode?: 'draft' | 'message' | 'reply'
+  mode: 'message' | 'reply'
   onError?: (message: string) => void
 }
 
@@ -145,10 +145,40 @@ function PreviewSlot({ url, pack, onError, manual, draft }: Link & { manual: boo
   )
 }
 
+export function DraftLinkPreview({
+  hidden,
+  onHide,
+  ...link
+}: Link & { hidden: boolean; onHide: (hide: boolean) => void }) {
+  if (hidden)
+    return (
+      <div className="link-only">
+        <Link2 size={14} aria-hidden="true" />
+        <span role="status">Sending without a preview</span>
+        <button type="button" onClick={() => onHide(false)}>
+          Undo
+        </button>
+      </div>
+    )
+  return (
+    <div className="link-previews">
+      <PreviewSlot key={`${link.pack}:${link.url}`} {...link} manual={false} draft />
+      <button
+        type="button"
+        className="link-dismiss"
+        aria-label="Remove link preview"
+        title="Send without a preview"
+        onClick={() => onHide(true)}
+      >
+        <X size={15} aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
 /** Only an owner's first link loads automatically. Wolf links always require a click. */
-export function LinkPreview({ text, pack, onError, mode = 'draft' }: Props) {
-  const draft = mode === 'draft'
-  const urls = useMemo(() => previewLinks(text, draft ? 1 : 3), [text, draft])
+export function LinkPreview({ text, pack, onError, mode }: Props) {
+  const urls = useMemo(() => previewLinks(text), [text])
   if (!urls.length) return null
   return (
     <div className="link-previews">
@@ -159,7 +189,7 @@ export function LinkPreview({ text, pack, onError, mode = 'draft' }: Props) {
           url={url}
           onError={onError}
           manual={mode === 'reply' || i > 0}
-          draft={draft}
+          draft={false}
         />
       ))}
     </div>

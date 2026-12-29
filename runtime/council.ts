@@ -785,7 +785,13 @@ function seat(p: Pack, session: string, member: string, kind: 'assess' | 'report
   return task
 }
 
-export function startAssessment(p: Pack, thread: string, objective: string, output?: CouncilIssueOutput, issueDocument?: {name:string;body:string}, register?: (session: string) => void) {
+export function startAssessment(p: Pack, thread: string, objective: string, options: {
+  output?: CouncilIssueOutput
+  issueDocument?: { name: string; body: string }
+  register?: (session: string) => void
+  suppressLinkPreview?: boolean
+} = {}) {
+  const { output, issueDocument, register, suppressLinkPreview } = options
   const text = z.string().trim().min(1).max(16000).parse(objective)
   return p.tx(() => {
     assertCouncilActive(p,thread)
@@ -823,7 +829,7 @@ export function startAssessment(p: Pack, thread: string, objective: string, outp
     if (output)
       p.run('insert into council_issue_outputs(session,repository,number,mode) values(?,?,?,?)',
         session,output.repository,output.number,output.mode)
-    p.event(thread, null, 'owner', 'text', { text, councilSession: session })
+    p.event(thread, null, 'owner', 'text', { text, councilSession: session, ...(suppressLinkPreview && { suppressLinkPreview }) })
     for (const a of assessors) seat(p, session, a.id, 'assess', assessInstruction(text))
     register?.(session)
     return session

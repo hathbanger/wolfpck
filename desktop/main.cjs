@@ -703,6 +703,7 @@ handle('wolfpack:command', async (e, action, args) => {
         typeof tag.name !== 'string' || tag.name.length > 200 || !Number.isInteger(tag.start)))
         throw Error('Invalid agent tags.')
       args.pending = { caption, fresh, selection: item,
+        ...(args.pending.suppressLinkPreview === true && { suppressLinkPreview: true }),
         ...(mentions.length && { mentions: mentions.map(({ member, name, start }) => ({ member, name, start })) }) }
     }
     return preferences.fileDraft(connection, args)

@@ -587,11 +587,11 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     const issue = await readCouncilIssue(output)
     const used = p.rows('select 1 from council_sessions where council=? limit 1',thread).length>0
     const sitting = used ? openSession(p,thread,'Issue #'+output.number) : thread
-    return {thread:sitting,session:startAssessment(p,sitting,objective,output,issue)}
+    return {thread:sitting,session:startAssessment(p,sitting,objective,{output, issueDocument: issue})}
   }
   if (action === 'councilAssess') {
     await attachCouncilIssues(p, uid(a.thread), String(a.objective ?? ''), { required: true })
-    return startAssessment(p, uid(a.thread), a.objective)
+    return startAssessment(p, uid(a.thread), a.objective, { suppressLinkPreview: a.suppressLinkPreview === true })
   }
   if (action === 'councilReport') return requestReport(p, uid(a.thread))
   if (action === 'councilSession') return openSession(p, uid(a.thread), a.title)

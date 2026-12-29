@@ -234,3 +234,37 @@ test('the transcript marks the confirmed tag and leaves matching text alone', ()
   assert.equal(html.match(/class="agent-tag"/g)?.length, 1)
   assert.match(html, /@Kestrel and <span class="agent-tag"[^>]*>@Kestrel<\/span>,/)
 })
+
+test('omitting a link card survives replay and reopen without changing the message, its tags or future sends', async (t) => {
+  const fixture = tempPack(t, { agents: ['Scout', 'Kestrel'] })
+  const { Scout, Kestrel } = fixture.threads
+  const text = 'Read https://example.org/ with @Kestrel'
+  const mentions = [tag(text, owner(fixture.p, Kestrel), 'Kestrel')]
+  const key = uuid()
+  const regular = uuid()
+  await send(fixture.p, Scout, text, { key, mentions, suppressLinkPreview: true })
+  const before = counts(fixture.p)
+  await send(fixture.p, Scout, text, { key, mentions, suppressLinkPreview: true })
+  assert.deepEqual(counts(fixture.p), before)
+  await send(fixture.p, Scout, text, { key: regular, mentions })
+  const upload = {
+    thread: Scout,
+    key: uuid(),
+    caption: text,
+    send: true,
+    suppressLinkPreview: true,
+    mentions,
+    files: [{ name: 'note.txt', bytes: Buffer.from('file').toString('base64') }],
+  }
+  attachFiles(fixture.p, upload)
+  const p = fixture.reopen()
+  for (const id of [key, saved(p, upload.key).captionEvent]) {
+    const body = saved(p, id)
+    assert.equal(body.text, text)
+    assert.equal(body.suppressLinkPreview, true)
+    assert.deepEqual(body.mentions, mentions)
+  }
+  assert.equal(saved(p, regular).suppressLinkPreview, undefined)
+  assert.equal(attachFiles(p, upload), upload.key)
+  assert.throws(() => attachFiles(p, { ...upload, suppressLinkPreview: false }), /reference already used/)
+})

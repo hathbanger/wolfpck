@@ -87,12 +87,14 @@ export function useSendMessage({
     const caption = pendingFile?.caption ?? draft
     const submittedFresh = pendingFile?.fresh ?? newTask
     const submittedMentions = pendingFile ? pendingFile.mentions : mentions.length ? mentions : undefined
+    const previewChoice = compose.suppressLinkPreview ? { suppressLinkPreview: true } : {}
     let completedFiles = false
     const draftKey = 'draft:' + thread
     const edit = ownerInputRevision(pack, draftKey)
     function clearCaption() {
       if (ownerInputRevision(pack, draftKey) === edit && (ownerInput(pack, draftKey) ?? '') === caption) {
         if (setOwnerInput(pack, draftKey, null) === false) return false
+        setOwnerInput(pack, 'draft-no-preview:' + thread, null)
         // The transcript can mount after the composer and its scroll ref is not draft ownership.
         if (loadedDraftScope.current === draftScope) {
           S('')
@@ -150,6 +152,7 @@ export function useSendMessage({
                 caption,
                 fresh: submittedFresh,
                 selection,
+                ...previewChoice,
                 ...(submittedMentions && { mentions: submittedMentions }),
               },
             })
@@ -165,6 +168,7 @@ export function useSendMessage({
                 files: saved.files,
                 send: true,
                 caption: intent.caption,
+                suppressLinkPreview: intent.suppressLinkPreview,
                 mentions: intent.mentions,
                 fresh: intent.fresh,
                 appSelection: attachment.selector,
@@ -204,6 +208,7 @@ export function useSendMessage({
                   files,
                   send: true,
                   caption: draft,
+                  ...previewChoice,
                   mentions: submittedMentions,
                   fresh: newTask,
                   appSelection: attachment.selector,
@@ -217,6 +222,7 @@ export function useSendMessage({
             const payload = {
               thread,
               text: draft,
+              ...previewChoice,
               mentions: submittedMentions,
               replyTo: replyDraft?.id,
               copiedQuote: replyDraft?.copiedQuote,
@@ -243,7 +249,7 @@ export function useSendMessage({
             const sent = key
             setSendingTexts((texts) => ({
               ...texts,
-              [sent]: { thread, text: draft, at: Date.now(), mentions: submittedMentions },
+              [sent]: { thread, text: draft, at: Date.now(), mentions: submittedMentions, ...previewChoice },
             }))
             if (!(await act('message', { ...payload, key }, true, reservation?.rejectBeforeAcceptance))) {
               setSendingTexts((texts) => {
