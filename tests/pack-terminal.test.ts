@@ -276,7 +276,7 @@ test('a written answer goes to the question, and leaving takes two presses', asy
   await until(() => t.sent.length === 1, 'the answer')
   assert.deepEqual(t.sent[0], {
     action: 'answerInput',
-    args: { pack: packId, id: 'c', version: 3, answer: 'SQLite', connectedOwner: true },
+    args: { pack: packId, id: 'c', version: 3, answer: 'SQLite', typed: true, connectedOwner: true },
   })
   await delay(20)
   t.screen.input('\x03')

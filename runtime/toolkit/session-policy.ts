@@ -122,7 +122,7 @@ export type Principal = {
   slackOperator?: {
     repository: string
     councils: string[]
-    github?: { app: import('../slack-github-app.ts').SlackGithubPublisher; targets: string[]; several?: boolean }
+    github?: { app: import('../slack-github-app.ts').SlackGithubPublisher }
   }
   ownerPeople?: boolean
   chiefStaff?: boolean

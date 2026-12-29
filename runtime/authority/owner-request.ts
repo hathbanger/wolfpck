@@ -249,7 +249,7 @@ function openedByWolfpack(p: Pack, task: Row, composed: boolean) {
   return open && Number(begun?.position ?? open.position)
 }
 
-function shownCard(row: Row): ShownCard {
+export function shownCard(row: Row): ShownCard {
   const { question, context, nextStep, answers, answerLabels } = JSON.parse(row.scope)
   return {
     card: String(row.card),

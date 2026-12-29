@@ -126,7 +126,7 @@ export function answerSlackQuestion(p: Pack, home: string, team: string, origins
   if (matching.length > 1 && reference === undefined) return 'ambiguous'
   if (matching.length !== 1) return false
   const [question] = matching
-  p.answerAssignmentQuestion({ ...question, id: question.card },answer)
+  p.answerAssignmentQuestion({ ...question, id: question.card },answer,true)
   p.run('insert into commands values(?,?)',key,'slack-question-answered')
   return true
 }

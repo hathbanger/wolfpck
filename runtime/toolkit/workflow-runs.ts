@@ -1,3 +1,5 @@
+import { keepCardOpen, readTypedAnswer, type TypedAnswer } from '../authority/card-answer.ts'
+import { waitsEnd, type ProposedAction } from '../authority/reader.ts'
 import type { Pack } from '../store.ts'
 import { checkApprovalOpen } from '../open-questions.ts'
 import { KitError, scrub, type Principal, type Row } from './contracts.ts'
@@ -5,12 +7,19 @@ import { GithubWriteRejected, repository, repositoryProvider, type RepositoryPro
 
 export const startAnswer = 'Start this run once'
 const declineAnswer = 'Do not start it'
+const refused = 'The owner did not approve this run. Do not start it another way.'
 const approvalLifetime = 6 * 60 * 60_000
 const oid = /^[a-f0-9]{40}$/
 const workflowPath = /^\.github\/workflows\/[\w.-]+\.ya?ml$/
 
 type Api = Awaited<ReturnType<RepositoryProvider['connect']>>
 type Guard = () => void
+
+export const runAction = (repo: string, run: Row): ProposedAction => ({
+  kind: 'workflow_run',
+  summary: `Start the workflow ${run.path} in ${repo} once, from ${run.branch}, with exactly these inputs${waitsEnd}`,
+  facts: { repository: repo, workflow: run.path, branch: run.branch, commit: run.head, inputs: run.inputs },
+})
 
 export function workflowInputs(given: Record<string, string> = {}) {
   const entries = Object.entries(given).sort(([a], [b]) => a.localeCompare(b))
@@ -135,9 +144,9 @@ async function startApproved(
   signal: AbortSignal,
   guard: Guard,
 ) {
-  const approved = () => {
+  const answered = () => {
     const row = p.rows(
-      `select w.*,k.state card_state,k.answer,
+      `select w.*,k.state card_state,k.version,k.answer,
         (select max(e.at) from events e where e.task=k.task and e.author='owner' and json_extract(e.body,'$.request')=k.id) answered
         from workflow_run_approvals w join cards k on k.id=w.card where w.card=? and w.root=?`,
       input.approval,
@@ -151,13 +160,11 @@ async function startApproved(
           ? 'This approval was already used for run ' + row.run + '.'
           : 'This approval was already used. Check the workflow’s runs before asking again.',
       )
-    if (row.card_state !== 'submitted' || !row.answered || JSON.parse(row.answer ?? '{}').answer !== startAnswer)
-      throw new KitError('denied', 'The owner did not approve this run. Do not start it another way.')
-    if (Date.now() - row.answered > approvalLifetime)
-      throw new KitError('stale', 'This approval is more than six hours old. Ask again if the run is still needed.')
+    if (row.card_state !== 'submitted' || !row.answered || JSON.parse(row.answer ?? '{}').answer === declineAnswer)
+      throw new KitError('denied', refused)
     return row
   }
-  const row = approved()
+  const row = answered()
   if (input.workflow || input.inputs)
     throw new KitError('failed', 'Send only approval. The workflow and inputs are the ones the owner approved.')
   const target = await readTarget(api, String(row.workflow))
@@ -166,12 +173,49 @@ async function startApproved(
       'stale',
       target.branch + ' has moved to ' + target.head.slice(0, 12) + ' since the owner approved this run. Ask again.',
     )
+  const read: TypedAnswer | undefined =
+    JSON.parse(row.answer).answer === startAnswer
+      ? undefined
+      : await readTypedAnswer(
+          p,
+          { root: c.root!, member: c.member! },
+          row.card,
+          runAction(repo, row),
+          approvalLifetime,
+          signal,
+        )
   signal.throwIfAborted()
-  p.tx(() => {
+  const open = p.tx(() => {
     guard()
-    approved()
-    p.run("update workflow_run_approvals set state='starting' where card=? and state='asked'", row.card)
+    if (answered().version !== row.version)
+      throw new KitError('conflict', 'The owner’s answer changed. Call this again.')
+    if (read?.state === 'held') throw new KitError('denied', refused)
+    if (!read && Date.now() - row.answered > approvalLifetime)
+      throw new KitError('stale', 'This approval is more than six hours old. Ask again if the run is still needed.')
+    if (!read || (read.state === 'approved' && read.current())) {
+      p.run("update workflow_run_approvals set state='starting' where card=? and state='asked'", row.card)
+      return false
+    }
+    const task = p.one(
+      "select t.* from tasks t join segments s on s.task=t.id where s.id=? and t.state='running'",
+      c.run,
+    )
+    checkApprovalOpen(p, task.id)
+    const why = read.state === 'open' ? read.why : 'You wrote again after your answer.'
+    if (!keepCardOpen(p, task, row.card, why))
+      throw new KitError('stale', 'That answer was not a clear yes, and its card belongs to earlier work. Ask again.')
+    return true
   })
+  if (open)
+    return {
+      state: 'asked' as const,
+      card: String(row.card),
+      repository: repo,
+      workflow: String(row.path),
+      commit: String(row.head),
+      run: null,
+      url: null,
+    }
   const since = Date.now()
   let reply: Row | null
   try {

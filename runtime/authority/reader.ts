@@ -18,7 +18,14 @@ export type OwnerSaid = {
   /** Files or screenshots the reader cannot open. */
   attachments?: number
   /** Words that may hold the action back but can never approve it. */
-  limitsOnly?: 'later in this chat' | 'in another chat' | 'a teammate passing the work on' | 'the job Wolfpack opened'
+  limitsOnly?:
+    | 'in this chat, to other people'
+    | 'already carried out or withdrawn'
+    | 'from the owner, who can overrule them'
+    | 'later in this chat'
+    | 'in another chat'
+    | 'a teammate passing the work on'
+    | 'the job Wolfpack opened'
 }
 export type ShownCard = {
   card?: string
@@ -28,6 +35,9 @@ export type ShownCard = {
   nextStep?: string
   options?: string[]
 }
+/** For actions with no gate of their own, where the owner's word is the only way to know a wait is over. */
+export const waitsEnd =
+  '. If a later message says that what they were waiting for has happened, that wait is over, so do not list it as a condition'
 export type ProposedAction = { kind: string; summary: string; facts: Record<string, string | number | boolean> }
 
 const waits = z.enum(['ready', 'checks', 'review', 'their_other_requests', 'something_else'])

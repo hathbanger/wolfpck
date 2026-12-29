@@ -7,6 +7,8 @@ import {
   remoteTools,
   type ConnectedTool,
 } from './extensions/connected.ts'
+import { keepCardOpen, readTypedAnswer } from './authority/card-answer.ts'
+import { waitsEnd, type ProposedAction } from './authority/reader.ts'
 import { checkApprovalOpen } from './open-questions.ts'
 import { withdrawQuestion } from './unanswered-questions.ts'
 import { digest as hashCodingInput } from './toolkit/coding/local.ts'
@@ -18,6 +20,7 @@ type Call = { p: Pack; c: Principal; signal: AbortSignal; broker?: Broker; guard
 export const once = 'Do this once'
 export const always = 'Do this, and always allow this tool'
 export const decline = 'Do not do this'
+const nextStep = 'If you say yes, I do exactly this and carry on.'
 const approvalLifetime = 6 * 60 * 60_000
 const toolsFresh = 60 * 60_000
 const inputLimit = 32_000
@@ -50,38 +53,78 @@ function runningTask(p: Pack, c: Principal) {
   return task
 }
 
-type Question = { action: unknown; question: string; details: unknown; host: string; standing?: ConnectedTool }
+type Question = {
+  action: unknown
+  what: string
+  question: string
+  details: unknown
+  host: string
+  standing?: ConnectedTool
+}
+
+export const connectedAction = (what: string, host: string, details: unknown): ProposedAction => ({
+  kind: 'connected_tool',
+  summary: what + waitsEnd,
+  facts: { service: host, arguments: canonical(details) },
+})
+export const connectedCall = (tool: string, service: string) =>
+  `Use the tool “${tool}” on ${service} once, with exactly these arguments`
+export const connectedCard = (tool: string, service: string, host: string, details: unknown) => ({
+  question: `Let me use “${tool}” on ${service}?`,
+  nextStep,
+  context: ['Service: ' + host, shown(details)].join('\n\n'),
+})
 
 /** Runs only on the owner's recorded answer to this exact action. Anything else puts it to them. */
-function approve({ p, c, guard }: Call, ask: Question): { card: string } | undefined {
+async function approve({ p, c, signal, guard }: Call, ask: Question): Promise<{ card: string } | undefined> {
   const action = hashCodingInput(canonical(ask.action))
-  return p.tx(() => {
-    guard()
-    const tool = ask.standing
-    if (
-      tool &&
-      !c.readOnlyTask &&
-      (c.ownerPeople || c.ownerExecution) &&
-      p.rows(
-        'select 1 from mcp_allowed where connection=? and tool=? and definition=?',
-        tool.connection,
-        tool.tool.name,
-        tool.tool.definition,
-      ).length
-    )
-      return
-    const answered = p.rows(
-      `select a.card,k.answer,(select max(e.at) from events e where e.task=k.task and e.author='owner' and json_extract(e.body,'$.request')=k.id) at
+  const tool = ask.standing
+  const allowed = () =>
+    tool &&
+    !c.readOnlyTask &&
+    (c.ownerPeople || c.ownerExecution) &&
+    p.rows(
+      'select 1 from mcp_allowed where connection=? and tool=? and definition=?',
+      tool.connection,
+      tool.tool.name,
+      tool.tool.definition,
+    ).length > 0
+  const latest = () => {
+    const row = p.rows(
+      `select a.card,k.answer,k.version,(select max(e.at) from events e where e.task=k.task and e.author='owner' and json_extract(e.body,'$.request')=k.id) at
         from mcp_approvals a join cards k on k.id=a.card where a.root=? and a.action=? and a.state='asked' and k.state='submitted'
         order by a.rowid desc limit 1`,
       c.root,
       action,
     )[0]
-    const answer = answered?.at && JSON.parse(answered.answer ?? '{}').answer
-    if (answer === decline) throw new KitError('denied', 'The owner said no to this. Do not do it another way.')
-    if ((answer === once || (answer === always && tool)) && Date.now() - answered.at < approvalLifetime) {
-      p.run("update mcp_approvals set state='used' where card=?", answered.card)
-      if (answer === always && tool)
+    return row?.at ? row : undefined
+  }
+  const answered = latest()
+  const { answer, typed } = JSON.parse(answered?.answer ?? '{}')
+  const button = [once, decline].includes(answer) || (answer === always && !!tool && !typed)
+  const read =
+    answered && !button && !allowed()
+      ? await readTypedAnswer(
+          p,
+          { root: c.root!, member: c.member! },
+          answered.card,
+          connectedAction(ask.what, ask.host, ask.details),
+          approvalLifetime,
+          signal,
+        )
+      : undefined
+  return p.tx(() => {
+    guard()
+    if (allowed()) return
+    const now = latest()
+    if (now?.card !== answered?.card || now?.version !== answered?.version)
+      throw new KitError('conflict', 'The owner’s answer changed. Call this again with the same input.')
+    if (answer === decline || read?.state === 'held')
+      throw new KitError('denied', 'The owner said no to this. Do not do it another way.')
+    const yes = button ? Date.now() - answered!.at < approvalLifetime : read?.state === 'approved' && read.current()
+    if (yes) {
+      p.run("update mcp_approvals set state='used' where card=?", answered!.card)
+      if (button && answer === always && tool)
         p.run(
           'insert or replace into mcp_allowed values(?,?,?,?)',
           tool.connection,
@@ -92,12 +135,14 @@ function approve({ p, c, guard }: Call, ask: Question): { card: string } | undef
       return
     }
     const task = runningTask(p, c)
+    const why = read && (read.state === 'open' ? read.why : 'You wrote again after your answer.')
+    if (why && keepCardOpen(p, task, answered!.card, why)) return { card: String(answered!.card) }
     const card = p.askOwner(
       task,
       ask.question,
       tool ? [once, always, decline] : [once, decline],
-      'If you say yes, I do exactly this and carry on.',
-      ['Service: ' + ask.host, shown(ask.details)].join('\n\n'),
+      nextStep,
+      [...(why ? [why] : []), 'Service: ' + ask.host, shown(ask.details)].join('\n\n'),
       tool ? ['Do it once', 'Always allow', 'Don’t do it'] : ['Connect', 'Don’t connect'],
       true,
     )
@@ -176,8 +221,9 @@ export async function connectServer(call: Call, input: Row) {
     )
   if (reply.state === 'ready') {
     if (known?.state !== 'connected' && known?.state !== 'needs_sign_in') {
-      const asked = approve(call, {
+      const asked = await approve(call, {
         action: ['connect', url.href],
+        what: `Connect the service at ${url.href} to this Pack`,
         question: `Connect ${name} at ${url.host}?`,
         host: url.host,
         details: { server: url.href },
@@ -295,9 +341,10 @@ export async function callConnected(call: Call & { tool: string; input: Row; wri
   const write = !remote.tool.readOnly
   if (write) {
     const action = ['call', remote.connection, remote.tool.name, remote.tool.definition, input]
-    const asked = approve(call, {
+    const asked = await approve(call, {
       action,
-      question: `Let me use “${remote.tool.name}” on ${remote.name}?`,
+      what: connectedCall(remote.tool.name, remote.name),
+      question: connectedCard(remote.tool.name, remote.name, remote.host, input).question,
       host: remote.host,
       details: input,
       standing: remote,

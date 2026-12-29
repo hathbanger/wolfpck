@@ -123,10 +123,10 @@ Code, not the model, decides these:
 - A new message from you, or hiding or cancelling an old one, forces a fresh reading before the merge is sent.
 - A full commit you name, or a commit shown on the card you answered, must still be the pull request’s current commit.
 - Approval lasts 24 hours. After that you get one card.
-- Telegram, group chats, Slack threads and read-only requests can’t approve a merge.
+- Telegram, group chats, Slack channel threads and read-only requests can’t approve a merge.
 
 Each decision is saved in the Pack’s `owner_decisions` table with the messages read, the quote and the result.
 
-`runtime/authority/` holds this: `owner-request.ts` picks the messages, `reader.ts` has the prompt and quote check, `decide.ts` runs and saves the two readings, `merge.ts` applies the result and `ask.ts` posts the card. Run `node --test tests/merge-authority.test.ts` after a change. After any prompt change, also run `node scripts/authority-eval/run.ts`, which sends invented phrases to the live model and lists every one it gets wrong.
+`runtime/authority/` holds this: `owner-request.ts` picks the messages, `reader.ts` has the prompt and quote check, `decide.ts` runs and saves the two readings, `merge.ts` applies the result and `ask.ts` posts the card. `slack-request.ts` does the same for GitHub posts from a linked Slack channel, and `card-answer.ts` reads answers typed on approval cards. Run `node --test tests/merge-authority.test.ts tests/slack-github-publish.test.ts tests/mcp-connections.test.ts tests/workflow-runs.test.ts` after a change. After any prompt change, also run `node scripts/authority-eval/run.ts`, which sends invented phrases to the live model and lists every one it gets wrong.
 
 App builders can start with the `issue-queue` or `image-gallery` template. An app with the `watches` capability opts into the combined issue and PR list and host add control using `watchItems: "all"`. Desktop builds check populated and empty previews at 320 and 640 pixels in Chromium for horizontal overflow and unlabeled controls. Use `select(record.id)` for trusted item actions. Each installed app needs a distinct title. Run `node scripts/agent-apps-desktop-proof.ts` after building to exercise the actual drawer with a disposable Pack.

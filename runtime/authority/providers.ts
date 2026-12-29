@@ -9,7 +9,7 @@ import { checkedVerdict, readerInstructions, readerPrompt } from './reader.ts'
 
 // Smaller models approved things they should not have, so this choice is not the lightest one available.
 const claudeModel = 'sonnet'
-const readingMs = 45_000
+export const readingMs = 45_000
 
 export const claudeRead =
   (model: string): Read =>
@@ -20,6 +20,38 @@ export const claudeRead =
       said,
       action,
     )
+
+type ChatgptAsk = {
+  packDir: string
+  owner: string
+  thread: string
+  model: string
+  system: string
+  prompt: string
+  signal: AbortSignal
+}
+const askChatgpt = (ask: ChatgptAsk, ms: number) =>
+  accountTurn({
+    ...ask,
+    deadline: performance.now() + ms,
+    answerOnly: true,
+    ephemeral: true,
+    reserve: () => ask.signal.throwIfAborted(),
+    opened: () => {},
+  })
+
+/** What a Pack whose agents run on ChatGPT reads with. */
+export const chatgptModel = defaultChatModel('codex-account')!
+
+/** One ChatGPT reading outside a Pack, asked exactly as a Pack asks it. */
+export const chatgptRead =
+  (packDir: string, model = chatgptModel, ms = readingMs): Read =>
+  async (said, action, outer) => {
+    const signal = AbortSignal.any([outer, AbortSignal.timeout(ms)])
+    const prompt = readerPrompt(said, action)
+    const ask = { packDir, owner: 'reader-' + randomUUID().slice(0, 8), thread: randomUUID(), model, prompt, signal }
+    return checkedVerdict((await askChatgpt({ ...ask, system: readerInstructions(action) }, ms)).text, said, action)
+  }
 
 type Asking<T> = { name: string; system: string; prompt: string; ms: number; check: (text: string) => T }
 
@@ -35,7 +67,7 @@ export async function askPack<T>(
   )
   const bindings = [
     { provider: 'claude-code', model: claudeModel },
-    { provider: 'codex-account', model: defaultChatModel('codex-account')! },
+    { provider: 'codex-account', model: chatgptModel },
   ].filter(({ provider }) => used.has(provider))
   const signal = AbortSignal.any([outer, AbortSignal.timeout(ms)])
   let failure: unknown = Error('No model that can read this request is connected.')
@@ -49,20 +81,14 @@ export async function askPack<T>(
         () =>
           one.provider === 'claude-code'
             ? claudeCodeReply({ model: one.model, system, prompt, signal })
-            : accountTurn({
-                packDir: p.dir,
-                owner: member + '-' + name + '-' + randomUUID().slice(0, 8),
-                thread: root,
-                model: one.model,
-                system,
-                prompt,
-                signal,
-                deadline: performance.now() + ms,
-                answerOnly: true,
-                ephemeral: true,
-                reserve: () => signal.throwIfAborted(),
-                opened: () => {},
-              }),
+            : askChatgpt(
+                {
+                  packDir: p.dir,
+                  owner: member + '-' + name + '-' + randomUUID().slice(0, 8),
+                  ...{ thread: root, model: one.model, system, prompt, signal },
+                },
+                ms,
+              ),
       )
       return check(text)
     } catch (error) {

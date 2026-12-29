@@ -51,8 +51,8 @@ export function Card({ card: c, pack, packName, agent, resume, maintenance, answ
       setBusy(false)
     }
   }
-  async function submitAnswer(answer: string) {
-    if (answer.trim()) await resolveInput('answerInput', { answer })
+  async function submitAnswer(answer: string, typed?: boolean) {
+    if (answer.trim()) await resolveInput('answerInput', { answer, ...(typed && { typed }) })
   }
   const pending = c.state === 'pending',
     s = c.scope
@@ -183,7 +183,7 @@ export function Card({ card: c, pack, packName, agent, resume, maintenance, answ
       context={s.context && <ChatReply text={s.context} before={null} agentReply initiallyExpanded full
         pack={pack} sharedOnly onError={fail} />}
       choices={s.answers || []} labels={s.answerLabels} state={c.state} answer={c.answer?.answer} busy={busy} packMessageBody={s.packMessageBody === true}
-      signIn={s.signIn}
+      signIn={s.signIn} notice={s.notice}
       maintenance={maintenance} answerNotice={answerNotice} submit={submitAnswer} stop={() => resolveInput('cancelCard')} />
   if (c.kind === 'input')
     return (

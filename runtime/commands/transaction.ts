@@ -577,7 +577,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
           z.number().int().parse(a.version),
         )
         const answer = rt.str(a.answer, 2000)
-        if (JSON.parse(c.scope).assignmentQuestion) return p.answerAssignmentQuestion(c,answer)
+        if (JSON.parse(c.scope).assignmentQuestion) return p.answerAssignmentQuestion(c,answer,a.typed===true)
         const behaviorDecision = JSON.parse(c.scope).behaviorDecision === true
         const input = behaviorDecision ? resumeBehaviorDecision(p,c,answer) : 'Continue with this clarification: ' + answer
         p.run(

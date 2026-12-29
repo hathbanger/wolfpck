@@ -823,7 +823,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
         !message.bot_id && slackUser.safeParse(message.user).success && message.user!==verifiedChannel?.bot,
       ).slice(0,8) : []
       const threadContext = messages.flatMap(message=>typeof message.text==='string' && message.text.trim()
-        ? [{from:message.user,text:scrub(message.text).slice(0,1200)}] : [])
+        ? [{from:message.user,text:scrub(message.text).slice(0,1200),ts:message.ts}] : [])
       const rootMessage = messages.find(message=>message.ts===turn.root)
       const rootFiles = rootMessage ? slackFileIds(rootMessage) : []
       return {threadContext,rootFiles,rootForwards:slackForwards(rootMessage?.attachments)}

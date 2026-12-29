@@ -395,8 +395,15 @@ export function openTerminal(
     )
   }
 
-  async function submitAnswer(ask: Waiting, text: string) {
-    await run('answerInput', { pack: pack!.id, id: ask.id, version: ask.version, answer: text, connectedOwner: true })
+  async function submitAnswer(ask: Waiting, text: string, typed = false) {
+    await run('answerInput', {
+      pack: pack!.id,
+      id: ask.id,
+      version: ask.version,
+      answer: text,
+      typed,
+      connectedOwner: true,
+    })
     if (answering?.id === ask.id) answering = undefined
     if (ask.thread !== thread) say(`Answered ${ask.agent}.`)
     await refresh()
@@ -563,7 +570,7 @@ export function openTerminal(
     if (answering) {
       const ask = answering
       try {
-        await submitAnswer(ask, text)
+        await submitAnswer(ask, text, true)
       } catch (error) {
         editor.setText(text)
         fail(error)

@@ -19,6 +19,7 @@ import { agentPrincipal, bindDiagnostics, invoke, toolkitCommand } from '../runt
 import { searchTools } from '../runtime/toolkit/tool-search.ts'
 import { router } from '../server/http.ts'
 import { mcpConnections } from '../server/mcp-connections.ts'
+import { approved, readPlainly, verdict } from './fixtures/owner-reader.ts'
 import { BlockedAddress, capped, publicFetch, publicTarget } from '../server/public-fetch.ts'
 
 const mcpUrl = 'https://mcp.example.test/mcp'
@@ -311,8 +312,12 @@ test('a change runs once on the exact approval, or from then on when the owner a
   f.answer(other, decline)
   assert.equal((await f.call(task, create, { title: 'Something else' })).outcome, 'denied')
   await runs({ title: 'Fix `login`\u202e' })
-  f.answer(await ask({ title: 'Fix `login`\u202e' }), 'yes but tomorrow')
-  f.answer(await ask({ title: 'Fix `login`\u202e' }), always)
+  readPlainly(f.p, (said) => approved(said.at(-1)!.text, ['something_else'], 'tomorrow'))
+  const waiting = await ask({ title: 'Fix `login`\u202e' })
+  f.answer(waiting, 'yes but tomorrow')
+  assert.equal(await ask({ title: 'Fix `login`\u202e' }), waiting, 'the same card stays open')
+  assert.match(f.card(waiting).scope.notice, /condition I cannot check/)
+  f.answer(waiting, always)
   await runs({ title: 'Fix `login`\u202e' })
   const later = f.start(f.p, f.thread, 'Another job')
   await runs({ title: 'Anything' }, later)
@@ -325,6 +330,68 @@ test('a change runs once on the exact approval, or from then on when the owner a
   f.p.run('update mcp_connections set checked=0')
   const changed = f.start(f.p, f.thread, 'After the tool changed')
   await ask({ title: 'Anything' }, changed)
+})
+
+test('a typed yes allows one call with those exact arguments, and never the tool from then on', async (t) => {
+  const f = await fixture(t)
+  const task = f.start(f.p, f.thread, 'Keep the tracker tidy')
+  const { create } = await f.connect(task)
+  const calls = readPlainly(f.p, (said) => approved(said.at(-1)!.text))
+  const ask = async (title: string) =>
+    ((await f.call(task, create, { title })).data as { state: string; card: string }).card
+  const typed = async (title: string, words: string) => {
+    const id = await ask(title)
+    f.p.tx(() => f.p.answerAssignmentQuestion(f.card(id), words, true))
+    return id
+  }
+  await typed('A', 'yep')
+  assert.ok(await ask('B'), 'other arguments get their own card')
+  assert.equal(f.state.calls.length, 0)
+  f.p.run("update cards set state='cancelled' where state='pending'")
+  assert.equal((await f.call(task, create, { title: 'A' })).outcome, 'ok')
+  assert.deepEqual(f.state.calls, [{ tool: 'create_ticket', input: { title: 'A' } }])
+  assert.equal(calls[0].action.facts.arguments, JSON.stringify({ title: 'A' }))
+  assert.match(calls[0].said[0].asked!.question, /create_ticket/)
+
+  assert.ok(await ask('A'), 'the yes is used up')
+  f.p.run("update cards set state='cancelled' where state='pending'")
+  await typed('C', always)
+  assert.equal((await f.call(task, create, { title: 'C' })).outcome, 'ok')
+  assert.deepEqual(connections(f.p)[0].allowed, [])
+  assert.equal(f.state.calls.length, 2)
+})
+
+test('a later message, a no or an old answer never sends a typed approval', async (t) => {
+  const f = await fixture(t)
+  const task = f.start(f.p, f.thread, 'Keep the tracker tidy')
+  const { create } = await f.connect(task)
+  const ask = async (title: string) => (await f.call(task, create, { title })).data as { state: string; card: string }
+  const calls = readPlainly(f.p, (said) => {
+    const last = said.at(-1)!
+    return /wait|nope/.test(last.text)
+      ? verdict('held', last.text)
+      : approved(said.find((one) => !one.limitsOnly)!.text)
+  })
+  const first = await ask('A')
+  f.answer(first.card, 'ok')
+  f.p.event(f.thread, null, 'owner', 'text', { text: 'wait, not yet' })
+  assert.deepEqual([(await ask('A')).card, f.card(first.card).state], [first.card, 'pending'])
+  assert.deepEqual(
+    calls[0].said.map((one) => one.limitsOnly),
+    [undefined, 'later in this chat'],
+  )
+  f.p.run("update cards set state='cancelled' where state='pending'")
+
+  const second = await ask('B')
+  f.answer(second.card, 'nope')
+  assert.equal((await f.call(task, create, { title: 'B' })).outcome, 'denied')
+
+  const third = await ask('C')
+  f.answer(third.card, 'sure')
+  f.p.run("update events set at=at-7*3600000 where json_extract(body,'$.request')=?", third.card)
+  assert.equal((await ask('C')).card, third.card)
+  assert.match(f.card(third.card).scope.notice, /six hours/)
+  assert.equal(f.state.calls.length, 0)
 })
 
 test('a change the server never confirmed is not sent twice', async (t) => {

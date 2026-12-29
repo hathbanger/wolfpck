@@ -36,6 +36,7 @@ import type { Turn } from './turn/plan.ts'
 import { ReviewHeadChanged } from './turn/review-head.ts'
 import { selectBinding } from './turn/select-binding.ts'
 import { settleTurn } from './turn/settle.ts'
+import { returnUnusedAnswer } from './authority/card-answer.ts'
 import { runSpecialJob } from './turn/special-job.ts'
 export type Broker = (op: string, args: Record<string, any>, signal?: AbortSignal) => Promise<any>
 type Row = Record<string, any>
@@ -386,6 +387,7 @@ export class Engine {
       if (!context) return
       const reply = await executeTurn(turn, context)
       if (!reply) return
+      await returnUnusedAnswer(p, t, controller.signal)
       settleTurn(turn, { ...context, ...reply })
     } catch (e) {
       try { failTurn(turn, selection, e) }

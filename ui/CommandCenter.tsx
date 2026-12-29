@@ -171,7 +171,7 @@ export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }:
               <Button disabled={deckBusy} onClick={()=>void resolve('deckClear',{pack:item.pack,root:item.root},item)}>Drop</Button>
               <Button disabled={deckBusy} onClick={()=>{setShowDeck(false);openChat(item)}}>Open chat</Button>
               {item.question ? <Button variant="default" disabled={deckBusy||!answer.trim()} onClick={()=>void resolve('answerInput',{
-                pack:item.pack,id:item.question!.card,version:item.question!.version,answer:answer.trim(),
+                pack:item.pack,id:item.question!.card,version:item.question!.version,answer:answer.trim(),typed:true,
               })}>Send answer</Button> : item.canResume!==false &&
                 <Button variant="default" disabled={deckBusy} onClick={()=>void resolve('deckResume',{pack:item.pack,root:item.root})}>Resume</Button>}
             </div>

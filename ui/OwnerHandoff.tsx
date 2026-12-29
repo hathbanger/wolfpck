@@ -20,6 +20,7 @@ export function OwnerHandoff({
   answerNotice = '',
   packMessageBody = false,
   signIn,
+  notice,
   submit,
   stop,
 }: {
@@ -36,7 +37,8 @@ export function OwnerHandoff({
   answerNotice?: string
   packMessageBody?: boolean
   signIn?: { url: string; host: string }
-  submit: (value: string) => Promise<void>
+  notice?: string
+  submit: (value: string, typed?: boolean) => Promise<void>
   stop: () => Promise<void>
 }) {
   const [draft, edit] = useState('')
@@ -60,6 +62,7 @@ export function OwnerHandoff({
         <>
           <div role="status">
             {maintenance && <p id={reasonId}>Answers are paused during planned server maintenance. You can answer here after the server reconnects.</p>}
+            {notice && <p>{notice}</p>}
             {answerNotice && <p>{answerNotice}</p>}
           </div>
           {signIn && (
@@ -80,7 +83,7 @@ export function OwnerHandoff({
           {showReply && (
             <form aria-describedby={reason} onSubmit={event => {
               event.preventDefault()
-              if (!answerDisabled && draft.trim()) void submit(draft.trim())
+              if (!answerDisabled && draft.trim()) void submit(draft.trim(), true)
             }}>
               <label>
                 Your reply to {name}

@@ -61,7 +61,7 @@ export async function terminalChat(p: Pack, thread: string, raw: unknown, comman
   if (input.action === 'answer') {
     if (!p.rows(questions + ' and c.id=? and c.version=?', thread, input.id, input.version).length)
       throw Error('This question is no longer pending in this chat.')
-    return command('answerInput', { pack: p.id, id: input.id, version: input.version, answer: input.text })
+    return command('answerInput', { pack: p.id, id: input.id, version: input.version, answer: input.text, typed: true })
   }
   const initial = input.after === undefined
   const messages = p.rows(`select e.rowid seq, e.id, case when e.author='owner' and json_extract(e.body,'$.lane')='operator' then 'operator'

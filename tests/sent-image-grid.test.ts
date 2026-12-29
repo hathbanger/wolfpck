@@ -36,6 +36,26 @@ const note = { name: 'notes.txt', type: 'text/plain', size: 10, hash: 'note' }
 const upload = (files: object[]) => ({ id: 'upload', thread: 't', task: 'task', body: { files } })
 const count = (html: string, part: string) => html.split(part).length - 1
 
+test('an approval card that stays open says why above its buttons', async () => {
+  const { OwnerHandoff } = await import('../ui/OwnerHandoff.tsx')
+  const html = renderToStaticMarkup(
+    createElement(OwnerHandoff, {
+      name: 'Grid',
+      question: 'Start it?',
+      choices: ['Start this run once', 'Do not start it'],
+      labels: ['Start it', 'Don’t start'],
+      state: 'pending',
+      busy: false,
+      notice: 'I could not tell whether “hm” is a yes to this.',
+      submit: async () => {},
+      stop: async () => {},
+    }),
+  )
+  assert.ok(
+    html.indexOf('I could not tell') > 0 && html.indexOf('I could not tell') < html.indexOf('Start it</button>'),
+  )
+})
+
 test('two or more sent images share one grid; other files stay outside it', async () => {
   const { ChatAttachments } = await import('../ui/FileUploads.tsx')
   const render = (files: object[]) =>

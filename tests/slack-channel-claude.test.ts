@@ -3,10 +3,13 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { Engine } from '../runtime/engine.ts'
 import { slackChannelMessage, slackChannelReplies } from '../runtime/slack-channel.ts'
 import { Pack } from '../runtime/store.ts'
+import type { Row } from '../runtime/toolkit/contracts.ts'
+import { approved, readPlainly, verdict } from './fixtures/owner-reader.ts'
 
 const channel = {
   id: 'C123',
@@ -110,7 +113,7 @@ test(
 )
 
 test(
-  'a PR named as “this pr: 42” in Slack reaches the GitHub publisher, and an unnamed one does not',
+  'a refused Slack review adds one question to the reply, and the owner’s yes reaches the GitHub publisher',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'wolfpack-slack-channel-pr-'))
@@ -150,10 +153,35 @@ test(
     })
     process.env.HOME = dir
     process.env.WOLFPACK_EXPERIMENT_NATIVE_CLAUDE = '0'
-    let requests = 0
-    t.mock.method(globalThis, 'fetch', async () => {
-      requests++
-      throw Error('The test has no network')
+    let posts = 0
+    const url = 'https://github.com/example/project/pull/42'
+    const pull = {
+      html_url: url,
+      state: 'open',
+      updated_at: '2026-12-17T18:00:00Z',
+      title: 'Fixture',
+      pull_request: {},
+      head: { sha: 'a'.repeat(40) },
+      base: { sha: 'b'.repeat(40), ref: 'main' },
+    }
+    t.mock.method(globalThis, 'fetch', async (input: URL, init: RequestInit) => {
+      const path = new URL(input).pathname
+      if (path === '/app') return Response.json({ id: 1, slug: 'hathbot-fixture' })
+      if (path === '/app/installations/2/access_tokens')
+        return Response.json({
+          token: 'fixture-token',
+          repositories: [{ id: 3, full_name: 'example/project' }],
+          permissions: { issues: 'write', pull_requests: 'write' },
+        })
+      if (init.method !== 'POST') return Response.json(pull)
+      posts++
+      return Response.json({
+        id: 70,
+        html_url: url + '#pullrequestreview-70',
+        user: { login: 'hathbot-fixture[bot]' },
+        state: 'COMMENTED',
+        commit_id: pull.head.sha,
+      })
     })
     const thread = p.agent('HathBot', 'Fixture', 'H', { provider: 'claude-code', model: 'sonnet' })
     mkdirSync(join(dir, 'server'))
@@ -168,12 +196,31 @@ test(
       { mode: 0o600 },
     )
     const engine = new Engine(new Set([p]), async () => assert.fail('Claude Code does not use the provider broker'))
-    const refusal = async (text: string, root: string) => {
+    const db = new DatabaseSync(join(dir, 'server', 'server.sqlite'))
+    db.exec(
+      "create table slack_owners(team text primary key,user text not null); insert into slack_owners values('T123','U234')",
+    )
+    db.close()
+    readPlainly(p, (said) => {
+      const last = said.at(-1)!
+      return last.text === 'yep' && last.asked ? approved('yep') : verdict('unclear')
+    })
+    // Reading the changes happens before the approval, so this run has already read them.
+    const read = (task: Row) =>
+      p.run(
+        `insert into kit_receipts values(?,?,?,'slack-review-diff/https://github.com/example/project/pull/42','fixture','slack-review-diff',?)`,
+        task.owner,
+        task.thread,
+        task.root,
+        JSON.stringify({ head: 'a'.repeat(40), base: 'b'.repeat(40), page: 0, offset: 0 }),
+      )
+    const refusal = async (text: string) => {
+      const root = '130.456'
       rmSync(join(dir, 'called'), { force: true })
-      requests = 0
       const scope = { team: 'T123', thread, channel: channel.id, root, user: 'U234', app: channel.app }
       slackChannelMessage(p, scope, randomUUID(), text)
       const task = p.claim()!
+      read(task)
       await engine.run(p, task, new AbortController())
       assert.equal(p.one('select state from tasks where id=?', task.id).state, 'completed')
       return p
@@ -185,12 +232,19 @@ test(
         .map((row) => String(row.detail))
         .join()
     }
-    assert.match(await refusal('A  will u please post a review to this pr: 43', '130.456'), /does not name PR #42/)
-    assert.equal(requests, 0)
-    assert.doesNotMatch(
-      await refusal('A  will u please post a review to this pr: 42', '131.456'),
-      /does not name|more than one/,
+    const answer = () =>
+      p
+        .rows("select body from events where author!='system' and kind='text' order by rowid")
+        .map((row) => JSON.parse(row.body))
+        .at(-1)
+    assert.match(await refusal('take a look at 42'), /adds this question/)
+    assert.match(
+      answer().text,
+      /^Done\.\n\nI could not tell .* Should I post my review on \S+\/pull\/42 at commit aaaaaaaaaaaa\?/,
     )
-    assert.ok(requests > 0, 'the review must reach GitHub')
+    assert.equal(posts, 0)
+    assert.doesNotMatch(await refusal('yep'), /adds this question/)
+    assert.equal(posts, 1)
+    assert.equal(answer().text, 'Done.')
   },
 )

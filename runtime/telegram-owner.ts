@@ -124,7 +124,7 @@ export function telegramOwnerAnswer(p: Pack, scope: Scope, origins: string[], ke
         and json_extract(c.scope,'$.originThread')=w.thread
         and substr(c.id,1,8)||'-'||c.version=?`,thread,JSON.stringify(origins),reference)
     if (matches.length!==1) return false
-    p.answerAssignmentQuestion(matches[0],answer)
+    p.answerAssignmentQuestion(matches[0],answer,true)
     p.run('insert into commands values(?,?)',key,thread)
     return true
   })

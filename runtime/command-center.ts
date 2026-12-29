@@ -393,7 +393,7 @@ export function chiefTelegramAnswer(p: Pack, source: string, origins: string[], 
         and json_extract(c.scope,'$.assignmentQuestion')=1 and substr(c.id,1,8)||'-'||c.version=?`,
       chief.thread,JSON.stringify(origins),source,reference)
     if (cards.length!==1) return false
-    p.answerAssignmentQuestion(cards[0],answer)
+    p.answerAssignmentQuestion(cards[0],answer,true)
     p.run("insert into commands values(?,'chief-telegram-answer')",key)
     return true
   })

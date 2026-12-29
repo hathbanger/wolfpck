@@ -87,7 +87,7 @@ export const githubTools = {
           approval: z.uuid().optional(),
         },
       ),
-      timeoutMs: 60000,
+      timeoutMs: 90000,
     },
     z.object({
       state: z.enum(['asked', 'started']),
@@ -131,52 +131,55 @@ export const githubTools = {
     z.object({ repository: str, status: str, url: str, number: num.optional(), title: str.optional() }),
   ),
   'github.issue_update': defineTool(
-    tool(
-      'Project',
-      'GitHub CLI',
-      'manage conversations',
-      'Inspect or comment on any accessible GitHub issue or PR as the signed-in account. Post a review note as a PR conversation comment. Start a diff read with the PR URL. Use its returned revision with nextPage and nextOffset for every following page. For a formal GitHub review, publish against that exact revision. For a new diff comment use line_comment with the exact head revision, file path, side and line. For an inline reply use the PR review comment permalink ending in #discussion_rID. Supply the full URL or a #number in the Pack repository. Use updated when posting against a specific read. For addressed inline feedback, resolve_thread takes the threadId, exact thread permalink and current PR revision from github.issues evidence. To revise a Pack PR description without a commit, use edit_pr_description with the exact PR URL, updated and revision from inspect, the unique existing passage as beforeText, and its replacement as body. Close Pack issues with updated from a fresh read. For an owner-authorized superseded draft, use retire_draft with its exact PR URL, updated, revision and the merged replacement PR URL. GitHub must confirm the closed issues and the replacement on the default branch. Verify the returned permalink.',
-      {
-        directory,
-        threadId: z
-          .string()
-          .regex(/^[A-Za-z0-9_=-]{1,150}$/)
-          .optional(),
-        page: z.number().int().min(1).max(300).optional(),
-        offset: z.number().int().min(0).max(4000000).optional(),
-        action: z
-          .enum([
-            'inspect',
-            'diff',
-            'comment',
-            'review',
-            'line_comment',
-            'resolve_thread',
-            'close',
-            'edit_pr_description',
-            'retire_draft',
-          ])
-          .optional(),
-        replacement: z.string().max(300).optional(),
-        revision: z
-          .string()
-          .regex(/^[a-f0-9]{40}$/)
-          .optional(),
-        path: z
-          .string()
-          .min(1)
-          .max(500)
-          .regex(/^[^\x00-\x1f]+$/)
-          .optional(),
-        line: z.number().int().positive().optional(),
-        side: z.enum(['LEFT', 'RIGHT']).optional(),
-        target: z.string().max(300).optional(),
-        updated: z.iso.datetime().optional(),
-        beforeText: z.string().min(1).max(6000).optional(),
-        body: z.string().trim().min(1).max(6000).optional(),
-        reason: z.enum(['completed', 'not_planned']).optional(),
-      },
-    ),
+    {
+      ...tool(
+        'Project',
+        'GitHub CLI',
+        'manage conversations',
+        'Inspect or comment on any accessible GitHub issue or PR as the signed-in account. Post a review note as a PR conversation comment. Start a diff read with the PR URL. Use its returned revision with nextPage and nextOffset for every following page. For a formal GitHub review, publish against that exact revision. For a new diff comment use line_comment with the exact head revision, file path, side and line. For an inline reply use the PR review comment permalink ending in #discussion_rID. Supply the full URL or a #number in the Pack repository. Use updated when posting against a specific read. For addressed inline feedback, resolve_thread takes the threadId, exact thread permalink and current PR revision from github.issues evidence. To revise a Pack PR description without a commit, use edit_pr_description with the exact PR URL, updated and revision from inspect, the unique existing passage as beforeText, and its replacement as body. Close Pack issues with updated from a fresh read. For an owner-authorized superseded draft, use retire_draft with its exact PR URL, updated, revision and the merged replacement PR URL. GitHub must confirm the closed issues and the replacement on the default branch. Verify the returned permalink.',
+        {
+          directory,
+          threadId: z
+            .string()
+            .regex(/^[A-Za-z0-9_=-]{1,150}$/)
+            .optional(),
+          page: z.number().int().min(1).max(300).optional(),
+          offset: z.number().int().min(0).max(4000000).optional(),
+          action: z
+            .enum([
+              'inspect',
+              'diff',
+              'comment',
+              'review',
+              'line_comment',
+              'resolve_thread',
+              'close',
+              'edit_pr_description',
+              'retire_draft',
+            ])
+            .optional(),
+          replacement: z.string().max(300).optional(),
+          revision: z
+            .string()
+            .regex(/^[a-f0-9]{40}$/)
+            .optional(),
+          path: z
+            .string()
+            .min(1)
+            .max(500)
+            .regex(/^[^\x00-\x1f]+$/)
+            .optional(),
+          line: z.number().int().positive().optional(),
+          side: z.enum(['LEFT', 'RIGHT']).optional(),
+          target: z.string().max(300).optional(),
+          updated: z.iso.datetime().optional(),
+          beforeText: z.string().min(1).max(6000).optional(),
+          body: z.string().trim().min(1).max(6000).optional(),
+          reason: z.enum(['completed', 'not_planned']).optional(),
+        },
+      ),
+      timeoutMs: 90000,
+    },
     z.object({
       url: str,
       revision: str.optional(),

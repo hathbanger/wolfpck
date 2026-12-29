@@ -769,7 +769,8 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
     if (c.leadLimit && sessionAllows(withoutLimit(c), t)) throw new KitError('denied', leadLimitText(c.leadLimit), 'context', undefined, {code:'lead_limit'})
     const next = t === 'slack.dm'
       ? 'Nothing was sent by this call. Ask the owner to request the DM in the agent’s personal chat, naming the recipient and the material to send. Check prior delivery before sending; do not change grants.'
-      : t === 'computer.chrome' || t === 'computer.terminal' || t === 'desktop.app' || t === 'computer.window'
+      : t === 'computer.chrome' ? chromeOwnerRequestHint
+      : t === 'computer.terminal' || t === 'desktop.app' || t === 'computer.window'
       ? 'Open the agent’s personal chat on the Wolfpack Mac. Host actions need a direct owner request there.'
       : t === 'workspace.edit'
         ? 'Use a writable homebase assignment. For a temporary check, use computer.run with location=inputs if available.'
@@ -827,6 +828,8 @@ export function verifyPermissionInvocation(p:Pack,resource:string,member:string|
     return {state:'blocked',invocation:prior.id,reason:error instanceof Error?scrub(error.message):'The original permission policy remains unavailable.'}
   }
 }
+
+export const chromeOwnerRequestHint = 'Ask the owner to send a new request in this agent’s personal chat in the Wolfpack Mac app, then approve the selected Chrome page there. Retrying this assignment or changing Pack grants will not start a Mac request.'
 
 export function ownerRequest(p: Pack, c: Principal, denied = 'Send the request from the Wolfpack desktop chat.') {
   const ownerEvents = p.rows(`select coalesce(json_extract(e.body,'$.requestKey'),upload.id,e.id) key,
@@ -1069,10 +1072,6 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
       if (!github) throw new KitError('setup_required','Configure a GitHub publisher for this Slack channel.')
       if (!(target.kind==='PR' ? action==='review' : (action==='comment' || action==='close' && !('mode' in github.app))))
         throw new KitError('denied','From Slack, publish a review on a pull request or a comment on an issue.','context')
-      if (!github.targets.includes(target.url))
-        throw new KitError('denied',`The Slack request does not name ${target.kind} #${target.number}. Ask the requester to reply with that number and tag you, then publish.`,'context')
-      if ('mode' in github.app && !github.several && new Set(github.targets.map(url=>url.split('/').at(-1))).size!==1)
-        throw new KitError('denied','The Slack request names more than one item. Ask the requester to reply with the one number to publish on and tag you.','context')
       a.target = target.url
     }
   }
@@ -1355,7 +1354,7 @@ export async function checkAction(
     }
     if (id === 'computer.chrome' || id === 'computer.window') {
       if (!broker) throw new KitError('setup_required','Open this personal chat in Wolfpack on your Mac to check computer access.')
-      const request = ownerRequest(p,c)
+      const request = ownerRequest(p,c,id === 'computer.chrome' ? chromeOwnerRequestHint : undefined)
       const check = await broker('desktopApp',{...request,app:id === 'computer.chrome' ? 'chrome' : 'window-pilot',action:'preflight'},signal)
         .catch(()=>undefined)
       signal.throwIfAborted()

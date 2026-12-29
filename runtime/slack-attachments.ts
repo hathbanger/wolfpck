@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { uploadLimits } from './upload-types.ts'
 import type { Pack } from './store.ts'
+import { slackTimestamp } from './slack-ids.ts'
 import { slackImageInputs, turnAttachments } from './chat-uploads.ts'
 import { maxSlackForwards, slackForwardsInput } from './slack-forwarding.ts'
 
@@ -24,6 +25,7 @@ export const slackChannelInput = z.object({
   threadContext:z.array(z.object({
     from:z.string().regex(/^[UW][A-Z0-9]+$/),
     text:z.string().max(1200),
+    ts:slackTimestamp.optional(),
   })).max(8).optional(),
 })
 export type SlackChannelInput = z.infer<typeof slackChannelInput>

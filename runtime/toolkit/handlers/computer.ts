@@ -38,7 +38,7 @@ mountedRoot,
 readFile
 } from '../sources.ts'
 import { commandHeld } from '../../unknown-writes.ts'
-import { access,running,broker,ownerCommand,ownerRequest,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
+import { access,running,broker,ownerCommand,ownerRequest,chromeOwnerRequestHint,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
 
 export function githubSignInHint(command: string, output: string) {
   const signedOut = command === 'gh' && /gh auth login|GH_TOKEN|not logged in/i.test(output) ||
@@ -199,7 +199,7 @@ export async function computerChromeTool(inv: InvokeState): Promise<void> {
           (inv.a.action === 'type') !== (inv.a.text !== undefined) || (inv.a.action === 'key') !== (inv.a.key !== undefined) ||
           (inv.a.text && (scrub(inv.a.text) !== inv.a.text || inv.a.text.includes('\0'))))
         throw new KitError('denied','Supply only the reference and input that match the Chrome action.')
-      const request = ownerRequest(inv.p,inv.c)
+      const request = ownerRequest(inv.p,inv.c,chromeOwnerRequestHint)
       let target: string | undefined
       if (!observing) {
         const observed = inv.p.rows(`select receipt.target from kit_chrome_receipts receipt

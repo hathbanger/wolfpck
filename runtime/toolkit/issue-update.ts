@@ -1,7 +1,8 @@
 import { neverArrived, noteSend, settleEarlierSends, settleSend } from '../unknown-writes.ts'
 import { finishesPull } from '../apps/pr-finish.ts'
 import { checkReadOnlyAction, readOnlyEffects } from './contracts.ts'
-import { slackGithubAuthor } from '../slack-github-app.ts'
+import { slackPostApproval, type SlackApproved, type SlackPost } from '../authority/slack-request.ts'
+import { slackGithubAuthor, type SlackGithubPublisher } from '../slack-github-app.ts'
 import { resolveReviewThread } from './review-thread.ts'
 import { githubAuthor } from './github-author.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -117,6 +118,22 @@ async function postedComment(
     'conflict',
     'The earlier comment has no confirmed receipt. Check the GitHub discussion before sending another comment.',
   )
+}
+
+/** An earlier request in this Slack thread may have posted without hearing back. Look for it before posting again. */
+async function earlierSlackPost(p: Pack, c: Principal, token: string, app: SlackGithubPublisher, find: (marker: string)=>Promise<Row>) {
+  for (const { root, result } of p.rows(`select root,result from kit_receipts where member=? and session=? and token=? and root<>?
+      and json_extract(result,'$.id') is null and json_extract(result,'$.marker') is not null`,c.member,c.session,token,c.root)) {
+    const sent = JSON.parse(result)
+    const found = await find(sent.marker).catch((error) => {
+      if (error instanceof KitError && error.outcome === 'conflict') return undefined
+      throw error
+    })
+    if (!found || !slackGithubAuthor(app,found.user)) continue
+    p.run('update kit_receipts set result=? where member=? and session=? and token=? and root=?',
+      JSON.stringify({...sent,id:found.id}),c.member,c.session,token,root)
+    return found
+  }
 }
 
 function authorizesDraftRetirement(p: Pack, c: Principal, draft: string, replacement: string) {
@@ -390,8 +407,11 @@ export async function updateIssue(
       assignment.child,assignment.url,assignment.head)
     const slackPublisher = c.slackOperator?.github
     if (slackPublisher && !['inspect','diff'].includes(action) &&
-        (link?.kind!==item.kind || !slackPublisher.targets.includes(item.url))) deny()
-    const slackDiff = slackPublisher?.targets.includes(item.url) && item.kind==='PR'
+        link?.kind!==item.kind) deny()
+    const slackToken = 'github.issue_update/'+createHash('sha256').update('slack-github/'+action+'/'+url).digest('hex')
+    const slackApproval = (head?: string) => slackPostApproval(p,c,{action:action as SlackPost['action'],
+      repo:item.repo,number,url:item.url,title:String(issue.title ?? ''),head},slackToken,signal)
+    const slackDiff = slackPublisher && item.kind==='PR'
       ? [c.member,c.session,c.root,'slack-review-diff/'+item.url] : undefined
     const readDiff = () => {
       const saved = slackDiff && p.rows('select result from kit_receipts where member=? and session=? and root=? and token=?',...slackDiff)[0]
@@ -574,9 +594,22 @@ export async function updateIssue(
           'stale',
           'Read the current issue and reassess its updated contents before closing.',
         )
+      const approval = slackPublisher && await slackApproval()
+      if (approval) {
+        const fresh = await api(route)
+        if (fresh.state !== 'open' || fresh.updated_at !== issue.updated_at)
+          throw new KitError('stale', 'The issue changed. Read it again before closing.')
+        await check()
+        p.run('insert into kit_receipts values(?,?,?,?,?,?,?) on conflict(member,session,root,token) do update set result=excluded.result',
+          c.member, c.session, c.root, slackToken, 'slack-close', 'github.issue_update', JSON.stringify({ ...approval.confirm(), closed: true }))
+      }
       const closed = await api(route, 'PATCH', {
         state: 'closed',
         state_reason: a.reason ?? 'completed',
+      }).catch((error) => {
+        if (approval && error instanceof GithubWriteRejected)
+          p.run('delete from kit_receipts where member=? and session=? and root=? and token=?', c.member, c.session, c.root, slackToken)
+        throw error
       })
       if (
         closed.state !== 'closed' ||
@@ -667,6 +700,12 @@ export async function updateIssue(
       ...(slackPublisher && prior.revision && {revision:prior.revision}) }
     if (slackPublisher && review && (!reviewed || reviewed.page!==0 || reviewed.head!==a.revision))
       throw new KitError('failed','Read the pull request diff through its last page and include that head SHA before publishing.')
+    const lost = slackPublisher && !prior
+      ? await earlierSlackPost(p,c,slackToken,slackPublisher.app,
+        (sent)=>postedComment(api,commentsRoute,review ? undefined : issue.comments,sent)) : undefined
+    if (lost) return { ...result, comment: url + anchor + lost.id, ...(review && {revision:lost.commit_id}) }
+    const approval = slackPublisher && !prior ? await slackApproval(reviewed?.head) : undefined
+    let approved: Partial<SlackApproved> | undefined = prior?.through && {through:prior.through,approvedBy:prior.approvedBy}
     const marker = prior?.marker ?? '<!-- wolfpack:' + randomUUID() + ' -->'
     let comment
     if (prior) {
@@ -708,13 +747,17 @@ export async function updateIssue(
         await check()
       }
       await settleEarlierSends(p, c.root, item.url, api, check)
+      if (approval) {
+        await check()
+        approved = approval.confirm()
+      }
       noteSend(p, invocation, c.root, 'github.issue_update', {place:item.url, list:commentsRoute + '?', marker})
       p.run(
         'insert into kit_receipts values(?,?,?,?,?,?,?)',
         ...key,
         fingerprint,
         'github.issue_update',
-        JSON.stringify({ marker, ...(reviewed && {revision:reviewed.head}), ...(publisher && {publisher}) }),
+        JSON.stringify({ marker, ...(reviewed && {revision:reviewed.head}), ...(publisher && {publisher}), ...approved }),
       )
       try {
         const endpoint = replyTo
@@ -748,7 +791,7 @@ export async function updateIssue(
     p.tx(() => {
       settleSend(p, marker, true)
       p.run('update kit_receipts set result=? where member=? and session=? and root=? and token=?',
-        JSON.stringify({ id: comment.id,
+        JSON.stringify({ id: comment.id, ...approved,
           ...(publisher && {publisher,author:{login:comment.user.login,id:comment.user.id}}),
           ...(slackPublisher && review && {revision:comment.commit_id}) }), ...key)
       if (assignment) p.run('update consultation_pr_reviews set receipt=? where child=?',comment.html_url,assignment.child)
