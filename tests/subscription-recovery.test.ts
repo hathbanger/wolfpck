@@ -265,9 +265,14 @@ test('fast conversation automatically advances through qualified alternates with
 test('Claude quota parsing uses a rejected plan-window event and ignores ordinary limits',()=>{
   const reset=Math.floor(Date.now()/1000)+3600
   const rejected=JSON.stringify({type:'rate_limit_event',rate_limit_info:{status:'rejected',rate_limit_type:'five_hour',resets_at:reset}})
+  const rejectedCamel=JSON.stringify({type:'rate_limit_event',rate_limit_info:{status:'rejected',rateLimitType:'seven_day',resetsAt:reset,overageStatus:'rejected',overageDisabledReason:'out_of_credits'}})
   const allowed=JSON.stringify({type:'rate_limit_event',rate_limit_info:{status:'allowed',rate_limit_type:'five_hour',resets_at:reset}})
+  const allowedCamel=JSON.stringify({type:'rate_limit_event',rate_limit_info:{status:'allowed',rateLimitType:'seven_day',resetsAt:reset}})
   assert.equal(claudeSubscriptionQuota(rejected)?.resetsAt,reset)
+  assert.equal(claudeSubscriptionQuota(rejectedCamel)?.resetsAt,reset)
   assert.equal(claudeSubscriptionQuota(rejected+'\n'+allowed),undefined)
+  assert.equal(claudeSubscriptionQuota(rejectedCamel+'\n'+allowedCamel),undefined)
+  assert.ok(claudeSubscriptionQuota(JSON.stringify({type:'result',is_error:true,api_error_status:429,result:"You've hit your weekly limit · resets Dec 31 at 3pm (America/Los_Angeles)"})) instanceof NativeSubscriptionQuotaError)
   assert.equal(claudeSubscriptionQuota(JSON.stringify({type:'result',result:'API rate limit reached'})),undefined)
 })
 

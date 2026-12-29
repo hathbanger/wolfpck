@@ -310,10 +310,17 @@ export function claudeSubscriptionQuota(stdout:string) {
   for (const line of stdout.split('\n')) {
     try {
       const event=JSON.parse(line)
-      if (event.type!=='rate_limit_event') continue
-      const info=event.rate_limit_info
-      if (!info || !['five_hour','seven_day','seven_day_opus','seven_day_sonnet','overage'].includes(info.rate_limit_type)) continue
-      quota=info.status==='rejected' ? new NativeSubscriptionQuotaError('claude-code',typeof info.resets_at==='number' ? info.resets_at : undefined) : undefined
+      if (event.type==='rate_limit_event') {
+        const info=event.rate_limit_info
+        const limitType = info?.rateLimitType ?? info?.rate_limit_type
+        if (!info || !['five_hour','seven_day','seven_day_opus','seven_day_sonnet','overage'].includes(limitType)) continue
+        const resetsAt = typeof info.resetsAt === 'number' ? info.resetsAt
+          : typeof info.resets_at === 'number' ? info.resets_at : undefined
+        quota=info.status==='rejected' ? new NativeSubscriptionQuotaError('claude-code', resetsAt) : undefined
+      } else if (!quota && event.type==='result' && event.is_error===true && event.api_error_status===429 &&
+        /hit your (?:weekly|5-hour|five[- ]hour|session|usage|plan) limit|out of (?:extra )?(?:usage|credits)/i.test(String(event.result ?? ''))) {
+        quota=new NativeSubscriptionQuotaError('claude-code')
+      }
     } catch { /* An incomplete stream line is not a quota receipt. */ }
   }
   return quota
