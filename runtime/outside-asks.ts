@@ -97,10 +97,15 @@ export function commandOrigins(input: Row, home?: string): string[] {
 // These read the Pack's own Machine and its own index, not text from other people.
 const ownTools = /^(?:flycode|wolf-retrieval)\.\w+$/
 
-/** The owner's own GitHub account and the Pack's own tools are not outside text. */
+// Wolfpack's own installer and release files. Shared pages, the wolfpck.dev tunnel and any other address on the
+// site stay outside, because other people can write what they show.
+const releaseFile = /^\/(?:install|download\/mac|releases\/(?:latest\.json|\d+\.\d+\.\d+\/[\w.-]+))$/
+
+/** The owner's own GitHub account, the Pack's own tools and Wolfpack's release files are not outside text. */
 export function ownOrigin(origin: string, home?: string) {
   if (ownTools.test(origin)) return true
   const url = link(origin)
+  if (url?.protocol === 'https:' && url.host === 'wolfpck.app' && releaseFile.test(url.pathname)) return true
   if (!home || url?.protocol !== 'https:' || !githubHosts.has(url.host)) return false
   const path = url.pathname.toLowerCase().split('/').slice(1)
   if (url.host === 'api.github.com' && path.shift() !== 'repos') return false

@@ -38,21 +38,18 @@ export function grantAccess(
     path,
     group,
     ch,
-    planAssignment,
     personalWork,
     handoffContinuation,
     delegation,
     canShareBrief,
     scheduledModelComparison,
     agent,
-    publicIssueOnly,
     briefForPeer,
     namedDelegate,
     responses,
     roster,
     reviewLaunch,
     live,
-    currentSwarmRole,
     deadline,
     nativeMode,
     claudeMode,
@@ -105,7 +102,7 @@ export function grantAccess(
       t.id,
     ).length > 0
   const contactContext =
-    !planAssignment &&
+    path.coordinates &&
     !path.alone &&
     toolkitAllowed &&
     (personalWork || handoffContinuation || !!groupMembers || (!!delegation && !ch.peer && !group && !t.parent))
@@ -129,7 +126,7 @@ export function grantAccess(
       : []
   const sharingBlock = chiefAssignment ? 'chief' : 'empty'
   const dependency =
-    toolkitAllowed && !publicIssueOnly && !followup && briefForPeer ? dependencyTurn(p, t.id) : undefined
+    toolkitAllowed && !path.briefOnly && !followup && briefForPeer ? dependencyTurn(p, t.id) : undefined
   const buildReview = toolkitAllowed ? backlogReviewTurn(p, t.id) : undefined
   const peerDirectory = groupMembers
     ? teammateDirectory(p, t.owner).filter((member) => groupMembers.includes(member.id))
@@ -193,7 +190,7 @@ export function grantAccess(
   const onConsult = toolkitAllowed ? suspend : undefined
   const segment = uuid()
   const principal = agentPrincipal(p, t, segment, availableTeammates, handoffMembers)
-  principal.swarmRole = currentSwarmRole
+  principal.swarmRole = path.swarmRole
   if (principal.packCapacityAlpha) therapySweep(p)
   principal.consultationScope = consultationScope
   principal.awakeDeadline = deadline

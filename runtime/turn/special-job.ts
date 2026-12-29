@@ -1,16 +1,7 @@
 import { subscriptionBindingReady } from '../subscription-recovery.ts'
 import { noteStop } from '../run-stops.ts'
 import { failWorkWatchDelivery } from '../work-watches.ts'
-import { slackChannelTask } from '../slack-channel.ts'
-import { runSlackChannelTask } from '../slack-channel-run.ts'
-import { finishMemoryReview, memoryReviewInstructions, memoryReviewPrompt } from '../workshop/memory-reviews.ts'
-import { saveScoutExample, scoutExampleForTask } from '../workshop/skill-scout.ts'
-import { verifyPlanWork } from '../page-work.ts'
-import { startIssueBatch, configureIssueBuildWorkflow } from '../issue-batches.ts'
-import { checkReleaseGoal } from '../release-goals.ts'
-import { runWatchCheck } from '../github-watches.ts'
 import { supersededReview } from '../task-inbox.ts'
-import { runTriage } from '../routines.ts'
 import { join } from 'node:path'
 import { accountTurn } from '../codex-account.ts'
 import { nativeTurn } from '../codex-turn.ts'
@@ -21,7 +12,7 @@ import { ReviewHeadChanged } from './review-head.ts'
 
 export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
   const { engine, controller, p, t } = turn
-  const { modelEvaluationBinding, live, recovery, placement, ch, agent, deadline, reflection } = plan
+  const { modelEvaluationBinding, live, recovery, placement, ch, agent, deadline } = plan
   const { binding } = live
   if (modelEvaluationBinding && !subscriptionBindingReady(p, t.owner, binding))
     throw Error('The comparison model is not an available included subscription or local model.')
@@ -53,43 +44,27 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
     })
     return
   }
-  const planAssignment = !!p.rows('select 1 from page_work where root=?', t.root).length
-  if (planAssignment) verifyPlanWork(p, t.root)
-  const slackChannel = slackChannelTask(p, t.root)
-  if (slackChannel) {
-    await runSlackChannelTask(p, t, binding, slackChannel, agent, engine.broker, controller.signal, deadline)
-    return
-  }
-  if (p.rows('select 1 from release_goal_checks where task=?', t.id).length) {
-    await checkReleaseGoal(p, t, controller.signal)
-    return
-  }
-  if (p.rows('select 1 from github_watch_checks where task=?', t.id).length) {
-    await runWatchCheck(p, t, controller.signal)
+  const { verify, channel, check, reply, alone, coordinates, batch, routine } = readJobPath(p, t)
+  verify?.()
+  if (await channel({ binding, agent, broker: engine.broker, signal: controller.signal, deadline })) return
+  if (check) {
+    await check(controller.signal)
     return
   }
   p.guard(t)
   if (supersededReview(p, t)) throw new ReviewHeadChanged()
-  const example = scoutExampleForTask(p, t.id)
-  if (reflection || example) {
-    if (String(binding.provider) === 'antigravity') {
-      if (reflection) finishMemoryReview(p, t, reflection, '[]')
-      else p.finish(t, 'blocked')
+  if (reply) {
+    const prompt = String(binding.provider) === 'antigravity' ? undefined : reply.prompt()
+    if (!prompt) {
+      reply.skip()
       return
     }
-    const prompt = reflection ? memoryReviewPrompt(p, reflection) : example?.prompt
-    if (!prompt && reflection) {
-      finishMemoryReview(p, t, reflection, '[]')
-      return
-    }
-    const system = reflection
-      ? memoryReviewInstructions
-      : 'Demonstrate a draft skill on fictional input. Use only the supplied facts. This is a practice run. You have no tools and cannot perform any real action.'
-    const dir = join(p.dir, 'native', reflection ? 'memory-review' : 'skill-scout', t.id)
+    const system = reply.instructions
+    const dir = join(p.dir, 'native', reply.folder, t.id)
     const provider = String(binding.provider)
     const common = {
       model: binding.model,
-      prompt: prompt!,
+      prompt,
       system,
       signal: controller.signal,
       reserve: () => p.reserve(t, provider === 'codex-account' || provider === 'claude-code'),
@@ -109,7 +84,7 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
                 dir,
                 binding,
                 instructions: system,
-                prompt: prompt!,
+                prompt,
                 signal: controller.signal,
                 tools: [],
                 request: (body) => {
@@ -129,21 +104,11 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
                   )
                 },
               })
-    if (reflection) finishMemoryReview(p, t, reflection, result.text)
-    else saveScoutExample(p, t, result.text)
+    reply.save(result.text)
     return
   }
-  const { alone } = readJobPath(p, t)
-  if (
-    !planAssignment &&
-    !alone &&
-    (configureIssueBuildWorkflow(p, t) || (await startIssueBatch(p, t, controller.signal)))
-  )
-    return
-  if (p.rows('select 1 from routine_runs where task=?', t.id).length) {
-    await runTriage(p, t, controller.signal)
-    return
-  }
+  if (coordinates && !alone && (await batch(controller.signal))) return
+  if (await routine(controller.signal)) return
 
-  return { planAssignment }
+  return {}
 }

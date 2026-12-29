@@ -1,4 +1,3 @@
-import { swarmReadyForAssessment } from '../swarm-board.ts'
 import { assessOwnerGoal, goalAssessmentInstructions } from '../owner-goal-assessment.ts'
 import { goalGap } from '../durable-goals.ts'
 import { toolId } from '../toolkit/contracts.ts'
@@ -35,6 +34,7 @@ export async function refineReply(
     expectedQuote,
     checkSources,
     followup,
+    path,
     principal,
     ownerGoal,
     segment,
@@ -62,9 +62,8 @@ export async function refineReply(
       throw Error('The source of the teammate’s reply changed. Retry the lookup.')
     result.text = `I heard back from ${followup!.teammate}. Their exact words were “${expectedQuote}”`
   }
-  if (principal.swarmRole === 'coordinator' && !swarmReadyForAssessment(p, principal)) {
-    result.text +=
-      '\n\n_Swarm completion is unverified: the host needs authorized board reads and tracked replies from every enrolled worker (at least two)._'
+  if (path.assessment && !path.assessment.ready(principal)) {
+    result.text += path.assessment.missing
   } else if (ownerGoal && ownerGoal.state !== 'done') {
     const assessment = await assessOwnerGoal(
       p,
@@ -177,7 +176,7 @@ export async function refineReply(
         ).text
       },
       result.text,
-      () => principal.swarmRole !== 'coordinator' || swarmReadyForAssessment(p, principal),
+      () => path.assessment?.ready(principal) ?? true,
     )
     if (assessment === 'met') result.text += '\n\n_Wolfpack assessed the scoped evidence and closed this goal._'
     else if (assessment === 'waiting') {

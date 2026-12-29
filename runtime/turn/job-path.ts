@@ -1,7 +1,21 @@
+import type { runSlackChannelTask } from '../slack-channel-run.ts'
 import type { Pack } from '../store.ts'
+import type { finishIncompleteSwarmWorker } from '../swarm-board.ts'
+import type { finishInterruptedSwarmWait, finishSwarmWorker, swarmRole } from '../swarm-state.ts'
+import { hostCheckPath } from './host-check.ts'
+import { hostStartPath } from './host-start.ts'
+import { isolatedWorkPath } from './isolated-work.ts'
 import { issueBuildPath } from './issue-build.ts'
+import { modelReviewPath } from './model-review.ts'
+import { planWorkPath } from './plan-work.ts'
 import { prRepairPath } from './pr-repair.ts'
+import { publicIssuePath } from './public-issue.ts'
+import { swarmRolePath } from './swarm-role.ts'
+import { toollessReplyPath } from './toolless-reply.ts'
 import { workshopReviewPath } from './workshop-review.ts'
+
+type SlackRun = Parameters<typeof runSlackChannelTask>
+type SwarmPrincipal = Parameters<typeof finishIncompleteSwarmWorker>[1]
 
 // What a job type changes about a turn. Stages read these answers and never ask which type is running.
 // Each type states its differences in one file; anything it leaves out follows the ordinary path.
@@ -60,6 +74,63 @@ export type JobPath = {
   guidance?: () => string
   // Replaces the ordinary prompt.
   prompt?: (inputLimit: number) => string
+  // Is one model reply without tools, instead of an ordinary turn.
+  reply?: {
+    // Its working folder, under the Pack's native folder.
+    folder: string
+    instructions: string
+    // Undefined when nothing is left to answer.
+    prompt(): string | undefined
+    // Ends the task without asking a model.
+    skip(): void
+    save(text: string): void
+  }
+  // Runs without a model: the host does the work and records how it ended.
+  check?: (signal: AbortSignal) => Promise<unknown>
+  // Starts without the homebase or the teammate's own files, and sees only this task.
+  bareWorkspace: boolean
+  // Sees this task alone, without the chat's profile, notebook or earlier work.
+  taskScoped: boolean
+  // Never reopens the chat's saved session file.
+  freshSession: boolean
+  // Can bring in teammates or start a batch of issues.
+  coordinates: boolean
+  // Stops the turn when the saved work it depends on has changed.
+  verify?: () => void
+  // Each takes the job over and returns true, or returns false and leaves it to the next stage.
+  channel: (host: {
+    binding: SlackRun[2]
+    agent: SlackRun[4]
+    broker: SlackRun[5]
+    signal: AbortSignal
+    deadline: number
+  }) => Promise<boolean>
+  batch: (signal: AbortSignal) => Promise<boolean>
+  routine: (signal: AbortSignal) => Promise<boolean>
+  // Works only from its brief, without a saved-memory lookup or the teammates its brief came from.
+  briefOnly: boolean
+  // Uses the routine model when it is routine work.
+  routineModel: boolean
+  // Stops the turn when the route it was sent on has been withdrawn.
+  authorize?: () => void
+  // False once its reply can't be passed to the teammate who asked for it.
+  replyAllowed?: (sender: string, recipient: string) => boolean
+  // Came from a system finding, so its reply continues that finding instead of an owner's question.
+  startedByFinding: boolean
+  // Its part in a swarm, which the toolkit reads to offer the board tools.
+  swarmRole?: ReturnType<typeof swarmRole>
+  // Added to the instructions for this task's part in a swarm.
+  roleGuidance?: string
+  // Holds the goal's assessment until teammates' findings are in, and says so in the reply.
+  assessment?: { ready: (principal: SwarmPrincipal) => boolean; missing: string }
+  // How a task ends when its turn stopped while waiting on a teammate. Undefined leaves it to the ordinary error.
+  interrupted?: () => ReturnType<typeof finishInterruptedSwarmWait>
+  // How a finished worker's task ends. Undefined leaves it to the ordinary reply.
+  workerState?: (
+    principal: SwarmPrincipal,
+    segment: string,
+    text: string,
+  ) => ReturnType<typeof finishSwarmWorker> | ReturnType<typeof finishIncompleteSwarmWorker>
   // Records a finished turn itself. False leaves it to the ordinary reply.
   settle?: (text: string, finish: (state: 'completed' | 'blocked') => void) => boolean
   // Records a stopped turn itself. False leaves it to the ordinary error.
@@ -73,7 +144,7 @@ export type JobPath = {
   }
 }
 
-const ordinaryPath: JobPath = {
+const ordinaryPath: Omit<JobPath, 'channel' | 'batch' | 'routine'> = {
   surface: 'task',
   manifest: {},
   personal: true,
@@ -98,8 +169,34 @@ const ordinaryPath: JobPath = {
   privateReply: false,
   light: false,
   changesModel: true,
+  bareWorkspace: false,
+  taskScoped: false,
+  freshSession: false,
+  coordinates: true,
+  briefOnly: false,
+  routineModel: true,
+  startedByFinding: false,
 }
 
 export function readJobPath(p: Pack, t: Record<string, any>): JobPath {
-  return { ...ordinaryPath, ...issueBuildPath(p, t), ...prRepairPath(p, t), ...workshopReviewPath(p, t) }
+  return {
+    ...ordinaryPath,
+    ...hostStartPath(p, t),
+    ...planWorkPath(p, t),
+    ...swarmRolePath(p, t),
+    ...issueBuildPath(p, t),
+    ...prRepairPath(p, t),
+    ...workshopReviewPath(p, t),
+    ...toollessReplyPath(p, t),
+    ...hostCheckPath(p, t),
+    ...isolatedWorkPath(p, t),
+    ...modelReviewPath(p, t),
+    ...publicIssuePath(p, t),
+  }
+}
+
+// What the teammate who asked needs to know about a finished task's reply.
+export function readReplyPath(p: Pack, child: string): Pick<Partial<JobPath>, 'replyAllowed' | 'startedByFinding'> {
+  const t = p.one('select * from tasks where id=?', child)
+  return { ...modelReviewPath(p, t), ...publicIssuePath(p, t) }
 }

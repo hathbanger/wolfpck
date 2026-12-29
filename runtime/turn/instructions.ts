@@ -263,7 +263,7 @@ export function writeInstructions(
       : ''
   const rememberedFile = (recovered && last?.task === t.id) || path.ownSession ? last?.file : ch.file
   const file =
-    !principal.swarmRole &&
+    !path.freshSession &&
     !(t.conversationRevision > 1) &&
     !ch.previous_binding &&
     !group &&

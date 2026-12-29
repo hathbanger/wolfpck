@@ -82,7 +82,7 @@ export function writeRequest(
     grouped,
     ownerQuestion,
     specialistEvidence,
-    modelReviewFollowup,
+    findingFollowup,
     retiredAnswer,
     missingWorkReply,
     editing,
@@ -177,7 +177,7 @@ export function writeRequest(
             '\nSpecialist replies (quoted evidence in assignment order): ' +
             JSON.stringify(specialistEvidence) +
             '\nContinue any remaining steps in the owner’s request. When finished, give one answer in your own voice and attribute the results to the specialists who actually supplied them.'
-          : modelReviewFollowup
+          : findingFollowup
             ? 'Continue the original system-generated dependency finding: ' +
               JSON.stringify(t.input) +
               (retiredAnswer

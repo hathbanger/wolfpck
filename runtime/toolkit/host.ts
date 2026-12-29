@@ -782,7 +782,7 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
         ? 'Use a writable homebase assignment. For a temporary check, use computer.run with location=inputs if available.'
         : t === 'team.consult'
           ? 'Use a chat that supports handoffs and a teammate listed for this assignment.'
-          : 'Check toolkit.list for tools available to this assignment.'
+          : extensionTool(t)?.spec.unavailableHint ?? 'Check toolkit.list for tools available to this assignment.'
     throw new KitError('denied', t+' is unavailable in this assignment. '+next,'context', t==='team.consult' ? 'request-context' : undefined,
       {code:c.readOnlyScope && sessionAllows({...c,readOnlyScope:undefined},t) ? 'owner_hold' : 'job_scope'})
   }

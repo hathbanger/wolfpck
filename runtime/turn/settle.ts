@@ -1,6 +1,4 @@
 import { confirmNotes } from '../watering-notes.ts'
-import { finishSwarmWorker } from '../swarm-state.ts'
-import { finishIncompleteSwarmWorker } from '../swarm-board.ts'
 import { finishOwnerGoalTurn, goalForTask } from '../durable-goals.ts'
 import { unsettledState } from '../open-questions.ts'
 import { noteStop, resumeNow } from '../run-stops.ts'
@@ -134,7 +132,7 @@ export function settleTurn(
     }
     if (path.settle?.(result.text, finish)) return
     if (settleRepair(p, t, principal, finish)) return
-    if (hostReply === undefined && path.savesSession && !principal.swarmRole && stillOwnsSelection())
+    if (hostReply === undefined && path.savesSession && stillOwnsSelection())
       p.run('update threads set file=?,previous_binding=NULL where id=?', result.file, ch.id)
     if (editing && document) {
       checkSources()
@@ -154,10 +152,7 @@ export function settleTurn(
       return
     }
     if (ch.peer && t.parent) {
-      const swarmState =
-        principal.swarmRole === 'worker' &&
-        (finishSwarmWorker(p, { id: t.id, root: t.root }, segment) ??
-          finishIncompleteSwarmWorker(p, principal, { id: t.id, thread: t.thread }, result.text))
+      const swarmState = path.workerState?.(principal, segment, result.text)
       if (swarmState) {
         finish(swarmState)
         return

@@ -138,12 +138,7 @@ export function fitPrompt(
       'For a textual deliverable, supply the deliverable in your final answer. For an external result, collect fresh receiving-side evidence. The host assesses current receipts automatically. For a precise selection of receipts, use work.proof with goalCompletion=true, ' +
       'status=confirmed, fresh receiving-side evidence, and an observation explaining how the evidence satisfies all criteria. ' +
       'Do not claim the goal closed: the host reports the assessment separately. Otherwise report what remains and wait on authorized evidence. A teammate or watch report can wake this task, but cannot close it.'
-  if (principal.swarmRole === 'coordinator')
-    sys +=
-      '\nThis owner opted into a Pack swarm. Start with one team.consult ask-and-wait batch (primary plus additional) of two to four eligible workers on independent parts of the original objective; do not set mode=assign or background. Workers use their configured work models. Set useOwnerRequest=true for each worker and use success to describe their distinct deliverable. Ask each to post a concrete finding with its exact evidence on the swarm board, then reply. On resumption use work.swarm_read to synthesize attributed results. Never claim completion without the independent goal assessment.'
-  if (principal.swarmRole === 'worker')
-    sys +=
-      '\nYou are a worker on the current Pack swarm. Do the delegated work yourself and post a concise finding with exact evidence using work.swarm_post and a stable key. Use work.swarm_read to get peer findings and member IDs, then pass the returned next cursor to read only new notes. Mention another worker only when they can act on a concrete finding. Do not poll or create new assignments for board coordination. Reply normally when done. Only if a specific peer is expected to unblock you, call work.swarm_wait and end the turn if it returns waiting=true. On a resumed turn, read the board before acting.'
+  sys += path.roleGuidance ?? ''
   const extraContext = () =>
     (ownerGoal && t.input.trim().replace(/^\/goal\s+/i, '') !== ownerGoal.original_criteria
       ? section('original-goal-criteria', ownerGoal.original_criteria)

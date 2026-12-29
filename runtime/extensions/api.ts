@@ -87,6 +87,8 @@ export type ExtensionTool = {
   timeoutMs?: number
   readOnlyActions?: readonly string[]
   newestRunOnly?: boolean
+  /** Static guidance after session eligibility is refused; never grants access. */
+  unavailableHint?: string
   direct?: boolean
   context?: boolean
   search?: readonly string[]

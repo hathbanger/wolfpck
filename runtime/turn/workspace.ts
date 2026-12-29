@@ -1,5 +1,3 @@
-import { swarmRole } from '../swarm-state.ts'
-import { modelReviewStillAuthorized, nativeModelReview } from '../workshop/model-finding.ts'
 import { taskAssignment } from '../first-assignment.ts'
 import { documentForTurn, expiredOutsideDocument } from '../document-proposals.ts'
 import { dirname } from 'node:path'
@@ -12,24 +10,18 @@ import type { Turn, TurnSelection, TurnJob } from './plan.ts'
 
 export function prepareWorkspace(turn: Turn, plan: TurnSelection & TurnJob) {
   const { p, t } = turn
-  const { ch, modelEvaluationBinding, planAssignment } = plan
-  const workshopModelReview = t.parent ? nativeModelReview(p, t.id) : undefined
-  if (workshopModelReview && !modelReviewStillAuthorized(p, t.id, ch.peer, t.owner))
-    throw Error('The registered model review route is no longer authorized.')
-  const publicIssueOnly = !!t.parent && !!p.rows('select 1 from public_issue_handoffs where child=?', t.id).length
-  const workspace =
-    workshopModelReview || publicIssueOnly || modelEvaluationBinding
-      ? { manifest: resolveWorkspace({}, dirname(p.dir)).manifest, context: '', files: [], system: '' }
-      : captureAgentWorkspace(p, t.owner)
+  const path = readJobPath(p, t)
+  path.authorize?.()
+  const workspace = path.bareWorkspace
+    ? { manifest: resolveWorkspace({}, dirname(p.dir)).manifest, context: '', files: [], system: '' }
+    : captureAgentWorkspace(p, t.owner)
   const assignment = taskAssignment(p, t.id)
   if (assignment && assignment.homebase !== workspace.manifest.homebase)
     throw new PackSetupError(
       'This assignment belongs to a different homebase. Restore its homebase in Edit Pack, then resume the task.',
     )
-  const currentSwarmRole = swarmRole(p, t.root, t.id)
-  const taskScopedContext =
-    planAssignment || !!currentSwarmRole || !!workshopModelReview || publicIssueOnly || !!modelEvaluationBinding
-  const isolatedAccount = taskScopedContext || readJobPath(p, t).ownAccount || t.scopedReview === true
+  const taskScopedContext = path.taskScoped || path.bareWorkspace
+  const isolatedAccount = taskScopedContext || path.ownAccount || t.scopedReview === true
   assertAccountIdle(p.dir, t.owner, isolatedAccount ? t.id : undefined)
   reconcileSources(p)
   const document = documentForTurn(p, t)
@@ -51,10 +43,8 @@ export function prepareWorkspace(turn: Turn, plan: TurnSelection & TurnJob) {
     }
 
   return {
-    publicIssueOnly,
     workspace,
     assignment,
-    currentSwarmRole,
     taskScopedContext,
     isolatedAccount,
     document,

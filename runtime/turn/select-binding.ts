@@ -1,8 +1,7 @@
 import { recoveryForTask } from '../subscription-recovery.ts'
 import { assignmentModelTaskClass, modelPlacementForTask } from '../model-placement.ts'
 import { goalForTask } from '../durable-goals.ts'
-import { memoryReviewForTask } from '../workshop/memory-reviews.ts'
-import { nativeModelReview } from '../workshop/model-finding.ts'
+import { readJobPath } from './job-path.ts'
 import { JobBudgetError } from '../store.ts'
 import { limits } from '../store.ts'
 import { lightBinding, requestedTier, routineBinding, routineTask, taskTier } from '../model-usage.ts'
@@ -47,7 +46,7 @@ export function selectBinding(turn: Turn) {
   const preferred = binding
   let tier = taskTier(p, t.id, String(binding.provider))
   if (tier === 'light') binding = lightBinding(p, binding)
-  else if (routineTask(p, t) && !nativeModelReview(p, t.id)) binding = routineBinding(binding)
+  else if (routineTask(p, t) && readJobPath(p, t).routineModel) binding = routineBinding(binding)
   const placementEligible =
     !t.parent &&
     (!t.executionBinding || t.executionBinding === ch.binding) &&
@@ -71,7 +70,6 @@ export function selectBinding(turn: Turn) {
   const remainingMs = Math.max(1, limits.computeMs * root.budget_windows - root.ms)
   const deadline = awakeNow() + remainingMs
   const timeout = awakeTimeout(() => controller.abort(new JobBudgetError()), remainingMs)
-  const reflection = memoryReviewForTask(p, t.id)
   const live: TurnState = { binding, tier, suspended: false }
 
   return {
@@ -86,7 +84,6 @@ export function selectBinding(turn: Turn) {
     recovery,
     recovered,
     deadline,
-    reflection,
     live,
     timeout,
   }

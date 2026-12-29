@@ -1,9 +1,8 @@
-import { modelReviewStillAuthorized, nativeModelReview } from '../workshop/model-finding.ts'
 import { workBrief } from '../work-handoffs.ts'
-import { publicIssueHandoffAllowed } from '../public-issue-handoff.ts'
 import { expiredOutsideDocument } from '../document-proposals.ts'
 import { hasLightModel, lightBinding, relayTurn, requestedTier } from '../model-usage.ts'
 import { taskExpired } from '../source-context.ts'
+import { readReplyPath } from './job-path.ts'
 import type { Turn, TurnSelection, TurnWorkspace } from './plan.ts'
 type Row = Record<string, any>
 
@@ -43,8 +42,7 @@ export function readConversation(turn: Turn, plan: TurnSelection & TurnWorkspace
   const grouped = responses.length > 1
   function unavailable(r: Row) {
     if (r.unavailable) return r.unavailable
-    if (!modelReviewStillAuthorized(p, r.answerTask, t.owner, r.member) || !publicIssueHandoffAllowed(p, r.answerTask))
-      return 'Access unavailable'
+    if (readReplyPath(p, r.answerTask).replyAllowed?.(t.owner, r.member) === false) return 'Access unavailable'
     if (
       (grouped || r.goalConsultation) &&
       p.rows(
@@ -63,7 +61,7 @@ export function readConversation(turn: Turn, plan: TurnSelection & TurnWorkspace
   const replies = responses.filter((r) => !unavailable(r))
   const followup = replies.at(-1) ?? responses.at(-1)
   const received = followup?.response && JSON.parse(followup.response)
-  const modelReviewFollowup = followup && nativeModelReview(p, followup.answerTask)
+  const findingFollowup = followup && readReplyPath(p, followup.answerTask).startedByFinding
   const specialistEvidence =
     grouped &&
     responses.map((r) => {
@@ -131,7 +129,7 @@ export function readConversation(turn: Turn, plan: TurnSelection & TurnWorkspace
     replies,
     followup,
     received,
-    modelReviewFollowup,
+    findingFollowup,
     specialistEvidence,
     workFollowup,
     retiredAnswer,

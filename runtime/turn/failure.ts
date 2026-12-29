@@ -1,8 +1,6 @@
 import { movableRecoveryTask, nextRecoveryBinding, noteSubscriptionQuota } from '../subscription-recovery.ts'
 import { rollbackModelPlacement } from '../model-placement.ts'
-import { finishInterruptedSwarmWait } from '../swarm-state.ts'
 import { failWorkWatchDelivery } from '../work-watches.ts'
-import { scoutExampleForTask } from '../workshop/skill-scout.ts'
 import { obsoleteConversationAttempt, switchWaitingConversationWork } from '../conversation-work.ts'
 import { recordTaskInbox, supersededReview } from '../task-inbox.ts'
 import { JobBudgetError } from '../store.ts'
@@ -24,7 +22,7 @@ const signedOutOf = { 'codex-account': 'ChatGPT', 'claude-code': 'Claude Code', 
 
 export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
   const { engine, controller, p, t } = turn
-  const { live, placement, ch, modelEvaluationBinding, preferred, reflection, stillOwnsSelection } = plan
+  const { live, placement, ch, modelEvaluationBinding, preferred, stillOwnsSelection } = plan
   const state = p.one('select state from tasks where id=?', t.id).state
   const changed =
     state === 'running' && (e instanceof ReviewHeadChanged || controller.signal.reason instanceof ReviewHeadChanged)
@@ -91,7 +89,6 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         next &&
         (next.provider !== live.binding.provider || next.model !== live.binding.model) &&
         movableRecoveryTask(p, { id: t.id, root: t.root }) &&
-        !reflection &&
         path.changesModel
       ) {
         p.guard(t)
@@ -113,16 +110,12 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         return
       }
       if (e instanceof IncompleteAccountTurn && !controller.signal.aborted && !budgetLimit) {
-        const waitState = finishInterruptedSwarmWait(p, { id: t.id, root: t.root, epoch: t.epoch })
+        const waitState = path.interrupted?.()
         if (waitState) {
           p.guard(t)
           p.finish(t, waitState)
           return
         }
-      }
-      if (reflection || scoutExampleForTask(p, t.id)) {
-        p.finish(t, controller.signal.aborted ? 'interrupted' : 'blocked')
-        return
       }
       if (path.stopped?.({ budgetLimit, aborted: controller.signal.aborted })) return
       const { reports } = path

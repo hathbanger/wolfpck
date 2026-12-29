@@ -329,3 +329,26 @@ test('a linked worktree finds the same repository', (t) => {
   p.run('update pack_workspace set homebase=? where id=1', linked)
   assert.equal(homeRepository(p), 'acme/app')
 })
+
+test('Wolfpack’s own release files are not outside text, and the rest of its addresses are', () => {
+  for (const origin of [
+    'https://wolfpck.app/install',
+    'https://wolfpck.app/download/mac',
+    'https://wolfpck.app/releases/latest.json',
+    'https://wolfpck.app/releases/0.4.0/SHA256SUMS',
+    'https://wolfpck.app/releases/0.4.0/Wolfpack-0.4.0-arm64.zip',
+  ])
+    assert.equal(ownOrigin(origin), true, origin)
+  for (const origin of [
+    'http://wolfpck.app/install',
+    'https://wolfpck.app/',
+    'https://wolfpck.app/install/other',
+    'https://wolfpck.app/releases/../p/shared',
+    'https://wolfpck.app:8443/install',
+    'https://wolfpck.app.example.com/install',
+    'https://pages.wolfpck.dev/p/shared.md',
+    'https://wolfpck.dev/install',
+    'computer.run',
+  ])
+    assert.equal(ownOrigin(origin, home), false, origin)
+})
