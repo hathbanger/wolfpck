@@ -58,6 +58,7 @@ import { commandError } from '../host.ts'
 import { ownerIntent } from '../extensions/registry.ts'
 import { extensionServiceCommand } from '../extensions/commands.ts'
 import { unhandled, type RuntimeContext } from './context.ts'
+import { countWorkshopUpdates } from '../pack-inbox.ts'
 
 export const howlMoney = (rt: Pick<RuntimeContext, 'base' | 'workshop' | 'commandCenterCosts'>) =>
   rt.commandCenterCosts.read(dirname(rt.base), rt.workshop).meter?.recommendation?.changes ?? []
@@ -273,7 +274,11 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
     return action === 'packSetup' ? setupRoomCommand(workshop,a.operation,mason,a.setupBase)
       : setupRoomAgent(workshop,a.room,a.identity,a.operation,mason)
   }
-  if (action === 'workshopInfo') return {id:rt.workshop?.id,thread:rt.workshop && workshopIdentity(rt.workshop)?.thread,checkout:sourceCheckout(developmentCheckout) ? developmentCheckout : ''}
+  if (action === 'workshopInfo') return {
+    id:rt.workshop?.id,thread:rt.workshop && workshopIdentity(rt.workshop)?.thread,
+    checkout:sourceCheckout(developmentCheckout) ? developmentCheckout : '',
+    ...(a.includeUnread === true && rt.workshop && {unread:countWorkshopUpdates(rt.workshop)}),
+  }
   if (action === 'workshopLatestBuild') return rt.workshop ? latestWorkshopBuild(rt.workshop) : null
   if (action === 'workshopAlpha' || action === 'workshopNewPack') {
     if (!rt.workshop) {

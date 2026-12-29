@@ -16,7 +16,7 @@ import { auditorThread } from './workshop/homebase-audit.ts'
 import { permissionsResident } from './workshop/permissions-resident.ts'
 import { workshopAlphaThread } from './workshop/alpha.ts'
 import { workshopIdentity } from './workshop/workspace.ts'
-import { inboxUpdates, pendingNotificationItems } from './pack-inbox.ts'
+import { countWorkshopUpdates, inboxUpdates, pendingNotificationItems } from './pack-inbox.ts'
 import { taskInboxView } from './task-inbox.ts'
 import { chatMergeStatuses } from './github-watches.ts'
 import { hearingSnapshot } from './council-hearing.ts'
@@ -41,11 +41,7 @@ import type {
   SnapshotTask,
 } from './pack-snapshot.ts'
 
-export function workshopNews(w: Pack): number {
-  return w.one(
-    'select count(*) n from workshop_inbox_updates n left join inbox_reviewed r on r.event=n.event where r.event is null and not exists(select 1 from hidden_messages h where h.event=n.event)',
-  ).n
-}
+export const workshopNews = countWorkshopUpdates
 
 // Live projections and the merge-receipt write stay on the owning daemon thread.
 export function snapshotMain(p: Pack, workshop: Pack | undefined, commandCenter: Pack | undefined) {

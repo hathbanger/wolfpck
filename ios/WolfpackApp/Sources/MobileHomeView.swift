@@ -420,7 +420,10 @@ struct MobileHomeView: View {
         let resting = dens.filter { !$0.isLively }
         return LazyVStack(alignment: .leading, spacing: 14) {
             if !dens.isEmpty { briefing(dens) }
-            if admin { chiefRow }
+            if admin {
+                chiefRow
+                WorkshopUpdatesRow(client: client, palette: palette, active: visible && browsingPacks && scene == .active)
+            }
             if dens.isEmpty {
                 if navigation == nil && error == nil { loadingPacks }
                 else { Text("No Packs yet").foregroundStyle(palette.quiet) }

@@ -87,6 +87,26 @@ export function pendingDecisions(p: Pack, window?: { after: number; end: number 
     order by e.rowid desc`, ...(window ? [window.after,window.end] : []))
   return [...decisions,...ready.map(({id,thread})=>({id,thread,kind:'review' as const}))]
 }
+// The sidebar count and bulk action must use the same Workshop inbox membership.
+const unreadWorkshopUpdates = `select n.event from workshop_inbox_updates n
+  where not exists(select 1 from inbox_reviewed r where r.event=n.event)
+  and not exists(select 1 from hidden_messages h where h.event=n.event)`
+
+export function countWorkshopUpdates(w: Pack): number {
+  return w.one(`select count(*) n from (${unreadWorkshopUpdates})`).n
+}
+
+export function markWorkshopUpdatesRead(w: Pack, key: string) {
+  return w.tx(() => {
+    const receipt = `workshop-updates-read:${key}`
+    if (!w.rows('select 1 from commands where id=?', receipt).length) {
+      w.run(`insert or ignore into inbox_reviewed(event) ${unreadWorkshopUpdates}`)
+      w.run('insert into commands values(?,?)', receipt, 'read')
+    }
+    return { unread: countWorkshopUpdates(w) }
+  })
+}
+
 export function pendingNotifications(p: Pack) {
   return pendingNotificationItems(p).length
 }

@@ -25,6 +25,62 @@ import { installOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
 import { settleHowlActions } from '../runtime/daily-howl.ts'
 import { commandCenterDeck } from '../runtime/command-center-home.ts'
 import { roleFor } from '../server/roles.ts'
+import { pendingNotificationItems } from '../runtime/pack-inbox.ts'
+import { workshopNews } from '../runtime/snapshot-build.ts'
+
+test('bulk review clears the Workshop badge without touching other updates or decisions', async (t) => {
+  const { w, p, center, rivet, rivetThread } = shop(t)
+  const thread = workshopIdentity(w)!.thread
+  const member = w.one('select owner from threads where id=?', thread).owner
+  w.db.exec(`
+    drop view if exists workshop_inbox_updates;
+    create table fixture_workshop_updates(event text primary key);
+    create view workshop_inbox_updates as select event from fixture_workshop_updates;
+  `)
+  const update = () => {
+    const id = w.event(thread, null, member, 'text', { text: 'Workshop update' })
+    w.run('insert into fixture_workshop_updates values(?)', id)
+    return id
+  }
+  const ids = Array.from({ length: 103 }, update)
+  const hidden = update()
+  w.run('insert into hidden_messages(event) values(?)', hidden)
+  const reviewed = update()
+  w.run('insert into inbox_reviewed(event) values(?)', reviewed)
+  const local = w.event(thread, null, member, 'text', { residentWin: 1, text: 'General Pack update' })
+  const elsewhere = p.event(rivetThread, null, rivet, 'text', { residentWin: 1, text: 'Other Pack update' })
+  const root = randomUUID()
+  w.run('insert into roots(id,objective) values(?,?)', root, 'Fixture')
+  const task = w.task(root, member, thread, 'Approve the rollout', 'waiting_for_approval')
+  const operation = randomUUID()
+  w.run("insert into operations values(?,?,'coding.edit','{}','pending')", operation, task)
+  const approval = w.event(thread, task, member, 'approval', { id: operation })
+  const question = w.task(root, member, thread, 'Choose a rollout', 'waiting_for_input')
+  w.card(w.one('select * from tasks where id=?', question), 'input', { question: 'Which rollout?' })
+  const decision = w.one("select id from events where task=? and kind='card'", question).id
+  assert.equal(workshopNews(w), 103)
+  const act = workshopAction.parse({ do: 'markUpdatesRead' })
+  const key = randomUUID()
+  assert.deepEqual(await workshopAct(w, [p], center, act, key, never), { unread: 0 })
+  assert.equal(workshopNews(w), 0)
+  assert.deepEqual(
+    new Set(w.rows('select event from inbox_reviewed').map((row) => row.event)),
+    new Set([...ids, reviewed]),
+  )
+  assert.deepEqual(new Set(pendingNotificationItems(w).map((item) => item.id)), new Set([local, approval, decision]))
+  assert.deepEqual(
+    pendingNotificationItems(p).map((item) => item.id),
+    [elsewhere],
+  )
+  assert.equal(w.one('select state from operations where id=?', operation).state, 'pending')
+  update()
+  assert.deepEqual(
+    await workshopAct(w, [p], center, act, key, never),
+    { unread: 1 },
+    'a retry preserves a newer update',
+  )
+  assert.equal(workshopNews(w), 1)
+})
 
 const binding = { provider: 'ollama', model: 'fixture' } as const
 const day = 86_400_000

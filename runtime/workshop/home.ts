@@ -18,6 +18,7 @@ import { humanize, stripFrontmatter } from './crew-feed.ts'
 import { installRepeatBlocks, repeatBlockBrief } from './repeat-blocks.ts'
 import { workshopEngineer } from './watch-engineering.ts'
 import { workshopIdentity } from './workspace.ts'
+import { markWorkshopUpdatesRead } from '../pack-inbox.ts'
 
 const minute = 60_000
 const day = 86_400_000
@@ -503,9 +504,10 @@ export const workshopAction = z.discriminatedUnion('do', [
   z.object({ do: z.literal('fix'), text: z.string().trim().min(1).max(4000) }),
   z.object({ do: z.literal('slip'), id: z.string().max(40) }),
   z.object({ do: z.literal('restart') }),
+  z.object({ do: z.literal('markUpdatesRead') }),
 ])
 
-/** Every button here starts a fixed job. Agent-written evidence travels only as quoted background. */
+/** Workshop controls use fixed actions. Agent-written evidence travels only as quoted background. */
 export async function workshopAct(
   w: Pack,
   packs: Iterable<Pack>,
@@ -515,6 +517,7 @@ export async function workshopAct(
   run: (action: string, args: Record<string, unknown>) => Promise<unknown>,
   now = Date.now(),
 ) {
+  if (act.do === 'markUpdatesRead') return markWorkshopUpdatesRead(w, key)
   if (act.do === 'restart') {
     const waiting = stalled(w, new Map([w, ...packs].map((p) => [p.id, p])), now).slice(0, restartLimit)
     if (!waiting.length) throw Error('Every agent has already started again.')

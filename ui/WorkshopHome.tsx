@@ -272,6 +272,7 @@ export function WorkshopHome({
   dexter,
   alpha,
   news,
+  refresh,
   go,
   chat,
 }: {
@@ -279,6 +280,7 @@ export function WorkshopHome({
   dexter?: string
   alpha?: string
   news: number
+  refresh: () => Promise<unknown>
   go: (page: string) => void
   chat: (thread: string, event?: string) => void
 }) {
@@ -311,8 +313,9 @@ export function WorkshopHome({
     setFailed(undefined)
     try {
       await api.command('workshopAct', { pack, key: attempt.current.key, act })
+      if (act.do === 'markUpdatesRead') await refresh()
+      else await load(() => true)
       attempt.current = undefined
-      await load(() => true)
       return true
     } catch (error) {
       setFailed({ id, message: error instanceof Error ? error.message : 'That didn’t go through. Try again.' })
@@ -355,6 +358,19 @@ export function WorkshopHome({
           ? `This week they put what they’ve learned to use ${week.judged.toLocaleString()} times, and say it worked ${week.worked.toLocaleString()} times.`
           : 'When an agent gets something wrong, the crew works out why and teaches it a better way.'}
       </p>
+      {news > 0 && (
+        <section aria-label="Unread Workshop updates">
+          <button
+            type="button"
+            className="shop-plain"
+            disabled={!!busy || offline}
+            onClick={() => void press('updates', { do: 'markUpdatesRead' })}
+          >
+            {busy === 'updates' ? 'Marking updates read…' : `Mark ${news} Workshop updates read`}
+          </button>
+        </section>
+      )}
+      <Failure desk={desk} id="updates" />
       <form className="shop-box shop-ask" onSubmit={send}>
         <SayBox
           value={wrong}

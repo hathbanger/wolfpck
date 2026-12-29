@@ -122,6 +122,7 @@ export function WorkspacePages({
             alpha={data.workshop.alpha}
             dexter={data.workshop.thread}
             news={data.workshopNews ?? 0}
+            refresh={refresh}
             go={goWorkspace}
             chat={nav}
           />
