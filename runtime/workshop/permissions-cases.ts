@@ -7,6 +7,7 @@ import { chiefPrincipal, chiefReviewLead } from '../command-center.ts'
 import { packAlphaContacts } from '../command-center-home.ts'
 import { storedIntakeFiles } from '../chat-uploads.ts'
 import { conversationHasUnconfirmedEffects, trackConversationWork } from '../conversation-work.ts'
+import { goalForTask, signalOwnerGoal } from '../durable-goals.ts'
 import { buildInfo } from '../version.ts'
 import { approvedPeopleInPack, lookupPeopleBindings } from '../people.ts'
 import { currentTelegramOwner, inspectPermissionGuest, type TelegramGuestLevel } from '../telegram-guest-access.ts'
@@ -77,7 +78,9 @@ export function permissionWorkIntent(p:Pack,thread:string,text:string) {
     /\bLatch\b/i.test(text) && /\b(?:ask|tell|have|send|route|contact|consult)\b/i.test(text)
 }
 
-export const permissionsRequestGuidance = '\nWhen permission or access friction blocks work, use workshop.permissions request to bring in the Workshop permissions specialist. Pass the affected Pack, subject and relevant evidence from the owner’s request when known. Latch can inspect actual grants, repair authorized access and verify follow-up without asking the owner to repeat the request. Use status for the tracked case. A request receipt confirms intake by Latch. Describe engineering work as assigned only when status includes an escalation receipt. An inspection-only case cannot assign engineering work. For Open routes or Close routes, use workshop.permissions request without resource, recipient or scope. The server binds the exact owner selection. For a live plugin catalog or installed inventory blocker, the owner can send Open routes workshop.plugin_catalog, workshop.plugin_inventory for <agent> in Workshop. Ordinary work stays with this Pack.'
+export const alphaOwnershipGuidance = '\nAs Pack Alpha, own the requested outcome. On follow-ups, check prior work and workshop.permissions cases before asking for another inspection. Look for a direct route first with tools.find and toolkit.check. Use team.access for disabled tools. For a requested remote integration, check mcp.connect and use its official endpoint in the original private job. Leave sign-in to the owner, then verify the installed tools with a safe read. When a capability is missing, use the existing owner request to assign the work and track its receipt. A closed inspection with a blocker returns to your job once. If a reproduced Wolfpack defect still needs engineering, use workshop.permissions escalate with that returned case and sanitized evidence. Keep status-only requests informational. Respect stops and check for work already under way. Report what you verified and any exact step only the owner can take.'
+
+export const permissionsRequestGuidance = '\nWhen permission or access friction blocks work, use workshop.permissions request to bring in the Workshop permissions specialist. Pass the affected Pack, subject and relevant evidence from the owner’s request when known. Latch can inspect actual grants, repair authorized access and verify follow-up without asking the owner to repeat the request. Use status for the tracked case. A request receipt confirms intake by Latch. Describe engineering work as assigned only when status includes an escalation receipt. Latch can only inspect an inspection-only case. For Open routes or Close routes, use workshop.permissions request without resource, recipient or scope. The server binds the exact owner selection. For a live plugin catalog or installed inventory blocker, the owner can send Open routes workshop.plugin_catalog, workshop.plugin_inventory for <agent> in Workshop. Ordinary work stays with this Pack.'
 
 export function installPermissionCases(w:Pack) {
   w.db.exec(`create table if not exists workshop_permission_cases(
@@ -106,10 +109,11 @@ export function installPermissionCases(w:Pack) {
   );`)
   // The resident and first case schema may already have been deployed. Preserve existing receipts.
   const columns=new Set(w.rows('pragma table_info(workshop_permission_cases)').map(column=>column.name))
-  const additions:Record<string,string>={target_resource:'text',target_routes:'text',target_kind:'text',target_change:'text',target_invocation:'text',target_scope:'text',target_guest_user:'text',target_guest_scope:'text',contact_authorized:'integer not null default 0',reported_resource:'text',reported_member:'text',retry_build:'text',repaired:'integer',retried:'integer'}
+  const additions:Record<string,string>={target_resource:'text',target_routes:'text',target_kind:'text',target_change:'text',target_invocation:'text',target_scope:'text',target_guest_user:'text',target_guest_scope:'text',contact_authorized:'integer not null default 0',reported_resource:'text',reported_member:'text',retry_build:'text',repaired:'integer',retried:'integer',alpha_build:'text',alpha_at:'integer',alpha_return:'text'}
   for (const [name,definition] of Object.entries(additions)) {
     if (!columns.has(name)) w.db.exec(`alter table workshop_permission_cases add column ${name} ${definition}`)
   }
+  if (!columns.has('alpha_return')) w.run("create index if not exists pending_alpha_returns on workshop_permission_cases(alpha_return) where alpha_return in ('waiting','engineering','engineering_blocked','engineering_returned')")
   if (!columns.has('target_scope')) {
     w.run(`update workshop_permission_cases set target_scope='member' where target_member is not null`)
     // Legacy cases can be inspected; fresh case authority is required for new outreach.
@@ -336,6 +340,8 @@ function requestCase(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRo
     }
     w.run(`insert into workshop_permission_cases(id,source_pack,source_task,source_thread,source_member,source_root,source_event,authority,mode,original,request,target_pack,recipient,task,created,target_member,target_resource,target_kind,target_change,target_invocation,target_scope,contact_authorized) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,p.id,task.id,task.thread,task.owner,task.root,event?.id??null,
       role==='resident'?'owner':role,mode,self && !selection?'':scrub(original),scrub(instruction),target?.id??null,a.recipient??null,assigned,Date.now(),affectedMember??null,targetResource??null,targetKind??null,targetChange,a.invocation??null,targetScope,Number(contactAuthorized))
+    if (role==='alpha' && event && !readOnlyEffects(c) && privateOwnerRequest(p,task.id)?.id===event.id)
+      w.run("update workshop_permission_cases set alpha_return='waiting' where id=?",id)
     if (selection) w.run('update workshop_permission_cases set target_routes=? where id=?',JSON.stringify(selection.routes),id)
     return caseReceipt(w,w.one('select * from workshop_permission_cases where id=?',id),role==='resident')
   })
@@ -473,9 +479,13 @@ function blockerStatus(w:Pack,row:Row,assigned:boolean,notification?:Row) {
   const suggestion=!assigned && row.mode==='repair' && !notification && suggestedPluginRoutes(w,row)
   if (suggestion) return suggestion
   const facts=blockedFacts(w,row)
-  const next=assigned ? (row.retry_build && blockedJob(w,row)
+  const next=assigned ? (row.alpha_return === 'engineering' || row.alpha_return === 'engineering_blocked' || row.alpha_return === 'engineering_returned' || row.alpha_return === 'release_returned'
+      ? 'Workshop engineering received the issue. ' + sourceName(w,row) + ' owns verification.'
+      : row.retry_build && blockedJob(w,row)
       ? `I’ve passed it to Workshop engineering. ${sourceName(w,row)} hasn’t tried again yet. It will, once, after they finish and Wolfpack updates. You don’t need to do anything.`
       : 'I’ve passed it to Workshop engineering. Nothing will retry by itself, so ask again once they’ve fixed it.')
+    : row.alpha_return === 'waiting' || row.alpha_return === 'returned'
+      ? 'Workshop reported the blocker. ' + sourceName(w,row) + ' owns the next step.'
     : row.mode==='inspect' ? 'I only looked, so nothing changed and nobody is fixing it. If you want it fixed, ask the Workshop Alpha to assign it.'
     : facts.packDisabled ? 'It’s still blocked. Turn it on for the Pack, or send a separate Pack-wide request.'
     : 'It’s still blocked and nobody is fixing it yet. Ask me to look again.'
@@ -498,10 +508,98 @@ function blockedJob(w:Pack,row:Row) {
 
 const retryWindow=3*24*60*60*1000
 
+function currentAlphaCase(p: Pack, w: Pack, row: Row) {
+  return row.authority === 'alpha' && row.target_pack === p.id && sourceCaseValid(w, row) &&
+    privateOwnerRequest(p, row.source_task)?.id === row.source_event &&
+    !p.rows('select 1 from conversation_instructions where task=?',row.source_task).length
+}
+
+// A card answer already resumes the job. Defer the initial return to that decision.
+// An answer already seen by the current turn does not invalidate its assignment.
+function answeredSince(p: Pack, task: string, since: number) {
+  return p.rows(`select 1 from events where task=? and author='owner' and kind='text' and at>?
+    and json_extract(body,'$.request') is not null limit 1`,task,since).length > 0
+}
+
+function hasAlphaReceipt(p: Pack, task: string, receipt: string) {
+  return p.rows(`select 1 from events where task=? and id=? and kind='task_continuation'
+    union all select 1 from durable_goal_wakes where task=? and receipt=? limit 1`,task,receipt,task,receipt).length > 0
+}
+
+/** Return a closed inspection to the original owner job. A Workshop report is evidence, never authority.
+ * The source event and the queue transition commit together. Its stable ID covers a crash before Workshop
+ * records delivery. Never replay pre-upgrade cases or duplicate the grant and engineering retry paths. */
+function returnAlphaCases(w: Pack, build: string | null, now: number) {
+  const cases = w.rows(`select c.*,engineer.state engineering_state from workshop_permission_cases c
+    join tasks t on t.id=c.task
+    left join workshop_permission_escalations e on e.case_id=c.id
+    left join tasks engineer on engineer.id=e.task
+    where c.alpha_return in ('waiting','engineering','engineering_blocked','engineering_returned') and c.repaired is null and c.retried is null
+      and ((c.alpha_return='waiting' and e.task is null and t.state in ('completed','blocked','failed','interrupted'))
+        or (c.alpha_return='engineering' and engineer.state in ('completed','blocked','failed','interrupted','cancelled'))
+        or (c.alpha_return='engineering_blocked' and engineer.state='completed')
+        or (c.alpha_return='engineering_returned' and engineer.state='completed' and c.alpha_build<>?))
+      and not exists(select 1 from workshop_permission_repairs r where r.case_id=c.id)`,build)
+  for (const row of cases) {
+    const p = workshopPack(w, row.source_pack)
+    if (!p) continue
+    const engineering = row.alpha_return === 'engineering' || row.alpha_return === 'engineering_blocked'
+    const release = row.alpha_return === 'engineering_returned'
+    // One bounded update for a stop, then one for completion if the engineer resumes.
+    const stopped = engineering && row.engineering_state !== 'completed'
+    const receipt = stableId([release ? 'alpha-release' : stopped ? 'alpha-engineering-stop' :
+      engineering ? 'alpha-engineering-result' : 'alpha-follow-through', row.id])
+    const delivered = release ? 'release_returned' : stopped ? 'engineering_blocked' :
+      engineering ? 'engineering_returned' : 'returned'
+    const result = p.tx(() => {
+      if (hasAlphaReceipt(p, row.source_task, receipt)) return delivered
+      const goal = goalForTask(p, row.source_task)
+      // A late report can still be checked after a decision. A decision after the report wins.
+      const answered = row.alpha_return === 'waiting' && answeredSince(p, row.source_task, row.created - 1)
+      if (answered && !p.rows(`select 1 from events where task=? and author=? and kind='text'
+          and json_extract(body,'$.permissionCase')=? and rowid>(
+            select max(rowid) from events where task=? and author='owner' and kind='text'
+            and json_extract(body,'$.request') is not null) limit 1`,
+          row.source_task,row.source_member,row.id,row.source_task).length) return 'superseded'
+      if (goal?.state === 'done' || !currentAlphaCase(p,w,row) ||
+          (!engineering && now - (row.alpha_at ?? row.created) > retryWindow))
+        return 'superseded'
+      const task = p.rows(`select t.state from tasks t join roots r on r.id=t.root
+        where t.id=? and r.read_only_scope is null`, row.source_task)[0]
+      if (!task) return 'superseded'
+      if ((!['completed','blocked','failed','interrupted'].includes(task.state) && !(goal && task.state === 'waiting_for_event')) ||
+          p.rows("select 1 from cards where task=? and state='pending' limit 1", row.source_task).length) return
+      if (conversationHasUnconfirmedEffects(p, row.source_root)) return 'superseded'
+      const resource = row.target_resource ?? row.reported_resource
+      if (resource && p.rows(`select 1 from kit_activity where root=? and member=? and tool=?
+        and at>? and outcome='ok' limit 1`,row.source_root,row.source_member,resource,row.created).length)
+        return 'superseded'
+      const reason = release
+        ? 'The running build changed. Verify the previously blocked operation with a safe read. This does not establish that the fix shipped.'
+        : engineering ? 'Workshop engineering ended with state ' + row.engineering_state + '. Inspect the result. Check the running version before claiming a fix is live.'
+        : row.blocker ? 'Workshop reported a blocker.' : 'Workshop finished without recording a verified repair. Check the outcome.'
+      const text = reason + ' You still own the original outcome. Read workshop.permissions status for case ' +
+        row.id + '. Check what has already happened and discover current tools. ' +
+        (engineering || release || answered ? 'Verify only. Respect any owner decision. Do not retry writes.' : 'Take the next authorized step. For a requested integration, check mcp.connect and use the official endpoint when available.') +
+        ' Keep inspection-only requests read-only. Report the verified result or the exact remaining human step. Do not repeat work or open another case.'
+      p.run("update tasks set state='queued',started=null where id=?", row.source_task)
+      // Goals consume only registered wakes at claim time. Ordinary jobs read their continuation events directly.
+      if (goal) {
+        if (!signalOwnerGoal(p, row.source_task, receipt, text)) throw Error('Could not deliver the permission case to its goal.')
+      } else p.event(row.source_thread, row.source_task, 'system', 'task_continuation', {text, permissionCase:row.id}, receipt)
+      return delivered
+    })
+    if (result) w.run('update workshop_permission_cases set alpha_return=?,alpha_build=?,alpha_at=? where id=? and alpha_return=?',
+      result,engineering && row.engineering_state==='completed' ? build : null,now,row.id,row.alpha_return)
+  }
+}
+
 /** Reopen a job once after its block is cleared: straight away for a repaired grant, or on a newer build once engineering is done.
  * The same job keeps the owner's own message, so it can do exactly what it could before and nothing more. */
 export function resumeUnblockedJobs(w:Pack,build:string|null,now=Date.now()) {
-  if (!w.rows("select 1 from pragma_table_info('workshop_permission_cases') where name='retried'").length) return
+  const columns = w.rows("select name from pragma_table_info('workshop_permission_cases') where name in ('retried','alpha_return')")
+  if (!columns.some(column => column.name === 'retried')) return
+  if (columns.some(column => column.name === 'alpha_return')) returnAlphaCases(w, build, now)
   for (const row of w.rows(`select c.*,e.task engineering from workshop_permission_cases c
     left join workshop_permission_escalations e on e.case_id=c.id left join tasks t on t.id=e.task
     where c.retried is null and (c.repaired is not null or (c.retry_build is not null and c.retry_build!=?
@@ -519,12 +617,16 @@ export function resumeUnblockedJobs(w:Pack,build:string|null,now=Date.now()) {
       if (row.repaired && p.rows("select 1 from kit_activity where root=? and member=? and tool=? and at>? and outcome='ok' limit 1",
         row.source_root,row.source_member,resource,row.repaired).length) return false
       const state=p.one('select state from tasks where id=?',row.source_task).state
-      if (!['completed','failed','blocked','interrupted'].includes(state)) return true
+      const goal=goalForTask(p,row.source_task)
+      if (goal?.state==='done') return false
+      if (!['completed','failed','blocked','interrupted'].includes(state) && !(goal && state==='waiting_for_event')) return true
       if (conversationHasUnconfirmedEffects(p,row.source_root)) return false
       p.run("update tasks set state='queued',started=null where id=?",row.source_task)
-      p.event(row.source_thread,row.source_task,'system','text',{text:'Latch · '+(row.repaired
+      const text='Latch · '+(row.repaired
         ? `${sourceName(w,row)} can use ${resource} now, so it’s trying again.`
-        : `Wolfpack has updated since ${sourceName(w,row)} was blocked, so it’s trying again.`),permissionCase:row.id},id)
+        : `Wolfpack has updated since ${sourceName(w,row)} was blocked, so it’s trying again.`)
+      p.event(row.source_thread,row.source_task,'system','text',{text,permissionCase:row.id},id)
+      if (goal) signalOwnerGoal(p,row.source_task,id,text)
       return false
     })
     if (!waiting) settle()
@@ -539,7 +641,12 @@ function caseReceipt(w:Pack,row:Row,internal=true) {
   const escalation=w.rows('select e.task,e.reason,t.state from workshop_permission_escalations e join tasks t on t.id=e.task where e.case_id=?',row.id)[0]
   const sent=w.rows('select * from workshop_permission_notifications where case_id=?',row.id)[0]
   const retry=sent && retryReceipt(w,row,sent)
-  return {case:row.id,task:row.task,state:task?.state??'unavailable',pack:row.target_pack,mode:row.mode,authority:row.authority,request:row.request,...(row.target_routes && {routes:selectedRoutes(row).map(route=>route.resource),member:row.target_member}),repairs,blocker:row.blocker ? (internal ? row.blocker : blockerStatus(w,row,!!escalation,sent).text) : undefined,
+  const active = (state: unknown) => !!state && !['completed','blocked','failed','interrupted','cancelled'].includes(String(state))
+  const holder = active(escalation?.state) ? 'engineering' : active(task?.state) ? 'latch'
+    : row.alpha_return === 'superseded' || task?.state === 'cancelled' ? 'none' : 'requester'
+  return {case:row.id,task:row.task,state:task?.state??'unavailable',holder,pack:row.target_pack,mode:row.mode,authority:row.authority,request:row.request,...(row.target_routes && {routes:selectedRoutes(row).map(route=>route.resource),member:row.target_member}),repairs,blocker:row.blocker ? (internal ? row.blocker : blockerStatus(w,row,!!escalation,sent).text) : undefined,
+    ...(row.alpha_return && !row.repaired && !repairs.length &&
+      (!escalation || row.alpha_return !== 'waiting') && {followThrough:row.alpha_return}),
     ...(escalation && {escalation:internal ? escalation : {task:escalation.task,state:escalation.state}}),
     ...(sent && {notification:{recipient:sent.recipient,state:sent.state,receipt:sent.receipt,reference:sent.reference,reason:sent.reason,retryObserved:!!retry,retry}})}
 }
@@ -874,6 +981,53 @@ async function notifyCase(w:Pack,row:Row,c:Principal,a:Row,targetPack:Pack,broke
   return caseReceipt(w,row)
 }
 
+function assignEngineering(w: Pack, row: Row, a: Row, source: {target: Pack} | {alpha: true}) {
+  if (!a.request) return fail('Describe the reproduced runtime permission failure using sanitized technical evidence.')
+  const reason=scrub(a.request)
+  w.tx(()=>{
+    const existing=w.rows('select task from workshop_permission_escalations where case_id=?',row.id)[0]
+    if (existing) return
+    const engineer=workshopEngineer(w)
+    const root=stableId(['permission-engineering',row.id])
+    const brief=`Latch permission case ${row.id} found an upstream Wolfpack access blocker. Reproduce in a disposable Pack and open the engineering fix yourself using the repository contribution workflow. Verify the original entry point. Preserve authority boundaries and return the evidence and PR to Latch; no live permission changes or deployment are authorized by this handoff. Sanitized blocker: ${reason}`
+    w.run('insert into roots(id,objective) values(?,?)',root,brief)
+    const assigned=w.task(root,engineer.owner,engineer.thread,brief)
+    const origin=w.event(engineer.thread,assigned,'system','text',{text:brief,permissionCase:row.id})
+    trackConversationWork(w,engineer.thread,assigned,brief,origin)
+    w.run('insert into workshop_permission_escalations values(?,?,?)',row.id,assigned,reason)
+    if ('alpha' in source)
+      w.run("update workshop_permission_cases set alpha_return='engineering' where id=?",row.id)
+    else {
+      recordReportedOperation(w,row,source.target,a)
+      const recorded = w.one('select * from workshop_permission_cases where id=?',row.id)
+      // A recorded denial has its own post-deployment retry. Other Alpha jobs need the engineering result.
+      if (['waiting','returned'].includes(recorded.alpha_return) && !blockedJob(w,recorded))
+        w.run("update workshop_permission_cases set blocker=?,alpha_return='engineering' where id=?",reason,row.id)
+      else w.run('update workshop_permission_cases set blocker=?,retry_build=? where id=?',reason,buildInfo().commit,row.id)
+    }
+  })
+  const escalated=w.one('select * from workshop_permission_cases where id=?',row.id)
+  const status=blockerStatus(w,escalated,true,w.rows('select state from workshop_permission_notifications where case_id=?',row.id)[0])
+  // The same key as report, so a later report of this block does not post it twice.
+  sourceUpdate(w,escalated,'blocker/'+status.key,status.text)
+  return caseReceipt(w,escalated,'target' in source)
+}
+
+// A returned inspection grants no rights to Latch. The original, authenticated Alpha job
+// can separately ask Workshop engineering to reproduce a product defect in a disposable Pack.
+function alphaEngineering(p: Pack, w: Pack, task: Row, c: Principal, a: Row) {
+  if (readOnlyEffects(c) || c.ownerRestraint || !c.ownerPeople || !a.case ||
+      Object.keys(a).some(key => !['action', 'case', 'request'].includes(key)))
+    return fail('Use the returned case ID and a sanitized description of the reproduced defect in the original owner task.')
+  const row = w.rows(`select * from workshop_permission_cases where id=? and authority='alpha'
+    and source_pack=? and source_task=? and target_pack=? and alpha_return in ('returned','engineering','engineering_blocked','engineering_returned','release_returned')`,
+    a.case, p.id, task.id, p.id)[0]
+  if (!row || !currentAlphaCase(p,w,row) || Date.now() - row.alpha_at > retryWindow ||
+      answeredSince(p, task.id, task.started) || !hasAlphaReceipt(p, task.id, stableId(['alpha-follow-through',row.id])))
+    return fail('Engineering follow-up requires the original Alpha job and its returned Workshop blocker.')
+  return assignEngineering(w,row,a,{alpha:true})
+}
+
 export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairTool,broker:Broker|undefined,signal:AbortSignal,verify:VerifyPermission) {
   const {task,role}=currentTask(p,c)
   const w=workshopOf(p)
@@ -901,6 +1055,7 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
     const rows=w.rows('select * from workshop_permission_cases where (? is null or id=?) and (?!=\'alpha\' or source_pack=?) and (? is null or id=?) order by created desc limit 20',a.case??null,a.case??null,role,p.id,assignment?.id??null,assignment?.id??null)
     return {cases:rows.filter(row=>sourceCaseValid(w,row)).map(row=>caseReceipt(w,row,role==='resident'))}
   }
+  if (role==='alpha' && a.action==='escalate') return alphaEngineering(p,w,task,c,a)
   if (role!=='resident' || p!==w) return fail('Latch executes permission cases. Request a case and read its status.')
   let row=assignment
   if (a.case && row?.id!==a.case) return fail('This assignment cannot execute another permission case.')
@@ -911,27 +1066,7 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
   const target=bindTarget(w,row,a);row=w.one('select * from workshop_permission_cases where id=?',row.id)
   if (a.action==='escalate') {
     if (row.mode!=='repair' || readOnlyEffects(c)) return fail('This case is inspection only.')
-    if (!a.request) return fail('Describe the reproduced runtime permission failure using sanitized technical evidence.')
-    const reason=scrub(a.request)
-    w.tx(()=>{
-      const existing=w.rows('select task from workshop_permission_escalations where case_id=?',row.id)[0]
-      if (existing) return
-      const engineer=workshopEngineer(w)
-      const root=stableId(['permission-engineering',row.id])
-      const brief=`Latch permission case ${row.id} found an upstream Wolfpack access blocker. Reproduce in a disposable Pack and open the engineering fix yourself using the repository contribution workflow. Verify the original entry point. Preserve authority boundaries and return the evidence and PR to Latch; no live permission changes or deployment are authorized by this handoff. Sanitized blocker: ${reason}`
-      w.run('insert into roots(id,objective) values(?,?)',root,brief)
-      const assigned=w.task(root,engineer.owner,engineer.thread,brief)
-      const origin=w.event(engineer.thread,assigned,'system','text',{text:brief,permissionCase:row.id})
-      trackConversationWork(w,engineer.thread,assigned,brief,origin)
-      w.run('insert into workshop_permission_escalations values(?,?,?)',row.id,assigned,reason)
-      w.run('update workshop_permission_cases set blocker=?,retry_build=? where id=?',reason,buildInfo().commit,row.id)
-    })
-    recordReportedOperation(w,row,target,a)
-    const escalated=w.one('select * from workshop_permission_cases where id=?',row.id)
-    const status=blockerStatus(w,escalated,true,w.rows('select state from workshop_permission_notifications where case_id=?',row.id)[0])
-    // The same key as report, so a later report of this block does not post it twice.
-    sourceUpdate(w,escalated,'blocker/'+status.key,status.text)
-    return caseReceipt(w,w.one('select * from workshop_permission_cases where id=?',row.id))
+    return assignEngineering(w,row,a,{target})
   }
   if (a.action==='report') {
     if (!a.request) return fail('Describe the exact unresolved permission blocker.')
