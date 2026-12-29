@@ -47,6 +47,7 @@ import { Button } from './Button'
 import { councilMonograms, currentPackCouncilSittings, sidebarCouncils } from './sidebar-councils'
 import { sidebarGroupChats } from './sidebar-group-chats'
 import { agentChatRoutes } from './agent-chat-routes'
+import { pinnedWolfChats } from './pinned-wolves'
 import { GroupChatIcon } from './GroupChatIcon'
 import './group-chats.css'
 import {
@@ -310,6 +311,8 @@ export function Rail({
     action()
   }
   const personalChats = agentChatRoutes(data, pack).personal
+  const pinsInSidebar = !!window.wolfpack?.macWindowControls
+  const pinnedChats = pinsInSidebar ? pinnedWolfChats(data, pack, wolfPins) : []
   function renderWolf(a: Row) {
     const personal = personalChats.get(a.id)
     const selected = page === 'Chats' && thread === personal
@@ -407,6 +410,26 @@ export function Rail({
       <VersionTag />
       <div className="rail-rule" />
       <div className="rail-members">
+        {!!pinnedChats.length && (
+          <div className="rail-den-group" role="group" aria-label="Pinned chats">
+            <div className="rail-den-list">
+              {pinnedChats.map(({ agent, thread: personal }) => (
+                <button
+                  key={agent.id}
+                  type="button"
+                  className="rail-agent"
+                  aria-label={'Open pinned chat with ' + agent.name}
+                  title={agent.name}
+                  disabled={!personal}
+                  onClick={() => { if (personal) openWolfChat(personal) }}
+                >
+                  <Face agent={agent} />
+                  {wide && <span className="rail-agent-name">{agent.name}</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {pack && (!groupsReady ? (
           <div className="rail-den-group">
             <div className="rail-den rail-group-loading" role="status">
@@ -661,7 +684,11 @@ export function Rail({
                   </button>
                   {toggleWolfPin && (
                     <button role="menuitem" onClick={() => choose(() => toggleWolfPin(subject.id))}>
-                      {wolfPins.includes(subject.id) ? <><PinOff /> Unpin from corner</> : <><Pin /> Pin to corner</>}
+                      {wolfPins.includes(subject.id) ? (
+                        <><PinOff /> {pinsInSidebar ? 'Unpin from sidebar' : 'Unpin from corner'}</>
+                      ) : (
+                        <><Pin /> {pinsInSidebar ? 'Pin to sidebar' : 'Pin to corner'}</>
+                      )}
                     </button>
                   )}
                   <button

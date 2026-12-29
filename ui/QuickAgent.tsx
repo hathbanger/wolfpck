@@ -340,10 +340,11 @@ export function QuickAgent({
   }
   const canShowPanel = !(chiefAttempt && !openChief) && (!!point || !!(agent && thread) || !!chiefPreview || !!chiefAttempt)
   const showPanel = canShowPanel && !capturing && (open || chiefRestoreOpen)
-  const showPins = !showPanel && !capturing && !!pinnedWolves?.length
-  if (!canShowPanel && !showPins) return null
-  // A dialog hides the avatar but keeps its gutter, so the page behind does not shift.
-  if (suspended) return <span className="quick-agent-space" hidden />
+  const hasCorner = !window.wolfpack?.macWindowControls && !point
+  const showPins = hasCorner && !showPanel && !capturing && !!pinnedWolves?.length
+  if (!showPanel && !showPins && !(hasCorner && canShowPanel)) return null
+  // Only windows with a launcher need to keep its gutter behind dialogs.
+  if (suspended) return hasCorner ? <span className="quick-agent-space" hidden /> : null
   const selectedQuote = choseChief ? chiefAttempt ? chiefAttempt.quote : chiefPreview?.quote ?? link : link
   return (
     <aside
@@ -533,7 +534,7 @@ export function QuickAgent({
           ))}
         </div>
       )}
-      {!point && !capturing && agent && (
+      {hasCorner && !capturing && agent && (
         <div
           className="quick-agent-launcher"
           onPointerEnter={() => setPreviewDismissed(false)}

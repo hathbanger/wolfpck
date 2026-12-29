@@ -22,6 +22,9 @@ try {
     text: 'The New Issue button jumps on narrow windows.',
   })
   const recipient = p.one('select owner from threads where id=?', dibs).owner
+  for (let i = 1; i <= 45; i++) {
+    p.event(dibs, null, recipient, 'text', { text: `History message ${i}` })
+  }
   p.event(dibs, null, recipient, 'text', { text: 'Older Dibs message' })
   p.event(dibs, null, recipient, 'text', { text: 'Latest Dibs message' })
   p.run('update pack set paused=1')
@@ -41,7 +44,74 @@ try {
   const page = await app.firstWindow()
   await page.getByRole('button', { name: 'Chat with Scout', exact: true }).click()
   await expect(page.locator('[id="' + source + '"]')).toBeVisible()
-  await expect(page.locator('.quick-agent-launcher')).toHaveCount(0)
+  if (process.platform === 'darwin') {
+    const dibsChat = page.getByRole('button', {
+      name: 'Chat with Dibs',
+      exact: true,
+    })
+    await dibsChat.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Pin to sidebar' }).click()
+    await page
+      .getByRole('group', { name: 'Pinned chats' })
+      .getByRole('button', { name: 'Open pinned chat with Dibs' })
+      .click()
+    const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+    await expect(composer).toHaveAttribute('data-thread', dibs)
+    const transcript = page.locator('.transcript')
+    const nativeWindow = await app.browserWindow(page)
+    for (const width of [620, 850, 1240]) {
+      await nativeWindow.evaluate(
+        (win, width) => win.setContentSize(width, 650),
+        width,
+      )
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+      await expect(page.locator('.quick-agent')).toHaveCount(0)
+      const layout = await transcript.evaluate((el) => ({
+        rightGap: Math.abs(innerWidth - el.getBoundingClientRect().right),
+        canScroll:
+          el.scrollHeight > el.clientHeight &&
+          getComputedStyle(el).overflowY === 'auto',
+      }))
+      assert(
+        layout.rightGap <= 1,
+        `Chat scroll area leaves ${layout.rightGap}px at ${width}px`,
+      )
+      assert(layout.canScroll, `Expected a long, scrollable chat at ${width}px`)
+    }
+    await expect
+      .poll(() => transcript.evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(300)
+    await transcript.hover()
+    const start = await transcript.evaluate((el) => el.scrollTop)
+    await page.mouse.wheel(0, -300)
+    await expect
+      .poll(() => transcript.evaluate((el) => el.scrollTop))
+      .toBeLessThan(start - 100)
+    const text = 'Composer still sends from an edge-to-edge chat.'
+    await composer.fill(text)
+    await page
+      .locator('.composer')
+      .getByRole('button', { name: 'Send', exact: true })
+      .click()
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async ({ pack, dibs, text }) => {
+            const snapshot = await window.wolfpack.command('snapshot', { pack })
+            return snapshot.events.some(
+              (event: { thread: string; author: string; body: { text?: string } }) =>
+                event.thread === dibs &&
+                event.author === 'owner' &&
+                event.body.text === text,
+            )
+          },
+          { pack, dibs, text },
+        ),
+      )
+      .toBe(true)
+    await page.getByRole('button', { name: 'Chat with Scout', exact: true }).click()
+    await expect(composer).toHaveAttribute('data-thread', tester)
+  }
   await page.locator('[id="' + source + '"]').click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Send to agent' }).click()
   const quick = page.getByRole('complementary', { name: 'Quick agent' })
