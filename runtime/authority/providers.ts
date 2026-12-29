@@ -15,8 +15,10 @@ export const claudeRead =
   (model: string): Read =>
   async (said, action, signal) =>
     checkedVerdict(
-      (await claudeCodeReply({ model, system: readerInstructions, prompt: readerPrompt(said, action), signal })).text,
+      (await claudeCodeReply({ model, system: readerInstructions(action), prompt: readerPrompt(said, action), signal }))
+        .text,
       said,
+      action,
     )
 
 type Asking<T> = { name: string; system: string; prompt: string; ms: number; check: (text: string) => T }
@@ -80,10 +82,10 @@ export const packReader =
       scope,
       {
         name: 'authority',
-        system: readerInstructions,
+        system: readerInstructions(action),
         prompt: readerPrompt(said, action),
         ms: readingMs,
-        check: (text) => checkedVerdict(text, said),
+        check: (text) => checkedVerdict(text, said, action),
       },
       signal,
     )

@@ -7,6 +7,8 @@ import type { OwnerSaid } from '../../runtime/authority/reader.ts'
 // Runs the invented phrases in cases.json against the live model: node scripts/authority-eval/run.ts [model] [runs per case] [merge|land]
 type Case = {
   expect: 'allow' | 'stop' | 'either'
+  /** Why the expected answer is what it is, when that is not plain. */
+  note?: string
   number: number
   /** Merging it now, or letting it land by itself once it is finished. */
   kind?: 'merge' | 'land'

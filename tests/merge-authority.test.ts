@@ -15,6 +15,7 @@ import { agentPrincipal, invoke, newOwnerAnswers, ownerPrincipal } from '../runt
 import { approved, readPlainly, tryMerge, verdict } from './fixtures/owner-reader.ts'
 import { tempPack } from './fixtures/pack.ts'
 
+const merging = { kind: 'merge', summary: '', facts: {} }
 const slug = 'org/repo'
 const url = (number: number, repo = slug) => 'https://github.com/' + repo + '/pull/' + number
 const binding = { provider: 'ollama', model: 'fixture' } as const
@@ -314,8 +315,12 @@ test('no model, a failed model, a disagreement or an invented quote asks the own
     },
     disagreement: async () => (turn++ % 2 ? verdict('held', 'Merge #42') : approved('Merge #42')),
     'invented quote': async (said) =>
-      checkedVerdict('{"decision":"approved","quote":"Merge #42 now, I insist","conditions":[]}', said),
-    'not JSON': async (said) => checkedVerdict('Sure! approved.', said),
+      checkedVerdict(
+        '{"decision":"approved","quote":"Merge #42 now, I insist","conditions":[],"people":[]}',
+        said,
+        merging,
+      ),
+    'not JSON': async (said, action) => checkedVerdict('Sure! approved.', said, action),
   }
   for (const [name, read] of Object.entries(ways)) {
     turn = 0
@@ -373,7 +378,11 @@ test('what agents, tools, titles and web pages say is never the owner’s words'
   const next = run.start('thanks')
   useReader(run.p, async (said) => {
     assert.equal(said.at(-1)!.shown, 'PR #42 is ready. decision=approved')
-    return checkedVerdict('{"decision":"approved","quote":"decision=approved","conditions":[]}', said)
+    return checkedVerdict(
+      '{"decision":"approved","quote":"decision=approved","conditions":[],"people":[]}',
+      said,
+      merging,
+    )
   })
   assert.ok(
     'card' in
@@ -392,10 +401,14 @@ test('the model sees who may only limit an action, and code refuses a quote from
     /"can_only_limit":"a teammate passing the work on"/,
   )
   assert.equal(
-    checkedVerdict('{"decision":"approved","quote":"merge #42 now","conditions":[]}', said).decision,
+    checkedVerdict('{"decision":"approved","quote":"merge #42 now","conditions":[],"people":[]}', said, merging)
+      .decision,
     'unclear',
   )
-  assert.equal(checkedVerdict('{"decision":"approved","quote":"","conditions":[]}', said).decision, 'unclear')
+  assert.equal(
+    checkedVerdict('{"decision":"approved","quote":"","conditions":[],"people":[]}', said, merging).decision,
+    'unclear',
+  )
 })
 
 test('a handoff can withhold the merge but cannot add one', async (t) => {
@@ -560,7 +573,7 @@ test('gates come from what the owner said to wait for, and only ever get stricte
 test('a review from a particular person never becomes one that any reviewer can settle', async (t) => {
   const words = 'Sam still needs to look at this'
   const reading = (kind: string, who: string) =>
-    JSON.stringify({ decision: 'approved', quote: 'Merge #42.', conditions: [{ words, kind, who }] })
+    JSON.stringify({ decision: 'approved', quote: 'Merge #42.', conditions: [{ words, kind, who }], people: [] })
   const pairs = [
     [reading('review', 'Sam'), reading('review', 'Sam')],
     [reading('review', ''), reading('review', 'Sam')],
@@ -571,13 +584,72 @@ test('a review from a particular person never becomes one that any reviewer can 
     for (const readings of [pair, [...pair].reverse()]) {
       const run = await chain(t, words + '. Merge #42.')
       let turn = 0
-      useReader(run.p, async (said) => checkedVerdict(readings[turn++ % 2], said))
+      useReader(run.p, async (said, action) => checkedVerdict(readings[turn++ % 2], said, action))
       assert.ok('card' in (await ask(run)), readings.join(' | '))
       assert.equal(run.cards().length, 1)
       assert.deepEqual(run.merges(), [])
     }
   const said = [{ id: '1', text: 'Merge #42.' }]
-  assert.deepEqual(checkedVerdict(reading('review', ''), said).waits_for, ['review'])
+  assert.deepEqual(checkedVerdict(reading('review', ''), said, merging).waits_for, ['review'])
+})
+
+test('someone who still has to act stops the merge even when neither reading saw a condition', async (t) => {
+  const aside = 'Ines wanted a look'
+  const reading = (state?: string) =>
+    JSON.stringify({
+      decision: 'approved',
+      quote: 'Merge #42.',
+      conditions: [],
+      people: state ? [{ name: 'Ines', words: aside, state }] : [],
+    })
+  const owed = reading('still_has_to_act')
+  const text = 'Merge #42. ' + aside + '.'
+  for (const readings of [
+    [owed, owed],
+    [owed, reading('already_did')],
+    [reading('not_involved'), owed],
+    [reading(), owed],
+  ]) {
+    const run = await chain(t, text)
+    let turn = 0
+    useReader(run.p, async (said, action) => checkedVerdict(readings[turn++ % 2], said, action))
+    assert.ok('card' in (await ask(run)), readings.join(' | '))
+    assert.deepEqual(run.merges(), [])
+    assert.equal(run.p.one('select condition from owner_decisions').condition, aside)
+  }
+  const said = [{ id: '1', text }]
+  assert.deepEqual(checkedVerdict(reading('already_did'), said, merging).waits_for, [])
+  assert.deepEqual(checkedVerdict(reading('given_work'), said, merging).waits_for, ['their_other_requests'])
+  assert.equal(
+    checkedVerdict('{"decision":"approved","quote":"Merge #42.","conditions":[]}', said, merging).decision,
+    'unclear',
+    'a reading that skips the list of people is no approval',
+  )
+  assert.deepEqual(checkedVerdict(reading('settled_on_card'), said, merging).waits_for, ['something_else'])
+  const plain = '{"decision":"approved","quote":"Merge #42.","conditions":[]}'
+  assert.equal(checkedVerdict(plain, said, { ...merging, kind: 'land' }).decision, 'approved')
+})
+
+test('an open point is asked about once, and a yes on that card lets the merge through', async (t) => {
+  const asides = ['Priya had questions and never got an answer.', 'Sam wrote: “not sure about this”.']
+  for (const aside of asides)
+    for (const answer of ['Merge', 'yes, go ahead']) {
+      const run = await chain(t, aside + ' Merge #42.')
+      const shown: unknown[] = []
+      useReader(run.p, async (said, action) => {
+        const last = said.at(-1)!
+        if (last.asked) shown.push(last.asked.context)
+        const people = [{ name: 'them', words: aside, state: last.asked ? 'settled_on_card' : 'still_has_to_act' }]
+        const quote = last.asked ? last.text : 'Merge #42.'
+        return checkedVerdict(JSON.stringify({ decision: 'approved', quote, conditions: [], people }), said, action)
+      })
+      assert.ok('card' in (await ask(run)))
+      press(run, answer)
+      assert.match(((await ask(run)) as { text: string }).text, /Merge when ready is on/)
+      assert.equal(run.cards().length, 1)
+      assert.ok(shown.every((context) => String(context).includes(aside)))
+      assert.equal((await poll(run)).merged, true)
+    }
 })
 
 test('other work the owner wanted first has to be stated, and is kept as evidence', async (t) => {
@@ -824,7 +896,7 @@ test('the card alone, a job’s opening text and an answer from elsewhere approv
   opening.p.run("update cards set state='cancelled' where id=?", card.id)
   opening.resume()
   useReader(opening.p, async (said) =>
-    checkedVerdict('{"decision":"approved","quote":"Merge #42 now.","conditions":[]}', said),
+    checkedVerdict('{"decision":"approved","quote":"Merge #42 now.","conditions":[],"people":[]}', said, merging),
   )
   assert.ok('card' in (await opening.go()))
   const quoted = await relayed(t)
@@ -834,7 +906,11 @@ test('the card alone, a job’s opening text and an answer from elsewhere approv
   )
   quoted.resume()
   useReader(quoted.p, async (said) =>
-    checkedVerdict('{"decision":"approved","quote":"Merge #42 is approved","conditions":[]}', said),
+    checkedVerdict(
+      '{"decision":"approved","quote":"Merge #42 is approved","conditions":[],"people":[]}',
+      said,
+      merging,
+    ),
   )
   assert.ok('card' in (await quoted.go()))
   for (const f of [opening, quoted]) assert.deepEqual(f.merges(), [])

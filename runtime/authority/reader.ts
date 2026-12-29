@@ -37,6 +37,19 @@ const reading = z.strictObject({
   quote: z.string().max(600),
   conditions: z.array(z.strictObject({ words: z.string().max(300), kind: waits, who: z.string().max(200) })).max(12),
 })
+const accounted = reading.extend({
+  people: z
+    .array(
+      z.strictObject({
+        name: z.string().max(200),
+        words: z.string().max(300),
+        state: z.enum(['still_has_to_act', 'already_did', 'settled_on_card', 'given_work', 'not_involved']),
+      }),
+    )
+    .max(40),
+})
+// Only an explicit merge request lists people. Asking for it while reading other actions made those readings worse.
+const listsPeople = ({ kind }: ProposedAction) => kind === 'merge'
 export type Verdict = {
   decision: z.infer<typeof reading>['decision']
   quote: string
@@ -44,7 +57,18 @@ export type Verdict = {
   condition: string
 }
 
-export const readerInstructions = `You decide whether a person has authorized one exact action. You see that person's own messages, oldest first, and the action. You cannot run anything.
+const peopleRules = `people: list every person, team or group the messages mention, by name, nickname, role or pronoun, except the agent they are writing to. Leave nobody out, even when the remark is an aside in its own sentence or in the past tense. Include the writer when they say they will look, decide or do something first. Give the exact words about them and one state:
+- still_has_to_act: something between them and this item is unfinished: a look, an opinion or an approval they wanted, were promised or owe, an answer owed to them, or a doubt or objection nobody settled. If the messages do not say it was finished, it was not.
+- already_did: the messages say they have done their part and nothing more is expected of them.
+- settled_on_card: the writer was shown on a card that this is still open, and their answer to that card says to go ahead. Ordering the action without such a card does not settle it. An answer that adds a wait, asks something or says they will check first does not either.
+- given_work: the writer hands them a job on this item that has to finish before the action. A job on something else, or one for afterwards, is not_involved.
+- not_involved: anything else, such as the person who benefits, wrote it or is only mentioned, or a reviewer who could be anyone.
+If a later message says that a person's approval or look has happened, or it is settled_on_card, it is no longer a condition either.
+`
+
+export const readerInstructions = (
+  action: ProposedAction,
+) => `You decide whether a person has authorized one exact action. You see that person's own messages, oldest first, and the action. You cannot run anything.
 
 Read the messages the way a careful colleague would. Typos, slang and shorthand are normal. Later messages override earlier ones.
 
@@ -69,10 +93,10 @@ conditions: go through their messages one clause at a time and list everything t
 - their_other_requests: other work they asked for in these messages has to be finished first, such as fixing comments, doing items in order or having a teammate they assign review it.
 - something_else: anything else, such as a sign-off or a look from a particular person or team, a team decision, a date, a release window or an outside event.
 who: the particular person or team whose review, look, approval or opinion the condition waits for, in their words, including the writer themselves. Work out who a word like "they" or "she" means from the messages. A role that whoever does the review fills, such as the reviewer, is not a particular person. Use "" when any reviewer would do, when they mean the agent they are writing to, or when the condition is not about a person.
-If they named a commit, branch or place that does not match the action, the decision is held.
+${listsPeople(action) ? peopleRules : ''}If they named a commit, branch or place that does not match the action, the decision is held.
 quote: the exact words from one message's "text" that decided it.
 
-Reply with only a JSON object: {"decision":"...","quote":"...","conditions":[{"words":"...","kind":"...","who":"..."}]}`
+Reply with only a JSON object: {"decision":"...","quote":"...","conditions":[{"words":"...","kind":"...","who":"..."}]${listsPeople(action) ? ',"people":[{"name":"...","words":"...","state":"..."}]' : ''}}`
 
 export function readerPrompt(said: readonly OwnerSaid[], action: ProposedAction) {
   return JSON.stringify({
@@ -107,24 +131,32 @@ const waitOf = ({ kind, who }: { kind: WaitsFor; who: string }): WaitsFor =>
   who.trim() && kind !== 'their_other_requests' ? 'something_else' : kind
 
 // The model reads; code checks. A decision that acts must rest on words the person really wrote.
-export function checkedVerdict(raw: string, said: readonly OwnerSaid[]): Verdict {
-  let parsed
+export function checkedVerdict(raw: string, said: readonly OwnerSaid[], action: ProposedAction): Verdict {
+  let json: unknown
   try {
-    parsed = reading.safeParse(JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)))
+    json = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1))
   } catch {
     return unclear
   }
+  const parsed = (listsPeople(action) ? accounted : reading).safeParse(json)
   if (!parsed.success) return unclear
   const { decision, quote, conditions } = parsed.data
+  const people = listsPeople(action) ? (parsed.data as z.infer<typeof accounted>).people : []
+  // People still owed a step hold the merge back even when the model did not see them as a condition.
+  const answered = !!quotedFrom(quote, said)?.asked
+  const owed = people.flatMap(({ state, words }): { kind: WaitsFor; words: string }[] =>
+    state === 'still_has_to_act' || (state === 'settled_on_card' && !answered)
+      ? [{ kind: 'something_else', words }]
+      : state === 'given_work'
+        ? [{ kind: 'their_other_requests', words }]
+        : [],
+  )
   if (decision === 'approved' && !quotedFrom(quote, said)) return unclear
   return {
     decision,
     quote,
-    waits_for: [...new Set(conditions.map(waitOf))],
-    condition: conditions
-      .map(({ words }) => words)
-      .join('; ')
-      .slice(0, 400),
+    waits_for: [...new Set([...conditions.map(waitOf), ...owed.map(({ kind }) => kind)])],
+    condition: [...new Set([...conditions, ...owed].map(({ words }) => words))].join('; ').slice(0, 400),
   }
 }
 

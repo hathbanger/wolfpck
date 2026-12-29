@@ -37,7 +37,7 @@ const chatgptRead: Read = async (said, action, signal) => {
     owner: 'reader-' + randomUUID().slice(0, 8),
     thread: randomUUID(),
     model,
-    system: readerInstructions,
+    system: readerInstructions(action),
     prompt: readerPrompt(said, action),
     signal,
     deadline: performance.now() + 90_000,
@@ -46,7 +46,7 @@ const chatgptRead: Read = async (said, action, signal) => {
     reserve: () => signal.throwIfAborted(),
     opened: () => {},
   })
-  return checkedVerdict(text, said)
+  return checkedVerdict(text, said, action)
 }
 const read: Read = model.startsWith('gpt') ? chatgptRead : claudeRead(model)
 let failure: unknown
