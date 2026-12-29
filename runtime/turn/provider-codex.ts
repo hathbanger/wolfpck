@@ -9,7 +9,7 @@ import { recordThreadContext, recordThreadSurface, threadOutgrown, type TurnChec
 import { toolSurface } from '../toolkit/native-wire.ts'
 import { isCouncil, whisper } from '../council.ts'
 import { recordPublicTaskUpdate, recordThought } from '../task-trace.ts'
-import { reconcileSources } from '../source-context.ts'
+import { reconcileSources, SourcesChanged } from '../source-context.ts'
 import type { Turn } from './plan.ts'
 
 import type { TurnReady } from './plan.ts'
@@ -188,7 +188,7 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
               ref.name,
             ).length
           )
-            throw Error('Shared knowledge changed before this turn. Retry using the current sources.')
+            throw new SourcesChanged('Shared knowledge changed before this turn. Retry using the current sources.')
         }
       }
       checkSources()

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { NativeSubscriptionQuotaError } from './provider-errors.ts'
 import { bindingSchema } from './binding.ts'
 import { type Pack, uid } from './store.ts'
-import { accountSignedOut } from './account-errors.ts'
+import { AccountSignedOut } from './account-errors.ts'
 import { AntigravityQuotaError } from './antigravity.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 
@@ -73,7 +73,7 @@ export function portableRecoveryPolicy(p: Pack, member: string, preferred: Selec
   const portable = (order: Selection[]) => order.filter(({ provider }) => provider !== 'vercel-token-pass')
   return { ...policy, chat: portable(policy.chat), work: portable(policy.work) }
 }
-function coolingDown(p: Pack, member: string, provider: string, now = Date.now()) {
+export function coolingDown(p: Pack, member: string, provider: string, now = Date.now()) {
   const until = p.one('select max(until) until from subscription_quota_cooldowns where provider=? and (member=? or ?)',
     provider,member,Number(hostPlans.has(provider))).until
   return typeof until === 'number' && until > now
@@ -94,7 +94,7 @@ export function noteSubscriptionQuota(p: Pack, member: string, binding: Selectio
     error.message === 'Vercel Token Pass subscription allowance is exhausted.'
   const native = error instanceof NativeSubscriptionQuotaError && binding.provider === error.provider
   // A lost sign-in stops the plan for every wolf just as a used-up allowance does. The short wait lets work return soon after it is restored.
-  const signedOut = binding.provider === 'codex-account' && accountSignedOut(error)
+  const signedOut = error instanceof AccountSignedOut && String(binding.provider) === error.provider
   if (!verified && !tokenPass && !native && !signedOut) return false
   // Antigravity supplies a provider-confirmed reset. If no reset was provided,
   // retry the preferred subscription on a bounded cadence rather than guessing
@@ -168,12 +168,15 @@ export function recoveryHandoff(p: Pack, task: string) {
   const moved = p.rows('select 1 from subscription_recovery_tasks where task=?',task).length > 0
   const restarted = !moved && p.rows(`select 1 from restart_interruptions r join tasks t on t.id=r.task
     where r.task=? and r.epoch=t.epoch-1 and r.outcome in ('paused','resumed')`,task).length > 0
-  if (!moved && !restarted) return ''
+  const resumed = !moved && !restarted && p.rows(`select 1 from run_stops s join tasks t on t.id=s.task
+    where s.task=? and s.epoch=t.epoch-1 and s.resumed is not null`,task).length > 0
+  if (!moved && !restarted && !resumed) return ''
   const done = p.rows(`select k.id receipt,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
     where s.task=? order by k.at desc,k.rowid desc limit 40`,task).reverse()
   return done.length
     ? (moved ? '\nThis assignment moved to you because the previous model reached its plan limit or lost its sign-in.'
-      : '\nA Wolfpack restart paused this assignment and you are continuing it.') + ' These tool calls already ran. Check what they changed, continue from there and do not repeat a completed write: ' +
+      : restarted ? '\nA Wolfpack restart paused this assignment and you are continuing it.'
+        : '\nAn earlier attempt at this assignment stopped before it finished and you are continuing it.') + ' These tool calls already ran. Check what they changed, continue from there and do not repeat a completed write: ' +
       JSON.stringify(done)
     : ''
 }
@@ -190,8 +193,18 @@ export function recoveryForTask(p: Pack, task: {id:string; root:string; owner:st
   const authorized = pinned.success && pinned.data.provider !== excludedProvider && policy?.work.some(option=>same(option,pinned.data)) && enabled(p,task.owner,pinned.data)
   if (authorized && !coolingDown(p,task.owner,pinned.data.provider)) return {kind:'use',binding:pinned.data} as const
   // Revocation cannot silently open a different harness over already-started
-  // work. Retain the pin so future claims see the same fence after restart.
-  if (row && !authorized && !cleanRecoveryTask(p,task)) return {kind:'held',binding:pinned.success ? pinned.data : undefined} as const
+  // work. Once every recorded action has a known result, a model that is allowed
+  // now can continue from those results. Otherwise retain the pin so future
+  // claims see the same fence after restart.
+  if (row && !authorized && !cleanRecoveryTask(p,task)) {
+    const allowed = movableRecoveryTask(p,task) ? nextRecoveryBinding(p,task.owner,preferred,'work',excludedProvider) ??
+      (preferred.provider !== excludedProvider && subscriptionBindingReady(p,task.owner,preferred) ? preferred : undefined) : undefined
+    if (allowed) {
+      p.run('insert or replace into subscription_recovery_tasks values(?,?)',task.id,JSON.stringify(allowed))
+      return {kind:'use',binding:allowed} as const
+    }
+    return {kind:'held',binding:pinned.success ? pinned.data : undefined} as const
+  }
   if (!movableRecoveryTask(p,task)) return authorized ? {kind:'use',binding:pinned.data} as const : undefined
   const next = nextRecoveryBinding(p,task.owner,preferred,'work',excludedProvider)
   if (next) {

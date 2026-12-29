@@ -2,6 +2,7 @@ import { checkReadOnlyAction } from './contracts.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Pack } from '../store.ts'
 import { KitError, scrub, type Principal, type Row } from './contracts.ts'
+import { neverArrived, noteSend, settleEarlierSends, settleSend } from '../unknown-writes.ts'
 import { githubItemLink } from './evidence-url.ts'
 import { githubRepositoryApi, GithubWriteRejected, repository } from './github-repository.ts'
 
@@ -19,6 +20,7 @@ export function checkIssueCreateInput(c: Principal,input: Row) {
 export async function createIssue(
   p: Pack, c: Principal, input: Row, signal: AbortSignal, resources: Set<string>,
   guard: () => void, connect = githubRepositoryApi, resolveRepo = repository,
+  invocation: string = randomUUID(),
 ) {
   checkIssueCreateInput(c,input)
   const repo = (await resolveRepo(p, c, input, signal, resources)).toLowerCase()
@@ -44,8 +46,13 @@ export async function createIssue(
   const prior = p.rows(`select member,session,root,result from kit_receipts where token=?
     and (fingerprint=? or json_extract(result,'$.number') is null or (member=? and session=? and root=?))
     order by rowid desc limit 1`, token, fingerprint, c.member,c.session,c.root)[0]
-  const receipt = prior && JSON.parse(prior.result)
+  let receipt = prior && JSON.parse(prior.result)
   const key = [prior?.member ?? c.member,prior?.session ?? c.session,prior?.root ?? c.root,token]
+  if (receipt && !receipt.number && await neverArrived(p, receipt.marker, api)) {
+    await check()
+    p.run('delete from kit_receipts where member=? and session=? and root=? and token=?', ...key)
+    receipt = undefined
+  }
   const marker = receipt?.marker ?? '<!-- wolfpack:' + randomUUID() + ' -->'
   let record
   if (receipt?.number) {
@@ -60,12 +67,16 @@ export async function createIssue(
     }
     if (!record) throw new KitError('conflict', 'An earlier filing is unconfirmed. Inspect the repository before making another submission.')
   } else {
+    const place = 'https://github.com/' + repo + '/issues'
+    await settleEarlierSends(p, c.root, place, api, check)
+    noteSend(p, invocation, c.root, 'github.create_issue', {place, list:'issues?state=all&', marker})
     p.run('insert into kit_receipts values(?,?,?,?,?,?,?)', ...key, fingerprint, 'github.create_issue', JSON.stringify({marker}))
     try {
       record = await api('issues', 'POST', {title, body: body + '\n\n' + marker})
     } catch (error) {
       if (error instanceof GithubWriteRejected) {
         p.run('delete from kit_receipts where member=? and session=? and root=? and token=?', ...key)
+        settleSend(p, marker, false)
         throw error
       }
       throw new KitError('conflict', 'GitHub did not confirm the filing. Retry the same title to check for its receipt.')
@@ -76,6 +87,7 @@ export async function createIssue(
       link.url !== record.html_url.toLowerCase() || typeof record.title !== 'string' ||
       (receipt?.number ? record.number !== receipt.number : !record.body?.endsWith(marker)))
     throw new KitError('conflict', 'GitHub did not return a verified issue. Check the filing before retrying.')
+  settleSend(p, marker, true)
   p.run('update kit_receipts set result=? where member=? and session=? and root=? and token=?',
     JSON.stringify({number:link.number,marker}), ...key)
   await check()

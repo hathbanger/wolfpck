@@ -8,7 +8,8 @@ import { chainBriefs, heldToReading, leadLimitText, readingLimitedBy, takeLeadUp
 import { chainMembers } from './owner-chain.ts'
 import { mayAskToMerge, ownerRequest as ownerWords } from '../authority/owner-request.ts'
 import { settleBabysittingQuestions, settleUnansweredQuestions } from '../unanswered-questions.ts'
-import { continueStoppedWork } from '../self-continue.ts'
+import { resumeStopped } from '../run-stops.ts'
+import { noteInspection, refuseCommandWhileHeld } from '../unknown-writes.ts'
 import { refreshMounts } from './mount-identity.ts'
 import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot } from './invocation.ts'
 import { executionTool, prAction } from './contracts.ts'
@@ -1488,6 +1489,8 @@ export async function invoke(
     joinQueue(inv, abort, waiting)
     while (!claimSlot(inv, abort, waiting)) await nextTurn(inv)
     parseToolInput(inv)
+    refuseCommandWhileHeld(p,c.root,t)
+    noteInspection(p,key,c.root,t,inv.a)
     if (await toolHandler(t)(inv) === 'settled') return result
     await recordUse(inv)
   } catch (e) {
@@ -1880,7 +1883,7 @@ export function maintain(p: Pack) {
     refreshMounts(p)
     settleUnansweredQuestions(p, now)
     settleBabysittingQuestions(p, now)
-    continueStoppedWork(p, now)
+    resumeStopped(p, now)
     void syncHomebase(p).catch(() => {})
     void updateAutomaticSearch(p, now).catch(() => {})
     p.run('delete from kit_evidence where expires<=?', now)

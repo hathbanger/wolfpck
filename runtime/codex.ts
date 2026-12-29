@@ -34,6 +34,7 @@ export function includesInstruction(
 }
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { ProviderStopped } from './account-errors.ts'
 import { runtimeChild } from './runtime-children.ts'
 
 export class CodexRpcTimeout extends Error {
@@ -88,7 +89,7 @@ export function codexServer(
   >()
   let seq = 0
   const stop = () => {
-    for (const p of pending.values()) p.reject(Error('Codex disconnected'))
+    for (const p of pending.values()) p.reject(new ProviderStopped('Codex disconnected'))
     pending.clear()
   }
   child.on('error', stop)

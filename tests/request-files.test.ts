@@ -231,7 +231,7 @@ test('pictures from the owner’s own Slack direct message go along until the pa
   assert.deepEqual(f.held(child)?.files, [])
 })
 
-test('hiding a file stops a run that is reading it, and a lead’s newer sources do not', async (t) => {
+test('hiding a file restarts a run that is reading it without the file, and a lead’s newer sources do not', async (t) => {
   const state = (p: Pack, task: string) => p.one('select state from tasks where id=?', task).state
   const f = chain(t)
   const first = await f.reach(1)
@@ -240,8 +240,13 @@ test('hiding a file stops a run that is reading it, and a lead’s newer sources
   const g = chain(t)
   const second = await g.reach(1)
   await run(g.p, second, () => withdrawals['the owner hid the upload']!(g, second))
-  assert.notEqual(state(g.p, second), 'completed')
-  assert.match(g.p.one("select body from events where task=? and kind='error'", second).body, /withdrawn/)
+  assert.equal(state(g.p, second), 'queued')
+  assert.equal(g.p.rows("select 1 from events where task=? and kind='error'", second).length, 0)
+  const again = await run(g.p, second)
+  assert.match(again, /attachment that came with this assignment is no longer available/)
+  assert.doesNotMatch(again, /LAST-LINE-OF-BRIEF|rules\.md/)
+  assert.ok(!again.includes(picture))
+  assert.equal(state(g.p, second), 'completed')
 })
 
 test('a brief without the owner’s messages carries no files, and nobody below gets them', async (t) => {

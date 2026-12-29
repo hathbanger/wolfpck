@@ -1,3 +1,4 @@
+import { reinstateUnknownWrites } from './unknown-writes.ts'
 import type { SnapshotConversationWork } from './pack-snapshot.ts'
 import { assignmentDisplayTitle } from './assignment-title.ts'
 import {
@@ -236,11 +237,15 @@ function resultFor(p: Pack, id: string) {
   )
 }
 
-function unconfirmedEffects(root: 't.root' | 'scope.root', member?: 'scope.member') {
+// A Retry by the owner can continue past a cut-off command, or a send that is looked up before it is repeated.
+const retriable = `k.outcome!='running' and (k.tool in ('computer.terminal','computer.run')
+  or exists(select 1 from write_attempts w where w.invocation=k.id and (w.place is not null or w.settled is not null)))`
+
+function unconfirmedEffects(root: 't.root' | 'scope.root', member?: 'scope.member', retry = false) {
   return `exists(select 1 from operations o join tasks prior on prior.id=o.task
       where prior.root=${root} and o.state in ('unknown','executing')${member ? ` and prior.owner=${member}` : ''})
     or exists(select 1 from kit_activity k where k.root=${root} and k.outcome in ('unknown','running','interrupted')
-      ${member ? `and (k.member is null or k.member=${member})` : ''})
+      ${member ? `and (k.member is null or k.member=${member})` : ''} ${retry ? `and not (${retriable})` : ''})
     or exists(select 1 from outbox o where json_extract(o.body,'$.root')=${root} and o.state in ('unknown','attempting','awaiting_receipt')
       and not (json_extract(o.body,'$.kind')='answer' and exists(
         select 1 from consultations c join events e on e.id=c.answer join inbox i on i.id=o.id
@@ -279,7 +284,8 @@ const projection = `with delivery as materialized (select task,state,detail,upda
     order by e.rowid desc limit 1) pendingInput,
   (select detail.id from events detail where detail.task=t.id and detail.kind='error' order by detail.rowid desc limit 1) errorEvent,
   exists(select 1 from roots r where r.id=t.root and r.cancelled=0 and t.state in ('interrupted','blocked'))
-    and not (${unconfirmedEffects('t.root')}) canRetry,
+    and not (${unconfirmedEffects('t.root', undefined, true)}) canRetry,
+  (${unconfirmedEffects('t.root')}) unconfirmed,
   u.kind updateKind,u.payload updatePayload,
   case when t.state='running' then (select k.tool from segments s join kit_activity k on k.run=s.id
     where s.task=t.id and k.outcome in ('running','queued') order by k.at desc limit 1) end activeTool,
@@ -699,6 +705,7 @@ export function reconcileConversationCancellation(p: Pack, root: string) {
     p.rows("select 1 from tasks where root=? and state='running'", root).length
   )
     return
+  reinstateUnknownWrites(p, root, true)
   const effects = sideEffects(p, root)
   const detail = effects.uncertain
     ? 'Execution stopped. An external action remains unconfirmed and needs review.'

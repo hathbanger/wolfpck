@@ -1,3 +1,4 @@
+import { neverArrived, noteSend, settleEarlierSends, settleSend } from '../unknown-writes.ts'
 import { finishesPull } from '../apps/pr-finish.ts'
 import { checkReadOnlyAction, readOnlyEffects } from './contracts.ts'
 import { slackGithubAuthor } from '../slack-github-app.ts'
@@ -228,6 +229,7 @@ export async function updateIssue(
   guard: () => void,
   connect: (repo:string, signal:AbortSignal)=>Promise<Api> = githubRepositoryApi,
   readDraftEvidence = supersededDraftEvidence,
+  invocation: string = randomUUID(),
 ) {
   const {action,link,assignment,managed,suffix,shortNumber,replacement,useHomebase} = checkIssueUpdateScope(p,c,a)
   const selectedReview = /^#pullrequestreview-([1-9]\d*)$/.exec(suffix)?.[1]
@@ -652,7 +654,12 @@ export async function updateIssue(
       'select result from kit_receipts where member=? and session=? and root=? and token=?',
       ...key,
     )[0]
-    const prior = receipt ? JSON.parse(receipt.result) : undefined
+    let prior = receipt ? JSON.parse(receipt.result) : undefined
+    if (prior && !prior.id && (await neverArrived(p, prior.marker, api))) {
+      await check()
+      p.run('delete from kit_receipts where member=? and session=? and root=? and token=?', ...key)
+      prior = undefined
+    }
     const publisher = slackPublisher && JSON.stringify(slackPublisher.app)
     if (prior && slackPublisher && (prior.publisher ? prior.publisher!==publisher : 'mode' in slackPublisher.app))
       throw new KitError('denied','The GitHub publisher changed after this request. Verify the review or comment in GitHub.')
@@ -700,6 +707,8 @@ export async function updateIssue(
           })
         await check()
       }
+      await settleEarlierSends(p, c.root, item.url, api, check)
+      noteSend(p, invocation, c.root, 'github.issue_update', {place:item.url, list:commentsRoute + '?', marker})
       p.run(
         'insert into kit_receipts values(?,?,?,?,?,?,?)',
         ...key,
@@ -713,11 +722,13 @@ export async function updateIssue(
           : commentsRoute
         comment = await api(endpoint, 'POST', payload)
       } catch (error) {
-        if (error instanceof GithubWriteRejected)
+        if (error instanceof GithubWriteRejected) {
           p.run(
             'delete from kit_receipts where member=? and session=? and root=? and token=?',
             ...key,
           )
+          settleSend(p, marker, false)
+        }
         throw error
       }
     }
@@ -735,6 +746,7 @@ export async function updateIssue(
         'GitHub did not confirm the comment. Read the discussion to verify delivery.',
       )
     p.tx(() => {
+      settleSend(p, marker, true)
       p.run('update kit_receipts set result=? where member=? and session=? and root=? and token=?',
         JSON.stringify({ id: comment.id,
           ...(publisher && {publisher,author:{login:comment.user.login,id:comment.user.id}}),

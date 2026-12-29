@@ -287,7 +287,7 @@ export function ConversationTask({
         {!replyComplete && task.canRetry === 1 && (
           <Button onClick={() => act('retry', { id: task.id, thread: task.thread, attempt: execution?.epoch })}>Retry</Button>
         )}
-        {!replyComplete && task.canRetry === 0 && execution && ['blocked', 'interrupted'].includes(execution.state) && (
+        {!replyComplete && (task.canRetry === 0 || task.unconfirmed === 1) && execution && ['blocked', 'interrupted'].includes(execution.state) && (
           <Button onClick={() => act('conversationCancel', {
             id: task.id, thread: task.thread, attempt: execution.epoch, expectedState: execution.state, confirmed: true,
           })}>I checked, it’s done</Button>

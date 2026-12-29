@@ -34,6 +34,22 @@ const waits: number[] = []
 let stalled = 0
 let stalledAsking = 0
 const refusals = new Map<string, number>()
+const stops = new Map<string, { stops: number; resumed: number }>()
+const resumeWaits: number[] = []
+let unproven = 0
+
+// Stops recorded before Wolfpack kept their cause have only their text.
+const olderCauses: [string, RegExp][] = [
+  ['signed-out', /^Sign in (with|to|again)|sign-in expired/],
+  ['unproven', /^Goal not yet verified/],
+  ['allowance', /allowance exhausted|model-call or runtime budget/],
+  ['backup-revoked', /^The previous fallback is no longer/],
+  ['usage-limit', /usage limit/],
+  ['sources-changed', /^Shared knowledge changed|^A shared note used to write/],
+  ['provider', /before returning a complete reply|^Codex disconnected|timed out$|^Another Codex turn/],
+  ['unassigned', /was not permitted to assign work/],
+]
+const olderCause = (text: string) => olderCauses.find(([, pattern]) => pattern.test(text))?.[0] ?? 'other'
 const middle = (list: number[], at = 0.5) => list.sort((a, b) => a - b)[Math.floor(list.length * at)] ?? 0
 
 for (const entry of readdirSync(base, { withFileTypes: true })) {
@@ -90,6 +106,61 @@ for (const entry of readdirSync(base, { withFileTypes: true })) {
     }
     if (busyUntil - work[0][0] > hour) total.slow++
   }
+  const known = rows("select 1 from sqlite_master where name='run_stops'").length
+  const recorded = known
+    ? rows('select task,epoch,cause,at,resumed from run_stops where at>=? and at<? order by task,epoch', from, to)
+    : []
+  const events = rows(
+    `select e.task,e.thread,e.at,e.kind,json_extract(e.body,'$.cause') cause,json_extract(e.body,'$.text') text,
+      json_extract(e.body,'$.decision') decision,json_extract(e.body,'$.reason') reason,t.state
+      from events e join tasks t on t.id=e.task where e.author='system' and e.kind in ('error','model_recovery') and e.at>=? and e.at<?`,
+    from,
+    to,
+  ).filter((e) => e.kind === 'error' || e.decision !== 'held')
+  const ended = new Set<string>()
+  const count = (cause: string, wait?: number) => {
+    const row = stops.get(cause) ?? { stops: 0, resumed: 0 }
+    row.stops++
+    if (wait !== undefined) {
+      row.resumed++
+      resumeWaits.push(wait)
+    }
+    stops.set(cause, row)
+  }
+  for (let i = 0; i < recorded.length; i++) {
+    const { task, cause, at } = recorded[i]
+    if (cause === 'unproven') continue
+    // Checking whether a plan works again is part of the same wait.
+    const same = (next?: Record<string, any>) =>
+      next?.task === task && next?.cause === cause && next?.epoch === recorded[i].epoch + 1
+    if (cause === 'signed-out' || cause === 'usage-limit') while (same(recorded[i + 1])) i++
+    count(cause, recorded[i].resumed ? recorded[i].resumed - at : undefined)
+  }
+  for (const e of events) {
+    const cause =
+      e.cause ??
+      (e.kind === 'error' ? olderCause(e.text ?? '') : e.reason === 'signed-out' ? 'signed-out' : 'usage-limit')
+    if (cause === 'unproven') {
+      if (e.state !== 'completed') ended.add(e.task)
+      continue
+    }
+    if (recorded.some((stop) => stop.task === e.task && Math.abs(stop.at - e.at) < 5000)) continue
+    if (e.kind === 'model_recovery') {
+      count(cause, 0)
+      continue
+    }
+    const [next] = rows(
+      `select at,author from events where rowid>(select max(rowid) from events where task=?1 and at=?3 and author='system') and (
+        (thread=?2 and author='owner' and kind='text')
+        or (task=?1 and author='system' and kind='outcome' and json_extract(body,'$.deckResumed') is not null
+          and json_extract(body,'$.text')<>'Resumed from Clear the deck.')) order by rowid limit 1`,
+      e.task,
+      e.thread,
+      e.at,
+    )
+    count(cause, next?.author === 'system' ? next.at - e.at : undefined)
+  }
+  unproven += ended.size
   db.close()
 }
 
@@ -124,12 +195,24 @@ const score = {
   'Settled questions the owner overruled': total.overruled,
   'Median minutes to an answer': round(middle(waits) / 60_000),
   'Error stops per day': round(total.errors / days),
+  'Stops that resumed without a person (%)': round(
+    (100 * resumeWaits.length) /
+      Math.max(
+        1,
+        [...stops.values()].reduce((n, row) => n + row.stops, 0),
+      ),
+  ),
+  'Median minutes from stop to resume': round(middle(resumeWaits) / 60_000),
+  'Median minutes when it had to wait': round(middle(resumeWaits.filter((wait) => wait > 5000)) / 60_000),
+  'Goals ended without proof': unproven,
   'Refusal sites in the code': refusalSites,
   'Wording rules in the code': wordingRules,
 }
-if (values.json) console.log(JSON.stringify(score))
+const byCause = Object.fromEntries([...stops].sort(([, a], [, b]) => b.stops - a.stops))
+if (values.json) console.log(JSON.stringify({ ...score, stops: byCause }))
 else {
   console.table(score)
+  console.table(byCause)
   console.table(
     [...refusals]
       .sort(([, a], [, b]) => b - a)

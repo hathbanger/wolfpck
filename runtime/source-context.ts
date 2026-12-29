@@ -60,6 +60,9 @@ export function expiredTaskFunction(db: DatabaseSync) {
   }
 }
 
+/** What this run was reading changed. A new attempt starts from the current version. */
+export class SourcesChanged extends Error {}
+
 export type Source = { id: string; version: string; name: string }
 type Inputs = { tasks?: string[]; contexts?: string[] }
 export function rememberSources(p: Pack, context: string, sources: Source[]) {

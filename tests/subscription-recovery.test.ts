@@ -9,7 +9,7 @@ import { Pack } from '../runtime/store.ts'
 import { Engine } from '../runtime/engine.ts'
 import { FastConversation, acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { setRecoveryPolicy, recoveryPolicies, activeBackups, nextRecoveryBinding, noteSubscriptionQuota, recoveryForTask, recoveryHandoff } from '../runtime/subscription-recovery.ts'
-import { accountSignInExpired, accountSignInNeeded } from '../runtime/account-errors.ts'
+import { AccountSignedOut, accountSignInExpired, accountSignInNeeded } from '../runtime/account-errors.ts'
 import { NativeSubscriptionQuotaError } from '../runtime/provider-errors.ts'
 import { claudeSubscriptionQuota } from '../runtime/claude-code.ts'
 import { AntigravityQuotaError } from '../runtime/antigravity.ts'
@@ -205,12 +205,33 @@ test('work on a fallback continues when the owner makes that plan the main model
   p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome)
     values(?,'agent',?,'fixture',?,?,?,'github.merge','fixture',0,1,1,'ok')`,uuid(),member,thread,run,root)
 
-  // Another plan still needs the recorded actions reconciled first.
-  assert.equal(recoveryForTask(p,task,primary)?.kind,'held')
-  assert.equal(recoveryForTask(p,task,claude,'claude-code')?.kind,'held')
+  assert.equal(recoveryForTask(p,task,claude,'claude-code')?.kind,'held','no other plan is allowed and ready')
   assert.equal(recoveryForTask(p,task,claude),undefined)
   assert.equal(recoveryForTask(p,task,{...claude,model:'claude-sonnet-5-6'}),undefined)
   assert.match(recoveryHandoff(p,id),/github\.merge/)
+
+  // The backup was withdrawn. The main model is allowed, so it takes over with the recorded actions.
+  setRecoveryPolicy(p,member,{primary,chat:[],work:[]})
+  assert.deepEqual(recoveryForTask(p,task,primary),{kind:'use',binding:primary})
+  assert.match(recoveryHandoff(p,id),/github\.merge/)
+})
+
+test('a withdrawn backup stays held while an action is unconfirmed',t=>{
+  const {p,thread,member}=packFixture(t)
+  t.after(()=>p.db.close())
+  const claude={provider:'claude-code',model:'claude-opus-5-6'} as const
+  setRecoveryPolicy(p,member,{primary:other,chat:[claude],work:[claude]})
+  const id=p.message(thread,'Merge the synthetic PRs.',true)
+  const root=p.one('select root from tasks where id=?',id).root
+  const task={id,root,owner:member}
+  noteSubscriptionQuota(p,member,other,new NativeSubscriptionQuotaError('codex-account'))
+  assert.equal(recoveryForTask(p,task,other)?.kind,'use')
+  const run=uuid()
+  p.run("insert into segments(id,thread,task,manifest,binding) values(?,?,?,'{}',?)",run,thread,id,JSON.stringify(claude))
+  p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome)
+    values(?,'agent',?,'fixture',?,?,?,'github.merge','fixture',0,1,1,'unknown')`,uuid(),member,thread,run,root)
+  setRecoveryPolicy(p,member,{primary,chat:[],work:[]})
+  assert.equal(recoveryForTask(p,task,primary)?.kind,'held')
 })
 
 test('fast conversation automatically advances through qualified alternates with actual diagnostics',async t=>{
@@ -275,10 +296,10 @@ test('a lost ChatGPT sign-in moves every wolf to its backup, and work returns on
   setRecoveryPolicy(p,member,{primary:other,chat:[fallback],work:[fallback]})
   const mate=p.one('select owner from threads where id=?',p.agent('Mate','Synthetic','S',other)).owner
   assert.equal(noteSubscriptionQuota(p,member,other,Error('Codex could not complete this account turn.')),false)
-  assert.equal(noteSubscriptionQuota(p,member,primary,Error(accountSignInNeeded)),false,'another provider is not signed out')
+  assert.equal(noteSubscriptionQuota(p,member,primary,new AccountSignedOut('codex-account', accountSignInNeeded)),false,'another provider is not signed out')
   for (const message of [accountSignInNeeded,accountSignInExpired]) {
     p.run('delete from subscription_quota_cooldowns')
-    assert.equal(noteSubscriptionQuota(p,member,other,Error(message)),true)
+    assert.equal(noteSubscriptionQuota(p,member,other,new AccountSignedOut('codex-account', message)),true)
     for (const wolf of [member,mate]) for (const surface of ['chat','work'] as const)
       assert.deepEqual(nextRecoveryBinding(p,wolf,other,surface),fallback)
   }

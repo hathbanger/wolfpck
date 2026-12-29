@@ -19,7 +19,7 @@ const request = 'Review the synthetic chart for inconsistent labels.'
 async function delegate(
   t: TestContext,
   calls: { member: 'Worker' | 'Second'; mode: 'ask' | 'assign' }[],
-  { resume = false } = {},
+  { resume = false, continued = true } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'wp-blocked-delegation-'))
   const p = new Pack(dir, uuid(), 'Disposable Pack')
@@ -59,6 +59,7 @@ async function delegate(
   const settling = resume ? uuid() : segment
   if (resume)
     p.run('insert into segments values(?,?,?,?,?,?,NULL,?)', settling, lead.thread, id, '{}', settling, null, '{}')
+  if (continued) p.run("insert into run_stops values(?,-1,?,'unassigned',null,0,0,0,0)", id, task.root)
   settleTurn({ engine: {} as Engine, controller: new AbortController(), p, t: task }, {
     segment: settling,
     ch: p.one('select * from threads where id=?', lead.thread),
@@ -101,6 +102,12 @@ const waited = (id: string, state: string, openWork = 0) =>
       },
     ],
   })
+
+test('a refused assignment first goes back to the lead, who still has the work', async (t) => {
+  const run = await delegate(t, [{ member: 'Worker', mode: 'assign' }], { continued: false })
+  assert.equal(run.state, 'queued')
+  assert.deepEqual(run.errors, [])
+})
 
 test('a refused assignment with nothing handed out ends blocked and names the action and agent', async (t) => {
   const run = await delegate(t, [{ member: 'Worker', mode: 'assign' }])

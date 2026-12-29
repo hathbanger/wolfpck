@@ -11,13 +11,16 @@ import { goalForTask } from '../durable-goals.ts'
 import { renewSpentWindow, unsettledState } from '../open-questions.ts'
 import { freshBuildAllowance } from '../group-room.ts'
 import { CodexRpcTimeout } from '../codex.ts'
-import { AccountDeadlineError, accountSignedOut, IncompleteAccountTurn } from '../account-errors.ts'
+import { AccountDeadlineError, AccountSignedOut, IncompleteAccountTurn } from '../account-errors.ts'
+import { changedSource, noteModelChange, noteStop, resumeNow, stillWaiting, stopCause } from '../run-stops.ts'
 import { AntigravityQuotaError } from '../antigravity.ts'
 import { AgentSetupError } from '../agent-instructions.ts'
 import { PackSetupError } from '../pack-config.ts'
 import type { Turn, TurnSelection } from './plan.ts'
 import { readJobPath } from './job-path.ts'
 import { ReviewHeadChanged } from './review-head.ts'
+
+const signedOutOf = { 'codex-account': 'ChatGPT', 'claude-code': 'Claude Code', antigravity: 'Antigravity' }
 
 export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
   const { engine, controller, p, t } = turn
@@ -73,6 +76,7 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         return
       }
       const path = readJobPath(p, t)
+      const cause = stopCause(e, { budgetLimit, aborted: controller.signal.aborted, quota })
       const next =
         quota &&
         !modelEvaluationBinding &&
@@ -94,13 +98,16 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         p.event(ch.id, t.id, 'system', 'model_recovery', {
           from: live.binding,
           to: next,
-          reason: accountSignedOut(e) ? 'signed-out' : 'subscription-quota',
+          reason: e instanceof AccountSignedOut ? 'signed-out' : 'subscription-quota',
           text:
-            (accountSignedOut(e) ? 'ChatGPT is signed out on this Mac.' : 'Subscription allowance reached.') +
+            (e instanceof AccountSignedOut
+              ? signedOutOf[e.provider] + ' is signed out on this Mac.'
+              : 'Subscription allowance reached.') +
             ' Continuing this assignment on ' +
             next.model +
             '.',
         })
+        noteModelChange(p, t, cause, live.binding.provider)
         freshBuildAllowance(p, t.root)
         p.finish(t, 'queued', false)
         return
@@ -120,6 +127,7 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
       if (path.stopped?.({ budgetLimit, aborted: controller.signal.aborted })) return
       const { reports } = path
       if (reports?.decision()) return
+      if (cause === 'sources-changed' && resumeNow(p, t, cause)) return
       // The question outlives the allowance. The owner's answer continues the work with a fresh one.
       const unsettled = budgetLimit ? unsettledState(p, t.id) : undefined
       if (unsettled) {
@@ -164,7 +172,11 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
           ? e.message.slice(0, 240)
           : 'Run failed'
       failWorkWatchDelivery(p, t.id, failure)
+      const after =
+        noteStop(p, t, cause, String(live.binding.provider)) || (cause === 'sources-changed' && changedSource(p, t.id))
+      if (!restoreBinding && stillWaiting(p, t, cause)) return
       p.event(ch.id, t.id, 'system', 'error', {
+        cause,
         ...(budgetLimit ? { budgetLimit: true, budgetEpoch: t.epoch } : {}),
         ...(e instanceof CodexRpcTimeout ? { codexRpcTimeout: e.method } : {}),
         ...(providerLimit ? { providerLimit: 'antigravity', resetsAt: providerLimit.resetsAt } : {}),
@@ -179,6 +191,7 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
             : {}),
         text: [
           failure,
+          after,
           restoreBinding ? 'Restored ' + JSON.parse(ch.previous_binding).model + ' for this conversation.' : '',
         ]
           .filter(Boolean)

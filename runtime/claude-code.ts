@@ -1,3 +1,4 @@
+import { AccountSignedOut, IncompleteAccountTurn } from './account-errors.ts'
 import { NativeSubscriptionQuotaError } from './provider-errors.ts'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -216,7 +217,7 @@ async function requireClaudeSignIn() {
   try { status = JSON.parse(stdout) } catch {
     throw Error('Update Claude Code on the Wolfpack host, then refresh.')
   }
-  if (!ok || status?.loggedIn !== true || status.apiProvider !== 'firstParty' || status.authMethod === 'api_key') throw Error(signIn)
+  if (!ok || status?.loggedIn !== true || status.apiProvider !== 'firstParty' || status.authMethod === 'api_key') throw new AccountSignedOut('claude-code', signIn)
 }
 
 type ModelOption = { id: string; name: string; detail: string; efforts?: ReasoningEffort[] }
@@ -296,7 +297,7 @@ function claudeResult(stdout: string, streaming: boolean) {
   for (const line of stdout.split('\n')) {
     if (!line.trim()) continue
     const frame = JSON.parse(line)
-    if (final) throw Error(turnFailed)
+    if (final) throw new IncompleteAccountTurn(turnFailed)
     if (frame?.type === 'result') final = frame
   }
   return final
@@ -340,18 +341,18 @@ export async function claudeCodeReply(input: Reply, packet = false) {
   ], input.signal, wire, modelCheck, undefined, undefined, input.live)
   if (modelCheck && !session) throw carryUsage(claudeSubscriptionQuota(stdout) ?? Error(unavailableModel),partialUsage)
   let result
-  try { result = claudeResult(stdout,streaming) } catch { throw carryUsage(claudeSubscriptionQuota(stdout) ?? Error(turnFailed),partialUsage) }
+  try { result = claudeResult(stdout,streaming) } catch { throw carryUsage(claudeSubscriptionQuota(stdout) ?? new IncompleteAccountTurn(turnFailed),partialUsage) }
   const observed = normalizeUsage(result?.usage) ?? partialUsage
   try {
     if (!ok || result?.type !== 'result' || result.is_error !== false || result.subtype !== 'success') {
       if (result?.subtype === 'error_max_turns') throw Error('Claude Code used its turn limit before returning a complete reply. Retry the turn.')
       const message = String(result?.result ?? '')
-      if (/authenticat|oauth|api key|sign in|not logged in/i.test(message)) throw Error(signIn)
-      throw claudeSubscriptionQuota(stdout) ?? Error(turnFailed)
+      if (/authenticat|oauth|api key|sign in|not logged in/i.test(message)) throw new AccountSignedOut('claude-code', signIn)
+      throw claudeSubscriptionQuota(stdout) ?? new IncompleteAccountTurn(turnFailed)
     }
     const {visualObservation, ...output} = result.structured_output ?? {}
     const text = packet || schema && result.structured_output ? JSON.stringify(output) : result.result
-    if (typeof text !== 'string' || !text.trim()) throw Error(turnFailed)
+    if (typeof text !== 'string' || !text.trim()) throw new IncompleteAccountTurn(turnFailed)
     return { text, usage: result.usage, visualObservation: images.length > 0 && typeof visualObservation === 'string'
       ? scrub(visualObservation).trim().slice(0,600) : undefined }
   } catch (error) { throw carryUsage(error,observed) }
@@ -492,8 +493,8 @@ export async function claudeCodeNativeTask(input: Task) {
     if (!await admission.promise) throw claudeSubscriptionQuota(stdout) ?? Error('Claude Code could not confirm the scoped Wolfpack tool connection.')
     if (!ok || result?.type !== 'result' || result.is_error !== false || result.subtype !== 'success' ||
       typeof result.result !== 'string' || !result.result.trim()) {
-      if (/authenticat|oauth|api key|sign in|not logged in/i.test(String(result?.result ?? ''))) throw Error(signIn)
-      throw claudeSubscriptionQuota(stdout) ?? Error(turnFailed)
+      if (/authenticat|oauth|api key|sign in|not logged in/i.test(String(result?.result ?? ''))) throw new AccountSignedOut('claude-code', signIn)
+      throw claudeSubscriptionQuota(stdout) ?? new IncompleteAccountTurn(turnFailed)
     }
     return { id, text: result.result.trim(), usage: normalizeUsage(result.usage), draft: undefined }
   } catch (error) { throw carryUsage(error,observedUsage) }

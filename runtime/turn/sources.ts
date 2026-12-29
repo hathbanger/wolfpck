@@ -13,6 +13,7 @@ import {
   contextExpired,
   sourcesFor,
   rememberSources,
+  SourcesChanged,
   type Source,
 } from '../source-context.ts'
 import type {
@@ -240,14 +241,14 @@ export function trackSources(
     if (briefForPeer) {
       const current = workBrief(p, t.id)
       if (!current || handoffPrompt(current) !== handoffPrompt(briefForPeer))
-        throw Error('Handoff evidence changed. Retry to use its current sources.')
+        throw new SourcesChanged('Handoff evidence changed. Retry to use its current sources.')
       const shown = briefForPeer.ownerFiles?.files ?? []
       const held = shown.length ? requestFiles(p, t.id, true).files : []
       if (shown.some((file) => !held.some(({ event }) => event === file.event)))
-        throw Error('A file on this assignment was withdrawn. Retry to continue without it.')
+        throw new SourcesChanged('A file on this assignment was withdrawn. Retry to continue without it.')
     }
     if ((grouped || workFollowup) && replies.some((r) => unavailable(r)))
-      throw Error('Specialist evidence changed during this turn. Retry to use the available replies.')
+      throw new SourcesChanged('Specialist evidence changed during this turn. Retry to use the available replies.')
     if (
       (document && !vaultReadable(p, principal.audience)) ||
       (editing && document
@@ -256,7 +257,7 @@ export function trackSources(
           ? activeContextExpired(p, segment)
           : contextExpired(p, segment))
     )
-      throw Error(
+      throw new SourcesChanged(
         'Access to shared knowledge or its evidence changed during this turn. Retry using the current sources.',
       )
   }

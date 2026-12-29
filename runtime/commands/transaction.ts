@@ -1,3 +1,4 @@
+import { ownerRetriesUnknownWrites } from '../unknown-writes.ts'
 import { answerable } from '../answerable.ts'
 import { setRecoveryPolicy } from '../subscription-recovery.ts'
 import { rootId } from '../deck.ts'
@@ -513,12 +514,16 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
       }
       case 'retry': {
         const id = uid(a.id)
-        if (a.attempt === undefined) return p.retry(id,true)
+        const retry = () => {
+          ownerRetriesUnknownWrites(p, id)
+          return p.retry(id, true)
+        }
+        if (a.attempt === undefined) return retry()
         const thread = uid(a.thread), attempt = z.number().int().nonnegative().parse(a.attempt)
         if (!p.rows(`select 1 from tasks t join roots r on r.id=t.root
           where t.id=? and t.thread=? and t.epoch=? and t.state in ('interrupted','blocked') and r.cancelled=0`,
           id, thread, attempt).length) return false
-        p.retry(id,true)
+        retry()
         return true
       }
       case 'cancelSwitch': {

@@ -67,6 +67,7 @@ teammatePreference,
 relevantPreference,
 requestsGroupCheckIn,
 } from './consultation.ts'
+import { reinstateUnknownWrites } from './unknown-writes.ts'
 import { canSendTeamNote } from './team-messages.ts'
 import {
 sourcesFor,
@@ -1924,6 +1925,7 @@ export class Pack {
         t.root,
       )
       this.run('update tasks set state=?,started=NULL where id=?', state, t.id)
+      if (['completed','blocked','interrupted','review_pending','cancelled','failed'].includes(state)) reinstateUnknownWrites(this,t.root)
       if (settleSwarmWake && ['completed','queued','waiting_for_event'].includes(state))
         this.run('update swarm_wakes set consumed=1 where task=? and claim_epoch=?',t.id,t.epoch)
       if (state === 'completed') wakeCompletedBuildReview(this,t.id)
@@ -2044,6 +2046,7 @@ export class Pack {
       "update operations set state='cancelled' where state='pending' and task in (select id from tasks where root=?)",
       root,
     )
+    reinstateUnknownWrites(this, root, true)
   }
   private buildQuestionRoute(thread: string) {
     const routes = this.rows(`select h.id thread,a.id member,a.name from active_threads source

@@ -11,7 +11,6 @@ import { isCheck,projectFiles,recordCheck } from '../check-receipts.ts'
 import { webkitBlocker } from '../webkit-check.ts'
 import { commandLogKind,type CommandLog } from '../command-output.ts'
 import { runTerminal,type TerminalInput } from '../terminal.ts'
-import { noteTerminalCommand,repeatsCutOffCommand } from '../../self-continue.ts'
 import { lookupPeopleBindings } from '../../people.ts'
 import { chromeObservation as chromeObservationSchema,nativeWindowImage,nativeWindowObservation } from '../contracts.ts'
 import { basename,join,relative } from 'node:path'
@@ -38,6 +37,7 @@ sourceUnavailable,
 mountedRoot,
 readFile
 } from '../sources.ts'
+import { commandHeld } from '../../unknown-writes.ts'
 import { access,running,broker,ownerCommand,ownerRequest,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
 
 export function githubSignInHint(command: string, output: string) {
@@ -49,9 +49,6 @@ export function githubSignInHint(command: string, output: string) {
 export async function computerTerminalTool(inv: InvokeState): Promise<void> {
       const t = inv.tool as "computer.terminal" | import("../contracts.ts").ExtensionToolId
       ownerCommand(inv.p,inv.c,'Ask for the command in your personal chat with this agent.')
-      if (repeatsCutOffCommand(inv.p,inv.c.root,inv.a))
-        throw new KitError('denied','This command was cut off earlier and may have worked. Inspect what it changes with another command or tool first, then repeat it only if it did not happen.')
-      noteTerminalCommand(inv.p,inv.key,inv.c.root,inv.a)
       const reply = await runTerminal({...(inv.a as TerminalInput), cwd:(inv.a as TerminalInput).cwd ?? storedWorkspace(inv.p).homebase ?? undefined}, inv.signal, undefined, {pack:inv.p.id, root:inv.c.root})
       inv.signal.throwIfAborted()
       access(inv.p,inv.c,t)
@@ -469,7 +466,8 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
             if (grants.has(s.id)) inv.projectResources.add(s.id)
             else excluded.push(s.location)
           }
-          const writable = canEditWorkspace(inv.p,inv.c)
+          const held = !patch && commandHeld(inv.p,inv.c.root)
+          const writable = !held && canEditWorkspace(inv.p,inv.c)
           if (patch && !writable) deny()
           // Path limits on this agent cannot be enforced without the sandbox, so they keep it on.
           const full = !patch && writable && !excluded.length && fullAccessRun(inv.p,inv.c)
@@ -523,7 +521,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
         miss = error
         return ''
       }) : ''
-      const check = !patch && inv.c.actor === 'agent' && workspace && isCheck(inv.a.command,inv.a.args ?? []) ? workspace : undefined
+      const check = !patch && !commandHeld(inv.p,inv.c.root) && inv.c.actor === 'agent' && workspace && isCheck(inv.a.command,inv.a.args ?? []) ? workspace : undefined
       const before = check && await projectFiles(check,inv.signal)
       const elsewhere = check && !inv.a.stdin && !workspace?.full
         ? await remoteCheck(inv.p,{root:check.root,command:inv.a.command,args:inv.a.args ?? [],excluded:check.excluded.length>0},inv.signal)

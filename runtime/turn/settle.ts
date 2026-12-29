@@ -3,6 +3,7 @@ import { finishSwarmWorker } from '../swarm-state.ts'
 import { finishIncompleteSwarmWorker } from '../swarm-board.ts'
 import { finishOwnerGoalTurn, goalForTask } from '../durable-goals.ts'
 import { unsettledState } from '../open-questions.ts'
+import { noteStop, resumeNow } from '../run-stops.ts'
 import { finishWorkWatchDelivery } from '../work-watches.ts'
 import { guardChiefSummaryOrigin } from '../command-center.ts'
 import { scopedScoutReceipt } from '../workshop/skill-scout.ts'
@@ -344,9 +345,15 @@ export function settleTurn(
             t.id,
           )[0]
         : undefined
+    if (refused && resumeNow(p, t, 'unassigned')) {
+      p.run("update segments set manifest=json_remove(manifest,'$.refusedAssignment') where task=?", t.id)
+      return
+    }
     if (refused) {
       const { name } = p.one('select name from agents where id=?', t.owner)
+      noteStop(p, t, 'unassigned')
       p.event(t.thread, t.id, 'system', 'error', {
+        cause: 'unassigned',
         text: `Blocked: ${name} was not permitted to assign work (team.consult), so nothing was assigned. ${refused.reason}`,
       })
       p.finish(t, 'blocked')

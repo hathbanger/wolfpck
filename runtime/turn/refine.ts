@@ -1,5 +1,6 @@
 import { swarmReadyForAssessment } from '../swarm-board.ts'
 import { assessOwnerGoal, goalAssessmentInstructions } from '../owner-goal-assessment.ts'
+import { goalGap } from '../durable-goals.ts'
 import { toolId } from '../toolkit/contracts.ts'
 import { access } from '../toolkit/host.ts'
 import { join } from 'node:path'
@@ -179,10 +180,11 @@ export async function refineReply(
       () => principal.swarmRole !== 'coordinator' || swarmReadyForAssessment(p, principal),
     )
     if (assessment === 'met') result.text += '\n\n_Wolfpack assessed the scoped evidence and closed this goal._'
-    else if (assessment === 'waiting')
-      result.text += '\n\n_Wolfpack did not establish completion from the submitted evidence._'
-    if (assessment !== 'met')
-      result.text += '\n\n_To supply new evidence without starting over: `/goal evidence ' + t.id + ' <new evidence>`._'
+    else if (assessment === 'waiting') {
+      const { missing } = goalGap(p, t.id)
+      result.text +=
+        '\n\n_Not proven yet' + (missing ? ': ' + missing : '. Wolfpack is still checking the result.') + '_'
+    }
   }
   if (
     personal &&

@@ -43,7 +43,7 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { readConsultationReply, type Teammate } from './consultation.ts'
 import { AccountToolArgumentsError, readAccountPacket } from './account-packet.ts'
-import { AccountDeadlineError, IncompleteAccountTurn, accountSignInNeeded, accountSignInExpired, accountReadUnavailable, accountTurnBusy, expiredCodexLogin } from './account-errors.ts'
+import { AccountDeadlineError, AccountSignedOut, IncompleteAccountTurn, ProviderStopped, accountSignInNeeded, accountSignInExpired, accountReadUnavailable, accountTurnBusy, expiredCodexLogin } from './account-errors.ts'
 import { codexSandbox, codexServer, workspaceFlags } from './codex.ts'
 import { lowPriority } from './agent-priority.ts'
 import { sessionDynamicTools, registered, directTools, toolCall, toolCallInput, toolFind } from './toolkit/native-wire.ts'
@@ -184,7 +184,7 @@ export async function installedBinary(): Promise<string> {
 function accountHome() {
   const home = process.env.WOLFPACK_CODEX_ACCOUNT_HOME
   if (!home || !isAbsolute(home) || !existsSync(home))
-    throw Error(accountSignInNeeded)
+    throw new AccountSignedOut('codex-account', accountSignInNeeded)
   return realpathSync(home)
 }
 export async function accountReadiness(): Promise<'ready' | 'sign-in' | 'unavailable'> {
@@ -223,7 +223,7 @@ async function accountSession() {
     await app.init()
     const { account } = await app.rpc('account/read', { refreshToken: false })
     if (account?.type !== 'chatgpt')
-      throw Error(accountSignInNeeded)
+      throw new AccountSignedOut('codex-account', accountSignInNeeded)
     const { requirements: r } = await app.rpc('configRequirements/read', {})
     if (
       r &&
@@ -274,10 +274,11 @@ async function accountSession() {
   } catch (e) {
     if (
       e instanceof Error &&
-      (e.message === accountSignInNeeded || e.message.startsWith('This Mac’s managed Codex policy'))
+      (e instanceof AccountSignedOut || e.message.startsWith('This Mac’s managed Codex policy'))
     )
       throw e
-    throw Error(e instanceof Error && expiredCodexLogin(e.message) ? accountSignInExpired : accountReadUnavailable)
+    throw e instanceof Error && expiredCodexLogin(e.message)
+      ? new AccountSignedOut('codex-account', accountSignInExpired) : new ProviderStopped(accountReadUnavailable)
   } finally {
     await app.close()
   }
@@ -306,7 +307,7 @@ export function assertAccountIdle(packDir: string, owner: string, build?: string
     spawnSync(guardPath, ['check', lock], { stdio: 'ignore', timeout: 1500 })
       .status !== 0
   )
-    throw Error(accountTurnBusy)
+    throw new ProviderStopped(accountTurnBusy)
 }
 function accountConfig(catalog: string, dir: string, state = dir) {
   const args: string[] = []
@@ -623,7 +624,7 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
   const stopped = app.exited.then((code)=>{
     input.signal.throwIfAborted()
     if (code===124) throw new AccountDeadlineError()
-    if (code===75) throw Error('Another Codex turn is using this agent. Retry when it finishes.')
+    if (code===75) throw new ProviderStopped('Another Codex turn is using this agent. Retry when it finishes.')
     throw new IncompleteAccountTurn('Codex stopped before returning a complete reply. Retry the task.')
   })
   stopped.catch(()=>{})
@@ -1049,9 +1050,10 @@ async function readAccountTurn(input: Pick<AccountInput, 'signal' | 'prior' | 'o
     const code = await exited
     input.signal.throwIfAborted()
     if (problem === 'Codex reported an account usage limit.') throw new NativeSubscriptionQuotaError('codex-account')
+    if (problem === accountSignInNeeded || problem === accountSignInExpired) throw new AccountSignedOut('codex-account', problem)
     if (problem) throw Error(problem)
     if (code === 124) throw new AccountDeadlineError()
-    if (code === 75) throw Error('Another Codex turn is using this agent. Retry when it finishes.')
+    if (code === 75) throw new ProviderStopped('Another Codex turn is using this agent. Retry when it finishes.')
     if (code !== 0 || !completed || !id || !text)
       throw new IncompleteAccountTurn(
         'Codex stopped before returning a complete reply' +

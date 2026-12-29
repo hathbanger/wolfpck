@@ -1,4 +1,5 @@
 import { subscriptionBindingReady } from '../subscription-recovery.ts'
+import { noteStop } from '../run-stops.ts'
 import { failWorkWatchDelivery } from '../work-watches.ts'
 import { slackChannelTask } from '../slack-channel.ts'
 import { runSlackChannelTask } from '../slack-channel-run.ts'
@@ -32,7 +33,12 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
           ? placement.route.rollbackStarted
             ? 'The failed candidate is excluded and no authorized recovery model is available for this assignment.'
             : 'The previous selected model is no longer available for this assignment. Reconcile the recorded actions before choosing another provider.'
-          : 'The previous fallback is no longer authorized. No new model ran. Reconcile this task’s recorded actions before moving it to another provider.'
+          : [
+              'The backup model this job moved to is no longer allowed, and no other allowed model can take it over now.',
+              noteStop(p, t, 'backup-revoked', String(binding.provider)),
+            ]
+              .filter(Boolean)
+              .join(' ')
       p.event(ch.id, t.id, 'system', 'model_recovery', {
         decision: 'held',
         from: recovery?.binding ?? placement?.route.candidate,

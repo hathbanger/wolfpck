@@ -198,20 +198,22 @@ test('many tasks blocked by one unavailable folder ask once and all continue whe
   assert.equal(f.p.one("select count(*) n from cards where state='pending'").n, 0)
 })
 
-test('work running at a restart continues by itself, unless an action may already have landed', async (t) => {
+test('work running at a restart continues by itself, unless an action that nobody can check may have landed', async (t) => {
   const f = await fixture(t)
   const plain = f.start('Summarize the release notes')
   const reading = f.start('Read the source')
   f.activity(reading, 'source.read', 'running')
   const sending = f.start('Publish the update')
-  f.activity(sending, 'computer.terminal', 'running')
+  f.activity(sending, 'connections.send', 'running')
+  const command = f.start('Run the build')
+  f.activity(command, 'computer.terminal', 'running')
   const stopped = f.start('Drop this one')
   f.restart()
   f.p.cancel(stopped.root)
-  assert.deepEqual(resumeAfterRestart(f.p), { resumed: 2, held: 1 })
+  assert.deepEqual(resumeAfterRestart(f.p), { resumed: 2, held: 2 })
   assert.deepEqual(
-    [plain, reading, sending, stopped].map((x) => f.state(x.task)),
-    ['queued', 'queued', 'interrupted', 'cancelled'],
+    [plain, reading, command, sending, stopped].map((x) => f.state(x.task)),
+    ['queued', 'queued', 'interrupted', 'interrupted', 'cancelled'],
   )
   assert.deepEqual(resumeAfterRestart(f.p), { resumed: 0, held: 0 })
 })

@@ -388,7 +388,8 @@ test('a follow-up explains an interrupted task in the chat that requested the re
 
   const work = conversationTasks(pack,thread).find(row => row.id===task)!
   assert.equal(work.state,'interrupted')
-  assert.equal(work.canRetry,0)
+  assert.equal(work.canRetry,1)
+  assert.equal(work.unconfirmed,1)
   assert.equal(work.revision,2)
   assert.equal(work.appliedRevision,1)
   const notices = pack.rows("select author,body from events where task=? and json_extract(body,'$.conversationTurn')=?",task,retry)

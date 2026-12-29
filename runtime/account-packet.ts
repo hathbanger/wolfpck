@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ProviderStopped } from './account-errors.ts'
 
 const packet = z.strictObject({
   reply: z.string(),
@@ -13,7 +14,7 @@ export function readAccountPacket(raw: string, provider = 'Codex') {
   try {
     value = packet.parse(JSON.parse(raw))
   } catch {
-    throw Error(provider + ' returned an incomplete response. Retry this turn.')
+    throw new ProviderStopped(provider + ' returned an incomplete response. Retry this turn.')
   }
   if (value.tool === '' && value.arguments === '' && value.reply.trim())
     return { kind: 'answer' as const, text: value.reply }
@@ -36,5 +37,5 @@ export function readAccountPacket(raw: string, provider = 'Codex') {
     if (!args.success) throw new AccountToolArgumentsError(field + ' must encode a JSON object.')
     return { kind: 'call' as const, tool: value.tool, args: args.data }
   }
-  throw Error(provider + ' returned an incomplete response. Retry this turn.')
+  throw new ProviderStopped(provider + ' returned an incomplete response. Retry this turn.')
 }

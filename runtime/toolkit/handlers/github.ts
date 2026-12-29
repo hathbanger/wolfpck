@@ -75,8 +75,8 @@ export async function githubIssueUpdateTool(inv: InvokeState): Promise<void> {
       const t = inv.tool as "github.issue_update" | import("../contracts.ts").ExtensionToolId
       const app = inv.c.slackOperator?.github?.app
       const connect = app && !['inspect','diff'].includes(inv.a.action ?? 'inspect')
-        ? (repo:string, signal:AbortSignal) => connectSlackGithub(inv.p,repo,app,signal) : undefined
-      const data = await updateIssue(inv.p,inv.c,inv.a,inv.signal,inv.projectResources,()=>access(inv.p,inv.c,t,inv.a),connect)
+        ? (repo:string, signal:AbortSignal) => connectSlackGithub(inv.p,repo,app,signal) : inv.repositoryProvider?.connect
+      const data = await updateIssue(inv.p,inv.c,inv.a,inv.signal,inv.projectResources,()=>access(inv.p,inv.c,t,inv.a),connect,undefined,inv.key)
       inv.result.data = data
       if (!inv.c.batchReview && !inv.c.slackOperator && (inv.a.action ?? 'inspect') === 'inspect' && data.status === 'open')
         rememberReviewTarget(inv.p,inv.c,data.url,('revision' in data ? data.revision : null),false,/^#/.test(inv.a.target ?? ''))
@@ -169,7 +169,7 @@ async function npmTrustTool(inv: InvokeState) {
 
 async function githubCreateIssueTool(inv: InvokeState) {
   const { p, c, a, signal, result, projectResources, tool: t } = inv
-      const data = await createIssue(p,c,a,signal,projectResources,()=>access(p,c,t,a))
+      const data = await createIssue(p,c,a,signal,projectResources,()=>access(p,c,t,a),inv.repositoryProvider?.connect,undefined,inv.key)
       result.data = data
       result.provenance = [data.url]
       result.summary = data.number ? 'GitHub issue #' + data.number + ' · ' + data.status : 'GitHub tracker available'

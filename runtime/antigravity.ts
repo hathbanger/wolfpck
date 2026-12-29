@@ -1,3 +1,4 @@
+import { AccountSignedOut } from './account-errors.ts'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -224,7 +225,7 @@ function quotaWindows(stdout: string): QuotaSnapshot | undefined {
 
 async function readQuota(signal = AbortSignal.timeout(10_000)) {
   const { ok, stdout, stderr } = await localAntigravity(['usage', '--json'], signal)
-  if (!ok && /sign in|log in|login required/i.test(stderr)) throw Error(signIn)
+  if (!ok && /sign in|log in|login required/i.test(stderr)) throw new AccountSignedOut('antigravity', signIn)
   const quota = ok && quotaWindows(stdout)
   if (!quota) throw Error('Antigravity couldn’t verify Gemini plan quota. Refresh or check the host’s Antigravity sign-in.')
   return quota
@@ -319,7 +320,7 @@ export async function runAntigravityTask({ model, brief: text, signal, reserve, 
         if (confirmed) throw confirmed
         throw Error('Gemini is rate limited. Try the same task later.')
       }
-      if (/sign in|log in|login required/i.test(failure)) throw Error(signIn)
+      if (/sign in|log in|login required/i.test(failure)) throw new AccountSignedOut('antigravity', signIn)
       if (/invalid model selection/i.test(failure)) throw Error('This Gemini model is unavailable on the host. Refresh the model catalog.')
       throw Error(unavailable)
     }

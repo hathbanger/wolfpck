@@ -1,4 +1,4 @@
-import { accountSignedOut, IncompleteAccountTurn } from '../account-errors.ts'
+import { AccountSignedOut, IncompleteAccountTurn } from '../account-errors.ts'
 import { AgentSetupError } from '../agent-instructions.ts'
 import { finishBehaviorDecision, recordUnreportedCare } from '../apps/watch-care.ts'
 import { PackSetupError } from '../pack-config.ts'
@@ -57,7 +57,7 @@ function watchedRepair(p: Pack, t: Task): Partial<JobPath> {
           ? 'The repair reached its time or execution limit.'
           : aborted
             ? 'The repair was interrupted.'
-            : accountSignedOut(e)
+            : e instanceof AccountSignedOut
               ? 'ChatGPT is signed out on this Mac and no backup model was free. Run codex login in Terminal.'
               : e instanceof AgentSetupError || e instanceof PackSetupError
                 ? 'The repair could not start with the current agent or workspace configuration.'

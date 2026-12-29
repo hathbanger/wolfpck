@@ -1,4 +1,5 @@
 import type { Pack } from './store.ts'
+import { noteStop } from './run-stops.ts'
 import { toolCallActivity } from './toolkit/schema.ts'
 
 export function migrateJobBudgetRenewals(p:Pack) {
@@ -68,7 +69,8 @@ export function noticeToolLimit(p:Pack, t:Record<string, any>, segment:string) {
   p.event(t.thread, t.id, 'system', 'error', {
     toolBudgetLimit: true,
     toolAllowance: allowance,
-    text: 'Toolkit allowance exhausted. Continue this task to use a fresh allowance.',
+    cause: 'allowance',
+    text: ['Toolkit allowance exhausted. Continue this task to use a fresh allowance.', noteStop(p, t, 'allowance')].filter(Boolean).join(' '),
   })
   return true
 }

@@ -144,6 +144,7 @@ export const conversationWorkRow = row({
   pendingInput: maybe(id),
   errorEvent: maybe(id),
   canRetry: flag,
+  unconfirmed: flag,
   updateKind: maybe(text),
   updatePayload: loose,
   activeTool: maybe(text),

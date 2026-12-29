@@ -6,7 +6,7 @@ import { dirname } from 'node:path'
 import { assertAccountIdle } from '../codex-account.ts'
 import { captureAgentWorkspace } from '../agent-instructions.ts'
 import { PackSetupError, resolveWorkspace } from '../pack-config.ts'
-import { reconcileSources, contextExpired, taskExpired } from '../source-context.ts'
+import { reconcileSources, contextExpired, SourcesChanged, taskExpired } from '../source-context.ts'
 import { readJobPath } from './job-path.ts'
 import type { Turn, TurnSelection, TurnJob } from './plan.ts'
 
@@ -35,7 +35,9 @@ export function prepareWorkspace(turn: Turn, plan: TurnSelection & TurnJob) {
   const document = documentForTurn(p, t)
   const historicalEdit = document && !t.parent
   if (historicalEdit ? expiredOutsideDocument(p, t.id, document.id) : contextExpired(p, t.id))
-    throw Error('A shared note used to write this assignment changed. Send a fresh request with the current brief.')
+    throw new SourcesChanged(
+      'A shared note used to write this assignment changed. Send a fresh request with the current brief.',
+    )
   // A saved choice label can itself have been generated from retired source material.
   if (
     (taskExpired(p, t.id) ||

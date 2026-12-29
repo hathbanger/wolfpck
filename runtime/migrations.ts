@@ -159,6 +159,27 @@ export const migrations: Record<string, Migration> = {
         at integer not null, outcome text, primary key(task,epoch))`)
     },
   },
+  // One record of every stop and one of every write replace the two tables that covered only some of each.
+  'run-stops': {
+    after: ['self-continuations'],
+    up(p) {
+      p.db.exec(`create table run_stops(task text not null references tasks on delete cascade, epoch integer not null,
+        root text not null references roots, cause text not null, provider text, steps integer not null, at integer not null,
+        position integer not null, resumed integer, primary key(task,epoch))`)
+      p.db.exec('create index run_stops_root on run_stops(root,cause)')
+      p.db.exec('create index run_stops_open on run_stops(at) where resumed is null')
+      p.db.exec(`insert into run_stops select task,epoch,root,case kind when 'command' then 'cut-off' else kind end,null,-1,at,0,at
+        from self_continuations`)
+      p.db.exec('drop table self_continuations')
+      p.db.exec(`create table write_attempts(invocation text primary key, root text not null, tool text not null, at integer not null,
+        place text, list text, marker text, held integer, settled integer)`)
+      p.db.exec('create index write_attempts_root on write_attempts(root,place)')
+      p.db.exec('create index write_attempts_marker on write_attempts(marker) where marker is not null')
+      p.db.exec(`insert into write_attempts(invocation,root,tool,at,held) select c.invocation,c.root,'computer.terminal',c.at,c.at
+        from terminal_commands c join kit_activity k on k.id=c.invocation where k.outcome='cancelled'`)
+      p.db.exec('drop table terminal_commands')
+    },
+  },
   'saved-merge-approvals': {
     up(p) {
       p.db.exec(savedMergeApprovalSchema)

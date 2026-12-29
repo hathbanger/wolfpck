@@ -1,6 +1,8 @@
 import { conversationHasUnconfirmedEffects, memberHasUnconfirmedEffects } from './conversation-work.ts'
+import { noteRestartResume } from './run-stops.ts'
 import type { Pack } from './store.ts'
 import type { ToolId } from './toolkit/contracts.ts'
+import { heldWrites, holdUnknownWrites } from './unknown-writes.ts'
 
 // These calls cannot change anything, so a stopped one needs no reconciliation.
 // List them by name: some tools with a read grant also accept writes.
@@ -39,8 +41,8 @@ export function noteRestart(p: Pack, now = Date.now()) {
   )
 }
 
-// Continue interrupted work without asking the owner. Anything that may already
-// have sent, published or changed something stays stopped until it is reconciled.
+// Continue interrupted work without asking the owner. A comment or issue that may already have landed is looked up on
+// GitHub before anything else goes to the same place. Any other write, and any command, keeps the job stopped.
 // A task that keeps stopping with the server is left alone after three attempts.
 export function resumeAfterRestart(p: Pack, now = Date.now()) {
   const result = { resumed: 0, held: 0 }
@@ -65,15 +67,19 @@ export function resumeAfterRestart(p: Pack, now = Date.now()) {
           task.root,
           readTools,
         )
-        if (conversationHasUnconfirmedEffects(p, task.root)) throw Error('An earlier action is unconfirmed.')
+        if (!holdUnknownWrites(p, task.root, {}, now) || conversationHasUnconfirmedEffects(p, task.root))
+          throw Error('An earlier action is unconfirmed.')
         if (
           p.one('select count(*) n from restart_interruptions where task=? and at>?', task.id, now - crashWindow).n >
           restartLimit
         )
           throw Error('This work stopped with the server repeatedly.')
         p.retry(task.id)
+        noteRestartResume(p, task, now)
         p.event(task.thread, task.id, 'system', 'outcome', {
-          text: 'Wolfpack restarted. Continuing this work.',
+          text: heldWrites(p, task.root).length
+            ? 'Wolfpack restarted while something was being sent. Continuing, and checking GitHub before it is sent again.'
+            : 'Wolfpack restarted. Continuing this work.',
           deckResumed: task.root,
         })
         settle('resumed')
