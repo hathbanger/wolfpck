@@ -1,4 +1,5 @@
 import { recordPluginRead } from '../workshop/permissions-cases.ts'
+import { recordRefusal, type Refusal } from '../authority/refusals.ts'
 import { captureGoalReceipt, goalReceiptTool } from '../owner-goal-assessment.ts'
 import { fullAccessRun } from '../full-access.ts'
 import { observeCall } from '../outside-content.ts'
@@ -67,6 +68,7 @@ export type InvokeState = {
   browserReceipt?: string
   inspectedDestination?: string
   deniedReason?: string
+  refusal?: Refusal
   runtimeFault: boolean
   turnEnded?: boolean
   pluginGrant?: string
@@ -145,6 +147,41 @@ export function beginInvocation(start: InvocationStart, allowance: ReturnType<ty
     runtimeFault: false,
     inConsultation: false,
   }
+}
+
+/** A call that was refused before it reached the tool, so the same job can later say what blocked it. */
+export function recordRefusedCall(
+  p: Pack,
+  c: Principal,
+  tool: ToolId,
+  { id, outcome, summary }: { id: string; outcome: string; summary: string },
+  reason: string,
+  refusal?: Refusal,
+) {
+  const now = Date.now()
+  const kind =
+    outcome === 'setup_required' ? 'dependency' : reason === 'grant' || reason === 'context' ? reason : 'permission'
+  p.tx(() => {
+    p.run(
+      `insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome)
+        values(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      c.actor,
+      c.member,
+      p.one('select profile from kit_profiles where member=?', c.member).profile,
+      c.session,
+      c.run,
+      c.root,
+      tool,
+      toolSpec(tool).provider,
+      p.one('select revision from kit_settings').revision,
+      now,
+      now,
+      outcome,
+    )
+    p.run('insert into toolkit_failures values(?,?,?)', id, kind, scrub(summary).slice(0, 360))
+    recordRefusal(p, id, refusal, kind)
+  })
 }
 
 export function checkToolBudget(inv: InvokeState, allowance: ReturnType<typeof jobToolAllowance>) {
@@ -425,7 +462,10 @@ export function explainFailure(inv: InvokeState, e: unknown) {
           ? 'stopped'
           : undefined
       : undefined
-  if (e instanceof KitError) inv.deniedReason = e.reason
+  if (e instanceof KitError) {
+    inv.deniedReason = e.reason
+    inv.refusal = e.refusal
+  }
   inv.runtimeFault = !signal.aborted && !(e instanceof KitError) && !ended
   if (inv.runtimeFault) logFault(t, e)
   inv.turnEnded = !!ended
@@ -747,6 +787,7 @@ export function settleInvocation(inv: InvokeState) {
                   ? 'runtime'
                   : 'input'
       p.run('insert or replace into toolkit_failures values(?,?,?)', key, kind, scrub(result.summary).slice(0, 360))
+      recordRefusal(p, key, inv.refusal, kind)
       if (input != null)
         p.run(
           'insert or replace into toolkit_failure_inputs values(?,?)',

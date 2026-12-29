@@ -205,6 +205,8 @@ export function checkReadOnlyAction(c: Principal, id: ToolId, input: Row) {
       'denied',
       readOnlyText(c.leadLimit, 'Use an inspection action or return the finding to the owner.'),
       'context',
+      undefined,
+      { code: c.leadLimit ? 'lead_limit' : 'owner_hold' },
     )
 }
 

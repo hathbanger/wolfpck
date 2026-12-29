@@ -1,6 +1,7 @@
 import type { Pack } from './store.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
 import { ownerDecisionSchema } from './authority/decide.ts'
+import { refusalSchema } from './authority/refusals.ts'
 import { savedMergeApprovalSchema } from './apps/saved-merge-approval.ts'
 import { memorySourceContextMigration } from './source-context.ts'
 
@@ -132,6 +133,11 @@ export const migrations: Record<string, Migration> = {
         consent text, head text, sensitive text, nudged text, finisher text, held integer not null default 0,
         heard integer not null default 0, listener text, listening integer)`)
       p.db.exec('create table pr_authors(url text not null collate nocase, member text not null, primary key(url,member)) without rowid')
+    },
+  },
+  'refusal-codes': {
+    up(p) {
+      p.db.exec(refusalSchema)
     },
   },
   'repository-review-bots': {

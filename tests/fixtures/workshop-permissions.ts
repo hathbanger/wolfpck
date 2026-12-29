@@ -44,9 +44,23 @@ export function fixture(t:TestContext) {
     if(p!==w)p.finish(src.task,'completed')
     return {data,src}
   }
-  return {dir,base,server,packs,pack,outside,alpha,worker,other,member,center,chief,w,latch,claim,call,request}
+  return {dir,base,server,packs,pack,outside,unrelated,alpha,worker,other,member,center,chief,w,latch,claim,call,request}
 }
 
 export function directMessage(p:Pack,thread:string,text:string) {
   return p.message(thread,text,false,undefined,false,undefined,undefined,undefined,{connectedOwner:true})
+}
+
+export function signedRequest(p:Pack,thread:string,text:string) {
+  return p.message(thread,text,false,undefined,false,undefined,undefined,undefined,{requestKey:uuid(),connectedOwner:true,peopleOwner:true})
+}
+
+/** A failure inside Wolfpack, recorded the way a real call records it. */
+export function recordFault(p:Pack,c:Principal,tool='pack.query') {
+  const id=uuid(),now=Date.now()
+  p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome) values(?,'agent',?,?,?,?,?,?,'fixture','{}',?,?,'failed')`,
+    id,c.member,'fixture',c.session,c.run,c.root,tool,now,now)
+  p.run("insert into toolkit_failures values(?,'runtime','Private fault detail.')",id)
+  p.run("insert into toolkit_refusals values(?,'bug',null)",id)
+  return id
 }

@@ -36,8 +36,9 @@ const read=(dbPath:string,sql:string,...args:(string|number)[])=>{
   try {return db.prepare(sql).all(...args)} finally {db.close()}
 }
 const errors:string[]=[]
-let calls=0
-const reply='Rook’s pack.query grant is restored and verified. Please retry the original query.'
+let calls=0, pressed=false
+const reply='pack.query is off for Rook. Use the card to turn it on.'
+const done='Rook has pack.query again.'
 const model=createServer(async(req,res)=>{
   try {
     if(req.url==='/api/tags') return res.end(JSON.stringify({models:[{name:'fixture'}]}))
@@ -50,7 +51,8 @@ const model=createServer(async(req,res)=>{
     const results=messages.slice(user+1).filter(m=>m.role==='tool').map(m=>JSON.parse(m.content))
     const requested=JSON.stringify(messages[user]?.content).includes('LATCH_DESKTOP_FIXTURE')
     let delta:Row={role:'assistant',content:'Fixture idle.'}, finish='stop'
-    if(requested) {
+    if(pressed) delta={role:'assistant',content:done}
+    else if(requested) {
       assert.ok(request.tools?.some((tool:Row)=>tool.function.name==='pack_workshop_permissions'),'Latch tool missing from execution turn')
       if(results.length===0 || results.length===1) {
         if(results.length===1) {assert.equal(results[0].outcome,'ok');assert.equal(results[0].data.grant.memberDenied,true)}
@@ -58,7 +60,7 @@ const model=createServer(async(req,res)=>{
         delta={role:'assistant',tool_calls:[{index:0,id:'latch-'+results.length,type:'function',function:{name:'pack_workshop_permissions',arguments:JSON.stringify(input)}}]}
         calls++;finish='tool_calls'
       } else {
-        assert.equal(results[1].outcome,'ok');assert.equal(results[1].data.verified,true)
+        assert.equal(results[1].outcome,'ok');assert.equal(results[1].data.result,'asked')
         delta={role:'assistant',content:reply}
       }
     }
@@ -90,14 +92,19 @@ try {
   const composer=page.getByRole('textbox',{name:'Message',exact:true})
   await composer.fill('LATCH_DESKTOP_FIXTURE: Rook cannot run pack.query in Widgets fixture. Diagnose this screenshot and restore the grant.')
   await page.getByRole('button',{name:'Send',exact:true}).click()
-  await expect.poll(()=>read(workshopDB,"select 1 from sqlite_schema where name='workshop_permission_repairs'").length ? read(workshopDB,"select state from workshop_permission_repairs where state='verified'").length : 0,{timeout:35000}).toBe(1)
   await expect(page.locator('.transcript').getByText(reply,{exact:true})).toBeVisible({timeout:35000})
+  assert.equal(read(packDB,'select 1 from kit_denials where member=? and resource=?',member,'pack.query').length,1,'nothing changes before the button')
+  if(process.argv[2]) await page.screenshot({path:process.argv[2].replace(/\.png$/,'-card.png')})
+  pressed=true
+  await page.getByRole('button',{name:'Turn it on',exact:true}).first().click()
+  await expect.poll(()=>read(workshopDB,"select state from workshop_permission_repairs where state='verified'").length,{timeout:35000}).toBe(1)
+  await expect.poll(()=>read(packDB,"select 1 from events where json_extract(body,'$.text') like '%trying again%'").length,{timeout:35000}).toBe(1)
   assert.equal(read(packDB,'select 1 from kit_denials where member=? and resource=?',member,'pack.query').length,0)
   assert.equal(read(packDB,'select 1 from kit_denials where member=? and resource=?',unaffected,'pack.query').length,1)
   assert.equal(read(workshopDB,"select 1 from events where thread=? and kind='upload'",latch.thread).length,1)
   assert.equal(calls,2);assert.deepEqual(errors,[])
   if(process.argv[2]) await page.screenshot({path:process.argv[2]})
-  console.log('PASS native Workshop Latch chat: screenshot uploaded, real denied grant inspected and repaired, unrelated grant unchanged, verified reply rendered.')
+  console.log('PASS native Workshop Latch chat: the denied grant got one card, the button turned it on, the blocked job resumed, and the other agent’s switch did not change.')
 } catch(error) {
   console.error('Model fixture errors:',errors,'Tool calls:',calls)
   console.error('Task evidence:',read(workshopDB,'select state,input from tasks where owner=?',latch.member))

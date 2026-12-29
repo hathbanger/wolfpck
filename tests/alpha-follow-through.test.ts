@@ -2,7 +2,8 @@ import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { goalForTask, ownerGoalContinuations, registerOwnerGoal } from '../runtime/durable-goals.ts'
 import { trackConversationWork } from '../runtime/conversation-work.ts'
-import { fixture } from './fixtures/workshop-permissions.ts'
+import { fixture, recordFault } from './fixtures/workshop-permissions.ts'
+import { plainGrant, readPlainly } from './fixtures/owner-reader.ts'
 import { resumeUnblockedJobs } from '../runtime/workshop/permissions-cases.ts'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
 import { bindDiagnostics, invoke, toolkitCommand } from '../runtime/toolkit/host.ts'
@@ -24,6 +25,7 @@ async function open(t: TestContext, signed = true, mode = 'inspect', durable = f
   if (durable) registerOwnerGoal(pack, source, input)
   else trackConversationWork(pack, alpha, source, input)
   const owner = claim(pack, source)
+  recordFault(pack, owner.principal)
   const intake = await call(pack, owner.principal, { action: 'request', mode, request: input })
   assert.equal(intake.outcome, 'ok', intake.summary)
   const receipt = intake.data as Row
@@ -343,7 +345,7 @@ test('a blocked engineer can finish later and return the result once', async (t)
 })
 
 for (const result of ['completed', 'failed'])
-  test('Latch assigns a repair without a recorded denial and engineering returns ' + result, async (t) => {
+  test('Latch assigns engineering a recorded fault and its result returns when ' + result, async (t) => {
     const f = await open(t, true, 'repair')
     assert.equal(f.receipt.mode, 'repair')
     f.pack.finish(f.owner.task, 'completed')
@@ -424,6 +426,7 @@ test('a restored grant reaches the waiting goal through its registered wake', as
   const member = f.member(pack, alpha)
   await toolkitCommand(pack, 'toolkitAccess', { member, resource: 'pack.query', enabled: false })
   const input = '/goal Restore the pack.query grant for Nova and check 42 records.'
+  readPlainly(pack, plainGrant)
   const source = pack.message(alpha, input, false, undefined, false, undefined, undefined, undefined, {
     peopleOwner: true,
     connectedOwner: true,
@@ -442,9 +445,7 @@ test('a restored grant reaches the waiting goal through its registered wake', as
     request: 'Restore the pack.query grant for Nova.',
   })
   assert.equal(opened.outcome, 'ok', opened.summary)
-  const latch = claim(w, (opened.data as Row).task)
-  const fixed = await call(w, latch.principal, { action: 'repair', member: 'Nova', resource: 'pack.query' })
-  assert.equal(fixed.outcome, 'ok', fixed.summary)
+  assert.equal((opened.data as Row).result, 'fixed', opened.summary)
   pack.finish(job.task, 'waiting_for_event')
   resumeUnblockedJobs(w, null)
   assert.equal(pack.one('select state from tasks where id=?', source).state, 'queued')

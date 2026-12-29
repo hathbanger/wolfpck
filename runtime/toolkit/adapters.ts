@@ -20,6 +20,8 @@ import {
   type Principal,
 } from './contracts.ts'
 import { access, desktopImageStillShared, invoke, terminalWorkspaceDenied, toolPresentation, workspaceToolAccess, type DesktopImageReceipt } from './host.ts'
+import { recordRefusedCall } from './invocation.ts'
+import type { Refusal } from '../authority/refusals.ts'
 import { searchTools } from './tool-search.ts'
 import { requestsWindowPilot } from '../browser-intent.ts'
 import { randomUUID } from 'node:crypto'
@@ -66,7 +68,7 @@ type Available = ReturnType<typeof available>
 
 const generalDirect = new Set(['assignment.brief', 'project.context', 'source.read', 'code.inspect',
   'computer.run', 'workspace.edit', 'team.consult', 'team.ask_owner', 'work.proof',
-  'work.swarm_read', 'work.swarm_post', 'work.swarm_wait'])
+  'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'workshop.permissions'])
 
 // The unshown tools remain available through exactly the same host dispatcher.
 export function taskDirectTools(tools: Available, query?: string) {
@@ -95,7 +97,7 @@ function unavailableTool(p: Pack, c: Principal, name: string, known: ReturnType<
   try { access(p, c, id) }
   catch (error) {
     if (!(error instanceof KitError)) throw error
-    return { id, outcome: error.outcome, reason: error.reason ?? error.outcome, detail: error.message }
+    return { id, outcome: error.outcome, reason: error.reason ?? error.outcome, detail: error.message, refusal: error.refusal }
   }
   if (isExternal(id) && !p.rows('select 1 from kit_integrations where tool=?', id).length)
     return { id, outcome: 'setup_required' as const, reason: 'setup', detail: 'Connect this integration in Edit Pack.' }
@@ -105,6 +107,8 @@ function unavailableTool(p: Pack, c: Principal, name: string, known: ReturnType<
     return { id, outcome: 'denied' as const, reason: 'context', detail: 'This turn cannot suspend for a teammate or owner response. Use an eligible owner assignment.' }
   return { id, outcome: 'denied' as const, reason: 'context', detail: 'This operation was not offered for this turn. Start a fresh turn if the assignment or access has changed.' }
 }
+
+function shown({ refusal: _, ...unavailable }: ReturnType<typeof unavailableTool> & { refusal?: Refusal }) { return unavailable }
 
 function findTools(p: Pack, c: Principal, direct: Set<string>, input: unknown, onConsult?: () => void) {
   c.guard()
@@ -142,7 +146,7 @@ function findTools(p: Pack, c: Principal, direct: Set<string>, input: unknown, o
     return spec
   })]
   const missing = [...wanted].filter(name => !exact.some(t => matchesName(t.id, name)))
-  const unavailable = missing.map(name => unavailableTool(p,c,name,known))
+  const unavailable = missing.map(name => shown(unavailableTool(p,c,name,known)))
   const matches = [...exact, ...ranked]
   const index = query || wanted.size ? [] : tools.map(matchSummary)
   const summary = matches.length
@@ -161,7 +165,9 @@ async function callTool(p: Pack, c: Principal, input: unknown, signal: AbortSign
   if (!target) {
     c.guard()
     const unavailable = unavailableTool(p,c,name,packTools(p, true))
-    return receipt(unavailable.outcome, unavailable.id + ' is not available on this turn. ' + unavailable.detail, unavailable)
+    const refused = receipt(unavailable.outcome, unavailable.id + ' is not available on this turn. ' + unavailable.detail, shown(unavailable))
+    if (unavailable.reason !== 'unknown') recordRefusedCall(p, c, toolId(unavailable.id), refused, unavailable.reason, unavailable.refusal)
+    return refused
   }
   const id = target[0] as ToolId
   const r = await invoke(p, c, id, parsed.data.input ?? {}, signal, callId)

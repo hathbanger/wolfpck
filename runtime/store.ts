@@ -30,6 +30,7 @@ import { captureHandoff,recordWorkReply } from './work-handoffs.ts'
 import { publicIssueHandoffAllowed } from './public-issue-handoff.ts'
 import { modelReviewStillAuthorized } from './workshop/model-finding.ts'
 import { addressesPermissionsResident } from './workshop/permissions-cases.ts'
+import { pressGrantCard } from './authority/grant.ts'
 import { resumeAfterConsultations,settleWaitingTeams } from './parallel-consultations.ts'
 import {
 requestedDocument
@@ -2125,6 +2126,7 @@ export class Pack {
       and (?='screened' or t.state not in ('completed','cancelled','failed')) and r.cancelled=0)`,JSON.stringify({answer}),card.id,card.version,overruled ? 'screened' : 'pending',overruled ? 'screened' : 'pending').changes)
       throw Error('This question is already closed.')
     this.event(card.thread,card.task,'owner','text',{text:answer,request:card.id})
+    pressGrantCard(this,card.id,answer)
     if (batch) {
       this.run('update team_message_batches set message=? where task=?',message,card.task)
       this.run("update tasks set state='waiting_for_teammate' where id=?",card.task)

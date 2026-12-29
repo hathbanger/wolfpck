@@ -19,7 +19,9 @@ Agents act through tools, and the server checks every call. A tool an agent hasn
 
 Tools switched off in a Pack? Ask its Alpha to open them. You get one card that lists what is off, with one button that opens it all.
 
-Blocked and don't know why? Ask **Latch**. To open or close a tool yourself, send Latch or Chief a line like this:
+When an agent is refused a tool, it asks for that one tool by itself. If your message already asked for that access, Wolfpack turns it on. If not, you get one card with **Turn it on**. The job then continues without you. If a switch isn't the problem, the agent tells you why and who can fix it.
+
+To open or close a tool yourself, send Latch or Chief a line like this:
 
 ```text
 Open routes pack.query, pack.schema for Rook in Widgets

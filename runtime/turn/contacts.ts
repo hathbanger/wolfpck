@@ -169,14 +169,11 @@ export function readContacts(
         (principal.packCapacityAlpha && principal.ownerPeople && !principal.readOnlyTask
           ? alphaOwnershipGuidance
           : '') +
-        (principal.permissionsRole === 'requester'
-          ? '\nIf your tool grant is blocked, use workshop.permissions request with its resource ID and check status yourself. When the owner asks to restore your access, submit that request to Latch. A case receipt confirms intake only. Verify the operation before reporting success.'
-          : principal.permissionsRole === 'observer'
-            ? '\nUse workshop.permissions inspect with the blocked resource ID to check this assignment’s tool access locally. For a disabled grant use request with only that ID to bring in Latch, then status. Keep the brief private and resume here after the grant changes.'
-            : principal.permissionsRole === 'owner' || principal.permissionsRole === 'alpha'
-              ? (principal.packCapacityAlpha && principal.ownerPeople ? accessGuidance : '') +
-                permissionsRequestGuidance
-              : '') +
+        (principal.permissionsRole === 'owner' || principal.permissionsRole === 'alpha'
+          ? (principal.packCapacityAlpha && principal.ownerPeople ? accessGuidance : '') + permissionsRequestGuidance
+          : principal.permissionsRole === 'requester' || principal.permissionsRole === 'observer'
+            ? permissionsRequestGuidance
+            : '') +
         (operatorLane ? operatorReplyGuidance(operatorLane) : '') +
         roomJobContext(p, t.root) +
         mergeRecheckContext(p, t.id) +

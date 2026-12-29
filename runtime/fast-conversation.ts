@@ -8,7 +8,8 @@ import { defaultChatModel, lightBinding, lightModelSetting, metered } from './mo
 import { ownerConversationReplyStyle, conversationMode, isPersonalAgentChat } from './conversation-profile.ts'
 import { conversationInspector, inspectAction } from './conversation-inspection.ts'
 import { packResidentContext } from './pack-resident.ts'
-import { permissionWorkIntent } from './workshop/permissions-cases.ts'
+import { isPermissionsChat } from './workshop/permissions-cases.ts'
+import { requestsRoutes } from './workshop/permission-routes.ts'
 import { issueBatchRequest, issueBuildSupervisorContext, issueQueueReplyContext, issueQueueReplyGuidance } from './issue-batches.ts'
 import { z } from 'zod'
 import { claudeCodeReply, isClaudeCodeModel } from './claude-code.ts'
@@ -161,7 +162,7 @@ export function acceptConversationMessage(
     choosesCommand(p, thread, text) ||
     requestsDesktopApp(text) ||
     (options.peopleOwner && /\bdens?\b/i.test(text) && isPersonalAgentChat(p,thread)) ||
-    permissionWorkIntent(p,thread,text) ||
+    isPermissionsChat(p,thread) || requestsRoutes(text) ||
     (!options.replyTo && !options.copiedQuote && requestsTrackedWork(text)) ||
     options.fresh ||
     options.recipient ||

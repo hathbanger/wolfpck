@@ -549,6 +549,9 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
           status === '404' ? 'failed' : 'denied',
           'GitHub returned HTTP ' + status + ' reading deployment environments for ' + repo +
             '. Check the environment name and the connected gh account’s Actions read access.',
+          undefined,
+          undefined,
+          { code: 'service' },
         )
       if (
         endpoint.startsWith('actions/permissions') &&
@@ -561,11 +564,17 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
             ' for Actions settings on ' +
             repo +
             '. Reading these settings requires repository administration read access.',
+          undefined,
+          undefined,
+          { code: 'service' },
         )
       if (status === '403' && /^pulls\/\d+$/.test(endpoint))
         throw new KitError(
           'denied',
           `GitHub denied the pull request read for ${repo}. Ask the owner to verify that the connected GitHub account has Pull requests: read on this repository before retrying.`,
+          undefined,
+          undefined,
+          { code: 'service' },
         )
       if (/HTTP (401|403)/.test(diagnostic))
         throw new KitError(
@@ -573,6 +582,9 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
           'GitHub denied this read for ' +
             repo +
             '. Check the gh account’s Actions or repository administration read access.',
+          undefined,
+          undefined,
+          { code: 'service' },
         )
       if (/HTTP 404/.test(diagnostic))
         throw new KitError(

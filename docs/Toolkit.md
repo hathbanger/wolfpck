@@ -14,6 +14,26 @@ Ask a Pack's Alpha in your own chat to open permissions, for example `Open every
 
 Run `node --test tests/access-proposals.test.ts` for the rules. After the desktop build, `node scripts/access-desktop-proof.ts` checks the card, the tap and the continued chat.
 
+## When a tool is refused
+
+An agent that Wolfpack refuses calls `workshop.permissions` with `request`. The answer comes from the refusal Wolfpack recorded, not from how the agent or the owner worded it.
+
+| Why it was refused | What happens |
+| --- | --- |
+| The tool is off for this agent | It is turned on if the owner’s own words in this job clearly ask for exactly that. Otherwise the owner gets one card with **Turn it on** |
+| The tool is off for the whole Pack | One card with **Turn it on for everyone**. Words alone never change a whole Pack |
+| The service isn’t connected, another service refused, or the job isn’t allowed to use the tool | The agent gets the reason and who can fix it |
+| The owner said no, or asked to hold access changes | It stays off, and the agent doesn’t ask again |
+| Wolfpack itself failed | Latch gets the recorded fault and can send it to Workshop engineering |
+| Nothing was refused | The agent is told so. No case is opened |
+
+- Turning on access for one time, until a date or under a condition gets a card, because the switch stays on.
+- Words from before the last time the tool was switched off, or more than 24 hours old, need a fresh yes.
+- Messages in Telegram, groups and Slack channels can’t turn a tool on.
+- After a checked fix, Wolfpack resumes the blocked job once, also after a restart.
+
+`runtime/authority/refusals.ts` holds the refusal codes, `runtime/authority/grant.ts` the decision and the card, and `runtime/workshop/permissions-cases.ts` the case and the resumed job. Run `node --test tests/permission-request.test.ts` after a change. After any change to the wording in `grant.ts` or `reader.ts`, also run `node scripts/grant-eval/run.ts`. `node scripts/permission-scorecard.ts <packs directory> --replay` reads live Packs without changing them.
+
 ## Open and close routes with Latch
 
 From a signed-in owner chat with Chief or Latch, send a standalone instruction using the exact Toolkit IDs, agent and Pack. For example, send `Open routes pack.query, pack.schema for Rook in Widgets`. To remove one, send `Close route pack.query for Rook in Widgets`. You can use IDs for members and Packs with ambiguous names. Enabled extension tools and mounted source IDs also work.

@@ -22,6 +22,7 @@ import { desktopTools } from './tools/desktop.ts'
 import { browserTools } from './tools/browser.ts'
 import { workWatchReportFields } from './tools/fields.ts'
 import type { HandoffReason } from '../workshop/handoff-reasons.ts'
+import type { Refusal } from '../authority/refusals.ts'
 import { extensionTool,extensionToolIds,setCoreTools } from '../extensions/registry.ts'
 import { z } from 'zod'
 export const unchangedCheckTestsRequired = 'Supply at least one existing test path in tests to check this revision without edits.'
@@ -132,12 +133,14 @@ export class KitError extends Error {
   outcome: z.infer<typeof envelope>['outcome']
   readonly reason?: 'grant'|'context'
   readonly handoffReason?: HandoffReason
+  readonly refusal?: Refusal
 
-  constructor(outcome: KitError['outcome'], message: string, reason?: 'grant'|'context', handoffReason?: HandoffReason) {
+  constructor(outcome: KitError['outcome'], message: string, reason?: 'grant'|'context', handoffReason?: HandoffReason, refusal?: Refusal) {
     super(message)
     this.outcome = outcome
     this.reason = reason
     this.handoffReason = handoffReason
+    this.refusal = refusal
   }
 }
 export function deny(): never {

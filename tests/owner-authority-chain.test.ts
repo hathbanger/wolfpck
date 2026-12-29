@@ -1,4 +1,4 @@
-import { approved as approvedMerge, readPlainly, tryMerge } from './fixtures/owner-reader.ts'
+import { approved as approvedMerge, plainGrant, readPlainly, tryMerge } from './fixtures/owner-reader.ts'
 import { ownerLimit } from './fixtures/sharing-reader.ts'
 import { ownerWords } from '../runtime/question-screen.ts'
 import { consultationReplies } from '../runtime/work-handoffs.ts'
@@ -16,7 +16,7 @@ import { chiefMessage, chiefStaff } from '../runtime/command-center.ts'
 import { approvesPlan } from '../runtime/toolkit/owner-chain.ts'
 import { howlBackground, howlClosing } from '../runtime/howl-background.ts'
 import { isWorkshopEngineer } from '../runtime/conversation-profile.ts'
-import { binding, fixture } from './fixtures/workshop-permissions.ts'
+import { binding, fixture, recordFault } from './fixtures/workshop-permissions.ts'
 
 type Turn = { task: Row; principal: Principal }
 const directive = 'Check the installed plugin inventory.'
@@ -147,6 +147,7 @@ async function ownerCase(
     denials.push(denied.id)
   }
   pack.finish(source.task, 'blocked')
+  readPlainly(w, plainGrant)
   const owner = claim(w, w.message(latch.thread, text))
   const as = (args: Row) => call(w, owner.principal, args)
   const denied = (member: string, resource: string) =>
@@ -191,7 +192,8 @@ test('blocked case: Latch can look at a second tool on a case an agent opened', 
   const f = await ownerCase(t)
   const { pack, worker, w, claim, call } = f
   const source = claim(pack, signed(pack, worker, 'Count the fixture records again.'))
-  const opened = await call(pack, source.principal, { action: 'request', resource: 'pack.query' })
+  recordFault(pack, source.principal, 'pages.find')
+  const opened = await call(pack, source.principal, { action: 'request' })
   ok(opened)
   f.w.finish(w.one("select * from tasks where state='running'") as never, 'completed')
   const latch = claim(w, (opened.data as Row).task)
@@ -262,31 +264,31 @@ test('still refused: a chain that did not start with the signed-in owner', async
 test('still refused: changes on a look-only case', async (t) => {
   const f = await ownerCase(t, 'Inspect Rook’s access in Widgets. Do not change permissions.')
   ok(await f.as({ action: 'inspect', pack: f.pack.id, ...rookQuery }))
-  refused(await f.as({ action: 'repair', ...rookQuery }))
+  assert.notEqual(((await f.as({ action: 'repair', ...rookQuery })).data as Row | null)?.result, 'fixed')
   assert.equal(f.denied(f.rook, 'pack.query'), true)
 })
 
-test('still refused: changing another agent, a tool the owner did not name, or a tool nobody was refused', async (t) => {
+test('still refused: changing another agent, a tool the owner did not name, or taking access away', async (t) => {
   const f = await ownerCase(t, 'Restore Rook’s pack.query permission in Widgets.')
-  ok(await f.as({ action: 'request', pack: f.pack.id, ...rookQuery }))
-  refused(await f.as({ action: 'repair', member: 'Piper', resource: 'pack.query' }))
-  refused(await f.as({ action: 'repair', member: 'Rook', resource: 'pages.list' }))
+  for (const args of [
+    { member: 'Piper', resource: 'pack.query' },
+    { member: 'Rook', resource: 'pages.list' },
+  ])
+    assert.notEqual(((await f.as({ action: 'repair', pack: f.pack.id, ...args })).data as Row).result, 'fixed')
   assert.equal(f.denied(f.piper, 'pack.query'), true)
   assert.equal(f.denied(f.rook, 'pages.list'), true)
-  const g = await ownerCase(t)
-  await toolkitCommand(g.pack, 'toolkitAccess', { member: g.rook, resource: 'workspace.edit', enabled: false })
-  ok(await g.as({ action: 'request', pack: g.pack.id, ...rookQuery }))
-  ok(await g.as({ action: 'repair' }))
-  refused(await g.as({ action: 'repair', member: 'Rook', resource: 'workspace.edit' }))
-  refused(await g.as({ action: 'repair', member: 'Rook', resource: 'pages.list', enabled: false }))
-  assert.equal(g.denied(g.rook, 'workspace.edit'), true)
+  ok(await f.as({ action: 'repair', pack: f.pack.id, ...rookQuery }))
+  assert.equal(f.denied(f.rook, 'pack.query'), false)
+  assert.notEqual((await f.as({ action: 'repair', ...rookQuery, enabled: false })).outcome, 'ok')
+  assert.equal(f.denied(f.rook, 'pack.query'), false)
 })
 
 test('still refused: an Alpha’s case looking at another Pack', async (t) => {
   const f = await ownerCase(t)
   const { pack, alpha, w, claim, call } = f
-  const source = claim(pack, pack.message(alpha, 'Rook is blocked. Restore Rook’s pack.query access.'))
-  const opened = await call(pack, source.principal, { action: 'request', member: 'Rook', resource: 'pack.query' })
+  const source = claim(pack, pack.message(alpha, 'Something is wrong with the project search. Look into it.'))
+  recordFault(pack, source.principal, 'pages.find')
+  const opened = await call(pack, source.principal, { action: 'request' })
   ok(opened)
   w.finish(w.one("select * from tasks where state='running'") as never, 'completed')
   const latch = claim(w, (opened.data as Row).task)
@@ -507,6 +509,11 @@ test('still refused: changes below a lookOnly handoff, whatever a worker says ab
   const second = f.claim(f.p, child) as Turn
   assert.equal(second.principal.readOnlyScope, 'task')
   refused(await invoke(f.p, second.principal, 'computer.terminal', echo))
+  const recorded = f.p.one(
+    'select r.code from toolkit_refusals r join kit_activity k on k.id=r.invocation where k.run=?',
+    second.principal.run,
+  )
+  assert.equal(recorded.code, 'lead_limit', 'the lead set this limit, not the owner')
   const restarted = new Pack(dirname(f.p.dir), f.p.id)
   t.after(() => restarted.db.close())
   for (const turn of [worker, second]) {

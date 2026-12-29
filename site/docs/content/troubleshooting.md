@@ -18,7 +18,7 @@ wolfpack status
 | **macOS can't verify the developer** | System Settings → Privacy & Security → **Open Anyway** |
 | **`wolfpack: command not found`** | Add the folder the installer printed to your `PATH` |
 | **Still "Not signed in"** | Finish the sign-in in Terminal, then return to the app |
-| **An agent says a tool is blocked** | Ask Latch, or check **Agent details → Agent toolkit** |
+| **An agent says a tool is blocked** | Choose **Turn it on** on its card, or check **Agent details → Agent toolkit** |
 | **Exit code 3 from `chat --wait`** | The agent has a question. Run `wolfpack answer` |
 | **`remote_disabled`** | Run `wolfpack remote on` on the Mac |
 | **`token_expired`** | Refresh once and retry. Any other 401 means pair again |

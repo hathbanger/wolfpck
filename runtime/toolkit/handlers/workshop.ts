@@ -10,7 +10,8 @@ import { permissionCaseTool } from '../../workshop/permissions-cases.ts'
 import { recordModelEvaluation } from '../../workshop/model-evaluations.ts'
 import { workshopModelMetrics } from '../../workshop/model-advisor.ts'
 import { wolfHealth } from '../../workshop/steward.ts'
-import { verifyPermissionInvocation,toolkitCommand } from '../host.ts'
+import { toolkitCommand } from '../host.ts'
+import { clipSummary } from '../../extensions/registry.ts'
 import { workshopPack } from '../../workshop/workspace.ts'
 import { githubItemLink } from '../evidence-url.ts'
 import { listBuilders } from '../../issue-builder-view.ts'
@@ -162,8 +163,9 @@ async function workshopPermissionsTool(inv: InvokeState) {
     result.summary='Checked the tool grant for this assignment. No permission changed.'
     return
   }
-  result.data=await permissionCaseTool(p,c,a,(target,input)=>toolkitCommand(target,'toolkitAccess',input),broker,signal,verifyPermissionInvocation)
-  result.summary='Read or updated the tracked Workshop permission case. Check the returned repair and delivery evidence.'
+  result.data=await permissionCaseTool(p,c,a,(target,input)=>toolkitCommand(target,'toolkitAccess',input),broker,signal)
+  const text=(result.data as Row)?.text
+  result.summary=clipSummary(typeof text==='string' ? text : 'Read or updated the tracked Workshop permission case. Check the returned repair and delivery evidence.')
 }
 
 async function appsImproveTool(inv: InvokeState) {

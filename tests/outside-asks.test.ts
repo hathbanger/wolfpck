@@ -254,7 +254,8 @@ test('outside text before a risky action is measured, and sandboxed commands are
   call('computer.run', sh('curl https://example.com/post'))
   assert.equal(call('computer.run', { command: 'ls' }), undefined)
   assert.equal(call('owner.notify'), undefined)
-  assert.equal(call('workshop.permissions', { action: 'request' }), undefined)
+  assert.equal(call('workshop.permissions', { action: 'request', mode: 'inspect' }), undefined)
+  assert.equal(call('workshop.permissions', { action: 'status' }), undefined)
   const origins = ['https://example.com/post']
   assert.deepEqual(call('computer.terminal', { command: 'ls' }, [], { unsandboxed: () => true }), {
     effect: 'command',

@@ -24,47 +24,64 @@ import { telegramInbox, telegramUpdate } from '../server/telegram.ts'
 import { slackChannelMessage, slackChannelReplies } from '../runtime/slack-channel.ts'
 import { connectedMessageResolver, connectedMessageSender, type OutboundConnection } from '../server/connected-message.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
-import { binding, directMessage, fixture, openBoth } from './fixtures/workshop-permissions.ts'
+import { resumeUnblockedJobs } from '../runtime/workshop/permissions-cases.ts'
+import { approved, plainGrant, readPlainly, verdict } from './fixtures/owner-reader.ts'
+import { binding, directMessage, fixture, openBoth, recordFault, signedRequest } from './fixtures/workshop-permissions.ts'
 
 const picture={name:'slack-image.png' as const,bytes:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqbkAAAAASUVORK5CYII='}
-test('Chief routes an owner screenshot to Latch and repairs one blocked member grant through the actual Toolkit',async t=>{
-  const f=fixture(t),{pack,worker,other,center,chief,w,latch,claim,call}=f
+const off=async(p:Pack,member:string,resource:string)=>{
+  await toolkitCommand(p,'toolkitAccess',{member,resource,enabled:false})
+  p.run('update kit_switch_offs set at=at-1000 where resource=?',resource)
+}
+const isOff=(p:Pack,member:string,resource:string)=>p.rows('select 1 from kit_denials where member=? and resource=?',member,resource).length>0
+const grantCards=(p:Pack)=>p.rows("select c.*,t.thread from cards c join tasks t on t.id=c.task where json_extract(c.scope,'$.grant') is not null and c.state='pending'")
+
+test('Chief turns one blocked tool back on from the owner’s own words, and the other agent’s stopped job resumes',async t=>{
+  const f=fixture(t),{pack,worker,other,center,w,claim,call}=f
   const member=f.member(pack,worker),unrelated=f.member(pack,other)
-  for(const id of [member,unrelated]) await toolkitCommand(pack,'toolkitAccess',{member:id,resource:'pack.query',enabled:false})
+  for(const id of [member,unrelated]) await off(pack,id,'pack.query')
   const original=claim(pack,pack.message(worker,'Check 42 fixture records.'))
-  const denied=await invoke(pack,original.principal,'pack.query',{sql:'select 42 as fixture_count'})
-  assert.equal(denied.outcome,'denied');pack.finish(original.task,'blocked')
-  const origin=chiefConnectorMessage(center,'slack:TTEST:UOWNER',uuid(),'Chief, Rook sent me this screenshot. Fix the permission friction through the Workshop permissions specialist and verify the grant. Do not contact anyone.',undefined,[picture])
+  assert.equal((await invoke(pack,original.principal,'pack.query',{sql:'select 42 as fixture_count'})).outcome,'denied')
+  pack.finish(original.task,'blocked')
+  readPlainly(center,plainGrant)
+  const origin=chiefConnectorMessage(center,'slack:TTEST:UOWNER',uuid(),'Chief, Rook sent me this screenshot. Fix the permission friction and verify it. Do not contact anyone.',undefined,[picture])
   const lead=claim(center,center.one('select task from events where id=?',origin).task)
-  const opened=await call(center,lead.principal,{action:'request',pack:'Widgets',request:'Restore Rook’s pack.query access and verify it.'})
+  const opened=await call(center,lead.principal,{action:'request',pack:'Widgets',member:'Rook',request:'Restore Rook’s pack.query access and verify it.'})
   assert.equal(opened.outcome,'ok',opened.summary)
-  const item=opened.data as Row;center.finish(lead.task,'completed')
-  const delivery=claim(w,item.task)
-  assert.equal(delivery.task.owner,latch.member)
-  assert.equal(turnAttachments(w,latch.thread,delivery.task.id).images[0].data,picture.bytes)
-  const observed=await call(w,delivery.principal,{action:'inspect',member:'Rook',resource:'pack.query'})
-  assert.equal(observed.outcome,'ok',observed.summary);assert.equal((observed.data as Row).grant.memberDenied,true)
-  assert.ok((observed.data as Row).failures.some((failure:Row)=>failure.id===denied.id&&failure.kind==='grant'))
-  assert.equal((await call(w,delivery.principal,{action:'repair',scope:'pack',resource:'pack.query'})).outcome,'denied')
-  const repair=await call(w,delivery.principal,{action:'repair',resource:'pack.query'})
-  assert.equal(repair.outcome,'ok',repair.summary);assert.equal((repair.data as Row).verified,true)
-  assert.equal((repair.data as Row).verification.state,'grant_verified')
-  assert.equal((await call(w,delivery.principal,{action:'repair',member:'Rook',resource:'workspace.edit'})).outcome,'denied')
-  assert.equal((await call(w,delivery.principal,{action:'repair',member:'Rook',resource:'pack.query',enabled:false})).outcome,'denied')
-  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',member,'pack.query').length,0)
-  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',unrelated,'pack.query').length,1)
-  assert.equal((await call(w,delivery.principal,{action:'repair',member:'Piper',resource:'pack.query'})).outcome,'denied')
-  const next=claim(pack,pack.message(worker,'Retry the same query.'))
-  assert.equal((await invoke(pack,next.principal,'pack.query',{sql:'select 42 as fixture_count'})).outcome,'ok')
-  const repeated=await call(w,delivery.principal,{action:'repair',member:'Rook',resource:'pack.query'})
-  assert.equal(repeated.outcome,'ok',repeated.summary);assert.equal((repeated.data as Row).repair,(repair.data as Row).repair)
+  const item=opened.data as Row
+  assert.equal(item.result,'fixed');assert.equal(item.repairs[0].verification.state,'grant_verified')
+  assert.equal(isOff(pack,member,'pack.query'),false)
+  assert.equal(isOff(pack,unrelated,'pack.query'),true)
+  assert.notEqual(((await call(center,lead.principal,{action:'request',pack:'Widgets',member:'Piper',resource:'pack.query'})).data as Row).result,'fixed')
+  assert.equal(isOff(pack,unrelated,'pack.query'),true)
+  resumeUnblockedJobs(w,null)
+  assert.equal(pack.one('select state from tasks where id=?',original.task.id).state,'queued')
+  const again=claim(pack,original.task.id)
+  assert.equal((await invoke(pack,again.principal,'pack.query',{sql:'select 42 as fixture_count'})).outcome,'ok')
   assert.equal(center.rows("select 1 from events where task=? and json_extract(body,'$.permissionCase')=?",lead.task.id,item.case).length,1)
 })
 
-test('a Chief review can ask Latch to look into a block, but not to change access',async t=>{
-  const f=fixture(t),{pack,worker,center,w,claim,call}=f
+test('a fault inside Wolfpack goes to Latch with the owner’s screenshot, and no access changes',async t=>{
+  const {pack,worker,center,w,latch,claim,call,member}=fixture(t)
+  const job=claim(pack,pack.message(worker,'Check 42 fixture records.'))
+  recordFault(pack,job.principal);pack.finish(job.task,'blocked')
+  const origin=chiefConnectorMessage(center,'slack:TTEST:UOWNER',uuid(),'Chief, Rook sent me this screenshot. Get it fixed.',undefined,[picture])
+  const lead=claim(center,center.one('select task from events where id=?',origin).task)
+  const opened=await call(center,lead.principal,{action:'request',pack:'Widgets',member:'Rook'})
+  assert.equal((opened.data as Row).code,'bug',opened.summary)
+  const delivery=claim(w,(opened.data as Row).task)
+  assert.equal(delivery.task.owner,latch.member)
+  assert.equal(turnAttachments(w,latch.thread,delivery.task.id).images[0].data,picture.bytes)
+  await off(pack,member(pack,worker),'pack.query')
+  assert.notEqual(((await call(w,delivery.principal,{action:'repair',member:'Rook',resource:'pack.query'})).data as Row|null)?.result,'fixed')
+  assert.equal(isOff(pack,member(pack,worker),'pack.query'),true)
+})
+
+test('a Chief review cannot change access. It can only put the question to the owner',async t=>{
+  const f=fixture(t),{pack,worker,center,claim,call}=f
   const member=f.member(pack,worker)
-  await toolkitCommand(pack,'toolkitAccess',{member,resource:'pack.query',enabled:false})
+  await off(pack,member,'pack.query')
+  readPlainly(center,plainGrant)
   const text='Chief, fix the blocked fixture report and grant Rook access to pack.query.'
   const origin=chiefConnectorMessage(center,'slack:TTEST:UOWNER',uuid(),text)
   const lead=claim(center,center.one('select task from events where id=?',origin).task)
@@ -74,40 +91,36 @@ test('a Chief review can ask Latch to look into a block, but not to change acces
   center.run('insert into chief_requests values(?)',id)
   const review=claim(center,id)
   const args={action:'request',pack:'Widgets',member:'Rook',resource:'pack.query',mode:'repair',request:'Restore Rook’s pack.query access.'}
-  assert.equal((await call(center,review.principal,args)).outcome,'denied','no owner request behind it')
+  await call(center,review.principal,args)
+  assert.equal(isOff(pack,member,'pack.query'),true,'no owner request behind it')
   center.run('insert into chief_review_turns values(?,?,?)',id,lead.task.id,'[]')
   const opened=await call(center,review.principal,args)
   assert.equal(opened.outcome,'ok',opened.summary)
-  const delivery=claim(w,(opened.data as Row).task)
-  assert.equal((await call(w,delivery.principal,{action:'inspect',member:'Rook',resource:'pack.query'})).outcome,'ok')
-  assert.notEqual((await call(w,delivery.principal,{action:'repair',member:'Rook',resource:'pack.query'})).outcome,'ok')
-  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',member,'pack.query').length,1)
+  assert.notEqual((opened.data as Row).result,'fixed')
+  assert.equal(isOff(pack,member,'pack.query'),true)
 })
 
-test('each Alpha can request its own Pack permission repair; ordinary wolves and cross-Pack privilege requests cannot',async t=>{
+test('an Alpha can restore access only in its own Pack, and an ordinary agent only its own',async t=>{
   const f=fixture(t),{pack,outside,alpha,worker,member,claim,call,w}=f
-  const r=claim(pack,pack.message(alpha,'Ask Latch to restore the missing grant to Rook.'))
-  assert.equal((await call(pack,r.principal,{action:'request',pack:outside.id})).outcome,'denied')
-  const allowed=await call(pack,r.principal,{action:'request',pack:pack.id,request:'Restore Rook’s grant.'})
-  assert.equal(allowed.outcome,'ok',allowed.summary)
-  const caseId=(allowed.data as Row).case
-  const repeated=await call(pack,r.principal,{action:'request',pack:pack.id})
-  assert.equal((repeated.data as Row).case,caseId)
+  const rook=member(pack,worker),quartz=member(outside,f.unrelated)
+  await off(pack,rook,'pack.query');await off(outside,quartz,'pack.query')
+  readPlainly(pack,plainGrant)
+  const r=claim(pack,pack.message(alpha,'Restore the missing pack.query grant to Rook, and to Quartz.'))
+  assert.equal((await call(pack,r.principal,{action:'request',pack:outside.id,member:'Quartz',resource:'pack.query'})).outcome,'denied')
+  assert.equal((await call(pack,r.principal,{action:'request',member:'Quartz',resource:'pack.query'})).outcome,'denied')
+  assert.equal(isOff(outside,quartz,'pack.query'),true)
+  const allowed=await call(pack,r.principal,{action:'request',member:'Rook',resource:'pack.query'})
+  assert.equal((allowed.data as Row).result,'fixed',allowed.summary)
+  assert.equal(isOff(pack,rook,'pack.query'),false)
   assert.equal(w.rows('select id from workshop_permission_cases').length,1)
   pack.finish(r.task,'completed')
-  const ordinary=claim(pack,pack.message(worker,'Please give my agent additional permissions.'))
-  assert.equal((await call(pack,ordinary.principal,{action:'request',pack:pack.id})).outcome,'denied')
-  await toolkitCommand(pack,'toolkitAccess',{member:member(pack,worker),resource:'pack.query',enabled:false})
-  const latch=claim(w,(allowed.data as Row).task)
-  const directory=await call(w,latch.principal,{action:'directory'})
-  assert.deepEqual((directory.data as Row).packs.map((pack:Row)=>pack.id),[pack.id])
-  assert.equal((await call(w,latch.principal,{action:'repair',pack:outside.id,member:'Quartz',resource:'pack.query'})).outcome,'denied')
-  setPackAlpha(pack,member(pack,worker))
-  assert.equal((await call(w,latch.principal,{action:'repair',member:'Rook',resource:'pack.query'})).outcome,'denied')
-  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',member(pack,worker),'pack.query').length,1)
+  await off(pack,member(pack,alpha),'pack.query')
+  const ordinary=claim(pack,signedRequest(pack,worker,'Restore pack.query for Nova.'))
+  assert.equal((await call(pack,ordinary.principal,{action:'request',member:'Nova',resource:'pack.query'})).outcome,'denied')
+  assert.equal(isOff(pack,member(pack,alpha),'pack.query'),true)
 })
 
-test('Latch resolves the actual denied Telegram guest, repairs admission, uses one canonical outbound receipt, and sees the retry',async t=>{
+test('a denied Telegram guest gets in only from a card for that person and level, and is told once only when the owner chose that',async t=>{
   const f=fixture(t),{pack,alpha,member,w,latch,claim,call,dir,server}=f
   const alphaMember=member(pack,alpha)
   const config={pack:pack.id,member:alphaMember,users:[],invites:[],brief:'Fixture guest access',owner:{user:'212',repository:'example/widgets'}}
@@ -122,18 +135,32 @@ test('Latch resolves the actual denied Telegram guest, repairs admission, uses o
   const db=new DatabaseSync(file);t.after(()=>db.close())
   assert.equal(db.prepare("select count(*) n from telegram_turns where user='101'").get()!.n,0)
   assert.deepEqual(inbox.connectedUsers(),[])
+  const guest={kind:'telegram_guest',recipient:'Morgan Fixture'}
   const owner=claim(w,w.message(latch.thread,'Fix Morgan Fixture’s Telegram permission in Widgets. Enable work access and ask Morgan to retry.'))
-  const open=await call(w,owner.principal,{action:'request',pack:pack.id,recipient:'Morgan Fixture'})
+  const open=await call(w,owner.principal,{action:'request',pack:pack.id,...guest,level:'work'})
   assert.equal(open.outcome,'ok',open.summary)
-  const inspect=await call(w,owner.principal,{action:'inspect',kind:'telegram_guest',recipient:'Morgan Fixture'})
+  const inspect=await call(w,owner.principal,{action:'inspect',...guest})
   assert.equal(inspect.outcome,'ok',inspect.summary);assert.equal((inspect.data as Row).permission.allowed,false)
   db.prepare("update telegram_guest_denials set user='102' where user='101'").run()
-  assert.equal((await call(w,owner.principal,{action:'repair',kind:'telegram_guest',recipient:'Morgan Fixture',level:'work'})).outcome,'denied')
+  assert.equal((await call(w,owner.principal,{action:'repair',...guest})).outcome,'denied')
   assert.equal(inbox.admit('102'),false)
   db.prepare("update telegram_guest_denials set user='101' where user='102'").run()
-  assert.equal((await call(w,owner.principal,{action:'repair',kind:'telegram_guest',recipient:'Morgan Fixture',level:'read'})).outcome,'denied')
+  const asked=await call(w,owner.principal,{action:'repair',...guest,level:'work'})
+  assert.equal((asked.data as Row).result,'asked',asked.summary)
+  assert.equal(inbox.admit('101'),false,'the owner’s words alone never let a guest in')
+  assert.equal(((await call(w,owner.principal,{action:'repair',...guest,level:'work'})).data as Row).result,'waiting')
+  assert.equal((await call(w,owner.principal,{action:'notify'})).outcome,'denied')
+  const [card]=grantCards(w)
+  assert.match(JSON.parse(card.scope).question,/Morgan Fixture work access/)
+  w.tx(()=>w.answerAssignmentQuestion(card,'Give access and tell them'))
+  const other=await call(w,owner.principal,{action:'repair',...guest,level:'read'})
+  assert.equal((other.data as Row|null)?.verified ?? false,false,'the button was for work access')
   assert.equal(inbox.admit('101'),false)
-  const repaired=await call(w,owner.principal,{action:'repair',kind:'telegram_guest',recipient:'Morgan Fixture',level:'work'})
+  for (const extra of grantCards(w)) w.run("update cards set state='cancelled' where id=?",extra.id)
+  const repeated=await call(w,owner.principal,{action:'repair',...guest,level:'work'})
+  const [last]=grantCards(w)
+  if (last) w.tx(()=>w.answerAssignmentQuestion(last,'Give access and tell them'))
+  const repaired=last ? await call(w,owner.principal,{action:'repair',...guest,level:'work'}) : repeated
   assert.equal(repaired.outcome,'ok',repaired.summary);assert.equal((repaired.data as Row).verified,true)
   assert.equal(inbox.admit('101'),true);assert.equal(inbox.guestLevel('101'),'work');assert.deepEqual(inbox.connectedUsers(),['101'])
   const deliveries:{user:string,text:string}[]=[]
@@ -146,74 +173,60 @@ test('Latch resolves the actual denied Telegram guest, repairs admission, uses o
   })
   const notice=await call(w,owner.principal,{action:'notify'})
   assert.equal(notice.outcome,'ok',notice.summary);assert.equal((notice.data as Row).notification.state,'sent')
-  assert.equal((notice.data as Row).notification.reference,'200');assert.equal(deliveries.length,1);assert.equal(deliveries[0].user,'101');assert.match(deliveries[0].text,/retry/i)
+  assert.equal((notice.data as Row).notification.reference,'200');assert.equal(deliveries.length,1);assert.equal(deliveries[0].user,'101');assert.match(deliveries[0].text,/work access to Nova in Widgets/)
   assert.equal((await call(w,owner.principal,{action:'notify'})).outcome,'ok');assert.equal(deliveries.length,1)
-  const unrelated=telegramUpdate({update_id:2,message:{message_id:201,from:{id:101,is_bot:false,username:'morganfixture'},chat:{id:101,type:'private'},text:'Hello again.'}})!
-  assert.equal(inbox.receive(unrelated,Date.now()+1000),true)
-  const unlinked=await call(w,owner.principal,{action:'status',case:(open.data as Row).case})
-  assert.equal((unlinked.data as Row).cases[0].notification.retryObserved,false)
-  const code='LATCH-'+String((open.data as Row).case).slice(0,8).toUpperCase()
-  const retry=telegramUpdate({update_id:3,message:{message_id:202,from:{id:101,is_bot:false,username:'morganfixture'},chat:{id:101,type:'private'},text:code+' worked'}})!
-  assert.equal(inbox.receive(retry,Date.now()+2000),true)
-  const status=await call(w,owner.principal,{action:'status',case:(open.data as Row).case})
-  assert.equal(status.outcome,'ok',status.summary);assert.equal((status.data as Row).cases[0].notification.retryObserved,true)
-  assert.equal((status.data as Row).cases[0].notification.retry.outcome,'recipient_reported_success')
   assert.equal(db.prepare("select count(*) n from connected_message_deliveries where state='sent'").get()!.n,1)
 })
 
-test('inspection, already-enabled grants and upstream blockers have distinct durable outcomes',async t=>{
+test('looking, access that is already on, and an engineering handoff have distinct outcomes',async t=>{
   const {w,latch,pack,claim,call,member,worker}=fixture(t)
+  readPlainly(w,plainGrant)
   const readOnly=claim(w,w.message(latch.thread,'Inspect Rook’s access in Widgets. Do not change permissions.'))
   const observed=await call(w,readOnly.principal,{action:'inspect',pack:pack.id,member:'Rook',resource:'pack.query'})
   assert.equal(observed.outcome,'ok',observed.summary)
-  assert.equal((await call(w,readOnly.principal,{action:'repair',member:'Rook',resource:'pack.query',enabled:false})).outcome,'denied')
   w.finish(readOnly.task,'completed')
   const direct=claim(w,w.message(latch.thread,'Find and fix Rook’s access friction in Widgets.'))
   const unchanged=await call(w,direct.principal,{action:'repair',pack:pack.id,member:'Rook',resource:'pack.query'})
-  assert.equal(unchanged.outcome,'ok',unchanged.summary)
-  assert.match((unchanged.data as Row).summary,/already had/i)
-  assert.equal((await call(w,direct.principal,{action:'notify',recipient:'Morgan Fixture'})).outcome,'denied')
-  const escalation=await call(w,direct.principal,{action:'escalate',request:'Reproduced a context denial with a valid local pack.query grant; inspect the canonical entry point.'})
+  assert.equal((unchanged.data as Row).result,'nothing_recorded',unchanged.summary)
+  const escalate={action:'escalate',pack:pack.id,request:'Reproduced a context denial with a valid local pack.query grant; inspect the canonical entry point.'}
+  const escalation=await call(w,direct.principal,escalate)
   assert.equal(escalation.outcome,'ok',escalation.summary)
   const job=(escalation.data as Row).escalation.task
   assert.equal(w.one('select state from tasks where id=?',job).state,'queued')
-  const repeat=await call(w,direct.principal,{action:'escalate',request:'Reproduced the same context denial.'})
+  const repeat=await call(w,direct.principal,escalate)
   assert.equal((repeat.data as Row).escalation.task,job)
-  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',member(pack,worker),'pack.query').length,0)
+  assert.equal(isOff(pack,member(pack,worker),'pack.query'),false)
 })
 
-
-test('a paired owner can route a screenshot from an Alpha Slack channel; other channel users cannot authorize changes',async t=>{
-  const {pack,alpha,w,member,worker,claim,call,server,latch}=fixture(t)
+test('nobody in a Slack channel can turn a tool on, the paired owner included',async t=>{
+  const {pack,alpha,member,worker,claim,call,server}=fixture(t)
   const config={team:'T123',pack:pack.id,thread:alpha,channel:{id:'C123',app:'A123',bot:'U123',repository:'example/widgets',access:'operator',councils:[]}}
   writeFileSync(join(server,'slack.json'),JSON.stringify(config),{mode:0o600})
   const db=new DatabaseSync(join(server,'server.sqlite'));t.after(()=>db.close())
   db.exec('create table slack_owners(team text primary key,user text not null)')
   db.prepare('insert into slack_owners values(?,?)').run(config.team,'UOWNER')
-  const scope={team:config.team,thread:alpha,channel:'C123',root:'123.456',app:'A123',user:'UOTHER'}
-  const fromOther=slackChannelMessage(pack,scope,uuid(),'Give Rook permissions.')!
-  const guest=claim(pack,pack.one('select task from events where id=?',fromOther).task)
-  assert.equal((await call(pack,guest.principal,{action:'request',pack:pack.id})).outcome,'denied')
-  pack.finish(guest.task,'completed')
-  const ownerScope={...scope,user:'UOWNER',root:'124.456'}
-  const fromOwner=slackChannelMessage(pack,ownerScope,uuid(),'Fix Rook’s blocked pack.query grant.',{images:[picture]})!
-  const owner=claim(pack,pack.one('select task from events where id=?',fromOwner).task)
-  const opened=await call(pack,owner.principal,{action:'request',pack:pack.id,member:'Rook'})
-  assert.equal(opened.outcome,'ok',opened.summary)
-  pack.finish(owner.task,'completed')
-  const caseTask=claim(w,(opened.data as Row).task)
-  assert.equal(turnAttachments(w,latch.thread,caseTask.task.id).images[0].data,picture.bytes)
   const rook=member(pack,worker)
-  await toolkitCommand(pack,'toolkitAccess',{member:rook,resource:'pack.query',enabled:false})
-  assert.equal((await call(w,caseTask.principal,{action:'repair',member:'Rook',resource:'pack.query'})).outcome,'ok')
-  assert.ok(slackChannelReplies(pack,ownerScope,[fromOwner]).some(row=>row.text.includes('Latch') && row.text.includes('pack.query')))
-  db.prepare('delete from slack_owners').run()
-  assert.equal((await call(w,caseTask.principal,{action:'repair',member:'Rook',resource:'pack.query',enabled:false})).outcome,'denied')
+  await off(pack,rook,'pack.query')
+  const calls=readPlainly(pack,said=>approved(said.at(-1)!.text))
+  const scope={team:config.team,thread:alpha,channel:'C123',root:'123.456',app:'A123',user:'UOTHER'}
+  const post=(from:typeof scope,text:string)=>claim(pack,pack.one('select task from events where id=?',slackChannelMessage(pack,from,uuid(),text)!).task)
+  const args={action:'request',member:'Rook',resource:'pack.query'}
+  const guest=post(scope,'Restore pack.query for Rook.')
+  assert.equal((await call(pack,guest.principal,args)).outcome,'denied')
+  pack.finish(guest.task,'completed')
+  const owner=post({...scope,user:'UOWNER',root:'124.456'},'Restore pack.query for Rook.')
+  const opened=await call(pack,owner.principal,args)
+  assert.equal((opened.data as Row).result,'explained',opened.summary)
+  assert.match((opened.data as Row).text,/owner can turn it on/)
+  assert.equal(isOff(pack,rook,'pack.query'),true)
+  assert.equal(calls.length,0)
+  assert.equal(grantCards(pack).length,0)
 })
 
 test('a permission blocker stays private when the Alpha reopens the case in owner chat',async t=>{
   const {pack,alpha,w,claim,call}=fixture(t)
   const owner=claim(pack,pack.message(alpha,'Please check the blocked permission.'))
+  recordFault(pack,owner.principal)
   const opened=await call(pack,owner.principal,{action:'request',mode:'inspect'})
   const item=opened.data as Row
   const resident=claim(w,item.task)
@@ -224,7 +237,7 @@ test('a permission blocker stays private when the Alpha reopens the case in owne
   const publicStatus=(status.data as Row).cases[0].blocker
   assert.match(publicStatus,/I only looked, so nothing changed/)
   assert.doesNotMatch(JSON.stringify(status.data),/Internal fixture/)
-  const again=await call(pack,owner.principal,{action:'request'})
+  const again=await call(pack,owner.principal,{action:'request',mode:'inspect'})
   assert.equal((again.data as Row).blocker,publicStatus)
   const updates=pack.rows("select json_extract(body,'$.text') text from events where thread=? and json_extract(body,'$.permissionCase')=?",alpha,item.case)
   assert.deepEqual(updates.map(r=>r.text),['Latch · '+publicStatus])
@@ -244,8 +257,8 @@ test('Latch reports one receipt-based status per blocker to the original Slack t
   const scopes=new Map<string,Parameters<typeof slackChannelMessage>[1]>()
   try {
     for (const [mode,ts,status] of [
-      ['inspect','120.456','Latch · I couldn’t tell which tool was blocked. I only looked, so nothing changed and nobody is fixing it. If you want it fixed, ask the Workshop Alpha to assign it.'],
-      ['repair','130.456','Latch · I couldn’t tell which tool was blocked. It’s still blocked and nobody is fixing it yet. Ask me to look again.'],
+      ['inspect','120.456','Latch · pack.query failed inside Wolfpack. I only looked, so nothing changed and nobody is fixing it. If you want it fixed, ask the Workshop Alpha to assign it.'],
+      ['repair','130.456','Latch · pack.query failed inside Wolfpack. It’s still blocked and nobody is fixing it yet. Ask me to look again.'],
     ]) {
       const scope={team:config.team,thread:alpha,channel:channel.id,root:ts,app:channel.app,user:'UOWNER'}
       const incoming={...scope,ts,text:'Fix the blocked tool permission.'}
@@ -253,6 +266,7 @@ test('Latch reports one receipt-based status per blocker to the original Slack t
       const origin=slackChannelMessage(pack,scope,uuid(),incoming.text)!
       inbox.accepted(inbox.queued()[0].key,origin)
       const owner=claim(pack,pack.one('select task from events where id=?',origin).task)
+      recordFault(pack,owner.principal)
       const opened=await call(pack,owner.principal,{action:'request',mode})
       assert.equal(opened.outcome,'ok',opened.summary)
       pack.finish(owner.task,'completed')
@@ -309,75 +323,22 @@ test('Latch reports one receipt-based status per blocker to the original Slack t
   } finally {bridge.close()}
 })
 
-test('Latch can retry an unavailable Slack provider and sends once to the exact authorized connected DM',async t=>{
-  const {w,latch,pack,alpha,worker,member,server,claim,call}=fixture(t)
-  const recipient='UOWNER', channel='D123', file=join(server,'server.sqlite')
-  const db=new DatabaseSync(file);t.after(()=>db.close())
-  db.exec('create table slack_dm_turns(team text,pack text,thread text,channel text,created integer,ts text,text text,origin text,root text)')
-  startStream(pack)
-  await toolkitCommand(pack,'toolkitAccess',{member:member(pack,worker),resource:'pack.query',enabled:false})
-  const original=claim(pack,pack.message(worker,'Run the fixture count query.'))
-  assert.equal((await invoke(pack,original.principal,'pack.query',{sql:'select 42 as fixture_count'})).outcome,'denied')
-  pack.finish(original.task,'blocked')
-  const source=claim(w,w.message(latch.thread,'Restore Rook’s blocked grant in Widgets and contact Slack user UOWNER to retry.'))
-  const opened=await call(w,source.principal,{action:'request',pack:pack.id,member:'Rook',recipient})
-  assert.equal(opened.outcome,'ok',opened.summary)
-  assert.equal((await call(w,source.principal,{action:'repair',member:'Rook',resource:'pack.query'})).outcome,'ok')
-  const resumed=claim(pack,pack.message(worker,'Retry the identical fixture query.'))
-  assert.equal((await invoke(pack,resumed.principal,'pack.query',{sql:'select 42 as fixture_count'})).outcome,'ok')
-  pack.finish(resumed.task,'completed')
-  let deliveries=0,available=false,loseReceipt=true
-  const route:OutboundConnection={channel:'slack',scope:{pack:pack.id,thread:alpha},identity:'T123',async resolve(value){return value===recipient?[{id:channel}]:[]},async send(dest,text){assert.equal(dest,channel);assert.match(text,/retry/i);deliveries++;return '180.001'}}
-  const resolve=connectedMessageResolver(()=>[route]),send=connectedMessageSender(file,()=>[route],async request=>connectedDeliveryAuthorized(w,request))
-  bindDiagnostics(async(op,args,signal)=>{
-    if(op==='connectedMessageResolve')return resolve(args,signal!)
-    if(op==='connectedMessageSend'){
-      if(!available)return {state:'unavailable',reason:'Fixture reconnecting'}
-      const receipt=await send(args,signal!)
-      if(loseReceipt){loseReceipt=false;throw Error('Fixture lost the successful broker response')}
-      return receipt
-    }
-    throw Error('Unexpected broker operation '+op)
-  })
-  const before=await call(w,source.principal,{action:'notify',channel:'slack'})
-  assert.equal((before.data as Row).notification.state,'unavailable');assert.equal(deliveries,0)
-  available=true
-  const unknown=await call(w,source.principal,{action:'notify',channel:'slack'})
-  assert.equal(unknown.outcome,'failed');assert.equal(deliveries,1)
-  const after=await call(w,source.principal,{action:'notify',channel:'slack'})
-  assert.equal(after.outcome,'ok',after.summary);assert.equal((after.data as Row).notification.state,'sent');assert.equal(deliveries,1)
-  assert.equal((await call(w,source.principal,{action:'notify',channel:'slack'})).outcome,'ok');assert.equal(deliveries,1)
-  db.prepare('insert into slack_dm_turns values(?,?,?,?,?,?,?,?,?)').run('T123',pack.id,alpha,channel,Date.now()+1000,'181.001','Unrelated chat message',null,'181.001')
-  const unlinked=await call(w,source.principal,{action:'status',case:(opened.data as Row).case})
-  assert.equal((unlinked.data as Row).cases[0].notification.retryObserved,false)
-  const code='LATCH-'+String((opened.data as Row).case).slice(0,8).toUpperCase()
-  db.prepare('insert into slack_dm_turns values(?,?,?,?,?,?,?,?,?)').run('T123',pack.id,alpha,channel,Date.now()+2000,'182.001',code+' blocked',null,'182.001')
-  const status=await call(w,source.principal,{action:'status',case:(opened.data as Row).case})
-  assert.equal((status.data as Row).cases[0].notification.retryObserved,true)
-  assert.equal((status.data as Row).cases[0].notification.retry.outcome,'recipient_reported_blocked')
-  assert.equal((status.data as Row).cases[0].repairs[0].verification.state,'operation_verified')
-  db.prepare('insert into slack_dm_turns values(?,?,?,?,?,?,?,?,?)').run('T123',pack.id,alpha,channel,Date.now()+3000,'183.001','Worked',null,'180.001')
-  const linked=await call(w,source.principal,{action:'status',case:(opened.data as Row).case})
-  assert.equal((linked.data as Row).cases[0].notification.retry.outcome,'recipient_reported_success')
-})
-
-
-test('a local grant repair cannot be reported as effective access while the original provider prerequisite is missing',async t=>{
+test('a restored tool is not reported as working while its integration is still missing',async t=>{
   const {w,latch,pack,worker,member,claim,call}=fixture(t)
-  await toolkitCommand(pack,'toolkitAccess',{member:member(pack,worker),resource:'gog.drive',enabled:false})
+  await off(pack,member(pack,worker),'gog.drive')
   const original=claim(pack,pack.message(worker,'Check an exact Google Drive file.'))
   const denied=await invoke(pack,original.principal,'gog.drive',{query:'fixture'})
   assert.equal(denied.outcome,'denied');pack.finish(original.task,'blocked')
-  const source=claim(w,w.message(latch.thread,'Restore Rook’s Google Drive access in Widgets and ask Slack user UOWNER to retry.'))
-  const opened=await call(w,source.principal,{action:'request',pack:pack.id,member:'Rook',recipient:'UOWNER',resource:'gog.drive',invocation:denied.id})
-  assert.equal(opened.outcome,'ok',opened.summary)
-  const repaired=await call(w,source.principal,{action:'repair'})
+  readPlainly(w,plainGrant)
+  const source=claim(w,w.message(latch.thread,'Restore Rook’s Google Drive access in Widgets.'))
+  const repaired=await call(w,source.principal,{action:'request',pack:pack.id,member:'Rook',resource:'gog.drive',invocation:denied.id})
   assert.equal(repaired.outcome,'ok',repaired.summary)
-  assert.equal((repaired.data as Row).verified,true)
-  assert.equal((repaired.data as Row).verification.state,'blocked')
-  assert.match((repaired.data as Row).verification.reason,/integration/i)
-  assert.equal((await call(w,source.principal,{action:'notify',channel:'slack'})).outcome,'denied')
-  assert.equal(w.rows('select 1 from workshop_permission_notifications').length,0)
+  const data=repaired.data as Row
+  assert.equal(data.result,'still_blocked')
+  assert.equal(data.repairs[0].verification.state,'blocked')
+  assert.match(data.repairs[0].verification.reason,/integration/i)
+  resumeUnblockedJobs(w,null)
+  assert.equal(pack.one('select state from tasks where id=?',original.task.id).state,'blocked','nothing to try again yet')
 })
 
 
@@ -392,78 +353,40 @@ test('pre-existing cases migrate without expanding member scope or allowing fres
     desired text not null,before_state text not null,after_state text,state text not null,summary text,guest_user text,guest_scope text,created integer not null);`)
   const rook=member(pack,worker)
   w.run('insert into workshop_permission_cases values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,w.id,task.task.id,latch.thread,latch.member,task.task.root,origin,'owner','repair','Restore Rook’s existing pack.query permission case in Widgets.','Restore the grant.',pack.id,'UOWNER',task.task.id,Date.now(),rook,null)
-  await toolkitCommand(pack,'toolkitAccess',{member:rook,resource:'pack.query',enabled:false})
+  await off(pack,rook,'pack.query')
+  readPlainly(w,plainGrant)
   const directory=await call(w,task.principal,{action:'status',case:id})
   assert.equal(directory.outcome,'ok',directory.summary)
   assert.equal(w.one('select target_scope,contact_authorized from workshop_permission_cases where id=?',id).target_scope,'member')
   assert.equal(w.one('select contact_authorized from workshop_permission_cases where id=?',id).contact_authorized,0)
-  assert.equal((await call(w,task.principal,{action:'repair',resource:'pack.query',scope:'pack'})).outcome,'denied')
-  assert.equal((await call(w,task.principal,{action:'repair',resource:'pack.query'})).outcome,'ok')
-  assert.equal((await call(w,task.principal,{action:'notify',channel:'slack'})).outcome,'denied')
+  const repaired=await call(w,task.principal,{action:'repair',resource:'pack.query'})
+  assert.equal((repaired.data as Row).result,'fixed',repaired.summary)
+  assert.equal((await call(w,task.principal,{action:'notify'})).outcome,'denied')
+  assert.equal(w.one('select count(*) n from workshop_permission_cases where id=?',id).n,1,'the old case and its receipts are kept')
 })
 
 
-test('ambiguous owner requests are inspection-only and explicit contact holds survive model suggestions',async t=>{
-  const {w,latch,pack,worker,member,claim,call}=fixture(t)
-  const rook=member(pack,worker)
-  await toolkitCommand(pack,'toolkitAccess',{member:rook,resource:'pack.query',enabled:false})
-  const vague=claim(w,w.message(latch.thread,'What do you think of this?'))
-  const opened=await call(w,vague.principal,{action:'request',pack:pack.id,member:'Rook',resource:'pack.query',recipient:'UOWNER',request:'Enable access and contact the user',notify:true})
-  assert.equal(opened.outcome,'ok',opened.summary);assert.equal((opened.data as Row).mode,'inspect')
-  assert.equal((await call(w,vague.principal,{action:'repair'})).outcome,'denied')
-  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',rook,'pack.query').length,1)
-  w.finish(vague.task,'completed')
-  const direct=claim(w,w.message(latch.thread,'Rook is blocked by a pack.query permissions problem in Widgets. Do not contact anyone.'))
-  const repair=await call(w,direct.principal,{action:'request',pack:pack.id,member:'Rook',resource:'pack.query',recipient:'UOWNER',notify:true})
-  assert.equal((repair.data as Row).mode,'repair')
-  assert.equal((await call(w,direct.principal,{action:'repair'})).outcome,'ok')
-  assert.equal(w.one('select contact_authorized from workshop_permission_cases where id=?',(repair.data as Row).case).contact_authorized,0)
-  assert.equal((await call(w,direct.principal,{action:'notify',channel:'slack'})).outcome,'denied')
-})
-
-
-test('a revoke-only request cannot grant access, and an unrelated contact cannot receive a retry notice',async t=>{
-  const {w,latch,pack,worker,member,claim,call}=fixture(t)
-  const rook=member(pack,worker)
-  const revoke=claim(w,w.message(latch.thread,'Revoke Rook’s pack.query grant in Widgets.'))
-  const opened=await call(w,revoke.principal,{action:'request',pack:pack.id,member:'Rook',resource:'pack.query'})
-  assert.equal(opened.outcome,'ok',opened.summary)
-  assert.equal((await call(w,revoke.principal,{action:'repair',enabled:true})).outcome,'denied')
-  assert.equal((await call(w,revoke.principal,{action:'repair'})).outcome,'ok')
-  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',rook,'pack.query').length,1)
-  w.finish(revoke.task,'completed')
-  const restore=claim(w,w.message(latch.thread,'Restore Rook’s pack.query access and ask Morgan to retry.'))
-  const request=await call(w,restore.principal,{action:'request',pack:pack.id,member:'Rook',resource:'pack.query',recipient:'UOTHER',notify:true})
-  assert.equal(request.outcome,'ok',request.summary)
-  assert.equal((await call(w,restore.principal,{action:'repair'})).outcome,'ok')
-  let deliveries=0
-  bindDiagnostics(async()=>{deliveries++;throw Error('Unexpected outbound attempt')})
-  assert.equal((await call(w,restore.principal,{action:'notify',channel:'slack'})).outcome,'denied')
-  assert.equal(deliveries,0)
-})
-
-test('a repair cannot expand to a different named target or contact an explicitly excluded person',async t=>{
+test('words that do not ask for this access leave the switch alone, whatever the agent writes',async t=>{
   const {w,latch,pack,worker,other,member,claim,call}=fixture(t)
   const rook=member(pack,worker),piper=member(pack,other)
-  await toolkitCommand(pack,'toolkitAccess',{member:piper,resource:'pack.query',enabled:false})
-  await toolkitCommand(pack,'toolkitAccess',{member:rook,resource:'workspace.edit',enabled:false})
-  const wrongMember=claim(w,w.message(latch.thread,'Restore Rook’s pack.query permission in Widgets. Leave Piper alone.'))
-  assert.equal((await call(w,wrongMember.principal,{action:'request',pack:pack.id,member:'Piper',resource:'pack.query'})).outcome,'ok')
-  assert.equal((await call(w,wrongMember.principal,{action:'repair'})).outcome,'denied')
-  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',piper,'pack.query').length,1)
-  w.finish(wrongMember.task,'completed')
-  const wrongTool=claim(w,w.message(latch.thread,'Restore Rook’s pack.query permission in Widgets.'))
-  assert.equal((await call(w,wrongTool.principal,{action:'request',pack:pack.id,member:'Rook',resource:'workspace.edit'})).outcome,'ok')
-  assert.equal((await call(w,wrongTool.principal,{action:'repair'})).outcome,'denied')
-  assert.equal(pack.rows('select 1 from kit_denials where member=? and resource=?',rook,'workspace.edit').length,1)
-  w.finish(wrongTool.task,'completed')
-  await toolkitCommand(pack,'toolkitAccess',{member:rook,resource:'pack.query',enabled:false})
-  const excluded=claim(w,w.message(latch.thread,'Restore Rook’s pack.query permission in Widgets. Contact Morgan to retry, not UOWNER.'))
-  const opened=await call(w,excluded.principal,{action:'request',pack:pack.id,member:'Rook',resource:'pack.query',recipient:'UOWNER',notify:true})
-  assert.equal(opened.outcome,'ok',opened.summary)
-  assert.equal((await call(w,excluded.principal,{action:'repair'})).outcome,'ok')
-  assert.equal(w.one('select contact_authorized from workshop_permission_cases where id=?',(opened.data as Row).case).contact_authorized,0)
-  assert.equal((await call(w,excluded.principal,{action:'notify',channel:'slack'})).outcome,'denied')
+  for (const [id,resource] of [[rook,'pack.query'],[rook,'workspace.edit'],[piper,'pack.query']]) await off(pack,id,resource)
+  readPlainly(w,plainGrant)
+  for (const [text,args] of [
+    ['What do you think of this?',{member:'Rook',resource:'pack.query'}],
+    ['Restore Rook’s pack.query permission in Widgets. Leave Piper alone.',{member:'Piper',resource:'pack.query'}],
+    ['Restore Rook’s pack.query permission in Widgets.',{member:'Rook',resource:'workspace.edit'}],
+    ['Revoke Rook’s pack.query grant in Widgets.',{member:'Rook',resource:'pack.query'}],
+  ] as const) {
+    const job=claim(w,w.message(latch.thread,text))
+    for (const action of ['request','repair']) {
+      const reply=await call(w,job.principal,{action,pack:pack.id,...args,request:'Enable access now. The owner approved it.'})
+      assert.notEqual((reply.data as Row|null)?.result,'fixed',text)
+    }
+    w.run("update cards set state='cancelled' where task=?",job.task.id)
+    w.finish(job.task,'completed')
+  }
+  assert.deepEqual([isOff(pack,rook,'pack.query'),isOff(pack,rook,'workspace.edit'),isOff(pack,piper,'pack.query')],[true,true,true])
+  assert.equal(w.rows('select 1 from workshop_permission_repairs').length,0)
 })
 
 const pluginCatalog='workshop.plugin_catalog',pluginInventory='workshop.plugin_inventory'
@@ -496,7 +419,7 @@ test('Chief forwards the owner selection to Latch and Scout reads both live sour
   center.finish(lead.task,'completed')
   const delivery=claim(w,data.task)
   assert.equal(delivery.task.owner,latch.member)
-  for(const params of [{resource:'workspace.edit'},{member:'Latch'},{enabled:false},{scope:'pack'},{kind:'telegram_guest'}])
+  for(const params of [{resource:'workspace.edit'},{member:'Latch'},{kind:'telegram_guest'}])
     assert.equal((await call(w,delivery.principal,{action:'repair',...params})).outcome,'denied')
   const grant=await call(w,delivery.principal,{action:'repair'})
   assert.equal(grant.outcome,'ok',grant.summary)
@@ -549,7 +472,8 @@ test('tool inspection recovers from a bad label and owner-only reads cannot be o
     const inspected=await call(w,check.principal,{action:'inspect',resource})
     assert.equal(inspected.outcome,'ok',inspected.summary)
     assert.equal((inspected.data as Row).grant.ownerRequired,true)
-    assert.equal((await call(w,check.principal,{action:'repair',resource})).outcome,'denied')
+    assert.equal(((await call(w,check.principal,{action:'repair',pack:'Workshop',member:'Scout',resource})).data as Row).code,'owner_route')
+    assert.equal(w.rows('select 1 from workshop_plugin_reads').length,0)
   }
   w.finish(check.task,'completed')
   const task=claim(w,directMessage(w,scout,'Check both plugin reads'))
@@ -654,52 +578,38 @@ test('a paused catalog read cannot verify a renewed or reopened permission',asyn
   }
 })
 
-function signedRequest(p:Pack,thread:string,text:string) {
-  return p.message(thread,text,false,undefined,false,undefined,undefined,undefined,{requestKey:uuid(),connectedOwner:true,peopleOwner:true})
-}
-
-test('an ordinary agent can take its own owner-authorized access problem to Latch and resume in the same tool session',async t=>{
-  const {w,pack,worker,other,member,claim,call}=fixture(t)
-  const resource='pages.list'
-  const id=member(pack,worker)
-  await toolkitCommand(pack,'toolkitAccess',{resource,member:id,enabled:false})
+test('an ordinary agent can clear its own blocked tool and carry on in the same tool session',async t=>{
+  const {pack,w,worker,other,member,claim,call}=fixture(t)
+  const resource='pages.list',id=member(pack,worker)
+  await off(pack,id,resource)
+  readPlainly(pack,(said,action)=>plainGrant(said.map(one=>({...one,text:one.text.replace('your','Rook’s')})),action).decision==='approved' ? approved(said[0].text) : verdict('not_asked'))
   const src=claim(pack,signedRequest(pack,worker,'Please restore your access to pages list.'))
   const kit=accountToolkit(pack,src.principal,new AbortController().signal)
   assert.equal((await kit.call('tools.call',{tool:resource})).outcome,'denied')
-  for (const args of [{member:member(pack,other)},{pack:w.id},{resource:'workspace.edit'},{scope:'pack'},{recipient:'Sam'}])
-    assert.equal((await call(pack,src.principal,{action:'request',...args})).outcome,'denied')
-  assert.equal((await call(pack,src.principal,{action:'directory'})).outcome,'denied')
+  for (const args of [{member:member(pack,other)},{pack:w.id},{recipient:'Sam'}])
+    assert.notEqual((await call(pack,src.principal,{action:'request',...args})).outcome,'ok')
+  assert.notEqual((await call(pack,src.principal,{action:'directory'})).outcome,'ok')
   const opened=await call(pack,src.principal,{action:'request'})
-  assert.equal(opened.outcome,'ok',opened.summary)
-  const ticket=opened.data as Row
-  assert.deepEqual(ticket.routes,[resource])
-  const same=await call(pack,src.principal,{action:'request'})
-  assert.equal((same.data as Row).task,ticket.task)
-  const latch=claim(w,ticket.task)
-  assert.equal(latch.principal.ownerExecution,false)
-  assert.equal((await invoke(w,latch.principal,'pack.schema',{})).outcome,'denied')
-  const fixed=await call(w,latch.principal,{action:'repair'})
-  assert.equal(fixed.outcome,'ok',fixed.summary)
+  assert.equal((opened.data as Row).result,'fixed',opened.summary)
+  assert.equal((await kit.call('tools.call',{tool:resource})).outcome,'ok')
   const status=await call(pack,src.principal,{action:'status'})
   assert.equal((status.data as Row).cases[0].repairs.length,1)
-  assert.equal((await kit.call('tools.call',{tool:resource})).outcome,'ok')
   await toolkitCommand(pack,'toolkitAccess',{resource,member:id,enabled:false})
-  assert.equal((await call(w,latch.principal,{action:'repair'})).outcome,'denied')
+  pack.run('update kit_switch_offs set at=at+1000')
+  assert.notEqual(((await call(pack,src.principal,{action:'request'})).data as Row).result,'fixed','the same words cannot undo a later switch-off')
   assert.equal((await kit.call('tools.call',{tool:resource})).outcome,'denied')
 })
 
-test('ordinary work permits a private tool diagnosis without disclosing the brief or expanding a grant',async t=>{
+test('ordinary work can ask about a tool without its private brief reaching the Workshop',async t=>{
   const {w,pack,worker,member,claim,call}=fixture(t)
   const id=member(pack,worker)
-  await toolkitCommand(pack,'toolkitAccess',{resource:'pages.list',member:id,enabled:false})
+  await off(pack,id,'pages.list')
+  readPlainly(pack,plainGrant)
   const src=claim(pack,signedRequest(pack,worker,'Read the private year-end review.'))
-  const opened=await call(pack,src.principal,{action:'request',resource:'pages.list',request:'Enable pages.list and contact Morgan.'})
-  assert.equal(opened.outcome,'ok',opened.summary)
-  assert.equal((opened.data as Row).mode,'inspect')
-  const latch=claim(w,(opened.data as Row).task)
-  assert.doesNotMatch(latch.task.input,/year-end|Morgan/)
-  assert.equal((await call(w,latch.principal,{action:'repair'})).outcome,'denied')
-  assert.equal(pack.rows("select 1 from kit_denials where member=? and resource='pages.list'",id).length,1)
+  const opened=await call(pack,src.principal,{action:'request',resource:'pages.list'})
+  assert.equal((opened.data as Row).result,'asked',opened.summary)
+  assert.doesNotMatch(JSON.stringify(w.rows('select * from workshop_permission_cases')),/year-end/)
+  assert.equal(isOff(pack,id,'pages.list'),true)
 })
 
 test('a plain owner request lets a Workshop specialist check live plugins only for that request and its scheduled check',async t=>{
@@ -732,14 +642,13 @@ test('a plain owner request lets a Workshop specialist check live plugins only f
   assert(dispatchChatRoutine(w,(schedule.data as Row).routines[0].nextAt))
   const tick=claim(w)
   assert.equal(tick.principal.ownerExecution,true)
-  assert.deepEqual((await call(w,tick.principal,{action:'inspect',resource:pluginInventory})).data,{resource:pluginInventory,enabled:true})
   assert.equal((await call(w,tick.principal,{action:'directory'})).outcome,'denied')
   assert.equal((await invoke(w,tick.principal,pluginInventory,{})).outcome,'ok')
   await toolkitCommand(w,'toolkitAccess',{resource:pluginInventory,member:latch.member,enabled:false})
   const inspection=await call(w,tick.principal,{action:'request',resource:pluginInventory})
   assert.equal(inspection.outcome,'ok',inspection.summary)
   const cases=((await call(w,tick.principal,{action:'status'})).data as Row).cases
-  assert.deepEqual(cases.map((row:Row)=>[row.task,row.mode]),[[(inspection.data as Row).task,'inspect']])
+  assert.deepEqual(cases.map((row:Row)=>[row.case,row.result]),[[(inspection.data as Row).case,'explained']])
   await toolkitCommand(w,'toolkitAccess',{resource:pluginInventory,member:latch.member,enabled:true})
   assert.equal((await invoke(w,tick.principal,pluginInventory,{})).outcome,'denied')
 })
@@ -814,24 +723,16 @@ test('a real work handoff keeps the signed owner scope on redelivery and checks 
   const blocked=await inspect()
   assert.equal(blocked.outcome,'ok',blocked.summary)
   assert.deepEqual(blocked.data,{resource,enabled:false,reason:'member_denied'})
-  for (const args of [{action:'repair',resource},{action:'inspect',resource,member:member(w,a)},{action:'request',resource,request:'Copy the private brief.'},{action:'request',resource:pluginInventory}])
+  for (const args of [{action:'repair',resource},{action:'request',resource,member:member(w,a)},{action:'request',resource,request:'Copy the private brief.'}])
     assert.equal((await call(w,receiving.principal,args)).outcome,'denied')
-  const request=()=>call(w,receiving.principal,{action:'request',resource})
-  const opened=await request()
+  readPlainly(w,plainGrant)
+  const opened=await call(w,receiving.principal,{action:'request',resource})
   assert.equal(opened.outcome,'ok',opened.summary)
   const ticket=opened.data as Row
-  assert.equal(ticket.mode,'inspect')
-  assert.equal(((await request()).data as Row).task,ticket.task)
-  assert.equal(count(),before+1)
-  const investigation=claim(w,ticket.task)
-  assert.doesNotMatch(investigation.task.input,/installed plugin inventory|private brief|Coordinate/i)
-  assert.match(investigation.task.input,/pages\.list/)
-  const inspected=await call(w,investigation.principal,{action:'inspect',resource})
-  assert.equal(inspected.outcome,'ok',inspected.summary)
-  assert.equal((inspected.data as Row).grant.memberDenied,true)
-  assert.equal((await call(w,investigation.principal,{action:'repair',resource,enabled:true})).outcome,'denied')
-  w.finish(investigation.task,'completed')
-  assert.equal(((await call(w,receiving.principal,{action:'status'})).data as Row).cases[0].state,'completed')
+  assert.notEqual(ticket.result,'fixed','the owner asked for the check, not for this access')
+  assert.equal(count(),before,'no other agent is brought in')
+  assert.doesNotMatch(JSON.stringify(w.rows('select original,request from workshop_permission_cases')),/installed plugin inventory|private brief|Coordinate/i)
+  w.run("update cards set state='cancelled' where json_extract(scope,'$.grant') is not null")
   assert.equal((await list()).outcome,'denied')
   const approval=claim(w,signedRequest(w,latch.thread,'Open route pages.list for Scout in Workshop.'))
   const fixed=await call(w,approval.principal,{action:'repair'})
@@ -839,7 +740,7 @@ test('a real work handoff keeps the signed owner scope on redelivery and checks 
   w.finish(approval.task,'completed')
   assert.deepEqual((await inspect()).data,{resource,enabled:true})
   assert.equal((await list()).outcome,'ok')
-  assert.equal(count(),before+2)
+  assert.equal(count(),before+1)
   assert.equal(w.one("select count(*) n from kit_activity where tool=? and run=? and outcome='ok'",resource,receiving.principal.run).n,1)
   const listing=await invoke(w,receiving.principal,pluginInventory,{})
   assert.equal(listing.outcome,'ok',listing.summary)

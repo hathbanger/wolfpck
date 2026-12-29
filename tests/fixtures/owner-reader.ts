@@ -43,6 +43,19 @@ export function plainReading(said: readonly OwnerSaid[], action: ProposedAction)
   return result
 }
 
+// The same for turning a tool on. It knows plain requests that name the agent, and the tool when they name any tool.
+export function plainGrant(said: readonly OwnerSaid[], action: ProposedAction): Verdict {
+  let result = verdict('not_asked')
+  for (const { text, limitsOnly } of said) {
+    const tools: string[] = text.match(/\b[a-z]+\.[a-z_]+\b/g) ?? []
+    if (/\b(?:do not|don['’]t|leave|revoke|stop)\b/i.test(text) && !/contact/i.test(text)) result = verdict('held', text)
+    else if (limitsOnly || !text.includes(String(action.facts.agent))) continue
+    else if (tools.length && !tools.includes(String(action.facts.tool))) continue
+    else if (/\b(?:restore|fix|grant|turn on)\b/i.test(text)) result = approved(text)
+  }
+  return result
+}
+
 /** Counts the readings, so a test can show when the model is asked again. */
 export function readPlainly(p: Pack, read: (...args: Parameters<Read>) => Verdict | Promise<Verdict> = plainReading) {
   const calls: { said: readonly OwnerSaid[]; action: ProposedAction }[] = []

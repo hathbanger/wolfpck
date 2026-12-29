@@ -4,7 +4,8 @@ import { invoke, toolkitCommand } from '../runtime/toolkit/host.ts'
 import { resumeUnblockedJobs } from '../runtime/workshop/permissions-cases.ts'
 import { buildInfo } from '../runtime/version.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
-import { fixture } from './fixtures/workshop-permissions.ts'
+import { plainGrant, readPlainly } from './fixtures/owner-reader.ts'
+import { fixture, recordFault } from './fixtures/workshop-permissions.ts'
 
 const diagnostic = 'private-diagnostic-marker from the operator log'
 
@@ -20,21 +21,15 @@ async function blocked(
 ) {
   const f = fixture(t),
     { pack, worker, alpha, w, claim, call, request } = f
-  const member = f.member(pack, worker)
-  await toolkitCommand(pack, 'toolkitAccess', { member, resource: 'pack.query', enabled: false })
   if (earlierTask) {
     const other = claim(pack, pack.message(worker, 'Check 7 other fixture records.'))
-    const denied = await invoke(pack, other.principal, 'pack.query', { sql: 'select 7 as fixture_count' })
-    assert.equal(denied.outcome, 'denied')
+    recordFault(pack, other.principal)
     pack.finish(other.task, 'completed')
   }
   const affected = claim(pack, pack.message(worker, 'Check 42 fixture records.'))
-  assert.equal(
-    (await invoke(pack, affected.principal, 'pack.query', { sql: 'select 42 as fixture_count' })).outcome,
-    'denied',
-  )
+  recordFault(pack, affected.principal)
   if (finishAffected) pack.finish(affected.task, 'completed')
-  const { data, src } = await request(pack, alpha, 'Ask Latch to restore the missing grant to Rook.', {
+  const { data, src } = await request(pack, alpha, 'Something is wrong with Rook’s query tool.', {
     pack: pack.id,
     ...params,
   })
@@ -58,7 +53,7 @@ async function blocked(
 }
 
 const expected =
-  'Latch · pack.query is turned off for Rook. The job is still running. It’s still blocked and nobody is fixing it yet. Ask me to look again.'
+  'Latch · pack.query failed inside Wolfpack. The job is still running. It’s still blocked and nobody is fixing it yet. Ask me to look again.'
 
 test('a blocked permission case says what is wrong and who has it', async (t) => {
   assert.equal(await blocked(t, { member: 'Rook', resource: 'pack.query' }), expected)
@@ -67,52 +62,42 @@ test('a blocked permission case says what is wrong and who has it', async (t) =>
 test('an inspection-only block says nobody is fixing it', async (t) => {
   assert.equal(
     await blocked(t, { member: 'Rook', resource: 'pack.query', mode: 'inspect' }, { finishAffected: true }),
-    'Latch · pack.query is turned off for Rook. I only looked, so nothing changed and nobody is fixing it. If you want it fixed, ask the Workshop Alpha to assign it.',
+    'Latch · pack.query failed inside Wolfpack. I only looked, so nothing changed and nobody is fixing it. If you want it fixed, ask the Workshop Alpha to assign it.',
   )
 })
 
-test('a case opened without an operation uses the one Latch names on its report', async (t) => {
-  assert.equal(await blocked(t, {}, { report: { member: 'Rook', resource: 'pack.query' } }), expected)
+test('the same fault in two tasks names the progress of the newest one, which the case is about', async (t) => {
+  assert.equal(await blocked(t, { member: 'Rook', resource: 'pack.query' }, { earlierTask: true }), expected)
 })
 
-test('the same denial in two tasks does not pick one of them for progress', async (t) => {
+test('an engineering handoff names the block and whose job will be tried again, and posts once', async (t) => {
   assert.equal(
-    await blocked(t, { member: 'Rook', resource: 'pack.query' }, { earlierTask: true }),
-    expected.replace(' The job is still running.', ''),
+    await blocked(
+      t,
+      { member: 'Rook' },
+      { report: { action: 'escalate', member: 'Rook', resource: 'pack.query' }, thenReport: true },
+    ),
+    'Latch · pack.query failed inside Wolfpack. The job is still running. I’ve passed it to Workshop engineering. Rook hasn’t tried again yet. It will, once, after they finish and Wolfpack updates. You don’t need to do anything.',
   )
 })
 
-test('a missing or unknown operation is reported as not recorded', async (t) => {
-  const unknown = /^Latch \u00b7 I couldn’t tell which tool was blocked\. It’s still blocked/
-  assert.match(await blocked(t, {}), unknown)
-  assert.match(await blocked(t, {}, { report: { member: 'Rook', resource: 'private made-up text' } }), unknown)
-})
-
-test('an engineering handoff names the block, promises no retry for someone else’s job and posts once', async (t) => {
-  assert.equal(
-    await blocked(t, {}, { report: { action: 'escalate', member: 'Rook', resource: 'pack.query' }, thenReport: true }),
-    'Latch · pack.query is turned off for Rook. The job is still running. I’ve passed it to Workshop engineering. Nothing will retry by itself, so ask again once they’ve fixed it.',
-  )
-})
-
-// Nova's own job is refused, so she asks Latch about it.
-async function ownBlock(t: TestContext) {
+// Nova's own job is refused, so she asks about it. A fault goes to Latch. A switched-off tool is turned back on.
+async function ownBlock(t: TestContext, fault = false) {
   const f = fixture(t),
     { pack, alpha, w, claim, call } = f
   const member = f.member(pack, alpha)
-  await toolkitCommand(pack, 'toolkitAccess', { member, resource: 'pack.query', enabled: false })
-  const job = claim(pack, pack.message(alpha, 'Check 42 fixture records.'))
-  const refused = await invoke(pack, job.principal, 'pack.query', { sql: 'select 42 as fixture_count' })
-  assert.equal(refused.outcome, 'denied')
-  const opened = await call(pack, job.principal, {
-    action: 'request',
-    pack: pack.id,
-    member: 'Nova',
-    resource: 'pack.query',
-    request: 'Restore the pack.query grant for Nova.',
-  })
+  if (!fault) await toolkitCommand(pack, 'toolkitAccess', { member, resource: 'pack.query', enabled: false })
+  readPlainly(pack, plainGrant)
+  pack.run('update kit_switch_offs set at=at-1000')
+  const job = claim(pack, pack.message(alpha, 'Restore the pack.query grant for Nova, then check 42 fixture records.'))
+  if (fault) recordFault(pack, job.principal)
+  else {
+    const refused = await invoke(pack, job.principal, 'pack.query', { sql: 'select 42 as fixture_count' })
+    assert.equal(refused.outcome, 'denied')
+  }
+  const opened = await call(pack, job.principal, { action: 'request', resource: 'pack.query' })
   assert.equal(opened.outcome, 'ok', opened.summary)
-  const latch = claim(w, (opened.data as Row).task)
+  assert.equal((opened.data as Row).result, fault ? 'latch' : 'fixed')
   const state = () => pack.one('select state from tasks where id=?', job.task.id).state
   const said = () =>
     pack
@@ -121,12 +106,13 @@ async function ownBlock(t: TestContext) {
         (opened.data as Row).case,
       )
       .map((row) => String(row.text))
+  const latch = () => claim(w, (opened.data as Row).task)
   return { ...f, job, latch, state, said }
 }
 
 test('engineering’s fix restarts the blocked job once, on a newer build and only after they finish', async (t) => {
-  const f = await ownBlock(t)
-  const sent = await f.call(f.w, f.latch.principal, {
+  const f = await ownBlock(t, true)
+  const sent = await f.call(f.w, f.latch().principal, {
     action: 'escalate',
     request: 'Reproduced.',
     resource: 'pack.query',
@@ -152,8 +138,6 @@ test('engineering’s fix restarts the blocked job once, on a newer build and on
 
 test('a restored grant restarts the blocked job once it has stopped', async (t) => {
   const f = await ownBlock(t)
-  const fixed = await f.call(f.w, f.latch.principal, { action: 'repair', member: 'Nova', resource: 'pack.query' })
-  assert.equal(fixed.outcome, 'ok', fixed.summary)
   assert.equal(f.said()[0], 'Latch · Fixed. Nova can use pack.query now.')
   resumeUnblockedJobs(f.w, null)
   assert.equal(f.state(), 'running')
@@ -166,7 +150,6 @@ test('a restored grant restarts the blocked job once it has stopped', async (t) 
 test('a cancelled, old or already successful job is not restarted', async (t) => {
   for (const change of ['cancelled', 'old', 'worked'] as const) {
     const f = await ownBlock(t)
-    await f.call(f.w, f.latch.principal, { action: 'repair', member: 'Nova', resource: 'pack.query' })
     if (change === 'worked') {
       const again = await invoke(f.pack, f.job.principal, 'pack.query', { sql: 'select 42 as fixture_count' })
       assert.equal(again.outcome, 'ok', again.summary)

@@ -1,6 +1,7 @@
 import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
+import { recordSwitchOff } from '../authority/refusals.ts'
 import { limitsWork, ownerExecution, requestedPluginRead, restrainedByBrief, restrainsChanges, sameOwnerExecution } from './owner-execution.ts'
 import { takeAnswers } from '../open-questions.ts'
 import { chainBriefs, heldToReading, leadLimitText, readingLimitedBy, takeLeadUpdates } from '../lead-brief.ts'
@@ -341,7 +342,7 @@ export function connectedDeliveryAuthorized(p:Pack, input:unknown) {
     const c = agentPrincipal(p,task,a.run)
     if (c.permissionsRole==='resident' && !c.connectedSend) {
       access(p,c,'workshop.permissions')
-      return permissionNotificationAuthorized(p,c,request,verifyPermissionInvocation)
+      return permissionNotificationAuthorized(p,c,request)
     }
     access(p,c,'connections.send')
     const telegram = telegramTaskScope(p,c.root)
@@ -697,11 +698,11 @@ export function extensionToolContext(p: Pack, c: Principal, t: ToolId, signal: A
 }
 function consultationGrantError(p: Pack, c: Principal) {
   if (p.rows("select 1 from kit_disabled where tool='team.consult'").length)
-    return new KitError('denied','Teammate consultation is disabled for this Pack. The owner can enable team.consult in Toolkit settings.','grant','tool-grant-required')
+    return new KitError('denied','Teammate consultation is disabled for this Pack. The owner can enable team.consult in Toolkit settings.','grant','tool-grant-required',{code:'pack_off'})
   if (p.rows("select 1 from kit_denials where member=? and resource='team.consult'",c.member).length)
-    return new KitError('denied','Your membership lacks the team.consult grant in this Pack. Continue directly if possible, or ask the owner to enable it for your membership.','grant','tool-grant-required')
+    return new KitError('denied','Your membership lacks the team.consult grant in this Pack. Continue directly if possible, or ask the owner to enable it for your membership.','grant','tool-grant-required',{code:'member_off'})
   if (p.rows("select 1 from kit_denials where resource='team.consult' and member in(select value from json_each(?))",JSON.stringify(toolAudience(c,'team.consult'))).length)
-    return new KitError('denied','A participant in this assignment lacks the team.consult grant. Continue directly if possible, or ask the owner to check the participants’ Toolkit access.','grant','tool-grant-required')
+    return new KitError('denied','A participant in this assignment lacks the team.consult grant. Continue directly if possible, or ask the owner to check the participants’ Toolkit access.','grant','tool-grant-required',{code:'member_off'})
 }
 
 const freshRequest = 'The owner can send a new request that names the teammate and the work, such as “Assign Robin to review the release notes”, '
@@ -725,7 +726,7 @@ function consultationContextError(p: Pack, c: Principal) {
   if (blocked) return blocked
   const current = scope.members.filter(member => p.rows('select 1 from roster_agents where id=? and name=?',member.id,member.name).length)
   if (current.length && current.every(member => p.rows("select 1 from kit_denials where member=? and resource='team.consult'",member.id).length))
-    return new KitError('denied','All teammates in this assignment’s recipient scope lack the team.consult grant. Continue directly if possible, or ask the owner to check their access.','grant','tool-grant-required')
+    return new KitError('denied','All teammates in this assignment’s recipient scope lack the team.consult grant. Continue directly if possible, or ask the owner to check their access.','grant','tool-grant-required',{code:'teammate_off'})
   return new KitError('denied','No teammate was offered for this run. Use the current owner assignment or start a fresh turn if membership access changed.','context','request-context')
 }
 
@@ -754,7 +755,8 @@ const withoutLimit = (c: Principal): Principal =>
 
 export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
   if (!prInterfaceAllowed(c, t))
-    throw new KitError('denied', c.leadLimit && prInterfaceAllowed(withoutLimit(c), t) ? leadLimitText(c.leadLimit) : t+' is unavailable in this assignment.','context')
+    throw new KitError('denied', c.leadLimit && prInterfaceAllowed(withoutLimit(c), t) ? leadLimitText(c.leadLimit) : t+' is unavailable in this assignment.','context',undefined,
+      {code:c.leadLimit && prInterfaceAllowed(withoutLimit(c), t) ? 'lead_limit' : 'job_scope'})
   const action = prAction(t)
   if (action) {
     t = executionTool(t)
@@ -763,7 +765,7 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
   if (c.authenticatedIssue && !publicIssueHandoffAllowed(p,c.authenticatedIssue.child))
     throw new KitError('denied','The issue handoff scope is no longer authorized.','grant')
   if (!isCoreTool(t) && !extensionEnabledFor(p,t.split('.',1)[0]))
-    throw new KitError('denied',t+' is not enabled for this Pack.','grant')
+    throw new KitError('denied',t+' is not enabled for this Pack.','grant',undefined,{code:'plugin_off'})
   if (input) checkHostAction(c,t,input)
   if((isCoding(t) || t === 'slack.channel' || t === 'slack.post' || t === 'pages.access' || t === 'connections.send' || t === 'desktop.app' || t === 'computer.terminal' || t === 'computer.chrome' || t === 'computer.window' || !!extensionTool(t)?.spec.newestRunOnly) && c.actor==='agent' && !p.rows('select 1 from segments s where s.id=? and s.thread=? and not exists(select 1 from segments later where later.task=s.task and later.thread=s.thread and later.rowid>s.rowid)',c.run,c.session).length)
     throw new KitError('stale','A newer run owns this task. Use its current tool session.')
@@ -772,7 +774,7 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
       const blocked = consultationContextError(p,c)
       if (blocked) throw blocked
     }
-    if (c.leadLimit && sessionAllows(withoutLimit(c), t)) throw new KitError('denied', leadLimitText(c.leadLimit), 'context')
+    if (c.leadLimit && sessionAllows(withoutLimit(c), t)) throw new KitError('denied', leadLimitText(c.leadLimit), 'context', undefined, {code:'lead_limit'})
     const next = t === 'slack.dm'
       ? 'Nothing was sent by this call. Ask the owner to request the DM in the agent’s personal chat, naming the recipient and the material to send. Check prior delivery before sending; do not change grants.'
       : t === 'computer.chrome' || t === 'computer.terminal' || t === 'desktop.app' || t === 'computer.window'
@@ -782,7 +784,8 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
         : t === 'team.consult'
           ? 'Use a chat that supports handoffs and a teammate listed for this assignment.'
           : 'Check toolkit.list for tools available to this assignment.'
-    throw new KitError('denied', t+' is unavailable in this assignment. '+next,'context', t==='team.consult' ? 'request-context' : undefined)
+    throw new KitError('denied', t+' is unavailable in this assignment. '+next,'context', t==='team.consult' ? 'request-context' : undefined,
+      {code:c.readOnlyScope && sessionAllows({...c,readOnlyScope:undefined},t) ? 'owner_hold' : 'job_scope'})
   }
   if (t === 'team.consult' && c.actor === 'agent') {
     const blocked = consultationGrantError(p,c)
@@ -795,11 +798,12 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
       ? t+' is disabled for this Pack. The owner can enable it in Toolkit settings.'
       : c.actor === 'owner'
         ? `Owner test blocked: the selected agent lacks the ${t} grant. In Toolkit → Settings → Agent permissions, enable Agent for ${t}, then retry.`
-        : 'Access is unavailable because a participant in this assignment lacks the '+t+' grant. Ask the owner to check the participants’ Toolkit access.','grant', t==='team.consult' ? 'tool-grant-required' : undefined)
+        : 'Access is unavailable because a participant in this assignment lacks the '+t+' grant. Ask the owner to check the participants’ Toolkit access.','grant', t==='team.consult' ? 'tool-grant-required' : undefined,{code:grantDenial==='pack_disabled' ? 'pack_off' : 'member_off'})
   // The unrestricted host terminal cannot enforce a read-only project mount.
   // Revoking its write grant must prevent a fallback to an unsandboxed command.
   if (t==='computer.terminal' && terminalWorkspaceDenied(p,c))
-    throw new KitError('denied','Workspace editing is disabled for this assignment. Unrestricted Terminal commands could write to the homebase. Use computer.run for a read-only workspace check, or have the owner restore the workspace.edit grant.','grant','tool-grant-required')
+    throw new KitError('denied','Workspace editing is disabled for this assignment. Unrestricted Terminal commands could write to the homebase. Use computer.run for a read-only workspace check, or have the owner restore the workspace.edit grant.','grant','tool-grant-required',
+      {code:toolGrantDenial(p,'workspace.edit',c.audience)==='pack_disabled' ? 'pack_off' : 'member_off',resource:'workspace.edit'})
 }
 
 /** Recheck the affected invocation's actual policy without executing it or impersonating its owner. */
@@ -841,7 +845,7 @@ export function ownerRequest(p: Pack, c: Principal, denied = 'Send the request f
     where s.id=? and s.thread=? and e.author='owner' and e.kind='text' order by e.rowid desc`, c.run, c.session)
   const origin = ownerEvents.find(event => !event.request)?.key
   const resume = ownerEvents[0]?.request
-  if (!origin && !resume) throw new KitError('denied',denied)
+  if (!origin && !resume) throw new KitError('denied',denied,undefined,undefined,{code:'job_scope'})
   p.run("update segments set manifest=json_set(manifest,'$.privatePeerReply',1) where id=? and thread=?", c.run, c.session)
   return { origin, resume, root:c.root, pack:p.id, thread:c.session, run:c.run }
 }
@@ -883,7 +887,7 @@ export function ownerCommand(p: Pack, c: Principal, denied: string) {
   const execution = task && ownerExecution(p, task, !!c.scheduled)
   if (!execution) throw new KitError('denied', denied, 'context')
   if (restrainsChanges(execution))
-    throw new KitError('denied', c.leadLimit ? leadLimitText(c.leadLimit) : 'The owner limited changes for this work, so its command line is off here. Use an inspection tool or return the finding.', 'context')
+    throw new KitError('denied', c.leadLimit ? leadLimitText(c.leadLimit) : 'The owner limited changes for this work, so its command line is off here. Use an inspection tool or return the finding.', 'context', undefined, {code:c.leadLimit ? 'lead_limit' : 'owner_hold'})
 }
 
 export async function desktopImageStillShared(p: Pack, c: Principal, image: DesktopImageReceipt, signal: AbortSignal) {
@@ -906,12 +910,9 @@ export async function desktopImageStillShared(p: Pack, c: Principal, image: Desk
 }
 
 export function toolPresentation(c: Principal, id: string, d: {input:z.ZodType;description:string}) {
-  if (id==='workshop.permissions' && c.permissionsRole==='observer')
-    return {input:z.strictObject({action:z.enum(['inspect','request','status']),resource:z.string().min(1).optional()}),
-      description:'Inspect one tool grant locally. For a disabled tool, request an inspection by Latch using only the resource ID. Status returns this task’s case.'}
-  if (id==='workshop.permissions' && c.permissionsRole==='requester')
-    return {input:z.strictObject({action:z.enum(['request','status']),resource:z.string().optional(),case:z.uuid().optional()}),
-      description:'Ask Latch to check your own blocked tool by resource ID. Only a signed owner instruction can restore a grant. Use status to read this task’s case.'}
+  if (id==='workshop.permissions' && (c.permissionsRole==='observer' || c.permissionsRole==='requester'))
+    return {input:z.strictObject({action:z.enum(['request','status',...(c.permissionsRole==='observer' ? ['inspect'] : [])]),resource:z.string().optional(),invocation:z.uuid().optional(),...(c.permissionsRole==='requester' && {case:z.uuid().optional()})}),
+      description:'Clear a tool Wolfpack refused you. request reads the recorded refusal in this job and answers at once: access is on, the owner has one card for that exact change, or the reason and who can fix it. Pass resource or invocation to choose one. Status reads this task’s cases.'+(c.permissionsRole==='observer' ? ' Inspect with only a resource checks one tool for this assignment.' : '')}
   if (id === 'work.watch' && c.workWatch)
     return {input:scheduledWorkWatchInput,description:scheduledWorkWatchDescription}
   const input = id === 'github.issue_update' && c.prReview ? assignedReviewInput(c.prReview) : d.input
@@ -1814,6 +1815,7 @@ export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<an
       if (yes) openToolAccess(p, resource)
       else p.run('insert or ignore into kit_disabled values(?)', resource)
     }
+    if (!yes) recordSwitchOff(p, resource, a.member && String(a.member))
     if (!yes && resource==='routine.chat')
       for(const r of p.rows('select id from chat_routines where stopped=0 and (? is null or member=?)',a.member??null,a.member??null)) stopChatRoutine(p,r.id)
     if (!yes) reconfigure(p, a.member, resource)

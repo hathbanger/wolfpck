@@ -177,8 +177,10 @@ export function namesAction(effect: string, ...messages: string[]) {
 /** Whether this action is one the owner would be asked about when outside text came first. */
 export function riskyEffect(tool: string, input: Row, effect: string, unsandboxed: boolean) {
   if (effect === 'command') return unsandboxed
-  // Messages to the owner, and asking for access rather than changing it, reach nobody else.
-  if (tool === 'owner.notify' || (tool === 'workshop.permissions' && input.action !== 'repair')) return false
+  // Messages to the owner and looking at access reach nobody else. A request can turn access on.
+  if (tool === 'owner.notify') return false
+  if (tool === 'workshop.permissions' && (!['request', 'repair'].includes(input.action) || input.mode === 'inspect'))
+    return false
   return ['send', 'publish', 'access'].includes(effect)
 }
 

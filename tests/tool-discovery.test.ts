@@ -88,9 +88,10 @@ test('revoked grants and narrow contexts are neither advertised nor callable thr
   const found = await kit.call(toolFind, { tools: ['pages.list'] })
   assert.ok(!((found.data as Row).tools as Row[]).some(x => x.id === 'pages.list'))
   assert.match(found.summary, /Unavailable on this turn: pages\.list/)
-  const before = p.one('select count(*) n from kit_activity').n
+  const recorded = () => p.rows('select k.tool,k.outcome,r.code from kit_activity k left join toolkit_refusals r on r.invocation=k.id').map((row) => ({ ...row }))
+  assert.deepEqual(recorded(), [])
   assert.equal((await kit.call(toolCall, { tool: 'pages.list', input: {} })).outcome, 'denied')
-  assert.equal(p.one('select count(*) n from kit_activity').n, before)
+  assert.deepEqual(recorded(), [{ tool: 'pages.list', outcome: 'denied', code: 'member_off' }], 'only the refusal is recorded')
 
   const contexts: [string, Principal][] = [
     ['goal recipient', { ...principal, goalRecipient: true } as Principal],
@@ -133,12 +134,16 @@ test('exact unavailable tool discovery provides actionable readiness without dis
   const denied = await kit.call(toolCall, { tool: 'pages.list', input: {} })
   assert.equal(denied.outcome, 'denied')
   assert.equal((denied.data as Row).reason, 'grant')
-  assert.equal(p.one('select count(*) n from kit_activity').n, before, 'preflight executes no tool')
+  assert.deepEqual(
+    p.rows('select tool,outcome from kit_activity order by rowid').map(({ tool, outcome }) => [tool, outcome]),
+    [['gog.drive', 'setup_required'], ['pages.list', 'denied']],
+    'the two calls are recorded as refused, and no tool runs',
+  )
   const managed = piToolkit(p, principal, signal()).find(tool => tool.name === 'pack_tools_find')!
   const response = await managed.execute('find-denied', { tools: ['pages.list'] }, undefined, undefined, {} as never)
   const managedData = JSON.parse((response.content[0] as { text: string }).text).data
   assert.equal(managedData.unavailable[0].reason, 'grant')
-  assert.equal(p.one('select count(*) n from kit_activity').n, before)
+  assert.equal(p.one('select count(*) n from kit_activity').n, before + 2, 'looking a tool up records nothing')
 })
 
 test('split PR tools fix their action and retain the original grant', async (t) => {
@@ -511,5 +516,6 @@ test('both provider adapters refresh grants in an existing tool session without 
       assert.equal((await call(toolCall,{tool:resource,input:{}})).outcome,enabled?'ok':'denied')
     }
   }
-  assert.equal(p.one('select count(*) n from kit_activity where tool=?',resource).n,2)
+  const outcomes=p.rows('select outcome from kit_activity where tool=? order by rowid',resource).map(row=>row.outcome)
+  assert.deepEqual(outcomes,['denied','denied','ok','ok','denied','denied'])
 })
