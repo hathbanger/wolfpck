@@ -7,6 +7,7 @@ import { resolveReviewThread } from './review-thread.ts'
 import { githubAuthor } from './github-author.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { githubItemLink } from './evidence-url.ts'
+import { recordReviewVerdict } from '../review-verdicts.ts'
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import type { Pack } from '../store.ts'
 import { z } from 'zod'
@@ -186,6 +187,11 @@ async function diffAt(api: Api, base: string, head: string) {
   return files as Row[]
 }
 
+const missingVerdict = 'Nothing was posted. Send the review again with a verdict: '+
+  'changes if the author has to fix something before this merges, '+
+  'ready if you found nothing that has to change, '+
+  'or waiting if you cannot decide yet, for example because a check or evidence is missing.'
+
 export function checkIssueUpdateScope(p: Pack,c: Principal,a: Row) {
   checkReadOnlyAction(c,'github.issue_update',a)
   const action = a.action ?? 'inspect'
@@ -215,6 +221,7 @@ export function checkIssueUpdateScope(p: Pack,c: Principal,a: Row) {
     throw new KitError('failed','Use the revision returned by the first diff page together with nextPage and nextOffset.')
   if (['comment','review','line_comment'].includes(action) && !a.body?.trim())
     throw new KitError('failed','Supply the evidence or update to post as a comment.')
+  if (action==='review' && c.actor==='agent' && !a.verdict) throw new KitError('failed',missingVerdict)
   if (action==='line_comment' && (!a.path || !a.line || !a.revision))
     throw new KitError('failed','A new inline comment needs the PR head revision, file path and diff line.')
   const shortNumber = /^#([1-9]\d{0,8})$/.exec(a.target ?? '')?.[1]
@@ -628,6 +635,7 @@ export async function updateIssue(
         'failed',
         'Use the pull request URL for a new review or line comment. Use comment to reply to an existing thread.',
       )
+    if (a.verdict && !review) throw new KitError('failed', 'A verdict belongs to a review.')
     if (lineComment && (!a.path || !a.line || !a.revision))
       throw new KitError(
         'failed',
@@ -795,6 +803,8 @@ export async function updateIssue(
           ...(publisher && {publisher,author:{login:comment.user.login,id:comment.user.id}}),
           ...(slackPublisher && review && {revision:comment.commit_id}) }), ...key)
       if (assignment) p.run('update consultation_pr_reviews set receipt=? where child=?',comment.html_url,assignment.child)
+      if (review && a.verdict && c.member && /^[a-f0-9]{40}$/.test(comment.commit_id))
+        recordReviewVerdict(p,{review:comment.id,url:item.url,link:url + anchor + comment.id,head:comment.commit_id,verdict:a.verdict,member:c.member})
     })
     return {
       ...result,

@@ -3595,7 +3595,7 @@ test('a named specialist reads the assigned PR diff and returns one verified Git
     assert.match((await ordinary({...continuation,page:4})).text!, /Nothing is left here/)
     pr.head.sha = revision
     assert.match((await ordinary({...continuation,revision})).text!,/dependency/)
-    const note = {action:'review',body:'Reviewed the documented recovery path.'}
+    const note = {action:'review',verdict:'ready',body:'Reviewed the documented recovery path.'}
     await assert.rejects(call({...note,action:'comment'}), /assigned PR/)
     await assert.rejects(call({...note,target:other}), /assigned PR/)
     await assert.rejects(call({...note,revision:'c'.repeat(40)}), /assigned PR/)

@@ -28,6 +28,7 @@ import { mergeDecidedAfter, recordMergeDecision, saveMergeApproval, savedMergeAp
 import type { Pack } from './store.ts'
 import { KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
 import { observeTaskInbox } from './task-inbox.ts'
+import { changesToReport, noteChangeRequests } from './review-verdicts.ts'
 import { attachWakeSignals, recoverWakeSignals, settleWakeSignals, signalObservedFacts } from './watch-signals.ts'
 import { wakeWorkWatchesFromGitHub } from './work-watches.ts'
 
@@ -1560,6 +1561,11 @@ export async function runWatchCheck(
       }
       if (managed && halt) suspendCare(p,w.id)
       if (managed) recordManagedPRWait(p,w.id,now)
+      const seen = message
+      const asked = state && !failure && !managed && status === 'watching' ? changesToReport(p,w,state.head) : []
+      const newsFor = (reader?: string) => [seen,...asked.filter(r => r.member !== reader).map(r => r.reviewer+' asked for changes')].filter(Boolean).join(' · ')
+      message = newsFor()
+      noteChangeRequests(p,w.id,asked)
       if (message) {
         const stamp=createHash('sha256').update(JSON.stringify([w.generation,w.checked,state||failure,message])).digest('hex')
         const inserted=p.run('insert or ignore into watch_events(watch,stamp,detail,at) values(?,?,?,?)',w.id,stamp,message,now)
@@ -1572,30 +1578,34 @@ export async function runWatchCheck(
           state.review === 'CHANGES_REQUESTED' && previous.review !== state.review ? 'review' :
           state.mergeable === 'CONFLICTING' && !wasConflicted ? 'conflict' : undefined
         )
-        const blocked = !!failure || !!blocker
-        if(!managed && inserted.changes && blocked && state)assistBlocker(p,{...w,snapshot:JSON.stringify(state)},d,stamp,now)
+        const blocked = !!failure || !!blocker || asked.length > 0
+        if(!managed && inserted.changes && blocker && state)assistBlocker(p,{...w,snapshot:JSON.stringify(state)},d,stamp,now)
         if (inserted.changes && feedback?.messages.length)
           p.run('insert into watch_feedback(watch,event,detail,url) values(?,?,?,?) on conflict(watch) do update set event=excluded.event,detail=excluded.detail,url=excluded.url',w.id,inserted.lastInsertRowid,feedback.messages.join(' · '),feedback.link||null)
         const notify=inserted.changes && (d.policy==='all'||blocked||d.policy!=='blocked'&&(status==='finished'||w.error||state?.kind==='issue'||!!feedback?.messages.length))
         if(!notify || managed){p.finish(t,'completed');return}
 
-        const safeMessage = message
-          .replace(/[\r\n]/g, ' ')
-          .replace(/([\\`*_\[\]<>])/g, '\\$1')
         const destinations=p.rows(`select h.id,h.owner from active_threads h where (h.id=? or exists(select 1 from watch_subscribers u where u.watch=? and u.thread=h.id)) and not exists(select 1 from kit_denials d where d.member=h.owner and (d.resource in ('github.watch','github.issues') or d.resource in(select value from json_each(?))))`,t.thread,w.id,w.resources)
-        for(const h of destinations.length?destinations:halt?[{id:t.thread,owner:t.owner}]:[])
-        p.event(h.id, h.id===t.thread?t.id:null, h.owner, 'text', {
-          text:
-            '[#' +
-            w.number +
-            '](' +
-            w.url +
-            ') · ' +
-            safeMessage + (feedback?.link ? ' · [View feedback]('+feedback.link+')' : '') +
-            (status === 'finished' ? '. Watch complete.' : ''),
-          watchNotice: halt ? 'stopped' : failure ? 'retry' : state?.state === 'MERGED' ? 'merged' : blocker,
-          segment: seg,
-        })
+        for(const h of destinations.length?destinations:halt?[{id:t.thread,owner:t.owner}]:[]) {
+          const news = newsFor(h.owner)
+          if (!news) continue
+          const safeMessage = news
+            .replace(/[\r\n]/g, ' ')
+            .replace(/([\\`*_\[\]<>])/g, '\\$1')
+          const link = asked.findLast(r => r.member !== h.owner)?.link ?? feedback?.link
+          p.event(h.id, h.id===t.thread?t.id:null, h.owner, 'text', {
+            text:
+              '[#' +
+              w.number +
+              '](' +
+              w.url +
+              ') · ' +
+              safeMessage + (link ? ' · [View feedback]('+link+')' : '') +
+              (status === 'finished' ? '. Watch complete.' : ''),
+            watchNotice: halt ? 'stopped' : failure ? 'retry' : state?.state === 'MERGED' ? 'merged' : blocker ?? (asked.length ? 'review' : undefined),
+            segment: seg,
+          })
+        }
       }
     }
     p.finish(t, 'completed')

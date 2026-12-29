@@ -192,6 +192,15 @@ export const migrations: Record<string, Migration> = {
   },
   // One record of every stop and one of every write replace the two tables that covered only some of each.
   'retired-babysitting-app': { up: retireBabysitting },
+  'review-verdicts': {
+    up(p) {
+      p.db.exec(`create table review_verdicts(url text not null, review integer not null, link text not null, head text not null,
+        verdict text not null check(verdict in ('changes','ready','waiting')), member text not null references agents, at integer not null,
+        primary key(url,review))`)
+      p.db.exec(`create table watch_change_requests(watch text not null references github_watches on delete cascade, review integer not null,
+        task text, primary key(watch,review))`)
+    },
+  },
   'run-stops': {
     after: ['self-continuations'],
     up(p) {

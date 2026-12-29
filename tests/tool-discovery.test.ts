@@ -228,7 +228,7 @@ test('PR review discovery, arguments and preflight share the assigned action, PR
 
   const check = (args:Row) => kit.call('toolkit.check',{tool,input:args})
   assert.equal(((await check({action:'diff',target:url,revision:head})).data as Row).status,'available')
-  const review = {action:'review',target:url,revision:head,body:'Verified the assigned revision.'}
+  const review = {action:'review',verdict:'ready',target:url,revision:head,body:'Verified the assigned revision.'}
   const unread = await check(review)
   assert.equal((unread.data as Row).status,'failed')
   assert.match(unread.summary,/last page/)

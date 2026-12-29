@@ -133,6 +133,7 @@ test(
     mkdirSync(bin, { recursive: true })
     const call = JSON.stringify({
       action: 'review',
+      verdict: 'changes',
       target: 'https://github.com/example/project/pull/42',
       revision: 'a'.repeat(40),
       body: 'Verified findings',

@@ -802,6 +802,20 @@ Polling remains the primary GitHub source, so the daemon needs no public endpoin
 
 A delivery never changes a verdict or merges anything by itself. The woken check reads GitHub again and applies the exact-head merge checks. Passing native receipts and completed Tally reviews use the same path. Pending wakes are stored in `watch_signals` and become due again after a restart. `watch_wake_checks` records the reasons for each GitHub check, the earliest wake, when it finished, how many GitHub observation reads it made (the item and its review evidence) and how many observed conditions changed.
 
+### Verdicts from agents' own reviews
+
+Agents post reviews from the owner's GitHub account, and GitHub does not let an account request changes on its own PR. So `github.issue_update` takes a `verdict` with `action: "review"`: `changes`, `ready` or `waiting`. It is saved in `review_verdicts` with the review ID, PR, commit and reviewer once GitHub confirms the review, which is always posted as a comment. An agent that leaves the verdict out is told what each one means, and nothing is posted.
+
+`changes` checks every watch on that PR in the same Pack at once. If the watch does repairs, its agent gets one repair job for that review. Otherwise the watch reports it in its usual chats with a link. The reviewer is never told about or given their own review, and a request on an older commit is ignored. A later `ready` from the same reviewer on the same commit withdraws a request nobody has started on.
+
+A verdict is the agent's judgment about code. Merging and owner approval never read it, so `ready` does not replace a review the merge rules ask for.
+
+Known limits:
+
+- A review posted outside Wolfpack from the same account, for example with `gh`, has no verdict. Wolfpack does not guess one from its wording.
+- If a new commit lands before the repair starts, the request no longer applies and needs another review.
+- Wolfpack cannot see a session outside it that is already fixing the PR, so both may work on it.
+
 ## Testing without the UI
 
 `tests/fixtures/wolfpackd.ts` starts a disposable server and gives you a `command(action, args)` function, the same path the desktop takes:

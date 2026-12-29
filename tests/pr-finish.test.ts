@@ -16,6 +16,7 @@ import {
 import { finishPublished, finishRequested, sweepOpenPulls } from '../runtime/apps/pr-finish-watch.ts'
 import { checkWatchMerge, readMergeEvidence } from '../runtime/apps/watch-merge.ts'
 import { packPullRequestWatches, setPullRequestWatchMerge } from '../runtime/github-watches.ts'
+import { recordReviewVerdict } from '../runtime/review-verdicts.ts'
 import { reportBuildReview } from '../runtime/issue-autonomy.ts'
 import { resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
 import { setSideSessions, startSide, stopSide } from '../runtime/side-sessions.ts'
@@ -307,6 +308,29 @@ test('sensitive code waits for a teammate who did not write it', async (t) => {
   report('ready')
   f.p.run("update tasks set state='completed' where id=?", review.task)
   assert.equal(await f.poll(), true)
+})
+
+test('an agent’s “ready” on a posted review is not the review sensitive code waits for', async (t) => {
+  const f = fixture(t)
+  f.pr.files = ['server/viewer-auth/store.ts']
+  await f.open(f.ask('Keep people signed in for longer.'))
+  const reviewer = f.p.one('select owner from threads where id=?', f.threads.Tally).owner
+  const approvals = () =>
+    f.p.rows('select * from saved_merge_approvals').length + f.p.rows('select * from merge_decisions').length
+  const before = approvals()
+  recordReviewVerdict(f.p, {
+    review: 5,
+    url: url(42),
+    link: url(42) + '#pullrequestreview-5',
+    head,
+    verdict: 'ready',
+    member: reviewer,
+  })
+  assert.equal(await f.poll(), false)
+  assert.match(f.detail(), /Tally is verifying this commit/)
+  assert.equal(f.p.one('select verdict from issue_batch_reviews').verdict, null)
+  assert.equal(approvals(), before)
+  assert.deepEqual(f.merges, [])
 })
 
 test('a reviewer’s finding goes back to the agent watching the pull request', async (t) => {

@@ -72,7 +72,7 @@ function slackThread(t: TestContext, read: (...args: Parameters<Read>) => Verdic
     const review = async (number = 42) => {
       const target = 'https://github.com/'+repo+'/pull/'+number
       await update({action:'diff',target})
-      return update({action:'review',target,revision:github.head,body:'Verified findings'})
+      return update({action:'review',verdict:'changes',target,revision:github.head,body:'Verified findings'})
     }
     const reply = (words = 'Here are the findings.') => {
       const asks = slackAsks(p,task.root,task.thread)
@@ -417,7 +417,7 @@ test('Slack publishes one exact-head GitHub review and issue comment as the boun
     return scopedToken
   })
   const run = (input: Row) => updateIssue(p,c,input,AbortSignal.timeout(5000),new Set(),c.guard,connect)
-  const publish = {action:'review',target:pull,revision:sha,body:'Verified findings'}
+  const publish = {action:'review',verdict:'changes',target:pull,revision:sha,body:'Verified findings'}
   actualSlug = 'different-app'
   await assert.rejects(run(publish),e=>(e as Row).outcome==='denied')
   assert.equal(writes,0)

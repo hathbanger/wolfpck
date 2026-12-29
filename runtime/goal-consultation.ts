@@ -957,7 +957,7 @@ export function prepareConsultation(
           '. Keep this review read-only. '+task.name+' asks: “'+scrub(builderQuestion).replace(/\s+/g,' ')+'”'
     } else if (review) {
       criteria = [success, 'Read the assigned diff and return the verified GitHub review permalink.'].filter(Boolean).join(' ')
-      question = 'Read and review the PR diff at '+review.url+' on commit '+review.head+'. Use github.issue_update with action diff, then action review to post a formal GitHub review and return its permalink.'+asked
+      question = 'Read and review the PR diff at '+review.url+' on commit '+review.head+'. Use github.issue_update with action diff, then action review with your verdict (changes, ready or waiting) to post a formal GitHub review and return its permalink.'+asked
     } else if (feedback) {
       criteria = [success, 'Return each finding with its file and line to ' + task.name + '. Do not post anything on GitHub.'].filter(Boolean).join(' ')
       question = 'Read and review the PR diff at ' + feedback.url + ' on commit ' + feedback.head +
