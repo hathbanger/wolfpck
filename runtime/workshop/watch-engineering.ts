@@ -1,4 +1,4 @@
-import { archivedReplayPassed } from './archived-replay.ts'
+import { archivedReplayPassed, replayOutcome } from './archived-replay.ts'
 import { gaugeProfile, personalIdentity, renameFactoryMember } from './crew.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Pack } from '../store.ts'
@@ -131,20 +131,23 @@ function blockedTests(
     .map((x) => x.path)
 }
 
-export function verificationTests(p: Pack, watch: string): string[] {
+export function verificationTests(p: Pack, watch: string, now = Date.now()): string[] {
   const w = workshopOf(p)
   if (!w) return []
   const tickets = w.rows(
-    `select e.origin_task,e.opened from dexter_engineering e join dexter_watch_incidents i on i.id=e.incident
+    `select e.origin_task,e.opened,e.source_task,e.checked from dexter_engineering e join dexter_watch_incidents i on i.id=e.incident
     join dexter_babysitting_sources s on s.pack=i.pack where i.pack=? and i.watch=? and i.resolved is null and e.state='verifying'
     and (select paused from pack)=0`,
     p.id,
     watch,
   )
+  if(!tickets.length)return []
+  const head=p.rows("select json_extract(snapshot,'$.head') head from github_watches where id=?",watch)[0]?.head
   return [
     ...new Set(
       tickets.flatMap((row) =>
-        blockedTests(p, watch, row.origin_task, row.opened),
+        blockedTests(p, watch, row.origin_task, row.opened).filter(path=>
+          replayOutcome(p,watch,head,path,row.origin_task,row.source_task,row.checked,now)!=='passed'),
       ),
     ),
   ]
@@ -235,6 +238,12 @@ export function reconcileWatchEngineering(w: Pack, p: Pack, now: number) {
         assign(w, i, care, !!missing || oldRunner, now)
       continue
     }
+    if ((ticket.state==='verifying' || (ticket.state==='assigned' && ticket.task_state==='completed')) &&
+        !blockedTests(p,i.watch,ticket.origin_task,ticket.opened).length) {
+      // A completed handoff cannot supply a missing test selector. Make the hold visible now.
+      w.run(`insert or ignore into dexter_replay_blockers values(?,?)`,i.id,
+        'Recover the original blocked suite and current source revision before replay.')
+    }
     if (ticket.state === 'assigned' && ticket.task_state === 'completed') {
       if (
         care.signature === ticket.signature &&
@@ -263,18 +272,8 @@ export function reconcileWatchEngineering(w: Pack, p: Pack, now: number) {
       )
     } else if (ticket.state === 'verifying') {
       const paths = blockedTests(p, i.watch, ticket.origin_task, ticket.opened)
-      const outcomes = paths.map(
-        (path) =>
-          p.rows(
-            `select x.outcome from watch_runner_checks x join watch_care_jobs j on j.task=x.task
-        where j.watch=? and x.head=? and x.path=? and x.at>=? and x.task is not ? order by x.at desc,x.rowid desc limit 1`,
-            i.watch,
-            care.head,
-            path,
-            ticket.checked,
-            ticket.source_task,
-          )[0]?.outcome,
-      )
+      const outcomes = paths.map(path =>
+        replayOutcome(p,i.watch,care.head,path,ticket.origin_task,ticket.source_task,ticket.checked,now))
       if (paths.length && outcomes.every((outcome) => outcome === 'passed')) {
         w.run(
           "update dexter_engineering set state='verified' where incident=?",

@@ -396,6 +396,8 @@ type AccountInput = {
   prior?: string
   seed?: string
   ephemeral?: boolean
+  // Standalone tool-free assessment samples use the same lightweight home as question screening.
+  isolatedReader?: boolean
   ceremony?: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' | 'question-screen'
   documentEdit?: boolean
   teammates?: Teammate[]
@@ -637,11 +639,19 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
     throw new IncompleteAccountTurn('Codex stopped before returning a complete reply. Retry the task.')
   })
   stopped.catch(()=>{})
-  const race = <T>(step: Promise<T>) => Promise.race([step,stopped])
-  const abort = ()=>void app.close()
+  // Closing the child rejects pending RPCs on exit, before app.exited observes
+  // close. Deliver the requested stop first so metering retains its cause.
+  const cancelled = Promise.withResolvers<never>()
+  cancelled.promise.catch(()=>{})
+  const race = <T>(step: Promise<T>) => Promise.race([step,stopped,cancelled.promise])
+  const abort = ()=>{
+    cancelled.reject(input.signal.reason)
+    void app.close()
+  }
   input.signal.addEventListener('abort',abort,{once:true})
   if (input.signal.aborted) abort()
   try {
+    input.signal.throwIfAborted()
     await race(app.init())
     if (setup.verify) await race(setup.verify(app.rpc))
     const started = await race(input.prior
@@ -678,7 +688,6 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
         throw carryUsage(new IncompleteAccountTurn('Codex stopped this turn after it read ' + read + ' input tokens across ' + (checkpoints+1) +
           ' checkpoints. Review the progress and completed operations before retrying.'), usage.usage())
       input.signal.throwIfAborted()
-      input.checkpoint?.({thread,checkpoint:checkpoints+1,input:read,budget:turnInputBudget,operations:operations.length})
       const interrupted = turn
       compacted = Promise.withResolvers<void>()
       ended = Promise.withResolvers<string>()
@@ -690,10 +699,21 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
       spent = usage.usage()?.input ?? 0
       interrupting = false
       input.signal.throwIfAborted()
+      input.checkpoint?.({thread,checkpoint:checkpoints+1,input:read,budget:turnInputBudget,operations:operations.length})
       prompt = [{type:'text',text:checkpointPrompt({objective:input.prompt,messages,operations,input:read,last:checkpoints+1>=turnCheckpointLimit}),text_elements:[]}]
     }
   } catch (e) {
-    if (input.signal.aborted && e && typeof e === 'object') Object.assign(e,{usage:usage.usage(),rateLimits})
+    if (input.signal.aborted && e && typeof e === 'object') {
+      // The child can report its final usage between exit and stdio close.
+      // A descendant holding a pipe open must not block a requested stop.
+      await Promise.race([app.exited, new Promise<void>(resolve => setTimeout(resolve,1500).unref())])
+      // AbortSignal.any shares the reason with sibling calls. Keep accounting
+      // local to this turn while preserving typed budget and review stops.
+      const error = e !== input.signal.reason ? e :
+        e instanceof DOMException ? new DOMException(e.message,e.name) : Object.create(e)
+      if (error !== e) Object.defineProperty(error,'cause',{value:e})
+      throw Object.assign(error,{usage:usage.usage(),rateLimits})
+    }
     throw e
   } finally {
     unbind?.()
@@ -916,7 +936,8 @@ async function runAccountStep(input: AccountInput, paths: string[]) {
     throw Error('Invalid native checkpoint')
   const started = performance.now()
   const bin = await installedBinary()
-  const light = input.ceremony === 'conversation' || input.ceremony === 'question-screen'
+  const light = input.ceremony === 'conversation' || input.ceremony === 'question-screen' ||
+    (input.isolatedReader && input.ephemeral && !input.toolkit && !input.prior && !input.seed)
   const models = await (light ? conversationAccountModels() : accountModels())
   const selected = models.find((m) => m.id === input.model)
   if (!selected)

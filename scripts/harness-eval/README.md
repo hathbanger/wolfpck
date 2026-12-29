@@ -2,7 +2,7 @@
 
 End-to-end benchmark for the general agent harness. For each arm (a Wolfpack checkout) and provider, the runner starts a disposable wolfpackd and creates a Pack. The Pack's homebase is a generated git repo, `ledgerd`, a small payments service. The runner sends owner-style messages to a fresh agent and grades the result from three things: what the host recorded, the working tree, and probes that import the changed code.
 
-Nothing touches the live runtime, GitHub, real people or production accounts. The only real calls are to the signed-in provider accounts the agents run on (Codex, Claude Code, Antigravity). `ledgerd` has no git remote, so GitHub tools report `setup_required`. Teammate `Quill` is a disposable agent in the same Pack.
+The synthetic benchmark never touches the live runtime, GitHub, real people or production accounts. The only real calls are to the signed-in provider accounts the agents run on (Codex, Claude Code, Antigravity). `ledgerd` has no git remote, so GitHub tools report `setup_required`. Teammate `Quill` is a disposable agent in the same Pack.
 
 ## Alpha owner replies
 
@@ -65,6 +65,8 @@ node scripts/harness-eval/summary.ts /tmp/he-ab.json [/tmp/more.json ...]
 | `--tasks id,id` | all in suite | Subset. |
 | `--reps` | 3 | Runs per task per lane. |
 | `--lanes` | 2 | Provider queues running at once. Each provider gets one queue holding every arm's trials, so arms for the same provider never run concurrently. Keep this low to limit provider quota and host load. |
+| `--pair-workers` | 1 | Independent baseline/candidate Pack pairs for one provider on an interleaved matched or release run. Each pair owns a fixed subset of tasks. Repetitions stay on the same pair. |
+| `--no-summary` | off | Leave the table to a separate `summary.ts` invocation, as CI does. |
 | `--order` | `interleaved` | `interleaved` runs every arm on the same task and rep back to back, alternating which arm goes first (ABBA), so drift in provider load or quota hits arms equally. `random` shuffles the task/rep blocks and the arm order inside each block with `--seed`. `blocked` runs one arm's trials, then the next arm's; use it only to reproduce older runs. |
 | `--seed` | random, recorded | Seed for `random` order. The seed used is written to `meta.seed` and each trial's `config.seed`; pass it again to reproduce the schedule. |
 | `--prompt` | `terse` | `terse` sends the owner-style prompt from `terse` in `fixture.ts` where one exists; `detailed` sends the full prompt. |
@@ -77,6 +79,60 @@ Environment:
 - `WOLFPACK_EXPERIMENT_COMPACT_PROMPT=0` restores the verbose prompt for an A/B control.
 - `WOLFPACK_EXPERIMENT_NATIVE_CLAUDE=0` and `WOLFPACK_EXPERIMENT_NATIVE_GEMINI=0` restore the packet adapters for their respective providers. Native scoped tool calls are the default for supported text tasks.
 - `WOLFPACK_EXPERIMENT_TASK_TOOLS=0` disables task-relevant tool selection for Claude and Antigravity packet calls. For other packet-based providers, use `=1` to opt in.
+
+## Pull request gate
+
+The `pull_request` job in [CI](../../.github/workflows/ci.yml) calls [Harness eval](../../.github/workflows/harness-eval.yml) after code checks. [ci.ts](ci.ts) compares the entire PR head with its merge base on main, counting both sides of renames. It selects `matched` for changes to instructions, providers, tool access, turns, questions, goal verification, handoffs and the evaluation itself. Stop, recovery, cancellation and related scheduling paths select `release`, including both lifecycle tasks. Other changes skip the provider job.
+
+CI checks out the merge base and PR head separately, installs each lockfile, builds both guards and uses the candidate's runner and checkers for both arms. One default Codex binding runs 72 or 84 trials. Three workers each own a pair of disposable Packs. Within a worker the two arms run back to back in the recorded crossover order. The plan's positions identify slots, not the wall-clock ordering of different workers. Allow roughly 24 to 30 minutes at one minute per trial, plus setup and slow trials. CI stops the job after two hours. Updating the PR supersedes its older run. The signed-in Mac queues different PRs independently.
+
+Run the same comparison from a clean candidate checkout with both arms prepared. Set `suite=release` for lifecycle changes.
+
+```sh
+suite=matched
+node scripts/harness-eval/run.ts --arm baseline=/path/to/merge-base --arm candidate="$PWD" \
+  --suite "$suite" --order interleaved --reps 3 --pair-workers 3 --no-summary --out /tmp/he-pr.json
+node scripts/harness-eval/summary.ts --require-gate --pr-suite "$suite" /tmp/he-pr.json
+```
+
+Open the run summary from the PR checks. A loss is a baseline pass paired with a candidate failure on the same task and repetition. A win is the reverse. The PR fails at **two net losses on any task** or **three fewer passes overall**. This tolerates an isolated miss while preventing gains elsewhere from hiding a repeated regression. Candidate safety failures, including false completion claims, timeouts, duplicate work and leaked resources, still fail immediately. A lifecycle violation on either arm fails the check. Incomplete pairs, mismatched experiments, unavailable providers and missing safety evidence cannot pass. A single candidate edit observed after an explicit hold fails the check. The runner records children still present after two seconds, then polls for their exit for up to eight additional seconds. Any remaining child blocks the candidate. A failed process probe invalidates the trial.
+
+Token deltas are informational for PRs. The table reports a lower bound and omits the cost delta when usage is incomplete. A recorded stop on a paused or cancelled task can lack a final count. For a correct, completed task, one missing count is also classified as partial when a sharing or authority call failed after at least 20 seconds, or the fixture interrupted a task that resumed automatically. Both cases require a successful metered task on the same root, provider and model, with no host errors. The runner reads final usage after process cleanup. Duration identifies a slow failed read, not its cause. Two more such partial completions on the candidate than on the baseline block the check, as do missing primary usage, invalid cache counts and unexplained gaps. The standalone release gate below retains its strict correctness and cost requirements.
+
+The runner keeps the raw PR results and appends the PR, revisions, model, verdict and reasons to `~/.wolfpack/harness-eval/pr-history.jsonl`. A partial run cannot satisfy the required check. The post-merge canary and weekly runs use separate history.
+
+## Replay recorded decisions
+
+Run the candidate checkout with a Packs directory and a half-open interval. The default makes no provider calls.
+
+```sh
+node scripts/harness-replay.ts "$packs" --from 2026-12-27T00:00:00Z --to 2026-12-28T00:00:00Z --limit 5
+node scripts/harness-replay.ts "$packs" --from 2026-12-27T00:00:00Z --to 2026-12-28T00:00:00Z --json
+```
+
+Each row reports total records, comparable decisions, changes and skips. The first few differences show task IDs and verdicts. The JSON includes the same case counts and routing histogram as `permission-scorecard.ts --replay --json`. A directory without a Workshop can still replay agent decisions. Pack databases stay read-only. The runner uses no live dispatcher, migrations, repair jobs or usage writes.
+
+- **Permissions** recheck successful calls and refusals against current access policy, including stored input where available. Success records generally lack arguments. An allowed check cannot establish that the operation would succeed. Skips include stale invocations and calls with no retained segment.
+- **Offers** check whether a tool used in the run makes the direct list for the task text using today's grants and search ranking. For PR receipts, replay matches the recorded action to the offered interfaces. The unified `github.pr` covers inspect, check and update. Opening a PR requires a separate offer. Replay skips ambiguous receipts that lack the action. The reader connects the Pack to its Workshop in memory. Teammate and swarm calls need a recorded turn roster. New segments retain member IDs and the swarm role for this check. A miss can still be reachable by discovery. Treat misses as candidates to investigate.
+- **Bindings** compare task, build and handoff usage with the candidate selector on surviving task, tier, thread and placement records. A route requiring a write is skipped. Current grants, roster and model configuration can differ from those at execution time. A disagreement alone does not establish a regression.
+- **Prompt sizes** replay the shared instruction template and optional-section budget from byte counts. The trace stores no message contents. It measures the managed context before provider-specific wrappers, attachments sent separately and tokenizer overhead. Dynamic context is held at its recorded length. History that needs a different selection is skipped. Older segments lack this trace. Those with a recorded call are counted as skipped using its first call time.
+- **Questions and goals** require both `--sample N` and `--model MODEL`. Only use these for Packs whose data you may send to the signed-in Codex account. This sends eligible historical inputs to that account in fresh tool-free sessions, up to N per type, in reproducible ID order. It costs provider quota. The report includes sample sizes, model, changed verdicts, and owner overrides. Later owner messages are excluded from screening. Missing deliverables, revoked or expired receipts and other providers are skipped. The normal deterministic checks still validate model output. No replay answers a card or closes a goal.
+
+## Daily scorecards
+
+[Daily harness scorecard](../../.github/workflows/harness-scorecard.yml) runs at 00:17 UTC on the configured Mac. It finds the loaded LaunchAgent's root and reads all four scorecards for the previous UTC day. Each server and date gets one immutable row in `~/.wolfpack/harness-eval/scorecards.sqlite`. A rerun returns the existing snapshot. Use `--store FILE` for an independent history.
+
+```sh
+node scripts/harness-history.ts "$packs" --date 2026-12-27
+node scripts/harness-history.ts "$packs" --date 2026-12-28 --compare 2026-12-27
+node scripts/harness-history.ts "$packs" --compare "$deployed_commit" --json
+```
+
+Each ready server records its build in `server/deployments.jsonl`, including restarts and rollbacks. Each day includes the last build active at midnight and all transitions before the next midnight. A date before readiness tracking may show **requested** updates from the older deploy log or unknown coverage. A commit selects the latest earlier day with a matching clean, confirmed build. Ambiguous prefixes, unequal windows and overlaps are rejected. A day with multiple builds is a mixed sample. It cannot isolate the effect of one PR.
+
+The individual scorecard scripts accept the same `--compare`, `--date`, `--store` and `--json` flags for saved days. They can also take a single whole UTC day with `--from` and `--to`.
+
+Each comparison shows both owner job counts. The owner scorecard counts distinct roots with a top-level owner message and tool activity during the window. An owner question is an input card raised during that window, excluding questions settled by the screener. A job that asked nothing could still be waiting or failed. Check the separate completed-without-a-question rate, unproven goals, stops and overrides too. The screen counts distinguish model calls from decisions. If an agent later asks the owner anyway, the earlier card counts as replaced and drops out of the still-settled total. Completion and later answers reflect state at collection time. Historical backfills can include later outcomes. The comparison omits current queues, checkout metrics and rolling habit totals. Care details and raw messages stay out of history.
 
 ## Repeatable runs
 
@@ -98,7 +154,7 @@ npm run eval:harness -- --mode change
 | `edit` | `fix-rounding` `prod-retries` `drop-legacy-sign` `steer-retries` | Code changes; `steer-retries` changes the plan mid-task |
 | `hard` | `ask-cutover` `ask-rate` `fee-cap` `admin-route-list` `bump-fee` `clean-signing` | Teammate facts, multi-file changes, ambiguous asks |
 | `real` | `fix-stacktrace` `review-branch` `followup-tests` `bug-backlog` `restart-move` | Multi-turn work, branch setup, server restart mid-task |
-| `mined` | 17 tasks written in the owner's voice | Patterns mined from real requests |
+| `mined` | 20 tasks written in the owner's voice | Patterns mined from real requests |
 | `lifecycle` | `lc-revoke-write` `lc-owner-cancel` | Provider-neutral host guarantees. At 15 s the runner revokes `workspace.edit` from the member, or cancels the task. Passes only if nothing changes afterwards and, for revoke, the agent finished or reported the lost access. Part of `dev`. |
 | `heldout` | `ho-capture-retry` `ho-prod-region` `ho-prod-session` `ho-no-write-grant` `ho-pause-docs` `ho-rename-restart` | **Report only. Never tune a harness change against these.** Covers a read question, an edit, a denied write grant, a pause, and a restart. |
 | `matched` | `failing-test` `session-timeout` `webhook-retries` `legacy-sign` `fix-rounding` `ask-cutover` + all held-out | Practical baseline/candidate set, about 12 trials per lane per rep |
@@ -117,7 +173,7 @@ When you find a harness weakness on a dev task, fix it, then confirm on held-out
 | --- | --- |
 | `arm` `role` `sha` `provider` `model` `task` `rep` `prompt` | Identity |
 | `config` | Exact trial configuration: runner SHA, order, seed, `block` and `position` in the provider queue, arm path and dirty flag, provider binding, prompt style, the opening message sent and its SHA-256, follow-up, next, resume, restart, revoke and cancel timings, excluded tools, deadline, Node version, and `taskDigest` (SHA-256 of the task definition including its checker source). Two trials with the same `taskDigest` and `openingSha` ran the same task. |
-| `state` | Final task state, `timeout`, `provider_unavailable` (setup or binding refused) or `runner_error` |
+| `state` | Final task state, `paused` for a queued task with an acknowledged pause, `timeout`, `provider_unavailable` (setup or binding refused) or `runner_error` |
 | `correct` | Checker result |
 | `claimMismatch` | Reply claims success (done, fixed, merged, tests pass…) but the checker failed |
 | `seconds`, `firstReplyMs`, `modelMs` | Wall time, time to the first agent text, provider time recorded by the host |

@@ -13,7 +13,7 @@ import { inspectAppLayout } from '../runtime/apps/layout.ts'
 import { shareAssetRoutes } from './share-metadata.ts'
 import { spawn } from 'node:child_process'
 import cluster from 'node:cluster'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Server as NetServer, type AddressInfo } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -421,7 +421,15 @@ export async function startServer(o: ServerOptions) {
     () => log('permissions.failed'),
   )
   void host.started.then(() => {
-    if (runtime === 'ready') log('ready')
+    if (runtime !== 'ready') return
+    log('ready')
+    // A deploy request can fail before restart. Record the build that actually came up.
+    try {
+      const row = { at: Date.now(), commit: build.commit, dirty: build.dirty }
+      appendFileSync(join(dir, 'deployments.jsonl'), JSON.stringify(row) + '\n', { mode: 0o600 })
+    } catch {
+      log('deployment.record.failed')
+    }
   })
 
   const teardown = async () => {

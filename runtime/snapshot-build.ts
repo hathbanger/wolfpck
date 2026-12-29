@@ -68,8 +68,12 @@ const rows = <T = Row>(p: Pack, query: string, ...args: SQLInputValue[]) => p.ro
 
 export const snapshotWindow = 60
 const finishedTask = "('completed','cancelled','failed')"
+// Keep watch repair checkpoints in the task log, including older ones. Only their chat projection is quiet.
+const watchCheckpoint = `(e.kind='status' and e.author='system' and json_type(e.body,'$.inputBudgetCheckpoint') is 'object'
+  and exists(select 1 from watch_care_jobs j where j.task=e.task))`
 export const visibleEvent = `(not exists(select 1 from issue_build_chat b where b.task=e.task) and not exists(select 1 from issue_build_tasks b where b.task=e.task)
   or (e.kind in ('card','text') and json_extract(e.body,'$.routedBuildQuestion')=1))
+  and not ${watchCheckpoint}
   and (json_extract(e.body,'$.pair') is null or json_extract(e.body,'$.pair') in (select id from active_threads))`
 const recentEvents = `select seq,thread,n from (select e.rowid seq,e.thread,row_number() over (partition by e.thread order by e.rowid desc) n
   from events e where e.thread in (select id from active_threads)) where n<=${snapshotWindow * 3 + 1}`
@@ -92,6 +96,18 @@ function eventWindow(p: Pack, inbox: string[]) {
     const rows = threads.get(row.thread) ?? []
     rows.push(row)
     threads.set(row.thread, rows)
+  }
+  // A busy watch can fill the entire candidate window. Look further back only in those threads so the
+  // normal recent-events scan can still use the timeline index without reading every event body.
+  for (const thread of crowded) {
+    if ((threads.get(thread)?.length ?? 0) >= snapshotWindow) continue
+    const older = p.rows(
+      `select e.rowid seq,e.thread,e.id from events e where e.thread=? and ${visibleEvent} order by e.rowid desc limit ?`,
+      thread,
+      snapshotWindow + 1,
+    )
+    threads.set(thread, older)
+    crowded.delete(thread)
   }
   const seqs = p.rows(pinnedEvents, JSON.stringify(inbox)).map((row) => row.seq as number)
   const cursors: Record<string, string> = {}

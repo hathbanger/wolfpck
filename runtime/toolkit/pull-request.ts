@@ -1,4 +1,5 @@
 import { branchAuthor, rememberAuthor } from '../apps/pr-finish.ts'
+import { recordRunnerResult } from '../apps/repair-learning.ts'
 import { execGroup } from '../exec-group.ts'
 import { yieldToServer } from '../agent-priority.ts'
 import { enrollPublishedReview, policyForPublication } from '../apps/watch-review-ready.ts'
@@ -873,9 +874,9 @@ export async function pullRequest(
       const additional = capability ? scopedFixtureTests(await git('diff','--cached','--raw','--no-renames','-z',hostedBaseRevision),capability,true) : []
       if (!additional) throw new KitError('failed','The complete draft changes files outside the registered hosted fixture scope.')
       const execute = (directory: string, tests = input.tests ?? [], fixturePath = fixture?.path) => runSelectedTests(directory, tests, signal, behavior, reviewed, (path, outcome) => {
-          if (!c.care || (outcome==='passed' && !baseline)) return
+          if (!c.care) return
           guard()
-          p.run('insert or replace into watch_runner_checks values(?,?,?,?,?)',c.care.task,sha,path,outcome,Date.now())
+          recordRunnerResult(p.db,c.care.task,sha,path,outcome,!!baseline,Date.now())
         }, async (oid, file = 'pnpm-lock.yaml') => {
           const trusted = capability ? hostedBaseRevision : syncBase ? input.baseRevision : currentPR?.base.sha ?? (requested ? (await api('')).default_branch : sha)
           if (!trusted || !branchPattern.test(trusted)) return false
@@ -971,6 +972,9 @@ export async function pullRequest(
             'Recheck '+target!.url+' before continuing. GitHub has not confirmed '+commit+' as the current PR head.')
       }
       result.revision = commit
+      if (c.care)
+        p.run('update watch_repair_evidence set published=?,published_at=?,green_at=null,confirmed_at=null where task=?',
+          commit,Date.now(),c.care.task)
       result.text = hostedRequired ? 'Updated the existing draft · hosted CI required for '+fixture!.path+' at '+commit+'; no local pass.' :
         'Updated the existing pull request · ' + changed
       result.draftSaved = false

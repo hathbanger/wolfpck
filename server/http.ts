@@ -37,7 +37,7 @@ type LogEvent =
   | [event: 'console.agent.approval', fields: { approved: boolean }]
   | [event: 'spend.budget_exceeded', fields: { budgetUsd: number; billedUsd: number }]
   | [event: 'permissions', fields: { missing: readonly string[] } | { supported: false }]
-  | [event: 'permissions.failed']
+  | [event: 'permissions.failed' | 'deployment.record.failed']
   | [event: 'update.restart']
   | [event: 'update.start' | 'update.done' | 'update.failed', fields: { from: string; to: string }]
 

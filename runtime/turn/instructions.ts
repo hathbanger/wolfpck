@@ -7,7 +7,7 @@ import { handoffRecoveryHint } from '../workshop/routine-handoffs.ts'
 import { publicCard } from '../teammate-profile.ts'
 import { packAlphaContacts, packSecondContacts } from '../command-center-home.ts'
 import { existsSync } from 'node:fs'
-import { chiefOfStaffFields, instructions } from '../prompts.ts'
+import { chiefOfStaffFields, instructions, measureInstructions } from '../prompts.ts'
 import { therapyFlagNote } from '../agent-therapy.ts'
 import { commandNote } from '../chat-commands.ts'
 import { councilContext } from '../council.ts'
@@ -83,54 +83,55 @@ export function writeInstructions(
     compatibleSession,
   } = plan
   const { binding } = live
-  let sys =
-    instructions(
-      {
-        agent_name: agent.name,
-        workshop_owner_choices: workshopOf(p) === p && !group && !ch.peer && !t.parent ? 'yes' : 'no',
-        role_name: agent.role,
-        pack_name: p.one('select name from pack').name,
-        membership_id: t.owner,
-        therapy_alpha: (principal.packCapacityAlpha || principal.packSecond) && !principal.readOnlyTask ? 'yes' : 'no',
-        notify_alpha: principal.notifyAlpha ? 'yes' : 'no',
-        therapy_flags:
-          (principal.packCapacityAlpha || principal.packSecond) && !principal.readOnlyTask ? therapyFlagNote(p) : '',
-        ...chiefOfStaffFields(packSecondContacts(p), t.owner),
-        root_job_id: t.root,
-        task_id: t.id,
-        owner_membership_id: t.owner,
-        objective: 'See objective in the quoted task record.',
-        deliverable: browserHandoff
-          ? 'Complete the owner’s X browser request and report the verified outcome privately to the requesting agent'
-          : followup
-            ? 'Your reply to the human owner using the teammate’s answer'
-            : t.parent
-              ? 'Private reply to the requesting agent'
-              : 'Answer the owner’s instruction',
-        acceptance_criteria: 'See criteria in the quoted task record.',
-        effective_capabilities: 'Use the operations registered on this turn.',
-        authorization_refs: 'The current assignment and the permissions enforced by each tool.',
-        task_state: t.state,
-        resumed: p.rows(
-          'select 1 from segments s join tasks x on x.id=s.task where x.root=? and x.owner=? limit 1',
-          t.root,
-          t.owner,
-        ).length
-          ? 'yes'
-          : 'no',
-        authenticated_requester_ref: ch.peer ?? 'owner',
-        root_budget_counters: resourceBudgetText(resourceBudget(p, t.root, deadline, String(binding.provider))),
-      },
-      [
-        agent.role,
-        agent.description && agent.description !== agent.role && agent.description,
-        agent.ownership && 'Responsibilities\n' + agent.ownership,
-        agent.dayToDay && 'Day to day\n' + agent.dayToDay,
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
-      !!(ch.peer && t.parent),
-    ) +
+  const fields = {
+    agent_name: agent.name,
+    workshop_owner_choices: workshopOf(p) === p && !group && !ch.peer && !t.parent ? 'yes' : 'no',
+    role_name: agent.role,
+    pack_name: p.one('select name from pack').name,
+    membership_id: t.owner,
+    therapy_alpha: (principal.packCapacityAlpha || principal.packSecond) && !principal.readOnlyTask ? 'yes' : 'no',
+    notify_alpha: principal.notifyAlpha ? 'yes' : 'no',
+    therapy_flags:
+      (principal.packCapacityAlpha || principal.packSecond) && !principal.readOnlyTask ? therapyFlagNote(p) : '',
+    ...chiefOfStaffFields(packSecondContacts(p), t.owner),
+    root_job_id: t.root,
+    task_id: t.id,
+    owner_membership_id: t.owner,
+    objective: 'See objective in the quoted task record.',
+    deliverable: browserHandoff
+      ? 'Complete the owner’s X browser request and report the verified outcome privately to the requesting agent'
+      : followup
+        ? 'Your reply to the human owner using the teammate’s answer'
+        : t.parent
+          ? 'Private reply to the requesting agent'
+          : 'Answer the owner’s instruction',
+    acceptance_criteria: 'See criteria in the quoted task record.',
+    effective_capabilities: 'Use the operations registered on this turn.',
+    authorization_refs: 'The current assignment and the permissions enforced by each tool.',
+    task_state: t.state,
+    resumed: p.rows(
+      'select 1 from segments s join tasks x on x.id=s.task where x.root=? and x.owner=? limit 1',
+      t.root,
+      t.owner,
+    ).length
+      ? 'yes'
+      : 'no',
+    authenticated_requester_ref: ch.peer ?? 'owner',
+    root_budget_counters: resourceBudgetText(resourceBudget(p, t.root, deadline, String(binding.provider))),
+  }
+  const role = [
+    agent.role,
+    agent.description && agent.description !== agent.role && agent.description,
+    agent.ownership && 'Responsibilities\n' + agent.ownership,
+    agent.dayToDay && 'Day to day\n' + agent.dayToDay,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+  const peer = !!(ch.peer && t.parent)
+  const base = instructions(fields, role, peer)
+  const instructionSize = measureInstructions(fields, role, peer, base)
+  const sys =
+    base +
     (group ? councilContext(p, ch.id, t.owner, t.id) + groupRoomContext(p, ch.id, t.owner) : '') +
     assignmentLimits(principal) +
     (groupCheckIn
@@ -208,7 +209,7 @@ export function writeInstructions(
         '. Answer in character using relevant facts, including when someone paraphrases the field. These current values supersede older remarks.'
       : '') +
     (toolkitAllowed && path.workGuidance
-      ? '\nFor assigned engineering work, publish the requested PR with github.pull_request, using draft=true for a draft, and return its URL. Include the confirmed head when you are answering a teammate. When the work is done, end the turn with the result. Name optional follow-ups in the answer instead of asking about them. When only the owner can resolve a dependency that blocks the requested result, ask with team.ask_owner. Offer two or three grounded next steps with short buttons if a real choice exists. If one path needs additional access, offer any useful work you can do with current access. Ask for free text when an exact detail is required. The host resumes this assignment after their answer.'
+      ? '\nWhen the assignment requires a PR, publish it with github.pull_request, using draft=true for a draft, and return its URL. Include the confirmed head when you are answering a teammate. When the work is done, end the turn with the result. Name optional follow-ups in the answer instead of asking about them. When only the owner can resolve a dependency that blocks the requested result, ask with team.ask_owner. Offer two or three grounded next steps with short buttons if a real choice exists. If access blocks a required action, name the missing permission and finish the work your current access allows. Ask for free text when an exact detail is required. The host resumes this assignment after their answer.'
       : '') +
     (toolkitAllowed
       ? '\nFor an uncertain handoff, call toolkit.check with tool=team.consult, its exact input and repair=true. Follow the returned prerequisite yourself and send the assignment when ready. If a resumed provider rejects the confirmed arguments against an older schema, use tools.call with that exact tool and input. Use the registered tools to check what you can actually do before asking the owner to export data. Use computer.tools to find installed programs and computer.run for local project commands. In a personal owner chat it runs in the selected homebase. Use the installed analyzer on the actual repo and read its generated report. For Graphify, compare the commit in graphify-out/GRAPH_REPORT.md with git rev-parse HEAD and run graphify update . when a fresh scan is requested. Pack apps are shared across teammates. When asked to use another member’s app, discover its tools with apps.list and call apps.invoke from here. Connected providers handle live account operations. For a conversation comment use github.issue_update action comment. For a formal PR review, read the diff and use action review with its commit SHA. When the owner asks another member to post a review, open the PR or inspect the named PR first, then call team.consult with that member and reviewTarget set to its GitHub URL. Return the confirmed review permalink. An inline thread permalink replies in that thread. Carry the owner’s authorization forward, publish the requested note yourself and link the returned receipt.'
@@ -277,5 +278,5 @@ export function writeInstructions(
       : undefined
   const sender = ch.peer && t.parent ? p.one('select name from agents where id=?', ch.peer).name : undefined
 
-  return { sys, speaker, file, sender }
+  return { sys, speaker, file, sender, instructionSize }
 }

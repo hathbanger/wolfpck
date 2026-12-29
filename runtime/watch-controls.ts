@@ -82,6 +82,9 @@ export function retryPullRequestCare(p: Pack, id: string, revision: string, over
     watchOwner(p, watch)
     p.run("update watch_care set signature='',attempts=0,next_work=0,disposition=null where watch=?", id)
     const task = observeCare(p, watch, snapshot)
+    // Roll back the reset when the only work was a conflict that GitHub is still checking.
+    if (!task && snapshot.mergeable === 'UNKNOWN' && snapshot.conflicted)
+      throw Error('GitHub is recalculating this pull request. Try again when the conflict check finishes.')
     if (task && need?.held) {
       const note = '\nSomeone in the Pack saw that hold and chose to continue with this repair now.'
       p.run('update tasks set input=input||? where id=?', note, task)

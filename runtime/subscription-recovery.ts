@@ -171,12 +171,20 @@ export function recoveryHandoff(p: Pack, task: string) {
   const resumed = !moved && !restarted && p.rows(`select 1 from run_stops s join tasks t on t.id=s.task
     where s.task=? and s.epoch=t.epoch-1 and s.resumed is not null`,task).length > 0
   if (!moved && !restarted && !resumed) return ''
-  const done = p.rows(`select k.id receipt,k.tool,k.outcome from kit_activity k join segments s on s.id=k.run
-    where s.task=? order by k.at desc,k.rowid desc limit 40`,task).reverse()
+  // The same GitHub tool can inspect a PR or write to it. Include the validated watch action, never raw arguments.
+  // Keep the 40-call budget. Prefer actions that might have changed GitHub, then restore time order.
+  const calls = p.rows(`select k.id receipt,k.tool,k.outcome,w.action,k.at,k.rowid seq from kit_activity k join segments s on s.id=k.run
+    left join watch_work_steps w on w.invocation=k.id
+    where s.task=? order by case when w.action not in ('inspect','check','diff','list') then 1 else 0 end desc,
+    k.at desc,k.rowid desc limit 41`,task)
+  const done = calls.slice(0,40).sort((a,b)=>a.at-b.at || a.seq-b.seq)
+    .map(({receipt,tool,outcome,action}) => ({receipt,tool,outcome,...(action ? {action} : {})}))
   return done.length
     ? (moved ? '\nThis assignment moved to you because the previous model reached its plan limit or lost its sign-in.'
       : restarted ? '\nA Wolfpack restart paused this assignment and you are continuing it.'
-        : '\nAn earlier attempt at this assignment stopped before it finished and you are continuing it.') + ' These tool calls already ran. Check what they changed, continue from there and do not repeat a completed write: ' +
+        : '\nAn earlier attempt at this assignment stopped before it finished and you are continuing it.') +
+      (calls.length>40 ? ' Some calls are omitted. Verify the current state before any write.' : '') +
+      ' These tool calls already ran. Check what they changed, continue from there and do not repeat a completed write: ' +
       JSON.stringify(done)
     : ''
 }

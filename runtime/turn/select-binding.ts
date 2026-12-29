@@ -9,8 +9,8 @@ import type { Binding } from '../providers.ts'
 import { awakeNow, awakeTimeout } from '../awake-clock.ts'
 import type { Turn, TurnState } from './plan.ts'
 
-export function selectBinding(turn: Turn) {
-  const { controller, p, t } = turn
+export function selectTaskBinding(turn: Pick<Turn, 'p' | 't'>) {
+  const { p, t } = turn
   const ch = p.one('select * from threads where id=?', t.thread),
     agent = p.one(
       'select a.*,x.description,x.ownership,x.dayToDay from agents a left join teammate_profiles x on x.member=a.id where a.id=?',
@@ -67,11 +67,6 @@ export function selectBinding(turn: Turn) {
   const recovered =
     placement?.kind === 'rollback' ? placement.binding : recovery?.kind === 'use' ? recovery.binding : undefined
   if (recovered) binding = recovered as typeof binding
-  const remainingMs = Math.max(1, limits.computeMs * root.budget_windows - root.ms)
-  const deadline = awakeNow() + remainingMs
-  const timeout = awakeTimeout(() => controller.abort(new JobBudgetError()), remainingMs)
-  const live: TurnState = { binding, tier, suspended: false }
-
   return {
     ch,
     agent,
@@ -83,8 +78,19 @@ export function selectBinding(turn: Turn) {
     placement,
     recovery,
     recovered,
-    deadline,
-    live,
-    timeout,
+    binding,
+    tier,
   }
+}
+
+export function selectBinding(turn: Turn) {
+  const { controller } = turn
+  const { binding, tier, ...selection } = selectTaskBinding(turn)
+  const { root } = selection
+  const remainingMs = Math.max(1, limits.computeMs * root.budget_windows - root.ms)
+  const deadline = awakeNow() + remainingMs
+  const timeout = awakeTimeout(() => controller.abort(new JobBudgetError()), remainingMs)
+  const live: TurnState = { binding, tier, suspended: false }
+
+  return { ...selection, deadline, live, timeout }
 }

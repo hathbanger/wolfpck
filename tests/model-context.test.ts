@@ -6,13 +6,13 @@ import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { z } from 'zod'
-import { Pack } from '../runtime/store.ts'
+import { JobBudgetError, Pack } from '../runtime/store.ts'
 import { antigravityInputBytes, claudeInputBytes, contextPage, nativeManagedInputBudget } from '../runtime/managed-context.ts'
 import { instructions, ownerReplyStyle, roleTitle } from '../runtime/prompts.ts'
 import { publicCard } from '../runtime/teammate-profile.ts'
 import { catalogTools, dynamicTools, modelSchema, sessionDynamicTools } from '../runtime/toolkit/native-wire.ts'
 import { catalog } from '../runtime/toolkit/contracts.ts'
-import { recordThreadContext, threadOutgrown, threadRolloverTokens, turnCheckpointLimit, turnInputBudget, turnUsageTracker, type TurnCheckpoint } from '../runtime/model-usage.ts'
+import { metered, recordThreadContext, threadOutgrown, threadRolloverTokens, turnCheckpointLimit, turnInputBudget, turnUsageTracker, type TurnCheckpoint } from '../runtime/model-usage.ts'
 import { appServerTaskTurn } from '../runtime/codex-account.ts'
 import { IncompleteAccountTurn } from '../runtime/account-errors.ts'
 import { codexServer } from '../runtime/codex.ts'
@@ -118,7 +118,7 @@ test('a resumed thread past the rollover size starts fresh', (t) => {
   assert.equal(threadOutgrown(p, undefined), false)
 })
 
-function fakeAppServer(finishAt: number, stray = false) {
+function fakeAppServer(finishAt: number, stray = false, failCompaction = false) {
   const stdin = new PassThrough(), stdout = new PassThrough()
   const child = Object.assign(new EventEmitter(), { stdin, stdout }) as unknown as ChildProcess
   const thread = randomUUID()
@@ -169,6 +169,10 @@ function fakeAppServer(finishAt: number, stray = false) {
       turns++
       reply({})
       notify('turn/started', { turn: { id: turnId } })
+      if (failCompaction) {
+        notify('turn/completed', { turn: { id: turnId, status: 'failed' } })
+        return
+      }
       notify('item/completed', { turnId, item: { type: 'contextCompaction', id: 'c' } })
       spend(turnId, 50_000)
       notify('turn/completed', { turn: { id: turnId, status: 'completed' } })
@@ -181,8 +185,8 @@ function fakeAppServer(finishAt: number, stray = false) {
   return { thread, methods, prompts, open }
 }
 
-function budgetedTurn(finishAt: number, stray = false) {
-  const fake = fakeAppServer(finishAt, stray)
+function budgetedTurn(finishAt: number, stray = false, failCompaction = false) {
+  const fake = fakeAppServer(finishAt, stray, failCompaction)
   const executed: { id: string; callId?: string }[] = []
   const checkpoints: TurnCheckpoint[] = []
   const opened: string[] = []
@@ -215,6 +219,12 @@ test('a Codex turn past its input budget compacts once and finishes without repe
   assert.match(resume, /do not run a completed write again/)
   assert.equal(reply.usage?.input, turnInputBudget * 1.2 + 80_000)
   assert.equal(reply.context, 30_000)
+})
+
+test('a failed compaction never announces that the task is continuing from a checkpoint', async () => {
+  const { checkpoints, result } = budgetedTurn(2, false, true)
+  await assert.rejects(result, /could not compact/)
+  assert.deepEqual(checkpoints, [])
 })
 
 test('an interrupted turn never returns its partial text as the answer', async () => {
@@ -261,6 +271,57 @@ test('large scoped pages preserve exact unicode and reduce read calls', () => {
   assert.equal(recover(1000), 18)
   assert.equal(recover(8000), 3)
   assert.deepEqual(contextPage('😀x', 0, 1), {text:'😀', next:2})
+})
+
+test('a requested Codex stop during an RPC preserves usage and differs from a disconnect', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'stop-rpc-'))
+  const p = new Pack(join(root, 'packs'), randomUUID(), 'Stop')
+  t.after(() => { p.db.close(); rmSync(root, { recursive: true, force: true }) })
+  for (const mode of ['disconnect', 'stop', 'stop after usage', 'usage during shutdown', 'budget']) {
+    const control = new AbortController()
+    const stdin = new PassThrough(), stdout = new PassThrough()
+    const child = Object.assign(new EventEmitter(), { stdin, stdout }) as unknown as ChildProcess
+    const threadId = randomUUID()
+    const send = (value: unknown) => stdout.write(JSON.stringify(value) + '\n')
+    const reportUsage = () => {
+      const total = { inputTokens: 90, outputTokens: 10, totalTokens: 100 }
+      send({ method:'thread/tokenUsage/updated', params:{ threadId, turnId:'t', tokenUsage:{ total, last:total } } })
+    }
+    const exit = () => {
+      child.emit('exit', 1)
+      setImmediate(() => {
+        if (mode === 'usage during shutdown') reportUsage()
+        stdout.end()
+        child.emit('close', 1)
+      })
+    }
+    createInterface({ input: stdin }).on('line', line => {
+      const { id, method } = JSON.parse(line)
+      if (id === undefined) return
+      if (method === 'initialize') return send({ id, result: {} })
+      if (method === 'thread/start') return send({ id, result: { thread: { id: threadId } } })
+      send({ method:'turn/started', params:{ threadId, turn:{id:'t'} } })
+      if (mode === 'stop after usage' || mode === 'budget') reportUsage()
+      setImmediate(() => mode === 'disconnect' ? exit() : control.abort(mode === 'budget' ? new JobBudgetError() : undefined))
+    })
+    const run = metered(p, {surface:'task', provider:'codex-account', model:'fixture'}, () => appServerTaskTurn({
+      packDir: '.', owner: 'o', thread: 't', model: 'fixture', system: 's', deadline: Infinity, prompt: 'Fixture.',
+      signal: AbortSignal.any([control.signal]), reserve: () => {}, opened: () => {},
+      toolkit: { tools: [], nonce: 'n', call: async () => { throw Error('unused') } } as any,
+    }, { opts: {}, open: (notify, dynamic) => codexServer('unused', '.', '.', [], notify, '.', dynamic, () => ({
+      child, stop: () => { if (mode !== 'disconnect') exit() },
+    })) }))
+    if (mode === 'disconnect') await assert.rejects(run, /Codex disconnected/)
+    else {
+      await assert.rejects(run, (error: Error) => {
+        assert.equal(error.cause, control.signal.reason)
+        return mode === 'budget' ? error instanceof JobBudgetError : error.name === 'AbortError'
+      })
+      assert.equal(Object.hasOwn(control.signal.reason, 'usage'), false)
+    }
+  }
+  assert.deepEqual(p.rows('select outcome,total,measured from model_usage order by rowid').map(r => [r.outcome,r.total,r.measured]),
+    [['failed',0,0],['stopped',0,0],['stopped',100,1],['stopped',100,1],['failed',100,1]])
 })
 
 test('a Codex limit is recognized from its error code when the usage windows arrive blank', async () => {

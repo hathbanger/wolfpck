@@ -40,3 +40,25 @@ export function schedule<L, T>(lanes: L[], tasks: T[], reps: number, order: Orde
     })
   })
 }
+
+// Give each worker its own pair of Packs. Keep every repetition of a fixture
+// on that pair and retain the original plan's block and position numbers.
+export function pairQueues<L, T>(pairs: L[][], tasks: T[], reps: number, seed: number) {
+  const [slots] = schedule([0, 1], tasks, reps, 'interleaved', seed, () => 'pair')
+  const queues: Slot<L, T>[][] = pairs.map(() => [])
+  for (const slot of slots) {
+    const worker = (slot.block % tasks.length) % pairs.length
+    queues[worker].push({ ...slot, lane: pairs[worker][slot.lane] })
+  }
+  return queues
+}
+
+// A partial paired experiment cannot pass CI. Preserve every planned slot as
+// unavailable without spending the remaining workers' provider quota.
+export function checkPairSetup(lanes: { arm: { name: string }; worker: number; issue?: string }[]) {
+  const failed = lanes.find(lane => lane.issue)
+  if (!failed) return
+  const reason = `${failed.arm.name} worker ${failed.worker + 1}: ${failed.issue}`
+  for (const lane of lanes) lane.issue ??= reason
+  return reason
+}

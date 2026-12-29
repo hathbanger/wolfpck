@@ -9,6 +9,7 @@ import { agentPrincipal, invoke, ownerPrincipal, prInterfaceAllowed } from '../r
 import { runPrTool, type RunTool } from '../runtime/toolkit/pr-tool.ts'
 import { restartLimits } from '../runtime/apps/repair-restarts.ts'
 import { careRecord, recordUnreportedCare } from '../runtime/apps/watch-care.ts'
+import { retryPullRequestCare } from '../runtime/watch-controls.ts'
 import { dispatchWatch, manageWatches, packPullRequestWatches, runWatchCheck } from '../runtime/github-watches.ts'
 
 const tip = (n: number) => n.toString(16).padStart(40, '0')
@@ -77,7 +78,7 @@ async function pull(p: Pack, member: string, number: number) {
   const watch = p.one('select id from github_watches where url=?', url).id as string
   const job = () => p.one('select t.* from tasks t join watch_care c on c.task=t.id where c.watch=?', watch)
   const jobs = () => p.one('select count(*) n from watch_care_jobs where watch=?', watch).n as number
-  const report = async (missing?: string, disposition = 'waiting') => {
+  const report = async (missing?: string, disposition = 'waiting', dependency = 'A merge by hand') => {
     const { id, root } = job()
     await manageWatches(
       p,
@@ -87,7 +88,7 @@ async function pull(p: Pack, member: string, number: number) {
         target: url,
         disposition,
         note: 'Not merged.',
-        dependency: 'A merge by hand',
+        ...(dependency && { dependency }),
         missing,
       },
       lookup,
@@ -95,9 +96,9 @@ async function pull(p: Pack, member: string, number: number) {
     )
     p.run("update tasks set state='completed' where id=?", id)
   }
-  const poll = async (change: Partial<typeof tracking> = {}) => {
+  const poll = async (change: Partial<typeof tracking> = {}, expire = true) => {
     Object.assign(tracking, change)
-    p.run('update watch_care set next_work=0 where watch=?', watch)
+    if (expire) p.run('update watch_care set next_work=0 where watch=?', watch)
     const task = dispatchWatch(p, Date.now(), watch)
     assert.ok(task)
     p.run("update tasks set state='running',epoch=epoch+1,started=? where id=?", Date.now(), task)
@@ -126,6 +127,88 @@ test('a held conflict repair starts once when the target branch moves', async (t
   await f.report('checkout')
   await f.poll()
   assert.equal(f.jobs(), 2, 'the same target does not start it again')
+})
+
+test('uncertain conflict polls retain the hold and one confirmed target move restarts the repair', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('checkout')
+  await f.poll({ mergeable: 'UNKNOWN' })
+  await f.poll({ mergeable: 'CONFLICTING' })
+  await f.poll({ mergeable: 'UNKNOWN', baseTip: tip(2) })
+  assert.equal(f.jobs(), 1)
+  assert.equal(p.one('select count(*) n from watch_conflict_holds').n, 1)
+  await f.poll({ mergeable: 'CONFLICTING' })
+  assert.equal(f.jobs(), 2)
+  assert.equal(p.one('select restart from watch_repair_rounds where task=?', f.job().id).restart, 'target:' + tip(2))
+  assert.equal(p.one('select count(*) n from watch_repair_evidence').n, 2)
+  await f.report('checkout')
+  await f.poll()
+  assert.equal(f.jobs(), 2)
+})
+
+test('a person hold without a dependency survives recalculation and an unavailable Fix anyway', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  const revision = () => packPullRequestWatches(p).watches.find((row) => row.id === f.watch)!.controlRevision!
+  await f.report('person', 'waiting', '')
+  await f.poll({ mergeable: 'UNKNOWN' })
+  assert.equal(JSON.parse(p.one('select snapshot from github_watches').snapshot).mergeable, 'UNKNOWN')
+  assert.throws(() => retryPullRequestCare(p, f.watch, revision(), true), /GitHub is recalculating/)
+  assert.match(f.summary(), /On hold until a person acts/)
+  await f.poll({ mergeable: 'CONFLICTING' })
+  assert.equal(f.jobs(), 1)
+  assert.equal(retryPullRequestCare(p, f.watch, revision(), true), true)
+  assert.equal(f.jobs(), 2)
+  assert.match(f.job().input, /saw that hold and chose to continue/)
+})
+
+test('recalculating a conflict preserves a person hold after comparing failing checks', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('checks')
+  await f.poll({ failed: ['unit'], ci: 'FAILURE' })
+  for (let i = 0; i < 2; i++) {
+    await f.report('checks', 'waiting', '')
+    await f.poll()
+  }
+  assert.equal(careRecord(p, f.watch).strategy, 'compare')
+  await f.report('person')
+  const before = f.jobs()
+  await f.poll({ mergeable: 'UNKNOWN' })
+  await f.poll({ mergeable: 'CONFLICTING' })
+  assert.equal(f.jobs(), before)
+  assert.match(f.summary(), /On hold/)
+})
+
+test('recalculating a conflict preserves the timer and attempts for an ordinary repair', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('other', 'waiting', '')
+  const before = careRecord(p, f.watch)
+  await f.poll({ mergeable: 'UNKNOWN' }, false)
+  await f.poll({ mergeable: 'CONFLICTING' }, false)
+  assert.equal(f.jobs(), 1)
+  assert.deepEqual(careRecord(p, f.watch), before)
+  await f.poll()
+  assert.equal(careRecord(p, f.watch).attempts, 2)
+})
+
+test('a new ability can restart failing checks while the conflict is uncertain', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('checks')
+  await f.poll({ failed: ['unit'], ci: 'FAILURE' })
+  await f.report('tests')
+  p.run('update watch_repair_rounds set ability=0 where task=?', f.job().id)
+  await f.poll({ mergeable: 'UNKNOWN' })
+  const round = f.job()
+  assert.match(p.one('select restart from watch_repair_rounds where task=?', round.id).restart, /^ability:tests:/)
+  assert.doesNotMatch(round.input, /merge conflicts/)
+  assert.equal(p.one('select count(*) n from watch_conflict_holds').n, 0)
+  await f.report('tests')
+  await f.poll({ mergeable: 'CONFLICTING' })
+  assert.equal(f.job().id, round.id)
 })
 
 test('a waiting report has to say what is missing', async (t) => {
@@ -304,7 +387,8 @@ test('sorting that ends without an answer is not repeated and the row says so', 
   p.run("update tasks set state='blocked' where id=?", id)
   recordUnreportedCare(p, id, 'The repair ended without recording an outcome.')
   await f.poll()
-  await f.poll({ baseTip: tip(2) })
+  await f.poll({ mergeable: 'UNKNOWN' })
+  await f.poll({ mergeable: 'CONFLICTING', baseTip: tip(2) })
   assert.equal(f.jobs(), 2)
   assert.equal(f.summary(), 'Needs someone to see why the last repair stopped · The design review')
 })

@@ -1,16 +1,30 @@
 name: Harness eval
 on:
+  # CI's pull_request trigger calls this job so the required test check waits
+  # for its conclusion. A separate path-filtered workflow cannot do that.
+  workflow_call:
+    outputs:
+      checked_head:
+        description: PR head with a passing paired comparison
+        value: ${{ jobs.paired.outputs.checked_head }}
+    inputs:
+      suite:
+        type: string
+        required: true
+      baseline:
+        type: string
+        required: true
+      candidate:
+        type: string
+        required: true
   push:
     branches: [main]
     paths:
-      - 'runtime/agent-instructions.ts'
-      - 'runtime/prompts.ts'
-      - 'runtime/work-brief.ts'
-      - 'runtime/providers.ts'
-      - 'runtime/model-*.ts'
-      - 'runtime/toolkit/**'
-      - 'runtime/turn/**'
+      - 'runtime/**'
+      - 'docs/Wolfpack_Agent_Prompts.md'
       - 'scripts/harness-eval/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/harness-eval.yml'
   schedule:
     - cron: '0 3 * * 0'
   workflow_dispatch:
@@ -20,16 +34,90 @@ on:
         type: choice
         options: [change, weekly]
         default: change
-# One run at a time. A newer change replaces one still waiting, never one running.
-concurrency:
-  group: harness-eval
-  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
+  paired:
+    if: ${{ inputs.suite != '' }}
+    # One signed-in Mac. CI supersedes only older heads of this PR. A global
+    # concurrency group would evict other PRs waiting for the same runner.
+    runs-on: ${{ vars.CI_RUNNER }}
+    timeout-minutes: 120
+    outputs:
+      checked_head: ${{ steps.gate.outputs.checked_head }}
+    env:
+      BASE: ${{ inputs.baseline }}
+      HEAD_SHA: ${{ inputs.candidate }}
+      SUITE: ${{ inputs.suite }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.baseline }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.candidate }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Prepare the merge base and PR head independently
+        run: |
+          test "$(git -C baseline rev-parse HEAD)" = "$BASE"
+          test "$(git -C candidate rev-parse HEAD)" = "$HEAD_SHA"
+          for arm in baseline candidate; do
+            (cd "$arm" && npm ci --ignore-scripts && node scripts/build-codex-guard.mjs)
+          done
+          store="$HOME/.wolfpack/harness-eval"
+          mkdir -p "$store"
+          echo "RESULTS=$store/pr-$HEAD_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json" >> "$GITHUB_ENV"
+      # 12 or 14 tasks x 3 reps x 2 arms = 72 or 84 trials. Three independent
+      # Pack pairs budget about 24–30 min at 60s/trial, plus setup and tail.
+      - name: Run paired trials
+        id: trials
+        working-directory: candidate
+        run: |
+          umask 077
+          node scripts/harness-eval/run.ts --arm "baseline=$GITHUB_WORKSPACE/baseline" \
+            --arm "candidate=$GITHUB_WORKSPACE/candidate" --suite "$SUITE" --order interleaved \
+            --reps 3 --pair-workers 3 --no-summary --out "$RESULTS"
+      - name: Publish the paired table and enforce the PR gate
+        id: gate
+        if: ${{ !cancelled() && steps.trials.outcome != 'skipped' }}
+        working-directory: candidate
+        env:
+          HARNESS_BASE: ${{ inputs.baseline }}
+          HARNESS_HEAD: ${{ inputs.candidate }}
+          HARNESS_PR: ${{ github.event.pull_request.number }}
+        run: |
+          export HARNESS_HISTORY="$HOME/.wolfpack/harness-eval/pr-history.jsonl"
+          node scripts/harness-eval/summary.ts --require-gate --pr-suite "$SUITE" "$RESULTS"
+          echo "checked_head=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+  changed:
+    if: ${{ github.event_name == 'push' && vars.CI_RUNNER != '' }}
+    runs-on: ${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER }}
+    outputs:
+      suite: ${{ steps.plan.outputs.suite }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          CI_BASE: ${{ github.event.before }}
+          CI_HEAD: ${{ github.sha }}
+        run: node scripts/harness-eval/ci.ts plan
   eval:
-    # Needs the Mac that is signed in to the model providers.
-    if: ${{ vars.CI_RUNNER != '' }}
+    needs: changed
+    if: >-
+      always() && !cancelled() && vars.CI_RUNNER != '' && !inputs.suite &&
+      (github.event_name != 'push' || (needs.changed.result == 'success' && needs.changed.outputs.suite != 'none'))
+    concurrency:
+      group: harness-eval
+      cancel-in-progress: false
     runs-on: ${{ vars.CI_RUNNER }}
     timeout-minutes: 180
     steps:
@@ -40,9 +128,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      # Codex runs need this; a fresh checkout does not have it.
       - run: node scripts/build-codex-guard.mjs
-      # Saves to ~/.wolfpack/harness-eval and writes the comparison to the run summary.
       - name: Run and save the eval
         env:
           MODE: ${{ github.event_name == 'schedule' && 'weekly' || inputs.mode || 'change' }}

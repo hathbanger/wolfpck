@@ -16,6 +16,7 @@ import {
 } from '../runtime/conversation-work.ts'
 import {
   acceptConversationMessage,
+  applyDirectTaskControl,
   FastConversation,
   retryConversationTurn,
   setConversationModel,
@@ -422,6 +423,39 @@ test('a follow-up routed into open work records the task it steered, once', asyn
   const added = pack.event(thread,task,'owner','text',{text:'Use the brand blue.'})
   pack.tx(() => steerConversationWork(pack,thread,task,'Use the brand blue.',added))
   assert.equal(JSON.parse(pack.one('select body from events where id=?',added).body).steeredTask,undefined)
+})
+
+test('a direct owner hold fences an in-flight edit before another model decision', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'wolfpack-direct-pause-'))
+  const pack = new Pack(dir, uuid(), 'Fixture Pack')
+  t.after(() => { pack.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const thread = pack.agent('Kestrel', 'Engineer', 'K', binding)
+  function start(text: string) {
+    const { id } = pack.tx(() => acceptConversationMessage(pack, thread, uuid(), text, { fresh: true }))
+    trackConversationWork(pack, thread, id, text)
+    return id
+  }
+  const task = start('Update the documentation')
+  const attempt = pack.tx(() => pack.claim())!
+  const send = (text: string) => pack.tx(() => {
+    const turn = acceptConversationMessage(pack, thread, uuid(), text, {})
+    assert.equal(turn.worker, false)
+    return applyDirectTaskControl(pack, thread, turn.id, text)
+  })
+  assert.equal(send('Pause the video when the report starts'), undefined)
+  assert.equal(send('Do not change anything else except the tests'), undefined)
+  pack.guard(attempt)
+  const result = send('Hold up, don’t edit anything else. I’m taking over.')
+  assert.deepEqual(result, { root: undefined, attempts: [task] })
+  assert.throws(() => pack.guard(attempt), /Run stopped/)
+  assert.equal(pack.tx(() => pack.claim()), undefined)
+  assert.ok(conversationTasks(pack, thread)[0].paused)
+  pack.tx(() => pack.setTaskPaused(task, false))
+  assert.equal(pack.tx(() => pack.claim())!.id, task)
+  assert.deepEqual(send('hold up dont touch anything else, im doing these by hand'), { root: undefined, attempts: [task] })
+  pack.tx(() => pack.setTaskPaused(task, false))
+  start('A second independent task')
+  assert.equal(send('please pause'), undefined, 'the router must disambiguate multiple open tasks')
 })
 
 test('owner chat pauses descendants while an in-flight receipt settles and resumes after restart', async t => {

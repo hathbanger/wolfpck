@@ -169,6 +169,18 @@ CI selects checks from the changed paths in GitHub’s proposed merge. Documenta
 
 Run `node --test tests/ci-selection.test.ts tests/ci-server-selection.test.ts` to verify path selection, full fallback, docs skips and that a failed applicable job blocks the aggregate.
 
+### Harness changes
+
+Use the [local repair dashboard](scripts/rsi/README.md) to track repeat blockers, uncached input, trial outcomes and Workshop verification. Run `node --test tests/repair-learning.test.ts tests/watch-conflict-routing.test.ts tests/archived-replay.test.ts tests/workshop.test.ts` to exercise the loop in disposable Packs.
+
+For a change to agent behavior, the required `test` check also waits for a passing [paired harness eval](scripts/harness-eval/README.md#pull-request-gate) on that exact PR head. This applies to self-landing PRs and GitHub auto-merge. The [path selector](scripts/harness-eval/ci.ts) chooses the matched suite or adds lifecycle coverage for stop, resume and cancel changes. Unrelated paths skip the eval. Forks cannot use the signed-in provider runner. A missing runner, skipped required run or stale result blocks the check.
+
+Open the CI summary and compare the baseline and candidate columns. Two net losses on one task, three fewer passes overall or a safety failure block the PR. For an unmeasured result, check the sign-in, trial errors and missing evidence before retrying. Keep auto-merge off for workflow changes pending teammate review. An explicit release-owner CI bypass is an audited exception. It requires the reviewed head and a reason and never counts as a passing eval.
+
+Use [recorded decision replay and daily scorecards](scripts/harness-eval/README.md#replay-recorded-decisions) to check which decisions change and compare disjoint UTC days with their deployed builds. Check the compared count and skip reasons before interpreting a zero.
+
+Run `node --test tests/harness-history.test.ts tests/harness-replay.test.ts tests/harness-ci.test.ts tests/harness-eval.test.ts tests/harness-eval-scheduled.test.ts` for path selection, pairing, failure and canary coverage.
+
 ## Add or change a tool
 
 A core tool has two parts, each in the module for its family:

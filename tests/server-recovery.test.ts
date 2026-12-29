@@ -14,6 +14,7 @@ import { enableWatchMerge } from '../runtime/apps/watch-merge.ts'
 import { manageWatches } from '../runtime/github-watches.ts'
 import { secretStore } from '../runtime/secrets.ts'
 import { Pack } from '../runtime/store.ts'
+import { recordPublicTaskUpdate } from '../runtime/task-trace.ts'
 import { ownerPrincipal } from '../runtime/toolkit/host.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { exited, launch, serverEnv, wolfpackd } from './fixtures/wolfpackd.ts'
@@ -33,6 +34,7 @@ test(
     const thread = pack.agent('Tally', 'Backlog lead', 'T', binding)
     const active = pack.message(thread, 'Active fixture', true)
     const queued = pack.message(thread, 'Queued fixture', true)
+    recordPublicTaskUpdate(pack, active, 'Checking the latest PR head.')
     const packId = pack.id
     pack.db.close()
 
@@ -94,6 +96,11 @@ test(
     assert.equal(hold.active, 1)
     assert.ok(hold.expires > Date.now())
     assert.deepEqual((await call('deploymentDrain', { mode: 'begin' }, true)).body.result, hold)
+    const feed = await call('taskFeedActivity', { pack: packId, task: active })
+    assert.equal(feed.status, 200)
+    assert.equal(feed.body.result.at(-1).text, 'Checking the latest PR head.')
+    const history = await call('taskFeedActivity', { pack: packId, task: active, history: {} })
+    assert.equal(history.body.result.items.at(-1).text, 'Checking the latest PR head.')
     assert.deepEqual((await call('snapshot', { pack: packId, rev })).body.result, {
       rev,
       unchanged: true,

@@ -224,6 +224,18 @@ export function acceptConversationMessage(
   }
 }
 
+// A worker can still edit while the foreground router is thinking. Only
+// intercept a standalone hold or an explicit stop on further changes.
+function directHold(message: string) {
+  const text = message.trim().replace(/^(?:please\s+)/iu, '')
+  if (/^(?:pause(?:\s+(?:this|the|my|current)\s+(?:task|job|work))?|hold (?:on|up))(?:\s+for now)?[.!]*$/iu.test(text))
+    return true
+  const instruction = text
+    .replace(/^(?:hold (?:on|up)|wait|pause|stop)[\s,.!—-]+/iu, '')
+    .replace(/[,!.—]+\s*i(?:['’]?m\s+(?:taking over|(?:doing|handling) (?:it|this|that|these|those)(?: by hand| myself)?)|['’]?ll (?:take it from here|handle it))[.!]*$/iu, '')
+  return /^(?:please\s+)?(?:don['’]?t|do not)\s+(?:touch|edit|modify|change)\s+(?:anything(?: else| more)?|any more files)[.!]*$/iu.test(instruction)
+}
+
 export function applyDirectTaskControl(
   p: Pack,
   thread: string,
@@ -235,12 +247,14 @@ export function applyDirectTaskControl(
       text.trim(),
     )
   const status = /^\/(?:status|tasks)$/i.test(text.trim())
-  if (!cancel && !status) return
-  const turn = p.one(
-    'select member from conversation_turns where id=? and thread=?',
+  const pause = directHold(text)
+  if (!cancel && !status && !pause) return
+  const turn = p.rows(
+    "select member,options from conversation_turns where id=? and thread=? and state='queued'",
     event,
     thread,
-  )
+  )[0]
+  if (!turn) return
   const all = conversationTasks(p, thread, turn.member)
   const open = all.filter((row) =>
     ['queued', 'running', 'waiting_for_user', 'cancelling'].includes(row.state),
@@ -249,6 +263,18 @@ export function applyDirectTaskControl(
     ? all.filter((row) => row.id.startsWith(cancel[1].toLowerCase()))
     : open
   const task = matches.length === 1 ? matches[0] : undefined
+  if (pause) {
+    const options: MessageOptions = JSON.parse(turn.options)
+    if (!task || task.state === 'cancelling' || options.replyTo || options.copiedQuote ||
+        options.mentions?.length || !isPersonalAgentChat(p,thread,turn.member)) return
+    const attempts = p.setTaskPaused(task.id, true)
+    p.event(thread, task.id, turn.member, 'text', {
+      text: 'Paused “' + (task.displayTitle ?? task.title) + '” and its descendants.',
+      conversationTurn: event,
+    })
+    p.run("update conversation_turns set state='completed',finished=? where id=?", Date.now(), event)
+    return { root: undefined, attempts }
+  }
   const root =
     cancel && task
       ? requestConversationCancellation(p, thread, task.id)

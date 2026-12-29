@@ -15,11 +15,19 @@ jobs:
     outputs:
       scope: ${{ steps.select.outputs.scope }}
       early_fly: ${{ steps.select.outputs.early_fly }}
+      harness: ${{ steps.harness.outputs.suite }}
+      baseline: ${{ steps.harness.outputs.baseline }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
+      - name: Select the paired harness eval from the full PR diff
+        id: harness
+        env:
+          CI_BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/harness-eval/ci.ts plan
       - id: select
         env:
           FLY_ELIGIBLE: ${{ vars.WOLFPACK_FLY_CI_EARLY == '1' && vars.WOLFPACK_FLY_CI_HOST == '1' && vars.CI_LIGHT_RUNNER != '' && vars.CI_RUNNER != '' && vars.CI_LIGHT_RUNNER != vars.CI_RUNNER && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'self-hosted' && '1' || '0' }}
@@ -127,8 +135,19 @@ jobs:
           CI_TEST_WORKERS: ${{ vars.CI_TEST_WORKERS || (vars.CI_RUNNER != '' && '3' || '') }}
           WOLFPACK_FLY_CI_HOST: ${{ vars.WOLFPACK_FLY_CI_HOST == '1' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'self-hosted' && '1' || '0' }}
         run: bash scripts/ci-run.sh checks
+  # Keep the existing required "test" context. Never start a provider on a fork.
+  harness:
+    needs: [scope, checks]
+    if: >-
+      needs.scope.outputs.harness != 'none' && vars.CI_RUNNER != '' &&
+      (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    uses: ./.github/workflows/harness-eval.yml
+    with:
+      suite: ${{ needs.scope.outputs.harness }}
+      baseline: ${{ needs.scope.outputs.baseline }}
+      candidate: ${{ github.event.pull_request.head.sha || github.sha }}
   test:
-    needs: [scope, fly, checks]
+    needs: [scope, fly, checks, harness]
     if: ${{ always() }}
     runs-on: ${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 3
@@ -136,6 +155,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Require the paired result for harness changes
+        env:
+          HARNESS_SUITE: ${{ needs.scope.outputs.harness }}
+          HARNESS_RESULT: ${{ needs.harness.result }}
+          HARNESS_CHECKED_HEAD: ${{ needs.harness.outputs.checked_head }}
+          CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/harness-eval/ci.ts verify
       - name: Verify CI result
         env:
           CI_SCOPE: ${{ needs.scope.outputs.scope }}

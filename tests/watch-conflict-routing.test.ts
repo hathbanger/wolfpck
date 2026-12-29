@@ -28,7 +28,7 @@ async function fixture(t: { after: (fn: () => void) => void }, options: Record<s
     reviews: 0,
     comments: 0,
     mergeable: 'MERGEABLE',
-    failed: [],
+    failed: [] as string[],
     assignees: [],
     threads: 0,
     latestInline: null,
@@ -74,8 +74,51 @@ async function fixture(t: { after: (fn: () => void) => void }, options: Record<s
     [...p.rows('select * from tasks'), ...p.rows('select * from events')].filter((row) =>
       /merge conflicts?/i.test(JSON.stringify(row)),
     ).length
-  return { p, poll, alerts, care, repairs }
+  return { p, poll, alerts, care, repairs, tracking }
 }
+
+test('unknown mergeability cannot wake a completed repair waiting on the same CI and conflict', async (t) => {
+  for (const change of ['cleared', 'new failure', 'new revision']) {
+    const f = await fixture(t, { care: true })
+    f.tracking.ci = 'FAILURE'
+    f.tracking.failed = ['contract']
+    await f.poll('CONFLICTING')
+    const first = f.care()[0].task
+    assert.ok(first)
+    f.p.run("update tasks set state='completed' where id=?", first)
+    f.p.run("update watch_repair_rounds set missing='access',dependency='staging access' where task=?", first)
+    f.p.run("update watch_care set disposition='waiting',next_work=0 where task=?", first)
+    for (const state of ['UNKNOWN', 'UNKNOWN', 'CONFLICTING']) {
+      await f.poll(state)
+      assert.equal(JSON.parse(f.p.one('select snapshot from github_watches').snapshot).mergeable, state)
+      assert.equal(f.care()[0].task, first, 'hold through ' + state)
+    }
+    if (change === 'new failure') f.tracking.failed.push('lint')
+    if (change === 'new revision') f.tracking.head = '2'.repeat(40)
+    await f.poll(change === 'cleared' ? 'MERGEABLE' : 'UNKNOWN')
+    assert.equal(f.p.one('select count(*) n from watch_repair_rounds').n, 2, change)
+    assert.deepEqual(
+      f.p.rows('select task from watch_conflict_holds').map((row) => row.task),
+      [first],
+    )
+    assert.doesNotMatch(f.p.one('select input from tasks where id=?', f.care()[0].task).input, /merge conflicts/)
+  }
+})
+
+for (const strategy of ['scope_review', 'verify_dependency'])
+  test('unknown mergeability leaves a due ' + strategy + ' follow-up eligible', async (t) => {
+    const f = await fixture(t, { care: true })
+    f.tracking.ci = 'FAILURE'
+    f.tracking.failed = ['contract']
+    await f.poll('CONFLICTING')
+    const first = f.care()[0].task
+    f.p.run("update tasks set state='completed' where id=?", first)
+    f.p.run("update watch_repair_rounds set strategy=?,dependency='staging' where task=?", strategy, first)
+    f.p.run("update watch_care set disposition='waiting',next_work=0 where task=?", first)
+    await f.poll('UNKNOWN')
+    assert.notEqual(f.care()[0].task, first)
+    assert.equal(f.p.one('select count(*) n from watch_conflict_holds').n, 0)
+  })
 
 test('a conflict goes to the watching agent once and posts no owner update', async (t) => {
   const f = await fixture(t)

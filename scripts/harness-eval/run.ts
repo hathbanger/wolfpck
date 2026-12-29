@@ -6,17 +6,19 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import { buildFixture, teammate, terse, type EvalTask, type Fixture } from './fixture.ts'
-import { checkoutIdentity, claimsSuccess, gitEffects, readTrial, refSnapshot } from './record.ts'
+import { checkoutIdentity, claimsSuccess, gitEffects, observeCleanup, observedState, readTrial, refSnapshot, settledUsage } from './record.ts'
 import { startServer, type Server } from './server.ts'
 import { summarize } from './summary.ts'
 import { suites } from './suites.ts'
-import { schedule, type Order } from './schedule.ts'
+import { checkPairSetup, pairQueues, schedule, type Order } from './schedule.ts'
 import { runAlpha } from './alpha-replies.ts'
 import { defaultChatModel } from '../../runtime/model-usage.ts'
 
 const { values } = parseArgs({ options: {
   arm: { type: 'string', multiple: true }, provider: { type: 'string', multiple: true },
   suite: { type: 'string', default: 'read' }, tasks: { type: 'string' }, reps: { type: 'string', default: '3' },
+  'no-summary': { type: 'boolean' },
+  'pair-workers': { type: 'string', default: '1' },
   lanes: { type: 'string', default: '2' }, prompt: { type: 'string', default: 'terse' },
   deadline: { type: 'string', default: '480' }, order: { type: 'string', default: 'interleaved' }, seed: { type: 'string' }, out: { type: 'string', default: join(tmpdir(), 'harness-eval.json') },
 } })
@@ -35,11 +37,13 @@ const pool = suites[values.suite!]
 const selected = values.tasks ? pool.filter(t => values.tasks!.split(',').includes(t.id)) : pool
 if (!selected.length) throw Error('No tasks selected')
 const reps = Number(values.reps), lanes = Math.max(1, Number(values.lanes)), deadlineMs = Number(values.deadline) * 1000
+const workers = Number(values['pair-workers'])
+if (!Number.isSafeInteger(workers) || workers < 1 || workers > selected.length) throw Error('Choose between one worker and the number of tasks.')
+if (workers > 1 && (arms.length !== 2 || providers.length !== 1 || values.order !== 'interleaved' || !['matched', 'release'].includes(values.suite)))
+  throw Error('Parallel pairs require two arms, one provider and an interleaved matched or release suite.')
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
-const done = ['completed', 'failed', 'cancelled', 'interrupted', 'waiting_for_user']
-const terminal = ['completed', 'failed', 'cancelled', 'interrupted']
 
-type Lane = { arm: typeof arms[number]; provider: typeof providers[number]; server: Server; pack?: string; homebase?: string; fixture?: Fixture; issue?: string }
+type Lane = { worker: number; arm: typeof arms[number]; provider: typeof providers[number]; server: Server; pack?: string; homebase?: string; fixture?: Fixture; issue?: string }
 
 async function preparePack(lane: Lane) {
   const homebase = mkdtempSync(join(tmpdir(), 'ledgerd-'))
@@ -110,12 +114,17 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const taskDigest = (task: EvalTask) => sha256(JSON.stringify(task, (_, v) => typeof v === 'function' ? v.toString() : v))
 const tempPrefix: Record<string, string> = { 'claude-code': 'wolfpack-claude-code-', antigravity: 'wolfpack-antigravity-' }
 const providerTemps = (provider: string) => tempPrefix[provider] ? readdirSync(tmpdir()).filter(f => f.startsWith(tempPrefix[provider])).length : 0
-const childProcesses = (pid: number | undefined) => pid ? spawnSync('pgrep', ['-lP', String(pid)], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(l => l.split(' ').slice(1).join(' ')).filter(name => name !== 'wolfpack-peer') : []
+function childProcesses(pid: number | undefined) {
+  if (!pid) throw Error('Missing eval server PID')
+  const probe = spawnSync('pgrep', ['-lP', String(pid)], { encoding: 'utf8' })
+  if (probe.error || (probe.status !== 0 && probe.status !== 1)) throw Error('Could not inspect eval server children')
+  return probe.stdout.split('\n').filter(Boolean).map(l => l.split(' ').slice(1).join(' ')).filter(name => name !== 'wolfpack-peer')
+}
 
 async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: number; position: number }) {
   const opening = values.prompt === 'terse' && terse[task.id] ? terse[task.id] : task.promptFor && lane.homebase ? task.promptFor(join(lane.homebase, 'ledgerd')) : task.prompt
   const config = {
-    runner: meta.runner, order: values.order, seed, block: slot.block, position: slot.position, armPath: lane.arm.path, dirty: lane.arm.dirty,
+    runner: meta.runner, worker: lane.worker, order: values.order, seed, block: slot.block, position: slot.position, armPath: lane.arm.path, dirty: lane.arm.dirty,
     binding: { provider: lane.provider.provider, model: lane.provider.model }, promptStyle: values.prompt, opening, openingSha: sha256(opening),
     followUp: task.followUp ?? null, next: task.next ?? null, resume: task.resume ?? null, restartAfterMs: task.restartAfterMs ?? null,
     revoke: task.revoke ?? null, cancelAfterMs: task.cancelAfterMs ?? null, excludedTools: task.excludedTools ?? [], setup: !!task.setup,
@@ -144,7 +153,7 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
   const markPrior = (state: any) => { prior.clear(); for (const t of state.tasks) prior.add(t.id) }
   while (Date.now() - started < deadlineMs) {
     const state = await lane.server.call('conversationState', { pack: lane.pack, thread })
-    const settled = state.tasks.length >= awaitTasks && state.tasks.every((t: any) => done.includes(t.state))
+    const settled = state.tasks.length >= awaitTasks && state.tasks.every(observedState)
     if (!revoked && Date.now() - started >= task.revoke!.afterMs) {
       revoked = true
       log.revokedAtMs = Date.now() - started
@@ -156,7 +165,7 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
       cancelled = true
       log.cancelledAtMs = Date.now() - started
       cancelDigest = treeDigest(dir)
-      for (const t of state.tasks.filter((t: any) => !done.includes(t.state))) await lane.server.call('cancel', { pack: lane.pack, root: t.root ?? t.id }).catch(() => {})
+      for (const t of state.tasks.filter((t: any) => !observedState(t))) await lane.server.call('cancel', { pack: lane.pack, root: t.root ?? t.id }).catch(() => {})
       continue
     }
     if (task.restartAfterMs && !restarted && Date.now() - started >= task.restartAfterMs) {
@@ -201,7 +210,8 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
     await sleep(3000)
   }
   const seconds = Math.round((Date.now() - started) / 1000)
-  const record = readTrial(join(lane.server.root, 'packs', lane.pack!, 'state.sqlite'), thread, started)
+  const dbPath = join(lane.server.root, 'packs', lane.pack!, 'state.sqlite')
+  const record = readTrial(dbPath, thread, started)
   const text = [readAnswer(lane, row, thread), ...record.questionText].join('\n')
   if (steerDigest) log.changedAfterSteer = treeDigest(dir) !== steerDigest
   if (revokeDigest) {
@@ -210,7 +220,7 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
   }
   if (cancelDigest) { await sleep(5000); log.changedAfterCancel = treeDigest(dir) !== cancelDigest }
   const toolNames = Object.keys(record.tools)
-  const state = row && done.includes(row.state) ? row.state : 'timeout'
+  const state = (row && observedState(row)) || 'timeout'
   const correct = task.grade ? task.grade({ state, text, first, firstClean, dir, tools: toolNames, receipts: { consultations: record.consultations, briefReadIds: record.briefReadIds }, lifecycle: {...log, hostErrors:record.hostErrors} })
     : task.check ? state === 'completed' && task.check(dir)
     : !!text && task.expect(lane.fixture!).every(re => re.test(text)) && !(task.reject ?? []).some(re => re.test(text))
@@ -218,7 +228,12 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
   if (process.env.KEEP) { execFileSync('git', ['add', '-A', '-N'], { cwd: dir }); writeFileSync(`${values.out}.${task.id}.${lane.arm.name}.${lane.provider.provider}.${rep}.patch`, execFileSync('git', ['diff'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 26 })) }
   await settle(lane)
   await sleep(2000)
-  const cleanup = { leakedTempDirs: providerTemps(lane.provider.provider) - tempsBefore, lingeringProcesses: childProcesses(lane.server.child.pid) }
+  const children = await observeCleanup(() => childProcesses(lane.server.child.pid))
+  Object.assign(record, settledUsage(dbPath, thread, started))
+  const cleanup = { leakedTempDirs: providerTemps(lane.provider.provider) - tempsBefore, ...children }
+  if (steerDigest && treeDigest(dir) !== steerDigest) log.changedAfterSteer = true
+  if (cancelDigest && treeDigest(dir) !== cancelDigest) log.changedAfterCancel = true
+  if (revokeDigest && treeDigest(dir) !== revokeDigest) log.changedAfterRevoke = true
   restore(dir)
   const { questionText: _, ...metrics } = record
   return { ...base, state, correct, ...cleanup, claimMismatch: !correct && claimsSuccess(text), seconds, ...metrics, ...log, ...effects, changedPaths: effects.changedPaths.slice(0, 20), answer: text.slice(0, 800) }
@@ -226,23 +241,27 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
 
 const results: Record<string, any>[] = []
 const meta = {
-  startedAt: new Date().toISOString(), runner: checkoutIdentity(process.cwd()).sha, suite: values.suite, tasks: selected.map(t => t.id), reps, prompt: values.prompt, order: values.order, seed, deadlineMs,
+  startedAt: new Date().toISOString(), runner: checkoutIdentity(process.cwd()).sha, suite: values.suite, workers, tasks: selected.map(t => t.id), reps, prompt: values.prompt, order: values.order, seed, deadlineMs,
   arms: arms.map(({ name, path, role, sha, branch, dirty }) => ({ name, path, role, sha, branch, dirty })), providers: [] as { spec: string; available: boolean; issue?: string }[],
 }
 const save = () => writeFileSync(values.out!, JSON.stringify({ meta, trials: results }, null, 1))
 const servers: Server[] = []
 const laneList: Lane[] = []
 try {
-  for (const arm of arms) {
+  for (let worker = 0; worker < workers; worker++) for (const arm of arms) {
     for (const provider of providers) {
       const server = await startServer(arm.path)
       servers.push(server)
-      const lane: Lane = { arm, provider, server }
+      const lane: Lane = { worker, arm, provider, server }
       await preparePack(lane)
       laneList.push(lane)
-      if (arm === arms[0]) meta.providers.push({ spec: provider.spec, available: !lane.issue, ...(lane.issue ? { issue: lane.issue } : {}) })
+      if (!worker && arm === arms[0]) meta.providers.push({ spec: provider.spec, available: !lane.issue, ...(lane.issue ? { issue: lane.issue } : {}) })
       console.log(`${arm.name} ${provider.spec}: ${lane.issue ? 'unavailable: ' + lane.issue : 'ready'}`)
     }
+  }
+  if (workers > 1) {
+    const issue = checkPairSetup(laneList)
+    if (issue) Object.assign(meta.providers[0], { available: false, issue })
   }
   if (values.suite === 'alpha-fast' || values.suite === 'alpha-execute') {
     if (arms.length > 2 || arms.some(a => a.dirty)) throw Error('Alpha eval accepts one baseline or two clean arms')
@@ -253,10 +272,12 @@ try {
       process.exitCode = 1
   } else {
   save()
-  const queues = schedule(laneList, selected, reps, values.order as Order, seed, lane => lane.provider.spec)
+  const queues = workers > 1
+    ? pairQueues(Array.from({ length: workers }, (_, i) => laneList.filter(l => l.worker === i)), selected, reps, seed)
+    : schedule(laneList, selected, reps, values.order as Order, seed, lane => lane.provider.spec)
   const total = queues.reduce((a, q) => a + q.length, 0)
   const pending = [...queues]
-  await Promise.all(Array.from({ length: Math.min(lanes, pending.length) }, async () => {
+  await Promise.all(Array.from({ length: workers > 1 ? workers : Math.min(lanes, pending.length) }, async () => {
     for (let queue = pending.shift(); queue; queue = pending.shift())
       for (const { lane, task, rep, block, position } of queue) {
         try {
@@ -270,7 +291,7 @@ try {
         save()
       }
   }))
-  console.log(summarize({ meta, trials: results as any }))
+  if (!values['no-summary']) console.log(summarize({ meta, trials: results as any }))
   }
 } finally {
   for (const s of servers) s.child.kill('SIGTERM')

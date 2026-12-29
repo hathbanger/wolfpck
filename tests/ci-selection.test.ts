@@ -17,6 +17,7 @@ test('CI selects the smallest applicable suite and defaults to full coverage', (
   for (const paths of [
     [],
     ['runtime/service.ts'],
+    ['docs/Wolfpack_Agent_Prompts.md'],
     ['desktop/main.cjs'],
     ['runtime/peer-transport.ts'],
     ['scripts/build-codex-guard.mjs'],

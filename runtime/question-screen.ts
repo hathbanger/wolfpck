@@ -72,7 +72,7 @@ export function checkedScreen(raw: string, said: readonly OwnerWords[]): Screene
 }
 
 /** What the owner wrote that this agent may already read: its own chat, its own questions, and work passed to it with the owner's authority. */
-export function ownerWords(p: Pack, task: Row): OwnerWords[] {
+export function ownerWords(p: Pack, task: Row, before = Number.MAX_SAFE_INTEGER): OwnerWords[] {
   if (telegramTaskScope(p, task.root)) return []
   const passed = task.parent ? ownerExecution(p, task, false) : undefined
   // A handoff can leave the owner's messages out, so only the ones this agent received may settle its question.
@@ -81,7 +81,7 @@ export function ownerWords(p: Pack, task: Row): OwnerWords[] {
     .rows(
       `select e.rowid position,e.thread,e.task,json_extract(e.body,'$.text') text,json_extract(c.scope,'$.question') answering from events e
         left join cards c on c.id=json_extract(e.body,'$.request')
-        where e.author='owner' and e.kind='text' and json_type(e.body,'$.text')='text'
+        where e.rowid<?5 and e.author='owner' and e.kind='text' and json_type(e.body,'$.text')='text'
           and (e.thread=?1 or e.task=?2 or e.id in (select value from json_each(?3)))
           and json_extract(e.body,'$.ownerHandoff') is null and json_extract(e.body,'$.firstAssignment') is null
           and json_extract(e.body,'$.composed') is null
@@ -93,6 +93,7 @@ export function ownerWords(p: Pack, task: Row): OwnerWords[] {
       task.id,
       JSON.stringify(passed ? [passed.event, ...passed.updates.map(({ event }) => event)] : []),
       recentMessages,
+      before,
     )
     .filter(
       (row) =>
@@ -145,22 +146,25 @@ export function setQuestionReader(next: Reader | undefined) {
   reader = next
 }
 
+export function safeQuestion(asked: Question) {
+  return {
+    question: scrub(asked.question),
+    ...(asked.context && { context: scrub(asked.context) }),
+    ...(asked.answers && { answers: asked.answers.map((answer) => scrub(answer)) }),
+  }
+}
+
 export async function screenQuestion(p: Pack, task: Row, asked: Question, signal: AbortSignal) {
   const earlier = screenedQuestions(p, task.id)
   if (!reader || earlier.length >= screensPerTask || earlier.some(({ question }) => question === asked.question)) return
   const said = ownerWords(p, task)
   if (!said.length) return
   try {
-    const safe = {
-      question: scrub(asked.question),
-      ...(asked.context && { context: scrub(asked.context) }),
-      ...(asked.answers && { answers: asked.answers.map((answer) => scrub(answer)) }),
-    }
     const raw = await reader(
       p,
       task,
       screenInstructions,
-      screenPrompt(said, safe),
+      screenPrompt(said, safeQuestion(asked)),
       AbortSignal.any([signal, AbortSignal.timeout(screenTimeout)]),
     )
     // A message hidden while the reader was working can no longer settle anything.

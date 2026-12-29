@@ -297,7 +297,7 @@ export const commands = {
   subscriptionRecoverySet: { surface: 'runtime', role: 'admin' },
   summarizeDocuments: { surface: 'runtime', role: 'member' },
   sync: { surface: 'runtime', role: 'viewer', read: true, drainRead: true },
-  taskFeedActivity: { surface: 'runtime', role: 'viewer', read: true },
+  taskFeedActivity: { surface: 'runtime', role: 'viewer', read: true, drainRead: true },
   taskHistory: { surface: 'runtime', role: 'viewer', read: true, drainRead: true },
   taskTrace: { surface: 'runtime', role: 'viewer', read: true },
   teamReview: { surface: 'runtime', role: 'member' },

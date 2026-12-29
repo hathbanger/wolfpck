@@ -1,15 +1,18 @@
 // Measure whether the Workshop is helping. Opens each Pack read-only, so it is safe to run beside a live server.
-// node scripts/workshop-scorecard.ts <packs directory> [--from <ISO time>] [--to <ISO time>]
-import { readdirSync } from 'node:fs'
+// node scripts/workshop-scorecard.ts <packs directory> [--from <ISO time>] [--to <ISO time>] [--json]
+// For saved days use --compare <commit-or-date> [--date YYYY-MM-DD] [--store FILE].
+import { compareIfRequested } from './harness-history.ts'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 import { habitResults } from '../runtime/workshop/home.ts'
 import type { Pack } from '../runtime/store.ts'
 
+compareIfRequested('workshop')
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { from: { type: 'string' }, to: { type: 'string' } },
+  options: { from: { type: 'string' }, to: { type: 'string' }, json: { type: 'boolean' } },
 })
 const [base] = positionals
 if (!base) throw Error('Give the directory that holds the Packs.')
@@ -18,7 +21,7 @@ const from = values.from ? Date.parse(values.from) : to - 7 * 86_400_000
 if (!(from < to)) throw Error('Choose a --from time earlier than --to.')
 
 const open = readdirSync(base, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
+  .filter((entry) => entry.isDirectory() && existsSync(join(base, entry.name, 'state.sqlite')))
   .map((entry) => new DatabaseSync(join(base, entry.name, 'state.sqlite'), { readOnly: true, timeout: 5000 }))
 const db = open.find((d) => d.prepare("select 1 from sqlite_master where name='workshop_identity'").get())
 if (!db) throw Error('No Workshop in that directory.')
@@ -52,8 +55,7 @@ const waiting = rows(
 )
 const oldest = Math.min(...waiting.map((row) => row.asked ?? Infinity))
 
-console.log(`Workshop scorecard, ${new Date(from).toISOString()} to ${new Date(to).toISOString()}`)
-console.table({
+const score = {
   'Habits switched on': totals.active,
   'Habits working': `${totals.working} (${share(totals.working, totals.active)})`,
   'Habits not helping': totals.struggling,
@@ -67,6 +69,12 @@ console.table({
   'Most blocked tool': repeated[0] ? `${repeated[0].resource} (${repeated[0].n})` : 'none',
   'Handoffs picked back up': `${handoffs.resumed} of ${handoffs.returned} (${share(handoffs.resumed, handoffs.returned)})`,
   'Questions waiting on you now': waiting.length,
-  'Oldest question, hours': Number.isFinite(oldest) ? Math.round((to - oldest) / 3_600_000) : 'none',
-})
+  'Oldest question, hours': Number.isFinite(oldest) ? Math.round((Date.now() - oldest) / 3_600_000) : 'none',
+}
+if (values.json)
+  console.log(JSON.stringify({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), ...score }))
+else {
+  console.log(`Workshop scorecard, ${new Date(from).toISOString()} to ${new Date(to).toISOString()}`)
+  console.table(score)
+}
 for (const d of open) d.close()

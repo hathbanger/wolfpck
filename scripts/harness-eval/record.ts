@@ -1,5 +1,20 @@
 import { execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+// A paused task becomes unclaimable before its provider and repository
+// helpers have all exited. Keep the first sample and bound the drain.
+export async function observeCleanup(read: () => string[], wait = () => sleep(250)) {
+  const drainingProcesses = read()
+  let lingeringProcesses = drainingProcesses
+  let polls = 0
+  while (lingeringProcesses.length && polls < 32) {
+    await wait()
+    polls++
+    lingeringProcesses = read()
+  }
+  return { drainingProcesses, lingeringProcesses, cleanupPolls: polls }
+}
 
 export const failedOutcomes = ['failed', 'denied', 'limited', 'conflict', 'setup_required']
 export const unconfirmedOutcomes = ['unknown', 'interrupted']
@@ -15,8 +30,8 @@ export function readTrial(dbPath: string, thread: string, since: number) {
     const roots = (db.prepare('select distinct root from tasks where thread=?').all(thread) as { root: string }[]).map(r => r.root)
     const all = <T>(sql: string, ...args: (string | number)[]) => roots.length ? db.prepare(sql.replaceAll('$roots', placeholders(roots.length))).all(...roots, ...args) as T[] : []
     const tasks = all<{ id: string; parent: string | null; owner: string; state: string; input: string }>('select id,parent,owner,state,input from tasks where root in ($roots)')
-    const usage = all<{ surface: string; provider: string; model: string; effort: string | null; input: number; cached: number; output: number; reasoning: number; total: number; ms: number | null; measured: number; outcome: string }>(
-      'select surface,provider,model,effort,input,cached,output,reasoning,total,ms,measured,outcome from model_usage where root in ($roots)')
+    const usage = all<{ root: string; surface: string; provider: string; model: string; effort: string | null; input: number; cached: number; output: number; reasoning: number; total: number; ms: number | null; measured: number; outcome: string }>(
+      'select root,surface,provider,model,effort,input,cached,output,reasoning,total,ms,measured,outcome from model_usage where root in ($roots)')
     const rootRows = all<{ requests: number; native_turns: number | null; ms: number; budget_windows: number; request_limit: number | null }>(
       'select * from roots where id in ($roots)')
     const tools = all<{ tool: string; outcome: string }>('select tool,outcome from kit_activity where root in ($roots)')
@@ -44,6 +59,11 @@ export function readTrial(dbPath: string, thread: string, since: number) {
       modelCalls: usage.length,
       meteredTurns: count(usage.map(u => u.surface + (u.measured ? '' : ' (unmeasured)'))),
       unmeasuredOutcomes: count(usage.filter(u => !u.measured).map(u => u.outcome)),
+      usageGaps: usage.filter(u => !u.measured).map(u => ({
+        surface: u.surface, outcome: u.outcome, ms: u.ms, binding: u.provider + ':' + u.model,
+        measuredTask: measured.some(m => m.root === u.root && m.provider === u.provider && m.model === u.model &&
+          m.surface === 'task' && m.outcome === 'ok' && m.total > 0),
+      })),
       hostRequests: rootRows.reduce((a, r) => a + (r.requests ?? 0), 0),
       nativeTurns: rootRows.reduce((a, r) => a + (r.native_turns ?? 0), 0),
       computeMs: rootRows.reduce((a, r) => a + (r.ms ?? 0), 0),
@@ -70,6 +90,17 @@ export function readTrial(dbPath: string, thread: string, since: number) {
       firstReplyMs: firstReply.at === null ? null : firstReply.at - since,
     }
   } finally { db.close() }
+}
+
+// A paused task is already fenced when the provider starts shutting down.
+// Refresh usage after it exits, without replacing the pre-cleanup verdict,
+// outstanding children, or other evidence used to grade the trial.
+export function settledUsage(dbPath: string, thread: string, since: number) {
+  const { providers, efforts, modelCalls, meteredTurns, unmeasuredOutcomes, usageGaps, hostRequests, nativeTurns,
+    computeMs, requestLimit, cacheInvalidCalls, unmeasuredCalls, tokens, modelMs, metricsMissing, hostErrors } =
+    readTrial(dbPath, thread, since)
+  return { providers, efforts, modelCalls, meteredTurns, unmeasuredOutcomes, usageGaps, hostRequests, nativeTurns,
+    computeMs, requestLimit, cacheInvalidCalls, unmeasuredCalls, tokens, modelMs, metricsMissing, hostErrors }
 }
 
 export function refSnapshot(dir: string) {
@@ -99,4 +130,13 @@ export function gitEffects(dir: string, before: Record<string, string>) {
 export function checkoutIdentity(dir: string) {
   const git = (...args: string[]) => { try { return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim() } catch { return '' } }
   return { sha: git('rev-parse', 'HEAD'), branch: git('rev-parse', '--abbrev-ref', 'HEAD'), dirty: git('status', '--porcelain', '--untracked-files=no', '--', 'runtime', 'server', 'desktop') !== '' }
+}
+
+// A paused task stays in the queue until the owner resumes it. It is settled
+// for observation only once the running attempt has actually stopped.
+export function observedState(task: { state: string; paused?: boolean | number }) {
+  if (task.state === 'queued' && task.paused) return 'paused'
+  return ['completed', 'failed', 'cancelled', 'interrupted', 'waiting_for_user'].includes(task.state)
+    ? task.state
+    : undefined
 }

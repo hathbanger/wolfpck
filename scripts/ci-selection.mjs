@@ -4,7 +4,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const documentation = (path) =>
-  path === 'README.md' || path === 'CONTRIBUTING.md' || /^docs\/.+\.md$/.test(path)
+  path === 'README.md' || path === 'CONTRIBUTING.md' ||
+  (path !== 'docs/Wolfpack_Agent_Prompts.md' && /^docs\/.+\.md$/.test(path))
 const renderer = (path) => path === 'index.html' || path.startsWith('ui/')
 const ios = (path) => path.startsWith('ios/')
 // Only dedicated server tests already run by test:server belong in this lane.

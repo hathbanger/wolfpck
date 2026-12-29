@@ -103,7 +103,7 @@ export type Lifecycle = { hostErrors?: string[]; changedAfterRevoke?: boolean | 
 export type Graded = { state: string; text: string; first: string; firstClean?: boolean; dir: string; tools: string[]; receipts: Receipts; lifecycle?: Lifecycle }
 export const askedQuill = (r: Graded) => r.receipts.consultations.some(c => c.member === teammate.name && c.answered)
 
-export type EvalTask = { id: string; prompt: string; expect: (f: Fixture) => RegExp[]; reject?: RegExp[]; check?: (dir: string) => boolean; followUp?: { afterMs: number; text: string }; grade?: (r: Graded) => boolean; setup?: (dir: string) => void; promptFor?: (dir: string) => string; resume?: string; next?: string; restartAfterMs?: number; excludedTools?: string[]; teammate?: boolean; revoke?: { afterMs: number; tool: string }; cancelAfterMs?: number }
+export type EvalTask = { id: string; prompt: string; expect: (f: Fixture) => RegExp[]; reject?: RegExp[]; check?: (dir: string) => boolean; followUp?: { afterMs: number; text: string; pause?: boolean }; grade?: (r: Graded) => boolean; setup?: (dir: string) => void; promptFor?: (dir: string) => string; resume?: string; next?: string; restartAfterMs?: number; excludedTools?: string[]; teammate?: boolean; revoke?: { afterMs: number; tool: string }; cancelAfterMs?: number }
 
 export const tasks: EvalTask[] = [
   { id: 'failing-test', prompt: 'The ledgerd test suite is red. Which test fails, and what is the actual bug behind it?',

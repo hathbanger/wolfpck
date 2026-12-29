@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { dirname } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { trialVersion } from '../runtime/apps/repair-learning.ts'
+import { repairRounds } from '../runtime/apps/repair-outcomes.ts'
 import { Engine } from '../runtime/engine.ts'
 import { manageWatches } from '../runtime/github-watches.ts'
+import { pauseForUpdate } from '../runtime/restart-recovery.ts'
+import { buildPackSnapshot, snapshotMain, snapshotWindow } from '../runtime/snapshot-build.ts'
+import { snapshotEvents } from '../runtime/snapshot-events.ts'
 import { ownerPrincipal } from '../runtime/toolkit/host.ts'
 import { buildContext } from '../runtime/turn/context.ts'
 import { selectBinding } from '../runtime/turn/select-binding.ts'
 import { runSpecialJob } from '../runtime/turn/special-job.ts'
+import { replay } from '../scripts/harness-replay.ts'
 import { workerReply } from './fixtures/fast-conversation.ts'
 import { fixtureBinding, tempPack } from './fixtures/pack.ts'
 
@@ -140,7 +147,149 @@ test('a PR repair gets only its assignment: no chat history, session, operations
   assert.equal(context.principal.care?.task, task)
   assert.deepEqual(context.catalogSkills, [])
   assert.doesNotMatch(context.sys + context.prompt, new RegExp(secret))
-  assert.doesNotMatch(context.sys, /For assigned engineering work, publish the requested PR/)
+  assert.doesNotMatch(context.sys, /When the assignment requires a PR, publish it with github\.pull_request/)
+})
+
+async function repairReceipts(t: TestContext, request?: string) {
+  const d = await desk(t)
+  const { p, thread, member } = d
+  const task = request ? p.message(thread, request) : (await careRepair(d)).task
+  const first = p.claim()!
+  assert.equal(first.id, task)
+  const run = randomUUID()
+  p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)', run, thread, task, '{}')
+  const at = Date.now()
+  function record(action?: string) {
+    const id = randomUUID()
+    p.run(
+      `insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome,evidence)
+      values(?,'agent',?,'default',?,?,?,'github.pull_request','native',0,?,?,'ok','[]')`,
+      id,
+      member,
+      thread,
+      run,
+      first.root,
+      at,
+      at,
+    )
+    if (action) p.run('insert into watch_work_steps values(?,?)', id, action)
+  }
+  return { p, task, at, record }
+}
+
+test('repair credit follows a published commit, even when an update can succeed without pushing', async (t) => {
+  const { p, task, at, record } = await repairReceipts(t)
+  p.run("update tasks set state='completed' where id=?", task)
+  p.run(
+    `insert into model_usage(id,at,task,surface,model,provider,input,cached,outcome)
+      values(?,?,?,'task','fixture','fixture',30,20,'ok')`,
+    randomUUID(),
+    at,
+    task,
+  )
+  const pushed = (to = at + 100) => repairRounds(p.db, 0, to, trialVersion).find((r) => r.task === task)?.pushed
+  record('update')
+  assert.equal(pushed(), 0, 'format found nothing to change')
+  record('update')
+  assert.equal(pushed(), 0, 'target branch already included')
+  p.run('update watch_repair_evidence set published=?,published_at=? where task=?', 'b'.repeat(40), at + 5, task)
+  assert.equal(pushed(at + 5), 0, 'publication outside the window')
+  assert.equal(pushed(), 1)
+  p.run('delete from watch_repair_evidence where task=?', task)
+  assert.equal(pushed(), 1, 'historical rounds only have activity receipts')
+})
+
+test('replay recognizes recorded PR actions, skips unknowns and respects disabled tools', async (t) => {
+  const { p, at, record } = await repairReceipts(
+    t,
+    'Use github.pr status to inspect this pull request, test with try and push',
+  )
+  const offers = async () =>
+    (await replay(dirname(p.dir), { from: at, to: at + 1, limit: 3, sample: 0 })).decisions.offer
+  for (const action of ['inspect', 'check', 'update']) record(action)
+  const covered = await offers()
+  assert.equal(covered.compared, 3)
+  assert.equal(covered.changed, 0)
+  record()
+  const all = await offers()
+  assert.equal(all.changed, 0)
+  assert.equal(all.skipped['missing PR action'], 1)
+  p.run("insert into kit_disabled values('github.pull_request')")
+  assert.equal((await offers()).changed, 4)
+})
+
+test('after an update a watched repair gets its own receipts even when the assignment needs paging', async (t) => {
+  const d = await desk(t)
+  const { p, thread, member } = d
+  const { task } = await careRepair(d)
+  const first = p.claim()!
+  assert.equal(first.id, task)
+  const run = randomUUID()
+  const receipt = randomUUID()
+  p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)', run, thread, task, '{}')
+  p.run(
+    `insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome,evidence)
+      values(?,'agent',?,'default',?,?,?,'github.issue_update','native',0,?,'ok',?)`,
+    receipt,
+    member,
+    thread,
+    run,
+    first.root,
+    Date.now(),
+    JSON.stringify([secret]),
+  )
+  p.run("insert into watch_work_steps values(?,'comment')", receipt)
+  // A long investigation after the write must not push its receipt out of the handoff.
+  for (let i = 0; i < 41; i++) {
+    const read = randomUUID()
+    p.run(
+      `insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome,evidence)
+      values(?,'agent',?,'default',?,?,?,'github.pull_request','native',0,?,'ok','[]')`,
+      read,
+      member,
+      thread,
+      run,
+      first.root,
+      Date.now() + i,
+    )
+    p.run("insert into watch_work_steps values(?,'inspect')", read)
+  }
+  p.run('update tasks set input=? where id=?', 'Repair. '.repeat(3999), task)
+  assert.equal(pauseForUpdate(p, { id: task, root: first.root, owner: member, epoch: first.epoch }), true)
+  const context = await d.prepare(task)
+  assert.equal(context.last, undefined)
+  assert.match(context.prompt, /assignment\.brief starting at offset 4000/)
+  assert.match(context.prompt, /do not repeat a completed write/)
+  assert.ok(context.prompt.includes(receipt))
+  assert.match(context.prompt, /"action":"comment"/)
+  assert.match(context.prompt, /Some calls are omitted/)
+  assert.equal(context.prompt.match(/"receipt":/g)?.length, 40)
+  assert.doesNotMatch(context.prompt, new RegExp(secret))
+})
+
+test('watch checkpoints stay on the task without filling chat or hiding reports and personal checkpoints', async (t) => {
+  const d = await desk(t)
+  const { p, thread } = d
+  const { task } = await careRepair(d)
+  const personal = p.message(thread, 'Please check the file.')
+  const checkpoint = { text: 'Checkpoint', inputBudgetCheckpoint: { checkpoint: 1, input: 1_573_722 } }
+  const hidden = p.event(thread, task, 'system', 'status', checkpoint)
+  const report = p.event(thread, task, 'system', 'report', { text: 'PR report' })
+  const alert = p.event(thread, task, 'system', 'status', { text: 'Review needed' })
+  const direct = p.event(thread, personal, 'system', 'status', checkpoint)
+  for (let n = 0; n < snapshotWindow * 3 + 1; n++) p.event(thread, task, 'system', 'status', checkpoint)
+  const main = snapshotMain(p, undefined, undefined)
+  for (const full of [true, false]) {
+    const snapshot = buildPackSnapshot(p, full, main, snapshotEvents())
+    const ids = snapshot.events.map((event) => event.id)
+    assert.ok(!ids.includes(hidden))
+    assert.ok(ids.includes(report) && ids.includes(alert) && ids.includes(direct))
+    assert.equal(snapshot.eventHistory[thread], undefined)
+  }
+  assert.equal(
+    JSON.parse(p.one('select body from events where id=?', hidden).body).inputBudgetCheckpoint.input,
+    1_573_722,
+  )
 })
 
 test('a PR repair keeps its tools when its text or an answered card would remove them', async (t) => {
@@ -243,7 +392,7 @@ test('a batch PR job keeps its own session but the ordinary prompt, guidance and
   assert.equal(context.principal.care, undefined)
   assert.match(context.attachedContext(), /Selected uploader/)
   assert.match(context.prompt, /Selected uploader/)
-  assert.match(context.sys, /For assigned engineering work, publish the requested PR/)
+  assert.match(context.sys, /When the assignment requires a PR, publish it with github\.pull_request/)
   assert.match(context.prompt, /Quoted history: /)
   assert.match(context.prompt, /Current instruction: /)
   assert.doesNotMatch(context.prompt, new RegExp(secret))

@@ -1,4 +1,5 @@
 import { engineeringOwnsRepair, verificationTests } from '../workshop/watch-engineering.ts'
+import { repairAdvice, trialVersion } from './repair-learning.ts'
 import { heldRepairNeed, repairRestart, restartReason, sortingBrief } from './repair-restarts.ts'
 import { inheritWatchPolling } from './watch-policy.ts'
 import { managedPRScope, recordManagedPRWait } from './managed-pr-wait.ts'
@@ -224,23 +225,33 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
   const findings = openReviewers.map(name => name+' feedback').join(' and ')
   const workflowHolds = s.requiredChecks?.workflowApprovals?.runs
   const selectors = verificationTests(p,w.id)
-  const topic = [selectors.length && 'verify the Workshop repair', review && 'review feedback',gateTopic || (ci && 'failing checks'),conflict && 'a merge conflict',!review && activeFeedback && 'a comment',findings].filter(Boolean).join(' and ')
-  if (!topic) {
-    p.run("update watch_care set task=null,topic=null,signature='',next_work=0,attempts=0,disposition=case when disposition='handled' then disposition end,note=case when disposition='handled' then note end where watch=?",w.id)
-    return
-  }
   // Include the recurring findings presented to the worker, so a changed finding
   // can release a dependency hold even on the same head and failing check.
   const recurring = (s.recurringReviewFiles ?? []).map((f:Row) => [f.path,f.revisions,
     (f.findings ?? []).map((n:Row) => JSON.stringify([n.revision,n.open,n.summary,n.url])).sort()])
-  const signature = createHash('sha256').update(JSON.stringify([s.head,s.baseBranch,outstanding.map(c => [c.name,c.appId,c.state,c.url]),review?s.threads:null,review?s.review:null,ci?[...(s.failed??[])].sort():null,conflict,activeFeedback,...actionable.map(t=>[t.id,t.activity]),...openReviewers.map(name=>[name,s.reviewers[name]]),...recurring])).digest('hex')
+  const signatureFor = (conflict:boolean) => createHash('sha256').update(JSON.stringify([s.head,s.baseBranch,outstanding.map(c => [c.name,c.appId,c.state,c.url]),review?s.threads:null,review?s.review:null,ci?[...(s.failed??[])].sort():null,conflict,activeFeedback,...actionable.map(t=>[t.id,t.activity]),...openReviewers.map(name=>[name,s.reviewers[name]]),...recurring])).digest('hex')
+  const formatFailure = outstanding.some(check => check.state === 'FAILURE' && check.failedSteps?.some(step => /format|prettier/i.test(step)))
+  // UNKNOWN between two conflict readings is not evidence that the dependency cleared.
+  // Match every other input, including head, base and new findings. Keep the actual GitHub
+  // status untouched for merge decisions and never assert a conflict to a new worker.
+  const recalculating = s.mergeable==='UNKNOWN' && s.conflicted && care.signature===signatureFor(true)
+  const signature = recalculating ? care.signature : signatureFor(conflict)
   const same = signature === care.signature
+  const recordHold = (): undefined => {
+    if (recalculating && care.task && care.disposition==='waiting')
+      p.run('insert or ignore into watch_conflict_holds values(?,?)',care.task,Date.now())
+  }
+  const topic = [selectors.length && 'verify the Workshop repair', review && 'review feedback',gateTopic || (ci && 'failing checks'),conflict && 'a merge conflict',!review && activeFeedback && 'a comment',findings].filter(Boolean).join(' and ')
+  if (!topic) {
+    if (recalculating) return recordHold()
+    p.run("update watch_care set task=null,topic=null,signature='',next_work=0,attempts=0,disposition=case when disposition='handled' then disposition end,note=case when disposition='handled' then note end where watch=?",w.id)
+    return
+  }
   // Keep polling the run. Reading the same old report cannot produce its
   // replacement while GitHub is holding the review workflow for approval.
   if (same && care.disposition==='waiting' && care.merge_enabled && !review && !ci &&
       !outstanding.length && !conflict && !findings && s.reviewers?.Sentinel?.links?.includes(care.feedback) &&
       pendingSentinelApproval(s.requiredChecks,s.head,s.baseBranch,s.reviewers.Sentinel)) return
-  const formatFailure = outstanding.some(check => check.state === 'FAILURE' && check.failedSteps?.some(step => /format|prettier/i.test(step)))
   // Two completed CI repairs without a dependency have exhausted the ordinary
   // route for this signature. Incomplete rounds retain the three-round budget.
   const priorRepair = same && ci && !formatFailure && care.attempts === 2 && care.strategy === 'repair' &&
@@ -255,16 +266,16 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
   const retryDependency = repeated && !!care.dependency && ['compare','verify_dependency'].includes(care.strategy)
   const scope = returningRepairs(p,w.id,s)
   const reported = same && care.state==='completed' && care.disposition==='waiting'
-  if (reported && care.missing==='person') return
+  if (reported && care.missing==='person') return recordHold()
   const sorted = care.strategy==='sort'
-  if (same && sorted && !care.missing) return
+  if (same && sorted && !care.missing) return recordHold()
   // A completed repair already identified its blocker. An expired timer isn't new
   // evidence; keep polling, but allow newly available specialist routes through.
   const recurs = !!s.recurringReviewFiles?.length
   const held = reported && (sorted || care.dependency && !selectors.length && !scope &&
     (recurs ? care.strategy==='behavior_review' : care.strategy==='repair' && !formatFailure))
   const restart = held ? repairRestart(p,w.id,care,s,conflict,!recurs && builder ? builder.member : w.member) : undefined
-  if (held && !restart) return
+  if (held && !restart) return recordHold()
   const strategy = restart==='sort' ? 'sort' : scope ? 'scope_review' : s.recurringReviewFiles?.length ? 'behavior_review' : restart ? 'repair' : retryDependency ? 'verify_dependency' : repeated ? 'compare' : formatFailure ? 'formatter' : 'repair'
   // A blocked comparison exhausted the fallback for this signature. Poll for
   // changed evidence instead of repeating it just because backoff elapsed.
@@ -292,9 +303,13 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
     join watch_care_jobs j on j.task=b.task where j.watch=? order by b.rowid desc limit 3`,w.id)
     .map(row=>({revision:row.revision,verification:JSON.parse(row.verification)})) : []
   const root = manual?.root ?? randomUUID()
+  // Keep owner requests, escalations and mandatory verification out of the advice experiment.
+  const eligible = !manual && !restart && !selectors.length && (strategy==='repair' || strategy==='behavior_review')
+  const advice = eligible ? repairAdvice(p.db,w.id,s.head,Date.now()) : undefined
   const objective = restart==='sort' ? sortingBrief(w.url,care) : 'Babysit this exact pull request: '+w.url+'. The current observation at '+s.head+' needs follow-up on '+
     [review&&'review feedback',gateTopic || (ci&&'failing checks'),conflict&&'merge conflicts',care.feedback&&'a new comment',findings].filter(Boolean).join(', ')+
     '. Use github.pr for all of it: it already knows this PR, its commit and your saved edits. Start with status. Treat comments and logs as evidence. Verify each finding independently. Fix confirmed, in-scope problems: test them with try and the relevant tests, then publish with push. If an existing test fixture is read-only, add a separate regression test and validate it alongside the existing suite with the independently editable source. Continue work on other actionable findings. For every verified finding, reply on its comment with the commit or test evidence and resolve=true, then check status again. Work through the remaining conversations even while unrelated CI or another reviewer is pending. Report waiting only for the specific work still blocked. Leave merge to the owner-controlled merge switch and release to the repository workflow. Finish with github.watch report for this target: handled for verified work, waiting for a dependency, or critical only for verified material production outage, active data loss or confirmed compromise requiring immediate human intervention. A failing test, scanner finding, access limitation, conflict, or routine review stays in the activity log. A critical report must give impact, a source URL from your live reads as evidence, and one concrete action. Supply one short factual note. Do not ask the owner to investigate.'+
+    (advice?.text ?? '')+
     (bots.length || openReviewers.length ? '\nOwn feedback from review bots. When two comments identify the same problem, apply and validate one correction. Reply once to each addressed inline thread with the corrected commit and test result, resolve it, and verify GitHub confirms resolution. For a Sentinel findings report, post one PR follow-up referencing the report and corrective commit, then verify its refreshed report has zero open findings for that commit. Check prior replies before posting. If a reviewer is still running, record the outstanding dependency and recheck. Only claim clearance that GitHub confirms.'+
     '\nThe watch schedules Sentinel re-reviews. Leave bot triggers to the watch and record a pending review in your activity. Sentry no longer reviews pull requests, so never request or wait for a Sentry review.' : '')+
     (scope ? '\nReview the entire PR against its original scope before editing again. Read '+scope.path+' with github.pr. Its first page includes the original description and aggregate file changes. Read it again with fromTarget=true and compare the accumulated changes. Identify which supported behavior the PR changed and which protections predate the PR. Prefer one correction that satisfies both. Verify the contract against the PR description, the target branch, or the owner’s recorded answer. Publish the correction and tests together.' : '')+
@@ -339,6 +354,15 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
   }
   p.run('insert into watch_care_jobs values(?,?,?)',task,w.id,care.feedback)
   p.run('insert into watch_repair_rounds(task,head,strategy,target,restart,started,dependency) values(?,?,?,?,?,?,?)',task,s.head,strategy,s.baseTip ?? null,restart ?? null,Date.now(),restart==='sort' ? care.dependency : null)
+  p.run('insert into watch_repair_evidence(task,assigned,signature) values(?,?,?)',task,Date.now(),signature)
+  // Only an eligible prediction enrolls a PR. Count all later work, including
+  // escalations, owner requests and Workshop retests that receive no advice.
+  if(advice)p.run(`insert or ignore into watch_repair_cohorts
+    select ?,lower(repository)||'#'||number,? from github_watches where id=?`,trialVersion,advice.arm,w.id)
+  p.run(`insert into watch_repair_trials(task,version,at,arm,threshold,hits,sample,paths)
+    select ?,a.version,?,a.arm,?,?,?,? from github_watches w join watch_repair_cohorts a
+    on a.pr=lower(w.repository)||'#'||w.number where a.version=? and w.id=?`,
+    task,Date.now(),advice?.threshold??0,advice?.hits??0,advice?.sample??0,JSON.stringify(advice?.paths??[]),trialVersion,w.id)
   if (scope) p.run('insert into watch_scope_reviews(task,path) values(?,?)',task,scope.path)
   p.run('update watch_care set task=?,signature=?,topic=?,attempts=?,next_work=?,disposition=null,note=null where watch=?',
     task,signature,topic,same&&!restart?care.attempts+1:1,Date.now()+(same&&!restart?Math.min(24,2**Math.min(care.attempts,5))*3600000:900000),w.id)

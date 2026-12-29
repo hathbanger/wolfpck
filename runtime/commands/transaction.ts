@@ -392,6 +392,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         // Start after this transaction has committed.
         queueMicrotask(()=>{
           if (control && control.root) rt.engine.stop(p,control.root)
+          if (control && control.attempts?.length) rt.engine.stopTaskAttempts(p,control.attempts)
           rt.conversation.tick()
         })
         return slack ? slackOrigin() : accepted.id

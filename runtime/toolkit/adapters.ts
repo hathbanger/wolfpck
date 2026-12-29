@@ -70,12 +70,18 @@ const generalDirect = new Set(['assignment.brief', 'project.context', 'source.re
   'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'workshop.permissions'])
 
 // The unshown tools remain available through exactly the same host dispatcher.
-export function taskDirectTools(tools: Available, query?: string) {
+export function taskDirectTools(tools: Pick<Available[number], 'id' | 'd'>[], query?: string) {
   const ids = tools.map(tool => tool.id)
   if (!query || ids.length <= 20) return directTools(ids)
   const general = tools.filter(tool => generalDirect.has(tool.id)).map(tool => tool.id)
   const relevant = searchTools(query, tools.filter(tool => tool.id !== 'github.pull_request' && !generalDirect.has(tool.id)), 6).map(tool => tool.id)
   return new Set([...general, ...relevant, toolFind, toolCall])
+}
+
+// Replay uses the same grants and ranking without constructing a dispatcher or opening a provider.
+export function directOffer(p: Pack, c: Principal, query: string) {
+  const { entries } = readyTools(p, c, () => {})
+  return taskDirectTools(entries.map(([id,d]) => ({id, d: {...d,description: toolPresentation(c,id,d).description}})),query)
 }
 
 type ToolReceipt = Awaited<ReturnType<typeof invoke>>

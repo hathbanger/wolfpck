@@ -3,6 +3,7 @@ import { AgentSetupError } from '../agent-instructions.ts'
 import { finishBehaviorDecision, recordUnreportedCare } from '../apps/watch-care.ts'
 import { PackSetupError } from '../pack-config.ts'
 import type { Pack } from '../store.ts'
+import { recoveryHandoff } from '../subscription-recovery.ts'
 import type { Principal } from '../toolkit/contracts.ts'
 import type { JobPath } from './job-path.ts'
 
@@ -44,11 +45,16 @@ function watchedRepair(p: Pack, t: Task): Partial<JobPath> {
     chatTools: false,
     readsToolLimits: false,
     keepsTools: true,
-    prompt: (inputLimit) =>
-      Buffer.byteLength(t.input) <= inputLimit
-        ? t.input
-        : t.input.slice(0, 4000) +
-          '\nRead the rest of this repair assignment with assignment.brief starting at offset 4000. Follow each next offset before acting.',
+    prompt: (inputLimit) => {
+      // A paused repair starts in a fresh session. Reserve room for its own receipts even when the brief is paged.
+      const handoff = recoveryHandoff(p, t.id)
+      const brief =
+        Buffer.byteLength(t.input) + Buffer.byteLength(handoff) <= inputLimit
+          ? t.input
+          : t.input.slice(0, 4000) +
+            '\nRead the rest of this repair assignment with assignment.brief starting at offset 4000. Follow each next offset before acting.'
+      return brief + handoff
+    },
     reports: {
       decision: () => finishBehaviorDecision(p, t),
       held: (reason) => recordUnreportedCare(p, t.id, reason),

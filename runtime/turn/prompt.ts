@@ -1,3 +1,4 @@
+import { instructionBytes, type measureInstructions } from '../prompts.ts'
 import { goalForTask, ownerGoalContinuations } from '../durable-goals.ts'
 import { renderStartupMemory, startupMemoryCurrent, type StartupMemory } from '../toolkit/startup-memory.ts'
 import { workForTask } from '../conversation-work.ts'
@@ -23,6 +24,40 @@ import type {
   TurnContacts,
   TurnGuidance,
 } from './plan.ts'
+
+// Fit the optional sections in the same order during a live turn and a replay.
+export function fitPromptParts(start: number, limit: number, parts: number[]) {
+  let bytes = start
+  const accepted = parts.map((size) => {
+    if (bytes + size > limit) return false
+    bytes += size
+    return true
+  })
+  return { bytes, accepted }
+}
+
+export type PromptMeasure = {
+  instruction: ReturnType<typeof measureInstructions>
+  system: number
+  required: number
+  native?: 'claude' | 'antigravity'
+  original: number
+  limit: number
+  prepared: number
+  parts: number[]
+  actual: number
+}
+
+export function replayPromptSize(trace: PromptMeasure) {
+  const system = trace.system - trace.instruction.bytes + instructionBytes(trace.instruction)
+  const native =
+    trace.native === 'claude' ? claudeInputBytes : trace.native === 'antigravity' ? antigravityInputBytes : undefined
+  const limit = nativeManagedInputBudget(native, system, trace.required)
+  // Reconstructing a different selection of individual history messages would need their private bodies.
+  if (trace.original > limit && limit !== trace.limit) return
+  const start = trace.original <= limit ? trace.original : trace.prepared
+  return { before: trace.system + trace.actual, after: system + fitPromptParts(start, limit, trace.parts).bytes }
+}
 
 export function fitPrompt(
   turn: Turn,
@@ -89,11 +124,9 @@ export function fitPrompt(
         : antigravityMode && !attachments.images.length && process.env.WOLFPACK_EXPERIMENT_NATIVE_GEMINI !== '0'
           ? antigravityInputBytes
           : undefined
-  capacity.inputLimit = nativeManagedInputBudget(
-    nativeInputLimit,
-    Buffer.byteLength(workspace.system + taskBoundary + sys + speaker),
-    Buffer.byteLength(instruction + forwardedContext + attachments.context),
-  )
+  const systemBytes = Buffer.byteLength(workspace.system + taskBoundary + sys + speaker)
+  const requiredBytes = Buffer.byteLength(instruction + forwardedContext + attachments.context)
+  capacity.inputLimit = nativeManagedInputBudget(nativeInputLimit, systemBytes, requiredBytes)
   const quotedRequest = p.rows(
     `select id,json_extract(body,'$.text') text,json_extract(body,'$.quote.id') target from events
         where task=? and thread=? and author='owner' and kind='text' and json_type(body,'$.quote.id')='text'
@@ -149,7 +182,7 @@ export function fitPrompt(
   const operationGuidance =
     (ops.some((op) => op.state === 'unknown' || op.state === 'executing')
       ? '\nAn operation on this task may already have reached its destination. Verify the destination before retrying it.'
-      : '') + recoveryHandoff(p, t.id)
+      : '') + (path.assignmentOnly ? '' : recoveryHandoff(p, t.id))
   const renderPrompt = (history: typeof historyCandidates, shortened = false) => {
     if (path.assignmentOnly) return contextPrompt(history) + extraContext()
     const resumedReplies = replyOptions.filter((reply) => readingSource || !history.some((e) => e.id === reply.id))
@@ -228,8 +261,6 @@ export function fitPrompt(
         })),
       )
     : ''
-  if (Buffer.byteLength(promptWithLibrarian + inboxContext) > capacity.inputLimit) taskUpdates.length = 0
-  const promptWithUpdates = promptWithLibrarian + (taskUpdates.length ? inboxContext : '')
   const linked =
     personalWorkContext && !readNotebookOnly && !composeWorking
       ? linkedOwnerContext(p, ch.id, instruction, workForTask(p, t.id)?.origin)
@@ -238,27 +269,41 @@ export function fitPrompt(
     ? '\nOwner messages from the linked app or Slack conversation (quoted background for the current request): ' +
       JSON.stringify(linked)
     : ''
-  const withLinkedContext =
-    Buffer.byteLength(promptWithUpdates + linkedContext) <= capacity.inputLimit
-      ? promptWithUpdates + linkedContext
-      : promptWithUpdates
   const slackGuidance =
     personalWork && !composeWorking && !editing && !readNotebookOnly && !path.assignmentOnly
       ? slackReplyGuidance(p, ch.id) + (sessionAllows(principal, 'slack.channel') ? slackOwnerActionGuidance : '')
       : ''
-  const withoutMemory =
-    Buffer.byteLength(withLinkedContext + slackGuidance) <= capacity.inputLimit
-      ? withLinkedContext + slackGuidance
-      : withLinkedContext
   const memoryContext = candidateMemory ? renderStartupMemory(candidateMemory) : ''
+  const preparedBytes = Buffer.byteLength(promptWithLibrarian)
+  const parts = [inboxContext, linkedContext, slackGuidance, memoryContext].map((text) => Buffer.byteLength(text))
+  const { accepted } = fitPromptParts(preparedBytes, capacity.inputLimit, parts)
+  if (!accepted[0]) taskUpdates.length = 0
   const recalledMemory =
-    candidateMemory &&
-    Buffer.byteLength(withoutMemory + memoryContext) <= capacity.inputLimit &&
-    startupMemoryCurrent(p, principal, candidateMemory)
-      ? candidateMemory
-      : undefined
-  const prompt = recalledMemory ? withoutMemory + memoryContext : withoutMemory
+    candidateMemory && accepted[3] && startupMemoryCurrent(p, principal, candidateMemory) ? candidateMemory : undefined
+  const prompt =
+    promptWithLibrarian +
+    (accepted[0] ? inboxContext : '') +
+    (accepted[1] ? linkedContext : '') +
+    (accepted[2] ? slackGuidance : '') +
+    (recalledMemory ? memoryContext : '')
   const actualBytes = Buffer.byteLength(prompt)
+  if (accepted[3] && !recalledMemory) parts[3] = 0
+  const promptMeasure: PromptMeasure = {
+    instruction: plan.instructionSize,
+    system: systemBytes,
+    required: requiredBytes,
+    native:
+      nativeInputLimit === claudeInputBytes
+        ? 'claude'
+        : nativeInputLimit === antigravityInputBytes
+          ? 'antigravity'
+          : undefined,
+    limit: capacity.inputLimit,
+    prepared: preparedBytes,
+    original: originalBytes,
+    parts,
+    actual: actualBytes,
+  }
   const inputBudget =
     originalBytes > capacity.inputLimit
       ? {
@@ -286,6 +331,7 @@ export function fitPrompt(
     taskUpdates,
     recalledMemory,
     prompt,
+    promptMeasure,
     inputBudget,
     sys,
   }

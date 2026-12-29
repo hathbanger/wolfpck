@@ -162,6 +162,12 @@ export function trackSources(
         file,
         JSON.stringify({
           ...manifest,
+          promptMeasure: { ...plan.promptMeasure, at: Date.now() },
+          toolContext: {
+            consult: principal.consultationMembers?.map(({ id }) => id) ?? [],
+            handoff: principal.handoffMembers?.map(({ id }) => id) ?? [],
+            swarmRole: principal.swarmRole,
+          },
           ...(inputBudget && { inputBudget }),
           ...(recalledMemory && {
             memoryRecall: { added: recalledMemory.notes.length, lookupMs: Math.round(recalledMemory.ms) },

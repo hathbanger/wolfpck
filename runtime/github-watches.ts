@@ -16,6 +16,7 @@ import { approvalStamp, approveHeldWorkflows } from './apps/workflow-approval.ts
 import { repository } from './toolkit/github-repository.ts'
 import { guardReview, requestSentinelReview, sentinelRequest } from './apps/watch-rereview.ts'
 import { openWatchThreads, recordThreadDecision, type WatchThread } from './apps/watch-threads.ts'
+import { observePublication } from './apps/repair-verification.ts'
 import { watchPolicy, configureWatch, assistBlocker, pollDelay, watchMinutes } from './apps/watch-policy.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { allowedSources } from './toolkit/sources.ts'
@@ -108,11 +109,11 @@ function snapshot(result: Row, number: number) {
   if (state.kind === 'pull_request' && !state.requiredChecks) state.requiredChecks = requiredAtObservation(state)
   return { item, state }
 }
-// GitHub answers UNKNOWN while it recalculates. That is not a change on the same commit and branch.
-function keepMergeable(previous: Partial<Snapshot>, state: Snapshot) {
-  const known = (value?: string) => value === 'MERGEABLE' || value === 'CONFLICTING'
-  if (!known(state.mergeable) && known(previous.mergeable) && previous.head === state.head && previous.baseBranch === state.baseBranch)
-    state.mergeable = previous.mergeable!
+// Preserve the history used by the repair hold, never promote a transient
+// UNKNOWN to a current conflict or a positive merge decision.
+function keepConflictHistory(previous: Partial<Snapshot>, state: Snapshot) {
+  if (state.mergeable === 'UNKNOWN' && (previous.mergeable === 'CONFLICTING' || previous.conflicted) &&
+      previous.head === state.head && previous.baseBranch === state.baseBranch) state.conflicted = true
 }
 function plain(value: string) {
   return value.toLowerCase().replaceAll('_', ' ')
@@ -129,7 +130,7 @@ export function recordCareRead(p:Pack,c:Principal,data:Row,checked=Date.now()) {
   if (!item?.tracking || item.url?.toLowerCase()!==w.url.toLowerCase() || !old.providerId ||
     item.tracking.providerId!==old.providerId || item.tracking.repositoryId!==old.repositoryId) return
   const {state}=snapshot(data,w.number)
-  keepMergeable(watchObservation(p,w).snapshot,state)
+  keepConflictHistory(watchObservation(p,w).snapshot,state)
   p.run(`insert into watch_live values(?,?,?,?) on conflict(watch) do update set generation=excluded.generation,
     observed=excluded.observed,snapshot=excluded.snapshot where excluded.observed>=watch_live.observed`,
     w.id,w.generation,checked,JSON.stringify(state))
@@ -1334,7 +1335,7 @@ export async function runWatchCheck(
       )
     state = current.state
     const previousSnapshot = JSON.parse(w.snapshot) as Snapshot
-    keepMergeable(watchObservation(p,w).snapshot,state)
+    keepConflictHistory(watchObservation(p,w).snapshot,state)
     state.sentinelHistory = previousSnapshot.sentinelHistory ?? []
     state.headObservedAt = previousSnapshot.head === state.head ? previousSnapshot.headObservedAt ?? started : started
     if (state.latestReview?.emptyReview) resolvedFeedback.add(state.latestReview.url.toLowerCase())
@@ -1542,6 +1543,7 @@ export async function runWatchCheck(
           !p.rows('select 1 from watch_passive where watch=?',w.id).length && canRepair(p,w.member))
         setCare(p,{...w,status,snapshot:JSON.stringify(state)},state,true,now)
       const managed = !!careRecord(p,w.id)
+      if (managed && state && !failure) observePublication(p,w.id,state,started)
       const feedback = state && feedbackChanges(previous,state)
       if (managed && state) {
         const advisoryNames=new Set(readyResult?.advisories.map(check=>check.name) ?? [])

@@ -241,6 +241,28 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create table if not exists watch_passive(watch text primary key)')
     },
   },
+  'watch-repair-trials': {
+    up(p) {
+      p.db.exec(`create table watch_repair_evidence(
+        task text primary key references watch_repair_rounds(task) on delete cascade,
+        assigned integer not null, signature text not null, published text, published_at integer,
+        green_at integer, confirmed_at integer);
+        create index watch_repair_publication on watch_repair_evidence(published) where published is not null;
+        create table watch_conflict_holds(
+        task text primary key references watch_repair_rounds(task) on delete cascade, at integer not null);
+        create table watch_runner_setup(
+        task text references watch_repair_rounds(task) on delete cascade, head text not null,
+        path text not null, at integer not null, primary key(task,head,path));
+        create table watch_repair_cohorts(
+        version integer not null, pr text not null, arm text not null check(arm in ('hint','control')),
+        primary key(version,pr));
+        create table watch_repair_stops(version integer primary key, at integer not null);
+        create table watch_repair_trials(
+        task text primary key references watch_repair_rounds(task) on delete cascade,
+        version integer not null, at integer not null, arm text not null check(arm in ('hint','control')),
+        threshold integer not null, hits integer not null, sample integer not null, paths text not null)`)
+    },
+  },
   'watering-followups': {
     up(p) {
       p.db.exec(`create table watering_followups(request text primary key, page text not null references watering_holes, sender text not null,

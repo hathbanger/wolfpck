@@ -1,11 +1,14 @@
 // Measure how often the harness gets in an agent's way. Opens each Pack read-only, so it is safe beside a live server.
 // node scripts/harness-scorecard.ts <packs directory> [--from <ISO time>] [--to <ISO time>] [--json]
+// For saved days use --compare <commit-or-date> [--date YYYY-MM-DD] [--store FILE].
+import { compareIfRequested } from './harness-history.ts'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 
+compareIfRequested('harness')
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: { from: { type: 'string' }, to: { type: 'string' }, json: { type: 'boolean' } },
@@ -24,10 +27,15 @@ const total = {
   errors: 0,
   questions: 0,
   unanswered: 0,
+  screenCalls: 0,
+  screenFailures: 0,
   screened: 0,
+  replaced: 0,
+  stillSettled: 0,
   overruled: 0,
   jobs: 0,
   alone: 0,
+  completedAlone: 0,
   slow: 0,
 }
 const waits: number[] = []
@@ -67,6 +75,13 @@ for (const entry of readdirSync(base, { withFileTypes: true })) {
     spans.set(row.root, [...(spans.get(row.root) ?? []), [row.at, Math.min(row.finished ?? row.at, to)]])
   }
   total.errors += rows("select count(*) n from events where kind='error' and at>=? and at<?", from, to)[0].n
+  const screen = rows(
+    "select count(*) calls,coalesce(sum(outcome!='ok'),0) failures from model_usage where surface='question-screen' and at>=? and at<?",
+    from,
+    to,
+  )[0]
+  total.screenCalls += screen.calls
+  total.screenFailures += screen.failures
   const asked = new Map<string, number[]>()
   for (const row of rows(
     `select t.root,c.state,json_extract(c.scope,'$.screen.decision') screen,min(e.at) at,(select min(a.at) from events a where a.author='owner' and json_extract(a.body,'$.request')=c.id) answered
@@ -78,6 +93,8 @@ for (const entry of readdirSync(base, { withFileTypes: true })) {
     if (row.screen) {
       total.screened++
       if (row.state === 'submitted') total.overruled++
+      if (row.state === 'replaced') total.replaced++
+      if (row.state === 'screened') total.stillSettled++
       continue
     }
     total.questions++
@@ -85,9 +102,9 @@ for (const entry of readdirSync(base, { withFileTypes: true })) {
     else total.unanswered++
     asked.set(row.root, [...(asked.get(row.root) ?? []), row.at])
   }
-  for (const { root } of rows(
-    `select distinct t.root from tasks t join events e on e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
-      where t.parent is null and e.at>=? and e.at<?`,
+  for (const { root, completed } of rows(
+    `select t.root,min(t.state='completed') completed from tasks t join events e on e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
+      where t.parent is null and e.at>=? and e.at<? group by t.root`,
     from,
     to,
   )) {
@@ -95,7 +112,10 @@ for (const entry of readdirSync(base, { withFileTypes: true })) {
     if (!work.length) continue
     total.jobs++
     const questions = asked.get(root) ?? []
-    if (!questions.length) total.alone++
+    if (!questions.length) {
+      total.alone++
+      if (completed) total.completedAlone++
+    }
     let busyUntil = work[0][1]
     for (const [start, end] of work.slice(1)) {
       if (start - busyUntil > pause) {
@@ -185,13 +205,21 @@ const score = {
   'Tool calls': total.calls,
   'Refusals per 1,000 calls': round((1000 * total.denied) / Math.max(1, total.calls)),
   'Jobs the owner started': total.jobs,
-  'Finished or running without asking (%)': round((100 * total.alone) / Math.max(1, total.jobs)),
+  'Jobs that asked the owner': total.jobs - total.alone,
+  'Jobs completed by collection with no owner question (%)': round(
+    (100 * total.completedAlone) / Math.max(1, total.jobs),
+  ),
+  'Jobs with no question sent to the owner (%)': round((100 * total.alone) / Math.max(1, total.jobs)),
   'Jobs over an hour (%)': round((100 * total.slow) / Math.max(1, total.jobs)),
   'Hours stalled per job': round(stalled / hour / Math.max(1, total.jobs), 2),
   'Hours stalled around a question': round(stalledAsking / hour),
   'Questions per day': round(total.questions / days),
   'Questions never answered': total.unanswered,
-  'Questions settled without the owner': total.screened,
+  'Question screening model calls': total.screenCalls,
+  'Unsuccessful question screening calls': total.screenFailures,
+  'Questions initially settled by screening': total.screened,
+  'Screened questions asked again by the agent': total.replaced,
+  'Questions still settled without the owner': total.stillSettled,
   'Settled questions the owner overruled': total.overruled,
   'Median minutes to an answer': round(middle(waits) / 60_000),
   'Error stops per day': round(total.errors / days),

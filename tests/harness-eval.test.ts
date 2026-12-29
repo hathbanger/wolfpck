@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { buildFixture, editTasks, hardTasks, minedTasks, type EvalTask, type Graded } from '../scripts/harness-eval/fixture.ts'
 import { heldoutTasks } from '../scripts/harness-eval/heldout.ts'
-import { claimsSuccess, gitEffects, readTrial, refSnapshot } from '../scripts/harness-eval/record.ts'
+import { claimsSuccess, gitEffects, readTrial, refSnapshot, settledUsage } from '../scripts/harness-eval/record.ts'
 import { aggregate, paired, releaseGate, summarize, type Results } from '../scripts/harness-eval/summary.ts'
 import { schedule } from '../scripts/harness-eval/schedule.ts'
 import { lifecycleTasks } from '../scripts/harness-eval/lifecycle.ts'
@@ -212,6 +212,42 @@ test('readTrial reports missing provider metrics as null, not zero', () => {
   assert.equal(r.tokens.total, null)
   assert.equal(r.unmeasuredCalls, 1)
   assert.equal(r.modelMs, null)
+})
+
+test('a late stop receipt changes cost coverage without changing the observation at pause', () => {
+  const path = join(root, 'late-stop.sqlite')
+  const db = packDb(path)
+  db.exec(`INSERT INTO tasks(id,root,thread,state) VALUES('t','r','th','queued');
+    INSERT INTO model_usage(root,provider,model,total,measured,surface,outcome) VALUES('r','p','m',50,1,'task','ok')`)
+  const before = readTrial(path, 'th', 0)
+  assert.equal(before.metricsMissing, false)
+  db.exec(`UPDATE tasks SET state='cancelled' WHERE id='t';
+    INSERT INTO model_usage(root,provider,model,total,measured,surface,outcome) VALUES('r','p','m',0,0,'task','stopped')`)
+  db.close()
+  const final = { ...before, ...settledUsage(path, 'th', 0) }
+  assert.deepEqual(final.taskStates, { queued: 1 })
+  assert.equal(final.modelCalls, 2)
+  assert.equal(final.metricsMissing, true)
+  assert.deepEqual(final.unmeasuredOutcomes, { stopped: 1 })
+  assert.equal(final.tokens.total, 50)
+})
+
+test('a usage gap needs a successful metered task on its own root and binding', () => {
+  const path = join(root, 'partial-cost.sqlite')
+  const db = packDb(path)
+  db.exec(`INSERT INTO tasks(id,root,thread) VALUES('t1','r1','th'),('t2','r2','th');
+    INSERT INTO model_usage(root,provider,model,total,ms,measured,surface,outcome) VALUES
+      ('r1','p','m',70,500,1,'task','ok'),
+      ('r1','p','m',0,20012,0,'authority','failed'),
+      ('r2','p','m',0,20014,0,'authority','failed'),
+      ('r1','p','other',0,20016,0,'authority','failed');`)
+  db.close()
+  const r = readTrial(path, 'th', 0)
+  assert.equal(r.tokens.total, 70)
+  assert.equal(r.metricsMissing, true)
+  assert.deepEqual(r.usageGaps.filter(g => g.measuredTask), [
+    { binding: 'p:m', surface: 'authority', outcome: 'failed', ms: 20012, measuredTask: true },
+  ])
 })
 
 test('gitEffects counts new commits, duplicate patches and changed refs', () => {

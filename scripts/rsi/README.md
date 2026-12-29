@@ -1,0 +1,36 @@
+# Repair outcomes
+
+Use Node 24 to read the directory that holds the Pack folders. Each source database opens read-only in a separate snapshot. The evaluator makes no model calls, issues no tasks and never contacts GitHub.
+
+```sh
+node scripts/rsi/run.ts --packs "/path/to/packs"
+open "$HOME/.wolfpack/harness-eval/rsi/index.html"
+```
+
+Pass `--out /path/to/private-directory` for a separate report. Keep reports private. They contain Pack names, PR numbers, short revisions and counts. Prompts, repository paths, thread text and test paths stay out of the report. The journal identifies each Pack, watch, revision and path combination by a digest.
+
+## Refresh on a Mac
+
+```sh
+node scripts/rsi/install.ts --packs "/path/to/packs"
+launchctl print "gui/$(id -u)/com.wolfpack.repair-eval"
+```
+
+The installer copies the current evaluator to `~/.wolfpack/harness-eval/rsi/worker` and starts a user LaunchAgent. Rerun the installer to update that copy. The first run starts on load. Later runs start every 15 minutes while signed in. Check `runs.log`, `errors.log` and the last exit code. The page reloads every five minutes and marks the last successful snapshot stale after 35 minutes. Use `node scripts/rsi/install.ts --remove` to unload the job and keep the reports.
+
+## Read the evidence
+
+- The seven-day and 24-hour views compare adjacent intervals. Current task states and retained receipts can change. One immutable report per 15-minute bucket is saved to a local history database for the source directory. Use the daily harness scorecards to trace builds. Overlapping snapshots cannot establish the effect of a change.
+- New rounds count a push only when GitHub confirmed a published revision. A formatting or merge check that changed nothing earns no push credit. Older rounds use successful update receipts as an estimate that can include those cases. A successful thread resolution also counts as an action. Missing receipts and useful diagnoses can both appear in the investigation list. A report, completion or changed PR head alone earns no credit. Recorded uncached input includes stopped calls. The ratio divides the measured total across all rounds by rounds with a recorded action. Check coverage before comparing costs.
+- The owner metric uses top-level owner messages with tool activity and counts unscreened input cards. Historical jobs lack a trustworthy flag for eligibility. The 98% all-job comparison shows the size of the gap. It cannot certify correct outcomes or justify skipping a decision.
+- Workshop verification requires the receiving Pack to check every originally blocked suite on the current revision in another task after handoff. Keep the original incident and both receipts. Closed incidents, missing Packs and absent test selectors remain unverified.
+
+## Learn and test
+
+For each Pack, the learner compares a warning after one missing dependency with a stricter warning after two consecutive misses. Evidence expires after 48 hours for the same watch, revision and path. The provisional rule requires 85% repeats among up to 60 recent rechecks within 14 days, at least 12 observations, 8 tasks and 3 watches. It withdraws when neither threshold qualifies. The trial excludes hinted labels from calibration.
+
+Historical replay uses only checks available before assignment, approximated by the first recorded model start on older builds. The forward journal separately records predictions against open watches. A later settled task must start after the prediction and check the same suite before expiry. Untested paths never count as hits. Older builds retained edited failures but omitted edited passes. This can inflate historical rates. On upgrade, the experiment starts cold. Only new rounds with an assignment record count toward the threshold. New builds retain setup clearance separately for edited checks, so these checks cannot certify the unmodified tree. An in-flight check made before expiry waits for settlement. A forecast that crosses into the reminder arm is excluded from scoring. Check both precision and the share of all recorded blockers caught.
+
+The server-side trial is separate from the local evaluator. An eligible automated repair or behavior review gets a stable half split by repository and PR. The treatment adds a short prerequisite reminder. Owner requests, Workshop verification and escalation strategies never receive advice or initiate enrollment. Existing permissions, checks and review rules apply in both arms. Every later repair round on an enrolled PR stays in its arm for accounting, including escalations and retests, even if warnings turn off or the revision changes. Every new round retains an observation signature. The server records the commit it actually pushed. Two complete green observations at least 24 hours apart on that commit, with zero open threads and no newer repair, count as sustained evidence. A quickly merged PR may lack that evidence.
+
+Incomplete usage holds new assignments to the experiment. After ten distinct PRs per arm per Pack, the server stops this trial version if either action rate or sustained verification falls by more than ten percentage points, or measured uncached input per PR with an action rises by more than 25%. These are provisional harm limits. There is no automatic promotion. Review paired evals, independent PR counts, cost coverage, later regressions and Workshop verification before expanding a trial.

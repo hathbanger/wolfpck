@@ -1,10 +1,13 @@
 // Measure the jobs that look after a pull request. Opens each Pack read-only, so it is safe beside a live server.
 // node scripts/care-scorecard.ts <packs directory> [--from <ISO time>] [--to <ISO time>] [--top <count>] [--json]
+// For saved days use --compare <commit-or-date> [--date YYYY-MM-DD] [--store FILE].
+import { compareIfRequested } from './harness-history.ts'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 
+compareIfRequested('care')
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
