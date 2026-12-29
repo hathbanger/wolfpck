@@ -46,6 +46,7 @@ export function trackSources(
     TurnContacts &
     TurnPrompt &
     TurnChecks,
+  start?: { begun: number; stages: Record<string, number> },
 ) {
   const { p, t } = turn
   const {
@@ -168,6 +169,13 @@ export function trackSources(
             handoff: principal.handoffMembers?.map(({ id }) => id) ?? [],
             swarmRole: principal.swarmRole,
           },
+          ...(start && {
+            startMeasure: {
+              stages: start.stages,
+              contextMs: Object.values(start.stages).reduce((sum, ms) => sum + ms, 0),
+              openedMs: Math.round(performance.now() - start.begun),
+            },
+          }),
           ...(inputBudget && { inputBudget }),
           ...(recalledMemory && {
             memoryRecall: { added: recalledMemory.notes.length, lookupMs: Math.round(recalledMemory.ms) },

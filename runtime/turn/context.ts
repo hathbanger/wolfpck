@@ -16,12 +16,22 @@ import { trackSources } from './sources.ts'
 import { prepareWorkspace } from './workspace.ts'
 
 export async function buildContext(turn: Turn, start: TurnSelection & TurnJob) {
-  const placed = { ...start, ...prepareWorkspace(turn, start) }
-  const conversation = readConversation(turn, placed)
+  // Where the time goes before the model is first called, so a slow start can be traced to its stage.
+  const begun = performance.now()
+  const stages: Record<string, number> = {}
+  let mark = begun
+  const timed = <T>(stage: string, value: T) => {
+    const now = performance.now()
+    stages[stage] = Math.round(now - mark)
+    mark = now
+    return value
+  }
+  const placed = { ...start, ...timed('workspace', prepareWorkspace(turn, start)) }
+  const conversation = timed('conversation', readConversation(turn, placed))
   if (!conversation) return
   const heard = { ...placed, ...conversation }
-  const requested = { ...heard, ...readRequest(turn, heard) }
-  const permitted = { ...requested, ...grantAccess(turn, requested) }
+  const requested = { ...heard, ...timed('request', readRequest(turn, heard)) }
+  const permitted = { ...requested, ...timed('access', grantAccess(turn, requested)) }
   const { p, t, controller } = turn
   // Start the optional lookup alongside normal context preparation, once per task.
   const recall =
@@ -32,14 +42,15 @@ export async function buildContext(turn: Turn, start: TurnSelection & TurnJob) {
     !p.rows('select 1 from segments where task=? limit 1', t.id).length
       ? startupMemory(p, permitted.principal, t.input, controller.signal)
       : undefined
-  const resumed = { ...permitted, ...restoreSession(turn, permitted) }
-  const described = { ...resumed, ...(await describeManifest(turn, resumed)) }
-  const instructed = { ...described, ...writeInstructions(turn, described) }
-  const checked = { ...instructed, ...(await readChecks(turn, instructed)) }
-  const asked = { ...checked, ...writeRequest(turn, checked) }
-  const sectioned = { ...asked, ...composeSections(turn, asked) }
-  const introduced = { ...sectioned, ...(await readContacts(turn, sectioned)) }
-  const guided = { ...introduced, ...(await addGuidance(turn, introduced)) }
-  const fitted = { ...guided, ...fitPrompt(turn, guided, await recall) }
-  return { ...fitted, ...trackSources(turn, fitted) }
+  const resumed = { ...permitted, ...timed('session', restoreSession(turn, permitted)) }
+  const described = { ...resumed, ...timed('manifest', await describeManifest(turn, resumed)) }
+  const instructed = { ...described, ...timed('instructions', writeInstructions(turn, described)) }
+  const checked = { ...instructed, ...timed('checks', await readChecks(turn, instructed)) }
+  const asked = { ...checked, ...timed('requestPrompt', writeRequest(turn, checked)) }
+  const sectioned = { ...asked, ...timed('sections', composeSections(turn, asked)) }
+  const introduced = { ...sectioned, ...timed('contacts', await readContacts(turn, sectioned)) }
+  const guided = { ...introduced, ...timed('guidance', await addGuidance(turn, introduced)) }
+  const memory = timed('memory', await recall)
+  const fitted = { ...guided, ...timed('prompt', fitPrompt(turn, guided, memory)) }
+  return { ...fitted, ...trackSources(turn, fitted, { begun, stages }) }
 }

@@ -21,14 +21,41 @@ export function modelSchema<T>(schema: T, describeFormats = false): T {
         : ['items', 'additionalProperties', 'not', 'contains'].includes(key) ? [[key, modelSchema(value, describeFormats)]]
         : [[key, value]])) as T
 }
+// A tool that repeats a field deeper in its input, such as each extra consult, explains that field once, where it first appears.
+export function describedOnce<T>(schema: T): T {
+  const seen = new Set<string>()
+  const level = (nodes: unknown[]): void => {
+    const next: unknown[] = []
+    const fields: [string, Record<string, unknown>][] = []
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') continue
+      if (Array.isArray(node)) { next.push(...node); continue }
+      for (const [key, value] of Object.entries(node)) {
+        if (schemaMaps.has(key) && value && typeof value === 'object') {
+          for (const [name, child] of Object.entries(value)) {
+            if (child && typeof child === 'object') fields.push([name, child as Record<string, unknown>])
+            next.push(child)
+          }
+        } else if (value && typeof value === 'object') next.push(value)
+      }
+    }
+    const repeated = fields.filter(([name, field]) => typeof field.description === 'string' && seen.has(name + '\n' + field.description))
+    for (const [name, field] of fields) if (typeof field.description === 'string') seen.add(name + '\n' + field.description)
+    for (const [, field] of repeated) delete field.description
+    if (next.length) level(next)
+  }
+  const copy = structuredClone(schema)
+  level([copy])
+  return copy
+}
 const specs = Object.entries(catalog).map(([id, tool]) => ({
   type: 'function',
   name: 'pack_' + id.replaceAll('.', '_'),
   description: tool.description,
-  inputSchema: modelSchema(z.toJSONSchema(tool.input)),
+  inputSchema: describedOnce(modelSchema(z.toJSONSchema(tool.input))),
 }))
 const describedInputs = new Map(Object.entries(catalog).map(([id, tool]) =>
-  ['pack_' + id.replaceAll('.', '_'), modelSchema(z.toJSONSchema(tool.input), true)]))
+  ['pack_' + id.replaceAll('.', '_'), describedOnce(modelSchema(z.toJSONSchema(tool.input), true))]))
 const withFormats = (spec: (typeof specs)[number]) => ({ ...spec, inputSchema: describedInputs.get(spec.name) ?? spec.inputSchema })
 const scopedSpecs = new Map(
   ['wolfplan.report', 'workshop.onboard', 'workshop.permissions', 'workshop.plugin_catalog', 'workshop.plugin_inventory', 'workshop.model_metrics', 'workshop.wolf_health', 'workshop.agents', 'workshop.model_evaluation', 'chief.staff', 'connections.send', 'slack.channel', 'slack.alert_watch', 'slack.dm', 'slack.status', 'slack.channels', 'slack.read', 'slack.edit', 'slack.delete', 'slack.reply', 'slack.react', 'slack.upload', 'slack.post', 'pages.access', 'owner.notify', 'computer.chrome', 'computer.window', 'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'team.therapy_list', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit'].map(id => [id, specs.find(tool => tool.name === 'pack_' + id.replaceAll('.', '_'))!] as const),
@@ -64,7 +91,7 @@ const contextTools = new Set<string>(['telegram.guest_access', 'runbook.report',
 const extensionDirect = (id: string) => { const e = extensionTool(id)?.spec; return !!(e?.direct || e?.context) }
 const extensionSpecs = () => allExtensionToolIds().map(id => {
   const e = extensionTool(id)!
-  return { type: 'function', name: 'pack_' + id.replaceAll('.', '_'), description: e.spec.description, inputSchema: modelSchema(z.toJSONSchema(e.input), true) }
+  return { type: 'function', name: 'pack_' + id.replaceAll('.', '_'), description: e.spec.description, inputSchema: describedOnce(modelSchema(z.toJSONSchema(e.input), true)) }
 })
 const directLimit = 20
 export function directTools(ids: readonly string[]) {

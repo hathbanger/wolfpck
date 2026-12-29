@@ -10,7 +10,7 @@ import { JobBudgetError, Pack } from '../runtime/store.ts'
 import { antigravityInputBytes, claudeInputBytes, contextPage, nativeManagedInputBudget } from '../runtime/managed-context.ts'
 import { instructions, ownerReplyStyle, roleTitle } from '../runtime/prompts.ts'
 import { publicCard } from '../runtime/teammate-profile.ts'
-import { catalogTools, dynamicTools, modelSchema, sessionDynamicTools } from '../runtime/toolkit/native-wire.ts'
+import { catalogTools, describedOnce, dynamicTools, modelSchema, sessionDynamicTools } from '../runtime/toolkit/native-wire.ts'
 import { catalog } from '../runtime/toolkit/contracts.ts'
 import { metered, recordThreadContext, threadOutgrown, threadRolloverTokens, turnCheckpointLimit, turnInputBudget, turnUsageTracker, type TurnCheckpoint } from '../runtime/model-usage.ts'
 import { appServerTaskTurn } from '../runtime/codex-account.ts'
@@ -66,6 +66,29 @@ test('teammate cards keep a bounded role summary', () => {
   assert.ok(card.role.length <= 281, String(card.role.length))
   assert.match(card.role, /^Implement issues\./)
   assert.equal(publicCard({ name: 'Iris', role: 'Review PRs.', specialties: '', ownership: '', examples: [] } as any).role, 'Review PRs.')
+})
+
+test('a field a tool repeats deeper in its input is explained once, where it first appears', () => {
+  const field = (description: string) => ({ type: 'string', description })
+  const input = {
+    type: 'object',
+    properties: {
+      member: field('Who to ask.'),
+      tier: field('How much effort.'),
+      additional: { type: 'array', items: { type: 'object', properties: { member: field('Who to ask.'), tier: field('Effort for this one only.'), note: field('Extra words.') } } },
+    },
+  }
+  const slim = describedOnce(input)
+  const nested = slim.properties.additional.items.properties
+  assert.equal(slim.properties.member.description, 'Who to ask.')
+  assert.equal(nested.member.description, undefined)
+  assert.equal(nested.tier.description, 'Effort for this one only.')
+  assert.equal(nested.note.description, 'Extra words.')
+  assert.equal(input.properties.additional.items.properties.member.description, 'Who to ask.')
+  const consult = catalogTools.find(t => t.name === 'pack_team_consult')!.inputSchema as any
+  assert.ok(consult.properties.tier.description)
+  assert.equal(consult.properties.additional.items.properties.tier.description, undefined)
+  assert.deepEqual(Object.keys(consult.properties.additional.items.properties).filter(name => !(name in consult.properties)), [])
 })
 
 test('model-facing tool schemas leave host-checked constraints to the host', () => {
