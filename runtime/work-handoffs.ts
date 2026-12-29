@@ -196,6 +196,24 @@ export function implementationIssue(p: Pack, task: Row, member: string, target?:
   const [[url, id]] = targets
   return {tool:'github.issues', refs:[url], outcome:'ok', receipt:id}
 }
+// Only auto-read a missing recommendation target when this task just
+// filed it. The fresh github.issues receipt still has to pass both grants.
+export function recommendationIssue(p: Pack, task: Row, member: string, url: string) {
+  try {
+    return implementationIssue(p, task, member, url)
+  } catch (error) {
+    if (!(error instanceof MissingIssueLookup)) throw error
+    const filed = p.rows(
+      `select 1 from segments s join kit_activity a on a.run=s.id and a.session=s.thread
+       join kit_provenance pr on pr.invocation=a.id join json_each(pr.refs) ref
+       where s.task=? and a.member=? and a.root=? and a.actor='agent'
+       and a.tool='github.create_issue' and a.outcome='ok' and lower(ref.value)=? limit 1`,
+      task.id, task.owner, task.root, url)
+    if (filed.length && permitsSharedEvidence(p, [task.owner, member], ['github.issues'])) throw error
+    throw new KitError('denied','Quote the issue from the owner’s request or read it with github.issues using shared access.', undefined, 'topic-not-shared')
+  }
+}
+
 function resolveEvidence(
   p: Pack,
   ref: string,

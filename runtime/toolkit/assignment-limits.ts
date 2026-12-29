@@ -12,6 +12,12 @@ const edits =
 export function scopedDescription(c: Principal, id: string, description: string) {
   if (id === 'computer.run' && !hasWorkspaceSession(c))
     return `Run a local command with literal arguments in a temporary directory. This assignment cannot use the live homebase, so location=workspace is refused. Use ${inputsRoute}. For truncated output, pass outputEvidence to computer.output.`
+  if (id === 'team.consult') {
+    if (c.issueBuild)
+      return 'Ask the backlog lead one question and wait. Omit topic for the assigned issue. To verify a PR, use focus=review and its published URL as topic.'
+    if (c.workHandoff && !c.privateAccess)
+      return 'Ask one eligible teammate and wait. Quote a passage from the received assignment as topic. For review, use the URL of the PR published by this assignment. The shared brief already supplies the context.'
+  }
   if (id === 'github.issue_update') {
     if (c.issueBuild)
       return `This issue build may inspect GitHub issues and pull requests in ${c.issueBuild.repository}, supplied as full URLs${c.readOnlyScope === 'task' ? '' : `, and comment with body on ${c.issueBuild.url} only`}. Other actions and targets are refused.`

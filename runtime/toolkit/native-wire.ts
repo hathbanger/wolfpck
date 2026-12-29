@@ -35,7 +35,7 @@ const scopedSpecs = new Map(
 )
 export const toolFind = 'tools.find', toolCall = 'tools.call'
 // Native chats register tool schemas when a provider thread starts.
-export const toolSurface = 'discovery-6'
+export const toolSurface = 'discovery-7'
 export const toolFindInput = z.strictObject({
   query: z.string().trim().max(300).optional().describe('What you need to do, in plain words. Leave out to list every tool on this turn.'),
   tools: z.array(z.string().max(80)).max(8).optional().describe('Exact tool ids to return with full inputs.'),
@@ -84,17 +84,18 @@ export function sessionDynamicTools(toolkit?: {tools: readonly SessionTool[]}, r
   if (!toolkit) return dynamicTools
   const allowed = new Set(toolkit.tools.map(tool => tool.id))
   const direct = registeredNames ? allowed : directTools([...allowed].filter(id => id !== toolFind && id !== toolCall))
-  const watch = toolkit.tools.find(tool => tool.id === 'work.watch' && tool.required)
+  const scoped = new Map(toolkit.tools.filter(tool => tool.required).map(tool => [tool.id, tool]))
   return [
     ...[...specs.map(withFormats), ...extensionSpecs()].filter(spec => direct.has(registered(spec.name))),
     ...metaSpecs.filter(spec => allowed.has(registered(spec.name))),
-  ].filter(spec => !registeredNames || registeredNames.has(spec.name)).map(spec =>
-    spec.name === 'pack_work_watch' && watch ? {
+  ].filter(spec => !registeredNames || registeredNames.has(spec.name)).map(spec => {
+    const tool = scoped.get(registered(spec.name))
+    return tool ? {
       ...spec,
-      description:watch.description ?? spec.description,
-      inputSchema:{...spec.inputSchema,properties:watch.fields,required:watch.required},
+      description:tool.description ?? spec.description,
+      inputSchema:{...spec.inputSchema,properties:tool.fields,required:tool.required},
     } : spec
-  )
+  })
 }
 export function nativeToolReply(result: {outcome:string; visualImage?: string}) {
   const {visualImage,...metadata} = result

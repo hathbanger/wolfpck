@@ -178,3 +178,38 @@ test('a pinned review stops after verified head changes and sends the lead the o
   assert.equal(p.one('select receipt from consultation_pr_reviews where child=?',child).receipt,null)
   assert.equal(taskInboxView(p).find(update => update.task === child)?.outcome,'superseded')
 })
+
+test('replacing a stale Codex tool menu restores the last watch observation once', async t => {
+  const f = await fixture(t)
+  const {pack:p,reviewer} = f
+  p.applySwitch(p.one('select * from threads where id=?',reviewer.thread),JSON.stringify({provider:'codex-account',model:'fixture'}))
+  const review = p.message(reviewer.thread,'Review '+url+' and keep this task read-only.')
+  await f.poll(oldHead)
+  await f.poll(secondHead)
+  const registered: {id:string,prior?:string,prompt:string}[] = []
+  const engine = new Engine(new Set([p]),async () => { throw Error('Unexpected broker call') },undefined,{
+    available:()=>true,
+    turn:async input=>{
+      const id=input.prior ?? randomUUID()
+      registered.push({id,prior:input.prior,prompt:input.prompt})
+      input.opened(id)
+      input.reserve()
+      return {id,text:'Checked the review.',draft:undefined,usage:undefined,context:undefined,rateLimits:undefined}
+    }
+  })
+  const run = async () => {
+    await engine.run(p,f.start(review),new AbortController())
+    assert.equal(p.one('select state from tasks where id=?',review).state,'completed')
+  }
+  await run()
+  assert.ok(registered[0].prompt.includes(secondHead))
+  assert.equal(taskInboxView(p)[0].outcome,'context')
+  p.run("update native_surfaces set surface='discovery-6' where native=?",registered[0].id)
+  await run()
+  assert.equal(registered[1].prior,undefined)
+  assert.ok(registered[1].prompt.includes(secondHead))
+  await run()
+  assert.equal(registered[2].prior,registered[1].id)
+  assert.ok(!registered[2].prompt.includes('GitHub watch observations'))
+  assert.equal(taskInboxView(p).length,1)
+})

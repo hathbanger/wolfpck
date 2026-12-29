@@ -63,7 +63,7 @@ const seen = /^\s*ok(?:ay)?[\s.!*]*$/iu
 // The plans the owner said yes to on this task: a question card they answered, or the lead's message
 // directly above theirs in the same private chat. The text is what the host showed the owner.
 // Hiding a plan stops new handoffs of it. Work already sent keeps its limits, so those readers pass hidden.
-export function approvedPlans(p: Pack, id: string, hidden = false): { task: string; text: string }[] {
+export function approvedPlans(p: Pack, id: string, hidden = false): { task: string; text: string; answer: string }[] {
   const cards = p
     .rows(
       `select c.scope,json_extract(e.body,'$.text') answer from cards c join tasks t on t.id=c.task
@@ -77,7 +77,7 @@ export function approvedPlans(p: Pack, id: string, hidden = false): { task: stri
     .filter((row) => approvesPlan(String(row.answer)))
     .map((row) => {
       const { question, context } = JSON.parse(row.scope)
-      return { task: id, text: [question, context].filter(Boolean).join('\n') }
+      return { task: id, answer: String(row.answer), text: [question, context].filter(Boolean).join('\n') }
     })
   const said = p.rows(
     `select e.rowid position,e.thread,t.owner,t.input from tasks t
@@ -98,7 +98,7 @@ export function approvedPlans(p: Pack, id: string, hidden = false): { task: stri
     said.position,
   )[0]
   if (!above?.task || !above.text || (above.gone && !hidden) || above.author !== said.owner) return cards
-  return [{ task: String(above.task), text: String(above.text) }, ...cards]
+  return [{ task: String(above.task), text: String(above.text), answer: String(said.input) }, ...cards]
 }
 
 export function chainMembers(p: Pack, id: string): string[] {

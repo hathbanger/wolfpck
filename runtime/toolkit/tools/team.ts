@@ -172,7 +172,7 @@ export const teamTools = {
       'Team',
       'Pack',
       'consult',
-      'Delegate to Pack specialists. Topic: owner text, or useOwnerRequest. Results: replyId; context: contextReplyId. mode=ask: shared/ordered work; assign or background=true: separate deliverables; additional: up to seven. Plans: plan, review, closeout. Filed implementation: issueTarget. Sentry: read live evidence, then sentryIssue, focus=review. PR review: focus=review, topic=returned PR URL.',
+      'Delegate to Pack specialists. Topic: owner text, or useOwnerRequest. Results: replyId; context: contextReplyId. mode=ask: shared/ordered work; assign or background=true: separate deliverables; additional: up to seven. Plans: plan, review, closeout. For a filed issue, use issueTarget with focus=recommendation or implement. Sentry: read live evidence, then sentryIssue, focus=review. PR review: focus=review, topic=returned PR URL.',
       {
         ...specialist.shape,
         member: teammateMember.optional(),

@@ -122,7 +122,7 @@ export const specialist = z.strictObject({
     .max(500)
     .optional()
     .describe(
-      'Implementation issue URL from the owner or github.issues on this assignment. The specialist opens it and verifies filed criteria.',
+      'Issue URL from the owner or github.issues on this assignment. Use focus=recommendation for triage or focus=implement to build it.',
     ),
   reviewTarget: z
     .string()

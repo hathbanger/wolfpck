@@ -31,7 +31,7 @@ export function project(t: TestContext) {
 }
 
 
-export async function handoff(t: TestContext, others: string[] = []) {
+export async function handoff(t: TestContext, others: string[] = [], request = 'Fix the failing chart test.') {
   const { root } = project(t)
   const { p, threads } = tempPack(t, { agents: ['Lead', 'Worker', ...others] })
   await mount(p, root)
@@ -40,7 +40,6 @@ export async function handoff(t: TestContext, others: string[] = []) {
     p.one('select a.id,a.peer from agents a join threads h on h.owner=a.id where h.id=?', threads[name])
   const lead = agent('Lead'),
     worker = agent('Worker')
-  const request = 'Fix the failing chart test.'
   const id = p.tx(() => trackConversationWork(p, threads.Lead, p.message(threads.Lead, request), request))
   const start = (task: Row, teammates: { id: string; name: string }[] = []) => {
     const run = uuid()

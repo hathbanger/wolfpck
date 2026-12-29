@@ -212,7 +212,7 @@ const workFocus = new Set(['implement', 'review'])
 
 export function handoffTier(spec: { tier?: Tier; focus?: string; mode?: string; issueTarget?: string; reviewTarget?: string }, mode?: string): TierRequest | undefined {
   if (spec.tier) return spec.tier
-  if ((spec.mode ?? mode) === 'assign' || spec.issueTarget || spec.reviewTarget || (spec.focus && workFocus.has(spec.focus))) return 'standard'
+  if ((spec.mode ?? mode) === 'assign' || (spec.issueTarget && spec.focus !== 'recommendation') || spec.reviewTarget || (spec.focus && workFocus.has(spec.focus))) return 'standard'
   return spec.focus && lightFocus.has(spec.focus) ? 'auto' : undefined
 }
 

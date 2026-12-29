@@ -5,13 +5,7 @@ import { nativeTurn } from '../codex-turn.ts'
 import { CodexRolloutMissing } from '../codex.ts'
 import { legacyAccountError } from '../account-errors.ts'
 import { execFileSync } from 'node:child_process'
-import {
-  recordThreadContext,
-  recordThreadSurface,
-  threadOutgrown,
-  threadSurface,
-  type TurnCheckpoint,
-} from '../model-usage.ts'
+import { recordThreadContext, recordThreadSurface, threadOutgrown, type TurnCheckpoint } from '../model-usage.ts'
 import { toolSurface } from '../toolkit/native-wire.ts'
 import { isCouncil, whisper } from '../council.ts'
 import { recordPublicTaskUpdate, recordThought } from '../task-trace.ts'
@@ -94,8 +88,7 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
     compatibleSession &&
     last!.binding === JSON.stringify(binding) &&
     (last!.codexSessionScope === codexSessionScope || (last!.codexSessionScope == null && last!.task === t.id)) &&
-    (last!.task === t.id || !!followup || !threadOutgrown(p, last!.native)) &&
-    (last!.task === t.id || threadSurface(p, last!.native) === toolSurface)
+    (last!.task === t.id || !!followup || !threadOutgrown(p, last!.native))
       ? last!.native
       : undefined
   const cfg = {

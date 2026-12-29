@@ -53,7 +53,7 @@ function available(p: Pack, c: Principal, onConsult?: () => void) {
         : mounted ? ' This turn has read-only access to the homebase.' : ' Project edits require an accessible mounted homebase.')} : definition
       const {input,description} = toolPresentation(c,id,d)
       const schema = z.toJSONSchema(input)
-      return { id, d:{...d,description}, schema }
+      return { id, d:{...d,description}, schema, scoped: input !== definition.input }
     })
 }
 
@@ -247,11 +247,11 @@ export function accountToolkit(
   const turn = watchSuspension(onSuspend), onConsult = turn.consult
   const entries = available(p, c, onConsult)
   const direct = taskDirectTools(entries, c.toolQuery)
-  const tools = [...entries.map(({ id, d, schema }) => ({
+  const tools = [...entries.map(({ id, d, schema, scoped }) => ({
     id: id as string,
     description: d.description,
     fields: modelSchema({ properties: schema.properties }, true).properties,
-    ...(id === 'work.watch' && c.workWatch && {required:schema.required}),
+    ...(scoped && {required:schema.required ?? []}),
   }))]
   // Native Codex keeps this registration if the next turn has a different scope.
   tools.push(...metaFields())

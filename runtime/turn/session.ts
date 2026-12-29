@@ -3,6 +3,8 @@ import { senderScope } from '../operator-lane.ts'
 import { learnedGuidanceVersion } from '../workshop/memory-reviews.ts'
 import { vaultReadable } from '../document-proposals.ts'
 import { digest } from '../store.ts'
+import { threadSurface } from '../model-usage.ts'
+import { toolSurface } from '../toolkit/native-wire.ts'
 import { codexSandbox } from '../codex.ts'
 import { councilTurn } from '../council.ts'
 import { contextExpired, replacements, currentCitations, sourcesFor } from '../source-context.ts'
@@ -114,10 +116,14 @@ export function restoreSession(
       )[0]
   const retiredSession =
     last && (contextExpired(p, last.id) || !startupMemoryReadable(p, principal, sourcesFor(p, { contexts: [last.id] })))
+  // Account menus are already part of memoryContext. Also reject an old
+  // registration before fitting the prompt so a fresh thread gets its inbox.
+  const registeredSurface = nativeMode && last?.native ? threadSurface(p, last.native) : undefined
   const compatibleSession =
     path.resumes &&
     !editing &&
     !!last?.native &&
+    (!nativeMode || registeredSurface === toolSurface || (last.task === t.id && !registeredSurface)) &&
     JSON.parse(last.binding).provider === binding.provider &&
     last.context === memoryContext &&
     !retiredSession &&

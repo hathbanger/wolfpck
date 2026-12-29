@@ -7,7 +7,7 @@ import {
   type ToolId,
 } from '../toolkit/contracts.ts'
 import type { Pack } from '../store.ts'
-import { githubItemLink } from '../toolkit/evidence-url.ts'
+import { githubItemLink, githubIssueLinks } from '../toolkit/evidence-url.ts'
 import { workshopIdentity, workshopOf } from './workspace.ts'
 import { handoffReasons, verifiedHandoffReason } from './handoff-reasons.ts'
 import { closeStalledInvestigations, installProblems, observeTool, problemReports, recordUnverifiedHandoff, settleHandoff } from './problem-reports.ts'
@@ -130,7 +130,7 @@ export function handoffKey(
     return
   const issue = githubItemLink(resolved ?? spec.issueTarget)
   const context =
-    issue?.kind === 'Issue'
+    issue?.kind === 'Issue' && !(spec.focus === 'recommendation' && typeof spec.topic === 'string' && githubIssueLinks(spec.topic).has(issue.url))
       ? issue.url
       : [
           spec.useOwnerRequest === true ? { useOwnerRequest: true } : spec.topic,

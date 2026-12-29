@@ -45,6 +45,7 @@ import { retireSerena } from './coding/serena.ts'
 import { decideEdit } from './coding/edits.ts'
 import { stopChatRoutine } from '../chat-routines.ts'
 import { assignedReviewInput,checkIssueUpdateScope } from './issue-update.ts'
+import { assignmentOptions, buildIssueActions, watchIssueActions, reviewActions, repairActions } from './assignment-options.ts'
 import { checkHandoffHomebase, homebaseUnavailable, scopedDescription } from './assignment-limits.ts'
 import { checkProjectDirectoryScope,projectDirectory,type RepositoryProvider } from './github-repository.ts'
 import { commandSetupError } from './computer.ts'
@@ -727,7 +728,7 @@ export function access(p: Pack, c: Principal, t: ToolId, input?: Row) {
 export function prInterfaceAllowed(c: Principal, id: ToolId) {
   const action = prAction(id)
   if (!action || action === 'inspect') return true
-  if (c.batchReview && action !== 'check' || c.batchRepair && action === 'open') return false
+  if (c.batchReview && !reviewActions.includes(action) || (c.batchRepair || c.care) && !repairActions.includes(action)) return false
   if (c.readOnlyScope === 'task' && action !== 'check') return false
   if (c.telegramOwnerRepository) {
     if (c.readOnlyTask) return false
@@ -877,12 +878,7 @@ export function toolPresentation(c: Principal, id: string, d: {input:z.ZodType;d
   const input = id === 'github.issue_update' && c.prReview ? assignedReviewInput(c.prReview) : d.input
   const description = scopedDescription(c, id, d.description)
   const scopeActions = (c.readOnlyScope === 'task' || id==='github.issue_update' && c.workHandoff && c.ownerExecution && !c.prReview) && (readOnlyActions[id as ToolId] ?? extensionTool(id)?.spec.readOnlyActions)
-  if (scopeActions && input instanceof z.ZodObject) {
-    const action = id === 'github.issue_update' && c.prReview ? z.literal('diff') : z.enum([...scopeActions])
-    const scoped = input.extend({action: input.shape.action.isOptional() ? action.optional() : action})
-    return {...d,description,input:scoped}
-  }
-  return {...d,description,input}
+  return {...d,description,input:assignmentOptions(c, id, input, scopeActions || undefined)}
 }
 
 export function discover(p: Pack, c: Principal) {
@@ -1079,15 +1075,15 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
     const target = githubItemLink(a.target)
     const action = a.action ?? 'inspect'
     if (target?.repo!==c.issueBuild.repository.toLowerCase() ||
-      (action!=='inspect' && (action!=='comment' || target?.url!==c.issueBuild.url)))
+      !buildIssueActions.includes(action) || (action==='comment' && target?.url!==c.issueBuild.url))
       throw new KitError('denied','Inspect the assigned repository or comment on the exact build issue.','context')
   }
   if (c.batchReview && t==='github.pull_request' &&
-      (githubItemLink(a.target)?.url!==c.batchReview.url || !['inspect','check'].includes(a.action ?? 'inspect') ||
+      (githubItemLink(a.target)?.url!==c.batchReview.url || !reviewActions.includes(a.action ?? 'inspect') ||
       ((a.action==='check') && (a.edits || a.formatPaths || a.reuseDraft || a.revision!==c.batchReview.head))))
     throw new KitError('denied','Inspect the assigned pull request or check its reviewed head without edits.','context')
   if (c.batchRepair && t==='github.pull_request' &&
-      (githubItemLink(a.target)?.url!==c.batchRepair.url || !['inspect','check','update'].includes(a.action ?? 'inspect') ||
+      (githubItemLink(a.target)?.url!==c.batchRepair.url || !repairActions.includes(a.action ?? 'inspect') ||
       (['check','update'].includes(a.action) && a.revision!==c.batchRepair.head)))
     throw new KitError('denied','Inspect, check or update the assigned pull request at its repair head.','context')
   if (t === 'github.watch' && (!c.privateAccess || c.goalRecipient) && !(a.action === 'start' && a.watcher) && !(a.action === 'merge_when_ready' && c.ownerMerge))
@@ -1120,8 +1116,8 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
       if (read ? target?.repo !== pr.repo : !listAssignment && target?.url !== pr.url)
         throw new KitError('denied',read ? 'Read issues and pull requests in the watched repository, using their full URL.' : 'Use the exact pull request assigned to this watch.','context')
       if (t === 'github.watch' && !['list','report','rerun_failed'].includes(a.action)) throw new KitError('denied','List, report or retry a verified failed run on the assigned watch.','context')
-      if (t === 'github.pull_request' && !['inspect','check','update'].includes(a.action ?? 'inspect')) throw new KitError('denied','Inspect, check or update the assigned pull request.','context')
-      if (t === 'github.issue_update' && !['inspect','diff','comment','resolve_thread'].includes(action)) throw new KitError('denied','Inspect, diff, comment or resolve a thread on the assigned pull request.','context')
+      if (t === 'github.pull_request' && !repairActions.includes(a.action ?? 'inspect')) throw new KitError('denied','Inspect, check or update the assigned pull request.','context')
+      if (t === 'github.issue_update' && !watchIssueActions.includes(action)) throw new KitError('denied','Inspect, diff, comment or resolve a thread on the assigned pull request.','context')
     }
   }
   if(isCoding(t) && scrub(JSON.stringify(a))!==JSON.stringify(a))throw new KitError('denied','Remove protected credential material from the tool input.')

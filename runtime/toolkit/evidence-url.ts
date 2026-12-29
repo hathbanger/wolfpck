@@ -47,6 +47,16 @@ export function githubItemLink(value: unknown) {
   }
 }
 
+export function githubIssueLinks(text: string) {
+  return new Map(
+    (text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*\b/gi) ?? [])
+      .flatMap(url => {
+        const issue = githubItemLink(url)
+        return issue ? [[issue.url, url] as const] : []
+      }),
+  )
+}
+
 export const homeClosingIssueFields = 'headRepository{id} closingIssuesReferences(first:1){totalCount nodes{url state}}'
 
 export function homeClosingIssue(
