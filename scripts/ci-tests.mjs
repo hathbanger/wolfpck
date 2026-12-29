@@ -14,7 +14,7 @@ const estimates = new Map([
   ['tests/terminal-chat-follow.test.ts', 31000],
   ['tests/server-recovery.test.ts', 28000],
   ['tests/slack-delivery.test.ts', 27000],
-  ['tests/integrations.test.ts', 24000],
+  ['tests/pr-publishing.test.ts', 24000],
   ['tests/slack-media.test.ts', 24000],
   ['tests/terminal-chat-input.test.ts', 24000],
   ['tests/terminal-chat-cli.test.ts', 23000],

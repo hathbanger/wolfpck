@@ -62,7 +62,11 @@ test('an ephemeral fork keeps the seed prompt cache key and persists nothing', {
   })
   await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok))
   const home = mkdtempSync(join(tmpdir(), 'codex-fork-'))
-  t.after(() => { server.close(); rmSync(home, { recursive: true, force: true }) })
+  t.after(() => {
+    server.close()
+    // Codex leaves a helper running that can still write here for a moment after it exits.
+    rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  })
   const port = (server.address() as { port: number }).port
   const exec = (args: string[], input: string) => new Promise<string | undefined>((ok) => {
     const child = spawn(codex, ['exec', '--ignore-user-config', '--skip-git-repo-check', '--json', '-s', 'read-only', '-m', 'stub-model',

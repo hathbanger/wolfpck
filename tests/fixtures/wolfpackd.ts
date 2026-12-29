@@ -32,7 +32,8 @@ export function launch(root: string, env: NodeJS.ProcessEnv = serverEnv) {
 }
 
 export const exited = (child: ChildProcess) =>
-  new Promise<number | null>((r) => (child.exitCode !== null ? r(child.exitCode) : child.once('exit', r)))
+  new Promise<number | null>((r) =>
+    child.exitCode !== null || child.signalCode !== null ? r(child.exitCode) : child.once('exit', r))
 
 // A disposable wolfpackd and a typed command call. Use it to test runtime behaviour without the desktop app.
 export async function wolfpackd(t: { after: (fn: () => unknown) => void }, env: NodeJS.ProcessEnv = serverEnv) {
