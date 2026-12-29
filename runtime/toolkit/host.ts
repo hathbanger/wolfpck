@@ -775,7 +775,8 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
     const next = t === 'slack.dm'
       ? 'Nothing was sent by this call. Ask the owner to request the DM in the agent’s personal chat, naming the recipient and the material to send. Check prior delivery before sending; do not change grants.'
       : t === 'computer.chrome' ? chromeOwnerRequestHint
-      : t === 'computer.terminal' || t === 'desktop.app' || t === 'computer.window'
+      : t === 'computer.window' ? windowOwnerRequestHint
+      : t === 'computer.terminal' || t === 'desktop.app'
       ? 'Open the agent’s personal chat on the Wolfpack Mac. Host actions need a direct owner request there.'
       : t === 'workspace.edit'
         ? 'Use a writable homebase assignment. For a temporary check, use computer.run with location=inputs if available.'
@@ -835,6 +836,8 @@ export function verifyPermissionInvocation(p:Pack,resource:string,member:string|
 }
 
 export const chromeOwnerRequestHint = 'Ask the owner to send a new request in this agent’s personal chat in the Wolfpack Mac app, then approve the selected Chrome page there. Retrying this assignment or changing Pack grants will not start a Mac request.'
+
+export const windowOwnerRequestHint = 'Stop retrying this call. No window was opened or read. If the work needs window access, ask the owner to initiate the request in Wolfpack desktop chat with this agent and approve the window on the Mac.'
 
 export function ownerRequest(p: Pack, c: Principal, denied = 'Send the request from the Wolfpack desktop chat.') {
   const ownerEvents = p.rows(`select coalesce(json_extract(e.body,'$.requestKey'),upload.id,e.id) key,
@@ -1360,7 +1363,7 @@ export async function checkAction(
     }
     if (id === 'computer.chrome' || id === 'computer.window') {
       if (!broker) throw new KitError('setup_required','Open this personal chat in Wolfpack on your Mac to check computer access.')
-      const request = ownerRequest(p,c,id === 'computer.chrome' ? chromeOwnerRequestHint : undefined)
+      const request = ownerRequest(p,c,id === 'computer.chrome' ? chromeOwnerRequestHint : windowOwnerRequestHint)
       const check = await broker('desktopApp',{...request,app:id === 'computer.chrome' ? 'chrome' : 'window-pilot',action:'preflight'},signal)
         .catch(()=>undefined)
       signal.throwIfAborted()

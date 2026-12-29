@@ -39,7 +39,7 @@ mountedRoot,
 readFile
 } from '../sources.ts'
 import { commandHeld } from '../../unknown-writes.ts'
-import { access,running,broker,ownerCommand,ownerRequest,chromeOwnerRequestHint,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
+import { access,running,broker,ownerCommand,ownerRequest,chromeOwnerRequestHint, windowOwnerRequestHint,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
 
 export function githubSignInHint(command: string, output: string) {
   const signedOut = command === 'gh' && /gh auth login|GH_TOKEN|not logged in/i.test(output) ||
@@ -86,7 +86,7 @@ export async function computerWindowTool(inv: InvokeState): Promise<void> {
           (inv.a.action==='type') !== (inv.a.text!==undefined) || inv.a.text && (scrub(inv.a.text)!==inv.a.text || inv.a.text.includes('\0')) ||
           (inv.a.action==='key') !== (inv.a.key!==undefined) || (inv.a.action==='scroll') !== (inv.a.delta!==undefined) || inv.a.delta===0)
         throw new KitError('failed','Observe first. Use a number or exact label for point, press or type. Capture first for click, then supply imageRef, x and y.')
-      const request = ownerRequest(inv.p,inv.c)
+      const request = ownerRequest(inv.p,inv.c,windowOwnerRequestHint)
       let observedTarget: string | undefined
       if (!observing && !waiting) {
         const observed = inv.p.rows(`select receipt.target from kit_window_receipts receipt
