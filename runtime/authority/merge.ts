@@ -2,7 +2,7 @@ import type { Pack } from '../store.ts'
 import { KitError, scrub, type Principal, type Row } from '../toolkit/contracts.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
 import { decide, recordDecision, recordEvidence, saidDigest, storedDecision, type Decision } from './decide.ts'
-import { ownerRequest } from './owner-request.ts'
+import { leadOf, ownerRequest } from './owner-request.ts'
 import { decisionLifetime, type OwnerSaid, type ProposedAction, type WaitsFor } from './reader.ts'
 
 export type MergeApprovalGate = 'required-checks-and-reviews' | 'checks-pass' | 'reviewed' | 'checks-pass-and-reviewed'
@@ -72,7 +72,7 @@ export const landAction = (p: Pack, root: string, target: PullTarget): ProposedA
 
 export type MergeAuthority =
   | { state: 'approved'; event: string; expires: number; gate: MergeApprovalGate; head?: string }
-  | { state: 'held'; quote?: string }
+  | { state: 'held'; quote?: string; lead?: string }
   | { state: 'elsewhere' }
   | { state: 'finish_first'; condition: string; decision: Decision }
   | { state: 'ask'; why: string; condition?: string }
@@ -164,6 +164,12 @@ function outcome(p: Pack, task: Row, request: Request, decision: Decision, targe
     const from = request.said.findLast(
       (one) => one.limitsOnly !== 'in another chat' && decision.quote && one.text.includes(decision.quote),
     )
+    // The words of a teammate who passed the work on are that teammate's, not the owner's.
+    const theirs = request.said.some(
+      (one) => one.limitsOnly !== from?.limitsOnly && decision.quote && one.text.includes(decision.quote),
+    )
+    if (from?.limitsOnly === 'a teammate passing the work on' && !theirs)
+      return { state: 'held', lead: leadOf(p, from.id) }
     return { state: 'held', quote: from && request.lead.id === task.id ? decision.quote : undefined }
   }
   if (decision.decision !== 'approved' || !decision.quoted)

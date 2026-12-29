@@ -1,6 +1,7 @@
 import { bindingSchema } from './binding.ts'
 import { checkOverrule,continueWithAnswer,moveQuestions,postNextQuestion,queueQuestion,readAnswers,reopenUnsettled,unsettledState } from './open-questions.ts'
 import { releaseOrphanSwarmWaits } from './swarm-state.ts'
+import { readLeadUpdates } from './lead-brief.ts'
 import { jobToolAllowance,jobToolkitCalls } from './job-budget-renewals.ts'
 import { applyMigrations } from './migrations.ts'
 import { applyLegacySchema } from './legacy-schema.ts'
@@ -1849,6 +1850,7 @@ export class Pack {
     const claimed = this.one('select * from tasks where id=?', t.id)
     claimOwnerGoalWakes(this,t.id,claimed.epoch)
     readAnswers(this,t.id)
+    readLeadUpdates(this,t.id)
     this.run('update swarm_wakes set claim_epoch=? where task=? and consumed=0',claimed.epoch,t.id)
     this.run('delete from swarm_waits where task=?',t.id)
     if (t.observation_during_repair || t.observation_during_work) claimed.observationOnly = true

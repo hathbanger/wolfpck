@@ -1,3 +1,4 @@
+import { readOnlyText } from '../lead-brief.ts'
 import { connectedAllowed } from '../extensions/connected.ts'
 import { repoIndexTools } from './tools/repo-index.ts'
 import { requestedReadOnlyScope, type ReadOnlyScope } from '../read-only.ts'
@@ -60,6 +61,8 @@ export type Principal = {
   ownerExecution?: boolean
   // The owner, or a step on the way here, limited changes for this work.
   ownerRestraint?: boolean
+  // The lead who set that limit, when it was not the owner.
+  leadLimit?: string
   // The owner's own request leads to this job, so it may ask for a merge. What they said is read when it does.
   ownerMerge?: boolean
   pluginRead?: (resource: string) => string | undefined
@@ -193,7 +196,7 @@ export function checkReadOnlyAction(c: Principal, id: ToolId, input: Row) {
   )
     throw new KitError(
       'denied',
-      'The owner made this task read-only. Use an inspection action or return the finding to the owner.',
+      readOnlyText(c.leadLimit, 'Use an inspection action or return the finding to the owner.'),
       'context',
     )
 }

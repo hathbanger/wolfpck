@@ -1,4 +1,5 @@
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
+import { hasLeadUpdate } from './lead-brief.ts'
 import { limits, type Pack } from './store.ts'
 import { KitError, type Row } from './toolkit/contracts.ts'
 
@@ -26,6 +27,7 @@ export function unsettledState(p: Pack, task: string) {
     ).length
   )
     return 'queued' as const
+  if (hasLeadUpdate(p, task)) return 'queued' as const
   return hasOpenQuestion(p, task) ? ('waiting_for_input' as const) : undefined
 }
 

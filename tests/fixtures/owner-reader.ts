@@ -66,7 +66,7 @@ export async function tryMerge(
     const reply = await requestOwnerMerge(p, c, { target, note }, signal, lookup)
     return 'card' in reply ? undefined : reply
   } catch (error) {
-    if (error instanceof KitError && /holding PR|No owner request|different repository|wants other work/.test(error.message)) return
+    if (error instanceof KitError && /holding PR|limited this job|not to be merged yet|No owner request|different repository|wants other work/.test(error.message)) return
     throw error
   }
 }

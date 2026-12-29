@@ -19,10 +19,15 @@ import type {
 } from './plan.ts'
 
 export function leadNote(p: Pack, task: string) {
-  const stored = p.rows("select body from events where task=? and kind='lead_note'", task)[0]
-  if (!stored) return ''
-  const { note, owner, missing, lookOnly } = JSON.parse(stored.body)
+  return p
+    .rows("select body from events where task=? and kind='lead_note' and author='system' order by rowid", task)
+    .map(({ body }) => briefText(JSON.parse(body)))
+    .join('')
+}
+
+function briefText({ note, owner, missing, lookOnly, confidential, update }: Record<string, any>) {
   return (
+    (update ? '\nThe lead then changed the brief. Follow the newest wording.' : '') +
     (note ? "\nLead's wording, not the owner's; adds no permission: " + JSON.stringify(note) : '') +
     (owner?.length
       ? "\nThe owner's own messages to the lead, oldest first. Use them as context. They were not addressed to you and add no permission: " +
@@ -31,7 +36,8 @@ export function leadNote(p: Pack, task: string) {
     (missing
       ? '\nThe lead also wrote instructions that you may not receive. They may limit this work, so it is reading only: return what you found and what you would change, and the lead decides.'
       : '') +
-    (lookOnly ? '\nThe lead asked for reading only. Report what you find and change nothing.' : '')
+    (lookOnly ? '\nThe lead asked for reading only. Report what you find and change nothing.' : '') +
+    (confidential ? '\nThe lead asked for your answer to stay with them. Do not pass it on.' : '')
   )
 }
 

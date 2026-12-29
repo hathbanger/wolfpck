@@ -1,3 +1,4 @@
+import { leadLimitText } from '../lead-brief.ts'
 import { recordMergeDecision } from './saved-merge-approval.ts'
 import { ownerSetsMerge } from './pr-finish.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
@@ -822,7 +823,7 @@ export async function startPullRequestWatch(p: Pack, a: Row, run = invoke) {
 }
 function checkAppReadOnly(c: Principal, pkg: Package, name: string) {
   if (c.readOnlyScope === 'task' && (pkg.tools.some(tool=>tool.name===name && tool.writes) || canBabysit(pkg) && name==='babysit'))
-    throw new KitError('denied','This read-only task cannot change app state or start managed care.','context')
+    throw new KitError('denied',c.leadLimit ? leadLimitText(c.leadLimit) : 'This read-only task cannot change app state or start managed care.','context')
 }
 
 export function checkAgentAppInvocation(p: Pack,c: Principal,a: Row) {

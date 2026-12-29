@@ -149,6 +149,10 @@ export const specialist = z.strictObject({
     ),
   note: z.string().trim().min(1).max(2000).optional(),
   lookOnly: z.boolean().optional().describe('True: read and report, change nothing. Also holds for anyone they ask.'),
+  confidential: z
+    .boolean()
+    .optional()
+    .describe('True: their answer stays with you. Nobody passes it to another teammate.'),
   success: z
     .string()
     .trim()

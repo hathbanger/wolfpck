@@ -20,13 +20,15 @@ export function assignmentOptions(c: Principal, id: string, input: z.ZodType, re
     if (c.issueBuild) return input.pick({ member: true, topic: true }).extend({ ...ask, focus: z.enum(buildQuestions) })
     if (c.workHandoff && !c.privateAccess) {
       const implement = c.ownerExecution && !c.readOnlyTask && !c.ownerRestraint && c.readOnlyScope !== 'task'
-      return input.pick({ member: true, topic: true, note: true, success: true, tier: true, lookOnly: true }).extend({
-        ...ask,
-        issueTarget: specialist.shape.issueTarget.describe(
-          'Optional for a recommendation. Use the same issue URL as in the quoted topic.',
-        ),
-        focus: z.enum(implement ? [...dependencyQuestions, 'implement'] : dependencyQuestions),
-      })
+      return input
+        .pick({ member: true, topic: true, note: true, success: true, tier: true, lookOnly: true, confidential: true })
+        .extend({
+          ...ask,
+          issueTarget: specialist.shape.issueTarget.describe(
+            'Optional for a recommendation. Use the same issue URL as in the quoted topic.',
+          ),
+          focus: z.enum(implement ? [...dependencyQuestions, 'implement'] : dependencyQuestions),
+        })
     }
     if (c.readOnlyScope === 'task') {
       const focus = specialist.shape.focus.exclude(['implement'])

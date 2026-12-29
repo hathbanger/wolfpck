@@ -1,3 +1,4 @@
+import { carriedOwnerWords, chainBriefs, newWording, readOnlyText, wordingDigest } from './lead-brief.ts'
 import { isWorkshopEngineer } from './conversation-profile.ts'
 import { createHash } from 'node:crypto'
 import { inheritAccess } from './toolkit/access.ts'
@@ -596,7 +597,7 @@ export function prepareConsultation(
   const allBackground = args.mode === 'assign'
   const specs = [args, ...(args.additional ?? [])]
   if (c.readOnlyScope === 'task' && (args.deliveryText || appDraft || specs.some(assignsWork)))
-    throw new KitError('denied','The owner made this task read-only. Delegate investigation or verification only.', 'context', 'request-context')
+    throw new KitError('denied',readOnlyText(c.leadLimit,'Delegate investigation or verification only.'), 'context', 'request-context')
   const hasBackground = allBackground || specs.some(spec => spec.background === true)
   const groupMembers = !dependency && !build && !appDraft && !c.privateAccess && !c.scheduled
     ? groupConsultationRoster(p, c.session) : undefined
@@ -838,7 +839,7 @@ export function prepareConsultation(
     if (review && lookOnly)
       throw new KitError('failed', 'lookOnly asks for reading only. Leave it out to have a review posted.', undefined, 'invalid-input')
     if (review && c.readOnlyScope === 'task')
-      throw new KitError('denied','The owner made this task read-only. Return review findings without publishing a GitHub review.', 'context', 'request-context')
+      throw new KitError('denied',readOnlyText(c.leadLimit,'Return review findings without publishing a GitHub review.'), 'context', 'request-context')
     if (review && p.rows(`select 1 from kit_disabled where tool='github.issue_update'
       union all select 1 from kit_denials where resource='github.issue_update' and member in (?,?) limit 1`, task.owner,member.id).length)
       throw new KitError('denied', 'GitHub reviews are disabled for a participant in this handoff.', undefined, 'tool-grant-required')
@@ -851,6 +852,7 @@ export function prepareConsultation(
       (feedback || privateReview) && 'Sent for private feedback only, because the owner has not asked ' + member.name + ' to post this review.',
       waits && 'This assignment came from a teammate, so the question was sent as ask and wait instead of background work.',
     ].filter(Boolean) as string[]
+    const written = note
     let withheld = false
     let noteWithheld = false
     // A note is lead-written text. When this run read something the teammate may not, the note stays behind and the rest is sent.
@@ -910,6 +912,8 @@ export function prepareConsultation(
       ? 'Return the worker’s actual deliverables and evidence. The Pack lead already owns the selection and assignment receipt. Overall completion check: '+chief.criteria
       : usefulResult[focus])
     let question: string
+    // What the lead asked for tells assignments apart, not how much of it this teammate may receive.
+    let identity: string | undefined
     if (task.scheduledModelEvaluation) {
       question = 'Complete this exact matched model fixture as a read-only task using the supplied facts. Return the requested result to '+task.name+'.\n\n'+topic
       criteria = spec.success ?? 'Return the requested result with the supplied facts.'
@@ -930,9 +934,11 @@ export function prepareConsultation(
       criteria = 'Return the current Sentry evidence for this issue, the action it supports, and any uncertainty.'
       question = 'Independently verify the Sentry issue in shared evidence. Read its URL with sentry.issues and assess it against the owner’s triage request.'+asked+' If the issue reference has become unavailable, report the missing access.'
     } else if (replaced && !explicitQa && !review && !feedback) {
-      question = member.name + (note ? ', the brief for this ' + focus + ' assignment is in the lead’s wording below.'
+      const sentence = (inWording: boolean) => member.name + (inWording ? ', the brief for this ' + focus + ' assignment is in the lead’s wording below.'
         : ', this ' + focus + ' assignment is in the ' + (carried.length ? 'owner’s messages' : 'attached work') + ' below.') +
         ' Do that work within your current permissions and report to ' + task.name + '.'
+      question = sentence(!!note)
+      identity = sentence(!!written)
     } else if (explicitQa) {
       criteria = explicitQa.assign.criteria
       question = explicitQa.assign.question.replaceAll('{lead}',task.name)+' The owner asked: “'+topic+'”'
@@ -984,9 +990,13 @@ export function prepareConsultation(
     } else {
       question = questions[focus] + ' “' + topic + '”?'
     }
-    if (swarmLead) question = 'Your assigned swarm deliverable is: '+criteria+'. Work on this part of the shared objective as yourself.\n\n'+question
+    const swarmPart = 'Your assigned swarm deliverable is: '+criteria+'. Work on this part of the shared objective as yourself.\n\n'
+    if (swarmLead) question = swarmPart+question
+    if (swarmLead && identity) identity = swarmPart+identity
     // Keep the original delegated limits visible even when the lead selects one step.
-    if (chief && !spec.useOwnerRequest) question += '\n\nKeep this step within the authorized Chief assignment:\n'+chief.brief
+    const withinChief = chief && !spec.useOwnerRequest ? '\n\nKeep this step within the authorized Chief assignment:\n'+chief.brief : ''
+    question += withinChief
+    if (identity) identity += withinChief
     const workerScope=chief && (readOnly || c.readOnlyScope==='task'
       ? {directReport:false,hostedReport:false} : chiefWorkerScope(chief,replaced ? '' : topic ?? '',spec.useOwnerRequest===true))
     if (workerScope?.directReport)
@@ -998,10 +1008,10 @@ export function prepareConsultation(
       .update(
         JSON.stringify(delivery ? ['delivery', member.id, deliveryTopic] : [
           member.id,
-          issueUrl ?? sentry?.refs[0] ?? question,
+          issueUrl ?? sentry?.refs[0] ?? identity ?? question,
           criteria,
-          replyId,
-          contextReplyId,
+          wantedReplies.length && !(issue && lookup) ? spec.replyId : undefined,
+          spec.contextReplyId,
           review || undefined,
           // The brief is not in the question, so it still tells assignments apart.
           ...(replaced ? [movedTopic ?? spec.note ?? topic] : []),
@@ -1030,7 +1040,7 @@ export function prepareConsultation(
         'In your private reply, give one numbered line per criterion: Met or Still open. Attach an evidence reference for each Met item and explain what is missing for each Still open item. Do not report the assignment complete while a criterion is still open.',
       ].join('\n')
     }
-    const prior = route?.existing ?? (background ? p.rows(
+    let prior: Row | undefined = route?.existing ?? (background ? p.rows(
         'select b.child,t.thread from background_assignments b join tasks t on t.id=b.child where lead in (select value from json_each(?)) and fingerprint=?',
         leads,
         fingerprint,
@@ -1040,11 +1050,39 @@ export function prepareConsultation(
     const assigned = !background && p.rows('select 1 from background_assignments where lead in (select value from json_each(?)) and fingerprint=?',leads,fingerprint).length
     if (alreadyAsked || assigned)
       throw new KitError('conflict','That handoff was already sent. Use its result, or quote the next step and attach the relevant reply.')
-    if (prior && replaced && p.rows("select json_extract(body,'$.note') note from events where task=? and kind='lead_note'", prior.child)[0]?.note !== note)
-      throw new KitError('conflict','Your new wording was not delivered: that teammate already has this assignment with an earlier brief.')
+    // New wording for the same assignment reaches the teammate who has it. Once they are done it is new work.
+    const confidential = spec.confidential === true || args.confidential === true
+    let assignmentKey = fingerprint
+    let update = false
+    // A sealed review or model comparison keeps the exact words it started with.
+    if (prior && written && !choiceReview && !task.scheduledModelEvaluation) {
+      const again = (n: number) => createHash('sha256').update(JSON.stringify([fingerprint, 'again', n])).digest('hex')
+      const all = JSON.stringify([...JSON.parse(leads), ...(prior.lead ? [prior.lead] : [])])
+      let n = 1
+      for (;; n++) {
+        const later = p.rows(
+          'select b.child,t.thread from background_assignments b join tasks t on t.id=b.child where lead in (select value from json_each(?)) and fingerprint=?',
+          all, again(n))[0]
+        if (!later) break
+        prior = later
+      }
+      const open = p.rows(`select 1 from tasks t left join consultations c on c.child=t.id where t.id=? and c.answer is null and c.unavailable is null
+          and t.state not in ('completed','review_pending','cancelled','failed')`, prior.child).length > 0
+      if (newWording(p, String(prior.child), written)) {
+        update = open
+        if (!open) {
+          prior = undefined
+          assignmentKey = again(n)
+        }
+      } else if (confidential && !chainBriefs(p, String(prior.child)).some((one) => one.confidential)) update = true
+    }
+    if (update) notices.push(member.name + ' already has this assignment, so your new wording was sent to them there.')
     return {
-      fingerprint,
+      fingerprint: assignmentKey,
       prior,
+      update,
+      said: written && wordingDigest(written),
+      confidential,
       background,
       readOnly,
       issueNumber: issueUrl ? githubItemLink(issueUrl)?.number : undefined,
@@ -1178,7 +1216,7 @@ export function prepareConsultation(
       'This assignment has reached its delegation limit.',
     )
   const audience = requests.map(request => request.name)
-  const unread = words.length > 0 && count > 0 && !ownerApproved
+  const unread = words.length > 0 && requests.some(request => !request.prior || request.update) && !ownerApproved
   if (unread && sharing) {
     const agreed = sharing.decision === 'allowed' || sharing.decision === 'brief_only' || ownerChat && sharingAnswer(p, task, audience)
     const refusal = (why: string) => new KitError('denied', sharingDenial + ' Blocked by: ' + why, 'context', 'request-context')
@@ -1254,6 +1292,9 @@ export function consultTeammate(
         owner,
         missing,
         lookOnly,
+        said,
+        confidential,
+        update,
         notice,
         question,
         criteria,
@@ -1293,7 +1334,13 @@ export function consultTeammate(
           return { child, thread, capacity: { member: route.member, reason: route.reason, availability: route.availability, reused,
             ...(shortage && { shortage }) } }
         }
-        if (prior) return receipt(String(prior.child), String(prior.thread), true)
+        const brief = { note, said, ...(missing && { missing }), ...(lookOnly && { lookOnly }), ...(confidential && { confidential }) }
+        if (prior && update) {
+          const had = carriedOwnerWords(p, String(prior.child))
+          const more = owner.filter(({ text }) => !had.includes(text))
+          p.event(String(prior.thread), String(prior.child), 'system', 'lead_note', { ...brief, ...(more.length && { owner: more }), update: true, unread: 1 })
+        }
+        if (prior) return { ...receipt(String(prior.child), String(prior.thread), true), ...(update && { updated: true, notice }) }
         const child = p.consult(
           task,
           member,
@@ -1371,7 +1418,7 @@ export function consultTeammate(
           )
         p.run('insert into goal_consultations values(?,?)', child, invocation)
         // Stored apart from the child's input, which scope, intent and quoting checks read.
-        if (note || owner.length || missing || lookOnly) p.event(p.one('select thread from tasks where id=?', child).thread, child, 'system', 'lead_note', { note, ...(owner.length && { owner }), ...(missing && { missing }), ...(lookOnly && { lookOnly }) })
+        if (note || owner.length || missing || lookOnly || confidential) p.event(p.one('select thread from tasks where id=?', child).thread, child, 'system', 'lead_note', { ...brief, ...(owner.length && { owner }) })
         p.run('insert into swarm_workers(root,task,member) select root,?,? from swarm_sessions where lead=?',child,member,task.id)
         if (workerScope) p.event(p.one('select thread from tasks where id=?',child).thread,child,'system','chief_worker_scope',
           {assignment:task.root,...workerScope})

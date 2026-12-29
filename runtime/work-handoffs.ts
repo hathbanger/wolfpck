@@ -1,6 +1,6 @@
 // Handoffs store versioned pointers to shared evidence. Resolve them for the
 // actual participants each time the brief is opened or supplied to a worker.
-import { leadWording } from './lead-brief.ts'
+import { chainBriefs } from './lead-brief.ts'
 import type { Pack } from './store.ts'
 import type { Principal, Row } from './toolkit/contracts.ts'
 import { KitError, scrub } from './toolkit/contracts.ts'
@@ -112,7 +112,10 @@ export function consultationReplies(p: Pack, task: string, ids: string[], audien
     p.rows("select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.text')=? limit 1", source, input).length > 0
   return [...rows,...results].flatMap(({ id, text, input, task: source, segment, author, readOnly }) => {
     if (!text || [input, text].some((part) => confidential.test(part)) || scrub(text) !== text) return []
-    if (agentKeptFromTeam(text) || agentKeptFromTeam(leadWording(p, source)) || (askedByOwner(source, input) ? keptFromTeam : agentKeptFromTeam)(input)) return []
+    // A lead's request for confidence holds for the answer and for every answer below it.
+    const briefs = chainBriefs(p, source)
+    if (briefs.some((brief) => brief.confidential || (brief.note && (confidential.test(brief.note) || agentKeptFromTeam(brief.note))))) return []
+    if (agentKeptFromTeam(text) || (askedByOwner(source, input) ? keptFromTeam : agentKeptFromTeam)(input)) return []
     const resources = p.rows('select distinct resource from kit_exposure where context=?', segment).map(r => String(r.resource))
     if (author) resources.push('team.consult')
     return permitsSharedEvidence(p, author ? [...audience,author] : audience, resources) ? [{ id, text, segment, resources, readOnly:!!readOnly }] : []

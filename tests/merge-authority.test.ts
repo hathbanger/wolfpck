@@ -400,7 +400,7 @@ test('the model sees who may only limit an action, and code refuses a quote from
 
 test('a handoff can withhold the merge but cannot add one', async (t) => {
   const held = await chain(t, 'merge #42', ['Land it', 'Review #42. Do not merge it.'])
-  await assert.rejects(ask(held, 'iris'), /holding PR #42\. Do not/)
+  await assert.rejects(ask(held, 'iris'), /Tally asked for PR #42 not to be merged.*ask Tally/)
   assert.ok(await tryMerge(held.p, held.tally.principal, url(42), lookup()))
   const added = await chain(t, 'Review #42', ['Merge #42', 'Merge #42'])
   assert.ok('card' in (await ask(added, 'iris')))
@@ -412,7 +412,8 @@ test('a handoff can withhold the merge but cannot add one', async (t) => {
 test('the owner’s answer to an agent’s question counts for everyone on that request', async (t) => {
   for (const who of ['lead', 'tally', 'iris'] as const) {
     const run = await chain(t, "Review #42. Don't merge it.")
-    await assert.rejects(ask(run, who), /holding PR #42/)
+    // The stand-in quotes the whole brief, so a delegate is told about the teammate who passed the owner's words on.
+    await assert.rejects(ask(run, who), who === 'lead' ? /holding PR #42/ : /asked for PR #42 not to be merged/)
     const card = run.p.card(run.lead.task, 'input', { question: 'Merge PR #42?', assignmentQuestion: true })
     run.p.event(run.thread, run.lead.task.id, 'owner', 'text', { text: 'Yes, merge #42', request: card })
     assert.ok(await tryMerge(run.p, run[who].principal, url(42), lookup()), who)
@@ -630,7 +631,7 @@ test('an approval lasts a day from when the owner wrote it, and reading it again
 
 test('an old brief that says not to merge does not outlast the owner’s later yes', async (t) => {
   const run = await chain(t, 'Review #42', ['Review #42. Do not merge it.', 'Look at the tests'])
-  await assert.rejects(ask(run, 'tally'), /holding PR #42/)
+  await assert.rejects(ask(run, 'tally'), /Anvil asked for PR #42 not to be merged/)
   const card = run.p.card(run.lead.task, 'input', { question: 'Merge PR #42?', assignmentQuestion: true })
   run.p.event(run.thread, run.lead.task.id, 'owner', 'text', { text: 'Yes, merge #42', request: card })
   assert.ok(await tryMerge(run.p, run.tally.principal, url(42), lookup()))
@@ -1036,7 +1037,7 @@ test('a limit the lead wrote beside the brief holds the merge back, and a yes th
     const run = await chain(t, opening)
     const { task } = run.tally
     run.p.event(task.thread, task.id, 'system', 'lead_note', { note })
-    await ask(run, 'tally').catch((error) => assert.match(error.message, /holding PR #42/))
+    await ask(run, 'tally').catch((error) => assert.match(error.message, /Anvil asked for PR #42 not to be merged/))
     assert.equal(run.merges().length, merges, note)
   }
 })

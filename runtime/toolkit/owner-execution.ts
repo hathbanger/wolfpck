@@ -110,12 +110,17 @@ export function restrainsChanges(execution: OwnerExecution) {
   )
 }
 
+/** Whether only a lead's own wording holds changes back, and not the owner's. */
+export const restrainedByBrief = (execution: OwnerExecution) =>
+  restrainsChanges(execution) && !restrainsChanges({ ...execution, briefs: [] })
+export const limitsWork = (brief: string) => relayedRestraint.test(brief)
+
 // A delegate's run ends when the request behind it changes. An answer to a question the work asked continues that
 // request, unless it is the first word to limit changes.
 export function sameOwnerExecution(before: OwnerExecution, now: OwnerExecution | undefined) {
   if (!now) return false
-  const { answers: earlier, ...request } = before
-  const { answers, ...current } = now
+  const { answers: earlier, briefs: had, ...request } = before
+  const { answers, briefs, ...current } = now
   if (JSON.stringify(request) !== JSON.stringify(current)) return false
   const left = [...answers]
   const kept = earlier.every((answer) => {
@@ -123,7 +128,11 @@ export function sameOwnerExecution(before: OwnerExecution, now: OwnerExecution |
     if (at >= 0) left.splice(at, 1)
     return at >= 0
   })
-  return kept && (!left.length || restrainsChanges(before) || !restrainsChanges(now))
+  // A lead may add to its brief on the same terms.
+  const same = !left.length && briefs.length === had.length
+  return (
+    kept && had.every((brief) => briefs.includes(brief)) && (same || restrainsChanges(before) || !restrainsChanges(now))
+  )
 }
 
 // Only a complete, affirmative request can confer a temporary plugin read.

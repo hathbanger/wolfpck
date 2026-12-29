@@ -4,7 +4,7 @@ import { prInterfaceAllowed } from './host.ts'
 import { jobBudgetSignal } from '../resource-budget.ts'
 import { takeNotes } from '../watering-notes.ts'
 import { asksWithoutStopping } from '../open-questions.ts'
-import { newOwnerAnswers } from './host.ts'
+import { newLeadWording, newOwnerAnswers } from './host.ts'
 import { isExternal } from './integrations.ts'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { z } from 'zod'
@@ -183,7 +183,9 @@ function withHostFields<T extends object>(p:Pack,c:Principal,provider:'managed' 
   // A turn that is about to suspend may never read this result.
   const operatorNote = suspended ? undefined : takeNotes(p,c)
   const ownerAnswers = suspended ? undefined : newOwnerAnswers(p,c)
-  const note = (operatorNote || ownerAnswers) && {...(operatorNote && {operatorNote}), ...(ownerAnswers && {ownerAnswers})}
+  const leadUpdates = suspended ? undefined : newLeadWording(p,c)
+  const note = (operatorNote || ownerAnswers || leadUpdates) &&
+    {...(operatorNote && {operatorNote}), ...(ownerAnswers && {ownerAnswers}), ...(leadUpdates && {leadUpdates})}
   // First so long output cannot bury it, and again last so the result cannot replace it.
   return {...note, ...result, ...note, ...(jobBudget && {jobBudget})}
 }

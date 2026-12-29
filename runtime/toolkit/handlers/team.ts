@@ -342,11 +342,13 @@ async function teamConsultTool(inv: InvokeState): Promise<'settled' | void> {
     }
   } else
     result.summary =
-      group.mode === 'assign'
-        ? 'Background work queued. Continue this assignment. Reports will arrive in this conversation.'
-        : children.length === 1
-          ? 'Queued a question for the teammate.'
-          : 'Queued questions for ' + children.length + ' specialists.'
+      'updated' in group && group.updated
+        ? 'Your new wording was sent to the teammate who already has this assignment. No second assignment was started.'
+        : group.mode === 'assign'
+          ? 'Background work queued. Continue this assignment. Reports will arrive in this conversation.'
+          : children.length === 1
+            ? 'Queued a question for the teammate.'
+            : 'Queued questions for ' + children.length + ' specialists.'
   result.provenance = children.map((child) => 'task/' + child.child)
   return 'settled'
 }

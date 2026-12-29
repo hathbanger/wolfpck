@@ -1,3 +1,4 @@
+import { leadLimitText } from './lead-brief.ts'
 import { leftOpen, ownerSetsMerge } from './apps/pr-finish.ts'
 import { assessReviewReady, reviewOnlyWatch, reviewReadyPolicy, reviewReadyWatch } from './apps/watch-review-ready.ts'
 import { projectLookup } from './toolkit/project.ts'
@@ -577,6 +578,8 @@ export function mergedWatches(p: Pack, ids: string[]) {
 const mergeNotCovered = 'No owner request leads to this job, so it cannot merge a pull request. This check uses the current task, not earlier chat turns. It neither confirms nor cancels a previous merge request. Check the existing watch and PR state before retrying.'
 const heldReason = (number: number, quote?: string) => 'The owner is holding PR #'+number+'.'+(quote ? ' They said: “'+quote+'”.' : '')+
   ' Do not merge it, and do not ask them again. Finish what you can without the merge.'
+const leadHolds = (number: number, lead: string) => lead+' asked for PR #'+number+' not to be merged yet when handing this job on. Do not merge it. Finish what you can, then ask '+lead+
+  ' in your reply: they can merge it, or hand it on without that limit.'
 const wrongRepository = 'The owner’s request is about a different repository than this pull request. Check the link before retrying.'
 export type RequestedMerge = {ids: string[]; text: string; expectedHead?: string} | {card: string; text: string}
 
@@ -587,7 +590,8 @@ export async function requestOwnerMerge(p: Pack, c: Principal, a: {target: strin
   const running = p.one('select t.* from segments s join tasks t on s.task=t.id where s.id=? and s.thread=? and t.owner=?',c.run,c.session,c.member)
   const ref = target(a.target)
   const lead = ownerRequest(p,running,{about:ref.number})
-  if (!lead || lead.readOnly) throw new KitError('failed',mergeNotCovered)
+  if (!lead) throw new KitError('failed',mergeNotCovered)
+  if (lead.limitedBy) throw new KitError('failed',leadLimitText(lead.limitedBy))
   const configured = (storedWorkspace(p).repository ?? '').toLowerCase()
   if (configured && ref.repository && ref.repository.toLowerCase() !== configured) throw new KitError('failed',wrongRepository)
   const reader = ownerPrincipal(p,lead.lead.owner)
@@ -632,7 +636,7 @@ export async function requestOwnerMerge(p: Pack, c: Principal, a: {target: strin
   }
   if (authority.state === 'changed') throw new KitError('stale','The owner wrote something new while this was checked. Read it, then try again.')
   if (authority.state === 'elsewhere') throw new KitError('failed',wrongRepository)
-  if (authority.state === 'held') throw new KitError('failed',heldReason(pull.number,authority.quote))
+  if (authority.state === 'held') throw new KitError('failed',authority.lead ? leadHolds(pull.number,authority.lead) : heldReason(pull.number,authority.quote))
   if (authority.state !== 'approved') {
     const on = p.rows(`select w.id,w.url from github_watches w join watch_merge m on m.watch=w.id
       join saved_merge_approvals s on s.watch=m.watch and s.consent=m.consent left join watch_merge_requests r on r.watch=m.watch and r.consent=m.consent
@@ -653,7 +657,7 @@ export async function requestOwnerMerge(p: Pack, c: Principal, a: {target: strin
 export function mergeRequestRefusal(p: Pack, c: Principal, wanted: string) {
   const task = p.rows('select t.* from segments s join tasks t on s.task=t.id where s.id=? and s.thread=? and t.owner=?',c.run,c.session,c.member)[0]
   const request = task && ownerRequest(p,task,{about:target(wanted).number})
-  return !request || request.readOnly ? mergeNotCovered : undefined
+  return !request ? mergeNotCovered : request.limitedBy && leadLimitText(request.limitedBy)
 }
 
 function matchesWatch(w: Row, ref: ReturnType<typeof target>) {

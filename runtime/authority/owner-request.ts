@@ -1,5 +1,5 @@
 import { withoutHowlBackground } from '../howl-background.ts'
-import { chainBriefs, heldToReading } from '../lead-brief.ts'
+import { chainBriefs, readingLimitedBy } from '../lead-brief.ts'
 import { requestedReadOnlyScope } from '../read-only.ts'
 import type { Pack } from '../store.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
@@ -68,6 +68,15 @@ function handoffAbove(p: Pack, task: Row) {
   return { above, step: link && { id: String(link.id), text: passedOn(p, link), position: Number(link.position) } }
 }
 
+/** The teammate who passed this step on. */
+export const leadOf = (p: Pack, task: string) =>
+  String(
+    p.rows(
+      'select a.name from tasks t join tasks lead on lead.id=t.parent join agents a on a.id=lead.owner where t.id=?',
+      task,
+    )[0]?.name ?? 'The lead',
+  )
+
 type Asked = {
   /** The owner wrote the message that opened this job. Otherwise only their answers on its cards give permission. */
   opened: boolean
@@ -76,6 +85,8 @@ type Asked = {
   lead: Row
   /** The owner limited this work to reading, or a teammate did when passing it on. */
   readOnly: boolean
+  /** The lead who set that limit. */
+  limitedBy?: string
   said: OwnerSaid[]
 }
 
@@ -202,11 +213,14 @@ export function ownerRequest(
   ]
     .sort((a, b) => a.position - b.position)
     .map(({ one }) => one)
+  const reading = steps.find((step) => requestedReadOnlyScope(step.text))
+  const limitedBy = readingLimitedBy(chainBriefs(p, String(task.id))) ?? (reading && leadOf(p, reading.id))
   return {
     opened: !!opening,
     answered: added.some((row) => row.card),
     lead: current,
-    readOnly: heldToReading(chainBriefs(p, String(task.id))) || steps.some((step) => requestedReadOnlyScope(step.text)),
+    readOnly: !!limitedBy,
+    limitedBy,
     said,
   }
 }

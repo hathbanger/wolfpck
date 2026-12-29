@@ -1,6 +1,7 @@
 import { approved as approvedMerge, readPlainly, tryMerge } from './fixtures/owner-reader.ts'
 import { ownerLimit } from './fixtures/sharing-reader.ts'
 import { ownerWords } from '../runtime/question-screen.ts'
+import { consultationReplies } from '../runtime/work-handoffs.ts'
 import { leadNote } from '../runtime/turn/request-prompt.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -506,6 +507,84 @@ test('still refused: changes below a lookOnly handoff, whatever a worker says ab
   const second = f.claim(f.p, child) as Turn
   assert.equal(second.principal.readOnlyScope, 'task')
   refused(await invoke(f.p, second.principal, 'computer.terminal', echo))
+  const restarted = new Pack(dirname(f.p.dir), f.p.id)
+  t.after(() => restarted.db.close())
+  for (const turn of [worker, second]) {
+    const again = agentPrincipal(restarted, turn.task as never, turn.principal.run)
+    assert.deepEqual([again.readOnlyScope, again.leadLimit], ['task', 'Link0'])
+  }
+})
+
+test('a limit in new wording turns the command line off for work already under way, two handoffs down', async (t) => {
+  const f = await answered(t, 'Run date in the terminal.')
+  const background = { mode: 'assign', note: 'Send me the output.' }
+  const sent = await f.send('Run date in the terminal.', background)
+  ok(sent)
+  const worker = f.receive(sent)
+  const second = await f.hop(worker, 2, 'implement', 'Run date in the terminal.')
+  f.p.run("update tasks set state='running' where id in (?,?)", worker.task.id, f.lead.task.id)
+  for (const { principal } of [worker, second]) ok(await invoke(f.p, principal, 'computer.terminal', echo))
+  const again = await f.send('Run date in the terminal.', { ...background, note: limit })
+  ok(again)
+  assert.equal((again.data as Row).updated, true)
+  for (const { principal } of [worker, second]) {
+    const stopped = await invoke(f.p, principal, 'computer.terminal', echo)
+    assert.notEqual(stopped.outcome, 'ok')
+    assert.match(String(stopped.summary), /Link0 just added a limit/)
+  }
+})
+
+test('a refusal under a lead’s limit names that lead and the way forward, never the owner', async (t) => {
+  for (const extra of [{ focus: 'fact', lookOnly: true }, { note: limit }]) {
+    const f = await answered(t, 'Run date in the terminal.')
+    const sent = await f.send('Report the date.', extra)
+    ok(sent)
+    const worker = f.receive(sent)
+    const second = await f.hop(worker, 2, 'fact', 'Which date is it?')
+    for (const { task, principal } of [worker, second]) {
+      f.p.run("update tasks set state='running' where id=?", task.id)
+      const { summary } = await invoke(f.p, principal, 'computer.terminal', echo)
+      assert.match(String(summary), /^Link0 limited this job.*ask Link0/)
+      assert.doesNotMatch(String(summary), /owner/i)
+    }
+  }
+  const owner = await answered(t, 'Run date in the terminal. Do not change anything.')
+  const { principal } = owner.receive(await owner.send('Run date in the terminal.'))
+  assert.doesNotMatch(String((await invoke(owner.p, principal, 'computer.terminal', echo)).summary), /Link0/)
+})
+
+test('an answer the lead asked to keep confidential is not passed on, at either of two handoffs', async (t) => {
+  for (const [extra, shared] of [
+    [{}, 1],
+    [{ confidential: true }, 0],
+    [{ note: 'This is confidential.' }, 0],
+  ] as [Row, number][]) {
+    const f = await answered(t, 'Report the date.')
+    const sent = await f.send('Report the date.', { focus: 'fact', ...extra })
+    ok(sent)
+    const worker = f.receive(sent)
+    const second = await f.hop(worker, 2, 'fact', 'Which date is it?')
+    // Each asks someone, reads the answer, and may then want to hand it to a third teammate.
+    for (const [from, to] of [
+      [second, worker],
+      [worker, f.lead],
+    ] as [Turn, Turn][]) {
+      f.p.run(
+        "insert or ignore into segments(id,thread,task,manifest) values(?,?,?,'{}')",
+        uuid(),
+        from.task.thread,
+        from.task.id,
+      )
+      const answer = f.p.event(from.task.thread as string, from.task.id as string, from.task.owner as string, 'text', {
+        text: 'Tuesday.',
+      })
+      f.p.run('update work_handoffs set answer=? where child=?', answer, from.task.id)
+      f.p.run('update consultations set answer=?,continuation=? where child=?', answer, to.task.id, from.task.id)
+      f.p.run("update tasks set state='completed' where id=?", from.task.id)
+      const offered = consultationReplies(f.p, to.task.id as string, [answer], [to.task.owner as string, f.ids[5]!])
+      assert.equal(offered.length, shared, JSON.stringify(extra))
+    }
+  }
 })
 
 test('still allowed: a worker briefed in the lead’s words, and one it briefs in turn, can do the work', async (t) => {

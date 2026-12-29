@@ -943,8 +943,11 @@ These facts still stop or trim a handoff:
 
 - **Tool and membership.** `team.consult` is off, a grant is missing, or the teammate is outside the Pack, group or assignment.
 - **Restricted material.** If the run read something the teammate may not receive, the lead's wording stays behind and the teammate can only read on that job, because the wording may have held a limit. A reply they may not open is left out too. The rest is delivered, and the lead is told what was dropped. Credentials are always refused or removed.
-- **A limit the lead set.** `lookOnly: true` makes the handoff reading only. That holds for everyone further down, after a restart too, and nobody below can lift it. A plain limit in the lead's wording, such as "do not change anything", also keeps the command line off for the whole chain.
+- **A limit the lead set.** `lookOnly: true` makes the handoff reading only. That holds for everyone further down, after a restart too, and nobody below can lift it. A plain limit in the lead's wording, such as "do not change anything", also keeps the command line off for the whole chain. A refusal under such a limit names the lead who set it.
+- **Confidence.** `confidential: true` keeps an answer with the lead who asked. It is not attached to another handoff, and neither is any answer from further down.
 - **A limit the owner set.** Before anything is sent, one model reads the owner's messages on the job, plus up to 30 later ones in the same chat, for a limit on who may help or what may be passed on. Code checks that the quoted limit appears in the owner's own message. The agent is told those words. If the owner only wanted part kept back, the lead's brief is sent without the owner's messages.
+
+Sending the same background assignment again with a changed `note` updates it. A teammate at work reads the new wording with its next tool result, or continues with it if it was about to finish. A new limit ends the current run first. If the teammate has already finished, the changed note starts a new assignment.
 
 The reading uses Claude Code or the ChatGPT sign-in, only if an agent in the Pack already uses it, and stops after 20 seconds. If no model answers and nothing restricted was attached, the handoff goes ahead and says the check did not run. Otherwise the owner gets one question with two choices. Work an agent received from a teammate cannot ask the owner this way, so it is refused.
 

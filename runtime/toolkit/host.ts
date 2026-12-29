@@ -1,9 +1,9 @@
 import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
-import { ownerExecution, requestedPluginRead, restrainsChanges, sameOwnerExecution } from './owner-execution.ts'
+import { limitsWork, ownerExecution, requestedPluginRead, restrainedByBrief, restrainsChanges, sameOwnerExecution } from './owner-execution.ts'
 import { takeAnswers } from '../open-questions.ts'
-import { chainBriefs, heldToReading } from '../lead-brief.ts'
+import { chainBriefs, heldToReading, leadLimitText, readingLimitedBy, takeLeadUpdates } from '../lead-brief.ts'
 import { chainMembers } from './owner-chain.ts'
 import { mayAskToMerge, ownerRequest as ownerWords } from '../authority/owner-request.ts'
 import { settleBabysittingQuestions, settleUnansweredQuestions } from '../unanswered-questions.ts'
@@ -494,14 +494,19 @@ export function agentPrincipal(
   const planRow=p.rows(`select w.kind,w.task,w.member,json_type(g.body,'$.plan') plan from page_work w join pages g on g.token=w.page where w.root=?`,c.root)[0]
   const planWork=planRow?.kind
   const workshopModelReview = !!c.parent && !!nativeModelReview(p, c.id)
-  const scope = strictestReadOnlyScope(
-    workshopModelReview || heldToReading(chainBriefs(p,c.id)) ? 'task' : undefined,
+  const briefs = chainBriefs(p,c.id)
+  const held = heldToReading(briefs)
+  const ownScope = strictestReadOnlyScope(
+    workshopModelReview ? 'task' : undefined,
     ...(execution?.updates.map(update=>requestedReadOnlyScope(update.text)) ?? []),
     ...(execution?.answers.map(answer=>requestedReadOnlyScope(answer)) ?? []),
     root.read_only_scope ?? requestedReadOnlyScope(root.objective),
     chiefReadOnly && (chiefReadOnly.scope === 'workspace' ? 'workspace' : 'task'),
     schedule && (schedule.read_only_scope ?? requestedReadOnlyScope(schedule.objective)),
   )
+  const scope = strictestReadOnlyScope(held ? 'task' : undefined, ownScope)
+  const leadLimit = ownScope === 'task' ? undefined : readingLimitedBy(briefs) ??
+    (execution && restrainedByBrief(execution) ? briefs.find(({note}) => note && limitsWork(note))?.lead : undefined)
   const readOnlyRole = teammateChoiceReview || telegram?.level==='read' || schedule?.leadTask === c.id && !!schedule?.watch ||
     !!p.rows("select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.groupCheckIn')=1",c.id).length ||
     // A read-only step stays read-only through every handoff below it.
@@ -531,6 +536,7 @@ export function agentPrincipal(
     permissionsRole: execution?.delegated && workshopOf(p) ? 'observer' : permissionsRole(p,task),
     ownerExecution: !!execution,
     ownerRestraint: !!execution && restrainsChanges(execution),
+    leadLimit,
     ownerMerge: !telegram && !c.grouped && !care && !issueBuild && !batchReview && !batchRepair && mayAskToMerge(ownerWords(p,c),!!schedule),
     pluginRead,
     reviewApps: workshopOf(p) === p && !!p.rows("select 1 from improvement_reviews r join dexter_review_access a on a.task=r.task where r.task=? and json_array_length(r.snapshot,'$.apps')>0",c.id).length,
@@ -611,7 +617,12 @@ export function agentPrincipal(
     resident: isPackResident(p,c.thread,c.owner),
     guard: () => {
       p.guard(task)
-      if (execution && !sameOwnerExecution(execution,ownerExecution(p,c,!!schedule)))
+      const lately = c.parent && !held ? readingLimitedBy(chainBriefs(p,c.id)) : undefined
+      if (lately) throw new KitError('denied',limitAdded(lately),'context')
+      const now = execution && ownerExecution(p,c,!!schedule)
+      if (now && !restrainsChanges(execution) && restrainedByBrief(now))
+        throw new KitError('denied',limitAdded(chainBriefs(p,c.id).find(({note}) => note && limitsWork(note))?.lead ?? 'Your lead'),'context')
+      if (execution && !sameOwnerExecution(execution,now))
         throw new KitError('denied','The owner request behind this assignment changed or is no longer available.','context')
       if (planWork) verifyPlanWork(p,c.root)
       if (chiefRelay && !chiefConsultation(p,chiefRelay.id))
@@ -734,9 +745,13 @@ export function prInterfaceAllowed(c: Principal, id: ToolId) {
   return true
 }
 
+// The same work without its lead's limit. It only decides which explanation a refusal gives.
+const withoutLimit = (c: Principal): Principal =>
+  ({...c,readOnlyScope:undefined,readOnlyTask:false,readOnlyRole:false,ownerRestraint:false})
+
 export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
   if (!prInterfaceAllowed(c, t))
-    throw new KitError('denied', t+' is unavailable in this assignment.','context')
+    throw new KitError('denied', c.leadLimit && prInterfaceAllowed(withoutLimit(c), t) ? leadLimitText(c.leadLimit) : t+' is unavailable in this assignment.','context')
   const action = prAction(t)
   if (action) {
     t = executionTool(t)
@@ -754,6 +769,7 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
       const blocked = consultationContextError(p,c)
       if (blocked) throw blocked
     }
+    if (c.leadLimit && sessionAllows(withoutLimit(c), t)) throw new KitError('denied', leadLimitText(c.leadLimit), 'context')
     const next = t === 'slack.dm'
       ? 'Nothing was sent by this call. Ask the owner to request the DM in the agent’s personal chat, naming the recipient and the material to send. Check prior delivery before sending; do not change grants.'
       : t === 'computer.chrome' || t === 'computer.terminal' || t === 'desktop.app' || t === 'computer.window'
@@ -840,6 +856,16 @@ export function newOwnerAnswers(p: Pack, c: Principal) {
   })
 }
 
+/** Wording the lead added while this run was working. A new limit stops the run at its guard instead. */
+export function newLeadWording(p: Pack, c: Principal) {
+  if (c.actor !== 'agent' || c.council || !c.run) return
+  const task = p.rows("select t.id from segments s join tasks t on t.id=s.task where s.id=? and t.state='running' and t.parent is not null",c.run)[0]
+  if (!task) return
+  try { c.guard() } catch { return }
+  return p.tx(() => takeLeadUpdates(p,task.id))
+}
+const limitAdded = (lead: string) => lead+' just added a limit to this job, so this run stops here. End your turn with what you have.'
+
 export type DesktopImageReceipt = { tool: 'computer.window' | 'computer.chrome'; invocation: string; ref: string }
 
 // A command needs an owner message in this chat, or a directive that reached this
@@ -854,7 +880,7 @@ export function ownerCommand(p: Pack, c: Principal, denied: string) {
   const execution = task && ownerExecution(p, task, !!c.scheduled)
   if (!execution) throw new KitError('denied', denied, 'context')
   if (restrainsChanges(execution))
-    throw new KitError('denied', 'The owner limited changes for this work, so its command line is off here. Use an inspection tool or return the finding.', 'context')
+    throw new KitError('denied', c.leadLimit ? leadLimitText(c.leadLimit) : 'The owner limited changes for this work, so its command line is off here. Use an inspection tool or return the finding.', 'context')
 }
 
 export async function desktopImageStillShared(p: Pack, c: Principal, image: DesktopImageReceipt, signal: AbortSignal) {

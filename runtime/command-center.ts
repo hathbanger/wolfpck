@@ -1,3 +1,4 @@
+import { readOnlyText } from './lead-brief.ts'
 import { answerable } from './answerable.ts'
 import { deckQuestionReceipt, reconcileDeckQuestion, restoreDeckQuestion, type QuestionBinding } from './deck-question-reconciliation.ts'
 import { requestedReadOnlyScope, strictestReadOnlyScope, type ReadOnlyScope } from './read-only.ts'
@@ -1275,7 +1276,7 @@ export function checkChiefStaff(p: Pack,c: Principal,input: Row) {
 export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:ConnectedAssignment) {
   const {packs,lead} = staffScope(p,c)
   if (c.readOnlyScope === 'task' && connected)
-    throw new KitError('denied','The owner made this task read-only. Contact delivery is unavailable.','context')
+    throw new KitError('denied',readOnlyText(c.leadLimit,'Contact delivery is unavailable.'),'context')
   if (input.action==='brief') return {outcomes:routineOutcomes(packs).slice(0,12).map(({evidence,label,...row})=>({
     ...row,summary:column(evidence,500),
   }))}
