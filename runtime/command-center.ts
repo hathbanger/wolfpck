@@ -934,7 +934,8 @@ function checkDeckReader(p:Pack,c:Principal,task:string) {
   if (!c.privateAccess || !p.rows(`select 1 from events where task=? and thread=? and author='owner' and kind='text'
     and json_type(body,'$.requestKey')='text' and json_extract(body,'$.chiefConnector') is null limit 1`,task,c.session).length ||
       p.rows(`select 1 from events where task=? and author='owner' and json_extract(body,'$.chiefConnector') is not null limit 1`,task).length)
-    throw new KitError('denied','Review the private Clear the deck queue in Chief’s Wolfpack Mac or iPhone chat.')
+    throw new KitError('denied','The Clear the deck queue is private, so nothing was read or changed from this chat. '+
+      'To review it, ask the owner to open their private chat with Chief in the Wolfpack Mac or iPhone app and ask there. An access change will not help.')
 }
 
 export function chiefDeckQuestion(p: Pack,c: Principal,input: Row,check=false) {
@@ -1196,7 +1197,10 @@ function prepareChiefAssignment(p: Pack,{packs,lead}:ReturnType<typeof staffScop
   const reviewed = review && p.rows('select * from chief_assignments where id=? and lead=?',continues ?? null,review.lead)[0]
   const previous = next ? undefined : reviewed
   if (review && (!reviewed || !receipts.some(receipt=>receipt.assignment===reviewed.id)))
-    throw new KitError('denied','Choose an assignment receipt from this review.')
+    throw new KitError('denied',input.action==='follow_up' && input.assignment
+      ? 'That assignment receipt is not part of this review, so nothing was sent. Follow up from the review that owns that receipt, '+
+        'or use a receipt from this review for its own work. An access change or repeating this call will not help.'
+      : 'Choose an assignment receipt from this review.')
   let request = input.request ?? (review ? input.question : undefined), criteria = input.criteria ?? previous?.criteria
   const pack = previous?.pack ?? input.pack, member = previous?.member ?? input.member
   const missing = [[pack,'pack'],[member,'member'],[request,'request'],[criteria,'criteria']].flatMap(([value,name])=>value ? [] : [name])
