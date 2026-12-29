@@ -16,7 +16,8 @@ import {
 import { api, type Row } from './cards'
 import { Button } from './Button'
 import { copyText } from './clipboard'
-import { AddPullRequest, WatchDetails, WatchPolling } from './WatchDetails'
+import { PullRequests } from './PullRequests'
+import { WatchDetails } from './WatchDetails'
 import './routines.css'
 import {
   codeGardenInstruction,
@@ -113,7 +114,6 @@ export type Overview = {
   presets: Record<Preset, { routine: Row | null; runs: Row[] }>
   chatRoutines: Row[]
   watches: Row[]
-  pollMinutes?: number
 }
 export type Listing = {
   id: string
@@ -136,6 +136,7 @@ function everyLabel(minutes: number) {
     if (minutes % size === 0) return minutes === size ? 'Every ' + one : 'Every ' + minutes / size + ' ' + many
   return minutes === 1 ? 'Every minute' : 'Every ' + minutes + ' min'
 }
+const onPullRequest = (item: Listing) => item.kind === 'watch' && !item.past && /\/pull\/\d+$/.test(item.record.url)
 export function routineList(data: Overview): Listing[] {
   const rows: Listing[] = []
   for (const kind of presets) {
@@ -214,6 +215,8 @@ type Props = {
   paused: boolean
   addAgent: () => void
   initial?: string
+  pulls: boolean
+  open: (page: string, section?: string) => void
 }
 export function Routines({
   pack,
@@ -223,18 +226,20 @@ export function Routines({
   chat,
   addAgent,
   initial,
+  pulls: showsPulls,
+  open: openPage,
 }: Props) {
   const [data, setData] = useState<Overview>()
   const [limit, setLimit] = useState(12)
   const [find, setFind] = useState('')
-  const [past, setPast] = useState(false)
+  const [past, setPast] = useState(initial === 'past')
   const [selected, select] = useState(initial)
   const [creating, create] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [notice, setNotice] = useState('')
-  const opening = useRef(initial)
+  const opening = useRef(showsPulls || initial === 'past' ? undefined : initial)
   const scrollTarget = useRef<string>(undefined)
   const version = useRef(0)
   const mounted = useRef(false)
@@ -256,12 +261,13 @@ export function Routines({
         )
         select(item?.id)
         scrollTarget.current = item?.id
+        if (item && onPullRequest(item)) return openPage('Pull requests', item.id)
         setPast(!!item?.past)
         if (item)
           setLimit(
             Math.max(
               12,
-              list.filter((r) => !!r.past === !!item.past).indexOf(item) + 1,
+              list.filter((r) => !!r.past === !!item.past && !onPullRequest(r)).indexOf(item) + 1,
             ),
           )
         opening.current = undefined
@@ -315,7 +321,8 @@ export function Routines({
     }
   }, [data])
   const rows = useMemo(() => (data ? routineList(data) : []), [data])
-  const listed = rows.filter((r) => !!r.past === past)
+  const listed = rows.filter((r) => !!r.past === past && !onPullRequest(r))
+  const pulls = rows.filter(onPullRequest)
   const wanted = find.trim().toLowerCase()
   const visible = wanted ? listed.filter((r) => (r.title + ' ' + (r.record.url ?? '') + ' ' + r.record.name).toLowerCase().includes(wanted)) : listed
   function changeView(value: boolean) {
@@ -328,23 +335,28 @@ export function Routines({
     setNotice('')
   }
   return (
-    <article className="routine-page" aria-label="Pack routines">
+    <article className="routine-page" aria-label={showsPulls ? 'Pack pull requests' : 'Pack routines'}>
       <header className="routine-toolbar">
         <div className="routine-tabs" role="group" aria-label="Routine view">
-          {['Current', 'Past'].map((label, i) => (
+          {([
+            ['pulls', 'Pull requests', pulls.length],
+            ['current', 'Routines', rows.filter((r) => !r.past).length - pulls.length],
+            ['past', 'Past', rows.filter((r) => r.past).length],
+          ] as const).map(([id, label, count]) => (
             <button
-              key={label}
-              aria-pressed={past === !!i}
-              onClick={() => changeView(!!i)}
+              key={id}
+              aria-pressed={(showsPulls ? 'pulls' : past ? 'past' : 'current') === id}
+              onClick={() => {
+                if (id === 'pulls') openPage('Pull requests')
+                else if (showsPulls) openPage('Routines', id === 'past' ? id : undefined)
+                else changeView(id === 'past')
+              }}
             >
-              {label}{' '}
-              {data && (
-                <small>{rows.filter((r) => !!r.past === !!i).length}</small>
-              )}
+              {label} {data && <small>{count}</small>}
             </button>
           ))}
         </div>
-        <Button
+        {!showsPulls && <Button
           variant="default"
           aria-expanded={creating}
           disabled={!data}
@@ -356,8 +368,11 @@ export function Routines({
           }}
         >
           <Plus size={14} /> New routine
-        </Button>
+        </Button>}
       </header>
+      {showsPulls ? (
+        <PullRequests pack={pack} agents={agents} chat={chat} chooseProject={() => openPage('Edit Pack')} initial={initial} />
+      ) : (<>
       {loadError && <p role="alert">{loadError}</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -482,9 +497,6 @@ export function Routines({
           Show more routines
         </Button>
       )}
-      {data?.pollMinutes !== undefined && !past && rows.some((r) => r.kind === 'watch' && !r.past) && (
-        <WatchPolling minutes={data.pollMinutes} act={act} busy={busy} />
-      )}
       {data && !past && (
         <footer>
           {paused
@@ -492,6 +504,7 @@ export function Routines({
             : 'Runs while Wolfpack is open and this Mac is awake.'}
         </footer>
       )}
+      </>)}
     </article>
   )
 }
@@ -885,7 +898,7 @@ function NewRoutine({
   busy: boolean
   saved: (id: string) => void
 }) {
-  const [kind, setKind] = useState<Preset | 'chat' | 'task' | 'watch'>('task')
+  const [kind, setKind] = useState<Preset | 'chat' | 'task'>('task')
   const [member, setMember] = useState<string>(agents[0]?.id ?? '')
   const [request, setRequest] = useState('')
   const key = useRef(crypto.randomUUID())
@@ -907,7 +920,6 @@ function NewRoutine({
             >
               <option value="task">Scheduled task</option>
               <option value="chat">Ask an agent</option>
-              <option value="watch">Watch a pull request</option>
               {presets
                 .filter((k) => !data.presets[k].routine)
                 .map((k) => (
@@ -919,8 +931,6 @@ function NewRoutine({
           </label>
           {kind === 'task' ? (
             <TaskRoutineForm agents={agents} act={act} busy={busy} saved={saved} />
-          ) : kind === 'watch' ? (
-            <AddPullRequest agents={agents} act={act} busy={busy} saved={() => saved('')} />
           ) : kind === 'chat' ? (
             <form
               onSubmit={async (e) => {

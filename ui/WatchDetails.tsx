@@ -4,10 +4,22 @@ import { Button } from './Button'
 import { Dialog } from './Chrome'
 import { displayTime } from './display-time'
 import { EvidenceLink } from './EvidenceLink'
-import type { Action, Listing, Overview } from './Routines'
+import type { Action, Listing } from './Routines'
 
 function openLink(url: string) {
   void api.command('openEvidenceLink', { url }).catch(() => {})
+}
+
+function fixingOff(name: string, result: { stopped: string | null; merging: boolean }) {
+  return [
+    name + ' now only reports changes.',
+    result.stopped === 'running' && 'The fix under way was stopped.',
+    result.stopped === 'queued' && 'The fix waiting to start was cancelled.',
+    result.stopped === 'waiting_for_input' && 'The open question was withdrawn.',
+    result.merging && 'Merging was turned off too, and stays off until you turn it on.',
+  ]
+    .filter(Boolean)
+    .join(' ')
 }
 
 function mergeText(pr: Row, paused: boolean) {
@@ -27,12 +39,12 @@ export function WatchDetails({
   loaded,
 }: {
   pack: string
-  item: Listing
+  item: Pick<Listing, 'record' | 'past'>
   act: Action
   busy: boolean
   chat: (thread: string) => void
   paused: boolean
-  loaded: Overview
+  loaded: object
 }) {
   const r = item.record
   const [pr, setPr] = useState<Row>()
@@ -74,13 +86,36 @@ export function WatchDetails({
       >
         Open on GitHub
       </EvidenceLink>
-      <p>
-        {r.summary}
-        {r.checked ? ' · Checked ' + displayTime(r.checked) : ''}
-      </p>
-      {pr?.care && !item.past && <p>{pr.care.summary}</p>}
+      <p>{[r.summary, r.checked && 'Checked ' + displayTime(r.checked)].filter(Boolean).join(' · ')}</p>
+      {pr?.care && r.summary && !item.past && <p>{pr.care.summary}</p>}
       {r.error && <p>{r.error}</p>}
       {problem && <p role="alert">{problem}</p>}
+      {watching && pr && pr.state === 'OPEN' && r.controlRevision && (
+        <label className="watch-merge">
+          <span>
+            <strong>Keep fixing problems</strong>
+            <small>
+              {pr.care
+                ? `${r.name} fixes failing checks, conflicts and review comments as they come up. Turning this off stops any fix under way and turns off merging.`
+                : `Off. ${r.name} only reports changes.`}
+            </small>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label={'Keep fixing problems on PR #' + pr.number}
+            checked={!!pr.care}
+            disabled={busy || stale}
+            onChange={() =>
+              void act(
+                pr.care ? 'stopPullRequestCare' : 'startPullRequestCare',
+                control,
+                pr.care ? (result) => fixingOff(r.name, result) : r.name + ' now keeps this pull request healthy.',
+              )
+            }
+          />
+        </label>
+      )}
       {pr?.care && pr.merge && pr.mergeRevision && (
         <label className="watch-merge">
           <span>
@@ -127,17 +162,6 @@ export function WatchDetails({
         {watching && (
           <Button disabled={busy} onClick={() => act('watchCheck', { id: r.id }, 'Check requested.')}>
             Check now
-          </Button>
-        )}
-        {watching && pr && !pr.care && pr.state === 'OPEN' && r.controlRevision && (
-          <Button
-            disabled={busy}
-            title="Fix failing checks, conflicts and review feedback on this pull request"
-            onClick={() =>
-              act('startPullRequestCare', control, item.record.name + ' now looks after this pull request.')
-            }
-          >
-            Fix problems too
           </Button>
         )}
         {!item.past && r.controlRevision && (

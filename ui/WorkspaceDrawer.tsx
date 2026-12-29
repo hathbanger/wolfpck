@@ -20,6 +20,7 @@ import {
   Radio,
   ScrollText,
   LibraryBig,
+  GitPullRequest,
 } from 'lucide-react'
 import type { Row } from './cards'
 import { CommandCenterIcon, PackIcon } from './PackIcon'
@@ -31,6 +32,7 @@ const destinations = [
   ['Network', 'Peers, traffic and receipts', Radio],
   ['Toolkit', 'Tools and integrations', Boxes],
   ['Apps', 'Agent-built apps and chat panels', AppWindow],
+  ['Pull requests', 'What needs you, what is being fixed and what is landing', GitPullRequest],
   ['Routines', 'Schedules, watches and triage', CalendarClock],
   ['Task inbox', 'Watch updates routed to active work', Inbox],
   ['Tasks', 'Jobs and progress', ListChecks],

@@ -29,7 +29,9 @@ import { importOwnerInputs, ownerInputState, saveOwnerInput } from '../owner-inp
 import { interviewState, interviewTurn, applyInterview } from '../agent-interview.ts'
 import { therapyCommand, therapyCommands } from '../agent-therapy.ts'
 import { packPolling, setPackPolling } from '../apps/watch-policy.ts'
-import { approvePullRequestRun, startPullRequestCare } from '../watch-controls.ts'
+import { advancePullRequests, approvePullRequestRun, retryPullRequestCare, startPullRequestCare, stopPullRequestCare, unfollowPullRequest } from '../watch-controls.ts'
+import { explained } from '../pr-refusals.ts'
+import { pullRequestBoard, pullRequestDetail } from '../pr-board.ts'
 import { hasManagedWatches, setBabysittingMonitor } from '../workshop/babysitting.ts'
 import { memoryVerdict, recordMemoryFeedback, undoMemoryReview } from '../workshop/memory-reviews.ts'
 import { setAutonomy } from '../workshop/autonomy.ts'
@@ -382,16 +384,31 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'inboxReview') return reviewUpdates(p,a.events,a.reviewed)
   if (action === 'githubTriageAction') return actOnGithubFinding(p,a)
   if (action === 'packPullRequestWatches') return packPullRequestWatches(p,a.expanded === undefined ? undefined : uid(a.expanded),a.only === true)
+  if (action === 'pullRequestBoard') return a.id === undefined ? pullRequestBoard(p) : pullRequestDetail(p,uid(a.id))
+  if (action === 'unfollowPullRequest') return unfollowPullRequest(p,uid(a.id),uid(a.thread))
+  if (action === 'advancePullRequests') {
+    const { act, items } = z.object({ act:z.enum(['fix','retry','resume']),
+      items:z.array(z.object({ id:z.uuid(), revision:watchRevision })).min(1).max(500) }).parse(a)
+    return advancePullRequests(p,act,items)
+  }
+  if (action === 'stopPullRequestCare') return stopPullRequestCare(p,uid(a.id),watchRevision.parse(a.revision))
+  if (action === 'retryPullRequestCare') return retryPullRequestCare(p,uid(a.id),watchRevision.parse(a.revision))
   if (action === 'setPullRequestPolling') return setPackPolling(p,z.number().parse(a.minutes))
   if (action === 'startPullRequestCare') return startPullRequestCare(p,uid(a.id),watchRevision.parse(a.revision))
-  if (action === 'approvePullRequestRun') return approvePullRequestRun(p,z.object({
-    id:z.uuid(), revision:z.string().regex(/^[0-9a-f]{64}$/), url:z.string().max(500), attempt:z.number().int().min(1),
-  }).parse(a))
+  if (action === 'approvePullRequestRun') {
+    const run = z.object({
+      id:z.uuid(), revision:z.string().regex(/^[0-9a-f]{64}$/), url:z.string().max(500), attempt:z.number().int().min(1),
+    }).parse(a)
+    return a.explain === true ? explained(p,run.id,'approve_run',() => approvePullRequestRun(p,run)) : approvePullRequestRun(p,run)
+  }
   if (action === 'startPullRequestWatch') return startPullRequestWatch(p,a)
   if (action === 'setPullRequestWatchPaused') return setPullRequestWatchPaused(p,uid(a.id),
     watchRevision.parse(a.revision),z.boolean().parse(a.paused))
-  if (action === 'setPullRequestWatchMerge') return setPullRequestWatchMerge(p,uid(a.id),
-    z.string().regex(/^[0-9a-f]{64}$/).parse(a.revision),z.boolean().parse(a.enabled))
+  if (action === 'setPullRequestWatchMerge') {
+    const id = uid(a.id), revision = z.string().regex(/^[0-9a-f]{64}$/).parse(a.revision), enabled = z.boolean().parse(a.enabled)
+    const set = () => setPullRequestWatchMerge(p,id,revision,enabled)
+    return a.explain === true ? explained(p,id,'merge',set) : set()
+  }
   if (action === 'routineState') {
     if (a.overview === true) {
       const delivery = a.delivery ? p.rows('select routine from chat_routine_ticks where task=?', uid(a.delivery))[0] : null

@@ -2,14 +2,23 @@ import { GithubWriteRejected, githubRepositoryApi, repository } from './toolkit/
 import { access, ownerPrincipal } from './toolkit/host.ts'
 import { allowedSources } from './toolkit/sources.ts'
 import { KitError, type Principal, type Row } from './toolkit/contracts.ts'
+import { explainRefusal, type PressRefusal } from './pr-refusals.ts'
 import type { Pack } from './store.ts'
-import { careRecord, setCare } from './apps/watch-care.ts'
+import { careRecord, observeCare, setCare } from './apps/watch-care.ts'
+import { ownerSetsMerge } from './apps/pr-finish.ts'
+import { recordMergeDecision } from './apps/saved-merge-approval.ts'
 import { approvalStamp, approveSentinelRun, approvingRuns } from './apps/workflow-approval.ts'
-import { pullRequestMergeRevision, sentinelApproval, watchControlRevision, watchObservation } from './github-watches.ts'
+import {
+  pullRequestMergeRevision,
+  sentinelApproval,
+  setPullRequestWatchPaused,
+  watchControlRevision,
+  watchObservation,
+} from './github-watches.ts'
 
 function selectedWatch(p: Pack, id: string): Row | undefined {
   return p.rows(
-    `select w.*,m.consent from github_watches w join active_agents a on a.id=w.member
+    `select w.*,a.name,m.consent from github_watches w join active_agents a on a.id=w.member
       left join watch_merge m on m.watch=w.id where w.id=?`,
     id,
   )[0]
@@ -35,6 +44,72 @@ export function startPullRequestCare(p: Pack, id: string, revision: string) {
     setCare(p, watch, snapshot, true)
     return true
   })
+}
+
+/** Ends the repair under way and any merge the owner had turned on, and reports both. */
+export function stopPullRequestCare(p: Pack, id: string, revision: string) {
+  return p.tx(() => {
+    const watch = selectedWatch(p, id)
+    const care = careRecord(p, id)
+    if (!watch || watch.status !== 'watching' || !care || watchControlRevision(watch) !== revision) return false
+    setCare(p, watch, watchObservation(p, watch).snapshot, false)
+    if (watch.consent) {
+      ownerSetsMerge(p, id, false)
+      recordMergeDecision(p, id)
+    }
+    return {
+      stopped: ['queued', 'running', 'waiting_for_input'].includes(care.state) ? (care.state as string) : null,
+      merging: !!watch.consent,
+    }
+  })
+}
+
+/** The owner asks for another repair now instead of waiting out the backoff. */
+export function retryPullRequestCare(p: Pack, id: string, revision: string) {
+  return p.tx(() => {
+    const watch = selectedWatch(p, id)
+    const care = careRecord(p, id)
+    if (!watch || watch.status !== 'watching' || !care || watchControlRevision(watch) !== revision) return false
+    if (p.one('select paused from pack').paused) throw Error('This Pack is paused. Resume it, then try again.')
+    if (['queued', 'running'].includes(care.state))
+      throw Error(watch.name + ' is already working on this pull request.')
+    if (care.disposition === 'needs_decision') return false
+    const { snapshot } = watchObservation(p, watch)
+    if (snapshot.kind !== 'pull_request' || snapshot.state !== 'OPEN') return false
+    watchOwner(p, watch)
+    p.run("update watch_care set signature='',attempts=0,next_work=0,disposition=null where watch=?", id)
+    observeCare(p, watch, snapshot)
+    p.run('update github_watches set next_at=min(next_at,?) where id=?', Date.now(), id)
+    return true
+  })
+}
+
+const together = {
+  fix: startPullRequestCare,
+  retry: retryPullRequestCare,
+  resume: (p: Pack, id: string, revision: string) => setPullRequestWatchPaused(p, id, revision, false),
+}
+
+/** One press for many pull requests. Each start is its own, and each agent still works through its queue one at a time. */
+export function advancePullRequests(p: Pack, action: keyof typeof together, items: { id: string; revision: string }[]) {
+  if (p.one('select paused from pack').paused) throw Error('This Pack is paused. Resume it, then try again.')
+  const failed: ({ id: string } & PressRefusal)[] = []
+  for (const { id, revision } of items)
+    try {
+      if (!together[action](p, id, revision))
+        failed.push({
+          id,
+          reason: 'This pull request changed a moment ago. Look at where it stands now, then press again',
+        })
+    } catch (error) {
+      failed.push({ id, ...explainRefusal(p, id, action, error) })
+    }
+  return { started: items.length - failed.length, failed }
+}
+
+/** Stops one chat from following a pull request another agent watches. The watch itself carries on. */
+export function unfollowPullRequest(p: Pack, id: string, thread: string) {
+  return p.run('delete from watch_subscribers where watch=? and thread=?', id, thread).changes > 0
 }
 
 type RunApproval = { id: string; revision: string; url: string; attempt: number }

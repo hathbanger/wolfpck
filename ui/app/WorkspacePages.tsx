@@ -153,12 +153,14 @@ export function WorkspacePages({
             agents={appThreads.map(({ id, title }) => ({ thread: id, name: title }))}
             chat={nav}
           />
-        ) : workspacePage === 'Routines' ? (
-          page === 'Routines' &&
+        ) : workspacePage === 'Routines' || workspacePage === 'Pull requests' ? (
+          (page === 'Routines' || page === 'Pull requests') &&
           data && (
             <Routines
               key={pack + destination.key}
-              initial={destination.page === 'Routines' ? destination.section : undefined}
+              pulls={page === 'Pull requests'}
+              open={goWorkspace}
+              initial={destination.page === page ? destination.section : undefined}
               pack={pack}
               agents={data.agents}
               paused={!!data.pack.paused}

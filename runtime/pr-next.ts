@@ -21,7 +21,14 @@ export type PrFacts = {
 
 export type PrWork = {
   /** Set only while an agent looks after this pull request. */
-  care?: { group: string; summary: string; running: boolean; retryAt?: number | null }
+  care?: {
+    group: string
+    summary: string
+    running: boolean
+    retryAt?: number | null
+    /** What the agent lacked, once it has stopped trying by itself. */
+    need?: string
+  }
   merging?: boolean
   mergeDetail?: string | null
   approval?: { name: string } | null
@@ -94,6 +101,7 @@ export function prNext(s: PrFacts, work: PrWork = {}): PrNext {
   if (work.error) return { group: 'waiting', line: 'GitHub could not be read. Trying again soon' }
   if (problems.length) {
     if (!care) return { group: 'you', line: problems[0], action: 'fix' }
+    if (care.need) return { group: 'you', line: problems[0] + '. ' + care.need, action: 'retry' }
     const retry = care.retryAt && care.retryAt > Date.now() ? '. Next try at ' + clock(care.retryAt) : ''
     return { group: 'waiting', line: problems[0] + retry, action: 'retry' }
   }

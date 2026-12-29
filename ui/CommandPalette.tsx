@@ -25,6 +25,7 @@ import { Droplets,
   Landmark,
   Mic,
   Link2,
+  GitPullRequest,
 } from 'lucide-react'
 import { Dialog, Face } from './Chrome'
 import { agentChatRoutes } from './agent-chat-routes'
@@ -159,6 +160,7 @@ export function CommandPalette({
       ['Network', UsersRound, 'relay network messages peers receipts delivery'],
       ['Toolkit', Boxes, 'search tools integrations diagnostics'],
       ['Apps', Boxes, 'agent apps watchlist issue queue image gallery pinned panels'],
+      ['Pull requests', GitPullRequest, 'pr github merge checks review'],
       ['Routines', Boxes, 'scheduled checks triage automation'],
       ['Task inbox', ListChecks, 'agent pull request updates watch handoff'],
 
