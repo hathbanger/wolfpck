@@ -84,6 +84,7 @@ export async function packageSuitePaths(root: string, paths: string[]) {
   return selected
 }
 
+// If this lets a repair succeed where it used to stop, raise tests in runtime/apps/repair-restarts.ts so held repairs try again.
 // Install the trusted lock into a staged tree. Neither the checkout's scripts nor its package configuration run.
 async function stageWorkspace(
   root: string,

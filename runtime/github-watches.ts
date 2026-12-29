@@ -7,6 +7,7 @@ import { storedWorkspace } from './pack-config.ts'
 import { pendingCheck, pendingSentinelApproval, requiredAtObservation, requiredEntries, requirementMet, type RequiredChecks } from './apps/required-checks.ts'
 import { failedCheck, summarizeChecks } from './apps/pr-observation.ts'
 import { externalEvidenceUrl, githubItemLink } from './toolkit/evidence-url.ts'
+import { missingGuide, repairAbilities, type MissingReason } from './apps/repair-restarts.ts'
 import { asksDecision, carePresentation, careRecord, observeCare, setCare, suspendCare } from './apps/watch-care.ts'
 import { checkWatchMerge, enableWatchMerge, recordMergeRequest, mergeBlockers, readMergeEvidence, recurringReviewFiles, rememberReportFindings, reviewersForHead, type ReportFinding, type WatchReviewers } from './apps/watch-merge.ts'
 import { archiveIssueBatchReviews,authorizesExistingIssuePR,endedBatchMerge,issueBatchHasOtherWork,issueReviewsRequired,repositoryReviewBots, reviewSetupStep } from './issue-autonomy.ts'
@@ -44,6 +45,7 @@ type Snapshot = {
   sentinelHistory?: ReportFinding[]
   reviewers?: WatchReviewers
   baseBranch?: string
+  baseTip?: string
   totalComments?: number
   threads?:number|null
   latestComment?:Note|null
@@ -106,6 +108,12 @@ function snapshot(result: Row, number: number) {
   if (state.kind === 'pull_request' && !state.requiredChecks) state.requiredChecks = requiredAtObservation(state)
   return { item, state }
 }
+// GitHub answers UNKNOWN while it recalculates. That is not a change on the same commit and branch.
+function keepMergeable(previous: Partial<Snapshot>, state: Snapshot) {
+  const known = (value?: string) => value === 'MERGEABLE' || value === 'CONFLICTING'
+  if (!known(state.mergeable) && known(previous.mergeable) && previous.head === state.head && previous.baseBranch === state.baseBranch)
+    state.mergeable = previous.mergeable!
+}
 function plain(value: string) {
   return value.toLowerCase().replaceAll('_', ' ')
 }
@@ -121,6 +129,7 @@ export function recordCareRead(p:Pack,c:Principal,data:Row,checked=Date.now()) {
   if (!item?.tracking || item.url?.toLowerCase()!==w.url.toLowerCase() || !old.providerId ||
     item.tracking.providerId!==old.providerId || item.tracking.repositoryId!==old.repositoryId) return
   const {state}=snapshot(data,w.number)
+  keepMergeable(watchObservation(p,w).snapshot,state)
   p.run(`insert into watch_live values(?,?,?,?) on conflict(watch) do update set generation=excluded.generation,
     observed=excluded.observed,snapshot=excluded.snapshot where excluded.observed>=watch_live.observed`,
     w.id,w.generation,checked,JSON.stringify(state))
@@ -869,6 +878,8 @@ export async function manageWatches(
     if (!w) throw new KitError('stale','The assignment has changed.')
     const note = scrub(a.note).trim()
     if (!note) throw new KitError('failed', 'Supply a short factual outcome.')
+    if (a.disposition !== 'waiting' && careRecord(p,w.id)?.strategy === 'sort')
+      throw new KitError('failed','This job only finds out what is missing. Report waiting with the missing field: '+missingGuide+'.')
     guard()
     if (a.disposition === 'handled') {
       if (careRecord(p,w.id)?.task !== assignment.task) throw new KitError('stale','The assignment has changed.')
@@ -914,7 +925,11 @@ export async function manageWatches(
       const dependency = a.disposition === 'waiting' ? scrub(a.dependency ?? '').trim() || null : null
       if (a.disposition === 'waiting' && ['compare','verify_dependency'].includes(round.strategy) && !dependency)
         throw new KitError('failed','Name the specific dependency to check next in the dependency field.')
-      p.run('update watch_repair_rounds set note=?,dependency=? where task=?',note,dependency,assignment.task)
+      const missing = a.disposition === 'waiting' ? a.missing as MissingReason | undefined : undefined
+      if (a.disposition === 'waiting' && !missing)
+        throw new KitError('failed','Say what is missing in the missing field: '+missingGuide+'.')
+      p.run('update watch_repair_rounds set note=?,dependency=?,missing=?,ability=? where task=?',note,dependency,missing ?? null,
+        missing ? repairAbilities[missing] ?? null : null,assignment.task)
       if (a.disposition === 'waiting') {
         const {minutes} = watchPolicy(p,w.id)
         const attempts = round.attempts
@@ -1319,6 +1334,7 @@ export async function runWatchCheck(
       )
     state = current.state
     const previousSnapshot = JSON.parse(w.snapshot) as Snapshot
+    keepMergeable(watchObservation(p,w).snapshot,state)
     state.sentinelHistory = previousSnapshot.sentinelHistory ?? []
     state.headObservedAt = previousSnapshot.head === state.head ? previousSnapshot.headObservedAt ?? started : started
     if (state.latestReview?.emptyReview) resolvedFeedback.add(state.latestReview.url.toLowerCase())

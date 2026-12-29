@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Pack } from '../runtime/store.ts'
 import { finishBehaviorDecision, setCare } from '../runtime/apps/watch-care.ts'
+import { repairAbilities, restartLimits } from '../runtime/apps/repair-restarts.ts'
 import { approvalStamp } from '../runtime/apps/workflow-approval.ts'
 import { setPullRequestWatchMerge } from '../runtime/github-watches.ts'
 import { explained, explainRefusal } from '../runtime/pr-refusals.ts'
@@ -336,4 +337,90 @@ test('a switched-off agent is named in plain words with the exact switches one p
   assert.deepEqual(await explained(p, id, 'merge', press), { result: true })
   assert.deepEqual(explainRefusal(p, id, 'approve_run', Error('x')).fix, { kind: 'homebase' })
   assert.deepEqual(explainRefusal(p, id, 'retry', Error('GitHub is down.')), { reason: 'GitHub is down.' })
+})
+
+const stoppedRepair = (
+  { p, watch }: ReturnType<typeof desk>,
+  round: Record<string, string | number | null>,
+  state: object = { ...passing, mergeable: 'CONFLICTING' },
+) => {
+  const w = watch(state)
+  w.care()
+  const { task } = p.one('select task from watch_care where watch=?', w.id)
+  p.run("update tasks set state='completed' where id=?", task)
+  p.run("update watch_care set disposition='waiting',note='Not merged.' where watch=?", w.id)
+  for (const [column, value] of Object.entries(round))
+    p.run(`update watch_repair_rounds set ${column}=? where task=?`, value, task)
+  const row = () => pullRequestBoard(p).rows.find((row) => row.id === w.id)!
+  return { ...w, task, row, item: () => ({ id: w.id, revision: row().controlRevision! }) }
+}
+
+test('a stopped repair reaches the owner only when nothing will start it again', (t) => {
+  const d = desk(t)
+  const dependency = 'A merge by hand'
+  const usedUp = (id: string) => {
+    const { root, owner, thread } = d.p.one(
+      'select t.* from tasks t join watch_care c on c.task=t.id where c.watch=?',
+      id,
+    )
+    for (let n = 0; n < restartLimits.perHead; n++) {
+      const task = d.p.task(root, owner, thread, 'Earlier try')
+      d.p.run("update tasks set state='completed' where id=?", task)
+      d.p.run("insert into watch_care_jobs values(?,?,'')", task, id)
+      d.p.run(
+        "insert into watch_repair_rounds(task,head,strategy,restart) values(?,?,'repair',?)",
+        task,
+        head,
+        'target:' + n,
+      )
+    }
+  }
+  const untyped = stoppedRepair(d, { dependency })
+  assert.equal(untyped.row().next.group, 'waiting', 'the job that reads why has not run')
+  const typed = stoppedRepair(d, { missing: 'edit', dependency })
+  assert.equal(typed.row().next.group, 'waiting', 'it still has tries')
+  const elsewhere = { missing: 'edit', dependency }
+  assert.equal(
+    stoppedRepair(d, { ...elsewhere, ability: 0 }, failing).row().next.group,
+    'waiting',
+    'a newer ability restarts it',
+  )
+  assert.equal(
+    stoppedRepair(d, { ...elsewhere, ability: repairAbilities.edit! }, failing).row().next.group,
+    'you',
+    'no branch move can restart a repair that has no conflict',
+  )
+  const backoff = stoppedRepair(d, { missing: 'edit' })
+  usedUp(backoff.id)
+  assert.equal(backoff.row().next.group, 'waiting', 'the ordinary retry is still scheduled')
+  usedUp(typed.id)
+  assert.deepEqual(typed.row().next, {
+    group: 'you',
+    line: 'Conflicts with main. Needs a change to a file the agent may not edit',
+    action: 'retry',
+  })
+})
+
+test('fixing many together skips a pull request a person holds, and only a press on it goes past the hold', (t) => {
+  const d = desk(t)
+  const { p } = d
+  const held = stoppedRepair(d, { missing: 'person', dependency: 'Design review by Sam' })
+  const other = stoppedRepair(d, { missing: 'edit', dependency: 'A merge by hand' })
+  assert.deepEqual(held.row().next, {
+    group: 'you',
+    line: 'Conflicts with main. On hold: Design review by Sam',
+    action: 'override',
+  })
+  const { started, failed } = advancePullRequests(p, 'retry', [held.item(), other.item()])
+  assert.equal(started, 1)
+  assert.equal(failed[0].id, held.id)
+  assert.match(failed[0].reason, /On hold: Design review by Sam/)
+  assert.equal(held.row().next.group, 'you')
+  assert.throws(() => advancePullRequests(p, 'override', [held.item(), other.item()]), /one pull request at a time/)
+  assert.deepEqual(advancePullRequests(p, 'override', [held.item()]), { started: 1, failed: [] })
+  assert.equal(held.row().next.group, 'fixing')
+  assert.match(
+    p.one('select t.input from tasks t join watch_care c on c.task=t.id where c.watch=?', held.id).input,
+    /chose to continue with this repair now/,
+  )
 })

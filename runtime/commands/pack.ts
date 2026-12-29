@@ -387,7 +387,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'pullRequestBoard') return a.id === undefined ? pullRequestBoard(p) : pullRequestDetail(p,uid(a.id))
   if (action === 'unfollowPullRequest') return unfollowPullRequest(p,uid(a.id),uid(a.thread))
   if (action === 'advancePullRequests') {
-    const { act, items } = z.object({ act:z.enum(['fix','retry','resume']),
+    const { act, items } = z.object({ act:z.enum(['fix','retry','override','resume']),
       items:z.array(z.object({ id:z.uuid(), revision:watchRevision })).min(1).max(500) }).parse(a)
     return advancePullRequests(p,act,items)
   }

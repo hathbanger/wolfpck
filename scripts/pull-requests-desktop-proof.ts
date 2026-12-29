@@ -210,6 +210,13 @@ const question =
   'Orders already paid keep their old tax. Should a changed address after payment refund the difference, or leave the order as it is?'
 pack.run("update watch_care set disposition='needs_decision',note=? where task=?", question, task.id)
 pack.tx(() => finishBehaviorDecision(pack, pack.one('select * from tasks where id=?', task.id)))
+const onHold = Array.from({ length: 3 }, () => add({ ...passed, mergeable: 'CONFLICTING' }))
+for (const watch of onHold) {
+  const { id } = job(watch)
+  pack.run("update watch_care set disposition='waiting',note='Not merged.' where task=?", id)
+  pack.run("update watch_repair_rounds set missing='person',dependency='Design review by Sam' where task=?", id)
+  pack.run("update tasks set state='completed' where id=?", id)
+}
 pack.run(
   'insert into watch_subscribers values(?,?)',
   orphan.id,
@@ -260,12 +267,12 @@ try {
   const button = (name: string, watch: { number: number }) =>
     screen.getByRole('button', { name: `${name} #${watch.number}`, exact: true })
 
-  await expect(group('Needs you').getByRole('listitem')).toHaveCount(5)
+  await expect(group('Needs you').getByRole('listitem')).toHaveCount(8)
   await expect(page.locator('.page-title')).toHaveText('Pull requests')
   await expect(page.locator('.workspace-link[aria-current=page]')).toHaveText('Pull requests')
   await expect(row(outside).getByRole('link', { name: 'Open comment' })).toBeVisible()
   await expect(screen.getByRole('navigation', { name: 'Summary' })).toHaveText(
-    '5 need you8 being fixed4 ready to merge',
+    '8 need you8 being fixed4 ready to merge',
   )
   for (const name of [
     'Being fixed',
@@ -275,6 +282,8 @@ try {
     'Recently landed',
   ])
     await expect(group(name)).toBeVisible()
+  await expect(row(onHold[0])).toContainText('Conflicts with main. On hold: Design review by Sam')
+  await expect(group('Needs you').getByRole('button', { name: /^Fix all/ })).toHaveCount(0)
   await shoot('overview')
   await group('Ready to merge').scrollIntoViewIfNeeded()
   await shoot('ready')
@@ -375,6 +384,12 @@ try {
   assert.equal(wanted.filter(started).length, wanted.length)
   await screen.getByLabel('Repository').selectOption('')
 
+  const first = read('select task from watch_care where watch=?', onHold[0].id)!.task
+  await button('Fix anyway', onHold[0]).click()
+  await expect(row(onHold[0])).toContainText('Fix started')
+  assert.notEqual(read('select task from watch_care where watch=?', onHold[0].id)!.task, first)
+  await expect(row(onHold[1])).toContainText('On hold: Design review by Sam')
+
   const stuck = waiting.findLast((watch, i) => i % 4 === 0)!
   await search.fill('#' + stuck.number)
   await button('Fix now', stuck).click()
@@ -413,7 +428,7 @@ try {
   assert.ok(right <= left + 8, `the narrow page leaves ${right}px empty on the right`)
   await shoot('narrow')
   console.log(
-    `PASS · ${count} pull requests: fix, answer, refused approval, resume, merge to landed, unfollow, try again, search in ${took}ms, filter, fix many together, allow a switched-off agent once, switch fixing off and on, pause, stop, interval.\nScreenshots in ${output}`,
+    `PASS · ${count} pull requests: fix, answer, refused approval, resume, merge to landed, unfollow, try again, go past one hold, search in ${took}ms, filter, fix many together, allow a switched-off agent once, switch fixing off and on, pause, stop, interval.\nScreenshots in ${output}`,
   )
 } finally {
   db.close()

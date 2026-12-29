@@ -845,7 +845,7 @@ test('babysitting takes existing and incoming work once, keeps routine results q
     const jobs = () => p.rows('select t.* from tasks t join watch_care_jobs j on j.task=t.id where j.watch=? order by t.rowid',w.id)
     assert.equal(jobs().length,1)
     const refused = await invoke(p, owner, 'github.watch', {
-      action: 'report', target: url, disposition: 'waiting', note: 'Checks are running.',
+      action: 'report', target: url, disposition: 'waiting', missing: 'checks', note: 'Checks are running.',
     })
     assert.equal(refused.outcome, 'denied')
     assert.match(refused.summary, /return your findings to the task that asked/i)
@@ -860,7 +860,7 @@ test('babysitting takes existing and incoming work once, keeps routine results q
     await assert.rejects(report('handled'), /full review conversation list/)
     Object.assign(tracking,{coverage:'Check details complete · Threads complete'})
     await assert.rejects(report('handled'), /1 unresolved review conversation/)
-    await report('waiting')
+    await report('waiting',{missing:'checks'})
     const waiting=p.one('select next_work,note from watch_care where watch=?',w.id)
     assert.ok(waiting.next_work<=Date.now()+15*60000)
     p.run("update tasks set state='completed' where id=?",first.id)
@@ -976,7 +976,7 @@ test('a completed behavior review waits on its reported dependency across unchan
     const report = async (dependency?: string) => {
       const t = job()
       await manageWatches(p,{...owner,root:t.root,care:{task:t.id,watch:w.id,url}},
-        {action:'report',target:url,disposition:'waiting',note:'Failure confirmed on '+head.slice(0,7),dependency},lookup,owner.guard)
+        {action:'report',target:url,disposition:'waiting',missing:'checks',note:'Failure confirmed on '+head.slice(0,7),dependency},lookup,owner.guard)
       p.run("update tasks set state='completed' where id=?",t.id)
     }
     await report('a reviewer response')
@@ -1022,7 +1022,7 @@ test('matching completed CI repair reports switch evidence sources and then veri
     const report = async (dependency?: string) => {
       const t = job()
       await manageWatches(p,{...owner,root:t.root,care:{task:t.id,watch:w.id,url}},
-        {action:'report',target:url,disposition:'waiting',note:'Failure confirmed on '+head.slice(0,7),dependency},lookup,owner.guard)
+        {action:'report',target:url,disposition:'waiting',missing:'checks',note:'Failure confirmed on '+head.slice(0,7),dependency},lookup,owner.guard)
       p.run("update tasks set state='completed' where id=?",t.id)
     }
     for (let round=1;round<=2;round++) {

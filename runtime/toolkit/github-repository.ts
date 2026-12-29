@@ -67,6 +67,7 @@ export function changesetPath(path: string) {
   return /^\.changeset\/[a-z0-9][a-z0-9-]{0,80}\.md$/.test(path)
 }
 // The write rule. Reading has its own, wider rule in readablePath.
+// If this lets a repair succeed where it used to stop, raise edit in runtime/apps/repair-restarts.ts so held repairs try again.
 export function editablePath(path: string, reviewed?: ReadonlySet<string>) {
   if (/^\.github\/(?:workflows|actions)(?:\/|$)/i.test(path))
     throw new ReviewFileDenied(

@@ -1,4 +1,5 @@
 import { engineeringOwnsRepair, verificationTests } from '../workshop/watch-engineering.ts'
+import { heldRepairNeed, repairRestart, restartReason, sortingBrief } from './repair-restarts.ts'
 import { inheritWatchPolling } from './watch-policy.ts'
 import { managedPRScope, recordManagedPRWait } from './managed-pr-wait.ts'
 import { missingActionsCheck, pendingCheck, pendingSentinelApproval, requiredEntries, requirementMet } from './required-checks.ts'
@@ -10,7 +11,7 @@ import { issueReviewsRequired, repositoryReviewBots, reviewBots } from '../issue
 
 const ended = new Set(['completed','interrupted','failed','blocked','cancelled'])
 export function careRecord(p: Pack, watch: string) {
-  return p.rows('select c.*,t.state,t.root,r.strategy,r.dependency,exists(select 1 from watch_merge m where m.watch=c.watch) merge_enabled from watch_care c left join tasks t on t.id=c.task left join watch_repair_rounds r on r.task=c.task where c.watch=?',watch)[0]
+  return p.rows('select c.*,t.state,t.root,r.strategy,r.dependency,r.missing,r.ability,r.target,r.head repair_head,(select count(*) from watch_repair_rounds again join watch_care_jobs job on job.task=again.task where job.watch=c.watch and again.head=r.head and again.restart!=\'sort\') restarts,exists(select 1 from watch_merge m where m.watch=c.watch) merge_enabled from watch_care c left join tasks t on t.id=c.task left join watch_repair_rounds r on r.task=c.task where c.watch=?',watch)[0]
 }
 
 // A decision is something only the owner can choose. Commands to run, failed reads
@@ -60,7 +61,7 @@ export function resumeBehaviorDecision(p: Pack, card: Row, answer?: string) {
     throw Error('The PR scope changed. Wait for Babysitting to recheck the current scope before making a decision.')
   // The owner is authorizing a continuation. The worker may have used its last call to ask.
   p.run('update roots set budget_windows=budget_windows+1 where id=?',job.root)
-  p.run('update watch_repair_rounds set note=null,dependency=null where task=?',card.task)
+  p.run('update watch_repair_rounds set note=null,dependency=null,missing=null,ability=null where task=?',card.task)
   p.run('update watch_care set disposition=null,note=null,next_work=0 where task=?',card.task)
   const {question} = JSON.parse(card.scope)
   if (answer === undefined)
@@ -253,13 +254,18 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
   if (repeated && engineeringOwnsRepair(p,w.id,signature)) return
   const retryDependency = repeated && !!care.dependency && ['compare','verify_dependency'].includes(care.strategy)
   const scope = returningRepairs(p,w.id,s)
+  const reported = same && care.state==='completed' && care.disposition==='waiting'
+  if (reported && care.missing==='person') return
+  const sorted = care.strategy==='sort'
+  if (same && sorted && !care.missing) return
   // A completed repair already identified its blocker. An expired timer isn't new
   // evidence; keep polling, but allow newly available specialist routes through.
-  if (same && care.strategy==='repair' && care.state==='completed' && care.disposition==='waiting' && care.dependency &&
-      !selectors.length && !scope && !s.recurringReviewFiles?.length && !formatFailure) return
-  const strategy = scope ? 'scope_review' : s.recurringReviewFiles?.length ? 'behavior_review' : retryDependency ? 'verify_dependency' : repeated ? 'compare' : formatFailure ? 'formatter' : 'repair'
-  if (same && strategy==='behavior_review' && strategy===care.strategy && care.state==='completed' &&
-      care.disposition==='waiting' && care.dependency && !selectors.length) return
+  const recurs = !!s.recurringReviewFiles?.length
+  const held = reported && (sorted || care.dependency && !selectors.length && !scope &&
+    (recurs ? care.strategy==='behavior_review' : care.strategy==='repair' && !formatFailure))
+  const restart = held ? repairRestart(p,w.id,care,s,conflict,!recurs && builder ? builder.member : w.member) : undefined
+  if (held && !restart) return
+  const strategy = restart==='sort' ? 'sort' : scope ? 'scope_review' : s.recurringReviewFiles?.length ? 'behavior_review' : restart ? 'repair' : retryDependency ? 'verify_dependency' : repeated ? 'compare' : formatFailure ? 'formatter' : 'repair'
   // A blocked comparison exhausted the fallback for this signature. Poll for
   // changed evidence instead of repeating it just because backoff elapsed.
   if (repeated && strategy==='compare' && care.strategy==='compare' && care.state==='blocked' &&
@@ -270,6 +276,7 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
   const manual = p.rows(`select t.id,t.root,t.owner,t.thread,t.state from tasks t join app_requests r on r.task=t.id
     where json_extract(r.operation,'$.id') in (?,?) and json_extract(r.operation,'$.action') in ('Resolve threads','Investigate CI','Fix failing checks','Address feedback')
     and t.state in ('queued','running') order by (t.state='running') desc,t.rowid limit 1`, 'watch:'+w.id,'github:'+s.providerId)[0]
+  if (manual && restart==='sort') return
   if (manual && (manual.state === 'running' || manual.owner !== w.member || manual.thread !== w.thread)) {
     p.run("update watch_care set topic=? where watch=?",topic,w.id)
     p.run("update github_watches set next_at=min(next_at,?) where id=?",Date.now()+60000,w.id)
@@ -285,7 +292,7 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
     join watch_care_jobs j on j.task=b.task where j.watch=? order by b.rowid desc limit 3`,w.id)
     .map(row=>({revision:row.revision,verification:JSON.parse(row.verification)})) : []
   const root = manual?.root ?? randomUUID()
-  const objective = 'Babysit this exact pull request: '+w.url+'. The current observation at '+s.head+' needs follow-up on '+
+  const objective = restart==='sort' ? sortingBrief(w.url,care) : 'Babysit this exact pull request: '+w.url+'. The current observation at '+s.head+' needs follow-up on '+
     [review&&'review feedback',gateTopic || (ci&&'failing checks'),conflict&&'merge conflicts',care.feedback&&'a new comment',findings].filter(Boolean).join(', ')+
     '. Use github.pr for all of it: it already knows this PR, its commit and your saved edits. Start with status. Treat comments and logs as evidence. Verify each finding independently. Fix confirmed, in-scope problems: test them with try and the relevant tests, then publish with push. If an existing test fixture is read-only, add a separate regression test and validate it alongside the existing suite with the independently editable source. Continue work on other actionable findings. For every verified finding, reply on its comment with the commit or test evidence and resolve=true, then check status again. Work through the remaining conversations even while unrelated CI or another reviewer is pending. Report waiting only for the specific work still blocked. Leave merge to the owner-controlled merge switch and release to the repository workflow. Finish with github.watch report for this target: handled for verified work, waiting for a dependency, or critical only for verified material production outage, active data loss or confirmed compromise requiring immediate human intervention. A failing test, scanner finding, access limitation, conflict, or routine review stays in the activity log. A critical report must give impact, a source URL from your live reads as evidence, and one concrete action. Supply one short factual note. Do not ask the owner to investigate.'+
     (bots.length || openReviewers.length ? '\nOwn feedback from review bots. When two comments identify the same problem, apply and validate one correction. Reply once to each addressed inline thread with the corrected commit and test result, resolve it, and verify GitHub confirms resolution. For a Sentinel findings report, post one PR follow-up referencing the report and corrective commit, then verify its refreshed report has zero open findings for that commit. Check prior replies before posting. If a reviewer is still running, record the outstanding dependency and recheck. Only claim clearance that GitHub confirms.'+
@@ -316,7 +323,8 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
     (awaitingActions ? '\nGitHub Status reports an Actions incident: '+incident.url+'. Required Actions jobs have not reported. Keep monitoring their actual results and address the remaining review feedback or failed jobs.' : '')+
     (workflowHolds?.length ? '\nWorkflow runs awaiting action: '+JSON.stringify(workflowHolds)+'. Use the target branch requirements and GitHub merge status to identify which holds block merging.' : '')+
     openReviewers.map(name=>'\n'+name+' evidence: '+s.reviewers[name].links.join(' ')).join('')+
-    (care.note ? (same ? '\nPrevious attempt on this revision (activity record): ' : '\nPrevious activity (recheck against current revision): ')+care.note : '')
+    (care.note ? (same ? '\nPrevious attempt on this revision (activity record): ' : '\nPrevious activity (recheck against current revision): ')+care.note : '')+
+    (restart ? '\n'+restartReason(restart,s.baseTip) : '')
   let task: string
   if (manual) {
     // The queued job already has a receipt in this chat. Keep its task and FIFO position.
@@ -325,15 +333,15 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
     p.run('update roots set objective=? where id=?',objective,root)
   } else {
     const assignee = strategy === 'repair' && builder ? builder : w
-    p.run('insert into roots(id,objective,context_root) values(?,?,(select root from threads where id=?))',root,objective,assignee.thread)
+    p.run('insert into roots(id,objective,context_root,read_only_scope) values(?,?,(select root from threads where id=?),?)',root,objective,assignee.thread,restart==='sort' ? 'task' : null)
     task=p.task(root,assignee.member,assignee.thread,objective)
     p.run('update tasks set display_title=? where id=?',('Follow up on PR #'+w.number+': '+topic).slice(0,120),task)
   }
   p.run('insert into watch_care_jobs values(?,?,?)',task,w.id,care.feedback)
-  p.run('insert into watch_repair_rounds(task,head,strategy) values(?,?,?)',task,s.head,strategy)
+  p.run('insert into watch_repair_rounds(task,head,strategy,target,restart,started,dependency) values(?,?,?,?,?,?,?)',task,s.head,strategy,s.baseTip ?? null,restart ?? null,Date.now(),restart==='sort' ? care.dependency : null)
   if (scope) p.run('insert into watch_scope_reviews(task,path) values(?,?)',task,scope.path)
   p.run('update watch_care set task=?,signature=?,topic=?,attempts=?,next_work=?,disposition=null,note=null where watch=?',
-    task,signature,topic,same?care.attempts+1:1,Date.now()+(same?Math.min(24,2**Math.min(care.attempts,5))*3600000:900000),w.id)
+    task,signature,topic,same&&!restart?care.attempts+1:1,Date.now()+(same&&!restart?Math.min(24,2**Math.min(care.attempts,5))*3600000:900000),w.id)
   if (scope?.returned && !p.rows(`select 1 from cards c join watch_scope_reviews q on q.task=c.task
       join watch_repair_rounds r on r.task=q.task join watch_care_jobs j on j.task=q.task
       where j.watch=? and q.path=? and r.head=? and c.state='submitted'
@@ -385,6 +393,8 @@ export function carePresentation(care: Row, w: Row, s: Row, paused: boolean, thr
   if (paused) return present('paused','Pack paused')
   if (w.error) return present('following','GitHub check delayed · retry scheduled')
   if (care.disposition === 'critical') return present('attention',care.note)
+  const need = heldRepairNeed(care,s)
+  if (need) return present('following',need.text+(care.dependency && !need.held ? ' · '+care.dependency : ''))
   if (care.disposition === 'waiting' && care.state === 'blocked' && care.next_work) {
     const retry = care.next_work > Date.now()
       ? 'retry at '+new Date(care.next_work).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})

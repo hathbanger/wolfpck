@@ -2,7 +2,7 @@ import { pendingCheck, requiredEntries, requirementMet, type RequiredChecks } fr
 import { failedCheck } from './apps/pr-observation.ts'
 
 export type PrGroup = 'you' | 'fixing' | 'waiting' | 'ready' | 'done'
-export type PrAction = 'answer' | 'approve_run' | 'merge' | 'fix' | 'retry' | 'resume'
+export type PrAction = 'answer' | 'approve_run' | 'merge' | 'fix' | 'retry' | 'override' | 'resume'
 export type PrNext = { group: PrGroup; line: string; action?: PrAction }
 
 export type PrFacts = {
@@ -27,7 +27,7 @@ export type PrWork = {
     running: boolean
     retryAt?: number | null
     /** What the agent lacked, once it has stopped trying by itself. */
-    need?: string
+    need?: { text: string; held: boolean }
   }
   merging?: boolean
   mergeDetail?: string | null
@@ -101,7 +101,12 @@ export function prNext(s: PrFacts, work: PrWork = {}): PrNext {
   if (work.error) return { group: 'waiting', line: 'GitHub could not be read. Trying again soon' }
   if (problems.length) {
     if (!care) return { group: 'you', line: problems[0], action: 'fix' }
-    if (care.need) return { group: 'you', line: problems[0] + '. ' + care.need, action: 'retry' }
+    if (care.need)
+      return {
+        group: 'you',
+        line: problems[0] + '. ' + care.need.text,
+        action: care.need.held ? 'override' : 'retry',
+      }
     const retry = care.retryAt && care.retryAt > Date.now() ? '. Next try at ' + clock(care.retryAt) : ''
     return { group: 'waiting', line: problems[0] + retry, action: 'retry' }
   }

@@ -50,6 +50,7 @@ const actions: Record<PrAction, { label: string; working: string; sent: string }
   merge: { label: 'Merge', working: 'Asking GitHub to merge', sent: 'Merge requested' },
   fix: { label: 'Fix it', working: 'Handing it to an agent', sent: 'Fix started' },
   retry: { label: 'Fix now', working: 'Handing it to an agent', sent: 'Fix started' },
+  override: { label: 'Fix anyway', working: 'Handing it to an agent', sent: 'Fix started' },
   resume: { label: 'Resume', working: 'Resuming', sent: 'Following again' },
 }
 const strategies: Record<string, string> = {
@@ -58,6 +59,7 @@ const strategies: Record<string, string> = {
   formatter: 'Fixed formatting',
   behavior_review: 'Checked behavior',
   scope_review: 'Reviewed the whole change',
+  sort: 'Found out why the last repair stopped',
   verify_dependency: 'Checked what it is waiting for',
 }
 const outcomes: Record<string, string> = {

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { githubAuthorPattern } from '../github-author.ts'
+import { missingReasons } from '../../apps/repair-restarts.ts'
 import {
   defineTool,
   text,
@@ -224,6 +225,7 @@ export const githubTools = {
         care: z.boolean().optional(),
         disposition: z.enum(['handled', 'waiting', 'critical', 'needs_decision']).optional(),
         dependency: z.string().trim().min(1).max(1000).optional(),
+        missing: z.enum(missingReasons).optional(),
         impact: z.enum(['production_outage', 'data_loss', 'confirmed_compromise']).optional(),
         evidence: z.string().url().max(500).optional(),
         note: z.string().trim().min(1).max(1000).optional(),

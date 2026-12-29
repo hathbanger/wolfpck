@@ -2,6 +2,7 @@ import type { Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
 import { externalEvidenceUrl } from './toolkit/evidence-url.ts'
 import { careRecord, carePresentation } from './apps/watch-care.ts'
+import { heldRepairNeed } from './apps/repair-restarts.ts'
 import { packPolling } from './apps/watch-policy.ts'
 import { failedCheck } from './apps/pr-observation.ts'
 import { pendingCheck, requiredEntries, requirementMet } from './apps/required-checks.ts'
@@ -92,6 +93,7 @@ export function pullRequestNext(
             ask?.line ?? (repair && shown.group !== 'decision' ? repairLine(repair, prProblems(s)[0]) : shown.summary),
           running: !!repair,
           retryAt: care.next_work,
+          need: heldRepairNeed(care, s),
         },
       }),
     merging: !!w.merge_base,

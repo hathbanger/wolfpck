@@ -149,6 +149,15 @@ export const migrations: Record<string, Migration> = {
       p.db.exec(refusalSchema)
     },
   },
+  'repair-restarts': {
+    up(p) {
+      p.db.exec(`alter table watch_repair_rounds add column missing text;
+        alter table watch_repair_rounds add column ability integer;
+        alter table watch_repair_rounds add column target text;
+        alter table watch_repair_rounds add column restart text;
+        alter table watch_repair_rounds add column started integer`)
+    },
+  },
   'repository-review-bots': {
     up(p) {
       for (const { repository } of p.rows('select distinct lower(repository) repository from github_watches')) {

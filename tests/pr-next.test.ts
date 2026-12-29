@@ -92,8 +92,8 @@ test('an agent on the job keeps the pull request away from the owner until it ne
 
 test('a repair that has stopped trying says what it needs, unless an agent is back on it', () => {
   const need = 'Needs a change to a file the agent may not edit'
-  const stopped = (running: boolean) => ({
-    care: { group: 'following', summary: 'Rowan is merging main', running, retryAt: Date.now() + 600_000, need },
+  const stopped = (running: boolean, held = false) => ({
+    care: { group: 'following', summary: 'Rowan is merging main', running, need: { text: need, held } },
   })
   const conflict = facts({ mergeable: 'CONFLICTING' })
   assert.deepEqual(prNext(conflict, stopped(false)), {
@@ -102,6 +102,7 @@ test('a repair that has stopped trying says what it needs, unless an agent is ba
     action: 'retry',
   })
   assert.equal(prNext(conflict, stopped(true)).line, 'Rowan is merging main')
+  assert.equal(prNext(conflict, stopped(false, true)).action, 'override')
   assert.equal(prNext(facts(), { ...stopped(false), merging: false }).action, 'merge')
 })
 

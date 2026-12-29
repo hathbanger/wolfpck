@@ -11,6 +11,7 @@ export type PressRefusal = { reason: string; fix?: PressFix }
 const needs: Partial<Record<PrAction, string[]>> = {
   fix: ['github.watch'],
   retry: ['github.watch'],
+  override: ['github.watch'],
   merge: ['github.watch', 'github.pull_request'],
   approve_run: ['github.watch', 'github.issue_update'],
 }

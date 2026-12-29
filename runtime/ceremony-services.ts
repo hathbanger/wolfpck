@@ -446,7 +446,7 @@ export async function liveGithubIssues(
             }
             ... on PullRequest {
               prState:state ${prFacts} ${fields} ${discussion} reviews(last:1){totalCount nodes{${noteFields} state body}}
-              reviewDecision mergeable isDraft headRefOid ${homeClosingIssueFields}
+              reviewDecision mergeable isDraft headRefOid baseRef{target{oid}} ${homeClosingIssueFields}
               reviewThreads(first:100){pageInfo{hasNextPage endCursor} nodes{${threadFields}}}
               commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:25){pageInfo{hasNextPage endCursor}
                 nodes{${checkFields}}
@@ -608,6 +608,7 @@ export async function liveGithubIssues(
         latestComment: feedbackNote(i.comments?.nodes?.[0]), latestReview: feedbackNote(i.reviews?.nodes?.[0]),
         comments: i.comments?.totalCount ?? 0, reviews: i.reviews?.totalCount ?? 0,
         review: i.reviewDecision ?? '', mergeable: i.mergeable ?? '', draft: !!i.isDraft, head: i.headRefOid ?? '',
+        ...(typeof i.baseRef?.target?.oid === 'string' && {baseTip: i.baseRef.target.oid}),
         ci: '',failed:[],...prEvidence,
         linked: nodes(i.closedByPullRequestsReferences?.nodes).map((pr:any) => '#' + pr.number + ' ' + clean(pr.state).toLowerCase()).sort(),
       }}),

@@ -5,6 +5,7 @@ import { KitError, type Principal, type Row } from './toolkit/contracts.ts'
 import { explainRefusal, type PressRefusal } from './pr-refusals.ts'
 import type { Pack } from './store.ts'
 import { careRecord, observeCare, setCare } from './apps/watch-care.ts'
+import { heldRepairNeed } from './apps/repair-restarts.ts'
 import { ownerSetsMerge } from './apps/pr-finish.ts'
 import { recordMergeDecision } from './apps/saved-merge-approval.ts'
 import { approvalStamp, approveSentinelRun, approvingRuns } from './apps/workflow-approval.ts'
@@ -65,7 +66,7 @@ export function stopPullRequestCare(p: Pack, id: string, revision: string) {
 }
 
 /** The owner asks for another repair now instead of waiting out the backoff. */
-export function retryPullRequestCare(p: Pack, id: string, revision: string) {
+export function retryPullRequestCare(p: Pack, id: string, revision: string, override = false) {
   return p.tx(() => {
     const watch = selectedWatch(p, id)
     const care = careRecord(p, id)
@@ -76,9 +77,16 @@ export function retryPullRequestCare(p: Pack, id: string, revision: string) {
     if (care.disposition === 'needs_decision') return false
     const { snapshot } = watchObservation(p, watch)
     if (snapshot.kind !== 'pull_request' || snapshot.state !== 'OPEN') return false
+    const need = heldRepairNeed(care, snapshot)
+    if (need?.held && !override) throw Error(need.text + '. Use Fix anyway on this pull request to go past the hold.')
     watchOwner(p, watch)
     p.run("update watch_care set signature='',attempts=0,next_work=0,disposition=null where watch=?", id)
-    observeCare(p, watch, snapshot)
+    const task = observeCare(p, watch, snapshot)
+    if (task && need?.held) {
+      const note = '\nSomeone in the Pack saw that hold and chose to continue with this repair now.'
+      p.run('update tasks set input=input||? where id=?', note, task)
+      p.run('update roots set objective=objective||? where id=(select root from tasks where id=?)', note, task)
+    }
     p.run('update github_watches set next_at=min(next_at,?) where id=?', Date.now(), id)
     return true
   })
@@ -86,13 +94,15 @@ export function retryPullRequestCare(p: Pack, id: string, revision: string) {
 
 const together = {
   fix: startPullRequestCare,
-  retry: retryPullRequestCare,
+  retry: (p: Pack, id: string, revision: string) => retryPullRequestCare(p, id, revision),
+  override: (p: Pack, id: string, revision: string) => retryPullRequestCare(p, id, revision, true),
   resume: (p: Pack, id: string, revision: string) => setPullRequestWatchPaused(p, id, revision, false),
 }
 
 /** One press for many pull requests. Each start is its own, and each agent still works through its queue one at a time. */
 export function advancePullRequests(p: Pack, action: keyof typeof together, items: { id: string; revision: string }[]) {
   if (p.one('select paused from pack').paused) throw Error('This Pack is paused. Resume it, then try again.')
+  if (action === 'override' && items.length > 1) throw Error('Go past a hold on one pull request at a time.')
   const failed: ({ id: string } & PressRefusal)[] = []
   for (const { id, revision } of items)
     try {

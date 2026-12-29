@@ -44,7 +44,7 @@ test('a waiting CI repair survives restart without another repair on unchanged e
     await manageWatches(
       p,
       { ...owner, root: first.root, care: { task: first.id, watch: w.id, url } },
-      { action: 'report', target: url, disposition: 'waiting', note: 'Unit CI failed', dependency },
+      { action: 'report', target: url, disposition: 'waiting', missing: 'checks', note: 'Unit CI failed', dependency },
       lookup,
       owner.guard,
     )

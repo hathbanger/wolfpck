@@ -1,0 +1,382 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { Pack } from '../runtime/store.ts'
+import { agentPrincipal, invoke, ownerPrincipal, prInterfaceAllowed } from '../runtime/toolkit/host.ts'
+import { runPrTool, type RunTool } from '../runtime/toolkit/pr-tool.ts'
+import { restartLimits } from '../runtime/apps/repair-restarts.ts'
+import { careRecord, recordUnreportedCare } from '../runtime/apps/watch-care.ts'
+import { dispatchWatch, manageWatches, packPullRequestWatches, runWatchCheck } from '../runtime/github-watches.ts'
+
+const tip = (n: number) => n.toString(16).padStart(40, '0')
+
+function pack(t: { after: (fn: () => void) => void }, agents = 1) {
+  const path = realpathSync(mkdtempSync(join(tmpdir(), 'wolfpack-restarts-')))
+  const p = new Pack(path, randomUUID(), 'Restarts')
+  t.after(() => {
+    p.db.close()
+    rmSync(path, { recursive: true, force: true })
+  })
+  const members = Array.from({ length: agents }, (_, n) => {
+    const thread = p.agent('Watcher ' + n, 'Watches PRs', 'W', { provider: 'ollama', model: 'fixture' })
+    return p.one('select owner from threads where id=?', thread).owner as string
+  })
+  return { p, members }
+}
+
+async function pull(p: Pack, member: string, number: number) {
+  const url = 'https://github.com/org/repo/pull/' + number
+  const tracking = {
+    ci: 'SUCCESS',
+    draft: false,
+    head: 'a'.repeat(40),
+    baseTip: tip(1),
+    linked: [],
+    review: '',
+    reviews: 0,
+    comments: 0,
+    mergeable: 'CONFLICTING',
+    failed: [] as string[],
+    assignees: [],
+    threads: 0,
+    latestInline: null,
+    checks: [],
+  }
+  const lookup = async () => ({
+    configuredRepository: 'org/repo',
+    issues: [
+      {
+        number,
+        url,
+        kind: 'pull_request',
+        title: 'PR ' + number,
+        labels: [],
+        state: 'OPEN',
+        baseBranch: 'main',
+        tracking,
+      },
+    ],
+  })
+  const read: typeof invoke = async (_p, principal) => {
+    principal.guard()
+    return {
+      id: randomUUID(),
+      outcome: 'ok',
+      summary: 'OK',
+      data: await lookup(),
+      provenance: [],
+      artifacts: [],
+      next: null,
+    }
+  }
+  const c = ownerPrincipal(p, member)
+  await manageWatches(p, c, { action: 'start', target: url, care: true }, lookup, c.guard)
+  const watch = p.one('select id from github_watches where url=?', url).id as string
+  const job = () => p.one('select t.* from tasks t join watch_care c on c.task=t.id where c.watch=?', watch)
+  const jobs = () => p.one('select count(*) n from watch_care_jobs where watch=?', watch).n as number
+  const report = async (missing?: string, disposition = 'waiting') => {
+    const { id, root } = job()
+    await manageWatches(
+      p,
+      { ...c, root, care: { task: id, watch, url } },
+      {
+        action: 'report',
+        target: url,
+        disposition,
+        note: 'Not merged.',
+        dependency: 'A merge by hand',
+        missing,
+      },
+      lookup,
+      c.guard,
+    )
+    p.run("update tasks set state='completed' where id=?", id)
+  }
+  const poll = async (change: Partial<typeof tracking> = {}) => {
+    Object.assign(tracking, change)
+    p.run('update watch_care set next_work=0 where watch=?', watch)
+    const task = dispatchWatch(p, Date.now(), watch)
+    assert.ok(task)
+    p.run("update tasks set state='running',epoch=epoch+1,started=? where id=?", Date.now(), task)
+    await runWatchCheck(p, p.one('select * from tasks where id=?', task), new AbortController().signal, read)
+  }
+  const age = (ms: number) =>
+    p.run(
+      'update watch_repair_rounds set started=started-? where task in (select task from watch_care_jobs where watch=?)',
+      ms,
+      watch,
+    )
+  const summary = () => packPullRequestWatches(p).watches.find((row) => row.id === watch)!.care!.summary
+  return { watch, job, jobs, report, poll, age, summary }
+}
+
+test('a held conflict repair starts once when the target branch moves', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  assert.equal(f.jobs(), 1)
+  await f.report('checkout')
+  await f.poll()
+  assert.equal(f.jobs(), 1, 'nothing changed')
+  await f.poll({ baseTip: tip(2) })
+  assert.equal(f.jobs(), 2)
+  assert.match(f.job().input, new RegExp('target branch moved to ' + tip(2)))
+  await f.report('checkout')
+  await f.poll()
+  assert.equal(f.jobs(), 2, 'the same target does not start it again')
+})
+
+test('a waiting report has to say what is missing', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await assert.rejects(f.report(), /missing field/)
+  assert.equal(p.one('select disposition from watch_care').disposition, null)
+})
+
+test('a hold by a person survives a moved target and a changed ability', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('person')
+  p.run('update watch_repair_rounds set ability=0')
+  await f.poll({ baseTip: tip(2) })
+  await f.poll({ baseTip: tip(3) })
+  assert.equal(f.jobs(), 1)
+  assert.match(f.summary(), /^On hold: A merge by hand/)
+})
+
+test('a repair held under an older ability starts once, without a target move', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('tests')
+  await f.poll()
+  assert.equal(f.jobs(), 1)
+  p.run('update watch_repair_rounds set ability=0')
+  await f.poll()
+  assert.equal(f.jobs(), 2)
+  await f.report('tests')
+  await f.poll()
+  assert.equal(f.jobs(), 2)
+})
+
+const receipt = (data: Record<string, unknown>) => ({
+  id: randomUUID(),
+  outcome: 'ok' as const,
+  summary: 'OK',
+  data,
+  provenance: [],
+  artifacts: [],
+  next: null,
+})
+const followed = (url: string, head: string) => ({
+  number: 1,
+  kind: 'pull_request',
+  url,
+  title: 'PR 1',
+  state: 'OPEN',
+  baseBranch: 'main',
+  tracking: {
+    head,
+    draft: false,
+    ci: 'SUCCESS',
+    review: '',
+    mergeable: 'CONFLICTING',
+    failed: [],
+    checks: [],
+    threads: 1,
+    threadExamples: [
+      {
+        path: 'src/a.ts',
+        line: 3,
+        url: url + '#discussion_r11',
+        threadId: 'T_1',
+        excerpt: 'Null?',
+        author: 'sam',
+        outdated: false,
+      },
+    ],
+  },
+})
+const forget = (p: Pack) =>
+  p.run("update watch_repair_rounds set missing=null,ability=null,target=null,dependency='The design review'")
+
+test('an older repair is sorted once by a job that only reads, then gets its try through the queue', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('other')
+  forget(p)
+  await f.poll()
+  assert.equal(f.jobs(), 2)
+  const sorting = f.job()
+  assert.match(sorting.input, /The design review/)
+  assert.ok(sorting.input.length < 1000)
+  assert.equal(p.one('select read_only_scope from roots where id=?', sorting.root).read_only_scope, 'task')
+  await assert.rejects(f.report('edit', 'handled'), /only finds out what is missing/)
+  await f.report('edit')
+  await f.poll()
+  assert.equal(f.jobs(), 3)
+  assert.match(f.job().input, /Nobody has this pull request on hold/)
+  assert.equal(p.one('select read_only_scope from roots where id=?', f.job().root).read_only_scope, null)
+  await f.report('edit')
+  await f.poll()
+  assert.equal(f.jobs(), 3)
+  assert.equal(careRecord(p, f.watch).restarts, 1, 'sorting is not one of the tries')
+})
+
+test('a sorting job cannot push, comment or resolve a thread', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('other')
+  forget(p)
+  await f.poll()
+  const job = f.job()
+  const segment = randomUUID()
+  p.run(
+    'insert into segments(id,thread,task,binding,manifest) values(?,?,?,?,?)',
+    segment,
+    job.thread,
+    job.id,
+    '{}',
+    '{}',
+  )
+  p.run("update tasks set state='running',epoch=epoch+1,started=? where id=?", Date.now(), job.id)
+  const c = agentPrincipal(p, f.job(), segment)
+  assert.equal(c.care?.task, job.id)
+  const target = 'https://github.com/org/repo/pull/1'
+  const revision = 'a'.repeat(40)
+  for (const [tool, input] of [
+    [
+      'github.pull_request',
+      { action: 'update', target, revision, title: 'Fix it', edits: [{ path: 'src/a.ts', before: 'a', after: 'b' }] },
+    ],
+    [
+      'github.pull_request',
+      { action: 'check', target, revision, edits: [{ path: 'src/a.ts', before: 'a', after: 'b' }] },
+    ],
+    ['github.issue_update', { action: 'comment', target, body: 'Looking into it.' }],
+    ['github.issue_update', { action: 'resolve_thread', target, threadId: 'PRRT_1' }],
+  ] as const) {
+    const result = await invoke(p, c, tool, input)
+    assert.equal(result.outcome, 'denied', tool + ' ' + input.action + ': ' + result.summary)
+    assert.match(result.summary, /Use an inspection action/, tool + ' ' + input.action)
+  }
+  const seen: RunTool = async (tool, input) =>
+    tool === 'github.issues' ? receipt({ issues: [followed(target, revision)] }) : invoke(p, c, tool, input)
+  const pr = (input: Record<string, unknown>) => runPrTool(p, c, { pr: target, ...input }, () => {}, seen)
+  assert.equal((await pr({ action: 'status' })).outcome, 'ok')
+  for (const input of [
+    { action: 'try', edits: [{ path: 'src/a.ts', before: 'a', after: 'b' }] },
+    { action: 'push', format: true, title: 'Fix it' },
+    { action: 'reply', comment: 1, body: 'Looking into it.' },
+    { action: 'reply', comment: 1, resolve: true },
+  ]) {
+    const result = await pr(input)
+    assert.equal(result.outcome, 'denied', 'github.pr ' + JSON.stringify(input) + ': ' + result.summary)
+    assert.match(result.summary, /Use an inspection action|unavailable in this assignment/)
+  }
+  assert.equal(prInterfaceAllowed(c, 'github.pr_update'), false)
+  const repair = { ...c, readOnlyScope: undefined }
+  assert.equal(prInterfaceAllowed(repair, 'github.pr_update'), true, 'the read-only limit is what withholds it')
+})
+
+test('a hold found by sorting stands when the target moves afterwards', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('other')
+  forget(p)
+  await f.poll()
+  await f.report('person')
+  f.age(30 * 24 * 3600000)
+  await f.poll({ baseTip: tip(2) })
+  await f.poll({ baseTip: tip(3) })
+  assert.equal(f.jobs(), 2)
+  assert.match(f.summary(), /^On hold: A merge by hand/)
+})
+
+test('sorting that ends without an answer is not repeated and the row says so', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('other')
+  forget(p)
+  await f.poll()
+  const { id } = f.job()
+  p.run("update tasks set state='blocked' where id=?", id)
+  recordUnreportedCare(p, id, 'The repair ended without recording an outcome.')
+  await f.poll()
+  await f.poll({ baseTip: tip(2) })
+  assert.equal(f.jobs(), 2)
+  assert.equal(f.summary(), 'Needs someone to see why the last repair stopped · The design review')
+})
+
+test('restarts are spaced, stop at the cap for a commit and then say what is needed', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('edit')
+  let target = 2
+  for (let n = 0; n < restartLimits.perHead; n++) {
+    if (n) {
+      await f.poll({ baseTip: tip(++target) })
+      assert.equal(f.jobs(), n + 1, 'too soon after the last restart')
+      f.age(restartLimits.spacing[n])
+    }
+    await f.poll({ baseTip: tip(++target) })
+    assert.equal(f.jobs(), n + 2)
+    await f.report('edit')
+  }
+  f.age(30 * 24 * 3600000)
+  await f.poll({ baseTip: tip(++target) })
+  assert.equal(f.jobs(), restartLimits.perHead + 1)
+  assert.equal(f.summary(), 'Needs a change to a file the agent may not edit · A merge by hand')
+  await f.poll({ head: 'b'.repeat(40) })
+  assert.equal(f.jobs(), restartLimits.perHead + 2, 'a new commit starts fresh')
+})
+
+test('restarts go a few at a time, one for each agent', async (t) => {
+  const { p, members } = pack(t, restartLimits.perPack + 1)
+  const pulls = []
+  for (let n = 0; n < members.length * 2; n++) {
+    const f = await pull(p, members[n % members.length], n + 1)
+    await f.report('checkout')
+    pulls.push(f)
+  }
+  const waiting = () =>
+    p.one("select count(*) n from watch_care_jobs j join tasks t on t.id=j.task where t.state='queued'").n
+  const busiest = () =>
+    p.one(
+      "select max(n) n from (select count(*) n from watch_care_jobs j join tasks t on t.id=j.task where t.state='queued' group by t.owner)",
+    ).n
+  for (const f of pulls) await f.poll({ baseTip: tip(2) })
+  assert.equal(waiting(), restartLimits.perPack)
+  assert.equal(busiest(), restartLimits.perAgent)
+  for (let round = 0; round < pulls.length; round++) {
+    for (const f of pulls) if (f.job().state === 'queued') await f.report('checkout')
+    for (const f of pulls) await f.poll()
+    assert.ok(waiting() <= restartLimits.perPack)
+  }
+  assert.deepEqual(
+    pulls.map((f) => f.jobs()),
+    pulls.map(() => 2),
+    'every held repair got its turn, once',
+  )
+})
+
+test('GitHub recalculating a conflict on one commit starts no job', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  await f.report('checks')
+  await f.poll({ failed: ['unit'], ci: 'FAILURE' })
+  await f.report('checks')
+  const before = f.jobs()
+  for (const mergeable of ['UNKNOWN', 'CONFLICTING', 'UNKNOWN', 'UNKNOWN', 'CONFLICTING']) await f.poll({ mergeable })
+  assert.equal(f.jobs(), before)
+  assert.equal(JSON.parse(p.one('select snapshot from github_watches').snapshot).mergeable, 'CONFLICTING')
+  await f.poll({ mergeable: 'MERGEABLE' })
+  assert.equal(f.jobs(), before + 1, 'a real answer still counts')
+  await f.poll({ mergeable: 'UNKNOWN', head: 'b'.repeat(40) })
+  assert.equal(
+    JSON.parse(p.one('select snapshot from github_watches').snapshot).mergeable,
+    'UNKNOWN',
+    'a new commit has no known answer',
+  )
+})

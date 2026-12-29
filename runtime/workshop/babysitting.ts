@@ -161,6 +161,7 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
                   'formatter',
                   'scope_review',
                   'behavior_review',
+                  'sort',
                 ]),
                 state: r.state,
                 recordedDependency: !!r.dependency,

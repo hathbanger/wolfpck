@@ -22,6 +22,7 @@ Wolfpack is a server (wolfpackd) for persistent agent teams, with desktop, iPhon
 | What a teammate receives | `runtime/goal-consultation.ts`, `runtime/work-handoffs.ts` and `tests/toolkit.test.ts` |
 | Agent Apps | `runtime/apps/runtime.ts` for app behavior, `ui/agent-apps/` for the drawer |
 | Pull request watches | `runtime/github-watches.ts` for polling, `runtime/apps/watch-*.ts` for care and merging, `ui/Routines.tsx` and `ui/WatchDetails.tsx` for the controls |
+| What a pull request repair can merge, edit or test | `runtime/toolkit/pull-request.ts`, `runtime/toolkit/pr-*.ts` and `editablePath` in `runtime/toolkit/github-repository.ts`. When repairs can now do something they couldn't, raise that ability's number in `runtime/apps/repair-restarts.ts`, or the ones already held won't try again |
 | The public docs at docs.wolfpck.app and docs.wolfpck.dev | `site/docs/content/` for the pages, and [site/docs/README.md](site/docs/README.md) for the build, checks and deploys |
 | The public landing page at wolfpck.app and wolfpck.dev | `site/`, and [site/README.md](site/README.md) for routes, the `wolfpck.dev` tunnel pass-through and deploys |
 
