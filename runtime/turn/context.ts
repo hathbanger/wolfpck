@@ -38,7 +38,7 @@ export async function buildContext(turn: Turn, start: TurnSelection & TurnJob) {
   const checked = { ...instructed, ...(await readChecks(turn, instructed)) }
   const asked = { ...checked, ...writeRequest(turn, checked) }
   const sectioned = { ...asked, ...composeSections(turn, asked) }
-  const introduced = { ...sectioned, ...readContacts(turn, sectioned) }
+  const introduced = { ...sectioned, ...(await readContacts(turn, sectioned)) }
   const guided = { ...introduced, ...(await addGuidance(turn, introduced)) }
   const fitted = { ...guided, ...fitPrompt(turn, guided, await recall) }
   return { ...fitted, ...trackSources(turn, fitted) }

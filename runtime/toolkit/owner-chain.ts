@@ -5,7 +5,9 @@ import type { Row } from './contracts.ts'
 // Rebuild every handoff from this task back to the one holding the owner's message.
 // Each link needs the stored question the worker received, the message that caused it,
 // and both participants' current handoff access. One bad link ends the chain.
-export function handoffChain(p: Pack, id: string): { lead: string; links: Row[] } | undefined {
+// With resumed, the first link may come from the task that continued the lead's request after a background reply.
+// That finds the request's files. It is not enough to act on the owner's word.
+export function handoffChain(p: Pack, id: string, resumed = false): { lead: string; links: Row[] } | undefined {
   const links: Row[] = []
   let current = id
   for (;;) {
@@ -17,7 +19,10 @@ export function handoffChain(p: Pack, id: string): { lead: string; links: Row[] 
       `select child.id, child.parent, child.input, child.owner, lead.owner sender, w.request, e.kind, e.body from work_handoffs w
       join tasks child on child.id=w.child and child.input=w.question
       join tasks lead on lead.id=child.parent and lead.root=child.root and lead.state!='cancelled'
-      join events e on e.id=w.request and e.task=lead.id and e.thread=lead.thread
+      join events e on e.id=w.request and e.thread=lead.thread and (e.task=lead.id or (?=1 and lead.parent is null
+        and exists(select 1 from tasks first where first.id=e.task and first.root=lead.root and first.thread=lead.thread
+          and first.owner=lead.owner and first.input=lead.input and first.parent is null and first.state!='cancelled')
+        and exists(select 1 from consultations where continuation=lead.id)))
       where child.id=? and not exists(select 1 from hidden_messages where event=e.id)
         and (lead.parent is null or (e.kind='text' and json_extract(e.body,'$.workBrief')=1
           and e.author=(select owner from tasks where id=lead.parent)))
@@ -25,6 +30,7 @@ export function handoffChain(p: Pack, id: string): { lead: string; links: Row[] 
         and not exists(select 1 from kit_denials where member in (lead.owner,child.owner) and resource='team.consult')
         and not exists(select 1 from public_issue_handoffs h where h.child=child.id)
         and not exists(select 1 from model_evaluation_workers where task=child.id)`,
+      Number(resumed),
       current,
     )[0]
     if (!link) return

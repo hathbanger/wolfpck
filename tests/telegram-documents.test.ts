@@ -438,7 +438,7 @@ test('the assigned builder receives the forwarded original as reference, separat
 
 test('a summary-only handoff does not carry the original Telegram file', async (t) => {
   const { p, child } = await assignForward(t, true)
-  assert.equal(workBrief(p, child)?.telegramUpload, undefined)
+  assert.equal(workBrief(p, child)?.ownerFiles, undefined)
   const messages = await providerInputs(p)
   assert.ok(messages[0]?.includes('Use the attached brief'))
   assert.doesNotMatch(messages[0], /Pat Example|FINAL-REQUIREMENT|merge it/)
@@ -446,20 +446,27 @@ test('a summary-only handoff does not carry the original Telegram file', async (
 
 test('removing the Telegram binding or hiding the source withdraws the pinned file', async (t) => {
   const { p, child, upload, lead } = await assignForward(t)
-  const brief = workBrief(p, child)!
-  assert.equal(brief.telegramUpload?.event, upload.id)
-  assert.equal(workBrief(p, child, lead.owner)?.telegramUpload, undefined)
-  assert.doesNotMatch(JSON.stringify(publicBrief(brief)), new RegExp(upload.id))
+  const files = () => workBrief(p, child)!.ownerFiles
+  assert.deepEqual(
+    files()?.files.map((file) => file.event),
+    [upload.id],
+  )
+  assert.equal(workBrief(p, child, lead.owner)?.ownerFiles, undefined)
+  assert.doesNotMatch(JSON.stringify(publicBrief(workBrief(p, child)!)), new RegExp(upload.id))
+  const withdrawn = { files: [], withdrawn: 1 }
   const caption = JSON.parse(upload.body).captionEvent
   for (const id of [upload.id, caption]) {
     p.run('insert into hidden_messages(event) values(?)', id)
-    assert.equal(workBrief(p, child), undefined)
+    assert.deepEqual(files(), withdrawn)
     p.run('delete from hidden_messages where event=?', id)
   }
   p.run("update events set body=json_set(body,'$.telegram.forwardedFrom','Different') where id=?", upload.id)
-  assert.equal(workBrief(p, child), undefined)
+  assert.deepEqual(files(), withdrawn)
   p.run('update events set body=? where id=?', upload.body, upload.id)
-  assert.ok(workBrief(p, child))
+  assert.equal(files()?.files.length, 1)
   p.run("update telegram_owner_chats set source='telegram:123:212:work' where thread=?", lead.thread)
-  assert.equal(workBrief(p, child), undefined)
+  assert.deepEqual(files(), withdrawn)
+  const [message] = await providerInputs(p)
+  assert.ok(message?.includes('no longer available'))
+  assert.doesNotMatch(message, /FINAL-REQUIREMENT|Pat Example/)
 })

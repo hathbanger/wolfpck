@@ -956,6 +956,10 @@ Owner Pack commands take the task ID as `id`:
 
 Agents in a Pack share work by default. `team.consult` takes the lead's brief in its own words. The owner's messages on that job travel beside it, labelled as the owner's. An answer to a question card goes with its question. Neither grants permission: merging, publishing, posting a review as the owner and spending keep their own checks.
 
+Files the owner attached to the request go along too, from the desktop, iPhone, Telegram or a paired Slack direct message, and reach every teammate down the line. Each handoff records exactly which files it passed on. When a teammate starts, Wolfpack checks that every handoff back to the owner still stands and that the upload is unchanged, not hidden and not expired. A file that fails the check is dropped, and the teammate is told one is missing. Files are reference material and grant no permission. They stay behind when the owner's messages or part of the lead's brief do, and for Telegram guests, public issue handoffs, model comparisons and outside conversations.
+
+Text files show up to 16,000 characters each. All the files on one request share about 20,000 bytes of the prompt, so short files are shown whole and long ones are cut and marked. A PDF, a clip, or a picture sent to a model that takes no pictures is listed by name only. Documents attached in Slack are saved as extracted text on the message, not as files, so they do not travel yet.
+
 These facts still stop or trim a handoff:
 
 - **Tool and membership.** `team.consult` is off, a grant is missing, or the teammate is outside the Pack, group or assignment.

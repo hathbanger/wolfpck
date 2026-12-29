@@ -1,7 +1,7 @@
 // Handoffs store versioned pointers to shared evidence. Resolve them for the
 // actual participants each time the brief is opened or supplied to a worker.
-import { currentTelegramOwner } from './telegram-guest-access.ts'
-import { chainBriefs, wordingDigest } from './lead-brief.ts'
+import { chainBriefs } from './lead-brief.ts'
+import { requestFiles, type RequestFiles } from './request-files.ts'
 import type { Pack } from './store.ts'
 import type { Principal, Row } from './toolkit/contracts.ts'
 import { KitError, scrub } from './toolkit/contracts.ts'
@@ -40,7 +40,7 @@ export type WorkBrief = {
   criteria: string
   attempts: string[]
   evidence: WorkEvidence[]
-  telegramUpload?: { event: string; thread: string; task: string }
+  ownerFiles?: RequestFiles
   attachedReply?: ConsultationReply | null
   contextReply?: ConsultationReply | null
 }
@@ -436,24 +436,6 @@ export function recordWorkReply(p: Pack, t: Row, envelope: Row, event: string) {
     t.id,
   )
 }
-// A direct teammate may read the file on the original request, never the surrounding inbox.
-// Pin the immutable upload metadata (including the file hashes) and recheck the owner binding on use.
-export function telegramRequestUpload(p: Pack, request: string, root: string, member: string) {
-  const row = p.rows(
-    `select u.id event,u.body,u.thread,u.task,c.source,c.repository,c.member from events e
-     join tasks t on t.id=e.task and t.thread=e.thread
-     join active_threads h on h.id=e.thread and h.owner=t.owner
-     join telegram_owner_chats c on c.thread=h.id and c.member=t.owner
-     join events u on u.thread=e.thread and u.task=e.task and u.author='owner' and u.kind='upload'
-       and json_extract(u.body,'$.captionEvent')=e.id and json_type(u.body,'$.telegram')='object'
-     where e.id=? and e.kind='text' and e.author='owner' and t.parent is null and t.root=? and t.owner=?
-       and not expired_task(t.id) and not exists(select 1 from hidden_messages where event in (e.id,u.id))`,
-    request, root, member,
-  )[0]
-  if (!row || !currentTelegramOwner(p, {source:row.source,repository:row.repository,member:row.member})) return
-  return {event:row.event,thread:row.thread,task:row.task,revision:wordingDigest(row.body)}
-}
-
 export function workBrief(
   p: Pack,
   child: string,
@@ -461,9 +443,7 @@ export function workBrief(
   includeReply = false,
 ): WorkBrief | undefined {
   const h = p.rows(
-    `select w.checks,w.reply_checks,w.request,t.root,
-    (select json_extract(n.body,'$.telegramUpload') from events n where n.task=w.child
-      and n.author='system' and n.kind='lead_note' and json_type(n.body,'$.telegramUpload')='object' limit 1) upload,
+    `select w.checks,w.reply_checks,
     attachment.reply_event,attachment.context_event,lead.id leadTask,exists(select 1 from goal_consultations g where g.child=w.child) consulted,w.question,t.criteria,t.owner recipient,lead.owner sender from work_handoffs w
     join tasks t on t.id=w.child join active_threads pair on pair.id=t.thread join tasks lead on lead.id=t.parent
     left join consultation_attachments attachment on attachment.child=w.child where w.child=?`,
@@ -472,13 +452,7 @@ export function workBrief(
   if (!h) return
   const audience = [h.sender, h.recipient, ...(viewer ? [viewer] : [])]
   if (h.consulted && !permitsSharedEvidence(p, audience, ['team.consult'])) return
-  let telegramUpload: WorkBrief['telegramUpload']
-  if (h.consulted && h.upload && !viewer && !includeReply) {
-    const pin = JSON.parse(h.upload)
-    const source = telegramRequestUpload(p,h.request,h.root,h.sender)
-    if (!source || pin.event!==source.event || pin.revision!==source.revision) return
-    telegramUpload = {event:source.event,thread:source.thread,task:source.task}
-  }
+  const ownerFiles = h.consulted && !viewer && !includeReply ? requestFiles(p, child) : undefined
   const attempts = new Set<string>(),
     evidence = new Map<string, WorkEvidence>()
   const checks: Check[] = JSON.parse(h.checks)
@@ -531,7 +505,7 @@ export function workBrief(
   const replies = consultationReplies(p, h.leadTask, [h.reply_event, h.context_event].filter(Boolean), audience)
   return {
     question: h.question,
-    ...(telegramUpload && {telegramUpload}),
+    ...(ownerFiles && (ownerFiles.files.length || ownerFiles.withdrawn) && {ownerFiles}),
     criteria: h.criteria,
     attempts: [...attempts],
     evidence: [...evidence.values()],
@@ -573,7 +547,7 @@ function publicReply(reply: ConsultationReply | null) {
   return reply && { id: reply.id, text: reply.text }
 }
 export function publicBrief(brief: WorkBrief) {
-  const { attachedReply, contextReply, telegramUpload: _privateUpload, ...rest } = brief
+  const { attachedReply, contextReply, ownerFiles: _privateFiles, ...rest } = brief
   return {
     ...rest,
     ...(attachedReply !== undefined && { attachedReply: publicReply(attachedReply) }),

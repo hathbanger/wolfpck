@@ -1,5 +1,6 @@
 import { inheritOutside } from '../outside-content.ts'
 import { recordTaskInbox, taskInboxAccess } from '../task-inbox.ts'
+import { requestFiles } from '../request-files.ts'
 import { workBrief, recordBriefAccess, handoffPrompt } from '../work-handoffs.ts'
 import { recordDirectorySources } from '../teammate-profile.ts'
 import { expiredOutsideDocument, vaultReadable } from '../document-proposals.ts'
@@ -240,6 +241,10 @@ export function trackSources(
       const current = workBrief(p, t.id)
       if (!current || handoffPrompt(current) !== handoffPrompt(briefForPeer))
         throw Error('Handoff evidence changed. Retry to use its current sources.')
+      const shown = briefForPeer.ownerFiles?.files ?? []
+      const held = shown.length ? requestFiles(p, t.id, true).files : []
+      if (shown.some((file) => !held.some(({ event }) => event === file.event)))
+        throw Error('A file on this assignment was withdrawn. Retry to continue without it.')
     }
     if ((grouped || workFollowup) && replies.some((r) => unavailable(r)))
       throw Error('Specialist evidence changed during this turn. Retry to use the available replies.')

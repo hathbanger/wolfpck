@@ -19,7 +19,7 @@ import { connectedMessageIntent,connectedMessageRecipients,connectedRoutineInten
 import { connectedAssignment,connectedMessageResult,connectionTarget,connectionRequest,type ConnectedAssignment } from '../connected-message-contract.ts'
 import { currentTelegramGuestLevel,currentTelegramOwner } from '../telegram-guest-access.ts'
 import { slackChannelTask,slackPairedOwner } from '../slack-channel.ts'
-import { currentSlackOwnerDM } from '../slack-dm.ts'
+import { currentSlackOwnerChat } from '../slack-dm.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
 import { extensionEnabledFor,extensionPrincipal,extensionTool,ownerExtensionFacts } from '../extensions/registry.ts'
 import type { ConnectorScope,ToolContext } from '../extensions/api.ts'
@@ -197,11 +197,6 @@ export function delegatedConnection(p: Pack, task:string, thread:string): Connec
   return row && connectedAssignment.parse(JSON.parse(row.value))
 }
 
-function connectedSlackOwner(p:Pack,thread:string,origin:string,body:Row) {
-  const slack = p.rows('select team,home from slack_conversations where thread=?',thread)[0]
-  return !slack || body.slackOwnerDM===1 && currentSlackOwnerDM(p,{team:slack.team,home:slack.home,origin,key:body.requestKey ?? origin})
-}
-
 function connectedChannelRequest(p:Pack,task:string,thread:string) {
   const event = p.rows(`select e.id,e.body,t.input,t.root,a.name from tasks t
     join events e on e.task=t.id and e.thread=t.thread and e.author='system' and e.kind='text'
@@ -245,7 +240,7 @@ function contextualConnectedLink(p:Pack, task:string, thread:string, origin:stri
     union all select 1 from expired_context where context=json_extract(?,'$.segment')`,reply.id,reply.id,reply.body).length) return
   if (p.rows('select 1 from slack_conversations where thread=?',thread).length) {
     const source = p.rows("select id,body from events where task=? and thread=? and author='owner' and kind='text' order by rowid limit 1",reply.task,thread)[0]
-    if (!source || !connectedSlackOwner(p,thread,source.id,JSON.parse(source.body))) return
+    if (!source || !currentSlackOwnerChat(p,thread,source.id,JSON.parse(source.body))) return
   }
   const telegram = telegramTaskScope(p,reply.root)
   if (telegram && !currentTelegramOwner(p,telegram)) return
@@ -265,7 +260,7 @@ function connectedOwnerRequest(p: Pack, task:string, thread:string, chief:boolea
     order by e.rowid limit 1`,task,thread)[0]
   if (!owner) return connectedChannelRequest(p,task,thread)
   const body = JSON.parse(owner.body)
-  if (!connectedSlackOwner(p,thread,owner.id,body)) return
+  if (!currentSlackOwnerChat(p,thread,owner.id,body)) return
   if (body.connectedScheduleOwner===true || body.text!==owner.input || !(body.connectedOwner===true || chief && typeof body.requestKey==='string' || telegramOwner)) return
   const intent = connectedMessageIntent(owner.input,owner.name)
   if (!intent || chief && 'contextualLink' in intent) return
@@ -277,7 +272,7 @@ function scheduledConnection(p: Pack, task:string) {
   const source = routineHandoffOrigin(p,task,'connections.send')
   if (!source || p.rows('select 1 from chat_routine_controls where routine=? and paused_next is not null',source.routine).length) return
   const body = JSON.parse(source.ownerBody)
-  if (!connectedSlackOwner(p,source.thread,source.origin,body)) return
+  if (!currentSlackOwnerChat(p,source.thread,source.origin,body)) return
   const scheduled = body.connectedScheduleOwner === true ? connectedScheduleIntent(source.original,source.ownerName) : undefined
   const intent = body.connectedRoutineEditor === true && source.original.endsWith('\n\n'+source.instruction)
     ? connectedRoutineIntent(source.instruction,source.ownerName)
