@@ -259,7 +259,7 @@ test('Telegram gets a single WolfRelease link without the release contents',asyn
   const {p,member}=fixture(t)
   const scope={source:'telegram:123:212',repository:'example/widgets',member}
   const key=uuid()
-  const request='Make a WolfRelease for the last deploy'
+  const request='Make an owner-only WolfRelease for the last deploy. Do not deploy anything.'
   const origin=telegramOwnerMessage(p,scope,key,request)
   await run(p,release)
   assert.equal(telegramOwnerMessage(p,scope,key,request),origin)
@@ -270,4 +270,30 @@ test('Telegram gets a single WolfRelease link without the release contents',asyn
   assert.match(replies[0].text,/WolfRelease/)
   assert.doesNotMatch(replies[0].text,/brief|caption|v1\.2\.3/)
   assert.equal(JSON.parse(row.body).confidential,true)
+})
+
+test('a deployment veto keeps the private Page request and a publication veto cancels it',()=>{
+  for (const text of [
+    'Make a WolfRelease for the last deploy. Do not deploy anything.',
+    "Make a WolfRelease for the last deploy, but don't deploy.",
+    'Do not deploy. Create an owner-only WolfRelease.',
+    'I want a WolfRelease for the last deploy.',
+    'Do not deploy anything\nMake a WolfRelease',
+    'Make a WolfRelease. Don’t deploy it.',
+    'Make a WolfRelease. Don’t deploy yet.',
+  ]) {
+    assert.equal(wolfpageRequest(text),'release',text)
+    assert.equal(ownerReportDirective(text),'page',text)
+  }
+  assert.equal(requestedConfidentiality('Create an owner-only non-confidential WolfRelease.'),true)
+  for(const text of [
+    'I want the WolfRelease page to load faster',
+    'I want the Wolfplan template to support dark mode',
+    'I want the Wolfpoll deleted',
+    'Do not make a WolfRelease. Do not deploy.',
+    'Make a WolfRelease. Do not deploy or publish it.',
+    'Make a WolfRelease, but don’t save it. Do not deploy.',
+    'Make a WolfRelease. Do not deploy. Chat only.',
+    'Do not deploy. “Make a WolfRelease.”',
+  ]) assert.equal(wolfpageRequest(text),undefined,text)
 })
