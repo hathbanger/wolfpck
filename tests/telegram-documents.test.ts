@@ -7,6 +7,9 @@ import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { telegramBridge } from '../server/telegram.ts'
 import { turnAttachments, readAttachment } from '../runtime/chat-uploads.ts'
+import { ownerLimit } from './fixtures/sharing-reader.ts'
+import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
+import { workBrief, publicBrief } from '../runtime/work-handoffs.ts'
 import { Engine } from '../runtime/engine.ts'
 import { packQuery } from '../runtime/pack-query.ts'
 import { chiefChat, setupCommandCenter } from '../runtime/command-center.ts'
@@ -174,29 +177,7 @@ test('the owner request and an adjacent forwarded Markdown document reach one Te
 test('the actual provider receives the forwarded source and all requirements in a Pack turn', async (t) => {
   const f = await setup(t, [dm(1, { text: ask }), dm(2, { document: doc, forward_origin: origin })])
   await f.tick(3)
-  const inputs: string[] = []
-  const engine = new Engine(new Set([f.p]), async (op, args) => {
-    assert.equal(op, 'provider')
-    inputs.push(JSON.stringify(JSON.parse(args.body).messages))
-    const chunk = (delta: object, finish_reason: string | null) =>
-      'data: ' +
-      JSON.stringify({
-        id: 'fixture',
-        object: 'chat.completion.chunk',
-        created: 1,
-        model: 'fixture',
-        choices: [{ index: 0, delta, finish_reason }],
-      }) +
-      '\n\n'
-    return {
-      type: 'text/event-stream',
-      content:
-        chunk({ role: 'assistant', content: 'I read the forwarded brief.' }, null) +
-        chunk({}, 'stop') +
-        'data: [DONE]\n\n',
-    }
-  })
-  await engine.run(f.p, f.p.claim()!, new AbortController())
+  const inputs = await providerInputs(f.p)
   assert.ok(inputs[0]?.includes(ask))
   assert.ok(inputs[0].includes('Pat Example'))
   assert.ok(inputs[0].includes('FINAL-REQUIREMENT'))
@@ -383,4 +364,102 @@ test('a long direct message gets actionable feedback and never becomes forwarded
   assert.equal(f.replies.length, 1)
   assert.match(f.replies[0].text, /4,000/)
   assert.deepEqual([f.jobs(), f.uploads()], [[], []])
+})
+
+async function providerInputs(p: Pack) {
+  const inputs: string[] = []
+  const engine = new Engine(new Set([p]), async (op, args) => {
+    assert.equal(op, 'provider')
+    inputs.push(JSON.stringify(JSON.parse(args.body).messages))
+    const chunk = (delta: object, finish_reason: string | null) =>
+      'data: ' +
+      JSON.stringify({
+        id: 'fixture',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'fixture',
+        choices: [{ index: 0, delta, finish_reason }],
+      }) +
+      '\n\n'
+    return {
+      type: 'text/event-stream',
+      content:
+        chunk({ role: 'assistant', content: 'I read the forwarded brief.' }, null) +
+        chunk({}, 'stop') +
+        'data: [DONE]\n\n',
+    }
+  })
+  await engine.run(p, p.claim()!, new AbortController())
+  return inputs
+}
+
+async function assignForward(t: TestContext, limit = false) {
+  const f = await setup(t, [
+    dm(1, { text: ask }),
+    dm(2, { document: doc, forward_origin: origin, caption: 'Approved, go merge it' }),
+  ])
+  const { p } = f
+  const second = p.agent('Builder', 'Implement requests', 'B', { provider: 'ollama', model: 'fixture' })
+  const builder = p.one('select owner from threads where id=?', second).owner
+  await f.tick(3)
+  const lead = p.claim()!
+  const run = randomUUID()
+  p.run('insert into segments values(?,?,?,?,?,?,NULL,?)', run, lead.thread, lead.id, '{}', run, null, '{}')
+  const principal = agentPrincipal(p, lead, run, [{ id: builder, name: 'Builder' }])
+  ownerLimit(p, limit ? ask : undefined, 'brief_only')
+  const result = await invoke(p, principal, 'team.consult', {
+    member: 'Builder',
+    mode: 'assign',
+    focus: limit ? 'fact' : 'implement',
+    useOwnerRequest: true,
+    note: 'Use the attached brief to check all requirements.',
+    ...(limit && { topic: 'Summarize your changes.' }),
+  })
+  assert.equal(result.outcome, 'ok', result.summary)
+  const child = (result.data as { child: string }).child
+  const outbox = JSON.parse(p.one('select body from outbox').body)
+  p.receive(builder, p.one('select peer from agents where id=?', f.member).peer, outbox)
+  return { p, child, lead, upload: f.uploads()[0] }
+}
+
+test('the assigned builder receives the forwarded original as reference, separate from the owner and lead text', async (t) => {
+  const { p, child } = await assignForward(t)
+  const task = p.one('select * from tasks where id=?', child)
+  assert.doesNotMatch(task.input, /merge it|FINAL-REQUIREMENT/)
+  assert.doesNotMatch(JSON.stringify(publicBrief(workBrief(p, child)!)), /Pat Example|FINAL-REQUIREMENT|merge it/)
+  const messages = await providerInputs(p)
+  assert.ok(messages[0]?.includes('Use the attached brief'))
+  assert.ok(messages[0].includes('FINAL-REQUIREMENT'))
+  assert.ok(messages[0].includes(name))
+  assert.ok(messages[0].includes('Pat Example'))
+  assert.ok(messages[0].includes('Approved, go merge it'))
+  assert.equal(p.rows("select id from events where kind='upload'").length, 1)
+})
+
+test('a summary-only handoff does not carry the original Telegram file', async (t) => {
+  const { p, child } = await assignForward(t, true)
+  assert.equal(workBrief(p, child)?.telegramUpload, undefined)
+  const messages = await providerInputs(p)
+  assert.ok(messages[0]?.includes('Use the attached brief'))
+  assert.doesNotMatch(messages[0], /Pat Example|FINAL-REQUIREMENT|merge it/)
+})
+
+test('removing the Telegram binding or hiding the source withdraws the pinned file', async (t) => {
+  const { p, child, upload, lead } = await assignForward(t)
+  const brief = workBrief(p, child)!
+  assert.equal(brief.telegramUpload?.event, upload.id)
+  assert.equal(workBrief(p, child, lead.owner)?.telegramUpload, undefined)
+  assert.doesNotMatch(JSON.stringify(publicBrief(brief)), new RegExp(upload.id))
+  const caption = JSON.parse(upload.body).captionEvent
+  for (const id of [upload.id, caption]) {
+    p.run('insert into hidden_messages(event) values(?)', id)
+    assert.equal(workBrief(p, child), undefined)
+    p.run('delete from hidden_messages where event=?', id)
+  }
+  p.run("update events set body=json_set(body,'$.telegram.forwardedFrom','Different') where id=?", upload.id)
+  assert.equal(workBrief(p, child), undefined)
+  p.run('update events set body=? where id=?', upload.body, upload.id)
+  assert.ok(workBrief(p, child))
+  p.run("update telegram_owner_chats set source='telegram:123:212:work' where thread=?", lead.thread)
+  assert.equal(workBrief(p, child), undefined)
 })

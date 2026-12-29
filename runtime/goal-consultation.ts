@@ -14,7 +14,7 @@ import { carriedWords, jobWords, type CarriedWords, type JobWords } from './hand
 import { sharingDenial } from './watering-refusals.ts'
 import { envelopeTextLimit } from './pack-envelope.ts'
 import { assignableTools } from './extensions/registry.ts'
-import { consultationReplies, implementationIssue, recommendationIssue, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
+import { consultationReplies, implementationIssue, recommendationIssue, permitsSharedEvidence, sentryHandoffIssue, telegramRequestUpload, workBrief } from './work-handoffs.ts'
 import { coordinationResources, mayPublishCoordination } from './job-coordination.ts'
 import { swarmCriteria } from './swarm-state.ts'
 import { withoutHowlBackground } from './howl-background.ts'
@@ -1077,7 +1077,15 @@ export function prepareConsultation(
       } else if (confidential && !chainBriefs(p, String(prior.child)).some((one) => one.confidential)) update = true
     }
     if (update) notices.push(member.name + ' already has this assignment, so your new wording was sent to them there.')
+    // Only an assignment of the owner's request carries its source file. Do not copy it into
+    // wording that authorization checks could treat as instructions, or forward it another hop.
+    const source = ownerChat && c.telegramOwnerRepository && !c.telegramGuestLevel && !briefOnly &&
+      !withheld && plain && !replyId && !spec.reviewTarget && (focus==='implement' || spec.useOwnerRequest) &&
+      words.some(word => word.ours && word.id===task.request) &&
+      mayPublishCoordination(p,c,[task.owner,member.id])
+      ? telegramRequestUpload(p,task.request,task.root,task.owner) : undefined
     return {
+      telegramUpload: source && {event:source.event,revision:source.revision},
       fingerprint: assignmentKey,
       prior,
       update,
@@ -1290,6 +1298,7 @@ export function consultTeammate(
         member,
         note,
         owner,
+        telegramUpload,
         missing,
         lookOnly,
         said,
@@ -1334,7 +1343,7 @@ export function consultTeammate(
           return { child, thread, capacity: { member: route.member, reason: route.reason, availability: route.availability, reused,
             ...(shortage && { shortage }) } }
         }
-        const brief = { note, said, ...(missing && { missing }), ...(lookOnly && { lookOnly }), ...(confidential && { confidential }) }
+        const brief = { note, said, ...(telegramUpload && {telegramUpload}), ...(missing && { missing }), ...(lookOnly && { lookOnly }), ...(confidential && { confidential }) }
         if (prior && update) {
           const had = carriedOwnerWords(p, String(prior.child))
           const more = owner.filter(({ text }) => !had.includes(text))
@@ -1418,7 +1427,7 @@ export function consultTeammate(
           )
         p.run('insert into goal_consultations values(?,?)', child, invocation)
         // Stored apart from the child's input, which scope, intent and quoting checks read.
-        if (note || owner.length || missing || lookOnly || confidential) p.event(p.one('select thread from tasks where id=?', child).thread, child, 'system', 'lead_note', { ...brief, ...(owner.length && { owner }) })
+        if (note || telegramUpload || owner.length || missing || lookOnly || confidential) p.event(p.one('select thread from tasks where id=?', child).thread, child, 'system', 'lead_note', { ...brief, ...(owner.length && { owner }) })
         p.run('insert into swarm_workers(root,task,member) select root,?,? from swarm_sessions where lead=?',child,member,task.id)
         if (workerScope) p.event(p.one('select thread from tasks where id=?',child).thread,child,'system','chief_worker_scope',
           {assignment:task.root,...workerScope})
