@@ -332,3 +332,55 @@ test('old, nonadjacent or unrelated reply material cannot attach to another requ
     [f.jobs()[1].id, f.jobs()[4].id],
   )
 })
+
+test('captioned unsupported media never sends the caption alone to the agent', async (t) => {
+  const video = { file_id: 'invalid-video' }
+  const f = await setup(t, [
+    dm(1, { video, caption: 'Inspect the second frame' }),
+    dm(2, { text: ask }),
+    dm(3, { video, caption: 'Ship this now', forward_origin: origin }),
+  ])
+  await f.tick(6)
+  assert.equal(f.replies.length, 2)
+  assert.deepEqual(f.reactions, [2])
+  assert.deepEqual([f.jobs(), f.downloads], [[], []])
+  assert.match(f.replies[1].text, /request/)
+})
+
+test('the last characters of a full-length forwarded message reach the agent as a quote', async (t) => {
+  const quote = 'q'.repeat(4090) + 'FINISH'
+  const f = await setup(t, [dm(1, { text: ask }), dm(2, { text: quote, forward_origin: origin })])
+  await f.tick(5)
+  assert.deepEqual(f.reactions, [1, 2])
+  assert.equal(f.jobs().length, 1)
+  const [job] = f.jobs()
+  assert.equal(job.input, ask)
+  assert.ok(turnAttachments(f.p, job.thread, job.id).context.includes(quote))
+})
+
+test('a forwarded photo lands on the preceding request even if the owner replied to an earlier message', async (t) => {
+  const photo = [{ file_id: 'photo-id', width: 200, height: 200 }]
+  const f = await setup(t, [
+    dm(4, { text: ask, reply_to_message: { message_id: 1 } }),
+    dm(5, { photo, caption: 'See the example', forward_origin: origin }),
+  ])
+  f.response.path = 'photos/file_4.png'
+  f.response.data = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+  await f.tick(5)
+  assert.deepEqual(f.downloads, ['photo-id'])
+  assert.equal(f.jobs().length, 1)
+  const [job] = f.jobs()
+  assert.equal(job.input, ask)
+  const preview = turnAttachments(f.p, job.thread, job.id)
+  assert.equal(preview.images.length, 1)
+  assert.match(preview.context, /See the example/)
+  assert.match(preview.context, /Pat Example/)
+})
+
+test('a long direct message gets actionable feedback and never becomes forwarded text', async (t) => {
+  const f = await setup(t, [dm(1, { text: 'n'.repeat(4051) })])
+  await f.tick(4)
+  assert.equal(f.replies.length, 1)
+  assert.match(f.replies[0].text, /4,000/)
+  assert.deepEqual([f.jobs(), f.uploads()], [[], []])
+})

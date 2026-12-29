@@ -44,7 +44,8 @@ export function telegramUpdate(value: unknown): Update | undefined {
     reply_to_message: z.unknown().optional(),
     from: z.object({ id: z.number().int().safe().positive(), is_bot: z.literal(false), username: z.unknown().optional() }),
     chat: z.object({ id: z.number().int().safe().positive(), type: z.literal('private') }),
-    text: z.string().trim().min(1).max(4000).optional(),
+    // A Telegram forward can contain 4096 characters, each up to two UTF-16 code units.
+    text: z.string().trim().min(1).max(8192).optional(),
     caption: z.string().trim().max(4000).optional(),
     photo: z.array(photoSize).max(20).optional(),
     sender_chat: z.never().optional(),
@@ -151,7 +152,8 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
           } else if (received && (!dm.text.startsWith('/') || dm.material)) {
             const owner = pinned && (config.pack===commandCenterPack || config.owner?.user===dm.user)
             // Only a plain request and standalone material can complement one another.
-            const part = !owner || dm.photo!==undefined ? undefined
+            const tooLong = dm.text.length>4000
+            const part = !owner || tooLong || (dm.photo!==undefined && !dm.material) ? undefined
               : dm.material ? (!dm.text ? 'material' : undefined)
               : dm.text && !ownerAnswer.test(dm.text) ? 'request' : undefined
             const previous = owner && db.prepare('delete from telegram_pending_request where scope=? returning *').get(scope)
@@ -162,7 +164,8 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
               sent>=Number(previous.sent) && sent-Number(previous.sent)<=pairWindowMs &&
               dm.message_id===Number(previous.message)+1 && (!dm.reply_to || dm.reply_to===previous.message)
             const turnId = paired && previous ? Number(previous.update_id) : id
-            const problem = dm.material && !owner ? 'This chat cannot receive forwarded files. Please send your question as text.'
+            const problem = tooLong ? 'Please split your request into messages of up to 4,000 characters.'
+              : dm.material && !owner ? 'This chat cannot receive forwarded files. Please send your question as text.'
               : dm.material?.problem || (dm.photo!==undefined && !acceptsPhotos || !dm.text && !dm.material ? unsupportedFile : undefined)
             const question = problem ? '' : dm.text || reviewTelegramFile
             if (!paired) {
@@ -176,8 +179,8 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
             }
             if (!problem) {
               if (dm.material) db.prepare('insert into telegram_material values(?,?,?)').run(scope,turnId,JSON.stringify(dm.material))
-              if (dm.photo!==undefined) db.prepare('insert into telegram_photos values(?,?,?)').run(scope,id,dm.photo)
-              if (part && !paired && !dm.reply_to)
+              if (dm.photo!==undefined) db.prepare('insert into telegram_photos values(?,?,?)').run(scope,turnId,dm.photo)
+              if (part && !paired && (!dm.reply_to || part==='request'))
                 db.prepare('insert into telegram_pending_request values(?,?,?,?,?,?,?)').run(scope,id,dm.message_id,dm.user,sent,now+pairWindowMs,part)
               if (config.pack!==commandCenterPack && dm.user!==ownerUser)
                 recordTelegramConversationMessage(db,baseScope,dm.user,dm.message_id,'incoming',dm.text,dm.at??now)
@@ -544,7 +547,7 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
           throw error
         }
       } else if (turn.photo!=null && (!turn.photo || turn.attempts>=3)) {
-        return rejectFile('I received your request. Please resend the photo as a JPEG or PNG under 5 MB so I can read it.')
+        return rejectFile('I received your request. Resend your request with the photo as a JPEG or PNG under 5 MB so I can read it.')
       } else if (turn.material && (level || turn.attempts>=3)) {
         return rejectFile(level ? unsupportedFile : downloadFailed)
       } else {
