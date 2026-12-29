@@ -59,7 +59,7 @@ export type HowlItem = DeckItem & { pack: string; packName: string }
 type Stored = { lead: Story | null; stories: Story[]; trouble: Story[]; words: Record<string, Words> }
 type Words = { headline: string; story: string; act?: boolean }
 type Next = keyof typeof orders
-type Story = Words & { id: string; facts: HowlFact[]; next: Next[] }
+type Story = Words & { id: string; facts: HowlFact[]; next: Next[]; subject?: string }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 20)
 const clip = (value: string, limit: number) =>
@@ -256,6 +256,7 @@ const words = (limit: number) =>
     .transform((value) => clip(value, limit))
 const storySchema = z.object({
   headline: words(140),
+  subject: z.string().default('').catch(''),
   story: z.string().default(''),
   facts: z.array(z.string()),
   next: z.array(z.string()).default([]).catch([]),
@@ -293,10 +294,11 @@ const system = [
   'lead: the single most important development, at most 11 words in the headline and 3 sentences in the story. Prefer finished outcomes that matter over routine changes. null only when there are no merged or result facts.',
   'stories: other good or notable news, up to 4 per Pack, grouping related facts into one story. trouble: up to 5 real problems, from stopped and result facts only. Never repeat the same facts in two stories.',
   'facts: the exact ids each story rests on. Every story needs at least one.',
+  'subject: the words in the headline that name who or what the story is about, such as a Pack, an agent or the thing that changed, copied from the headline letter for letter. Start headlines with it when that reads naturally.',
   'next: zero to two follow-ups the owner would really press, best first, from: "finish" (work that is close but not done), "check" (finished work nobody has tried for real), "fix" (something broken), "explain" (important but hard to follow). Offer “check” only for something a person can open and use themselves, never for rules, approvals, hand-offs or error messages between agents. Offer “finish” or “fix” only when an agent can take the next step now: not when the owner paused it, when it is waiting for a review, a check or someone already working on it, or when another fact shows it is already fixed. Use an empty list for work that is simply done.',
   'words: one entry for every question fact and money fact. For a question, the headline is the decision itself as a short plain question, and the story says what it affects and why it matters. For money, the headline is what is being wasted or could improve, and the story says it in ordinary words. Set "act" to false when a money fact recommends changing nothing, or only waiting for more evidence, or says the records are too incomplete to choose a change.',
   'major: true only when the lead is big enough to interrupt someone at dinner: something shipped, broke badly, or unblocked a long-awaited goal. Routine merges are not major.',
-  'Put one JSON object inside the answer string, shaped exactly like {"major":false,"lead":{"headline":"","story":"","facts":["merged:owner/repo#1"],"next":["check"]},"stories":[{"headline":"","story":"","facts":[""],"next":[]}],"trouble":[{"headline":"","story":"","facts":[""],"next":["fix"]}],"words":[{"fact":"question:id","headline":"","story":"","act":true}]}. Return empty notes, sources and next in the outer object.',
+  'Put one JSON object inside the answer string, shaped exactly like {"major":false,"lead":{"headline":"","subject":"","story":"","facts":["merged:owner/repo#1"],"next":["check"]},"stories":[{"headline":"","subject":"","story":"","facts":[""],"next":[]}],"trouble":[{"headline":"","subject":"","story":"","facts":[""],"next":["fix"]}],"words":[{"fact":"question:id","headline":"","story":"","act":true}]}. Return empty notes, sources and next in the outer object.',
 ].join('\n')
 
 type Draft = z.infer<typeof editionSchema>
@@ -335,6 +337,12 @@ export const howlWriter =
     return editionSchema.parse(JSON.parse(answer))
   }
 
+/** The first of these names that the headline really contains, so the page can set it apart. */
+function named(headline: string, names: (string | undefined)[]) {
+  const subject = names.find((name) => name && name.length < headline.length && headline.includes(name))
+  return subject ? { subject } : {}
+}
+
 function checkedStories(draft: Draft, facts: HowlFact[]): Stored {
   const known = new Map(facts.map((fact) => [fact.id, fact]))
   const used = new Set<string>()
@@ -354,6 +362,7 @@ function checkedStories(draft: Draft, facts: HowlFact[]): Stored {
             .join('\n'),
         ),
         headline: line(raw.headline, 140),
+        ...named(line(raw.headline, 140), [raw.subject?.trim()]),
         story: line(raw.story, 500),
         facts: support,
         next: [...new Set(raw.next)].filter((name): name is Next => Object.hasOwn(orders, name)).slice(0, 2),
@@ -850,6 +859,11 @@ function storyView(story: Story, limit = 4) {
   return {
     id: story.id,
     headline: story.headline,
+    // Editions written before stories named their subject fall back to the Pack or agent the facts are about.
+    ...named(story.headline, [
+      story.subject,
+      ...story.facts.flatMap((fact) => [fact.packName, fact.agent]).sort((a, b) => (b?.length ?? 0) - (a?.length ?? 0)),
+    ]),
     story: story.story,
     pack: story.facts[0].pack,
     packName: story.facts[0].packName,

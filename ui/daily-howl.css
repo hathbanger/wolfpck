@@ -116,6 +116,15 @@
 .howl-trouble article { break-inside: avoid; padding-bottom: 20px; }
 .howl :is(.howl-trouble, .howl-packs) h3 { font-size: 16px; font-weight: 700; line-height: 1.3; }
 .howl :is(.howl-trouble, .howl-packs) p { color: var(--howl-soft); }
+.howl [data-hue] { --howl-hue: color-mix(in oklab, var(--howl-tint) 74%, var(--ink)); }
+.howl [data-hue='0'] { --howl-tint: #2f6fe0; }
+.howl [data-hue='1'] { --howl-tint: #17965a; }
+.howl [data-hue='2'] { --howl-tint: #8a4be0; }
+.howl [data-hue='3'] { --howl-tint: #d83a5e; }
+.howl [data-hue='4'] { --howl-tint: #c7830d; }
+.howl [data-hue='5'] { --howl-tint: #0e97a6; }
+.howl-headline > .pack-symbol-tinted { display: inline-block; vertical-align: -3px; margin-right: 8px; }
+.howl-subject { color: var(--howl-hue); }
 .howl-packs { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 30px 36px; }
 .howl-packs h2 button { display: flex; align-items: center; gap: 9px; border: 0; background: none; color: inherit; padding: 0; text-align: left; }
 .howl-packs h2 button:hover { text-decoration: underline; text-underline-offset: 4px; }

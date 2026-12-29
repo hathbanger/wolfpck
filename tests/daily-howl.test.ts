@@ -887,3 +887,21 @@ test('a card that stopped on a pull request says when it has merged since', asyn
   assert.equal(result().state, 'stuck', 'a merge alone does not prove the job is finished')
   assert.equal(result().result.match(/since this reply/g)?.length, 1)
 })
+
+test('a headline names its subject only with words it really contains', async (t) => {
+  const f = fixture(t)
+  const facts = ['The shop is broken.', 'The till is broken.', 'The door is broken.'].map(
+    (reply, index) => `result:${f.finish(`Check ${index}.`, reply)}`,
+  )
+  const trouble = [
+    { ...story([facts[0]], 'The shop checkout still times out'), subject: 'The shop checkout' },
+    { ...story([facts[1]], 'Acme’s till is still unverified'), subject: 'The warehouse' },
+    { ...story([facts[2]], 'The door stays shut'), subject: 'The door stays shut' },
+  ]
+  await new DailyHowl(writer(() => ({ trouble }))).refresh(f.center, f.packs, () => [])
+  const view = dailyHowlView(f.center, f.packs, await f.items(), [])
+  assert.deepEqual(
+    view.trouble.map((item) => item.subject),
+    ['The shop checkout', 'Acme', undefined],
+  )
+})

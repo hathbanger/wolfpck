@@ -23,6 +23,36 @@ const dollars = (value: number) =>
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 const openLink = (url: string) => void api.command('openEvidenceLink', { url }).catch(() => undefined)
 
+const hues = 6
+/** Each Pack keeps one colour across the page, so a headline's icon and subject say whose story it is. */
+function packHue(packs: Card[], id: string) {
+  const at = packs.findIndex((pack) => pack.id === id)
+  if (at >= 0) return at % hues
+  let hash = 0
+  for (const character of id) hash = (Math.imul(hash, 31) + character.charCodeAt(0)) >>> 0
+  return hash % hues
+}
+
+function Headline({ story, packs, icon = false }: { story: StoryView; packs: Card[]; icon?: boolean }) {
+  const at = story.subject ? story.headline.indexOf(story.subject) : -1
+  return (
+    <h3 className="howl-headline" data-hue={packHue(packs, story.pack)}>
+      {icon && <PackIcon name={packs.find((pack) => pack.id === story.pack)?.icon} size={20} color="var(--howl-hue)" />}
+      <span>
+        {at < 0 ? (
+          story.headline
+        ) : (
+          <>
+            {story.headline.slice(0, at)}
+            <span className="howl-subject">{story.subject}</span>
+            {story.headline.slice(at + story.subject!.length)}
+          </>
+        )}
+      </span>
+    </h3>
+  )
+}
+
 function Failure({ desk, id }: { desk: Desk; id: string }) {
   return desk.failed?.id === id ? (
     <p className="howl-failed" role="alert">
@@ -585,7 +615,7 @@ function Money({ view, desk, openChat }: { view: DailyHowlView; desk: Desk; open
   )
 }
 
-function BackIssues({ desk }: { desk: Desk }) {
+function BackIssues({ desk, packs }: { desk: Desk; packs: Card[] }) {
   const [stories, setStories] = useState<DailyHowlArchive>()
   const [error, setError] = useState('')
   const [find, setFind] = useState('')
@@ -636,7 +666,7 @@ function BackIssues({ desk }: { desk: Desk }) {
           <div>
             {list.map((story) => (
               <article key={story.id + story.at}>
-                <h3>{story.headline}</h3>
+                <Headline story={story} packs={packs} icon />
                 <p>{story.story}</p>
                 <p>
                   {story.packName}, {clock(story.at)}
@@ -755,7 +785,7 @@ export function DailyHowl({
       {page === 'tracker' ? (
         <Tracker actions={view.actions} desk={desk} openChat={openChat} />
       ) : page === 'back' ? (
-        <BackIssues desk={desk} />
+        <BackIssues desk={desk} packs={packs} />
       ) : page === 'money' ? (
         <Money view={view} desk={desk} openChat={openChat} />
       ) : (
@@ -785,7 +815,7 @@ export function DailyHowl({
                   <div>
                     {view.trouble.map((story) => (
                       <article key={story.id}>
-                        <h3>{story.headline}</h3>
+                        <Headline story={story} packs={packs} icon />
                         <p>{story.story}</p>
                         <Next story={story} desk={desk} />
                       </article>
@@ -898,10 +928,10 @@ export function DailyHowl({
           </div>
           <section className="howl-packs" aria-label="Packs">
             {sections.map(({ pack, stories, merged }) => (
-              <article key={pack.id} data-busy={stories.length > 2 || undefined}>
+              <article key={pack.id} data-busy={stories.length > 2 || undefined} data-hue={packHue(packs, pack.id)}>
                 <h2>
                   <button type="button" aria-label={pack.name} onClick={() => openPack(pack.id)}>
-                    <PackIcon name={pack.icon ?? undefined} size={26} />
+                    <PackIcon name={pack.icon ?? undefined} size={26} color="var(--howl-hue)" />
                     {pack.name}
                   </button>
                 </h2>
@@ -912,7 +942,7 @@ export function DailyHowl({
                 </p>
                 {stories.map((story) => (
                   <div key={story.id}>
-                    <h3>{story.headline}</h3>
+                    <Headline story={story} packs={packs} />
                     <p>{story.story}</p>
                     <Next story={story} desk={desk} />
                   </div>
@@ -939,7 +969,7 @@ export function DailyHowl({
                 <h2>Workshop</h2>
                 {other.map((story) => (
                   <div key={story.id}>
-                    <h3>{story.headline}</h3>
+                    <Headline story={story} packs={packs} />
                     <p>{story.story}</p>
                     <Next story={story} desk={desk} />
                   </div>
