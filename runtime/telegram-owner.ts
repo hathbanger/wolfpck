@@ -1,6 +1,6 @@
 import { answerable } from './answerable.ts'
 import type { TelegramGuestLevel } from './telegram-guest-access.ts'
-import { attachConnectorImage, type ConnectorImage } from './chat-uploads.ts'
+import { attachConnectorImage, attachTelegramUpload, type TelegramUpload, type ConnectorImage } from './chat-uploads.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { trackConversationWork } from './conversation-work.ts'
@@ -48,7 +48,8 @@ export function telegramOwnerRepository(p: Pack, root: string): string | undefin
   return telegramTaskScope(p,root)?.repository
 }
 
-export function telegramOwnerMessage(p: Pack, scope: Scope, key: string, text: string, image?: ConnectorImage, connectedReply?:string) {
+export function telegramOwnerMessage(p: Pack, scope: Scope, key: string, text: string, image?: ConnectorImage, connectedReply?:string, upload?: TelegramUpload) {
+  if (upload && (scope.level || image)) throw Error('Send one attachment from the private owner chat.')
   return p.tx(()=>{
     const {member,repository} = scope
     const home = p.one(`select h.binding from threads h join app_threads a on a.id=h.id where h.owner=? and h.peer is null
@@ -67,7 +68,7 @@ export function telegramOwnerMessage(p: Pack, scope: Scope, key: string, text: s
       if (previous.thread!==thread) throw Error('This request belongs to a different conversation.')
       return String(previous.id)
     }
-    if (!scope.level && ownerIntent(p,text)) {
+    if (!scope.level && !upload && ownerIntent(p,text)) {
       const started = startOwnerIntent(p,{thread,key,text,surface:'connector'})!
       p.run('insert into commands values(?,?)',key,started.task)
       return started.origin
@@ -79,6 +80,7 @@ export function telegramOwnerMessage(p: Pack, scope: Scope, key: string, text: s
     const origin = p.event(thread,task,'owner','text',{text,requestKey:key,...(connectedReply && {connectedReply})})
     p.run('insert into commands values(?,?)',key,task)
     if (image) attachConnectorImage(p,thread,task,origin,image)
+    if (upload) attachTelegramUpload(p,thread,task,origin,upload)
     trackConversationWork(p,thread,task,text,origin)
     return origin
   })

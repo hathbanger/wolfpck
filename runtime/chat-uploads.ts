@@ -153,6 +153,24 @@ export function attachConnectorImage(p: Pack, thread: string, task: string, capt
   return attachConnectorImages(p,thread,task,captionEvent,[image])
 }
 
+// Telegram documents and quoted messages stay separate from the owner's instructions.
+export const telegramUploadInput = z.strictObject({
+  files: z.array(z.strictObject({
+    name: z.string().min(1).max(160),
+    bytes: z.base64().min(4).max(Math.ceil(uploadLimits.each / 3) * 4),
+  })).min(1).max(2),
+  forwardedFrom: z.string().min(1).max(160).optional(),
+})
+export type TelegramUpload = z.infer<typeof telegramUploadInput>
+
+export function attachTelegramUpload(p: Pack, thread: string, task: string, captionEvent: string, upload: TelegramUpload) {
+  const files = parseChatFiles(upload.files).map(({raw,...file})=>{
+    p.run('insert or ignore into chat_file_bytes values(?,?)',file.hash,raw)
+    return file
+  })
+  return p.event(thread,task,'owner','upload',{captionEvent,files,telegram:{forwardedFrom:upload.forwardedFrom}})
+}
+
 export type ChatImage = { type: 'image'; mimeType: string; data: string }
 
 export function turnAttachments(p: Pack, thread: string, task: string) {
@@ -160,14 +178,18 @@ export function turnAttachments(p: Pack, thread: string, task: string) {
   const files = []
   const rows = p.rows("select id,body from events where thread=? and task=? and kind='upload' and author='owner' order by rowid", thread, task)
   for (const row of rows) {
-    for (const file of JSON.parse(row.body).files) {
+    const {files:attached,telegram} = JSON.parse(row.body)
+    // The bridge accepts one document plus an optional forwarded caption.
+    const limit = telegram ? 16_000 : 1500
+    const origin = telegram?.forwardedFrom ? {forwardedFrom:telegram.forwardedFrom} : {}
+    for (const file of attached) {
       const { bytes } = readAttachment(p, { thread, event: row.id, hash: file.hash })
       if (file.type.startsWith('image/')) {
         images.push({type:'image', mimeType:file.type, data:bytes})
-        files.push({name:file.name, image:images.length})
+        files.push({...origin,name:file.name, image:images.length})
       } else if (file.type.startsWith('text/') || file.type === 'application/json') {
         const text = Buffer.from(bytes, 'base64').toString('utf8')
-        files.push({name:file.name, text:text.slice(0, 1500), truncated:text.length > 1500})
+        files.push({...origin,name:file.name, text:text.slice(0, limit), truncated:text.length > limit})
       } else {
         files.push({name:file.name, status:'File stored. Its contents are unavailable to this model.'})
       }

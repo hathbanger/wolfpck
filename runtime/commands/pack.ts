@@ -89,7 +89,7 @@ import {
 } from '../pack-config.ts'
 import { approvedRoot } from '../toolkit/sources.ts'
 import { toolkitCommand, syncHomebase } from '../toolkit/host.ts'
-import { connectorImageInput, attachFiles, attachmentSendReceipt, recordAttachmentSend, readAttachment, sendStoredAttachment } from '../chat-uploads.ts'
+import { connectorImageInput, telegramUploadInput, attachFiles, attachmentSendReceipt, recordAttachmentSend, readAttachment, sendStoredAttachment } from '../chat-uploads.ts'
 import { attachCouncilIssues, readCouncilIssue } from '../council-issues.ts'
 import { loadSeat } from '../council-seat.ts'
 import { createCouncilWatch, listCouncilWatches, revokeCouncilWatch } from '../council-watch.ts'
@@ -177,7 +177,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
       repository: telegramRepository.parse(a.repository),
       level: z.enum(['read','work']).optional().parse(a.level),
     }
-    if (action === 'telegramOwnerMessage') return telegramOwnerMessage(p,scope,uid(a.key),rt.str(a.text,4000),connectorImageInput.optional().parse(a.image),z.string().max(3500).optional().parse(a.connectedReply))
+    if (action === 'telegramOwnerMessage') return telegramOwnerMessage(p,scope,uid(a.key),rt.str(a.text,4000),connectorImageInput.optional().parse(a.image),z.string().max(3500).optional().parse(a.connectedReply),telegramUploadInput.optional().parse(a.telegramUpload))
     const origins = z.array(z.uuid()).max(64).parse(a.origins)
     if (action === 'telegramOwnerReplies') return telegramOwnerReplies(p,scope,origins)
     return telegramOwnerAnswer(p,scope,origins,uid(a.key),z.string().regex(/^[0-9a-f]{8}-[1-9]\d*$/).parse(a.reference),rt.str(a.answer,4000))

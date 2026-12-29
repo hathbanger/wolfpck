@@ -1,3 +1,4 @@
+import { telegramMaterial, prepareTelegramUpload, type PendingUpload, reviewTelegramFile, unsupportedFile, tooLarge, TelegramFileTooLarge, downloadFailed } from './telegram-upload.ts'
 import { address, connectedReply, type OutboundConnection } from './connected-message.ts'
 import { guestAccessDecision, guestLevelDecision, telegramAdmission, normalizeTelegramGuestHandle, telegramGuestHandle, telegramGuestSchema, type TelegramGuestLevel } from '../runtime/telegram-guest-access.ts'
 import { imageExtension, uploadLimits } from '../runtime/upload-types.ts'
@@ -25,8 +26,10 @@ const configSchema = z.strictObject({
 type TelegramConfig = z.infer<typeof configSchema>
 const chiefTelegramConfig = z.strictObject({user:userId})
 type Command = (action: string, args: Record<string, unknown>) => Promise<unknown>
-type Turn = { update_id: number; user: string; message_id: number; text: string; answer: string | null; attempts: number; photo?: string | null; reply_to?: number | null }
+type Turn = { update_id: number; user: string; message_id: number; text: string; answer: string | null; attempts: number; photo?: string | null; material?: PendingUpload; reply_to?: number | null }
 type Update = { id: number; dm?: Omit<Turn,'answer' | 'attempts'> & {handle?: string; at?: number} }
+const pairWindowMs = 2000
+const ownerAnswer = /^answer ([0-9a-f]{8}-[1-9]\d*):\s*(\S[\s\S]*)$/i
 const photoId = z.string().regex(/^[A-Za-z0-9_-]{1,512}$/)
 const photoSize = z.object({ file_id:photoId, width:z.number().int().positive(),height:z.number().int().positive(),file_size:z.number().int().positive().optional() })
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -52,9 +55,12 @@ export function telegramUpdate(value: unknown): Update | undefined {
     .sort((a,b)=>b.width*b.height-a.width*a.height)[0]?.file_id
   const replyTo = z.object({message_id:z.number().int().safe().positive()}).safeParse(dm.reply_to_message).data?.message_id
   const handle = telegramGuestHandle.safeParse(dm.from.username).data
+  const text = dm.text || dm.caption || ''
+  const material = telegramMaterial(message as Record<string,unknown>, text, !!dm.photo?.length)
   return {id:update_id,dm:{
     update_id,user:String(dm.from.id),message_id:dm.message_id,
-    text:dm.text || dm.caption || (dm.photo?.length ? 'Please review this photo.' : ''),
+    text:material?.forwardedFrom ? '' : text || (dm.photo?.length ? 'Please review this photo.' : ''),
+    ...(material && {material}),
     ...(handle && {handle:normalizeTelegramGuestHandle(handle)}),
     ...(dm.date && {at:dm.date*1000}),
     ...(replyTo && {reply_to:replyTo}),
@@ -78,6 +84,14 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
     create table if not exists telegram_reply_targets(
       scope text not null, update_id integer not null, reply_to integer not null, primary key(scope,update_id)
     );
+    create table if not exists telegram_material(
+      scope text not null, update_id integer not null, details text not null,
+      primary key(scope,update_id)
+    );
+    create table if not exists telegram_pending_request(
+      scope text primary key, update_id integer not null, message integer not null, user text not null,
+      sent integer not null, deadline integer not null, part text not null
+    );
     create table if not exists telegram_photos(
       scope text not null, update_id integer not null, file_id text not null,
       primary key(scope,update_id)
@@ -97,6 +111,8 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
   db.exec(telegramConversationLog)
   const baseScope = [bot,config.pack,config.member].join(':')
   const scope = ownerScope ? baseScope+':owner:'+ownerScope : baseScope
+  const pinned = acceptsPhotos && (config.pack===commandCenterPack || (!!config.owner && ownerScope===config.owner.user+':'+config.owner.repository))
+  const clearMaterial = db.prepare('delete from telegram_material where scope=? and update_id=?')
   const advance = db.prepare(`insert into telegram_cursor values(?,?)
     on conflict(bot) do update set next_update=max(next_update,excluded.next_update)`)
   const admit = (user: string) => telegramAdmission(db,scope,user,config.users,config.invites,!acceptsPhotos)
@@ -120,8 +136,9 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
         const { id, dm } = update
         if (id < this.offset()) { db.exec('commit'); return }
         let received = !!dm && admit(dm.user)
-        if (dm && (dm.photo===undefined || acceptsPhotos)) {
-          const code = /^\/(?:start|link) ([A-Fa-f0-9]{24})$/.exec(dm.text)?.[1]?.toUpperCase()
+        let queued = false
+        if (dm) {
+          const code = !dm.material && dm.photo===undefined && /^\/(?:start|link) ([A-Fa-f0-9]{24})$/.exec(dm.text)?.[1]?.toUpperCase()
           if (code) {
             const digest = Buffer.from(hash(code),'hex')
             const entry = config.invites.find(item=>item.expires>now && timingSafeEqual(Buffer.from(item.hash,'hex'),digest))
@@ -129,15 +146,43 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
               received = true
               db.prepare('insert or ignore into telegram_turns(scope,update_id,user,message_id,text,answer) values(?,?,?,?,?,?)')
                 .run(scope,id,dm.user,dm.message_id,'','Wolfpack is linked. Send me a message here.')
+              queued = true
             }
-          } else if (received && dm.text && !dm.text.startsWith('/')) {
-            db.prepare('insert or ignore into telegram_turns(scope,update_id,user,message_id,text) values(?,?,?,?,?)')
-              .run(scope,id,dm.user,dm.message_id,dm.text)
-            if (dm.reply_to) db.prepare('insert or ignore into telegram_reply_targets values(?,?,?)').run(scope,id,dm.reply_to)
-            if (dm.photo!==undefined)
-              db.prepare('insert or ignore into telegram_photos values(?,?,?)').run(scope,id,dm.photo)
-            if (config.pack!==commandCenterPack && dm.user!==ownerUser)
-              recordTelegramConversationMessage(db,baseScope,dm.user,dm.message_id,'incoming',dm.text,dm.at??now)
+          } else if (received && (!dm.text.startsWith('/') || dm.material)) {
+            const owner = pinned && (config.pack===commandCenterPack || config.owner?.user===dm.user)
+            // Only a plain request and standalone material can complement one another.
+            const part = !owner || dm.photo!==undefined ? undefined
+              : dm.material ? (!dm.text ? 'material' : undefined)
+              : dm.text && !ownerAnswer.test(dm.text) ? 'request' : undefined
+            const previous = owner && db.prepare('delete from telegram_pending_request where scope=? returning *').get(scope)
+            const sent = dm.at ?? now
+            // The first task cannot be claimed during this window. Persist the pairing and cursor together.
+            const paired = previous && part && part!==previous.part &&
+              previous.user===dm.user && Number(previous.deadline)>now &&
+              sent>=Number(previous.sent) && sent-Number(previous.sent)<=pairWindowMs &&
+              dm.message_id===Number(previous.message)+1 && (!dm.reply_to || dm.reply_to===previous.message)
+            const turnId = paired && previous ? Number(previous.update_id) : id
+            const problem = dm.material && !owner ? 'This chat cannot receive forwarded files. Please send your question as text.'
+              : dm.material?.problem || (dm.photo!==undefined && !acceptsPhotos || !dm.text && !dm.material ? unsupportedFile : undefined)
+            const question = problem ? '' : dm.text || reviewTelegramFile
+            if (!paired) {
+              db.prepare('insert into telegram_turns(scope,update_id,user,message_id,text,answer) values(?,?,?,?,?,?)')
+                .run(scope,id,dm.user,dm.message_id,question,problem??null)
+              if (dm.reply_to) db.prepare('insert into telegram_reply_targets values(?,?,?)').run(scope,id,dm.reply_to)
+            } else if (problem) {
+              db.prepare("update telegram_turns set text='',answer=? where scope=? and update_id=?").run(problem,scope,turnId)
+            } else if (part==='request') {
+              db.prepare('update telegram_turns set text=? where scope=? and update_id=?').run(question,scope,turnId)
+            }
+            if (!problem) {
+              if (dm.material) db.prepare('insert into telegram_material values(?,?,?)').run(scope,turnId,JSON.stringify(dm.material))
+              if (dm.photo!==undefined) db.prepare('insert into telegram_photos values(?,?,?)').run(scope,id,dm.photo)
+              if (part && !paired && !dm.reply_to)
+                db.prepare('insert into telegram_pending_request values(?,?,?,?,?,?,?)').run(scope,id,dm.message_id,dm.user,sent,now+pairWindowMs,part)
+              if (config.pack!==commandCenterPack && dm.user!==ownerUser)
+                recordTelegramConversationMessage(db,baseScope,dm.user,dm.message_id,'incoming',dm.text,dm.at??now)
+              queued = true
+            }
           }
         }
         if (dm && received && config.owner && dm.user!==config.owner.user) {
@@ -153,7 +198,7 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
         }
         advance.run(bot,id+1)
         db.exec('commit')
-        return received
+        return queued
       } catch (error) {
         db.exec('rollback')
         throw error
@@ -164,11 +209,19 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
         left join telegram_photos p on p.scope=t.scope and p.update_id=t.update_id
         left join telegram_reply_targets r on r.scope=t.scope and r.update_id=t.update_id
         where t.scope=? and t.delivery='queued' and t.retry_at<=? order by t.update_id limit 1`).get(scope,now) as Turn | undefined
-      if (row && !admit(row.user)) {
+      if (!row) return
+      const pending = db.prepare('select deadline from telegram_pending_request where scope=? and update_id=?').get(scope,row.update_id)
+      if (pending && Number(pending.deadline)>now) return
+      if (pending) db.prepare('delete from telegram_pending_request where scope=?').run(scope)
+      if (!admit(row.user)) {
+        clearMaterial.run(scope,row.update_id)
+        db.prepare('delete from telegram_photos where scope=? and update_id=?').run(scope,row.update_id)
         db.prepare("delete from telegram_turns where scope=? and update_id=?").run(scope,row.update_id)
         db.prepare('delete from telegram_reply_targets where scope=? and update_id=?').run(scope,row.update_id)
         return
       }
+      const media=db.prepare('select details from telegram_material where scope=? and update_id=?').get(scope,row.update_id)
+      if (media) row.material=JSON.parse(String(media.details))
       return row
     },
     recipientHistory(user: string) {
@@ -202,7 +255,8 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
         recordTelegramConversationMessage(db,baseScope,user,message,'outgoing',text,at)
     },
     sent(id: number, user: string) {
-      db.prepare("update telegram_turns set delivery='sent' where scope=? and update_id=?").run(scope,id)
+      clearMaterial.run(scope,id)
+      db.prepare("update telegram_turns set delivery='sent',text=case when ? then '' else text end where scope=? and update_id=?").run(pinned ? 1 : 0,scope,id)
       db.prepare('delete from telegram_photos where scope=? and update_id=?').run(scope,id)
       db.prepare('delete from telegram_reply_targets where scope=? and update_id=?').run(scope,id)
       db.prepare(`delete from telegram_turns where scope=? and user=? and delivery!='queued' and update_id not in
@@ -214,6 +268,7 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
         db.prepare('insert or ignore into telegram_chief_origins values(?,?,?,?)').run(scope,turn.update_id,origin,Date.now())
         db.prepare("update telegram_turns set delivery='accepted',text='' where scope=? and update_id=?").run(scope,turn.update_id)
         db.prepare('delete from telegram_reply_targets where scope=? and update_id=?').run(scope,turn.update_id)
+        clearMaterial.run(scope,turn.update_id)
         db.prepare('delete from telegram_photos where scope=? and update_id=?').run(scope,turn.update_id)
         db.exec('commit')
       } catch(error) {
@@ -339,14 +394,14 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
     receipts.set(dm.update_id,receipt)
   }
 
-  async function downloadPhoto(file: string) {
-    const {file_path} = z.object({file_path:z.string().regex(/^(?:[A-Za-z0-9_-]+\/){0,4}[A-Za-z0-9_-]+\.(?:jpg|jpeg|png)$/i)}).parse(
+  async function downloadFile(file: string) {
+    const {file_path} = z.object({file_path:z.string().regex(/^(?:[A-Za-z0-9_-]+\/){0,4}[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){0,4}$/i)}).parse(
       await api('getFile',{file_id:photoId.parse(file)}),
     )
     const response = await fetch('https://api.telegram.org/file/bot'+token+'/'+file_path,{
       redirect:'error',signal:AbortSignal.any([abort.signal,AbortSignal.timeout(15000)]),
     })
-    if (!response.ok || !response.body) throw Error('Telegram photo download failed.')
+    if (!response.ok || !response.body) throw Error(downloadFailed)
     const reader = response.body.getReader()
     const chunks: Uint8Array[] = []
     let size = 0
@@ -356,11 +411,15 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
       size += value.byteLength
       if (size>uploadLimits.each) {
         await reader.cancel()
-        throw Error('Telegram photo exceeds the upload limit.')
+        throw new TelegramFileTooLarge(tooLarge)
       }
       chunks.push(value)
     }
-    const bytes = Buffer.concat(chunks)
+    return Buffer.concat(chunks)
+  }
+
+  async function downloadPhoto(file: string) {
+    const bytes = await downloadFile(file)
     const extension = imageExtension(bytes)
     if (extension!=='jpg' && extension!=='png') throw Error('Telegram did not return a readable photo.')
     return {name:`telegram-photo.${extension}`,bytes:bytes.toString('base64')}
@@ -457,7 +516,21 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
       if (!stillAvailable() || !work.admit(user)) return
       const digest = hash(source+':'+turn.update_id)
       const key = `${digest.slice(0,8)}-${digest.slice(8,12)}-4${digest.slice(13,16)}-8${digest.slice(17,20)}-${digest.slice(20,32)}`
-      const response = turn.photo==null && /^answer ([0-9a-f]{8}-[1-9]\d*):\s*(\S[\s\S]*)$/i.exec(turn.text)
+      const response = !turn.material && turn.photo==null && ownerAnswer.exec(turn.text)
+      async function rejectFile(message:string) {
+        if (!turn || !stillAvailable() || !work.admit(user) || nextReply>Date.now() || !work.reserve(turn.update_id)) return
+        try {
+          await sendReply(user,turn.message_id,message)
+          if (!closed) work.sent(turn.update_id,user)
+        } catch (error) {
+          if (!closed && error instanceof TelegramRejected && error.retryAfter) {
+            nextReply=Date.now()+error.retryAfter*1000
+            work.postpone(turn.update_id,nextReply)
+          }
+          throw error
+        }
+      }
+      if (turn.answer) return rejectFile(turn.answer)
       if (response) {
         const accepted = await command(packOwner ? 'telegramOwnerAnswer' : 'chiefTelegramAnswer',{...scope,source,key,
           origins:work.chiefOrigins(user).map(item=>item.origin),reference:response[1].toLowerCase(),answer:response[2]})
@@ -471,32 +544,33 @@ export function telegramBridge(dir: string, command: Command, allowed: () => boo
           throw error
         }
       } else if (turn.photo!=null && (!turn.photo || turn.attempts>=3)) {
-        if (!stillAvailable() || nextReply>Date.now() || !work.reserve(turn.update_id)) return
+        return rejectFile('I received your request. Please resend the photo as a JPEG or PNG under 5 MB so I can read it.')
+      } else if (turn.material && (level || turn.attempts>=3)) {
+        return rejectFile(level ? unsupportedFile : downloadFailed)
+      } else {
+        let image, telegramUpload
         try {
-          await sendReply(user,turn.message_id,'I received your request. Please resend the photo as a JPEG or PNG under 5 MB so I can read it.')
-          if (!closed) work.sent(turn.update_id,user)
-        } catch (error) {
-          if (!closed && error instanceof TelegramRejected && error.retryAfter) {
-            nextReply=Date.now()+error.retryAfter*1000
-            work.postpone(turn.update_id,nextReply)
+          if (turn.photo) image=await downloadPhoto(turn.photo)
+          if (turn.material) {
+            const doc=turn.material.document
+            const file=doc ? {name:doc.file_name,bytes:(await downloadFile(doc.file_id)).toString('base64')} : image
+            const prepared=prepareTelegramUpload(turn.material,file)
+            if (typeof prepared==='string') return rejectFile(prepared)
+            telegramUpload=prepared
+            image=undefined
           }
+        } catch (error) {
+          if (!stillAvailable()) return
+          if (error instanceof TelegramFileTooLarge) return rejectFile(tooLarge)
+          work.beginAnswer(turn.update_id)
+          work.postpone(turn.update_id,Date.now()+5000)
+          if (turn.material) return
           throw error
         }
-      } else {
-        let image
-        if (turn.photo) {
-          try { image=await downloadPhoto(turn.photo) }
-          catch (error) {
-            if (!stillAvailable()) return
-            work.beginAnswer(turn.update_id)
-            work.postpone(turn.update_id,Date.now()+5000)
-            throw error
-          }
-        }
-        if (!stillAvailable()) return
+        if (!stillAvailable() || !work.admit(user)) return
         const quoted = sentContext(turn)
         const origin = z.uuid().parse(await command(packOwner ? 'telegramOwnerMessage' : 'chiefConnectorMessage',
-          {...scope,source,key,text:turn.text,...(quoted && {connectedReply:quoted}),...(image && {image})}))
+          {...scope,source,key,text:turn.text,...(quoted && {connectedReply:quoted}),...(image && {image}),...(telegramUpload && {telegramUpload})}))
         if (!stillAvailable()) return
         work.acceptChief(turn,origin)
         changed(user)

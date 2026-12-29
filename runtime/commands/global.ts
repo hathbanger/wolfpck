@@ -42,7 +42,7 @@ import {
 } from '../pack-config.ts'
 import { provisionServerWorkspace } from '../server-workspace.ts'
 import { connectedDeliveryAuthorized, syncHomebase } from '../toolkit/host.ts'
-import { connectorImageInput, slackImageInputs } from '../chat-uploads.ts'
+import { connectorImageInput, slackImageInputs, telegramUploadInput } from '../chat-uploads.ts'
 import { randomUUID as uuid } from 'node:crypto'
 import {
   existsSync,
@@ -207,7 +207,8 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
     const images = source.startsWith('slack:') ? slackImageInputs.parse(a.images) : image && [image]
     const forwards = source.startsWith('slack:') ? slackForwardsInput.parse(a.forwards) : undefined
     const files = source.startsWith('slack:') ? slackDMFilesInput.parse(a.files) : undefined
-    return chiefConnectorMessage(rt.commandCenter,source,uid(a.key),rt.str(a.text),a.replyTo ? uid(a.replyTo) : undefined,images,forwards,files)
+    const upload = source.startsWith('telegram:') ? telegramUploadInput.optional().parse(a.telegramUpload) : undefined
+    return chiefConnectorMessage(rt.commandCenter,source,uid(a.key),rt.str(a.text),a.replyTo ? uid(a.replyTo) : undefined,images,forwards,files,upload)
   }
   if (action === 'commandCenterSetup') {
     rt.commandCenter = setupCommandCenter(rt.base,rt.packs)

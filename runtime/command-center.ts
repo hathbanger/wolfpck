@@ -9,7 +9,7 @@ import { slackAlphaOwner, slackChannelTask, slackOwnerPairing } from './slack-ch
 import { saveSlackForwards, type SlackForwards } from './slack-forwarding.ts'
 import type { SlackChannelInput } from './slack-attachments.ts'
 import type { ConnectedAssignment } from './connected-message-contract.ts'
-import { attachConnectorImages, storedIntakeFiles, type ConnectorImage } from './chat-uploads.ts'
+import { attachConnectorImages, attachTelegramUpload, type TelegramUpload, storedIntakeFiles, type ConnectorImage } from './chat-uploads.ts'
 import { intakeMessage } from './intake-links.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { librarianRoutineBrief, type RoutineHeadline } from './librarian.ts'
@@ -296,7 +296,8 @@ export function chiefMessage(p: Pack, thread: string, key: string, text: string,
 }
 
 // These owner surfaces are admitted by the daemon's authenticated connector bridges.
-export function chiefConnectorMessage(p: Pack, source: string, key: string, text: string, replyTo?: string, images?: ConnectorImage[], forwards?: SlackForwards, files?: SlackChannelInput['files']) {
+export function chiefConnectorMessage(p: Pack, source: string, key: string, text: string, replyTo?: string, images?: ConnectorImage[], forwards?: SlackForwards, files?: SlackChannelInput['files'], telegramUpload?: TelegramUpload) {
+  if (telegramUpload && (!source.startsWith('telegram:') || images?.length)) throw Error('Choose one Telegram attachment.')
   const chief = chiefChat(p)
   if (!chief) throw Error('Set up Chief before connecting a private chat.')
   return p.tx(()=>{
@@ -314,6 +315,7 @@ export function chiefConnectorMessage(p: Pack, source: string, key: string, text
     p.run("update events set body=json_patch(body,?) where id=?",
       JSON.stringify({chiefConnector:source,...(slackThread && {chiefSlackThread:slackThread})}),event)
     if (images?.length) attachConnectorImages(p,chief.thread,task,event,images)
+    if (telegramUpload) attachTelegramUpload(p,chief.thread,task,event,telegramUpload)
     if (slackThread) saveSlackForwards(p,event,forwards,files)
     return event
   })
