@@ -229,7 +229,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
           input.ownerChatDirectory = device.role === 'admin' && (input.client === 'ios' || nativePhone)
         }
         if (action === 'ownerPageRead' || action === 'ownerPageAsk') input.ownerPageDeviceRead = !control
-        if (action === 'message' || action === 'chiefMessage' || action === 'answerInput' || action === 'routineCreate' || action === 'dailyHowlAct' || action === 'workshopAct') input.connectedOwner = control || device.role==='admin'
+        if (action === 'message' || action === 'chiefMessage' || action === 'answerInput' || action === 'routineCreate' || action === 'routineRewrite' || action === 'dailyHowlAct' || action === 'workshopAct') input.connectedOwner = control || device.role==='admin'
         if (action === 'librarianAsk') input.librarianTravels = control || device.role === 'admin'
         if (action === 'attachFiles') input.peopleOwner = control || device.role==='admin'
         if (action === 'message') {

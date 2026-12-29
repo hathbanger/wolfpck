@@ -264,6 +264,7 @@ export function packWatchList(p: Pack, limit = 100) {
       ...view(row),
       id: row.id,
       name: row.name,
+      member: row.member,
       thread: row.thread,
       ...(['watching','paused'].includes(row.status) && JSON.parse(row.snapshot).state === 'OPEN' && {controlRevision:watchControlRevision(row)}),
     }))

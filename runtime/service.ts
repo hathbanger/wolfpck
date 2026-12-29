@@ -1,4 +1,5 @@
 import { accountReader, setQuestionReader } from './question-screen.ts'
+import { accountIdeaReader, setRoutineIdeaReader } from './routine-ideas.ts'
 import { answerPage, ownerSummaryModel } from './fast-conversation.ts'
 import { summarizeAlphaResults } from './owner-summary.ts'
 import type { PageQuestion } from './page-interactions.ts'
@@ -734,6 +735,7 @@ const howl = new DailyHowl()
 let nextHowl = 0
 const settledQuestions = new SettledQuestions()
 setQuestionReader(accountReader)
+setRoutineIdeaReader(accountIdeaReader)
 let nextSettled = 0
 const workshopWords = new WorkshopWords()
 function runDailyHowl(center: Pack) {

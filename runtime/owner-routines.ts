@@ -169,3 +169,33 @@ export function controlOwnerRoutine(p: Pack, id: string, raw: unknown, now = Dat
     return chatRoutineList(p, undefined, id)[0]
   })
 }
+
+/** Changes what a scheduled task does by ending it and scheduling its successor through the same path as a new routine. */
+export function rewriteOwnerRoutine(p: Pack, id: string, raw: unknown, now = Date.now(), signedOwner = false) {
+  const instruction = input.shape.instruction.parse(raw)
+  return p.tx(() => {
+    const row = p.rows(`select r.*,coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,c.paused_next pausedNext,coalesce(c.revision,0) revision,
+      (select coalesce(max(slot),0) from chat_routine_ticks where routine=r.id) used,
+      exists(select 1 from chat_routine_ticks x join tasks t on t.id=x.task where x.routine=r.id
+        and t.state not in ('completed','blocked','interrupted','cancelled')) unfinished
+      from chat_routines r join active_agents a on a.id=r.member
+      left join chat_routine_controls c on c.routine=r.id
+      where r.id=? and r.stopped=0 and (r.next_at is not null or c.paused_next is not null)
+      and not exists(select 1 from work_watches w where w.routine=r.id)
+      and not exists(select 1 from slack_report_routines s where s.routine=r.id)
+      and not exists(select 1 from den_routines d where d.routine=r.id)`, id)[0]
+    if (!row) throw Error('This routine’s instruction is fixed. Stop it and create a new one.')
+    if (row.instruction === instruction) return chatRoutineList(p, undefined, id)[0]
+    if (row.unfinished) throw Error('Wait for the current run to finish before changing what it does.')
+    if (row.scheduleMinutes < 5) throw Error('Routines that repeat faster than every 5 minutes can only be changed by the agent in chat.')
+    const next = Math.max(Number(row.next_at ?? row.pausedNext), now)
+    const occurrences = row.occurrences === null ? null : Math.max(1, row.occurrences - row.used)
+    p.run('update chat_routines set stopped=1,next_at=null where id=?', id)
+    p.run('update chat_routine_controls set paused_next=null,revision=revision+1 where routine=?', id)
+    const created = insertRoutine(p, input.parse({ member: row.member, instruction, everyMinutes: row.scheduleMinutes, firstAt: next, occurrences }), now, false, false, signedOwner)
+    if (row.pausedNext === null) return created
+    p.run('update chat_routines set next_at=null where id=?', created.id)
+    p.run('insert into chat_routine_controls(routine,revision,paused_next) values(?,1,?)', created.id, next)
+    return chatRoutineList(p, undefined, String(created.id))[0]
+  })
+}

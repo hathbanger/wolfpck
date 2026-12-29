@@ -60,7 +60,7 @@ import { acceptSentryPrReviewReceipt } from '../sentry-pr-reviews.ts'
 import { addressDen, createDen, packDens } from '../dens.ts'
 import { chatRoutineList, dispatchChatRoutine, stopChatRoutine } from '../chat-routines.ts'
 import { checkWorkWatchNow } from '../work-watches.ts'
-import { controlOwnerRoutine, createOwnerRoutine, createDenRoutines } from '../owner-routines.ts'
+import { controlOwnerRoutine, createOwnerRoutine, createDenRoutines, rewriteOwnerRoutine } from '../owner-routines.ts'
 import { settleSlackReport, slackReportConnector, slackReportDestination, slackReportJobs, slackReportOutcome, slackReportQueue } from '../slack-report-routines.ts'
 import { githubRoutine, sentryRoutine } from '../routine-kinds.ts'
 import { reviewUpdates } from '../pack-inbox.ts'
@@ -73,6 +73,8 @@ import { publicBase } from '../pages.ts'
 import { endHearing, openHearing } from '../council-hearing.ts'
 import { endGroupGuest, guestCall, guestPeerMessage, inviteGroupGuest, setGroupAppearance, setGroupArchived, setGroupFormat } from '../group-room.ts'
 import { dispatchRoutine, routineState, saveRoutine, pauseRoutine } from '../routines.ts'
+import { routineDay, runRoutineNow } from '../routine-day.ts'
+import { routineIdeas } from '../routine-ideas.ts'
 import { actOnGithubFinding } from '../github-triage-actions.ts'
 import { saveTeammateProfile } from '../teammate-profile.ts'
 import { checkoutRemotes } from '../team-evidence.ts'
@@ -418,6 +420,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
         pollMinutes: packPolling(p),
         chatRoutines: chatRoutineList(p, undefined, undefined, -1),
         selected: delivery?.routine,
+        ...(a.day && { day: routineDay(p, z.number().int().nonnegative().parse(a.day.from), z.number().int().positive().parse(a.day.to)) }),
       }
     }
     return {...routineState(p,a.routine), watches:packWatchList(p), chatRoutines:chatRoutineList(p)}
@@ -430,6 +433,9 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   }
   if (action === 'routineLeadershipReports') return routineLeadershipReports(p,uid(a.id),z.boolean().optional().parse(a.enabled))
   if (action === 'chatRoutineControl') return controlOwnerRoutine(p,uid(a.id),a.control)
+  if (action === 'routineRunNow') return runRoutineNow(p,uid(a.id))
+  if (action === 'routineRewrite') return rewriteOwnerRoutine(p,uid(a.id),a.instruction,Date.now(),a.connectedOwner===true)
+  if (action === 'routineIdeas') return routineIdeas(p,uid(a.member))
   if (action === 'chatRoutineStop') {stopChatRoutine(p,uid(a.id));return true}
   if (action === 'watchStop') {stopWatch(p,uid(a.id));return true}
   if (action === 'watchCheck') {

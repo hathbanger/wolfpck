@@ -19,6 +19,8 @@ import { copyText } from './clipboard'
 import { PullRequests } from './PullRequests'
 import { WatchDetails } from './WatchDetails'
 import './routines.css'
+import { RoutineDay, dayWindow } from './RoutineDay'
+import type { RoutineRun } from '../runtime/routine-day'
 import {
   codeGardenInstruction,
   githubRoutine,
@@ -114,6 +116,7 @@ export type Overview = {
   presets: Record<Preset, { routine: Row | null; runs: Row[] }>
   chatRoutines: Row[]
   watches: Row[]
+  day?: { from: number; to: number; now: number; runs: RoutineRun[] }
 }
 export type Listing = {
   id: string
@@ -233,6 +236,11 @@ export function Routines({
   const [limit, setLimit] = useState(12)
   const [find, setFind] = useState('')
   const [past, setPast] = useState(initial === 'past')
+  const [chosen, setSchedule] = useState(!initial)
+  const schedule = chosen && !showsPulls
+  const [offset, setOffset] = useState(0)
+  const day = useRef(offset)
+  day.current = offset
   const [selected, select] = useState(initial)
   const [creating, create] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -249,6 +257,7 @@ export function Routines({
       const next: Overview = await api.command('routineState', {
         pack,
         overview: true,
+        day: dayWindow(day.current),
         delivery: opening.current?.startsWith('delivery/')
           ? opening.current.slice(9)
           : undefined,
@@ -289,6 +298,9 @@ export function Routines({
       ++version.current
     }
   }, [refresh, pack])
+  useEffect(() => {
+    void refresh()
+  }, [offset, refresh])
   const act: Action = async (command, args, confirmation) => {
     setBusy(true)
     setError('')
@@ -325,6 +337,24 @@ export function Routines({
   const pulls = rows.filter(onPullRequest)
   const wanted = find.trim().toLowerCase()
   const visible = wanted ? listed.filter((r) => (r.title + ' ' + (r.record.url ?? '') + ' ' + r.record.name).toLowerCase().includes(wanted)) : listed
+  const details = (item: Listing) =>
+    item.kind === 'chat' ? (
+      <ChatRoutineDetails item={item} act={act} busy={busy} chat={chat} />
+    ) : item.kind === 'watch' ? (
+      <WatchDetails pack={pack} item={item} act={act} busy={busy} chat={chat} paused={paused} loaded={data!} />
+    ) : (
+      <TriageDetails
+        kind={item.kind}
+        routine={item.record}
+        runs={data!.presets[item.kind].runs}
+        agents={agents}
+        act={act}
+        busy={busy}
+        chat={chat}
+        history={initial === item.kind}
+        notify={setNotice}
+      />
+    )
   function changeView(value: boolean) {
     setPast(value)
     setFind('')
@@ -335,9 +365,21 @@ export function Routines({
     setNotice('')
   }
   return (
-    <article className="routine-page" aria-label={showsPulls ? 'Pack pull requests' : 'Pack routines'}>
+    <article className="routine-page" data-schedule={schedule || undefined} aria-label={showsPulls ? 'Pack pull requests' : 'Pack routines'}>
       <header className="routine-toolbar">
         <div className="routine-tabs" role="group" aria-label="Routine view">
+          <button
+            aria-pressed={schedule}
+            onClick={() => {
+              setSchedule(true)
+              create(false)
+              setError('')
+              setNotice('')
+              if (showsPulls) openPage('Routines')
+            }}
+          >
+            Schedule
+          </button>
           {([
             ['pulls', 'Pull requests', pulls.length],
             ['current', 'Routines', rows.filter((r) => !r.past).length - pulls.length],
@@ -345,10 +387,11 @@ export function Routines({
           ] as const).map(([id, label, count]) => (
             <button
               key={id}
-              aria-pressed={(showsPulls ? 'pulls' : past ? 'past' : 'current') === id}
+              aria-pressed={(showsPulls ? 'pulls' : schedule ? '' : past ? 'past' : 'current') === id}
               onClick={() => {
+                setSchedule(false)
                 if (id === 'pulls') openPage('Pull requests')
-                else if (showsPulls) openPage('Routines', id === 'past' ? id : undefined)
+                else if (showsPulls) openPage('Routines', id)
                 else changeView(id === 'past')
               }}
             >
@@ -387,6 +430,7 @@ export function Routines({
           busy={busy}
           saved={(id) => {
             setPast(false)
+            setSchedule(false)
             select(id || undefined)
             create(false)
             if (id) setNotice('Routine created.')
@@ -394,7 +438,7 @@ export function Routines({
         />
       )}
       {!data && !loadError && <p role="status">Loading routines…</p>}
-      {listed.length > 12 && !creating && (
+      {!schedule && listed.length > 12 && !creating && (
         <input
           type="search"
           className="routine-find"
@@ -404,8 +448,23 @@ export function Routines({
           onChange={(e) => setFind(e.target.value)}
         />
       )}
-      {data && wanted && !visible.length && <p role="status">Nothing matches.</p>}
-      {data && !listed.length && !creating && (
+      {data && !schedule && wanted && !visible.length && <p role="status">Nothing matches.</p>}
+      {data && schedule && (
+        <RoutineDay
+          pack={pack}
+          data={data}
+          rows={rows}
+          agents={agents}
+          offset={offset}
+          setOffset={setOffset}
+          act={act}
+          busy={busy}
+          paused={paused}
+          detail={details}
+          create={() => create(true)}
+        />
+      )}
+      {data && !schedule && !listed.length && !creating && (
         <div className="routine-empty">
           <Repeat2 size={20} />
           <strong>{past ? 'No past routines' : 'No current routines'}</strong>
@@ -416,7 +475,7 @@ export function Routines({
           </span>
         </div>
       )}
-      {visible.length > 0 && (
+      {!schedule && visible.length > 0 && (
         <ul
           className="routine-list"
           aria-label={past ? 'Past routines' : 'Current routines'}
@@ -468,23 +527,7 @@ export function Routines({
                     className="routine-detail"
                     aria-label={item.title + ' details'}
                   >
-                    {item.kind === 'chat' ? (
-                      <ChatRoutineDetails item={item} act={act} busy={busy} chat={chat} />
-                    ) : item.kind === 'watch' ? (
-                      <WatchDetails pack={pack} item={item} act={act} busy={busy} chat={chat} paused={paused} loaded={data!} />
-                    ) : (
-                      <TriageDetails
-                        kind={item.kind}
-                        routine={r}
-                        runs={data!.presets[item.kind].runs}
-                        agents={agents}
-                        act={act}
-                        busy={busy}
-                        chat={chat}
-                        history={initial === item.kind}
-                        notify={setNotice}
-                      />
-                    )}
+                    {details(item)}
                   </section>
                 )}
               </li>
@@ -492,12 +535,12 @@ export function Routines({
           })}
         </ul>
       )}
-      {visible.length > limit && (
+      {!schedule && visible.length > limit && (
         <Button variant="ghost" onClick={() => setLimit(limit + 12)}>
           Show more routines
         </Button>
       )}
-      {data && !past && (
+      {data && (schedule || !past) && (
         <footer>
           {paused
             ? 'This Pack is paused. Resume it in Tasks to run routines.'

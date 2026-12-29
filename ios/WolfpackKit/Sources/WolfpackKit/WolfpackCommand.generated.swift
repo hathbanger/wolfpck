@@ -225,9 +225,12 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case reviewSubmit
     case revoke
     case routineCreate
+    case routineIdeas
     case routineLeadershipReports
     case routinePause
+    case routineRewrite
     case routineRun
+    case routineRunNow
     case routineSave
     case routineState
     case runbookCatalog

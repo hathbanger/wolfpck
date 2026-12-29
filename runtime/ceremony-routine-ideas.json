@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "properties": {
+    "ideas": {
+      "type": "array",
+      "description": "Exactly three routines this agent could run by itself.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "Three to six plain words naming the routine." },
+          "instruction": {
+            "type": "string",
+            "description": "What the agent does each time, written to the agent as one or two sentences."
+          },
+          "everyMinutes": {
+            "type": "integer",
+            "description": "How often it repeats, in minutes: 60 for hourly, 1440 for daily, 10080 for weekly."
+          },
+          "hour": { "type": "integer", "description": "The local hour of day, 0 to 23, it should first run." },
+          "why": { "type": "string", "description": "One short sentence on what the owner gets from it." }
+        },
+        "required": ["title", "instruction", "everyMinutes", "hour", "why"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["ideas"],
+  "additionalProperties": false
+}

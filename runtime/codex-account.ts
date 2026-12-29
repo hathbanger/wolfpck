@@ -398,7 +398,7 @@ type AccountInput = {
   ephemeral?: boolean
   // Standalone tool-free assessment samples use the same lightweight home as question screening.
   isolatedReader?: boolean
-  ceremony?: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' | 'question-screen'
+  ceremony?: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' | 'question-screen' | 'routine-ideas'
   documentEdit?: boolean
   teammates?: Teammate[]
   draftRecipient?: string
@@ -936,7 +936,7 @@ async function runAccountStep(input: AccountInput, paths: string[]) {
     throw Error('Invalid native checkpoint')
   const started = performance.now()
   const bin = await installedBinary()
-  const light = input.ceremony === 'conversation' || input.ceremony === 'question-screen' ||
+  const light = input.ceremony === 'conversation' || input.ceremony === 'question-screen' || input.ceremony === 'routine-ideas' ||
     (input.isolatedReader && input.ephemeral && !input.toolkit && !input.prior && !input.seed)
   const models = await (light ? conversationAccountModels() : accountModels())
   const selected = models.find((m) => m.id === input.model)
@@ -1116,6 +1116,6 @@ async function readAccountTurn(input: Pick<AccountInput, 'trace' | 'signal' | 'p
 }
 
 // The Pack planner shares the account supervisor and has its own session and read broker.
-export function ceremonyTurn(input: AccountInput & { ceremony: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' | 'question-screen' }) {
+export function ceremonyTurn(input: AccountInput & { ceremony: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' | 'question-screen' | 'routine-ideas' }) {
   return accountStep(input)
 }
