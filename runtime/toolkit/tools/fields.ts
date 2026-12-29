@@ -110,7 +110,9 @@ export const specialist = z.strictObject({
   background: z.boolean().optional().describe('Work independently and report back.'),
   topic: z.string().trim().min(2).max(8000).optional().describe('What you need, in your words or the owner’s.'),
   useOwnerRequest: z.literal(true).optional().describe('Whole personal chat request. Omit topic.'),
-  focus: z.enum(['recommendation', 'constraint', 'fact', 'review', 'implement', 'revision', 'plan', 'closeout']),
+  focus: z
+    .enum(['recommendation', 'constraint', 'fact', 'review', 'implement', 'revision', 'plan', 'closeout'])
+    .describe('fact: a question to look up. implement: work ending in a change, even if this teammate passes it on.'),
   replyId: z.uuid().optional().describe('Attach an offered reply or handoff result by ID.'),
   sentryIssue: z
     .string()
@@ -145,10 +147,13 @@ export const specialist = z.strictObject({
     .enum(['light', 'standard'])
     .optional()
     .describe(
-      'Use light (faster, low effort) for lookups, status, summaries, triage, formatting and short drafts. Use standard for code, reviews, debugging, design and careful judgment. Defaults to light for fact, constraint and closeout if available.',
+      'light (faster, low effort): lookups, status, summaries, triage, formatting, short drafts. standard: code, reviews, debugging, design, careful judgment, passing work on. fact, constraint and closeout default to light.',
     ),
   note: z.string().trim().min(1).max(2000).optional(),
-  lookOnly: z.boolean().optional().describe('True: read and report, change nothing. Also holds for anyone they ask.'),
+  lookOnly: z
+    .boolean()
+    .optional()
+    .describe('True: read and report, change nothing. Also binds anyone they ask. note cannot do this.'),
   confidential: z
     .boolean()
     .optional()

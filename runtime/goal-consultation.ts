@@ -78,6 +78,9 @@ const usefulResult = {
   closeout: 'Return the final plan, the review outcomes and any unresolved decisions.',
 }
 
+// The lead's own wording says what the work is, so its label must not turn it into a lookup or an edit.
+const askedResult = 'Do what the brief asks, check it, and return the result with its evidence, or say exactly what stopped it.'
+
 // The owner's request without its command prefix or the background The Daily Howl adds. Credentials never travel.
 export function consultationBrief(raw: string, agent: string) {
   const text = scrub(ownerCommandText(withoutHowlBackground(raw), agent)).trim()
@@ -907,11 +910,11 @@ export function prepareConsultation(
       assignableTools(p,c).find(tool => !tool.assign.refuse?.test(brief) &&
         new RegExp(String.raw`^(?:please\s+)?(?:ask|tell|have)\s+@?${qaRecipient}\s+(?:to\s+)?(?:use|run|call)\s+\x60?${tool.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\x60?(?=$|[\s.,!?])`, 'iu').test(brief)) : undefined
     // A change was asked for by name, so there a limit on some files must not stop all of them.
-    const readOnly = lookOnly || focus !== 'implement' && explicitlyReadOnly(spec.note ?? '') || !!evidence || !!feedback || !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly) ||
-      replaced && (explicitlyReadOnly(topic ?? '') || explicitlyReadOnly([brief, ...answers].join('\n')))
+    const readOnly = lookOnly || !!evidence || !!feedback || !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly) ||
+      replaced && explicitlyReadOnly([dependency ? '' : brief, ...answers].join('\n'))
     let criteria = success ?? (chief && spec.useOwnerRequest
       ? 'Return the worker’s actual deliverables and evidence. The Pack lead already owns the selection and assignment receipt. Overall completion check: '+chief.criteria
-      : usefulResult[focus])
+      : replaced && (focus === 'fact' || focus === 'implement') ? askedResult : usefulResult[focus])
     let question: string
     // What the lead asked for tells assignments apart, not how much of it this teammate may receive.
     let identity: string | undefined
@@ -935,11 +938,11 @@ export function prepareConsultation(
       criteria = 'Return the current Sentry evidence for this issue, the action it supports, and any uncertainty.'
       question = 'Independently verify the Sentry issue in shared evidence. Read its URL with sentry.issues and assess it against the owner’s triage request.'+asked+' If the issue reference has become unavailable, report the missing access.'
     } else if (replaced && !explicitQa && !review && !feedback) {
-      const sentence = (inWording: boolean) => member.name + (inWording ? ', the brief for this ' + focus + ' assignment is in the lead’s wording below.'
-        : ', this ' + focus + ' assignment is in the ' + (carried.length ? 'owner’s messages' : 'attached work') + ' below.') +
+      const sentence = (inWording: boolean, kind = '') => member.name + (inWording ? ', the brief for this ' + kind + 'assignment is in the lead’s wording below.'
+        : ', this ' + kind + 'assignment is in the ' + (carried.length ? 'owner’s messages' : 'attached work') + ' below.') +
         ' Do that work within your current permissions and report to ' + task.name + '.'
       question = sentence(!!note)
-      identity = sentence(!!written)
+      identity = sentence(!!written, focus + ' ')
     } else if (explicitQa) {
       criteria = explicitQa.assign.criteria
       question = explicitQa.assign.question.replaceAll('{lead}',task.name)+' The owner asked: “'+topic+'”'

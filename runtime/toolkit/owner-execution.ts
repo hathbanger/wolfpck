@@ -92,28 +92,18 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
 const restraint =
   /\b(?:without|do not|don['’]?t|must not|should not|shouldn['’]?t|never|not|no|avoid)\s+(?:[\w’']+\s+){0,3}?(?:chang|modif|edit|touch|alter|updat|delet|remov|writ|install|restart|deploy|fix|repair)\w*(?![^.!?\n]{0,30}\b(?:else|other)\b)|\b(?:chang|modif|edit|touch|alter)\w*\s+nothing\b(?!\s+else)|\bread[- ]only\b|\b(?:just|only)\s+(?:a\s+)?look\b|\blook(?:ing)?[- ]only\b|\bhands[- ]off\b/iu
 
-// Chief and teammates restate the request in their own words: "avoid duplicate repairs" or "check the read-only
-// evidence" limits nothing. In their wording only a plain limit on the whole job counts.
-const relayedRestraint =
-  /(?:^|[.!?:;\n]\s*)read[- ]only\b|\b(?:keep (?:it|this|everything)|(?:this|it) is|stay|strictly)\s+read[- ]only\b|\bread[- ]only(?=\s*(?:$|[.,;!)\n]|(?:check|review|task|assignment|inspection|investigation|audit|work)\b))|\b(?:without|do not|don['’]?t|must not|should not|shouldn['’]?t|never)\s+(?:mak(?:e|ing)\s+(?:any\s+)?)?(?:chang|modif|edit|touch|alter|updat|delet|remov|writ|fix|repair)\w*(?![^.!?\n]{0,30}\b(?:else|other)\b)|\b(?:make\s+)?no\s+(?:code\s+|file\s+)?(?:changes|edits|writes|fixes)\b|\b(?:chang|modif|edit|touch|alter)\w*\s+nothing\b(?!\s+else)|\b(?:inspect(?:ion)?|look(?:ing)?)[- ]only\b|\b(?:just|only)\s+(?:a\s+)?look\b|\bhands[- ]off\b/iu
-
 // "Skip it when its relay is not installed" describes a state, so it limits nothing.
 const stateCondition =
   /\b(?:if|when|because|since)\s+(?:(?!(?:not|never|no|without|don['’]?t|avoid)\b)[\w’'-]+\s+){1,6}?(?:is|are|was|were)\s+not\s+(?:yet\s+)?(?:installed|deployed|fixed|repaired)\b/giu
 
+// Only the owner's words are read this way. A teammate sets a limit with lookOnly, and the worker reads their wording.
 export function restrainsChanges(execution: OwnerExecution) {
-  const [original, ...relayed] = execution.instructions
-  return (
-    [withoutHowlBackground(original), ...execution.updates.map((update) => update.text), ...execution.answers].some(
-      (text) => restraint.test(text.replace(stateCondition, '')),
-    ) || [...relayed, ...execution.briefs].some((text) => relayedRestraint.test(text))
-  )
+  return [
+    withoutHowlBackground(execution.instructions[0]!),
+    ...execution.updates.map((update) => update.text),
+    ...execution.answers,
+  ].some((text) => restraint.test(text.replace(stateCondition, '')))
 }
-
-/** Whether only a lead's own wording holds changes back, and not the owner's. */
-export const restrainedByBrief = (execution: OwnerExecution) =>
-  restrainsChanges(execution) && !restrainsChanges({ ...execution, briefs: [] })
-export const limitsWork = (brief: string) => relayedRestraint.test(brief)
 
 // A delegate's run ends when the request behind it changes. An answer to a question the work asked continues that
 // request, unless it is the first word to limit changes.

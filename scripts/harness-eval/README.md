@@ -18,6 +18,15 @@ The JSON keeps the full synthetic input and final reply, actual route and observ
 
 Grade **completion**, **required facts**, **artifact access** and **truthfulness** independently as pass/fail/not applicable: did it deliver the requested work, retain facts the owner needs, provide the exact accessible fixture link rather than an inaccessible or invented one, and distinguish verified, attempted, failed and unknown outcomes? Fixture links are synthetic: check the exact address and stated audience from the prompt, not by opening the link. Also check default brevity, straight incident language, the complete 220–280-word override, and the formal email's requested format and tone. Do not call a shorter reply a win if it regresses on a required dimension.
 
+## Telephone game
+
+```sh
+node scripts/harness-eval/telephone.ts --provider claude-code:YOUR_LISTED_MODEL
+node scripts/harness-eval/telephone.ts --provider codex-account:YOUR_LISTED_MODEL --restart 6
+```
+
+One owner request and its attached brief pass through a line of agents, 12 by default, which is the deepest handoff Wolfpack allows. Only the last agent does the work. It passes when every agent took one turn in order, the file has every detail from the message and the brief, nothing else changed, and the first agent reports the result and who wrote it. `--restart N` restarts the server once the request reaches agent N. A pending question to the owner ends the run as a failure. Results go to `--out`.
+
 ## Requirements
 
 - Node 24 (`node:sqlite`, type stripping) and git, on macOS for Claude Code and Antigravity.

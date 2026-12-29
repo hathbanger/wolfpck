@@ -317,8 +317,11 @@ async function teamConsultTool(inv: InvokeState): Promise<'settled' | void> {
   }
   result.data = group
   const children = [group, ...(group.additional ?? [])]
+  const handedOn =
+    p.rows('select 1 from segments s join tasks t on t.id=s.task where s.id=? and t.parent is not null', c.run).length >
+    0
   const tiers = [a, ...(a.additional ?? [])].map((spec: Parameters<typeof handoffTier>[0]) =>
-    c.swarmRole === 'coordinator' ? ('standard' as const) : handoffTier(spec, a.mode),
+    c.swarmRole === 'coordinator' ? ('standard' as const) : handoffTier(spec, a.mode, handedOn),
   )
   children.forEach((child, i) => {
     if (child?.child && !child.capacity?.reused) setTaskTier(p, child.child, tiers[i])

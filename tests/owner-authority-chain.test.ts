@@ -2,7 +2,7 @@ import { approved as approvedMerge, plainGrant, readPlainly, tryMerge } from './
 import { ownerLimit } from './fixtures/sharing-reader.ts'
 import { ownerWords } from '../runtime/question-screen.ts'
 import { consultationReplies } from '../runtime/work-handoffs.ts'
-import { leadNote } from '../runtime/turn/request-prompt.ts'
+import { heldBy, leadNote } from '../runtime/turn/request-prompt.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
@@ -473,16 +473,45 @@ async function onlyReads(f: Awaited<ReturnType<typeof answered>>, worker: Turn) 
 }
 const limit = 'Look only. Do not change anything. Report the date.'
 
-test('still refused: commands two handoffs below a lead who wrote a limit in the brief', async (t) => {
+for (const wording of ['Do not write the file yourself. Only the next person may.', limit])
+  test(
+    'still allowed: a lead’s wording reaches the worker and switches nothing off: ' + wording.slice(0, 24),
+    async (t) => {
+      const f = await answered(t, 'Run date in the terminal.')
+      const sent = await f.send('Run date in the terminal.', { note: wording })
+      ok(sent)
+      const worker = f.receive(sent)
+      assert.ok(leadNote(f.p, String(worker.task.id)).includes(wording))
+      ok(await invoke(f.p, worker.principal, 'computer.terminal', echo))
+      const second = await f.hop(worker, 2, 'implement', 'Run date in the terminal.')
+      ok(await invoke(f.p, second.principal, 'computer.terminal', echo))
+    },
+  )
+
+test('blocked case: someone told not to write the file themselves can still pass the job on', async (t) => {
   const f = await answered(t, 'Run date in the terminal.')
-  const sent = await f.send(limit)
+  const wording = 'Do not write the file yourself. Ask only Link2, and return what comes back.'
+  const sent = await f.send(wording, { focus: 'fact' })
   ok(sent)
-  await onlyReads(f, f.receive(sent))
+  const worker = f.receive(sent)
+  assert.notEqual(worker.principal.readOnlyTask, true)
+  const second = await f.hop(worker, 2, 'fact', 'Do not write the file yourself. Ask only Link3.')
+  assert.notEqual(second.principal.readOnlyTask, true)
+  const steps = f.p.rows(
+    'select read_only from consultation_steps where child in (?,?)',
+    worker.task.id,
+    second.task.id,
+  )
+  assert.ok(steps.every((step) => !step.read_only))
+  const third = await f.hop(second, 3, 'implement', 'Run date in the terminal.')
+  const tiers = [second, third].map(({ task }) => f.p.one('select tier from task_tiers where task=?', task.id).tier)
+  assert.deepEqual(tiers, ['standard', 'standard'], 'work passed on again never drops to the light model')
+  ok(await invoke(f.p, third.principal, 'computer.terminal', echo))
 })
 
-test('still refused: commands two handoffs below a lead who wrote a limit in the note', async (t) => {
-  const f = await answered(t, 'Run date in the terminal.')
-  const sent = await f.send('Run date in the terminal.', { note: limit })
+test('still refused: the owner’s own limit, whatever a lead writes below it', async (t) => {
+  const f = await answered(t, 'Run date in the terminal. Do not change anything.')
+  const sent = await f.send('Run date in the terminal.', { note: 'Go ahead and change what you need.' })
   ok(sent)
   await onlyReads(f, f.receive(sent))
 })
@@ -522,7 +551,7 @@ test('still refused: changes below a lookOnly handoff, whatever a worker says ab
   }
 })
 
-test('a limit in new wording turns the command line off for work already under way, two handoffs down', async (t) => {
+test('new wording reaches work already under way, two handoffs down, and stops nothing by itself', async (t) => {
   const f = await answered(t, 'Run date in the terminal.')
   const background = { mode: 'assign', note: 'Send me the output.' }
   const sent = await f.send('Run date in the terminal.', background)
@@ -530,21 +559,17 @@ test('a limit in new wording turns the command line off for work already under w
   const worker = f.receive(sent)
   const second = await f.hop(worker, 2, 'implement', 'Run date in the terminal.')
   f.p.run("update tasks set state='running' where id in (?,?)", worker.task.id, f.lead.task.id)
-  for (const { principal } of [worker, second]) ok(await invoke(f.p, principal, 'computer.terminal', echo))
   const again = await f.send('Run date in the terminal.', { ...background, note: limit })
   ok(again)
   assert.equal((again.data as Row).updated, true)
-  for (const { principal } of [worker, second]) {
-    const stopped = await invoke(f.p, principal, 'computer.terminal', echo)
-    assert.notEqual(stopped.outcome, 'ok')
-    assert.match(String(stopped.summary), /Link0 just added a limit/)
-  }
+  assert.ok(leadNote(f.p, String(worker.task.id)).includes(limit))
+  for (const { principal } of [worker, second]) ok(await invoke(f.p, principal, 'computer.terminal', echo))
 })
 
 test('a refusal under a lead’s limit names that lead and the way forward, never the owner', async (t) => {
-  for (const extra of [{ focus: 'fact', lookOnly: true }, { note: limit }]) {
+  {
     const f = await answered(t, 'Run date in the terminal.')
-    const sent = await f.send('Report the date.', extra)
+    const sent = await f.send('Report the date.', { focus: 'fact', lookOnly: true })
     ok(sent)
     const worker = f.receive(sent)
     const second = await f.hop(worker, 2, 'fact', 'Which date is it?')
@@ -900,14 +925,11 @@ test('a Daily Howl order keeps its command line despite its closing line and a d
   )
 })
 
-for (const request of [
-  'Read-only check, please. Run the settings check.',
-  'Run the settings check and make no changes.',
-  'Run the settings check. Do not modify any files.',
-])
-  test('still refused: commands when Chief limits the whole job: ' + request.slice(-28), async (t) => {
-    refused(await chiefJob(t, 'Have Rook run the settings check.', request))
-  })
+test('still allowed: Chief’s wording of a job limits nothing the owner did not limit', async (t) => {
+  ok(
+    await chiefJob(t, 'Have Rook run the settings check.', 'Run the settings check. Do not write the report yourself.'),
+  )
+})
 
 test('blocked case: the Workshop’s engineer can ask a teammate about a job the Workshop gave it', async (t) => {
   const { w, latch, claim, call, pack } = fixture(t)
@@ -943,4 +965,12 @@ test('blocked case: the Workshop’s engineer can ask a teammate about a job the
   const task = w.task('bystander', owner, thread, text)
   w.event(thread, task, 'system', 'text', { text })
   refused(await consult(claim(w, task) as Turn))
+})
+
+test('each teammate is told who already had the request, from the stored handoffs', async (t) => {
+  const f = relay(t)
+  assert.equal(heldBy(f.p, String((await f.reach(1)).task.id)), '')
+  const g = relay(t)
+  const worker = await g.reach(4)
+  assert.match(heldBy(g.p, String(worker.task.id)), /\["Link0","Link1","Link2","Link3"\], and now you, Link4\./)
 })

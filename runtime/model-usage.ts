@@ -210,7 +210,9 @@ export function relayTurn(turn: { followup: boolean; workFollowup: boolean; hand
 const lightFocus = new Set(['fact', 'constraint', 'closeout'])
 const workFocus = new Set(['implement', 'review'])
 
-export function handoffTier(spec: { tier?: Tier; focus?: string; mode?: string; issueTarget?: string; reviewTarget?: string }, mode?: string): TierRequest | undefined {
+// Work that was handed on once already is a step in a longer job. A light model there loses the job for everyone after it.
+export function handoffTier(spec: { tier?: Tier; focus?: string; mode?: string; issueTarget?: string; reviewTarget?: string }, mode?: string, handedOn = false): TierRequest | undefined {
+  if (handedOn) return 'standard'
   if (spec.tier) return spec.tier
   if ((spec.mode ?? mode) === 'assign' || (spec.issueTarget && spec.focus !== 'recommendation') || spec.reviewTarget || (spec.focus && workFocus.has(spec.focus))) return 'standard'
   return spec.focus && lightFocus.has(spec.focus) ? 'auto' : undefined

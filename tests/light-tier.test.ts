@@ -29,6 +29,8 @@ test('lookups, constraints and closeouts default to the light tier; work and exp
   assert.equal(handoffTier({ focus: 'plan', reviewTarget: 'https://github.com/o/r/pull/1' }), 'standard')
   assert.equal(handoffTier({ focus: 'fact', tier: 'standard' }), 'standard')
   assert.equal(handoffTier({ focus: 'implement', tier: 'light' }), 'light')
+  for (const spec of [{ focus: 'fact' }, { focus: 'fact', tier: 'light' as const }, { focus: 'plan' }])
+    assert.equal(handoffTier(spec, 'ask', true), 'standard')
 })
 
 test('an automatic light tier needs a configured light model; explicit tiers are kept', (t) => {

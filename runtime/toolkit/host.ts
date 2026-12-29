@@ -2,7 +2,7 @@ import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
 import { recordSwitchOff } from '../authority/refusals.ts'
-import { limitsWork, ownerExecution, requestedPluginRead, restrainedByBrief, restrainsChanges, sameOwnerExecution } from './owner-execution.ts'
+import { ownerExecution, requestedPluginRead, restrainsChanges, sameOwnerExecution } from './owner-execution.ts'
 import { takeAnswers } from '../open-questions.ts'
 import { chainBriefs, heldToReading, leadLimitText, readingLimitedBy, takeLeadUpdates } from '../lead-brief.ts'
 import { chainMembers } from './owner-chain.ts'
@@ -505,8 +505,7 @@ export function agentPrincipal(
     schedule && (schedule.read_only_scope ?? requestedReadOnlyScope(schedule.objective)),
   )
   const scope = strictestReadOnlyScope(held ? 'task' : undefined, ownScope)
-  const leadLimit = ownScope === 'task' ? undefined : readingLimitedBy(briefs) ??
-    (execution && restrainedByBrief(execution) ? briefs.find(({note}) => note && limitsWork(note))?.lead : undefined)
+  const leadLimit = ownScope === 'task' ? undefined : readingLimitedBy(briefs)
   const readOnlyRole = teammateChoiceReview || telegram?.level==='read' || schedule?.leadTask === c.id && !!schedule?.watch ||
     !!p.rows("select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.groupCheckIn')=1",c.id).length ||
     // A read-only step stays read-only through every handoff below it.
@@ -620,8 +619,6 @@ export function agentPrincipal(
       const lately = c.parent && !held ? readingLimitedBy(chainBriefs(p,c.id)) : undefined
       if (lately) throw new KitError('denied',limitAdded(lately),'context')
       const now = execution && ownerExecution(p,c,!!schedule)
-      if (now && !restrainsChanges(execution) && restrainedByBrief(now))
-        throw new KitError('denied',limitAdded(chainBriefs(p,c.id).find(({note}) => note && limitsWork(note))?.lead ?? 'Your lead'),'context')
       if (execution && !sameOwnerExecution(execution,now))
         throw new KitError('denied','The owner request behind this assignment changed or is no longer available.','context')
       if (planWork) verifyPlanWork(p,c.root)
