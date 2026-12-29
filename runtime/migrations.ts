@@ -71,6 +71,17 @@ export const migrations: Record<string, Migration> = {
       )`)
     },
   },
+  'mcp-connections': {
+    up(p) {
+      p.db.exec(`create table mcp_connections(id text primary key, url text not null unique, name text not null, namespace text not null unique,
+          state text not null check(state in ('adding','signing_in','connected','needs_sign_in','disconnected')),
+          tools text not null default '[]', checked integer not null default 0, card text, created integer not null);
+        create table mcp_allowed(connection text not null references mcp_connections on delete cascade, tool text not null,
+          definition text not null, at integer not null, primary key(connection, tool));
+        create table mcp_approvals(card text primary key references cards on delete cascade, root text not null, action text not null,
+          state text not null check(state in ('asked','used')), created integer not null)`)
+    },
+  },
   'memory-source-context': {
     up(p) {
       p.db.exec(memorySourceContextMigration)

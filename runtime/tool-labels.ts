@@ -33,6 +33,7 @@ export const toolLabels: Record<string, string> = {
   'github.issue_update': 'Comment on issues and pull requests',
   'github.repository': 'Read GitHub Actions and repository files',
   'github.run_workflow': 'Start an approved GitHub workflow',
+  'mcp.connect': 'Connect an MCP server',
   'npm.trust': 'Inspect npm trusted publishers',
   'project.context': 'Discover project context',
   'routine.chat': 'Manage chat routines',

@@ -1,3 +1,4 @@
+import { signedIn } from '../mcp-connections.ts'
 import { setTaskTier } from '../model-usage.ts'
 import { decideAssignmentApproval } from '../assignment-approval.ts'
 import {conversationTaskEvents, conversationTasks} from '../conversation-work.ts'
@@ -294,6 +295,7 @@ export async function threadCommands(rt: RuntimeContext, p: Pack, action: string
     )
     return { grant, members: members.map((row) => row.id) }
   }
+  if (action === 'mcpSignedIn') return signedIn(p, uid(a.id), a.tools)
   if (action === 'tokenPassShared') {
     const from = uid(a.from)
     const shares = z.array(z.strictObject({ ref: z.uuid(), member: z.uuid() })).max(500).parse(a.shares)

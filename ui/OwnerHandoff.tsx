@@ -1,6 +1,7 @@
-import { Check } from 'lucide-react'
+import { Check, ExternalLink } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './Button'
+import { api } from './api'
 import './owner-handoff.css'
 
 const continueAnswer = 'Continue any useful work that does not require the missing detail. Leave blocked steps on hold and tell me what remains.'
@@ -18,6 +19,7 @@ export function OwnerHandoff({
   maintenance = false,
   answerNotice = '',
   packMessageBody = false,
+  signIn,
   submit,
   stop,
 }: {
@@ -33,6 +35,7 @@ export function OwnerHandoff({
   maintenance?: boolean
   answerNotice?: string
   packMessageBody?: boolean
+  signIn?: { url: string; host: string }
   submit: (value: string) => Promise<void>
   stop: () => Promise<void>
 }) {
@@ -59,6 +62,12 @@ export function OwnerHandoff({
             {maintenance && <p id={reasonId}>Answers are paused during planned server maintenance. You can answer here after the server reconnects.</p>}
             {answerNotice && <p>{answerNotice}</p>}
           </div>
+          {signIn && (
+            <Button variant="default" disabled={busy} onClick={() => void api.command('openDocumentLink', { url: signIn.url })
+              .catch(() => window.open(signIn.url, '_blank', 'noopener,noreferrer'))}>
+              Sign in to {signIn.host} <ExternalLink size={15} aria-hidden="true" />
+            </Button>
+          )}
           {choices.length ? (
             <div className="handoff-choices" role="group" aria-label="Answers" aria-describedby={reason}>
               {choices.map((value, index) => (

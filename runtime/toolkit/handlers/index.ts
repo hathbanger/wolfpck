@@ -11,7 +11,8 @@ import { knowledgeHandlers } from './knowledge.ts'
 import { messagingHandlers } from './messaging.ts'
 import { packHandlers } from './pack.ts'
 import { peopleHandlers } from './people.ts'
-import { extensionCallTool, providersHandlers } from './providers.ts'
+import { connectedTool } from '../../extensions/connected.ts'
+import { connectedCallTool, extensionCallTool, providersHandlers } from './providers.ts'
 import { skillsHandlers } from './skills.ts'
 import { teamHandlers } from './team.ts'
 import { workHandlers } from './work.ts'
@@ -42,5 +43,5 @@ export function toolHandler(id: ToolId): ToolHandler {
     ...workHandlers,
     ...workshopHandlers,
   })
-  return isCoreTool(canonical) ? handlers[canonical] : extensionCallTool
+  return isCoreTool(canonical) ? handlers[canonical] : connectedTool(canonical) ? connectedCallTool : extensionCallTool
 }

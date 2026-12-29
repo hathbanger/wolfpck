@@ -116,6 +116,7 @@ closeBrowsers,
 browserInstalled,
 } from './browser.ts'
 import { railwayId } from '../railway-broker.ts'
+import { connections,disconnect } from '../mcp-connections.ts'
 
 type DiagnosticsBroker = (op: string, args: Row,signal?:AbortSignal) => Promise<any>
 export let broker: DiagnosticsBroker | undefined
@@ -1781,6 +1782,15 @@ export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<an
     return {tool:row.tool,outcome:row.outcome,review,artifacts,data:data?JSON.parse(data.content):null}
   }
   if (action === 'toolkitIntegrations') return integrationSettings(p)
+  if (action === 'toolkitConnections') return connections(p)
+  if (action === 'toolkitDisconnect') {
+    await disconnect(p,z.uuid().parse(a.id),broker)
+    return connections(p)
+  }
+  if (action === 'toolkitDisallow') {
+    p.run('delete from mcp_allowed where connection=? and tool=?',z.uuid().parse(a.id),z.string().max(200).parse(a.tool))
+    return connections(p)
+  }
   if (action === 'toolkitConnectGoogle') {
     const {email,ids}=await signedInGoogle()
     p.tx(()=>{for(const tool of ids){

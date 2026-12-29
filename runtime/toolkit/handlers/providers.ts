@@ -7,9 +7,11 @@ import { digest as hashCodingInput } from '../coding/local.ts'
 import { randomUUID } from 'node:crypto'
 import {
 deny,
-KitError
+KitError,
+toolSpec
 } from '../contracts.ts'
-import { access,extensionToolContext,type InvokeState } from '../host.ts'
+import { access,broker,extensionToolContext,type InvokeState } from '../host.ts'
+import { callConnected,connectServer } from '../../mcp-connections.ts'
 
 export async function sentryMcpTool(inv: InvokeState): Promise<void> {
       const t = inv.tool as "sentry.mcp" | import("../contracts.ts").ExtensionToolId
@@ -43,7 +45,7 @@ export async function sentryMcpTool(inv: InvokeState): Promise<void> {
                 'This assignment already attempted that Sentry write. Read the destination before retrying.')
               inv.p.run("insert into kit_receipts values(?,?,?,?,?,'sentry.mcp','running')",...scope,inv.key,fingerprint)
             })
-            inv.sentryWrite = true
+            inv.remoteWrite = {service:'Sentry',receipt:'sentry.mcp'}
           },
           save(artifact) {
             access(inv.p,inv.c,t)
@@ -92,7 +94,46 @@ async function diagnosticsQueryTool(inv: InvokeState) {
       result.data = diagnostics(p, c, a)
 }
 
+const connectionCall = (inv: InvokeState) => ({
+  p: inv.p, c: inv.c, signal: inv.signal, broker,
+  guard: () => { access(inv.p,inv.c,inv.tool); inv.signal.throwIfAborted() },
+})
+
+async function mcpConnectTool(inv: InvokeState): Promise<'settled'> {
+  const data = await connectServer(connectionCall(inv),inv.a)
+  inv.result.data = data
+  inv.result.provenance = [data.server]
+  inv.result.summary = data.state === 'asked'
+    ? 'Nothing is connected yet. The owner has a card for this, and this job resumes when they finish it.'
+    : 'Connected with '+data.tools.length+' tools. Find them with tools.find and run them with tools.call.'
+  return 'settled'
+}
+
+export async function connectedCallTool(inv: InvokeState): Promise<'settled' | void> {
+  const { p, c, result } = inv
+  const data = await callConnected({...connectionCall(inv),tool:inv.tool,input:inv.a,writing(fingerprint) {
+    const scope = [c.member,c.session,c.root]
+    p.tx(() => {
+      if (p.rows(`select 1 from kit_receipts where member=? and session=? and root=? and kind='mcp' and fingerprint=?
+        and result in ('running','unknown')`,...scope,fingerprint).length)
+        throw new KitError('unknown','This job already sent this change and never heard back. Read the destination before trying again.')
+      p.run("insert into kit_receipts values(?,?,?,?,?,'mcp','running')",...scope,inv.key,fingerprint)
+    })
+    inv.remoteWrite = {service:toolSpec(inv.tool).provider,receipt:'mcp'}
+  }})
+  result.data = data
+  result.provenance = ['https://'+data.host]
+  if (data.state === 'asked') {
+    result.summary = 'Nothing was sent. The owner has this exact call on a card. After a yes, call this tool again with the same input.'
+    return 'settled'
+  }
+  if (data.failed) result.outcome = 'failed'
+  result.summary = data.failed ? clipSummary('The service refused: '+data.text) : toolSpec(inv.tool).provider+' answered'+(data.truncated ? '. The answer was cut, so ask for less at once.' : '')
+  if (data.write) return 'settled'
+}
+
 export const providersHandlers = {
+  'mcp.connect': mcpConnectTool,
   'sentry.mcp': sentryMcpTool,
   'sentry.issues': integrationTool,
   'gog.mail': integrationTool,

@@ -11,6 +11,7 @@ import type {
 import { readManifest, resolveSettings, type ExtensionManifest } from './manifest.ts'
 import { installedStamp, readInstalled, versionDir } from './installed.ts'
 import { roleAliases } from './role-aliases.ts'
+import { connectedExtensions, connectedTool, connectedToolIds } from './connected.ts'
 
 export type LoadedExtension = {
   manifest: ExtensionManifest
@@ -160,6 +161,7 @@ export function loadedExtensions() {
 }
 
 export function extensionEnabledFor(p: Pack, id: string) {
+  if (connectedExtensions(p).some(e => e.manifest.id === id)) return true
   const e = loaded.get(id)
   if (!e) return false
   const row = p.rows('select enabled from pack_extensions where id=?', id)[0]
@@ -183,12 +185,11 @@ function migrate(p: Pack, e: LoadedExtension) {
 }
 
 export function enabledExtensions(p: Pack) {
-  if (!loaded.size) return []
   return [...loaded.values()].filter(e => {
     if (!extensionEnabledFor(p, e.manifest.id)) return false
     migrate(p, e)
     return true
-  })
+  }).concat(connectedExtensions(p))
 }
 
 export function setPackExtension(p: Pack, id: string, enabled: boolean | null) {
@@ -220,14 +221,14 @@ export function extensionTool(id: string): ExtensionToolEntry | undefined {
   if (cached) return cached
   const owner = loaded.get(id.split('.', 1)[0])
   const spec = owner?.definition.tools?.[id]
-  if (!owner || !spec) return
+  if (!owner || !spec) return connectedTool(id)
   const entry = { extension: owner, id, spec, input: z.strictObject(spec.input) }
   toolCache.set(id, entry)
   return entry
 }
 
 export function allExtensionToolIds() {
-  return [...loaded.values()].flatMap(e => Object.keys(e.definition.tools ?? {}))
+  return [...[...loaded.values()].flatMap(e => Object.keys(e.definition.tools ?? {})), ...connectedToolIds()]
 }
 
 export function extensionToolIds(p: Pack) {

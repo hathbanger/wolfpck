@@ -1,3 +1,4 @@
+import { connectedAllowed } from '../extensions/connected.ts'
 import { repoIndexTools } from './tools/repo-index.ts'
 import { requestedReadOnlyScope, type ReadOnlyScope } from '../read-only.ts'
 import { type TelegramGuestLevel } from '../telegram-guest-access.ts'
@@ -545,6 +546,15 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       !c.goalRecipient &&
       !c.workHandoff &&
       !c.appDraft
+    )
+  if (t === 'mcp.connect')
+    return (
+      c.actor === 'agent' &&
+      c.ownerPeople === true &&
+      !c.scheduled &&
+      !c.goalRecipient &&
+      !c.workHandoff &&
+      connectedAllowed(c, false)
     )
   if (t === 'people.lookup' || t === 'people.suggest' || t === 'people.remember' || t === 'people.invite')
     return (

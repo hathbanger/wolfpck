@@ -2,6 +2,22 @@ import { z } from 'zod'
 import { defineTool, text, source, offset, tool, str, num, object, integrationResult } from './fields.ts'
 
 export const integrationsTools = {
+  'mcp.connect': defineTool(
+    {
+      ...tool(
+        'Integrations',
+        'MCP servers',
+        'connect',
+        'Connect or install a remote MCP server for this Pack by its https endpoint address. The owner signs in or approves on a card, and the server’s tools then join tools.find. Connecting a server again refreshes its tools or renews its sign-in. Works from the owner’s own request in your private chat.',
+        {
+          url: z.string().trim().max(500).describe('The MCP endpoint itself, not a page about it.'),
+          name: z.string().trim().min(1).max(40).describe('What the owner calls this service.'),
+        },
+      ),
+      timeoutMs: 100000,
+    },
+    object,
+  ),
   'sentry.mcp': defineTool(
     {
       ...tool(

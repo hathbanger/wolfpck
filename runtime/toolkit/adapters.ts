@@ -1,4 +1,5 @@
 import { executionTool } from './contracts.ts'
+import { connectedTool } from '../extensions/connected.ts'
 import { prInterfaceAllowed } from './host.ts'
 import { jobBudgetSignal } from '../resource-budget.ts'
 import { takeNotes } from '../watering-notes.ts'
@@ -24,7 +25,7 @@ import { directTools, metaDescriptions, modelSchema, toolCall, toolCallInput, to
 
 export function suspendsForTeam(id: string, data?:unknown) {
   if (id==='team.consult' && data && typeof data==='object' && 'mode' in data && data.mode==='assign') return false
-  if (id==='github.run_workflow') return !!data && typeof data==='object' && 'state' in data && data.state==='asked'
+  if (id==='github.run_workflow' || id==='mcp.connect' || connectedTool(id)) return !!data && typeof data==='object' && 'state' in data && data.state==='asked'
   return id === 'team.ask_owner' || id === 'team.consult' || id === 'team.leave_message' || id === 'apps.delegate' || id === 'council.assess' || id === 'council.report'
 }
 

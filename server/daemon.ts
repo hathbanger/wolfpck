@@ -58,6 +58,7 @@ import { watchStalls } from './stalls.ts'
 import { telemetry } from './telemetry.ts'
 import { councilGuestRoutes } from './council/routes.ts'
 import { councilWatch } from './council/watch.ts'
+import { mcpConnections } from './mcp-connections.ts'
 import { appleAppRoutes } from './apple-app.ts'
 import { buildInfo } from '../runtime/version.ts'
 import { hostPermissions, registerHostPermissions } from '../runtime/host-permissions.ts'
@@ -202,8 +203,10 @@ export async function startServer(o: ServerOptions) {
   const sendConnected = connectedMessageSender(join(dir,'server.sqlite'),connections,async request=>
     !!request.authorization && await host.command('connectedMessageGuard',request)===true)
   const resolveConnected = connectedMessageResolver(connections)
+  const mcp = mcpConnections({ dir: join(root, 'connections'), masterKey: () => (o.masterKey ?? masterKey)(), publicUrl: () => publicUrl, command: (action, args) => host.command(action, args) })
   const host = localHost({
     broker: broker(timedOps({
+      ...mcp.ops,
       ...brokerOps(credential),
       connectedMessageSend: sendConnected,
       connectedMessageResolve: resolveConnected,
@@ -375,7 +378,7 @@ export async function startServer(o: ServerOptions) {
     viewers.ownerRoutes(host.command),
   ), ...frames.routes, ...rendererRoutes()], { telemetry: t, name: 'api' })
   const pages = pageStore(join(root, 'packs'))
-  handleSite = router([...metrics.routes, ...shareAssetRoutes(), ...interviewRoutes(interviews, turn, () => publicUrl, insight), ...pageRoutes(pages, () => publicUrl, insight, viewers, host.command, undefined, metrics.record), ...viewers.dossierRoutes(root), ...insight.routes, ...councilGuestRoutes(root), ...roomRoutes(host.command, () => publicUrl ?? '', undefined, metrics.record), ...setupRoomRoutes(host.command, () => publicUrl ?? '', undefined, metrics.record), ...appleAppRoutes(dir), ...watch.routes], { telemetry: t, name: 'public' })
+  handleSite = router([...metrics.routes, ...mcp.routes, ...shareAssetRoutes(), ...interviewRoutes(interviews, turn, () => publicUrl, insight), ...pageRoutes(pages, () => publicUrl, insight, viewers, host.command, undefined, metrics.record), ...viewers.dossierRoutes(root), ...insight.routes, ...councilGuestRoutes(root), ...roomRoutes(host.command, () => publicUrl ?? '', undefined, metrics.record), ...setupRoomRoutes(host.command, () => publicUrl ?? '', undefined, metrics.record), ...appleAppRoutes(dir), ...watch.routes], { telemetry: t, name: 'public' })
   if (o.handoff) {
     const handoff = o.handoff
     void Promise.race([settled.promise, delay(30_000)]).then(() => {

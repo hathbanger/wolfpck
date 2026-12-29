@@ -2,6 +2,7 @@ import { recordPluginRead } from '../workshop/permissions-cases.ts'
 import { captureGoalReceipt, goalReceiptTool } from '../owner-goal-assessment.ts'
 import { fullAccessRun } from '../full-access.ts'
 import { observeCall } from '../outside-content.ts'
+import { connectedTool } from '../extensions/connected.ts'
 import type { HandoffReason } from '../workshop/handoff-reasons.ts'
 import { recordConversationDelivery } from '../conversation-work.ts'
 import { recordAgentOperation, recordInvocationScope } from '../workshop/operational-feed.ts'
@@ -54,7 +55,8 @@ export type InvokeState = {
   integrationRevision?: string
   githubAccountRead?: boolean
   sentryOutcomes: SentryResolution[]
-  sentryWrite: boolean
+  /** The outside service a change was sent to. Its receipt settles with this call. */
+  remoteWrite?: { service: string; receipt: string }
   windowInput: boolean
   windowObservation?: { ref: string; target: string }
   desktopReadback?: { id: string; ref: string; target: string; table: 'kit_chrome_receipts' | 'kit_window_receipts' }
@@ -138,7 +140,6 @@ export function beginInvocation(start: InvocationStart, allowance: ReturnType<ty
     projectResources: new Set(),
     result: { id: key, outcome: 'ok', summary: '', data: null, artifacts: [], provenance: [], next: null },
     sentryOutcomes: [],
-    sentryWrite: false,
     windowInput: false,
     chromeAction: false,
     runtimeFault: false,
@@ -433,7 +434,7 @@ export function explainFailure(inv: InvokeState, e: unknown) {
   }
   result.outcome = signal.aborted
     ? inv.browserReceipt ||
-      inv.sentryWrite ||
+      inv.remoteWrite ||
       inv.chromeAction ||
       inv.windowInput ||
       t === 'computer.terminal' ||
@@ -451,8 +452,8 @@ export function explainFailure(inv: InvokeState, e: unknown) {
         ? 'Desktop action interrupted. Inspect the destination before trying again.'
         : t === 'computer.terminal'
           ? 'Command interrupted. Inspect the destination before trying again.'
-          : inv.sentryWrite
-            ? 'Sentry write interrupted. Inspect the destination before trying again.'
+          : inv.remoteWrite
+            ? inv.remoteWrite.service + ' write interrupted. Inspect the destination before trying again.'
             : 'Preview interrupted. Inspect the destination before retrying the action.'
       : 'Call cancelled or timed out.'
     : e instanceof KitError
@@ -570,10 +571,11 @@ export function settleInvocation(inv: InvokeState) {
   // A later segment of the same task still sees that work was handed out.
   if (t === 'team.consult' && result.outcome === 'ok' && c.actor === 'agent' && assignsWork(input))
     p.run("update segments set manifest=json_set(manifest,'$.assigned',1) where id=? and thread=?", c.run, c.session)
-  if (inv.sentryWrite)
+  if (inv.remoteWrite)
     p.run(
-      "update kit_receipts set result=? where kind='sentry.mcp' and member=? and session=? and root=? and token=?",
+      'update kit_receipts set result=? where kind=? and member=? and session=? and root=? and token=?',
       result.outcome,
+      inv.remoteWrite.receipt,
       c.member,
       c.session,
       c.root,
@@ -773,6 +775,7 @@ export function settleInvocation(inv: InvokeState) {
       outcome: result.outcome,
       refs: provenance,
       plugin: !isCoreTool(t),
+      effect: connectedTool(t)?.spec.verb === 'write' ? 'publish' : undefined,
       guest: !!(c.externalConversation || c.telegramGuestLevel),
       unsandboxed: () => t === 'computer.terminal' || (t === 'computer.run' && fullAccessRun(p, c)),
       scheduled: !!c.scheduled,

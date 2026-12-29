@@ -132,7 +132,45 @@ export function PackIntegrations({
         if(group.length===1) return rows
         return <details className="integration-family" key={service}><summary>{service}<small>{group.length} tools</small><ChevronDown size={14}/></summary>{rows}</details>
       })}
+      <Connections pack={pack} />
     </section>
+  )
+}
+function Connections({ pack }: { pack: string }) {
+  const [rows, setRows] = useState<Row[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const run = async (action: string, args: Row = {}) => {
+    setBusy(true)
+    try {
+      setRows(await api.command(action, { pack, ...args }))
+      setError('')
+    } catch {
+      setError('Could not update connected services.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => void run('toolkitConnections'), [pack])
+  const states: Record<string, string> = { connected: 'Connected', needs_sign_in: 'Needs sign-in', signing_in: 'Waiting for sign-in' }
+  return (
+    <>
+      {error && <p role="alert">{error}</p>}
+      {rows.map((row) => (
+        <details className="pack-integration" key={row.id}>
+          <summary><Plug size={17} /><strong>{row.name}</strong><small>{states[row.state]}</small><ChevronDown size={14} /></summary>
+          <p>{row.host} · {row.tools} {row.tools === 1 ? 'tool' : 'tools'}. Agents ask before changing anything, except with tools you always allow.</p>
+          {row.allowed.map((tool: string) => (
+            <p key={tool}>Always allowed: {tool}{' '}
+              <Button type="button" variant="outline" disabled={busy} onClick={() => void run('toolkitDisallow', { id: row.id, tool })}>Ask me again</Button>
+            </p>
+          ))}
+          <div className="integration-actions">
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void run('toolkitDisconnect', { id: row.id })}>Disconnect</Button>
+          </div>
+        </details>
+      ))}
+    </>
   )
 }
 function IntegrationRow({

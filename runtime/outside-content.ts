@@ -63,6 +63,7 @@ const always: Record<string, string> = {
   'memory.update': 'remember',
   'skills.propose': 'remember',
   'workshop.permissions': 'access',
+  'mcp.connect': 'access',
   'team.hire': 'access',
   'telegram.guest_access': 'access',
   'computer.run': 'command',
@@ -146,6 +147,7 @@ function observe(
     outcome: string
     refs: string[]
     plugin?: boolean
+    effect?: string
     guest?: boolean
     unsandboxed?: () => boolean
     scheduled?: boolean
@@ -169,7 +171,7 @@ function observe(
   // A poll only compares states. The work it wakes records what it reads itself.
   if (!task || p.rows('select 1 from github_watch_checks where task=?', task).length) return
   if (guest) measure(() => recordOutside(p, task, 'guest', 'conversation', at))
-  const effect = effectOf(tool, input)
+  const effect = call.effect ?? effectOf(tool, input)
   if (effect) {
     measure(() =>
       p.run(

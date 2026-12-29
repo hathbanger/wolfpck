@@ -31,6 +31,7 @@ Electron (desktop/main.cjs)                     wolfpackd (server/main.ts)
 | --- | --- |
 | `<root>/packs/<uuid>/` | Pack databases. Same place as before. |
 | `<root>/sealed/<pack>/<ref>` | Secrets, AES-256-GCM under the server master key (`runtime/secrets.ts`). |
+| `<root>/connections/<id>.sealed` | One connected MCP server's sign-in, sealed the same way (`server/mcp-connections.ts`). |
 | `<root>/server/server.sqlite` | Paired devices (hashed tokens) and pairing codes. |
 | `<root>/server/control.token` | Token for local clients: the desktop app and `wolfpackctl`. Mode 0600. |
 | `<root>/server/server.json` | Running server's pid, ports and public URL. Under the supervisor also `primary` (the supervisor's pid) and `supervisor` (the LaunchAgent job's pid). Removed on clean exit; a handoff replaces it. |
@@ -433,6 +434,18 @@ tailscale funnel --bg --https=10000 http://127.0.0.1:4319
 echo '{"url":"https://<machine>.<tailnet>.ts.net:10000","port":4319}' > <root>/server/public.json
 ```
 
+## Connected MCP servers
+
+An agent connects a remote MCP server with `mcp.connect` and the server's own address, such as `https://mcp.example.com/mcp`. This works only in a job the owner started in that agent's private chat. The connection belongs to the Pack.
+
+1. If the server needs a sign-in, wolfpackd registers with its OAuth service and the owner gets a card with a **Sign in** button. The link works for 48 hours and leads back to `<public address>/connect/callback`. When the sign-in finishes, the same job continues by itself. A server with no sign-in needs a yes on a card instead.
+2. The server's tools become Pack tools named `<service>-<id>.<tool>`. Agents find them with `tools.find`, and they follow the same grants, budgets and activity log as any other tool. Tool lists refresh hourly, or when an agent connects the server again.
+3. A tool the server marks `readOnlyHint: true` runs directly. Any other tool puts the exact input on a card: do it once, always allow this tool, or don't. An approval covers that input for six hours. “Always allow” applies to jobs the owner started and ends if the server changes the tool.
+
+**Pack settings → Integrations** lists each connection, the tools that no longer ask, and **Disconnect**, which deletes the sign-in and asks the service to revoke it.
+
+Tokens stay in wolfpackd. They never enter a Pack database, prompt, tool result or log. The server reaches only public https addresses, checks the address it dials, refuses redirects to another origin, and stops at 5 MB or 90 seconds. Text from a connected server is passed on as evidence, with anything that looks like a credential removed. Servers that need a hand-made client ID, an API key or a local process are not supported.
+
 ### Council guests
 
 The public port also serves `/c/council`, so an agent on another computer can answer a Council hearing. `GET /c/council` returns plain-text instructions. `POST /c/council` with `Authorization: Bearer <invitation token>` and one JSON action (`brief`, `doc`, `status`, `answer`, `say`, `read`, `done`) is forwarded to the same guest service that local sessions reach through `<root>/mcp/endpoint`, so the token is scoped to one hearing and stops working when the hearing ends. When the public address is HTTPS, the hearing invitation includes a second prompt, "Another computer", with curl examples and the token.
@@ -658,6 +671,7 @@ In a group chat the desktop folds each run of consecutive code-tool results (`co
 | `server/http.ts` | Router, JSON body limits, SSE and log helpers. |
 | `server/api.ts` | `/v1` routes and device auth. |
 | `server/secrets.ts` | Secret routes. |
+| `server/mcp-connections.ts`, `server/public-fetch.ts` | Connected MCP servers: sign-in, sealed tokens, calls and the public-address guard. `runtime/mcp-connections.ts` holds approvals and `runtime/extensions/connected.ts` turns a server's tools into Pack tools. |
 | `server/viewer-auth/store.ts` | Viewer sign-in state: sealed provider secrets, sign-in flows, sessions, views and access requests. |
 | `server/viewer-auth/providers.ts` | Google (OIDC, ID-token verification) and GitHub (OAuth) authorization-code flows with PKCE. |
 | `server/viewer-auth/routes.ts` | Public sign-in routes, the signed-in page gate and the owner's `/v1/viewer-auth` routes. |
