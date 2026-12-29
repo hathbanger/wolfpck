@@ -1,5 +1,6 @@
 import { notePrompt } from '../watering-notes.ts'
 import type { Pack } from '../store.ts'
+import { openQuestionsPrompt } from '../open-questions.ts'
 import { extensionPrompts } from '../extensions/registry.ts'
 import { inspectionHandoff } from '../conversation-inspection.ts'
 import { handoffPrompt } from '../work-handoffs.ts'
@@ -92,6 +93,7 @@ export function writeRequest(
         telegramRepository +
         '. Keep the reply brief and include links to results. Keep credentials and unrelated private data out of the reply.'
       : '') +
+    openQuestionsPrompt(p, t.id) +
     extensionPrompts(p, principal)
   const nativeSenderPrompt =
     browserHandoff && principal.nativeXHandoff

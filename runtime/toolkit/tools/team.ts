@@ -104,7 +104,7 @@ export const teamTools = {
       'Team',
       'Wolfpack',
       'ask',
-      'Ask one short question only when safe progress requires an owner-only decision, exact fact, or approval. Check prior decisions, receipts and authorized sources first. Recover missing evidence when possible. For optional details, state your assumption and continue. Put your best verified answer and its limits in answer; it posts first. For confirmations name each exact action and target, include a decline, and label choices in order. Include exact PRs and base in merge context. Toolkit Sources: only if a failed read offers a source wait, set sourceBlocker to its invocation ID to wait for the existing homebase instead of posting another approval question. Otherwise offer Yes and No; Yes requires rechecking workspace access, and No stops that path. Offer 2–3 feasible answers as one-tap choices, best first. For facts include likely candidates; use free text only if none. Never ask for logs or receipts; report the gap. On agent-assigned work, supply answers. Isolated issue builds ask the backlog lead when available.',
+      'Ask one short question only when safe progress requires an owner-only decision, exact fact, or approval. Asking does not stop your work: finish everything that does not depend on the answer. Check prior decisions, receipts and authorized sources first. Recover missing evidence when possible. For optional details, state your assumption and continue. Put your best verified answer and its limits in answer; it posts first. For confirmations name each exact action and target, include a decline, and label choices in order. Include exact PRs and base in merge context. Toolkit Sources: only if a failed read offers a source wait, set sourceBlocker to its invocation ID to wait for the existing homebase instead of posting another approval question. Otherwise offer Yes and No; Yes requires rechecking workspace access, and No stops that path. Offer 2–3 feasible answers as one-tap choices, best first. For facts include likely candidates; use free text only if none. Never ask for logs or receipts; report the gap. On agent-assigned work, supply answers. Isolated issue builds ask the backlog lead when available.',
       {
         sourceBlocker: z.uuid().optional(),
         answer: z.string().trim().min(1).max(1500).optional(),
@@ -113,9 +113,16 @@ export const teamTools = {
         question: z.string().trim().min(1).max(300),
         answers: z.array(z.string().trim().min(1).max(160)).min(2).max(4).optional(),
         answerLabels: z.array(z.string().trim().min(1).max(32)).min(2).max(4).optional(),
+        screened: z.uuid().optional(),
+        choice: z.string().trim().min(1).max(300).optional(),
       },
     ),
-    z.union([z.object({ card: str }), z.object({ build: str, child: str.optional(), thread: str.optional() })]),
+    z.union([
+      z.object({ card: str, open: z.boolean().optional(), alreadyAnswered: z.boolean().optional() }),
+      z.object({ settled: str, decision: str, quote: str, reason: str, answering: str.optional() }),
+      z.object({ recorded: str }),
+      z.object({ build: str, child: str.optional(), thread: str.optional() }),
+    ]),
   ),
   'team.den': defineTool(
     tool(

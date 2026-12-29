@@ -88,8 +88,8 @@ public enum PackInbox {
 
             guard let task, !cancelled.contains(task.root), let id = event.body["id"]?.string else { return nil }
             switch event.kind {
-            case "card" where task.state == "waiting_for_input":
-                guard let card = cards[id], card["task"]?.string == task.id,
+            case "card":
+                guard let card = cards[id], card["task"]?.string == task.id, PackOwnerQuestion.canAnswer(card, task: task),
                       card["state"]?.string == "pending", let scope = card["scope"] else { return nil }
                 if flag(scope["assignmentQuestion"]) {
                     if let origin = scope["originThread"]?.string {

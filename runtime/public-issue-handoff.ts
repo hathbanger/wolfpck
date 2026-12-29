@@ -22,6 +22,9 @@ const approvedNumber = /\bapprov(?:e|ed)\s+(?:the\s+)?(?:scoped\s+)?(?:issue\s+)
 const approvedRecipients = /\b(?:route|assign|delegate)\s+(?:to\s+)?([a-z0-9_.-]+)\s+and\s+([a-z0-9_.-]+)\s+using\s+(?:the\s+)?(?:public\s+)?issue\s+and\s+disposable\s+fixtures\s+only\b/i
 export const isPublicIssueAnswer = (text: string) => /^\/delegate-public-issue(?:\s|$)/.test(text.trim()) ||
   text.trim() === resume || text.trim().startsWith(resume+' ') || natural.test(text.trim())
+/** The handoff replaces a waiting turn. While the agent is still working, its owner's answer goes to it like any other. */
+export const agentStillWorking = (p: Pack, card: string) =>
+  p.rows("select 1 from cards c join tasks t on t.id=c.task where c.id=? and c.state='pending' and t.state='running'", card).length > 0
 const refusal = () => Error('Public-issue delegation is not authorized for this owner card, issue, or recipient.')
 
 function parse(answer: string, recoveryUrl?: string) {

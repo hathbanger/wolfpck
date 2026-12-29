@@ -1,7 +1,8 @@
 import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
-import { ownerExecution, requestedPluginRead, restrainsChanges } from './owner-execution.ts'
+import { ownerExecution, requestedPluginRead, restrainsChanges, sameOwnerExecution } from './owner-execution.ts'
+import { takeAnswers } from '../open-questions.ts'
 import { chainMembers } from './owner-chain.ts'
 import { ownerMerge } from './owner-merge.ts'
 import { settleBabysittingQuestions, settleUnansweredQuestions } from '../unanswered-questions.ts'
@@ -607,7 +608,7 @@ export function agentPrincipal(
     resident: isPackResident(p,c.thread,c.owner),
     guard: () => {
       p.guard(task)
-      if (execution && JSON.stringify(ownerExecution(p,c,!!schedule))!==JSON.stringify(execution))
+      if (execution && !sameOwnerExecution(execution,ownerExecution(p,c,!!schedule)))
         throw new KitError('denied','The owner request behind this assignment changed or is no longer available.','context')
       if (planWork) verifyPlanWork(p,c.root)
       if (chiefRelay && !chiefConsultation(p,chiefRelay.id))
@@ -829,6 +830,19 @@ export function ownerRequest(p: Pack, c: Principal, denied = 'Send the request f
   if (!origin && !resume) throw new KitError('denied',denied)
   p.run("update segments set manifest=json_set(manifest,'$.privatePeerReply',1) where id=? and thread=?", c.run, c.session)
   return { origin, resume, root:c.root, pack:p.id, thread:c.session, run:c.run }
+}
+
+/** Answers the owner gave while this run was working. One can approve a merge, so read that approval again. */
+export function newOwnerAnswers(p: Pack, c: Principal) {
+  if (c.actor !== 'agent' || c.council || !c.run) return
+  const task = p.rows(`select t.* from segments s join tasks t on t.id=s.task join cards k on k.task=t.id
+    where s.id=? and t.state='running' and k.state in ('submitted','cancelled') and json_extract(k.answer,'$.unread')=1 limit 1`,c.run)[0]
+  if (!task) return
+  try { c.guard() } catch { return }
+  return p.tx(() => {
+    c.ownerMerge = agentPrincipal(p,task as Parameters<typeof agentPrincipal>[1],c.run!).ownerMerge
+    return takeAnswers(p,c.run!)
+  })
 }
 
 export type DesktopImageReceipt = { tool: 'computer.window' | 'computer.chrome'; invocation: string; ref: string }

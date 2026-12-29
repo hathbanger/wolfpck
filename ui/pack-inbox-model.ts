@@ -91,9 +91,10 @@ export function packInbox(data: PackSnapshotView | null): InboxItem[] {
     }
     if (!task) continue
     const base = { event: e.id, thread: e.thread, member: e.body.routedBuildQuestion ? e.author : task.owner, at: e.at }
-    if (e.kind === 'card' && task.state === 'waiting_for_input') {
+    if (e.kind === 'card') {
       const c = cards.get(e.body.id)
-      if (c?.state === 'pending' && !(c.scope.assignmentQuestion && (c.scope.originThread ? e.thread !== c.scope.originThread : task.parent && task.thread===e.thread))) {
+      const open = task.state === 'waiting_for_input' || c?.scope.assignmentQuestion && !['completed','cancelled','failed'].includes(task.state)
+      if (open && c?.state === 'pending' && !(c.scope.assignmentQuestion && (c.scope.originThread ? e.thread !== c.scope.originThread : task.parent && task.thread===e.thread))) {
         const question = inlineQuestion(c)
         items.push({
           ...base,

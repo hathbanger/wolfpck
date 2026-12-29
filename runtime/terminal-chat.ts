@@ -1,3 +1,4 @@
+import { answerable } from './answerable.ts'
 import {conversationTasks} from './conversation-work.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -38,7 +39,7 @@ export function terminalScope(dir: string, token?: string) {
 const questions = `select c.id,c.version,json_extract(c.scope,'$.question') question,
   coalesce(json_extract(c.scope,'$.askedBy'),a.name) agent from cards c join tasks t on t.id=c.task
   join roots r on r.id=t.root join active_threads h on h.id=t.thread left join agents a on a.id=t.owner
-  where c.kind='input' and c.state='pending' and t.state='waiting_for_input' and r.cancelled=0
+  where c.kind='input' and c.state='pending' and ${answerable} and r.cancelled=0
   and case when json_extract(c.scope,'$.assignmentQuestion')=1
     then json_extract(c.scope,'$.originThread') else t.thread end=?1`
 

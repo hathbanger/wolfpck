@@ -68,6 +68,9 @@ final class PackInboxTests: XCTestCase {
         let waiting = try snapshot(state: "pending", taskState: "waiting_for_input")
         XCTAssertEqual(try projected(waiting), [.pending, nil, nil, nil, nil])
         XCTAssertTrue(try projected(waiting, cancelled: true).allSatisfy { $0 == nil })
+        XCTAssertEqual(try projected(snapshot(state: "pending", taskState: "running")), [.pending, nil, nil, nil, nil])
+        XCTAssertTrue(try projected(snapshot(state: "pending", taskState: "completed")).allSatisfy { $0 == nil })
+        XCTAssertTrue(try projected(snapshot(state: "screened", taskState: "running")).allSatisfy { $0 == nil })
         XCTAssertEqual(try projected(snapshot(state: "submitted", taskState: "queued")), [.answered("North"), nil, nil, nil, nil])
     }
 

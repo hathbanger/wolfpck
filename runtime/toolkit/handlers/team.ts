@@ -1,5 +1,8 @@
 import { alreadyUnanswered, evidenceIsNotTheirs, startedByAgent, wentUnanswered } from '../../unanswered-questions.ts'
 import type { ToolHandler } from './index.ts'
+import { recordChoice, recordScreened, replaceScreened } from '../../open-questions.ts'
+import { screenQuestion, type Question } from '../../question-screen.ts'
+import { clipSummary } from '../../extensions/registry.ts'
 import { recordedQuestionAnswers } from '../../deck-question-reconciliation.ts'
 import { proposeAccess } from '../../access-proposals.ts'
 import { proposeDen } from '../../dens.ts'
@@ -139,55 +142,104 @@ async function teamAskOwnerTool(inv: InvokeState): Promise<'settled' | void> {
       if (!(error instanceof KitError) || !['denied', 'conflict', 'limited'].includes(error.outcome)) throw error
     }
   }
-  result.data = p.tx(() => {
-    c.guard()
-    const held = holdBuilderQuestion(p, task, a.question)
-    if (held) return held
-    if (
-      a.answerLabels &&
-      (a.answerLabels.length !== a.answers?.length ||
-        new Set(a.answers).size !== a.answers.length ||
-        new Set(a.answerLabels).size !== a.answerLabels.length)
-    )
-      throw new KitError('failed', 'Supply one distinct label for each distinct answer.')
-    const approved = c.ownerMerge && alreadyApprovedMerge(p, task, a.question)
-    const tried =
-      approved &&
-      p.rows(
-        "select 1 from kit_activity where run=? and tool='github.watch' and outcome not in ('ok','running')",
-        c.run,
-      ).length > 0
-    if (approved && !tried)
-      throw new KitError(
-        'limited',
-        'The owner already approved this merge, so the question was not posted. Call github.watch with action=merge_when_ready for ' +
-          approved.join(', ') +
-          '. It waits for required checks and reviews. If that call is refused, ask again and say why.',
+  if (a.choice) {
+    const recorded = p.tx(() => {
+      c.guard()
+      return !!a.screened && recordChoice(p, task.id, a.screened, scrub(a.choice))
+    })
+    if (!recorded) throw new KitError('failed', 'Set screened to the ID returned when this question was settled.')
+    result.data = { recorded: a.screened }
+    result.summary = 'Your choice is recorded where the owner can see and change it. Continue the work.'
+    return 'settled'
+  }
+  // Runs once to see whether anything already settles the question, and again to post it.
+  const decide = (post: boolean) =>
+    p.tx(() => {
+      c.guard()
+      const held = holdBuilderQuestion(p, task, a.question)
+      if (held) return held
+      if (
+        a.answerLabels &&
+        (a.answerLabels.length !== a.answers?.length ||
+          new Set(a.answers).size !== a.answers.length ||
+          new Set(a.answerLabels).size !== a.answerLabels.length)
       )
-    const matches = recordedQuestionAnswers(p, { id: task.id, thread: task.thread }, a)
-    const answered = matches.length === 1 ? matches[0] : undefined
-    if (answered) return { card: answered.id, alreadyAnswered: true }
-    const blocker = sharedSourceBlocker(p, task, c, a.question)
-    if (!blocker && wentUnanswered(p, task.id)) throw new KitError('limited', alreadyUnanswered)
-    if (!blocker && !a.answers && startedByAgent(p, task.root)) throw new KitError('limited', evidenceIsNotTheirs)
-    if (a.answer) {
-      const target = p.ownerQuestionTarget(task)
-      p.event(target.thread, task.id, target.author, 'text', {
-        text: scrub(a.answer),
-        ...(target.routedBuildQuestion && { routedBuildQuestion: true }),
-      })
-    }
-    if (blocker?.asked) return holdForSource(p, task, c, blocker.token)
-    const card = p.askOwner(task, a.question, a.answers, a.nextStep, a.context, a.answerLabels)
-    if (blocker) tagSourceCard(p, card, blocker.token)
-    p.finish(task, 'waiting_for_input')
-    return { card }
-  })
-  result.summary = (result.data as Row).alreadyAnswered
-    ? 'The owner already answered this question on this assignment. Read the recorded decision and continue the authorized work. A separate action still needs its own approval when required.'
-    : 'build' in (result.data as Row)
-      ? 'Recorded the blocker for the backlog lead to review.'
-      : 'Your question is waiting in the owner’s conversation.'
+        throw new KitError('failed', 'Supply one distinct label for each distinct answer.')
+      const approved = c.ownerMerge && alreadyApprovedMerge(p, task, a.question)
+      const tried =
+        approved &&
+        p.rows(
+          "select 1 from kit_activity where run=? and tool='github.watch' and outcome not in ('ok','running')",
+          c.run,
+        ).length > 0
+      if (approved && !tried)
+        throw new KitError(
+          'limited',
+          'The owner already approved this merge, so the question was not posted. Call github.watch with action=merge_when_ready for ' +
+            approved.join(', ') +
+            '. It waits for required checks and reviews. If that call is refused, ask again and say why.',
+        )
+      const matches = recordedQuestionAnswers(p, { id: task.id, thread: task.thread }, a)
+      const answered = matches.length === 1 ? matches[0] : undefined
+      if (answered) return { card: answered.id, alreadyAnswered: true }
+      const blocker = sharedSourceBlocker(p, task, c, a.question)
+      if (!blocker && wentUnanswered(p, task.id)) throw new KitError('limited', alreadyUnanswered)
+      if (!blocker && !a.answers && startedByAgent(p, task.root)) throw new KitError('limited', evidenceIsNotTheirs)
+      if (!post && !blocker) return
+      if (a.answer) {
+        const target = p.ownerQuestionTarget(task)
+        p.event(target.thread, task.id, target.author, 'text', {
+          text: scrub(a.answer),
+          ...(target.routedBuildQuestion && { routedBuildQuestion: true }),
+        })
+      }
+      if (blocker?.asked) return holdForSource(p, task, c, blocker.token)
+      const card = p.askOwner(task, a.question, a.answers, a.nextStep, a.context, a.answerLabels)
+      if (blocker) {
+        tagSourceCard(p, card, blocker.token)
+        p.finish(task, 'waiting_for_input')
+        return { card }
+      }
+      replaceScreened(p, task.id, a.question, a.screened)
+      return { card, open: true }
+    })
+  let settled: Row | undefined = decide(false)
+  if (!settled) {
+    const screen = a.screened ? undefined : await screenQuestion(p, task, a as Question, inv.signal)
+    settled = screen
+      ? p.tx(() => {
+          c.guard()
+          return { settled: recordScreened(p, task, p.questionScope(task, a as Question), screen), ...screen }
+        })
+      : decide(true)!
+  }
+  const data = settled as Row
+  result.data = data
+  const unposted =
+    data.settled && a.answer ? ' Your answer text was not posted either, so include it in your reply.' : ''
+  result.summary =
+    data.decision === 'already_answered'
+      ? 'Not posted. The owner already said: “' +
+        clipSummary(data.quote, 240) +
+        '”' +
+        (data.answering ? ' when asked “' + clipSummary(data.answering, 160) + '”' : '') +
+        '. Continue from those words. They are information, not approval: any action still passes its own check. If they do not settle it, ask again with screened set to ' +
+        data.settled +
+        '.'
+      : data.decision === 'agent_can_settle'
+        ? 'Not posted. You can settle this: ' +
+          clipSummary(data.reason, 200) +
+          ' Decide, record it with screened=' +
+          data.settled +
+          ' and choice, and continue. If only the owner can decide, ask again with screened alone.'
+        : data.alreadyAnswered
+          ? 'The owner already answered this question on this assignment. Read the recorded decision and continue the authorized work. A separate action still needs its own approval when required.'
+          : 'build' in data
+            ? 'Recorded the blocker for the backlog lead to review.'
+            : data.open
+              ? 'The owner has your question. Keep working: finish everything that does not depend on the answer, and do not assume it or take the action you asked about. The answer appears as ownerAnswers in a later tool result. If nothing else is left, end your turn with one short line; the answer will continue this assignment.'
+              : 'Your question is waiting in the owner’s conversation.'
+  result.summary += unposted
   return 'settled'
 }
 

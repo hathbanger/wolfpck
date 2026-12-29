@@ -14,7 +14,7 @@ import { projectDocs } from '../project-docs.ts'
 import { packGuide, guideSource } from '../knowledge-guide.ts'
 import { terminalChat } from '../terminal-chat.ts'
 import { workBrief, publicBrief } from '../work-handoffs.ts'
-import { answerPublicIssue, isPublicIssueAnswer } from '../public-issue-handoff.ts'
+import { agentStillWorking, answerPublicIssue, isPublicIssueAnswer } from '../public-issue-handoff.ts'
 import { type Row } from '../toolkit/contracts.ts'
 import { workExamples } from '../teammate-profile.ts'
 import {
@@ -574,7 +574,7 @@ export async function threadCommands(rt: RuntimeContext, p: Pack, action: string
       }
     })
   }
-  if (action === 'answerInput' && typeof a.answer === 'string' && isPublicIssueAnswer(a.answer)) {
+  if (action === 'answerInput' && typeof a.answer === 'string' && isPublicIssueAnswer(a.answer) && !agentStillWorking(p, uid(a.id))) {
     if (a.connectedOwner !== true) throw Error('Only the authenticated owner can authorize or recover an issue-scoped handoff.')
     return answerPublicIssue(p, uid(a.id), z.number().int().parse(a.version), rt.str(a.answer, 2000))
   }

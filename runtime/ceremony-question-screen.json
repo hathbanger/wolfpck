@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string",
+      "description": "One short sentence: what would settle this question, and who can supply it."
+    },
+    "quote": {
+      "type": "string",
+      "description": "The person's exact deciding words for already_answered. Empty otherwise."
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "already_answered",
+        "agent_can_settle",
+        "needs_them"
+      ]
+    }
+  },
+  "required": [
+    "reason",
+    "quote",
+    "decision"
+  ],
+  "additionalProperties": false
+}

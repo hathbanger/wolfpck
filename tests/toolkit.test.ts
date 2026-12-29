@@ -3694,6 +3694,8 @@ test('a specialist obtains a revision through another teammate, who asks the own
     const context = '**Both release candidates are available.** Scout can start as soon as you pick one.'
     const pending=await invoke(f.p,work.c,'team.ask_owner',{question:'Which release should Scout verify?',context,answers,nextStep:'I will identify the commit for Scout.'})
     assert.equal(pending.outcome,'ok',pending.summary)
+    f.p.finish(work.task,'completed')
+    assert.equal(f.p.one('select state from tasks where id=?',engineer).state,'waiting_for_input')
     const notices=feed.collect(f.p)
     assert.equal(notices.length,1)
     assert.equal(notices[0].thread,leadThread)

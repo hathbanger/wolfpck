@@ -70,6 +70,8 @@ test('an owner question posts the agent’s current answer before the question c
   const replies = pack.rows("select body from events where task=? and kind='text' and author<>'owner' order by rowid", task.id)
   assert.deepEqual(replies.map(r => JSON.parse(r.body).text), [answer])
   assert.equal(pack.rows("select id from cards where task=? and kind='input' and state='pending'", task.id).length, 1)
+  assert.equal(pack.one('select state from tasks where id=?', task.id).state, 'running')
+  pack.finish(task, 'completed')
   assert.equal(pack.one('select state from tasks where id=?', task.id).state, 'waiting_for_input')
   const without = catalog['team.ask_owner'].input.parse({ question: 'Which build?' })
   assert.equal(without.answer, undefined)

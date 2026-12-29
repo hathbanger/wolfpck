@@ -21,6 +21,12 @@ Agents don't need you watching. Say what you want in plain words and they keep a
 
 Type `/goal` and your brief, or choose **+ → Assign a goal**. The lead can ask up to three specialists at once and brings back one answer.
 
+## Questions don't stop the work
+
+An agent that needs a decision from you keeps going with everything else. Answer whenever you like: it picks up your answer mid-task, or resumes when you reply.
+
+If you already said the answer, or it's a small choice that's easy to change, the agent doesn't ask. You'll see **Settled without you** in the chat with your own words or the choice it made. Choose **Change this** to overrule it.
+
 ## Asking is approving
 
 If you ask for a merge, that's the approval. It passes to every teammate the work is handed to. They can narrow it but never widen it.

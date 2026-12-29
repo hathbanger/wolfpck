@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { OwnerHandoff } from './OwnerHandoff'
+import { SettledQuestion } from './SettledQuestion'
 import { ChatReply } from './ChatReply'
 import { Button } from './Button'
 import { EnvKeys } from './EnvKeys'
@@ -172,6 +173,11 @@ export function Card({ card: c, pack, packName, agent, resume, maintenance, answ
     ? 'The babysitter will recheck the watched pull request using your decision.'
     : resume ? 'Continue “'+String(resume).replace(/^\/goal\s+/i,'').replace(/\s+/g,' ').slice(0,170)+'”.'
       : 'Your answer returns to this assignment.')
+  if (assignment && c.state === 'replaced') return null
+  if (assignment && c.state === 'screened')
+    return <SettledQuestion key={c.id} name={s.askedBy || agent} question={s.question} screen={s.screen}
+      choices={s.answers || []} labels={s.answerLabels} busy={busy} maintenance={maintenance}
+      answerNotice={answerNotice} submit={submitAnswer} />
   if (assignment)
     return <OwnerHandoff key={c.id} name={s.askedBy || agent} question={s.question} next={resumeText}
       context={s.context && <ChatReply text={s.context} before={null} agentReply initiallyExpanded full

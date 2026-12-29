@@ -160,6 +160,7 @@ export function movableRecoveryTask(p: Pack, task: { id: string; root: string })
   if (conversationHasUnconfirmedEffects(p, task.root)) return false
   return !p.rows(`select 1 from operations o join tasks t on t.id=o.task where t.root=? and o.state='pending'
     union all select 1 from cards c join tasks t on t.id=c.task where t.root=? and c.state='pending'
+      and coalesce(json_extract(c.scope,'$.assignmentQuestion'),0)=0
     union all select 1 from segments s where s.task=? and json_extract(s.binding,'$.provider')='codex-local'
     limit 1`, task.root, task.root, task.id).length
 }

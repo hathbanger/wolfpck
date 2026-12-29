@@ -2,7 +2,8 @@ import { ownerSetsMerge } from './apps/pr-finish.ts'
 import { recordMergeDecision } from './apps/saved-merge-approval.ts'
 import { resumeBehaviorDecision, unansweredDecision } from './apps/watch-care.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
-import { limits, type Pack } from './store.ts'
+import { postNextQuestion, renewSpentWindow } from './open-questions.ts'
+import type { Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
 
 const day = 86400000
@@ -77,21 +78,23 @@ export function settleUnansweredQuestions(p: Pack, now = Date.now()) {
 
 export function withdrawQuestion(p: Pack, card: Row, continuation: string) {
   if (
-    !p.run("update cards set state='cancelled' where id=? and version=? and state='pending'", card.id, card.version)
-      .changes
+    !p.run(
+      "update cards set state='cancelled' where id=? and version=? and state in ('pending','queued')",
+      card.id,
+      card.version,
+    ).changes
   )
     return 0
-  // Asking may have used the last of the budget. One window pays for the closing answer.
-  p.run(
-    `update roots set ms=min(ms,budget_windows*?),budget_windows=budget_windows+1 where id=?
-      and (requests>=budget_windows*request_limit-1 or ms>=budget_windows*?)`,
-    limits.computeMs,
-    card.root,
-    limits.computeMs,
-  )
-  p.run("update tasks set state='queued' where id=? and state='waiting_for_input'", card.task)
-  p.waitForTaskEvent(card.task, card.id)
-  p.continueTaskFromEvent(card.task, card.id, continuation, 'system')
+  renewSpentWindow(p, card.root)
+  if (p.run("update tasks set state='queued' where id=? and state='waiting_for_input'", card.task).changes) {
+    p.waitForTaskEvent(card.task, card.id)
+    p.continueTaskFromEvent(card.task, card.id, continuation, 'system')
+  } else {
+    // The work is already going again. Its next tool result, or its next turn, carries this.
+    p.event(card.thread, card.task, 'system', 'task_continuation', { text: continuation })
+    p.run("update cards set answer=json_object('note',?,'unread',1) where id=?", continuation, card.id)
+  }
+  postNextQuestion(p, card.task)
   return 1
 }
 

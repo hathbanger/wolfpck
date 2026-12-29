@@ -3,6 +3,8 @@ import { connectedTool } from '../extensions/connected.ts'
 import { prInterfaceAllowed } from './host.ts'
 import { jobBudgetSignal } from '../resource-budget.ts'
 import { takeNotes } from '../watering-notes.ts'
+import { asksWithoutStopping } from '../open-questions.ts'
+import { newOwnerAnswers } from './host.ts'
 import { isExternal } from './integrations.ts'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { z } from 'zod'
@@ -25,6 +27,7 @@ import { directTools, metaDescriptions, modelSchema, toolCall, toolCallInput, to
 
 export function suspendsForTeam(id: string, data?:unknown) {
   if (id==='team.consult' && data && typeof data==='object' && 'mode' in data && data.mode==='assign') return false
+  if (id==='team.ask_owner' && asksWithoutStopping(data)) return false
   if (id==='github.run_workflow' || id==='mcp.connect' || connectedTool(id)) return !!data && typeof data==='object' && 'state' in data && data.state==='asked'
   return id === 'team.ask_owner' || id === 'team.consult' || id === 'team.leave_message' || id === 'apps.delegate' || id === 'council.assess' || id === 'council.report'
 }
@@ -178,7 +181,8 @@ function withHostFields<T extends object>(p:Pack,c:Principal,provider:'managed' 
   const jobBudget = jobBudgetSignal(p,c,provider)
   // A turn that is about to suspend may never read this result.
   const operatorNote = suspended ? undefined : takeNotes(p,c)
-  const note = operatorNote && {operatorNote}
+  const ownerAnswers = suspended ? undefined : newOwnerAnswers(p,c)
+  const note = (operatorNote || ownerAnswers) && {...(operatorNote && {operatorNote}), ...(ownerAnswers && {ownerAnswers})}
   // First so long output cannot bury it, and again last so the result cannot replace it.
   return {...note, ...result, ...note, ...(jobBudget && {jobBudget})}
 }

@@ -1,3 +1,4 @@
+import { answerable } from './answerable.ts'
 import type { Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
 import { externalEvidenceUrl, githubItemLink } from './toolkit/evidence-url.ts'
@@ -129,7 +130,7 @@ export function actionReceipts(p: Pack) {
       row_number() over(partition by e.thread order by e.rowid desc) rank
     from events e join personal h on h.id=e.thread
     join cards c on c.id=json_extract(e.body,'$.id') and c.state='pending'
-    join tasks task on task.id=c.task and task.state in ('waiting_for_input','waiting_for_approval')
+    join tasks t on t.id=c.task and (${answerable} or t.state='waiting_for_approval')
     where e.kind='card' and not exists(select 1 from hidden_messages where event=e.id)
     and (json_extract(c.scope,'$.originThread') is null or json_extract(c.scope,'$.originThread')=e.thread)
   ) select * from ranked where rank=1`)

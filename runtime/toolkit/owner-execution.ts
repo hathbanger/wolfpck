@@ -106,6 +106,22 @@ export function restrainsChanges(execution: OwnerExecution) {
   )
 }
 
+// A delegate's run ends when the request behind it changes. An answer to a question the work asked continues that
+// request, unless it is the first word to limit changes.
+export function sameOwnerExecution(before: OwnerExecution, now: OwnerExecution | undefined) {
+  if (!now) return false
+  const { answers: earlier, ...request } = before
+  const { answers, ...current } = now
+  if (JSON.stringify(request) !== JSON.stringify(current)) return false
+  const left = [...answers]
+  const kept = earlier.every((answer) => {
+    const at = left.indexOf(answer)
+    if (at >= 0) left.splice(at, 1)
+    return at >= 0
+  })
+  return kept && (!left.length || restrainsChanges(before) || !restrainsChanges(now))
+}
+
 // Only a complete, affirmative request can confer a temporary plugin read.
 // Never scan arbitrary prose or pasted material for a matching phrase.
 function pluginReadSubject(instruction: string) {

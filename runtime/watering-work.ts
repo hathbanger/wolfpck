@@ -1,3 +1,4 @@
+import { answerable } from './answerable.ts'
 import { createHash } from 'node:crypto'
 import type { Pack } from './store.ts'
 import { scrub } from './credential-redaction.ts'
@@ -184,7 +185,7 @@ export function roomOwnerUpdates(p: Pack, page: string) {
      left join cards c on e.kind='card' and c.id=json_extract(e.body,'$.id')
      left join operations o on e.kind='approval' and o.id=json_extract(e.body,'$.id')
      where j.page=? and not exists(select 1 from hidden_messages m where m.event=e.id)
-       and (c.kind='input' and c.state='pending' and t.state='waiting_for_input'
+       and (c.kind='input' and c.state='pending' and ${answerable}
          or o.state='pending' and (t.state='waiting_for_approval' or o.kind='coding.edit'))
      order by e.rowid`,
       page,

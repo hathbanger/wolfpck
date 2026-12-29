@@ -104,6 +104,7 @@ test('a watch retains its owner, evidence and decision across restart and stops 
   assert.equal(chatRoutineList(pack,thread)[0].watchStatus,'blocked')
   const question = await invoke(pack,agent,'team.ask_owner',{question:'Which release should I check?',answers:['Check release 12','Keep waiting']})
   assert.equal(question.outcome,'ok',question.summary)
+  pack.finish(pack.one('select * from tasks where id=?',checkId),'completed')
   assert.equal(pack.one('select state from tasks where id=?',checkId).state,'waiting_for_input')
   assert.equal(dispatchChatRoutine(pack,schedule.nextAt+60*60_000),undefined)
   pack.db.close()

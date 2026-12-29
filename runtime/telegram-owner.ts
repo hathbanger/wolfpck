@@ -1,3 +1,4 @@
+import { answerable } from './answerable.ts'
 import type { TelegramGuestLevel } from './telegram-guest-access.ts'
 import { attachConnectorImage, type ConnectorImage } from './chat-uploads.ts'
 import { randomUUID } from 'node:crypto'
@@ -116,7 +117,7 @@ export function telegramOwnerAnswer(p: Pack, scope: Scope, origins: string[], ke
     const matches = p.rows(`select c.*,t.thread from conversation_work w join tasks lead on lead.id=w.task
       join tasks t on t.root=lead.root join roots r on r.id=t.root join cards c on c.task=t.id
       where w.thread=? and w.origin in(select value from json_each(?)) and r.cancelled=0
-        and c.kind='input' and c.state='pending' and t.state='waiting_for_input'
+        and c.kind='input' and c.state='pending' and ${answerable}
         and json_extract(c.scope,'$.assignmentQuestion')=1
         and json_extract(c.scope,'$.originThread')=w.thread
         and substr(c.id,1,8)||'-'||c.version=?`,thread,JSON.stringify(origins),reference)

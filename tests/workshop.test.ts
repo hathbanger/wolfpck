@@ -1544,6 +1544,8 @@ test('an issue handoff preflight, background workers and their receipts survive 
     { question: 'Which screenshot should I use?' },
   )
   assert.equal(ask.outcome, 'ok', ask.summary)
+  p.finish(next, 'review_pending')
+  assert.equal(p.one('select state from tasks where id=?', first).state, 'waiting_for_input')
   const card = p.one('select * from cards where task=?', first)
   assert.equal(
     p.one(

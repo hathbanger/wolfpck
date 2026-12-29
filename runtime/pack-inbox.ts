@@ -1,3 +1,4 @@
+import { answerable } from './answerable.ts'
 import type { PackSnapshot } from './pack-snapshot.ts'
 import { z } from 'zod'
 import type { Pack } from './store.ts'
@@ -69,7 +70,7 @@ export function pendingDecisions(p: Pack, window?: { after: number; end: number 
       and not exists(select 1 from hidden_messages m where m.event=e.id)
       ${window ? 'and e.rowid>? and e.rowid<=? and h.peer is null' : ''}
       and (
-        (c.state='pending' and t.state='waiting_for_input' and
+        (c.state='pending' and ${answerable} and
          (not coalesce(json_extract(c.scope,'$.assignmentQuestion'),0) or
           case when json_extract(c.scope,'$.originThread') is not null
           then e.thread=json_extract(c.scope,'$.originThread')

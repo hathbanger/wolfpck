@@ -388,7 +388,7 @@ type AccountInput = {
   prior?: string
   seed?: string
   ephemeral?: boolean
-  ceremony?: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation'
+  ceremony?: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' | 'question-screen'
   documentEdit?: boolean
   teammates?: Teammate[]
   draftRecipient?: string
@@ -905,14 +905,15 @@ async function runAccountStep(input: AccountInput, paths: string[]) {
   if ((input.prior && !nativeId.test(input.prior)) || (input.seed && !nativeId.test(input.seed)))
     throw Error('Invalid native checkpoint')
   const bin = await installedBinary()
-  const models = await (input.ceremony === 'conversation' ? conversationAccountModels() : accountModels())
+  const light = input.ceremony === 'conversation' || input.ceremony === 'question-screen'
+  const models = await (light ? conversationAccountModels() : accountModels())
   const selected = models.find((m) => m.id === input.model)
   if (!selected)
     throw Error('This model is unavailable for your Codex account.')
   if (paths.length && !selected.images)
     throw Error('This model does not accept images. Choose an image-capable model in this chat and retry the message.')
   const {profile,lock,dir} = accountStorage(input)
-  const home = input.ceremony === 'conversation' ? conversationHome(profile, input.ephemeral) : accountHome()
+  const home = light ? conversationHome(profile, input.ephemeral) : accountHome()
   const state = accountState(profile, home)
   const catalog = join(dir, 'chat-model.json'),
     temp = catalog + '.' + randomUUID()
@@ -1067,6 +1068,6 @@ async function readAccountTurn(input: Pick<AccountInput, 'signal' | 'prior' | 'o
 }
 
 // The Pack planner shares the account supervisor and has its own session and read broker.
-export function ceremonyTurn(input: AccountInput & { ceremony: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' }) {
+export function ceremonyTurn(input: AccountInput & { ceremony: 'interview' | 'roster' | 'agent' | 'agent-interview' | 'agent-therapy' | 'agent-rehearsal' | 'document-cards' | 'library-questions' | 'library-answer' | 'conversation' | 'question-screen' }) {
   return accountStep(input)
 }

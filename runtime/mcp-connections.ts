@@ -7,6 +7,7 @@ import {
   remoteTools,
   type ConnectedTool,
 } from './extensions/connected.ts'
+import { checkApprovalOpen } from './open-questions.ts'
 import { withdrawQuestion } from './unanswered-questions.ts'
 import { digest as hashCodingInput } from './toolkit/coding/local.ts'
 import { deny, KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
@@ -45,8 +46,7 @@ function runningTask(p: Pack, c: Principal) {
     c.run,
   )[0]
   if (!task) throw new KitError('stale', 'A newer run owns this task. Use its current tool session.')
-  if (p.rows("select 1 from cards where task=? and kind='input' and state='pending'", task.id).length)
-    throw new KitError('conflict', 'This assignment already has a question waiting for the owner.')
+  checkApprovalOpen(p, task.id)
   return task
 }
 
@@ -99,6 +99,7 @@ function approve({ p, c, guard }: Call, ask: Question): { card: string } | undef
       'If you say yes, I do exactly this and carry on.',
       ['Service: ' + ask.host, shown(ask.details)].join('\n\n'),
       tool ? ['Do it once', 'Always allow', 'Don’t do it'] : ['Connect', 'Don’t connect'],
+      true,
     )
     p.run("insert into mcp_approvals values(?,?,?,'asked',?)", card, c.root, action, Date.now())
     p.finish(task, 'waiting_for_input')
@@ -153,7 +154,7 @@ export async function connectServer(call: Call, input: Row) {
   const name = scrub(input.name)
   const known = p.rows('select * from mcp_connections where url=?', url.href)[0]
   const id: string = known?.id ?? randomUUID()
-  if (known?.card && p.rows("select 1 from cards where id=? and state='pending'", known.card).length)
+  if (known?.card && p.rows("select 1 from cards where id=? and state in ('pending','queued')", known.card).length)
     throw new KitError(
       'conflict',
       'The owner already has a sign-in link for this server. This job resumes when they finish.',
@@ -205,6 +206,7 @@ export async function connectServer(call: Call, input: Row) {
       'Once you sign in, I carry on by myself.',
       `This opens ${url.host}, where you choose what Wolfpack may do. Everyone in this Pack can then use it to read. I ask you before changing anything.\n\n[Sign in to ${url.host}](${reply.link})`,
       ['Don’t connect'],
+      true,
     )
     p.run(
       "update cards set scope=json_set(scope,'$.signIn',json(?)) where id=?",
@@ -232,7 +234,7 @@ export function signedIn(p: Pack, id: string, listed: unknown) {
       throw Error('The owner turned this connection down')
     const tools = saveTools(p, id, listed)
     if (
-      card?.state === 'pending' &&
+      ['pending', 'queued'].includes(card?.state) &&
       withdrawQuestion(
         p,
         card,

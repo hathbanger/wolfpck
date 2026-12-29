@@ -1,4 +1,5 @@
 import { bindingSchema } from './binding.ts'
+import { checkOverrule,continueWithAnswer,moveQuestions,postNextQuestion,queueQuestion,readAnswers,reopenUnsettled,unsettledState } from './open-questions.ts'
 import { releaseOrphanSwarmWaits } from './swarm-state.ts'
 import { jobToolAllowance,jobToolkitCalls } from './job-budget-renewals.ts'
 import { applyMigrations } from './migrations.ts'
@@ -410,7 +411,7 @@ export class Pack {
   // a new follow-up for them. Repeated clicks and process restarts reuse that task.
   followUp(child: string, thread: string) {
     const c = this.one(
-      `select c.*,e.thread,e.body,t.root,h.owner from consultations c join events e on e.id=c.request join active_threads h on h.id=e.thread join tasks t on t.id=c.child join active_threads pair on pair.id=t.thread join roots r on r.id=t.root where c.child=? and e.thread=? and c.answer is not null and r.cancelled=0`,
+      `select c.*,e.thread,e.body,e.task lead,t.root,h.owner from consultations c join events e on e.id=c.request join active_threads h on h.id=e.thread join tasks t on t.id=c.child join active_threads pair on pair.id=t.thread join roots r on r.id=t.root where c.child=? and e.thread=? and c.answer is not null and r.cancelled=0`,
       child,
       thread,
     )
@@ -430,6 +431,7 @@ export class Pack {
     }
     const id = this.task(c.root, c.owner, c.thread, JSON.parse(c.body).text)
     this.run('update consultations set continuation=? where child=?', id, child)
+    if (this.rows("select 1 from tasks where id=? and state='completed'", c.lead).length) moveQuestions(this, c.lead, id)
     return id
   }
   relayFor(member: string, requester: string, question: string) {
@@ -1502,7 +1504,8 @@ export class Pack {
               "update tasks set state='completed' where id=? and state='waiting_for_teammate'",
               h.task,
             ).changes
-          )
+          ) {
+            reopenUnsettled(this,h.task)
             this.event(h.thread, h.task, 'system', 'outcome', {
               text:
                 this.one('select name from agents where id=?', body.from).name +
@@ -1511,6 +1514,7 @@ export class Pack {
                 '” for you.',
               heldReceipt: sent.id,
             })
+          }
         }
         return
       }
@@ -1559,11 +1563,13 @@ export class Pack {
             "update tasks set state='completed' where id=? and state='review_pending'",
             t.id,
           )
-          if (!consult.continuation)
+          if (!consult.continuation) {
             this.run(
               "update tasks set state='completed' where id=? and state='waiting_for_teammate' and not exists(select 1 from conversation_work w where w.task=tasks.id and w.revision>w.applied)",
               t.parent,
             )
+            reopenUnsettled(this,t.parent)
+          }
         }
         if (body.kind === 'answer' && body.artifact && !consult) {
           this.event(t.thread, t.id, body.from, 'report', body.artifact)
@@ -1585,6 +1591,7 @@ export class Pack {
             t.parent,
             t.parent,
           )
+          reopenUnsettled(this,t.parent)
         }
         if (body.kind === 'note') {
           this.run("update tasks set state='completed' where id=? and state='awaiting_delivery'",t.id)
@@ -1841,6 +1848,7 @@ export class Pack {
     )
     const claimed = this.one('select * from tasks where id=?', t.id)
     claimOwnerGoalWakes(this,t.id,claimed.epoch)
+    readAnswers(this,t.id)
     this.run('update swarm_wakes set claim_epoch=? where task=? and consumed=0',claimed.epoch,t.id)
     this.run('delete from swarm_waits where task=?',t.id)
     if (t.observation_during_repair || t.observation_during_work) claimed.observationOnly = true
@@ -1906,6 +1914,7 @@ export class Pack {
       t.epoch,
     )[0]
     if (active) {
+      if (state==='completed' || state==='review_pending') state=unsettledState(this,t.id) ?? state
       this.run(
         'update roots set ms=ms+? where id=?',
         Math.max(0, now() - active.started - active.slept),
@@ -1976,7 +1985,7 @@ export class Pack {
       ids,
     )
     this.run(
-      "update cards set state='cancelled' where state='pending' and task in (select value from json_each(?))",
+      "update cards set state='cancelled' where state in ('pending','queued') and task in (select value from json_each(?))",
       ids,
     )
     this.run(
@@ -2025,7 +2034,7 @@ export class Pack {
       root,
     )
     this.run(
-      "update cards set state='cancelled' where state='pending' and task in (select id from tasks where root=?)",
+      "update cards set state='cancelled' where state in ('pending','queued') and task in (select id from tasks where root=?)",
       root,
     )
     this.run(
@@ -2073,16 +2082,27 @@ export class Pack {
       })
     }
   }
-  askOwner(t: Row, question: string, answers?: string[], nextStep?: string, context?: string, answerLabels?: string[]) {
-    const existing=this.rows("select id from cards where task=? and kind='input' and state='pending'",t.id)[0]
-    if (existing) return existing.id
+  askOwner(t: Row, question: string, answers?: string[], nextStep?: string, context?: string, answerLabels?: string[], approval=false) {
+    const existing=this.rows("select id,json_extract(scope,'$.question') question from cards where task=? and kind='input' and state='pending'",t.id)[0]
+    if (existing?.question===question && !approval) return existing.id as string
+    const scope={...this.questionScope(t,{question,answers,nextStep,context,answerLabels}),...(approval && {approval})}
+    if (existing) return queueQuestion(this,t,scope)
+    const id=uuid()
+    this.run("insert into cards(id,task,kind,scope,state) values(?,?,'input',?,'pending')",id,t.id,JSON.stringify(scope))
+    this.announceQuestion(t,id)
+    return id
+  }
+  questionScope(t: Row, {question,answers,nextStep,context,answerLabels}: {question:string; answers?:string[]; nextStep?:string; context?:string; answerLabels?:string[]}) {
     const target = this.ownerQuestionTarget(t)
-    const scope={question,...(context && {context}),...(nextStep && {nextStep}),...(answers && {answers:[...new Set(answers)]}),...(answerLabels && {answerLabels}),askedBy:target.name,assignmentQuestion:true,originThread:target.thread}
-    const id=this.card(t,'input',scope)
+    return {question,...(context && {context}),...(nextStep && {nextStep}),...(answers && {answers:[...new Set(answers)]}),...(answerLabels && {answerLabels}),askedBy:target.name,assignmentQuestion:true,originThread:target.thread}
+  }
+  announceQuestion(t: Row, id: string) {
+    const {question,originThread} = JSON.parse(this.one('select scope from cards where id=?',id).scope)
+    this.event(t.thread,t.id,t.owner,'card',{id,ownerQuestion:true,notifyOwner:t.thread===originThread,text:question})
+    const target = this.ownerQuestionTarget(t)
     if (target.thread!==t.thread) this.event(target.thread,t.id,target.author,'card',{
       id,ownerQuestion:true,notifyOwner:true,text:question,...(target.routedBuildQuestion && {routedBuildQuestion:true}),
     })
-    return id
   }
   private acknowledgeTeamMessages(thread:string, task:string, owner:string, recipients:number, interval:number) {
     this.event(thread,task,owner,'text',{
@@ -2097,7 +2117,10 @@ export class Pack {
       throw Error('Write the message you want to send to the Pack.')
     if (batch && (!message || message.length>2000))
       throw Error('Enter a message of 1 to 2,000 characters.')
-    if (!this.run("update cards set state='submitted',answer=? where id=? and version=? and state='pending' and exists(select 1 from tasks t join roots r on r.id=t.root where t.id=cards.task and t.state='waiting_for_input' and r.cancelled=0)",JSON.stringify({answer}),card.id,card.version).changes)
+    const overruled = this.rows("select 1 from cards where id=? and state='screened'",card.id).length > 0
+    if (overruled) checkOverrule(this,card.task)
+    if (!this.run(`update cards set state='submitted',answer=? where id=? and version=? and state=? and exists(select 1 from tasks t join roots r on r.id=t.root where t.id=cards.task
+      and (?='screened' or t.state not in ('completed','cancelled','failed')) and r.cancelled=0)`,JSON.stringify({answer}),card.id,card.version,overruled ? 'screened' : 'pending',overruled ? 'screened' : 'pending').changes)
       throw Error('This question is already closed.')
     this.event(card.thread,card.task,'owner','text',{text:answer,request:card.id})
     if (batch) {
@@ -2107,11 +2130,12 @@ export class Pack {
       this.acknowledgeTeamMessages(card.thread,card.task,task.owner,JSON.parse(batch.recipients).length,batch.interval)
       return
     }
-    this.run("update tasks set state='queued' where id=? and state='waiting_for_input'",card.task)
+    continueWithAnswer(this,card.id,card.task)
+    postNextQuestion(this,card.task)
   }
   canAskInput(t: Row) {
     return this.one(
-      "select count(*) n from cards c join tasks t on t.id=c.task where t.root=? and c.kind='input'",
+      "select count(*) n from cards c join tasks t on t.id=c.task where t.root=? and c.kind='input' and c.state not in ('screened','replaced','queued')",
       t.root,
     ).n < limits.clarifications
   }

@@ -135,7 +135,7 @@ export function holdBuilderQuestion(p:Pack, task:Row, question:string) {
   if (task.state==='running') p.finish(task,'blocked')
   else {
     p.run("update tasks set state='blocked' where id=? and state='waiting_for_input'",task.id)
-    p.run("update cards set state='cancelled' where task=? and kind='input' and state='pending' and json_extract(scope,'$.assignmentQuestion')=1",task.id)
+    p.run("update cards set state='cancelled' where task=? and kind='input' and state in ('pending','queued') and json_extract(scope,'$.assignmentQuestion')=1",task.id)
   }
   p.event(task.thread,task.id,'system','outcome',{text:detail+'\n\n'+clean(question).slice(0,1600)})
   return {build:task.id}

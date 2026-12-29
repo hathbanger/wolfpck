@@ -1,4 +1,5 @@
 import type { Pack } from '../store.ts'
+import { checkApprovalOpen } from '../open-questions.ts'
 import { KitError, scrub, type Principal, type Row } from './contracts.ts'
 import { GithubWriteRejected, repository, repositoryProvider, type RepositoryProvider } from './github-repository.ts'
 
@@ -80,8 +81,7 @@ export async function runWorkflow(
       "select t.* from tasks t join segments s on s.task=t.id where s.id=? and t.state='running'",
       c.run,
     )
-    if (p.rows("select 1 from cards where task=? and kind='input' and state='pending'", task.id).length)
-      throw new KitError('conflict', 'This assignment already has a question waiting for the owner.')
+    checkApprovalOpen(p, task.id)
     const id = p.askOwner(
       task,
       `Start “${target.name}” on ${repo} now?`,
@@ -97,6 +97,7 @@ export async function runWorkflow(
         'This can change live sites. Your yes covers this run only and lasts six hours.',
       ].join('\n\n'),
       ['Start it', 'Don’t start'],
+      true,
     )
     p.run(
       `insert into workflow_run_approvals(card,root,repository,workflow,path,branch,head,inputs,state,created)

@@ -26,7 +26,12 @@ function fixture(t: TestContext) {
     p.event(threads.Gauge, id, member('Dexter'), 'text', { text: 'Repair the watcher' })
     return id
   }
-  const ask = (id: string, args: Record<string, unknown>) => invoke(p, run(id), 'team.ask_owner', args)
+  // Asks, then ends the turn. Only a question the turn left open holds the task.
+  const ask = async (id: string, args: Record<string, unknown>) => {
+    const asked = await invoke(p, run(id), 'team.ask_owner', args)
+    if (asked.outcome === 'ok') p.finish(p.one('select * from tasks where id=?', id), 'completed')
+    return asked
+  }
   const state = (id: string) => p.one('select state from tasks where id=?', id).state
   const pending = (id: string) => p.rows("select id from cards where task=? and state='pending'", id).length
   const root = (id: string) => p.one('select root from tasks where id=?', id).root

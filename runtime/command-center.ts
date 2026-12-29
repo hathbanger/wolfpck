@@ -1,3 +1,4 @@
+import { answerable } from './answerable.ts'
 import { deckQuestionReceipt, reconcileDeckQuestion, restoreDeckQuestion, type QuestionBinding } from './deck-question-reconciliation.ts'
 import { requestedReadOnlyScope, strictestReadOnlyScope, type ReadOnlyScope } from './read-only.ts'
 import { lookupPeopleBindings } from './people.ts'
@@ -385,7 +386,7 @@ export function chiefTelegramAnswer(p: Pack, source: string, origins: string[], 
       join conversation_work w on w.task=coalesce(review.lead,t.id) join events origin on origin.id=w.origin
       where t.thread=? and w.origin in(select value from json_each(?))
         and json_extract(origin.body,'$.chiefConnector')=? and r.cancelled=0
-        and c.kind='input' and c.state='pending' and t.state='waiting_for_input'
+        and c.kind='input' and c.state='pending' and ${answerable}
         and json_extract(c.scope,'$.assignmentQuestion')=1 and substr(c.id,1,8)||'-'||c.version=?`,
       chief.thread,JSON.stringify(origins),source,reference)
     if (cards.length!==1) return false
@@ -486,7 +487,7 @@ export function destinationState(packs: Set<Pack>, a: Row, full = false) {
   const outstanding = background.find(row=>!terminal.has(row.state))
   const pending = background.length ? p.rows(`select e.id from cards c join tasks t on t.id=c.task
     join events e on e.task=t.id and e.kind='card' and json_extract(e.body,'$.id')=c.id
-    where t.root=? and c.state='pending' and t.state='waiting_for_input' order by e.rowid limit 1`,a.id)[0] : undefined
+    where t.root=? and c.state='pending' and ${answerable} order by e.rowid limit 1`,a.id)[0] : undefined
   const continuationReply = !outstanding && background.length ? p.rows(`select e.id from tasks t
     join events e on e.task=t.id and e.thread=t.thread and e.author=t.owner and e.kind='text'
     join consultations c on c.continuation=t.id join background_assignments b on b.child=c.child

@@ -8,6 +8,7 @@ import { recordTaskInbox, supersededReview } from '../task-inbox.ts'
 import { JobBudgetError } from '../store.ts'
 import { noticeToolLimit } from '../job-budget-renewals.ts'
 import { goalForTask } from '../durable-goals.ts'
+import { renewSpentWindow, unsettledState } from '../open-questions.ts'
 import { freshBuildAllowance } from '../group-room.ts'
 import { CodexRpcTimeout } from '../codex.ts'
 import { AccountDeadlineError, accountSignedOut, IncompleteAccountTurn } from '../account-errors.ts'
@@ -119,6 +120,14 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
       if (path.stopped?.({ budgetLimit, aborted: controller.signal.aborted })) return
       const { reports } = path
       if (reports?.decision()) return
+      // The question outlives the allowance. The owner's answer continues the work with a fresh one.
+      const unsettled = budgetLimit ? unsettledState(p, t.id) : undefined
+      if (unsettled) {
+        p.guard(t)
+        if (unsettled === 'queued') renewSpentWindow(p, t.root)
+        p.finish(t, unsettled)
+        return
+      }
       const providerLimit = e instanceof AntigravityQuotaError ? e : undefined
       const restoreBinding =
         !reports &&

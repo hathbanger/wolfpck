@@ -21,7 +21,7 @@ public enum PackOwnerQuestion: Equatable, Sendable {
         }
 
         switch card["state"]?.string {
-        case "pending" where task.state == "waiting_for_input" && !rootCancelled:
+        case "pending" where Self.canAnswer(card, task: task) && !rootCancelled:
             self = .pending
         case "submitted":
             // Keep the receipt on the original card, including a card mirrored from a worker.
@@ -30,6 +30,13 @@ public enum PackOwnerQuestion: Equatable, Sendable {
         default:
             return nil
         }
+    }
+
+    /// An agent keeps working after it asks, so an assignment question stays open until its task ends.
+    static func canAnswer(_ card: JSONValue, task: WorkTask) -> Bool {
+        let asked = card["scope"]?["assignmentQuestion"]
+        return task.state == "waiting_for_input" || (asked?.bool == true || asked?.number == 1)
+            && !["completed", "cancelled", "failed"].contains(task.state)
     }
 
     /// Only small, ordinary owner questions can be answered without opening the whole card.

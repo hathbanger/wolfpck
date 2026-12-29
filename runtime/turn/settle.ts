@@ -2,6 +2,7 @@ import { confirmNotes } from '../watering-notes.ts'
 import { finishSwarmWorker } from '../swarm-state.ts'
 import { finishIncompleteSwarmWorker } from '../swarm-board.ts'
 import { finishOwnerGoalTurn, goalForTask } from '../durable-goals.ts'
+import { unsettledState } from '../open-questions.ts'
 import { finishWorkWatchDelivery } from '../work-watches.ts'
 import { guardChiefSummaryOrigin } from '../command-center.ts'
 import { scopedScoutReceipt } from '../workshop/skill-scout.ts'
@@ -142,6 +143,13 @@ export function settleTurn(
     if (draft && sendQuestion && ownerRequest) {
       p.consult(t, draft.recipient, ownerRequest.id, draft.question)
       p.finish(t, 'waiting_for_teammate')
+      return
+    }
+    const unsettled = unsettledState(p, t.id)
+    if (unsettled && t.parent) {
+      // Whoever assigned this gets one result, once the owner's answer is in it.
+      if (result.text.trim()) p.event(ch.id, t.id, t.owner, 'text', { text: result.text, segment })
+      p.finish(t, unsettled)
       return
     }
     if (ch.peer && t.parent) {
@@ -345,6 +353,6 @@ export function settleTurn(
       p.finish(t, 'blocked')
       return
     }
-    p.finish(t, ch.peer && t.parent && !consultation ? 'review_pending' : finishOwnerGoalTurn(p, t.id))
+    p.finish(t, unsettled ?? (ch.peer && t.parent && !consultation ? 'review_pending' : finishOwnerGoalTurn(p, t.id)))
   })
 }

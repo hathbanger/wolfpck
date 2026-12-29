@@ -258,15 +258,31 @@ test('a note that says merge is not merge approval, though the same words sent p
 test('a result that suspends the turn carries no note', async (t) => {
   const f = fixture(t)
   const lead = f.claim()
+  const brook = f.p.one('select owner from threads where id=?', f.threads.Brook).owner
+  const actor = agentPrincipal(f.p, lead, f.actor(lead).run!, [{ id: brook, name: 'Brook' }])
   let suspended = false
-  const tools = accountToolkit(f.p, f.actor(lead), AbortSignal.timeout(20_000), () => {
+  const tools = accountToolkit(f.p, actor, AbortSignal.timeout(20_000), () => {
     suspended = true
   })
   f.note('Check the axis.')
-  const asked = (await tools.call('team.ask_owner', { question: 'Which axis?' })) as any
+  const asked = (await tools.call('team.consult', {
+    member: 'Brook',
+    topic: 'Fix the chart labels',
+    focus: 'review',
+  })) as any
   assert.equal(suspended, true, asked.summary)
   assert.equal(asked.operatorNote, undefined)
   assert.deepEqual(f.states(), ['waiting'])
+})
+
+test('asking the owner does not suspend the turn, so its result can carry a note', async (t) => {
+  const f = fixture(t)
+  const tools = accountToolkit(f.p, f.actor(f.claim()), AbortSignal.timeout(20_000), () =>
+    assert.fail('Asking must not suspend the turn.'),
+  )
+  f.note('Check the axis.')
+  const asked = (await tools.call('team.ask_owner', { question: 'Which axis?' })) as any
+  assert.equal(asked.operatorNote[0].text, 'Check the axis.', asked.summary)
 })
 
 test('the managed runtime tool result carries the note too', async (t) => {

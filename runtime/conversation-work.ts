@@ -440,7 +440,7 @@ function target(p: Pack, thread: string, id: string) {
 function closePending(p: Pack, root: string, tasks?: string[]) {
   const scope = tasks ? JSON.stringify(tasks) : null
   const pendingTasks = 'select id from tasks where root=?1 and (?2 is null or id in (select value from json_each(?2)))'
-  p.run(`update cards set state='cancelled' where state='pending' and task in (${pendingTasks})`, root, scope)
+  p.run(`update cards set state='cancelled' where state in ('pending','queued') and task in (${pendingTasks})`, root, scope)
   p.run(`update operations set state='cancelled' where state='pending' and task in (${pendingTasks})`, root, scope)
   const activityScope = `root=?1 and (?2 is null or run in (
     select id from segments where task in (select value from json_each(?2))))`

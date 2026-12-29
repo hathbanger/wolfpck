@@ -1,3 +1,4 @@
+import { answerable } from '../answerable.ts'
 import { setRecoveryPolicy } from '../subscription-recovery.ts'
 import { rootId } from '../deck.ts'
 import { setModelPlacementPolicy } from '../model-placement.ts'
@@ -566,7 +567,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
       case 'answerInput': {
         if (p.repeatsAnswer(uid(a.id), 'input', z.number().int().parse(a.version), rt.str(a.answer, 2000))) return
         const c = p.one(
-          "select c.*,t.thread from cards c join tasks t on c.task=t.id join roots r on t.root=r.id where c.id=? and c.kind='input' and c.state='pending' and c.version=? and t.state='waiting_for_input' and r.cancelled=0",
+          "select c.*,t.thread from cards c join tasks t on c.task=t.id join roots r on t.root=r.id where c.id=? and c.kind='input' and (c.state='pending' and "+answerable+" or c.state='screened') and c.version=? and r.cancelled=0",
           uid(a.id),
           z.number().int().parse(a.version),
         )
@@ -608,7 +609,7 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
           suspendCare(p,watch)
           p.run("update github_watches set status='paused',generation=generation+1 where id=?",watch)
         }
-        p.run("update cards set state='cancelled' where id=?", a.id)
+        p.run("update cards set state='cancelled' where id=? or task=? and state='queued'", a.id, c.task)
         p.run("update tasks set state='cancelled' where id=?", c.task)
         return
       }

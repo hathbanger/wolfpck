@@ -1,3 +1,4 @@
+import { answerable } from './answerable.ts'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -105,7 +106,7 @@ function pendingSlackQuestions(p: Pack, home: string, team: string, origins: str
     join tasks t on t.root=lead.root join roots r on r.id=t.root join cards c on c.task=t.id
     join events e on e.task=t.id and e.thread=th.id and e.kind='card' and json_extract(e.body,'$.id')=c.id
     where s.home=? and s.team=? and w.origin in (select value from json_each(?))
-      and c.kind='input' and c.state='pending' and t.state='waiting_for_input' and r.cancelled=0
+      and c.kind='input' and c.state='pending' and ${answerable} and r.cancelled=0
       and json_extract(c.scope,'$.assignmentQuestion')=1 and json_extract(c.scope,'$.originThread')=th.id
       and not exists(select 1 from hidden_messages m where m.event=e.id)
     order by e.rowid`, home, team, JSON.stringify(origins))

@@ -88,7 +88,8 @@ export function continueStoppedWork(p: Pack, now = Date.now()) {
         and not exists(select 1 from issue_batches where task=t.id)
         and not exists(select 1 from watch_care_jobs where task=t.id)
         and not exists(select 1 from tasks x where x.root=t.root and x.state in ('running','queued','waiting_for_teammate'))
-        and not exists(select 1 from cards c join tasks x on x.id=c.task where x.root=t.root and c.state='pending')
+        and not exists(select 1 from cards c join tasks x on x.id=c.task where x.root=t.root and c.state='pending'
+          and coalesce(json_extract(c.scope,'$.assignmentQuestion'),0)=0)
         and not exists(select 1 from operations o join tasks x on x.id=o.task where x.root=t.root and o.state in ('pending','unknown','executing'))`,
     now - recent,
   )
