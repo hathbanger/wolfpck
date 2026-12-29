@@ -125,11 +125,11 @@ export function publishOwnerPage(p: Pack, member: string, input: unknown) {
   return publishPage(p, member, null, { ...body, confidential: body.confidential ?? true }, { mode: 'signed-in', allow: [] })
 }
 
-export function listPages(p: Pack, member?: string, limit = 20) {
+export function listPages(p: Pack, member?: string, limit = 20, before?: string) {
   return p.rows(
     `select g.token,g.title,g.published,g.access,json_extract(g.body,'$.confidential') confidential,a.name author from pages g join agents a on a.id=g.member
-     where g.revoked is null and (? is null or g.member=?) order by g.published desc limit ?`,
-    member ?? null, member ?? null, limit,
+     where g.revoked is null and (? is null or g.member=?) and (? is null or (g.published,g.token) < (select published,token from pages where token=? and (? is null or member=?))) order by g.published desc,g.token desc limit ?`,
+    member ?? null, member ?? null, before ?? null, before ?? null, member ?? null, member ?? null, limit,
   ).map((r) => ({ members: openToMembers(effectiveAccess(r.access, packPageAccess(p)), r.confidential), token: r.token as string, title: r.title as string, author: r.author as string,
     published: new Date(r.published as number).toISOString(), ...pageLinks(r.token as string),
     access: effectiveAccess(r.access, packPageAccess(p)), accessInherited: !parseAccess(r.access) }))

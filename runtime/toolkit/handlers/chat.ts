@@ -1,7 +1,7 @@
 import type { ToolHandler } from './index.ts'
 import { agentLiveMessage } from '../../live-messages.ts'
 import { manageChatRoutines } from '../../chat-routines.ts'
-import { listPages, pageAccessFor, pageLinks } from '../../pages.ts'
+import { listPages, pageAccessFor, pageLinks, revokePage } from '../../pages.ts'
 import { slackChannelTask, slackPairedOwner } from '../../slack-channel.ts'
 import { currentSlackOwnerDM } from '../../slack-dm.ts'
 import { claimsSetupChange } from '../../reply-actions.ts'
@@ -69,7 +69,7 @@ async function chatLiveMessageTool(inv: InvokeState) {
 
 async function pagesListTool(inv: InvokeState) {
   const { p, c, a, result } = inv
-      const pages = listPages(p, a.mine ? c.member : undefined, a.limit ?? 20)
+      const pages = listPages(p, a.mine ? c.member : undefined, a.limit ?? 20, a.before)
       result.data = { pages }
       result.summary = pages.length + ' published pages'
 }
@@ -115,6 +115,18 @@ export const chatHandlers = {
   'chat.live_message': chatLiveMessageTool,
   'pages.publish': pagesPublishTool,
   'pages.list': pagesListTool,
+  'pages.unpublish': async ({p,c,a,result}) => {
+    p.tx(() => {
+      c.guard()
+      const message = p.rows(`select json_extract(e.body,'$.text') text,json_extract(e.body,'$.peopleOwner') signed from segments s
+        join tasks t on t.id=s.task join events e on e.task=t.id and e.thread=t.thread
+        where s.id=? and t.thread=? and t.owner=? and t.parent is null and e.author='owner' and e.kind='text' order by e.rowid desc limit 1`,c.run,c.session,c.member)[0]
+      if(message?.signed !== 1 || String(message.text).trim().toLowerCase() !== 'unpublish page '+a.token)
+        throw new KitError('denied','The owner must request this exact Page in a direct message: Unpublish Page TOKEN.')
+      if(!revokePage(p,a.token)) throw new KitError('failed','This Pack has no active Page with that token.')
+      result.data={token:a.token,unpublished:true};result.summary='Page unpublished.'
+    })
+  },
   'pages.access': pagesAccessTool,
   'chat.suggest_actions': chatSuggestActionsTool,
   'routine.chat': routineChatTool,

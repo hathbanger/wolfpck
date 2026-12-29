@@ -50,6 +50,7 @@ export type Principal = {
   scheduled?: boolean
   workWatch?: boolean
   prReview?: { child: string; url: string; head: string }
+  workshopMember?: boolean
   workshopAvailable?: boolean
   council?: boolean
   councilTurn?: 'assess' | 'report'
@@ -438,7 +439,9 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       !c.goalRecipient &&
       !c.workHandoff
     )
-  if (t === 'pages.access')
+  if (t === 'pages.unpublish' && (!c.workshopMember || !c.privateAccess || !c.ownerPeople || c.externalConversation))
+    return false
+  if (t === 'pages.access' || t === 'pages.unpublish')
     return (
       c.actor === 'agent' &&
       ((c.privateAccess &&

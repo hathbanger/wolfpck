@@ -533,6 +533,7 @@ export function agentPrincipal(
     runbookTask: p.rows("select 1 from sqlite_schema where type='table' and name='library_runs'").length
       ? p.rows('select r.task from library_runs r join tasks t on t.id=r.task where t.root=? and t.owner=? and t.thread=?',c.root,c.owner,c.thread)[0]?.task : undefined,
     workshopAvailable: !!workshopOf(p),
+    workshopMember: workshopOf(p) === p,
     permissionsRole: execution?.delegated && workshopOf(p) ? 'observer' : permissionsRole(p,task),
     ownerExecution: !!execution,
     ownerRestraint: !!execution && restrainsChanges(execution),

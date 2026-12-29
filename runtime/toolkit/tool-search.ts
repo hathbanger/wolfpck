@@ -44,6 +44,7 @@ const phrases: Partial<Record<ToolId, string[]>> = {
   'slack.react': ['slack emoji', 'add reaction', 'remove reaction'],
   'slack.upload': ['share file on slack', 'upload slack attachment'],
   'slack.post': ['post to slack', 'send to channel', 'slack channel message', 'share in slack', 'post in channel'],
+  'pages.unpublish': ['remove page', 'delete page', 'revoke page', 'take down report'],
   'pages.access': ['cannot open page', 'page access', 'locked out of a page', 'let someone in', 'approve access request', 'share page with'],
   'pages.list': ['old reports', 'published reports', 'recent reports'],
   'project.context': ['checkouts', 'working directory', 'project remotes'],

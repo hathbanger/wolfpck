@@ -91,14 +91,31 @@ export const chatTools = {
       'Pages',
       'Wolfpack',
       'read',
-      'List recent report pages published in this Pack with their HTML, Markdown and JSON links. Set mine to list only your own pages.',
-      { mine: z.boolean().optional(), limit: z.number().int().min(1).max(50).optional() },
+      'List recent report pages published in this Pack with their HTML, Markdown and JSON links. Set mine to list only your own pages. For older pages pass the last token as before.',
+      {
+        before: z
+          .string()
+          .regex(/^[a-f0-9]{48}$/)
+          .optional(),
+        mine: z.boolean().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      },
     ),
     z.object({
       pages: z.array(
         z.object({ token: str, title: str, author: str, published: str, url: str, markdown: str, json: str }),
       ),
     }),
+  ),
+  'pages.unpublish': defineTool(
+    tool(
+      'Pages',
+      'Wolfpack',
+      'access',
+      'Take down one Workshop Page, including its Markdown and JSON links. Requires a direct owner message exactly matching “Unpublish Page TOKEN” with its 48-character token. Listing pages does not authorize removal.',
+      { token: z.string().regex(/^[a-f0-9]{48}$/) },
+    ),
+    z.object({ token: str, unpublished: z.boolean() }),
   ),
   'pages.access': defineTool(
     tool(

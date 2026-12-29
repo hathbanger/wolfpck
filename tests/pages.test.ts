@@ -321,3 +321,36 @@ test('the chat opens Wolfpack page links', async () => {
   for (const url of [`http://127.0.0.1:57835/v1/command`, `http://localhost:1/p/${token}`, `https://evil.com/p/${token}`, `http://127.0.0.1:57835/p/${token}/../x`])
     assert.equal(externalEvidenceUrl(url), false, url)
 })
+
+test('Workshop owner can unpublish only the exact requested Page; older Pages remain reachable by cursor', async t => {
+  const dir=mkdtempSync(join(tmpdir(),'workshop-pages-'))
+  const packs=new Set<Pack>()
+  const {createWorkshop, developmentCheckout, connectWorkshop}=await import('../runtime/workshop/workspace.ts')
+  const p=createWorkshop(dir,packs,developmentCheckout)
+  connectWorkshop(packs)
+  const {installReviews}=await import("../runtime/workshop/reviews.ts");installReviews(p)
+  const thread=p.agent('Page tester','Test Pages','P',model)
+  const member=p.one('select owner from threads where id=?',thread).owner
+  const store=pageStore(dir)
+  const server=createServer(router(pageRoutes(store,()=>undefined)))
+  await new Promise<void>(ok=>server.listen(0,'127.0.0.1',ok))
+  t.after(()=>{server.close();store.close();for(const pack of packs)pack.db.close();rmSync(dir,{recursive:true,force:true})})
+  const pages=Array.from({length:52},()=>publishPage(p,member,null,report))
+  const target=pages[0].token
+  const task=acceptConversationMessage(p,thread,randomUUID(),'Unpublish Page '+target,{peopleOwner:true,connectedOwner:true},true).id
+  p.run("update tasks set state='running' where id=?",task)
+  const run=randomUUID();p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')",run,thread,task)
+  const caller=agentPrincipal(p,p.one('select * from tasks where id=?',task),run)
+  const first=await invoke(p,caller,'pages.list',{limit:50})
+  const rows=(first.data as {pages:{token:string}[]}).pages
+  const last=await invoke(p,caller,'pages.list',{limit:50,before:rows.at(-1)!.token})
+  assert.equal(new Set([...rows,...(last.data as {pages:{token:string}[]}).pages].map(r=>r.token)).size,52)
+  assert.equal(sessionAllows({...caller,workshopMember:false},'pages.unpublish'),false)
+  assert.equal(sessionAllows({...caller,workHandoff:true},'pages.unpublish'),false)
+  const wrong=await invoke(p,caller,'pages.unpublish',{token:pages[1].token});assert.equal(wrong.outcome,'denied',wrong.summary)
+  const url=`http://127.0.0.1:${(server.address() as AddressInfo).port}/p/`
+  assert.equal((await fetch(url+target)).status,200)
+  const done=await invoke(p,caller,'pages.unpublish',{token:target});assert.equal(done.outcome,'ok',done.summary)
+  for(const suffix of ['','.md','.json'])assert.equal((await fetch(url+target+suffix)).status,404)
+  assert.equal((await fetch(url+pages[1].token)).status,200)
+})
