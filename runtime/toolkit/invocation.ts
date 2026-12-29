@@ -15,6 +15,7 @@ import { recordCareRead } from '../github-watches.ts'
 import { githubRead, githubReadMark } from '../work-proof.ts'
 import { type RepositoryProvider } from './github-repository.ts'
 import { describeInputError } from './input-errors.ts'
+import { commandHint, commandInput } from './command-input.ts'
 import { describeFault, logFault } from './tool-fault.ts'
 import { recordGithubSignIn } from '../github-sign-in.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
@@ -91,7 +92,8 @@ type InvocationStart = Pick<
 >
 
 export function beginInvocation(start: InvocationStart, allowance: ReturnType<typeof jobToolAllowance>): InvokeState {
-  const { p, c, tool: t, input: given } = start,
+  const { p, c, tool: t } = start,
+    given = t === 'computer.run' ? commandInput(start.input) : start.input,
     action = prAction(start.interfaceTool),
     input = action && given && typeof given === 'object' ? { ...given, action } : given,
     key = randomUUID(),
@@ -293,7 +295,7 @@ export function parseToolInput(inv: InvokeState) {
         ? ' Start with {}. Use offset 0 or the returned next value and a limit of 1 to 25.'
         : t === 'team.consult'
           ? consultInputHint(c, parsed.error)
-          : ''
+          : commandHint(t, parsed.error)
     throw new KitError(
       'failed',
       'Correct ' + interfaceTool + ' input (' + describeInputError(d.input, parsed.error, input) + ').' + hint,

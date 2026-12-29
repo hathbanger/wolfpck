@@ -10,6 +10,7 @@ import { mayAskToMerge, ownerRequest as ownerWords } from '../authority/owner-re
 import { settleBabysittingQuestions, settleUnansweredQuestions } from '../unanswered-questions.ts'
 import { resumeStopped } from '../run-stops.ts'
 import { noteInspection, refuseCommandWhileHeld } from '../unknown-writes.ts'
+import { commandHint, commandInput } from './command-input.ts'
 import { refreshMounts } from './mount-identity.ts'
 import { joinQueue, nextTurn, beginInvocation,checkToolBudget,explainFailure,parseToolInput,recordUse,settleInvocation,claimSlot } from './invocation.ts'
 import { executionTool, prAction } from './contracts.ts'
@@ -1298,11 +1299,11 @@ export async function checkAction(
       return {status:'needs_action',reason,category:'context',verifiedSourceBlock}
     }
     const schema = id === 'work.watch' && c.workWatch ? scheduledWorkWatchInput : toolSpec(interfaceTool).input
-    const parsed = schema.safeParse(args.input ?? {})
+    const parsed = schema.safeParse((id === 'computer.run' ? commandInput(args.input) : args.input) ?? {})
     if (!parsed.success)
       return {
         status: 'needs_input',
-        reason: describeInputError(schema,parsed.error) + (id === 'team.consult' ? consultInputHint(c, parsed.error) : ''),
+        reason: describeInputError(schema,parsed.error) + (id === 'team.consult' ? consultInputHint(c, parsed.error) : commandHint(id, parsed.error)),
       }
     const action = prAction(interfaceTool)
     const input: Row = action ? { ...parsed.data, action } : parsed.data
