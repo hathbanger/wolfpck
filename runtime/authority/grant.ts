@@ -45,7 +45,8 @@ export const grantAction = (change: GrantChange, chatWith: string): ProposedActi
 
 export type GrantAuthority =
   | { state: 'approved'; event: string }
-  | { state: 'declined' }
+  /** The owner wants it off, or said to hold it. Their words go only to the agent they wrote them to. */
+  | { state: 'declined'; quote?: string }
   | { state: 'limited' }
   | { state: 'changed' }
   | { state: 'nobody' }
@@ -96,7 +97,9 @@ export async function grantAuthority(
   if (decision.decision === 'held') {
     const from = request.said.filter((one) => decision.quote && one.text.includes(decision.quote))
     const lead = from.length > 0 && from.every((one) => one.limitsOnly === 'a teammate passing the work on')
-    return { state: lead ? 'limited' : 'declined' }
+    if (lead) return { state: 'limited' }
+    const theirs = request.lead.id === task.id && from.some((one) => one.limitsOnly !== 'in another chat')
+    return { state: 'declined', ...(theirs && { quote: decision.quote }) }
   }
   if (decision.decision !== 'approved' || !decision.quoted)
     return {

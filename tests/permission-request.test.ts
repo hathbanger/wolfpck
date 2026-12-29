@@ -4,7 +4,7 @@ import { randomUUID as uuid } from 'node:crypto'
 import { invoke, toolkitCommand } from '../runtime/toolkit/host.ts'
 import { accountToolkit } from '../runtime/toolkit/adapters.ts'
 import { recordedRefusals } from '../runtime/authority/refusals.ts'
-import { decisionLifetime } from '../runtime/authority/reader.ts'
+import { agreed, checkedVerdict, decisionLifetime, readerInstructions } from '../runtime/authority/reader.ts'
 import { notNow, turnOn, turnOnForEveryone } from '../runtime/authority/grant.ts'
 import { resumeUnblockedJobs } from '../runtime/workshop/permissions-cases.ts'
 import type { Verdict } from '../runtime/authority/reader.ts'
@@ -101,6 +101,61 @@ test('a hold stops: no grant and no card', async (t) => {
   assert.equal((await f.request()).data.result, 'declined')
   assert.equal(denied(f.pack, f.rook), true)
   assert.equal(cards(f.pack).length, 0)
+})
+
+test('an owner who asked for it to be off gets no grant and no card, and the agent gets their words', async (t) => {
+  const text = 'Revoke pack.query for Rook.'
+  const f = await blocked(fixture(t), text, (said) => ({ ...verdict('held', said), wants: 'off' as const }))
+  const { data } = await f.request()
+  assert.equal(data.result, 'declined')
+  assert.match(data.text, /stays off for Rook, because the owner asked for that: “Revoke pack\.query for Rook\.”/)
+  assert.equal(denied(f.pack, f.rook), true)
+  assert.equal(cards(f.pack).length, 0)
+})
+
+test('after a refusal, a new message asking for it goes through as a fresh request', async (t) => {
+  const later = 'ok, give Rook pack.query after all'
+  const read = (text: string) =>
+    text === later ? { ...approved(text), wants: 'on' as const } : { ...verdict('held', text), wants: 'off' as const }
+  const f = await blocked(fixture(t), 'Revoke pack.query for Rook.', read)
+  const refused = await f.request()
+  assert.equal(refused.data.result, 'declined')
+  assert.match(refused.data.text, /Do not ask again unless the owner says otherwise/)
+  assert.equal((await f.request()).data.result, 'declined')
+
+  f.pack.finish(f.job.task, 'completed')
+  const next = f.claim(f.pack, signedRequest(f.pack, f.worker, later))
+  assert.equal((await query(f.pack, next.principal)).outcome, 'denied')
+  const reply = await f.call(f.pack, next.principal, { action: 'request' })
+  assert.equal((reply.data as Row).result, 'fixed', reply.summary)
+  assert.equal(denied(f.pack, f.rook), false)
+  assert.equal((await query(f.pack, next.principal)).outcome, 'ok')
+  assert.equal(cards(f.pack).length, 0)
+})
+
+test('code opens access only when the reader says the owner wants it on', () => {
+  const said = [{ id: '1', text: 'Revoke pack.query for Rook.' }]
+  const granting = { kind: 'grant', summary: '', facts: {} }
+  const read = (state: unknown, decision = 'approved', words = said[0].text) =>
+    checkedVerdict(
+      JSON.stringify({
+        decision,
+        quote: said[0].text,
+        conditions: [],
+        ...(state !== undefined && { wants_it: { state, words } }),
+      }),
+      said,
+      granting,
+    )
+  for (const decision of ['approved', 'held', 'not_asked', 'unclear'])
+    assert.equal(read('off', decision).decision, 'held')
+  assert.equal(read('off', 'approved', 'made up').decision, 'unclear')
+  for (const state of ['not_said', 'maybe', undefined]) assert.equal(read(state).decision, 'unclear', String(state))
+  assert.equal(read('on').decision, 'approved')
+  assert.equal(agreed(read('on', 'held'), read('off')).decision, 'unclear')
+  assert.equal(agreed(read('on'), read('off')).decision, 'unclear')
+  assert.equal(agreed(read('off'), read('off')).quote, said[0].text)
+  assert.doesNotMatch(readerInstructions({ ...granting, kind: 'merge' }), /wants_it/)
 })
 
 test('the button opens the tool with the answer, and the stopped job resumes once, also after a restart', async (t) => {

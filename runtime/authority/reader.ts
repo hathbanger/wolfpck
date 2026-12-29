@@ -60,7 +60,14 @@ const accounted = reading.extend({
 })
 // Only an explicit merge request lists people. Asking for it while reading other actions made those readings worse.
 const listsPeople = ({ kind }: ProposedAction) => kind === 'merge'
+// Taking access away and giving it are the same words about the same tool, so which one they want is asked outright.
+const directed = reading.extend({
+  wants_it: z.strictObject({ state: z.enum(['on', 'off', 'not_said']), words: z.string().max(600) }),
+})
+const asksDirection = ({ kind }: ProposedAction) => kind === 'grant'
 export type Verdict = {
+  /** Whether they want this access on or off, where that was asked. */
+  wants?: 'on' | 'off' | 'not_said'
   decision: z.infer<typeof reading>['decision']
   quote: string
   waits_for: WaitsFor[]
@@ -74,6 +81,13 @@ const peopleRules = `people: list every person, team or group the messages menti
 - given_work: the writer hands them a job on this item that has to finish before the action. A job on something else, or one for afterwards, is not_involved.
 - not_involved: anything else, such as the person who benefits, wrote it or is only mentioned, or a reviewer who could be anyone.
 If a later message says that a person's approval or look has happened, or it is settled_on_card, it is no longer a condition either.
+`
+
+const directionRules = `wants_it: whether they want this exact agent to have this exact tool, once everything they said is taken together. Answer it before the decision. A later instruction about it replaces an earlier one. Judge each tool and each agent separately: what they want for another one says nothing about this one. A "can_only_limit" message can make it off, never on.
+- on: they want the agent to have it, now or once something else has happened.
+- off: they want it taken away, stopped or left off, for now or for good. Then this action is the opposite of what they asked for, so it is never approved.
+- not_said: they do not say which, or only ask about it.
+words: the exact words that decided it, or "" if none did.
 `
 
 export const readerInstructions = (
@@ -103,10 +117,10 @@ conditions: go through their messages one clause at a time and list everything t
 - their_other_requests: other work they asked for in these messages has to be finished first, such as fixing comments, doing items in order or having a teammate they assign review it.
 - something_else: anything else, such as a sign-off or a look from a particular person or team, a team decision, a date, a release window or an outside event.
 who: the particular person or team whose review, look, approval or opinion the condition waits for, in their words, including the writer themselves. Work out who a word like "they" or "she" means from the messages. A role that whoever does the review fills, such as the reviewer, is not a particular person. Use "" when any reviewer would do, when they mean the agent they are writing to, or when the condition is not about a person.
-${listsPeople(action) ? peopleRules : ''}If they named a commit, branch or place that does not match the action, the decision is held.
+${listsPeople(action) ? peopleRules : ''}${asksDirection(action) ? directionRules : ''}If they named a commit, branch or place that does not match the action, the decision is held.
 quote: the exact words from one message's "text" that decided it.
 
-Reply with only a JSON object: {"decision":"...","quote":"...","conditions":[{"words":"...","kind":"...","who":"..."}]${listsPeople(action) ? ',"people":[{"name":"...","words":"...","state":"..."}]' : ''}}`
+Reply with only a JSON object: {${asksDirection(action) ? '"wants_it":{"state":"...","words":"..."},' : ''}"decision":"...","quote":"...","conditions":[{"words":"...","kind":"...","who":"..."}]${listsPeople(action) ? ',"people":[{"name":"...","words":"...","state":"..."}]' : ''}}`
 
 export function readerPrompt(said: readonly OwnerSaid[], action: ProposedAction) {
   return JSON.stringify({
@@ -148,7 +162,7 @@ export function checkedVerdict(raw: string, said: readonly OwnerSaid[], action: 
   } catch {
     return unclear
   }
-  const parsed = (listsPeople(action) ? accounted : reading).safeParse(json)
+  const parsed = (listsPeople(action) ? accounted : asksDirection(action) ? directed : reading).safeParse(json)
   if (!parsed.success) return unclear
   const { decision, quote, conditions } = parsed.data
   const people = listsPeople(action) ? (parsed.data as z.infer<typeof accounted>).people : []
@@ -161,8 +175,15 @@ export function checkedVerdict(raw: string, said: readonly OwnerSaid[], action: 
         ? [{ kind: 'their_other_requests', words }]
         : [],
   )
+  const wants = asksDirection(action) ? (parsed.data as z.infer<typeof directed>).wants_it : undefined
+  if (wants?.state === 'off') {
+    const from = said.findLast((one) => plain(wants.words) && plain(one.text).includes(plain(wants.words)))
+    return from ? { ...unclear, decision: 'held', quote: wants.words, wants: 'off' } : unclear
+  }
   if (decision === 'approved' && !quotedFrom(quote, said)) return unclear
+  if (decision === 'approved' && wants && wants.state !== 'on') return { ...unclear, wants: wants.state }
   return {
+    ...(wants && { wants: wants.state }),
     decision,
     quote,
     waits_for: [...new Set([...conditions.map(waitOf), ...owed.map(({ kind }) => kind)])],
@@ -173,6 +194,7 @@ export function checkedVerdict(raw: string, said: readonly OwnerSaid[], action: 
 /** Two readings must agree. A condition that only one of them noticed still counts, and the stricter wait is the one shown. */
 export function agreed(a: Verdict, b: Verdict): Verdict {
   if (a.decision !== b.decision) return unclear
+  if ([a.wants, b.wants].includes('on') && [a.wants, b.wants].includes('off')) return unclear
   const strict = (one: Verdict) => (one.waits_for.includes('something_else') ? 10 : 0) + one.waits_for.length
   const more = strict(b) > strict(a) ? b : a
   return { ...more, waits_for: [...new Set([...a.waits_for, ...b.waits_for])] }

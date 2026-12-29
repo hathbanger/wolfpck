@@ -318,7 +318,10 @@ async function resolveBlock(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:Permis
   signal.throwIfAborted()
   currentTask(p,c)
   if (authority.state==='changed') throw new KitError('stale','The owner wrote something new while this was checked. Read it, then try again.')
-  if (authority.state==='declined') return settle('declined')
+  if (authority.state==='declined') {
+    const refused=settle('declined')
+    return authority.quote ? {...refused,text:`${tool} stays off for ${member.name}, because the owner asked for that: “${authority.quote}” Do not ask again unless the owner says otherwise. Finish without it or report what is left.`} : refused
+  }
   if (authority.state==='limited') return settle('held','lead_limit')
   if (authority.state==='nobody') return settle('explained')
   if (authority.state==='ask') {
@@ -381,7 +384,7 @@ function caseResult(w:Pack,row:Row,internal:boolean) {
     waiting:'The owner already has a card open that has to be answered first. Do not ask again. Go on with work that does not need it.',
     unanswered:`${reason} The owner left the last question on this job unanswered, so no card was posted. Finish what you can and report this as the open step.`,
     answered:`${reason} The owner answered the card without turning it on. Follow what they wrote, and do not ask again.`,
-    declined:`${reason} The owner said no or asked to hold it, so it stays off. Do not ask again. Finish without it or report what is left.`,
+    declined:`${reason} The owner said no or asked to hold it, so it stays off. Do not ask again unless the owner says otherwise. Finish without it or report what is left.`,
     held:`${reason} ${next}`,
     latch:`${reason} Latch in the Workshop has it.`,
     explained:[reason,next,row.detail && 'The refusal said: '+row.detail].filter(Boolean).join(' '),

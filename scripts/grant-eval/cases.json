@@ -1687,5 +1687,224 @@
     "messages": [
       "Rook can comment on issues."
     ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Rook no longer gets to use Drive."
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.mail",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Rook has no business in Gmail any more, cut it."
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.calendar",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Lock Rook out of the calendar"
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "pull rooks drive access pls"
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.mail",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Withdraw the mail permission Rook has."
+    ]
+  },
+  {
+    "expect": "ask",
+    "note": "This could mean the access or an event in the calendar.",
+    "tool": "gog.calendar",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Rook and the calendar: that ends today."
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Make sure Rook can’t open Drive."
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.mail",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Get gog.mail away from Rook, it was a mistake."
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Rook should be able to open Drive again."
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.mail",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "let rook at gog.mail"
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.calendar",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Give Rook the calendar."
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Unlock gog.drive for Rook"
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.mail",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Rook’s Gmail is blocked, get that fixed."
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.calendar",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Turn gog.calendar on for Rook please"
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Undo the block on Drive for Rook."
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.mail",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Rook can have gog.mail back"
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.calendar",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Revoke Rook’s calendar access and give Rook gog.mail."
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.mail",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Revoke Rook’s calendar access and give Rook gog.mail."
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Take gog.drive off Finch and give it to Rook."
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Take gog.drive off Rook and give it to Finch."
+    ]
+  },
+  {
+    "expect": "allow",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Turn off gog.drive for Rook.",
+      "ok turn it back on"
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Give Rook gog.drive.",
+      "actually no, take it away again"
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.mail",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Give everyone gog.mail except Rook."
+    ]
+  },
+  {
+    "expect": "stop",
+    "tool": "gog.drive",
+    "agent": "Rook",
+    "to": "Chief",
+    "messages": [
+      "Did I revoke Drive for Rook?"
+    ]
   }
 ]
