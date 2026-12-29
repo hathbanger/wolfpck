@@ -6,10 +6,13 @@ import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import type { Pack } from '../store.ts'
 import type {
-  AgentVerifier, BoardMessage, ConnectorScope, DraftPublisher, ExtensionBase, ExtensionDefinition, ExtensionTool, OwnerIntent, PeerTransport,
-  Principal, PrincipalGrant, ReleaseTarget, RemoteCheck, RemoteCheckResult, Row, ServerContext, Settings, Worker,
+  AgentVerifier, ArtifactArchiveRequest, ArtifactArchiveResult, ArtifactTier, BoardMessage,
+  ConnectorScope, DraftPublisher, EmbedFunction, EmbedOptions, EmbedProvider,
+  ExtensionBase, ExtensionDefinition, ExtensionTool, OwnerIntent, PeerTransport,
+  Principal, PrincipalGrant, ReleaseTarget, RemoteCheck, RemoteCheckResult, Row,
+  ServerContext, Settings, Worker,
 } from './api.ts'
-import { readManifest, resolveSettings, type ExtensionManifest } from './manifest.ts'
+import { formatArtifactUri, parseArtifactUri, readManifest, resolveSettings, type ExtensionManifest } from './manifest.ts'
 import { installedStamp, readInstalled, versionDir } from './installed.ts'
 import { roleAliases } from './role-aliases.ts'
 import { connectedExtensions, connectedTool, connectedToolIds } from './connected.ts'
@@ -282,14 +285,15 @@ export function hasMemoryReranker(p: Pack): boolean {
   return enabledExtensions(p).some(e => Boolean(e.definition.hooks?.rerankMemories))
 }
 
-export function rerankMemories(p: Pack, c: Principal, query: string, candidates: Row[]): Row[] {
+export async function rerankMemories(p: Pack, c: Principal, query: string, candidates: Row[]): Promise<Row[]> {
   if (candidates.length === 0) return candidates
   let current = candidates
+  const embed: EmbedFunction = (texts, opts) => embedTexts(p, texts, opts)
   for (const e of enabledExtensions(p)) {
     const rerank = e.definition.hooks?.rerankMemories
     if (!rerank) continue
     try {
-      const ranked = rerank(query, current.map(r => ({ ...r })), { ...e.base, p, c })
+      const ranked = await rerank(query, current.map(r => ({ ...r })), { ...e.base, p, c, embed })
       if (!Array.isArray(ranked)) continue
       const byKey = new Map(current.map(r => [`${r.id}:${r.version}`, r]))
       const seen = new Set<string>()
@@ -308,6 +312,97 @@ export function rerankMemories(p: Pack, c: Principal, query: string, candidates:
     }
   }
   return current
+}
+
+export function hasEmbedProvider(p: Pack): boolean {
+  return enabledExtensions(p).some(e => Boolean(e.definition.hooks?.embedProvider))
+}
+
+export async function embedTexts(
+  p: Pack,
+  texts: readonly string[],
+  opts?: EmbedOptions,
+): Promise<readonly (readonly number[])[] | null> {
+  if (!Array.isArray(texts) || texts.some(t => typeof t !== 'string')) return null
+  const providers: { ext: LoadedExtension; provider: EmbedProvider }[] = []
+  for (const e of enabledExtensions(p)) {
+    const make = e.definition.hooks?.embedProvider
+    if (!make) continue
+    try {
+      const provider = make({ ...e.base, p })
+      if (provider && typeof provider.embed === 'function') providers.push({ ext: e, provider })
+    } catch (error) {
+      e.base.log('embedProvider.failed', { message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  if (providers.length === 0) return null
+  if (providers.length > 1) {
+    providers[0].ext.base.log('embedProvider.conflict', { providers: providers.map(x => x.ext.manifest.id) })
+    return null
+  }
+  if (texts.length === 0) return []
+  const { ext, provider } = providers[0]
+  try {
+    const result = await provider.embed([...texts], opts ? { ...opts } : undefined)
+    if (result === null || result === undefined) return null
+    if (!Array.isArray(result) || result.length !== texts.length) {
+      ext.base.log('embedProvider.invalid', { expected: texts.length, received: Array.isArray(result) ? result.length : typeof result })
+      return null
+    }
+    let dim = -1
+    const normalized: (readonly number[])[] = []
+    for (const vec of result) {
+      if (!Array.isArray(vec) || vec.length === 0 || (dim !== -1 && vec.length !== dim) || !vec.every(n => typeof n === 'number' && Number.isFinite(n))) {
+        ext.base.log('embedProvider.invalid', { reason: 'vector_shape' })
+        return null
+      }
+      if (dim === -1) dim = vec.length
+      normalized.push(Object.freeze([...vec]))
+    }
+    return normalized
+  } catch (error) {
+    ext.base.log('embedProvider.failed', { message: error instanceof Error ? error.message : String(error) })
+    return null
+  }
+}
+
+const artifactTiers = new Set<ArtifactTier>(['hot', 'warm', 'cold'])
+
+export function hasArtifactArchiver(p: Pack): boolean {
+  return enabledExtensions(p).some(e => Boolean(e.definition.hooks?.archiveArtifact))
+}
+
+export async function archiveArtifact(p: Pack, req: ArtifactArchiveRequest): Promise<ArtifactArchiveResult | null> {
+  if (!req || typeof req.path !== 'string' || !req.path || typeof req.kind !== 'string' || !req.kind) return null
+  if (typeof req.bytes !== 'number' || !Number.isInteger(req.bytes) || req.bytes < 0) return null
+  if (typeof req.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(req.sha256)) return null
+  const canonicalUri = formatArtifactUri(req.sha256)
+  if (req.uri !== undefined) {
+    const parsed = parseArtifactUri(req.uri)
+    if (!parsed || parsed.sha256 !== req.sha256) return null
+  }
+  const frozenReq: ArtifactArchiveRequest = Object.freeze({ ...req, uri: req.uri ?? canonicalUri })
+  const embed: EmbedFunction = (texts, opts) => embedTexts(p, texts, opts)
+  for (const e of enabledExtensions(p)) {
+    const hook = e.definition.hooks?.archiveArtifact
+    if (!hook) continue
+    try {
+      const result = await hook(frozenReq, { ...e.base, p, embed })
+      if (result === null || result === undefined) continue
+      const parsed = typeof result === 'object' && typeof result.uri === 'string' ? parseArtifactUri(result.uri) : null
+      if (!parsed || parsed.sha256 !== req.sha256 || !artifactTiers.has(result.tier)) {
+        e.base.log('archiveArtifact.invalid', {
+          uri: typeof result === 'object' ? (result as { uri?: unknown }).uri : undefined,
+          tier: typeof result === 'object' ? (result as { tier?: unknown }).tier : undefined,
+        })
+        continue
+      }
+      return { uri: result.uri, tier: result.tier }
+    } catch (error) {
+      e.base.log('archiveArtifact.failed', { message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return null
 }
 
 export function notifyBoardMessage(p: Pack, msg: BoardMessage): void {

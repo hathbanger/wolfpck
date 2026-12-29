@@ -166,7 +166,7 @@ export async function sourceReadTool(inv: InvokeState): Promise<void> {
 export async function memoryTool(inv: InvokeState): Promise<void> {
       const t = inv.tool
       if (inv.a.action === 'promote') access(inv.p, inv.c, 'memory.write')
-      inv.result.data = memory(inv.p, inv.c, t, inv.a, inv.key, inv.token)
+      inv.result.data = await memory(inv.p, inv.c, t, inv.a, inv.key, inv.token)
       if (t !== 'memory.search') {
         const index = inv.p.rows(
           "select s.id from kit_sources s join kit_memory m on m.id=? where s.kind='memory' and m.visibility='shared'",

@@ -10,8 +10,9 @@ import { packTools, sessionAllows, toolId } from '../runtime/toolkit/contracts.t
 import { agentPrincipal, discover, invoke } from '../runtime/toolkit/host.ts'
 import { installExtension, listExtensions, packExtension, removeExtension, scaffoldExtension, setPackEnabled, setServerEnabled, updateExtension } from '../runtime/extensions/install.ts'
 import { readInstalled } from '../runtime/extensions/installed.ts'
-import { addRegistry, catalogEntries, writeCatalog } from '../runtime/extensions/catalog.ts'
-import { loadExtensions, resetExtensions } from '../runtime/extensions/registry.ts'
+import { addRegistry, catalogEntries, readCatalog, writeCatalog } from '../runtime/extensions/catalog.ts'
+import { formatArtifactUri, parseArtifactUri, readManifest } from '../runtime/extensions/manifest.ts'
+import { archiveArtifact, embedTexts, hasArtifactArchiver, hasEmbedProvider, loadExtensions, resetExtensions } from '../runtime/extensions/registry.ts'
 import { registerOwnerGoal } from '../runtime/durable-goals.ts'
 import { swarmBoard } from '../runtime/swarm-board.ts'
 import { allowsExtensionServers } from '../server/daemon.ts'
@@ -468,6 +469,316 @@ test('ext test validates definitions and SQLite migrations before running unit t
   )
   assert.equal(await runExtensionCommand(root, ['test', goodMig], {}), 0)
   assert.equal(readFileSync(ranMarker, 'utf8'), 'ok')
+})
+
+test('hooks.embedProvider serves one Pack-scoped vector space via ctx.embed in async hooks.rerankMemories and tools, failing open on conflicts or errors', async (t) => {
+  const { root, work, pack } = disposable(t)
+
+  const embedder = scaffoldExtension('embed-one', work)
+  writeFileSync(join(embedder, 'index.ts'), `import { defineExtension } from 'wolfpack/extension'
+
+export default defineExtension({
+  hooks: {
+    embedProvider() {
+      return {
+        async embed(texts, opts) {
+          if (texts.some(t => t.includes('trigger-boom'))) throw new Error('embed api down')
+          if (texts.some(t => t.includes('trigger-bad'))) return [[1, Number.NaN]]
+          return texts.map(text => {
+            const dim = opts?.dim ?? 2
+            const lower = text.toLowerCase()
+            const score = lower.includes('semantic-match') || lower.includes('hidden-signal') || lower === 'deploy' ? 1 : 0
+            return Array.from({ length: dim }, (_, i) => (i === 0 ? score : opts?.task === 'query' ? 0.5 : 0.25))
+          })
+        },
+      }
+    },
+  },
+})
+`)
+
+  const secondEmbedder = scaffoldExtension('embed-two', work)
+  writeFileSync(join(secondEmbedder, 'index.ts'), `import { defineExtension } from 'wolfpack/extension'
+
+export default defineExtension({
+  hooks: {
+    embedProvider() {
+      return {
+        async embed(texts) {
+          return texts.map(() => [0.5, 0.5])
+        },
+      }
+    },
+  },
+})
+`)
+
+  const reranker = scaffoldExtension('vec-rank', work)
+  writeFileSync(join(reranker, 'index.ts'), `import { defineExtension, z } from 'wolfpack/extension'
+
+export default defineExtension({
+  tools: {
+    'vec-rank.probe': {
+      group: 'Search',
+      label: 'Vector Probe',
+      verb: 'read',
+      description: 'Embed text through the Pack embed provider without network permissions.',
+      input: { text: z.string().min(1) },
+      output: z.object({ vectors: z.array(z.array(z.number())).nullable() }),
+      async run(args, ctx) {
+        ctx.access()
+        const vectors = await ctx.embed([String(args.text)], { task: 'query', dim: 3 })
+        return { summary: vectors ? 'embedded' : 'unavailable', data: { vectors: vectors ? vectors.map(v => [...v]) : null } }
+      },
+    },
+  },
+  hooks: {
+    async rerankMemories(query, candidates, ctx) {
+      if (query.includes('async-reject')) throw new Error('async rerank boom')
+      const vecs = await ctx.embed([query, ...candidates.map(c => String(c.title) + ' ' + String(c.body))], { task: 'document', dim: 2 })
+      if (!vecs) return undefined
+      const qv = vecs[0]
+      const scored = candidates.map((row, idx) => ({
+        row,
+        dot: vecs[idx + 1].reduce((acc, v, i) => acc + v * qv[i], 0),
+      }))
+      return scored.sort((a, b) => b.dot - a.dot).map(s => s.row)
+    },
+  },
+})
+`)
+
+  for (const dir of [embedder, secondEmbedder, reranker]) {
+    await installExtension(root, packExtension(dir, work).archive, { confirm: yes })
+  }
+
+  const north = pack('North'), south = pack('South')
+  setPackEnabled(root, 'embed-one', north.id, true)
+  setPackEnabled(root, 'vec-rank', north.id, true)
+  setPackEnabled(root, 'vec-rank', south.id, true)
+  await loadExtensions(root, true)
+
+  assert.equal(hasEmbedProvider(north), true)
+  assert.equal(hasEmbedProvider(south), false)
+  assert.equal(await embedTexts(south, ['hello']), null)
+  assert.deepEqual(await embedTexts(north, []), [])
+
+  const ada = agentOn(north), other = agentOn(south)
+  const write = toolId('memory.write'), search = toolId('memory.search'), probe = toolId('vec-rank.probe')
+
+  // ToolContext.embed works on North with permissions.network: [], fails open (null) on South
+  const probeNorth = await invoke(north, ada, probe, { text: 'semantic-match note' })
+  assert.equal(probeNorth.outcome, 'ok')
+  assert.deepEqual(probeNorth.data, { vectors: [[1, 0.5, 0.5]] })
+
+  const probeSouth = await invoke(south, other, probe, { text: 'semantic-match note' })
+  assert.equal(probeSouth.outcome, 'ok')
+  assert.deepEqual(probeSouth.data, { vectors: null })
+
+  // Async rerankMemories uses ctx.embed to promote older semantic match above newer distraction on North
+  // Query 'Deploy' matches both rows equally in SQLite; only ctx.embed sees 'hidden-signal' on the older row.
+  const olderN = (await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'Deploy note', body: 'Contains hidden-signal guidance' })).data as { id: string }
+  const olderS = (await invoke(south, other, write, { visibility: 'shared', kind: 'decision', title: 'Deploy note', body: 'Contains hidden-signal guidance' })).data as { id: string }
+  await new Promise(r => setTimeout(r, 15))
+  const newerN = (await invoke(north, ada, write, { visibility: 'shared', kind: 'decision', title: 'Deploy note', body: 'Routine status update' })).data as { id: string }
+  const newerS = (await invoke(south, other, write, { visibility: 'shared', kind: 'decision', title: 'Deploy note', body: 'Routine status update' })).data as { id: string }
+
+  const northSearch = await invoke(north, ada, search, { query: 'Deploy' })
+  assert.equal(northSearch.outcome, 'ok')
+  assert.deepEqual((northSearch.data as { id: string }[]).map(r => r.id), [olderN.id, newerN.id])
+
+  const southSearch = await invoke(south, other, search, { query: 'Deploy' })
+  assert.equal(southSearch.outcome, 'ok')
+  assert.deepEqual((southSearch.data as { id: string }[]).map(r => r.id), [newerS.id, olderS.id])
+
+  // Async rejection in rerankMemories + provider throw / NaN fail open cleanly
+  const logged: string[] = []
+  const origError = console.error
+  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
+  try {
+    assert.equal(await embedTexts(north, ['trigger-boom']), null)
+    assert.equal(await embedTexts(north, ['trigger-bad']), null)
+    const rejectSearch = await invoke(north, ada, search, { query: 'Deploy async-reject' })
+    assert.equal(rejectSearch.outcome, 'ok')
+    assert.deepEqual((rejectSearch.data as { id: string }[]).map(r => r.id), [newerN.id, olderN.id])
+
+    // Enabling a second active embedProvider on the same Pack fails open to avoid mixed vector spaces
+    setPackEnabled(root, 'embed-two', north.id, true)
+    assert.equal(await embedTexts(north, ['hello']), null)
+  } finally {
+    console.error = origError
+  }
+  assert.ok(logged.some(line => line.includes('embedProvider.failed') && line.includes('embed api down')))
+  assert.ok(logged.some(line => line.includes('embedProvider.invalid')))
+  assert.ok(logged.some(line => line.includes('rerankMemories.failed') && line.includes('async rerank boom')))
+  assert.ok(logged.some(line => line.includes('embedProvider.conflict')))
+})
+
+test('hooks.archiveArtifact and artifact://sha256 URI helpers validate strictly and fail open across archiver plugins', async (t) => {
+  const { root, work, pack } = disposable(t)
+  const digest = 'a'.repeat(64)
+  const uri = formatArtifactUri(digest.toUpperCase())
+  assert.equal(uri, `artifact://sha256/${digest}`)
+  assert.deepEqual(parseArtifactUri(uri), { scheme: 'artifact', algorithm: 'sha256', sha256: digest })
+  assert.equal(parseArtifactUri(`artifact://sha256/${digest.toUpperCase()}`), null)
+  assert.equal(parseArtifactUri('artifact://sha256/short'), null)
+  assert.equal(parseArtifactUri(`https://sha256/${digest}`), null)
+  assert.equal(parseArtifactUri(`${uri}/extra`), null)
+  assert.throws(() => formatArtifactUri('not-a-sha256'), /64 hex/)
+
+  const faultyArchiver = scaffoldExtension('arch-bad', work)
+  writeFileSync(join(faultyArchiver, 'index.ts'), `import { defineExtension } from 'wolfpack/extension'
+
+export default defineExtension({
+  hooks: {
+    async archiveArtifact(req) {
+      if (req.kind === 'throw') throw new Error('tier store unreachable')
+      if (req.kind === 'forged') return { uri: 'artifact://sha256/' + 'b'.repeat(64), tier: 'cold' }
+      return null
+    },
+  },
+})
+`)
+
+  const tierArchiver = scaffoldExtension('arch-tier', work)
+  writeFileSync(join(tierArchiver, 'index.ts'), `import { defineExtension, formatArtifactUri, z } from 'wolfpack/extension'
+
+export default defineExtension({
+  tools: {
+    'arch-tier.store': {
+      group: 'Storage',
+      label: 'Archive Store',
+      verb: 'write',
+      description: 'Route an artifact through hooks.archiveArtifact.',
+      input: { path: z.string().min(1), sha256: z.string().length(64), bytes: z.number().int().min(0), kind: z.string().min(1) },
+      output: z.object({ archived: z.object({ uri: z.string(), tier: z.enum(['hot', 'warm', 'cold']) }).nullable() }),
+      async run(args, ctx) {
+        ctx.access()
+        const archived = await ctx.archiveArtifact({
+          path: String(args.path),
+          sha256: String(args.sha256),
+          bytes: Number(args.bytes),
+          kind: String(args.kind),
+        })
+        return { summary: archived ? archived.tier : 'none', data: { archived } }
+      },
+    },
+  },
+  hooks: {
+    async archiveArtifact(req) {
+      if (req.kind === 'decline') return null
+      return { uri: formatArtifactUri(req.sha256), tier: req.bytes >= 1024 ? 'cold' : 'warm' }
+    },
+  },
+})
+`)
+
+  await installExtension(root, packExtension(faultyArchiver, work).archive, { confirm: yes })
+  await installExtension(root, packExtension(tierArchiver, work).archive, { confirm: yes })
+
+  const north = pack('North'), south = pack('South')
+  setPackEnabled(root, 'arch-bad', north.id, true)
+  setPackEnabled(root, 'arch-tier', north.id, true)
+  await loadExtensions(root, true)
+
+  assert.equal(hasArtifactArchiver(north), true)
+  assert.equal(hasArtifactArchiver(south), false)
+  assert.equal(await archiveArtifact(south, { path: 'trace.json', sha256: digest, bytes: 128, kind: 'trace' }), null)
+
+  // Invalid requests fail open without invoking hooks
+  assert.equal(await archiveArtifact(north, { path: '', sha256: digest, bytes: 10, kind: 'trace' }), null)
+  assert.equal(await archiveArtifact(north, { path: 'trace.json', sha256: 'bad', bytes: 10, kind: 'trace' }), null)
+  assert.equal(await archiveArtifact(north, { path: 'trace.json', sha256: digest, bytes: -1, kind: 'trace' }), null)
+  assert.equal(await archiveArtifact(north, { uri: `artifact://sha256/${'b'.repeat(64)}`, path: 'trace.json', sha256: digest, bytes: 10, kind: 'trace' }), null)
+
+  // Declining, forged-URI, and throwing first archiver all fail open to the second archiver
+  const logged: string[] = []
+  const origError = console.error
+  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
+  try {
+    assert.deepEqual(
+      await archiveArtifact(north, { path: 'trace.json', sha256: digest, bytes: 2048, kind: 'throw' }),
+      { uri, tier: 'cold' },
+    )
+    assert.deepEqual(
+      await archiveArtifact(north, { path: 'trace.json', sha256: digest, bytes: 512, kind: 'forged' }),
+      { uri, tier: 'warm' },
+    )
+    assert.equal(
+      await archiveArtifact(north, { path: 'trace.json', sha256: digest, bytes: 512, kind: 'decline' }),
+      null,
+    )
+  } finally {
+    console.error = origError
+  }
+  assert.ok(logged.some(line => line.includes('archiveArtifact.failed') && line.includes('tier store unreachable')))
+  assert.ok(logged.some(line => line.includes('archiveArtifact.invalid')))
+
+  // Accessible from ToolContext.archiveArtifact
+  const ada = agentOn(north)
+  const toolRes = await invoke(north, ada, toolId('arch-tier.store'), { path: 'snapshot.bin', sha256: digest, bytes: 4096, kind: 'snapshot' })
+  assert.equal(toolRes.outcome, 'ok')
+  assert.deepEqual(toolRes.data, { archived: { uri, tier: 'cold' } })
+})
+
+test('manifest eval and verification blocks are strictly validated when present, optional for existing plugins, and propagated into catalogs', async (t) => {
+  const { root, work } = disposable(t)
+  const prevRegistry = process.env.WOLFPACK_PLUGIN_REGISTRY
+  process.env.WOLFPACK_PLUGIN_REGISTRY = ''
+  t.after(() => {
+    if (prevRegistry === undefined) delete process.env.WOLFPACK_PLUGIN_REGISTRY
+    else process.env.WOLFPACK_PLUGIN_REGISTRY = prevRegistry
+  })
+
+  const withManifest = (id: string, extra: Record<string, unknown>) => {
+    const dir = scaffoldExtension(id, work)
+    const file = join(dir, 'wolfpack-extension.json')
+    const base = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...base, ...extra }, null, 2))
+    return dir
+  }
+
+  const evalBlock = {
+    command: 'node eval/run.ts --dataset eval/queries.jsonl',
+    datasetSha256: 'c'.repeat(64),
+    gates: { ndcgAt5Min: 0.85, zeroNetwork: true, mode: 'strict' },
+  }
+  const verificationBlock = {
+    commit: '1234567abcdef0123456789abcdef0123456789a',
+    verifiedAt: '2026-12-26T06:00:00Z',
+    passed: true,
+    tests: { passed: 24, failed: 0 },
+    metrics: { ndcgAt5: 0.91, p95Ms: 12.4 },
+    canaries: { forgedDropRate: 1 },
+  }
+
+  const verifiedDir = withManifest('verified-ext', { eval: evalBlock, verification: verificationBlock })
+  const parsed = readManifest(verifiedDir)
+  assert.deepEqual(parsed.eval, evalBlock)
+  assert.deepEqual(parsed.verification, verificationBlock)
+
+  // Catalog preserves eval + verification metadata when present and omits them cleanly when absent
+  const plainDir = scaffoldExtension('plain-ext', work)
+  const catalogFile = join(work, 'verified-catalog.json')
+  writeCatalog(catalogFile, 'Verified catalog', catalogEntries([verifiedDir, plainDir]))
+  addRegistry(root, catalogFile)
+  const { plugins, failures } = await readCatalog(root)
+  assert.deepEqual(failures, [])
+  const verifiedEntry = plugins.find(p => p.id === 'verified-ext')!
+  const plainEntry = plugins.find(p => p.id === 'plain-ext')!
+  assert.deepEqual(verifiedEntry.eval, evalBlock)
+  assert.deepEqual(verifiedEntry.verification, verificationBlock)
+  assert.equal(plainEntry.eval, undefined)
+  assert.equal(plainEntry.verification, undefined)
+
+  // Invalid eval / verification fields fail strict manifest validation
+  assert.throws(() => readManifest(withManifest('bad-eval-cmd', { eval: { command: '   ' } })), /Invalid extension manifest: eval\.command/)
+  assert.throws(() => readManifest(withManifest('bad-eval-sha', { eval: { command: 'npm test', datasetSha256: 'abc' } })), /Invalid extension manifest: eval\.datasetSha256/)
+  assert.throws(() => readManifest(withManifest('bad-eval-extra', { eval: { command: 'npm test', extra: 1 } })), /Invalid extension manifest: eval/)
+  assert.throws(() => readManifest(withManifest('bad-ver-commit', { verification: { commit: 'HEAD', verifiedAt: '2026-12-26T06:00:00Z', passed: true } })), /Invalid extension manifest: verification\.commit/)
+  assert.throws(() => readManifest(withManifest('bad-ver-date', { verification: { commit: '1234567', verifiedAt: '2026-12-26', passed: true } })), /Invalid extension manifest: verification\.verifiedAt/)
+  assert.throws(() => readManifest(withManifest('bad-ver-tests', { verification: { commit: '1234567', verifiedAt: '2026-12-26T06:00:00Z', passed: true, tests: { passed: -1, failed: 0 } } })), /Invalid extension manifest: verification\.tests\.passed/)
+  assert.throws(() => readManifest(withManifest('bad-ver-extra', { verification: { commit: '1234567', verifiedAt: '2026-12-26T06:00:00Z', passed: true, extra: true } })), /Invalid extension manifest: verification/)
 })
 
 test('allowsExtensionServers keeps HTTPS-only default unless WOLFPACK_ALLOW_LOCAL_EXTENSION_SERVERS=1', () => {

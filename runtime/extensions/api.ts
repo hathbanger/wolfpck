@@ -60,6 +60,46 @@ export type PrincipalGrant = {
 
 export type AllowContext = { settings: Settings; facts: Readonly<Record<string, unknown>> }
 
+export type MemorySearchRow = Row
+
+export type EmbedOptions = {
+  task?: 'query' | 'document'
+  dim?: number
+}
+
+export type EmbedFunction = (
+  texts: readonly string[],
+  opts?: EmbedOptions,
+) => Promise<readonly (readonly number[])[] | null>
+
+export type EmbedProvider = {
+  embed: EmbedFunction
+}
+
+export type ArtifactTier = 'hot' | 'warm' | 'cold'
+
+export type ArtifactArchiveRequest = {
+  uri?: string
+  path: string
+  sha256: string
+  bytes: number
+  kind: string
+}
+
+export type ArtifactArchiveResult = {
+  uri: string
+  tier: ArtifactTier
+}
+
+export type ArchiveArtifactFunction = (req: ArtifactArchiveRequest) => Promise<ArtifactArchiveResult | null>
+
+export { artifactUriPattern, formatArtifactUri, parseArtifactUri } from './manifest.ts'
+
+export type ExtensionHookContext = ExtensionBase & {
+  p: Pack
+  embed: EmbedFunction
+}
+
 export type ToolContext = ExtensionBase & {
   p: Pack
   c: Principal
@@ -68,6 +108,8 @@ export type ToolContext = ExtensionBase & {
   facts: Readonly<Record<string, unknown>>
   connector?: ConnectorScope
   access(input?: Row): void
+  embed: EmbedFunction
+  archiveArtifact: ArchiveArtifactFunction
 }
 
 export type ToolResult = {
@@ -155,10 +197,14 @@ export type ExtensionDefinition = {
     prompt?: (c: Principal, ctx: ExtensionBase & { p: Pack; facts: Readonly<Record<string, unknown>> }) => string | undefined
     rerankMemories?: (
       query: string,
-      candidates: readonly Row[],
-      ctx: ExtensionBase & { p: Pack; c: Principal },
-    ) => readonly Row[] | undefined
+      candidates: readonly MemorySearchRow[],
+      ctx: ExtensionHookContext & { c: Principal },
+    ) => readonly MemorySearchRow[] | undefined | Promise<readonly MemorySearchRow[] | undefined>
     onBoardMessage?: (msg: BoardMessage, ctx: ExtensionBase & { p: Pack }) => void | Promise<void>
+    /** Provide embeddings for a Pack so retrieval and archive plugins share one vector space without network access. */
+    embedProvider?: (ctx: ExtensionBase & { p: Pack }) => EmbedProvider | undefined
+    /** Move or register a Pack artifact in a hot, warm or cold storage tier. Return null to decline. */
+    archiveArtifact?: (req: ArtifactArchiveRequest, ctx: ExtensionHookContext) => Promise<ArtifactArchiveResult | null>
     ownerIntents?: readonly OwnerIntent[]
     /** Run a check on another computer. Return undefined to run it here, which is also what happens on any error. */
     check?: (request: RemoteCheck, ctx: ExtensionBase & { p: Pack; signal: AbortSignal }) => Promise<RemoteCheckResult | undefined>

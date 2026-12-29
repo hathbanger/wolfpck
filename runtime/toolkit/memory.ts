@@ -21,7 +21,7 @@ function memorySearchTokens(raw: string): string[] {
   return (meaningful.length > 0 ? meaningful : all).slice(0, 12)
 }
 
-export function memory(
+export async function memory(
   p: Pack,
   c: Principal,
   tool: string,
@@ -81,7 +81,7 @@ export function memory(
       )
       .map((r) => ({ ...r, body: r.body.slice(0, a.id ? 6000 : 650) }))
     return canRerank
-      ? rerankMemories(p, c, rawQuery, rows).slice(offset, offset + limit)
+      ? (await rerankMemories(p, c, rawQuery, rows)).slice(offset, offset + limit)
       : rows
   }
   if (

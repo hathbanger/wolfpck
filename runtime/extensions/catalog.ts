@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { packExtension, treeDigest } from './install.ts'
 import { readInstalled } from './installed.ts'
-import { extensionId, readManifest } from './manifest.ts'
+import { evalSchema, extensionId, readManifest, verificationSchema } from './manifest.ts'
 
 export const defaultRegistry = 'https://wolfpck.app/plugins/index.json'
 
@@ -21,6 +21,8 @@ const entry = z.object({
     files: z.array(z.string()).default([]),
   }),
   settings: z.array(z.object({ key: z.string(), label: z.string(), secret: z.boolean().optional() })).default([]),
+  eval: evalSchema.optional(),
+  verification: verificationSchema.optional(),
   source: z.string().min(1).max(2000),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   readme: z.string().max(20000).optional(),
@@ -117,6 +119,8 @@ export function catalogEntries(folders: string[], o: { out?: string; baseUrl?: s
       id: manifest.id, name: manifest.name, version: manifest.version, description: manifest.description,
       ...(tagline ? { tagline } : {}), tags: extra.tags ?? manifest.tags, permissions: manifest.permissions,
       settings: Object.entries(manifest.settings).map(([key, s]) => ({ key, label: s.label, ...(s.secret ? { secret: true } : {}) })),
+      ...(manifest.eval ? { eval: manifest.eval } : {}),
+      ...(manifest.verification ? { verification: manifest.verification } : {}),
       ...(existsSync(readmePath) ? { readme: readFileSync(readmePath, 'utf8').slice(0, 20000) } : {}),
     }
     if (o.out) {

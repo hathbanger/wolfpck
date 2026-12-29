@@ -25,7 +25,7 @@ import { currentTelegramGuestLevel,currentTelegramOwner } from '../telegram-gues
 import { slackChannelTask,slackPairedOwner } from '../slack-channel.ts'
 import { currentSlackOwnerChat } from '../slack-dm.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
-import { extensionEnabledFor,extensionPrincipal,extensionTool,ownerExtensionFacts } from '../extensions/registry.ts'
+import { archiveArtifact,embedTexts,extensionEnabledFor,extensionPrincipal,extensionTool,ownerExtensionFacts } from '../extensions/registry.ts'
 import type { ConnectorScope,ToolContext } from '../extensions/api.ts'
 import { ownerConnectedPacks,chiefPrincipal,checkChiefStaff,chiefNativeXDestination,chiefAssignmentOrigin } from '../command-center.ts'
 import { isPackResident } from '../pack-resident.ts'
@@ -692,7 +692,8 @@ export function extensionToolContext(p: Pack, c: Principal, t: ToolId, signal: A
   const e = extensionTool(t)
   if (!e) deny()
   return {...e.extension.base,p,c,tool:t,signal,facts:c.ext?.[e.extension.manifest.id] ?? {},
-    connector:connectorScope(p,c.root),access:(input?: Row)=>access(p,c,t,input)}
+    connector:connectorScope(p,c.root),access:(input?: Row)=>access(p,c,t,input),
+    embed:(texts,opts)=>embedTexts(p,texts,opts),archiveArtifact:req=>archiveArtifact(p,req)}
 }
 function consultationGrantError(p: Pack, c: Principal) {
   if (p.rows("select 1 from kit_disabled where tool='team.consult'").length)

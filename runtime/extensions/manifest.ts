@@ -2,6 +2,20 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 
+export const artifactUriPattern = /^artifact:\/\/sha256\/([a-f0-9]{64})$/
+
+export function formatArtifactUri(sha256: string): string {
+  const normalized = typeof sha256 === 'string' ? sha256.trim().toLowerCase() : ''
+  if (!/^[a-f0-9]{64}$/.test(normalized)) throw Error('Invalid artifact sha256: expected 64 hex characters.')
+  return `artifact://sha256/${normalized}`
+}
+
+export function parseArtifactUri(uri: string): { scheme: 'artifact'; algorithm: 'sha256'; sha256: string } | null {
+  if (typeof uri !== 'string') return null
+  const match = artifactUriPattern.exec(uri)
+  return match ? { scheme: 'artifact', algorithm: 'sha256', sha256: match[1] } : null
+}
+
 export const extensionIdPattern = /^[a-z][a-z0-9-]{1,31}$/
 export const extensionId = z.string().regex(extensionIdPattern, 'Use a lowercase id of 2 to 32 letters, digits or hyphens, starting with a letter.')
 const host = z.string().regex(/^(?:\*|(?:\*\.)?[a-z0-9][a-z0-9.-]{0,252})$/i, 'Use a host name, *.domain, or * for any host.')
@@ -12,6 +26,33 @@ const setting = z.strictObject({
   default: z.union([z.string().max(2000), z.number(), z.boolean()]).optional(),
   secret: z.boolean().optional(),
 })
+const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/, 'Use a 64-character lowercase SHA-256 hex digest.')
+const metricKey = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/, 'Use a key of up to 64 letters, digits, dots, hyphens or underscores.')
+
+export const evalSchema = z.strictObject({
+  command: z.string().trim().min(1).max(400),
+  datasetSha256: sha256Hex.optional(),
+  gates: z.record(metricKey, z.union([z.string().max(120), z.number().finite(), z.boolean()]))
+    .refine(g => Object.keys(g).length <= 32, 'Use at most 32 eval gates.')
+    .optional(),
+})
+
+export const verificationSchema = z.strictObject({
+  commit: z.string().regex(/^[a-f0-9]{7,64}$/, 'Use a lowercase hex git commit hash (7 to 64 characters).'),
+  verifiedAt: z.iso.datetime({ offset: true }),
+  passed: z.boolean(),
+  tests: z.strictObject({
+    passed: z.number().int().min(0),
+    failed: z.number().int().min(0),
+  }).optional(),
+  metrics: z.record(metricKey, z.number().finite())
+    .refine(m => Object.keys(m).length <= 64, 'Use at most 64 verification metrics.')
+    .optional(),
+  canaries: z.record(metricKey, z.number().finite())
+    .refine(c => Object.keys(c).length <= 32, 'Use at most 32 verification canaries.')
+    .optional(),
+})
+
 export const manifestSchema = z.strictObject({
   id: extensionId,
   name: z.string().trim().min(1).max(80),
@@ -29,7 +70,11 @@ export const manifestSchema = z.strictObject({
   }).default({ network: [], secrets: [], commands: [], files: [] }),
   settings: z.record(z.string().regex(/^[a-zA-Z][\w]{0,39}$/), setting).default({}),
   links: z.array(z.string().max(500)).max(16).default([]),
+  eval: evalSchema.optional(),
+  verification: verificationSchema.optional(),
 })
+export type ExtensionEval = z.infer<typeof evalSchema>
+export type ExtensionVerification = z.infer<typeof verificationSchema>
 export type ExtensionManifest = z.infer<typeof manifestSchema>
 export type ExtensionPermissions = ExtensionManifest['permissions']
 
