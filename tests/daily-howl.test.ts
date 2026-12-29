@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { chiefChat, chiefMessage, setupCommandCenter } from '../runtime/command-center.ts'
 import { commandCenterDeck } from '../runtime/command-center-home.ts'
+import { transactionCommands } from '../runtime/commands/transaction.ts'
 import { chiefNotifications } from '../runtime/chief-notifications.ts'
 import {
   cardTitle,
@@ -267,33 +268,78 @@ test('stopped work disappears once its pull requests landed, and vanished work c
   )
 })
 
-test('a repeated question is one decision, and one answer settles every copy', async (t) => {
+test('one Howl decision records one owner answer and wakes only the selected job, even on retry', async (t) => {
   const f = fixture(t)
-  f.question('Merge PR #36 into main?')
-  f.question('Merge PR #36 (https://github.com/a/b/pull/36) into main?')
-  f.question('Which color?')
-  const items = await f.items(),
-    groups = groupQuestions(items)
-  assert.equal(groups.length, 2)
-  const { item, older } = groups.find((group) => group.older.length)!
-  await howlAct(
-    f.center,
-    {
-      do: 'answer',
-      pack: item.pack,
-      root: item.root,
-      card: item.question!.card,
-      version: item.question!.version,
-      answer: 'Yes',
-    },
-    randomUUID(),
-    items,
-    [],
-    f.run,
-  )
+  const other = f.question('Merge PR #36 (head abc1234) into main?')
+  const selected = f.question('Merge PR #36 (https://github.com/a/b/pull/36) into main?')
+  const items = (await f.items()).map((item) => ({ ...item, at: item.task === selected.task ? 2 : 1 }))
+  const item = items.find((row) => row.task === selected.task)!
+  const answer = 'Go with your own recommendation and carry it through. Tell me what you chose.'
+  const act = {
+    do: 'answer',
+    pack: item.pack,
+    root: item.root,
+    card: selected.card,
+    version: item.question!.version,
+    answer,
+  }
+  const rt = { str: (value: string) => value.trim() } as Parameters<typeof transactionCommands>[0]
+  const run = async (action: string, args: Record<string, unknown>) => transactionCommands(rt, f.pack, action, args)
+  const key = randomUUID()
+  await howlAct(f.center, act, key, items, [], run)
+  await howlAct(f.center, act, key, await f.items(), [], run)
+  const receipts = f.pack
+    .rows("select task,body from events where author='owner' and json_extract(body,'$.request') is not null")
+    .map((row) => ({ task: row.task, ...JSON.parse(row.body) }))
+  assert.deepEqual(receipts, [{ task: selected.task, request: selected.card, text: answer }])
+  const state = (task: string) => f.pack.one('select state from tasks where id=?', task).state
+  assert.equal(state(selected.task), 'queued')
+  assert.equal(state(other.task), 'waiting_for_input')
+  assert.equal(f.pack.one('select state from cards where id=?', other.card).state, 'pending')
   assert.deepEqual(
-    f.calls.map((call) => call.args.id),
-    [older[0].question!.card, item.question!.card].reverse(),
+    dailyHowlView(f.center, f.packs, await f.items(), []).questions.map((q) => q.card),
+    [other.card],
+  )
+})
+
+test('a stale card view cannot answer a newer version or block the current answer', async (t) => {
+  const f = fixture(t)
+  const { card } = f.question('Merge PR #36?')
+  const [old] = await f.items()
+  f.pack.run('update cards set version=version+1 where id=?', card)
+  const [current] = await f.items()
+  const items = [old, current]
+  const act = { do: 'answer', pack: f.pack.id, root: old.root, card, version: old.question!.version, answer: 'Yes' }
+  await assert.rejects(howlAct(f.center, act, randomUUID(), items, [], f.run), /question changed/)
+  assert.equal(f.calls.length, 0)
+  const questions = dailyHowlView(f.center, f.packs, items, []).questions
+  assert.deepEqual(
+    questions.map((q) => q.version),
+    [current.question!.version],
+  )
+  await howlAct(f.center, { ...act, version: questions[0].version }, randomUUID(), items, [], f.run)
+  assert.deepEqual(
+    f.calls.map((call) => call.args.version),
+    [current.question!.version],
+  )
+})
+
+test('same-number questions stay visible across repositories, branches and decisions', async (t) => {
+  const f = fixture(t)
+  const cards = [
+    f.question('Merge PR #36 (https://github.com/a/b/pull/36) into main?'),
+    f.question('Merge PR #36 (https://github.com/x/y/pull/36) into main?'),
+    f.question('Merge PR #36 (https://github.com/a/b/pull/36) into release?'),
+    f.question('Should I close #36?'),
+    f.question('Should I review #36?'),
+  ]
+  const items = await f.items()
+  const view = dailyHowlView(f.center, f.packs, [...items, items[0]], [])
+  assert.deepEqual(view.questions.map((q) => q.card).sort(), cards.map((row) => row.card).sort())
+  const settled = groupQuestions(items, new Set(['x/y#36'])).filter((row) => row.settled)
+  assert.deepEqual(
+    settled.map((row) => row.item.question!.card),
+    [cards[1].card],
   )
 })
 

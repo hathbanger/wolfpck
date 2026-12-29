@@ -153,19 +153,15 @@ const alreadyMerged = (item: HowlItem, merged: Merged) => {
   return asksToMerge(item.question!.text) && asked.length > 0 && asked.every((ref) => merged.has(ref))
 }
 
-/** One entry per decision: an agent that asked again about the same pull requests has one open question, the newest. */
+/** Only repeated views of the same card share a decision. A PR number cannot identify a question. */
 export function groupQuestions(items: HowlItem[], merged: Merged = new Set()) {
-  const groups = new Map<string, { item: HowlItem; older: HowlItem[]; settled: boolean }>()
-  for (const item of splitDeck(items).questions.sort((a, b) => b.at - a.at)) {
-    const numbers = [...item.question!.text.matchAll(/#(\d+)\b/gu)].map((match) => match[1]).sort()
-    const key = numbers.length
-      ? [item.pack, item.agent.id, asksToMerge(item.question!.text), ...numbers].join('/')
-      : item.question!.card
-    const group = groups.get(key)
-    if (group) group.older.push(item)
-    else groups.set(key, { item, older: [], settled: alreadyMerged(item, merged) })
+  const cards = new Map<string, HowlItem>()
+  for (const item of splitDeck(items).questions) {
+    const key = item.pack + '/' + item.question!.card
+    const previous = cards.get(key)
+    if (!previous || previous.question!.version < item.question!.version) cards.set(key, item)
   }
-  return [...groups.values()]
+  return [...cards.values()].sort((a, b) => b.at - a.at).map((item) => ({ item, settled: alreadyMerged(item, merged) }))
 }
 
 export function mergedPullRequests(packs: Pack[]): Merged {
@@ -1400,8 +1396,11 @@ export async function howlAct(
     return true
   }
   if (act.do === 'answer') {
-    const item = find(act.root, act.pack)
-    if (item.question?.card !== act.card) throw Error('This question changed. Read it again before answering.')
+    const item = groupQuestions(items).find(
+      ({ item }) => item.pack === act.pack && item.root === act.root && item.question!.card === act.card,
+    )?.item
+    if (!item?.question || item.question.version !== act.version)
+      throw Error('This question changed. Read it again before answering.')
     await run('answerInput', {
       pack: act.pack,
       id: act.card,
@@ -1409,23 +1408,6 @@ export async function howlAct(
       answer: act.answer,
       connectedOwner: true,
     })
-    const group = groupQuestions(items).find((row) => row.item === item)
-    for (const older of group?.older ?? []) {
-      try {
-        await run('answerInput', {
-          pack: older.pack,
-          id: older.question!.card,
-          version: older.question!.version,
-          answer:
-            'I answered your newer question about this: ' +
-            clip(act.answer, 1900) +
-            ' Follow that answer, and don’t repeat work already under way.',
-          connectedOwner: true,
-        })
-      } catch (error) {
-        console.error('Daily Howl repeated question:', error instanceof Error ? error.message : 'unexpected error')
-      }
-    }
     save({
       label: 'You said: ' + line(act.answer, 120),
       title: line(item.question.text, 140),
