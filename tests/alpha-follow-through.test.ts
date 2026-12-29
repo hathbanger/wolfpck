@@ -453,3 +453,53 @@ test('a restored grant reaches the waiting goal through its registered wake', as
   assert.equal(notes.length, 1)
   assert.match(notes[0].text, /pack.query/)
 })
+
+for (const scenario of [
+  'a changed report',
+  'an identical report',
+  'silent close before answer',
+  'silent close after answer',
+]) {
+  test('an owner answer and Workshop timing with ' + scenario, async (t) => {
+    const f = await open(t)
+    const { pack, w, source, owner, latch, receipt } = f
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const card = pack.askOwner(owner.task, 'Follow up if Workshop has new information?')
+    pack.finish(owner.task, 'waiting_for_input')
+    if (scenario.endsWith('report')) await f.report()
+    if (scenario === 'silent close before answer') w.finish(latch.task, 'completed')
+    t.mock.timers.tick(10)
+    pack.answerAssignmentQuestion({ ...pack.one('select * from cards where id=?', card), thread: f.alpha }, 'Yes')
+    pack.finish(f.claim(pack, source).task, 'completed')
+    t.mock.timers.tick(10)
+    if (scenario === 'an identical report') await f.report()
+    if (scenario === 'a changed report') {
+      const changed = await f.call(w, latch.principal, { action: 'report', request: 'Different private diagnostic.' })
+      assert.equal(changed.outcome, 'ok', changed.summary)
+    }
+    if (scenario !== 'silent close before answer') w.finish(latch.task, 'completed')
+    const visible = pack.rows(
+      "select body from events where task=? and kind='text' and json_extract(body,'$.permissionCase')=?",
+      source,
+      receipt.case,
+    )
+    assert.equal(visible.length, scenario.endsWith('report') ? 1 : 0)
+    assert.doesNotMatch(JSON.stringify(visible), /private diagnostic/i)
+    resumeUnblockedJobs(w, null)
+    if (scenario === 'silent close before answer' || scenario === 'an identical report') {
+      assert.equal(f.state(), 'completed')
+      assert.equal(f.returns().length, 0)
+      return
+    }
+    assert.equal(f.state(), 'queued')
+    const check = f.claim(pack, source)
+    const status = await f.call(pack, check.principal, { action: 'status', case: receipt.case })
+    assert.equal(status.outcome, 'ok', status.summary)
+    assert.match(JSON.parse(f.returns()[0].body).text, /Verify only/)
+    assert.doesNotMatch(JSON.stringify([f.returns(), status.data]), /private diagnostic/i)
+    pack.finish(check.task, 'completed')
+    resumeUnblockedJobs(w, null)
+    assert.equal(f.returns().length, 1)
+    assert.equal(f.state(), 'completed')
+  })
+}

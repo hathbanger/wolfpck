@@ -109,7 +109,7 @@ export function installPermissionCases(w:Pack) {
   );`)
   // The resident and first case schema may already have been deployed. Preserve existing receipts.
   const columns=new Set(w.rows('pragma table_info(workshop_permission_cases)').map(column=>column.name))
-  const additions:Record<string,string>={target_resource:'text',target_routes:'text',target_kind:'text',target_change:'text',target_invocation:'text',target_scope:'text',target_guest_user:'text',target_guest_scope:'text',contact_authorized:'integer not null default 0',reported_resource:'text',reported_member:'text',retry_build:'text',repaired:'integer',retried:'integer',alpha_build:'text',alpha_at:'integer',alpha_return:'text'}
+  const additions:Record<string,string>={target_resource:'text',target_routes:'text',target_kind:'text',target_change:'text',target_invocation:'text',target_scope:'text',target_guest_user:'text',target_guest_scope:'text',contact_authorized:'integer not null default 0',reported_resource:'text',reported_member:'text',retry_build:'text',repaired:'integer',retried:'integer',alpha_build:'text',alpha_at:'integer',alpha_return:'text',alpha_report_answer:'text'}
   for (const [name,definition] of Object.entries(additions)) {
     if (!columns.has(name)) w.db.exec(`alter table workshop_permission_cases add column ${name} ${definition}`)
   }
@@ -516,9 +516,21 @@ function currentAlphaCase(p: Pack, w: Pack, row: Row) {
 
 // A card answer already resumes the job. Defer the initial return to that decision.
 // An answer already seen by the current turn does not invalidate its assignment.
-function answeredSince(p: Pack, task: string, since: number) {
-  return p.rows(`select 1 from events where task=? and author='owner' and kind='text' and at>?
-    and json_extract(body,'$.request') is not null limit 1`,task,since).length > 0
+function latestAnswerSince(p: Pack, task: string, since: number) {
+  return p.rows(`select id,at,rowid position from events where task=? and author='owner' and kind='text' and at>?
+    and json_extract(body,'$.request') is not null order by rowid desc limit 1`,task,since)[0]
+}
+
+// Public status is deduplicated and can stay the same across different private findings.
+// A silent finish has its own durable entry. For equal timestamps the owner decision wins.
+function resultAfterAnswer(p: Pack, w: Pack, row: Row, answer: Row) {
+  if (!row.blocker) return !!w.rows(`select 1 from conversation_work_events e join tasks t on t.id=e.task
+    where t.id=? and e.attempt=t.epoch and e.at>? and e.kind in ('completed','failed','interrupted','progress') limit 1`,
+    row.task,answer.at).length
+  if (row.alpha_report_answer === answer.id) return true
+  return !!p.rows(`select 1 from events where task=? and author=? and kind='text'
+    and json_extract(body,'$.permissionCase')=? and rowid>? limit 1`,
+    row.source_task,row.source_member,row.id,answer.position).length
 }
 
 function hasAlphaReceipt(p: Pack, task: string, receipt: string) {
@@ -555,12 +567,8 @@ function returnAlphaCases(w: Pack, build: string | null, now: number) {
       if (hasAlphaReceipt(p, row.source_task, receipt)) return delivered
       const goal = goalForTask(p, row.source_task)
       // A late report can still be checked after a decision. A decision after the report wins.
-      const answered = row.alpha_return === 'waiting' && answeredSince(p, row.source_task, row.created - 1)
-      if (answered && !p.rows(`select 1 from events where task=? and author=? and kind='text'
-          and json_extract(body,'$.permissionCase')=? and rowid>(
-            select max(rowid) from events where task=? and author='owner' and kind='text'
-            and json_extract(body,'$.request') is not null) limit 1`,
-          row.source_task,row.source_member,row.id,row.source_task).length) return 'superseded'
+      const answered = row.alpha_return === 'waiting' && latestAnswerSince(p, row.source_task, row.created - 1)
+      if (answered && !resultAfterAnswer(p,w,row,answered)) return 'superseded'
       if (goal?.state === 'done' || !currentAlphaCase(p,w,row) ||
           (!engineering && now - (row.alpha_at ?? row.created) > retryWindow))
         return 'superseded'
@@ -1023,7 +1031,7 @@ function alphaEngineering(p: Pack, w: Pack, task: Row, c: Principal, a: Row) {
     and source_pack=? and source_task=? and target_pack=? and alpha_return in ('returned','engineering','engineering_blocked','engineering_returned','release_returned')`,
     a.case, p.id, task.id, p.id)[0]
   if (!row || !currentAlphaCase(p,w,row) || Date.now() - row.alpha_at > retryWindow ||
-      answeredSince(p, task.id, task.started) || !hasAlphaReceipt(p, task.id, stableId(['alpha-follow-through',row.id])))
+      latestAnswerSince(p, task.id, task.started) || !hasAlphaReceipt(p, task.id, stableId(['alpha-follow-through',row.id])))
     return fail('Engineering follow-up requires the original Alpha job and its returned Workshop blocker.')
   return assignEngineering(w,row,a,{alpha:true})
 }
@@ -1071,7 +1079,13 @@ export async function permissionCaseTool(p:Pack,c:Principal,a:Row,change:RepairT
   if (a.action==='report') {
     if (!a.request) return fail('Describe the exact unresolved permission blocker.')
     const reason=scrub(a.request)
-    w.run('update workshop_permission_cases set blocker=? where id=?',reason,row.id)
+    // Record the last decision seen by a changed finding in the same write as the report.
+    // Replaying the same finding must not move it past a more recent owner answer.
+    if (row.blocker !== reason) {
+      const answer = row.alpha_return === 'waiting' && row.source_pack === target.id
+        ? latestAnswerSince(target, row.source_task, row.created - 1) : undefined
+      w.run('update workshop_permission_cases set blocker=?,alpha_report_answer=? where id=?',reason,answer?.id??null,row.id)
+    }
     const assigned=w.rows('select 1 from workshop_permission_escalations where case_id=?',row.id).length>0
     const notification=w.rows('select state from workshop_permission_notifications where case_id=?',row.id)[0]
     recordReportedOperation(w,row,target,a)
