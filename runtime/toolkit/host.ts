@@ -66,7 +66,6 @@ import { lookupPeople,lookupPeopleBindings,reviewedOwnerProfile } from '../peopl
 import { namedTeammates,ownerCommandText } from '../consultation.ts'
 import { safeProviderErrors } from '../provider-errors.ts'
 import { nativeWindowObservation,scheduledWorkWatchDescription,scheduledWorkWatchInput,toolAudience,toolSpec,toolOutput,isCoreTool,packTools } from './contracts.ts'
-import { requestsWindowPilot } from '../browser-intent.ts'
 import { openToolAccess, toolGrantDenial } from './access.ts'
 import { isAbsolute,join,normalize } from 'node:path'
 import { storedWorkspace } from '../pack-config.ts'
@@ -519,7 +518,7 @@ export function agentPrincipal(
   return {
     planReportTask: planRow?.plan === 'object' && planRow.task === c.id && planRow.member === c.owner ? c.id : undefined,
     planWork, xBrowserHandoff, explicitNativeX, nativeXLead, nativeXHandoff,
-    windowPilot: !chiefFromConnector && requestsWindowPilot(String(task.input ?? '')),
+    windowPilot: !chiefFromConnector,
     chiefStaff:chief,
     connectedSend: !c.parent && !c.peer && !c.grouped && !!(chief && explicitNativeX || connectedDeliveryRequests(p,c.id,c.thread,chief,!!telegram && currentTelegramOwner(p,telegram),!!schedule).length),
     telegramOwnerRepository:telegram?.repository,

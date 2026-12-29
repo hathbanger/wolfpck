@@ -38,7 +38,6 @@ import {
 import type { Row } from './toolkit/contracts.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { withoutTagMarks, type AgentMention } from './mention-text.ts'
-import { requestsCurrentBrowserPage, requestsWindowPilot } from './browser-intent.ts'
 import { ownerReportIntent, saveOwnerReportPreference } from './report-intent.ts'
 import { captureOwnerReportReply, ownerReportDirective, replaySelectedOwnerPage, substantialOwnerOutput } from './owner-report-page.ts'
 import { wateringFacts } from './watering-facts.ts'
@@ -87,16 +86,6 @@ function isAccountTeammateDraft(p: Pack, thread: string, message: string) {
     and id not in (select id from groups)`, thread)[0]
   return !!chat && JSON.parse(chat.binding).provider === 'codex-account' &&
     namedTeammates(text, publicRoster(p, chat.owner) as Teammate[]).length === 1
-}
-
-function requestsDesktopApp(text: string) {
-  return requestsCurrentBrowserPage(text) || requestsWindowPilot(text) ||
-    /^(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:(?:sign|log) (?:in to|into) (?:X|Twitter)\b|unlock X Chat\b)/i.test(ownerCommandText(text)) ||
-    /\b(?:desktop\.(?:app|terminal)|computer\.chrome)\b/i.test(text) ||
-    /\b(?:open|use|check|read|navigate|inspect|click|scroll|type|sign in|log in|look at)\b[^.!?\n]{0,100}\b(?:Chrome|(?:my|the|this) browser|visual computer (?:use|control)|the mouse)\b/i.test(text) ||
-    /^(?:in|using) (?:my |the |this |regular )?(?:Chrome|browser)\b/i.test(ownerCommandText(text)) ||
-    /\b(?:run|execute|use)\b[^.!?\n]{0,80}\b(?:Mac|local|host) terminal\b/i.test(text) ||
-    /\b(?:open|use|check|read|navigate|inspect|look at|see (?:in|on))\b[^.!?\n]{0,80}\bgrok[ -]?bot\b/i.test(text)
 }
 
 function requestsTrackedWork(text: string) {
@@ -160,7 +149,6 @@ export function acceptConversationMessage(
     usesAntigravity(p,thread) ||
     /^\/goal\s/i.test(text) ||
     choosesCommand(p, thread, text) ||
-    requestsDesktopApp(text) ||
     (options.peopleOwner && /\bdens?\b/i.test(text) && isPersonalAgentChat(p,thread)) ||
     isPermissionsChat(p,thread) || requestsRoutes(text) ||
     (!options.replyTo && !options.copiedQuote && requestsTrackedWork(text)) ||

@@ -1224,10 +1224,10 @@ test('connector replies contain only results for requests accepted from that own
   assert.deepEqual(chiefConnectorReplies(p,telegram,[origin,nativeOrigin]),[])
 })
 
-test('Chief window wording does not confer window eligibility on connector turns', t => {
+test('Chief can ask for a Mac window from the Mac chat but not from a connector', t => {
   const {dir,packs} = fixture(t)
   const center=setupCommandCenter(dir,packs), chief=chiefChat(center)!
-  const input='Use native computer use to inspect the open window.'
+  for (const input of ['Use native computer use to inspect the open window.','whats left to do today'])
   for (const connector of [false,true]) {
     const key=randomUUID()
     if (connector) chiefConnectorMessage(center,'slack:TTEST:UOWNER',key,input)

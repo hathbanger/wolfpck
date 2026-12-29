@@ -23,7 +23,6 @@ import { access, desktopImageStillShared, invoke, terminalWorkspaceDenied, toolP
 import { recordRefusedCall } from './invocation.ts'
 import type { Refusal } from '../authority/refusals.ts'
 import { searchTools } from './tool-search.ts'
-import { requestsWindowPilot } from '../browser-intent.ts'
 import { randomUUID } from 'node:crypto'
 import { directTools, metaDescriptions, modelSchema, toolCall, toolCallInput, toolFind, toolFindInput } from './native-wire.ts'
 
@@ -124,13 +123,9 @@ function findTools(p: Pack, c: Principal, direct: Set<string>, input: unknown, o
   const wanted = new Set((named ?? []).map(name => name.trim().replace(/^pack_/, '')))
   const known = packTools(p, true)
   const queryName = query?.replace(/^pack_/, '')
-  // An explicit window request is not a request for Chrome or the terminal.
-  // Resolve its tool only against the assignment's available surface.
-  const windowQuery = query !== undefined && requestsWindowPilot(query)
-  if (windowQuery) wanted.add('computer.window')
-  else if (queryName && (matchesName('computer.window', queryName) || known.some(([id]) => matchesName(id, queryName)))) wanted.add(queryName)
+  if (queryName && known.some(([id]) => matchesName(id, queryName))) wanted.add(queryName)
   const exact = tools.filter(t => [...wanted].some(name => matchesName(t.id, name)))
-  const ranked = query && !windowQuery && !wanted.has(queryName ?? '')
+  const ranked = query && !wanted.has(queryName ?? '')
     ? searchTools(query, tools.filter(t => t.id !== 'github.pull_request' && !exact.includes(t)), 6)
     : []
   let schemaBytes = 6_000

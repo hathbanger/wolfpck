@@ -401,53 +401,39 @@ test('tool search prioritizes Chrome for current-page actions, including natural
   }
   const report = await kit.call(toolFind,{query:'Find old reports titled “Scroll down to the totals on this page”'})
   assert.equal((report.data as Row).tools[0].id,'pages.list')
-  const discussion = await kit.call(toolFind,{query:'What does “Find the invoice in the open tab” mean?'})
-  assert.notEqual((discussion.data as Row).tools[0]?.id,'computer.chrome')
-
   p.run('insert into kit_denials values(?,?)',principal.member,'computer.chrome')
   const revoked = await reachable(principal,p).kit.call(toolFind,{query:'Find the invoice in the open tab'})
   assert.ok(!(revoked.data as Row).tools.some((entry:Row)=>entry.id==='computer.chrome'))
 })
 
-test('native window intent selects only the window tool, subject to the original assignment and its grants', async t => {
-  const direct = 'Use the native Mac window tool to show me what’s open in the frontmost app'
-  const alternate = 'Use native computer use to inspect the open window'
+test('Mac window access is offered whatever the request says, and stays subject to the assignment and its grants', async t => {
   const exact = 'computer.window'
-  const { p, principal, close } = setup(direct)
+  const { p, principal, close } = setup('Look into why the totals are off')
   t.after(close)
   const { kit, exposed } = reachable(principal, p)
   assert.ok(exposed.has(exact))
   assert.doesNotThrow(() => access(p,principal,exact))
-  for (const query of [direct, alternate, '/goal Use the Mac window pilot', 'Check Calculator',
-    'Read the TextEdit document', 'Click Save in this Mac window']) {
-    const response = await kit.call(toolFind,{query})
-    assert.deepEqual((response.data as Row).tools.map((entry:Row)=>entry.id),[exact],query)
-  }
-  for (const query of ['Mac window screenshot', 'capture a scoped window image', 'approved window controls']) {
+  for (const query of ['Use the native Mac window tool to show me what’s open in the frontmost app',
+    'Use native computer use to inspect the open window', 'Mac window screenshot', 'capture a scoped window image',
+    'approved window controls', 'Read the TextEdit document', 'click a button in calculator']) {
     const response = await kit.call(toolFind,{query})
     assert.equal((response.data as Row).tools[0]?.id,exact,query)
   }
+  assert.deepEqual(((await kit.call(toolFind,{query:exact})).data as Row).tools.map((entry:Row)=>entry.id),[exact])
 
-  const noIntent = setup('How do I use the native Mac window tool?')
-  t.after(noIntent.close)
-  assert.throws(() => access(noIntent.p,noIntent.principal,exact), /unavailable/)
-  const {kit: discussion} = reachable(noIntent.principal,noIntent.p)
-  for (const query of ['How do I use the native Mac window tool?', '“'+direct+'”',
-    'Use native computer use to browse the web']) {
-    const response = await discussion.call(toolFind,{query})
-    assert.ok(!(response.data as Row).tools.some((entry:Row)=>entry.id===exact),query)
+  for (const limits of [{ scheduled: 'routine' }, { externalConversation: true }, { readOnlyTask: true }, { windowPilot: false }] as Partial<Principal>[]) {
+    const limited = reachable({ ...principal, ...limits }, p)
+    assert.ok(!limited.available.includes(exact as never), JSON.stringify(limits))
+    assert.equal((await limited.kit.call(toolCall,{tool:exact,input:{action:'observe'}})).outcome,'denied')
   }
-  for (const [pack, c] of [[noIntent.p, noIntent.principal], [p, principal]] as const) {
-    if (pack===p) p.run('insert into kit_disabled(tool) values(?)',exact)
-    const { kit: scoped, exposed: scopedTools } = reachable(c,pack)
-    assert.ok(!scopedTools.has(exact))
-    for (const query of [direct, alternate, exact]) {
-      const denied = await scoped.call(toolFind,{query})
-      assert.deepEqual((denied.data as Row).tools,[])
-      assert.deepEqual((denied.data as Row).missing,[exact])
-    }
-    assert.equal((await scoped.call(toolCall,{tool:exact,input:{action:'observe'}})).outcome,'denied')
-  }
+
+  p.run('insert into kit_disabled(tool) values(?)',exact)
+  const off = reachable(principal,p)
+  assert.ok(!off.exposed.has(exact))
+  const denied = await off.kit.call(toolFind,{query:exact})
+  assert.deepEqual((denied.data as Row).tools,[])
+  assert.deepEqual((denied.data as Row).missing,[exact])
+  assert.equal((await off.kit.call(toolCall,{tool:exact,input:{action:'observe'}})).outcome,'denied')
   assert.throws(() => access(p,principal,exact), /disabled|not shared|grant/i)
 })
 

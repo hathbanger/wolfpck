@@ -26,7 +26,7 @@ import { captureAgentWorkspace } from '../runtime/agent-instructions.ts'
 import { syncKeys, syncSeq } from '../runtime/sync-feed.ts'
 import { conversationModes, setConversationMode } from '../runtime/conversation-profile.ts'
 import { inspectionHandoff } from '../runtime/conversation-inspection.ts'
-import { agentPrincipal, discover } from '../runtime/toolkit/host.ts'
+import { agentPrincipal, bindDiagnostics, discover, invoke } from '../runtime/toolkit/host.ts'
 import { startIssueBatch } from '../runtime/issue-batches.ts'
 import { ownerReplyStyle } from '../runtime/prompts.ts'
 import { copiedChatQuote, issueContextForTask } from '../runtime/issue-chat-context.ts'
@@ -120,62 +120,57 @@ test('a quoted pronoun follow-up stays with the current agent, and named handoff
   assert.equal(handoff.worker, true)
   assert.equal(pack.one("select id from events where thread=? and json_extract(body, '$.requestKey')=?", thread, handoffKey).id.length, 36)
 })
-test('visual Chrome requests enter the tool-capable task from a personal chat', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-visual-chrome-request-'))
+const macRequests = [
+  'Use visual computer control in the local Chrome page and click Show.',
+  'Find the invoice in the open tab.',
+  'yo can u scroll down to the totals on this page',
+  'whats in the calculator window rn',
+  'Take a screenshot of the frontmost app window.',
+  'Run uname in the Mac terminal.',
+  '“Click Save in this Mac window.” Is that a good button label?',
+]
+
+test('an idle personal chat starts work on any signed-in message without a model call', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wp-mac-request-'))
   const pack = new Pack(dir, uuid(), 'Test Pack')
-  t.after(() => { pack.db.close(); rmSync(dir, { recursive: true, force: true }) })
-  const thread = pack.agent('Scout','Use Chrome','S',binding)
-  for (const text of ['Use visual computer control in the local Chrome page and click Show.',
-    'In Chrome, look up the issue.', 'Click the button with the mouse.', 'Call computer.chrome to observe.']) {
-    const accepted = acceptConversationMessage(pack,thread,uuid(),text,{})
-    assert.equal(accepted.worker,true,text)
+  const chat = new FastConversation(new Set([pack]), async () => { throw Error('Unexpected broker call') }, () => {},
+    async () => { throw Error('Unexpected model call') })
+  t.after(() => { chat.stop(); pack.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  for (const [index, text] of macRequests.entries()) {
+    const thread = pack.agent('Scout ' + index,'Use Chrome','S',binding)
+    const { id } = pack.tx(() => acceptConversationMessage(pack,thread,uuid(),text,{connectedOwner:true,peopleOwner:true}))
+    chat.tick()
+    const work = await until(async () => pack.rows('select task from conversation_work where origin=?',id)[0])
+    assert.equal(pack.one('select input from tasks where id=?',work.task).input,text)
+    await until(async () => pack.rows("select 1 from conversation_turns where id=? and state='completed'",id)[0])
+    assert.equal(JSON.parse(pack.one('select diagnostics from conversation_turns where id=?',id).diagnostics).modelCalls,0)
   }
-  assert.equal(acceptConversationMessage(pack,thread,uuid(),'What is visual computer use?',{}).worker,false)
 })
 
-test('direct browser and native window requests enter tracked work while quotations stay in chat', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-current-browser-page-'))
+test('while other work is open the chat model decides whether a message about the Mac is new work', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wp-mac-request-busy-'))
   const pack = new Pack(dir, uuid(), 'Test Pack')
-  t.after(() => { pack.db.close(); rmSync(dir, { recursive: true, force: true }) })
   const thread = pack.agent('Scout','Use Chrome','S',binding)
-  for (const text of [
-    'Find the invoice in the open tab.',
-    'Scroll down to the totals on this page.',
-    'Hey, could you please find “invoice 42” in the open tab?',
-    'Read this page and report its total.',
-    'Find the invoice in the current Chrome tab.',
-    'Use the native Mac window tool to show me what’s open in the frontmost app.',
-    'Use native computer use to inspect the open window.',
-    'Hey, could you please use the native Mac window tool to inspect the frontmost app?',
-    'Use the Mac window pilot on the focused app.',
-    'Check Calculator.',
-    'Click “Save” in this Mac window.',
-    'Take a screenshot of the frontmost app window.',
-  ]) {
-    const key = uuid()
-    const accepted = acceptConversationMessage(pack,thread,key,text,{})
-    assert.equal(accepted.worker,true,text)
-    assert.equal(pack.one('select input from tasks where id=?',accepted.id).input,text)
-    assert.equal(pack.one("select json_extract(body,'$.requestKey') key from events where task=? and author='owner'",accepted.id).key,key)
-  }
-  for (const text of [
-    '“Find the invoice in the open tab.”',
-    'Read “Scroll down to the totals on this page” as an example.',
-    "What does 'Find the invoice in the open tab' mean?",
-    '> Scroll down to the totals on this page.\nWhat does that mean?',
-    'What is the difference between pages and tabs?',
-    'How do I scroll on this page?',
-    'Find the meaning of the current page shortcut.',
-    'How do I use the native Mac window tool to inspect the open window?',
-    '“Use the native Mac window tool to show me what’s open in the frontmost app.”',
-    '> Use native computer use to inspect the open window.\nWhat does that mean?',
-    'Use native computer use to browse for a restaurant.',
-    'Read “Check Calculator” as an example.',
-    '> Take a screenshot of this Mac window.\nWhat does that mean?',
-  ]) {
-    const accepted = acceptConversationMessage(pack,thread,uuid(),text,{})
-    assert.equal(accepted.worker,false,text)
-    assert.equal(pack.one('select state from conversation_turns where id=?',accepted.id).state,'queued')
+  setConversationModel(pack,pack.one('select owner from threads where id=?',thread).owner,binding.model)
+  const open = pack.tx(() => pack.message(thread,'Build the parser',true))
+  pack.tx(() => trackConversationWork(pack,thread,open,'Build the parser'))
+  let action = 'reply'
+  const asked: string[] = []
+  const chat = new FastConversation(new Set([pack]), async () => { throw Error('Unexpected broker call') }, () => {},
+    async (_p,_turn,_binding,_system,prompt) => {
+      asked.push(JSON.parse(prompt).request)
+      return { text: JSON.stringify(action === 'work' ? { action } : { action, text: 'It is a clear label.' }) }
+    })
+  t.after(() => { chat.stop(); pack.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  for (const text of macRequests) for (action of ['reply','work']) {
+    const before = pack.one('select count(*) n from tasks').n
+    const { id, worker } = pack.tx(() => acceptConversationMessage(pack,thread,uuid(),text,{connectedOwner:true,peopleOwner:true}))
+    assert.equal(worker,false,text)
+    chat.tick()
+    await until(async () => pack.rows("select 1 from conversation_turns where id=? and state='completed'",id)[0])
+    assert.equal(asked.at(-1),text)
+    assert.equal(pack.one('select count(*) n from tasks').n-before,Number(action === 'work'),text)
+    if (action === 'work') assert.equal(pack.one(`select t.input from conversation_work w join tasks t on t.id=w.task where w.origin=?`,id).input,text)
   }
 })
 
@@ -228,18 +223,34 @@ test('a built-in Librarian request enters tracked work in the originating person
 
 })
 
-test('a quoted Grok Bot request keeps its desktop send key and uses the tool-capable turn', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'wp-grok-bot-request-'))
+test('work started from a chat turn reaches the Mac with the original send key', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wp-mac-send-key-'))
   const pack = new Pack(dir, uuid(), 'Test Pack')
-  t.after(() => { pack.db.close(); rmSync(dir, { recursive: true, force: true }) })
   const thread = pack.agent('Scout', 'Verify the desktop', 'S', binding)
   const member = pack.one('select owner from threads where id=?', thread).owner
   const replyTo = pack.event(thread, null, member, 'text', { text: 'Which app should I open?' })
+  const chat = new FastConversation(new Set([pack]), async () => { throw Error('Unexpected broker call') }, () => {},
+    async () => ({ text: JSON.stringify({ action: 'work' }) }))
+  const relayed: Record<string, unknown>[] = []
+  bindDiagnostics(async (_operation, args) => {
+    relayed.push(args)
+    return { outcome: 'cancelled', message: 'The owner cancelled the native window review.' }
+  })
+  t.after(() => { chat.stop(); bindDiagnostics(async () => []); pack.db.close(); rmSync(dir, { recursive: true, force: true }) })
   const key = uuid()
-  const request = acceptConversationMessage(pack, thread, key, 'Open Grok Bot and view conversation details.', { replyTo })
-  assert.equal(request.worker, true)
-  const event = pack.one("select json_extract(body, '$.requestKey') key, json_extract(body, '$.quote.id') quote from events where task=? and author='owner'", request.id)
-  assert.deepEqual({ ...event }, { key, quote: replyTo })
+  pack.tx(() => acceptConversationMessage(pack, thread, key, 'open textedit n tell me whats in it', { replyTo, connectedOwner: true, peopleOwner: true }))
+  chat.tick()
+  await until(async () => pack.rows("select 1 from conversation_turns where id=? and state='completed'", key)[0])
+  const task = pack.tx(() => pack.claim())!
+  const segment = uuid()
+  pack.run('insert into segments(id,thread,task,binding,manifest) values(?,?,?,?,?)', segment, thread, task.id, '{}', '{}')
+  const reply = await invoke(pack, agentPrincipal(pack, task, segment), 'computer.window', { action: 'observe', app: 'textedit' })
+  assert.equal(relayed.length, 1, reply.summary)
+  assert.deepEqual([relayed[0].origin, relayed[0].thread, relayed[0].app, relayed[0].nativeApp], [key, thread, 'window-pilot', 'textedit'])
+  assert.equal(reply.outcome, 'cancelled')
+  assert.equal(pack.rows('select 1 from kit_window_receipts').length, 0)
+  const quote = pack.one("select json_extract(body, '$.quote.id') quote from events where task=? and author='owner'", task.id)
+  assert.equal(quote.quote, replyTo)
 })
 
 test('a selected group member owns the fast turn, its retry, promoted work, and uploads', async t => {

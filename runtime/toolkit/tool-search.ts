@@ -1,6 +1,5 @@
 import type { ToolId } from './contracts.ts'
 import { extensionTool } from '../extensions/registry.ts'
-import { requestsCurrentBrowserPage } from '../browser-intent.ts'
 
 type SearchableTool = { id: string; d: { category: string; provider: string; description: string } }
 
@@ -17,7 +16,8 @@ const phrases: Partial<Record<ToolId, string[]>> = {
   'team.den': ['create den', 'ideate a crew', 'spin up another den', 'add wolves', 'propose a wolf'],
   'team.consult': ['coordinate a consultation', 'consult a teammate', 'delegate to a teammate', 'ask a specialist'],
   'connections.send': ['send telegram message', 'message a contact', 'send slack dm', 'send through connected agent'],
-  'computer.chrome': ['visible browser tab', 'browser screenshot', 'capture chrome'],
+  'computer.chrome': ['visible browser tab', 'browser screenshot', 'capture chrome', 'open tab', 'current tab', 'active tab', 'on this page', 'read this page', 'current page', 'web page'],
+  'computer.window': ['mac window', 'app window', 'open window', 'frontmost app', 'frontmost window', 'focused app', 'native window', 'native computer use', 'desktop app window', 'calculator', 'textedit'],
   'computer.run': ['offline terminal', 'execute command', 'run local program'],
   'computer.tools': ['command installed', 'available commands', 'installed programs'],
   'github.issue_update': ['pull request diff', 'post review', 'post comment'],
@@ -56,15 +56,13 @@ export function searchTools<T extends SearchableTool>(query: string, tools: read
   const tokens = words(query)
   const phrase = ' ' + tokens.join(' ') + ' '
   const terms = new Set(tokens)
-  const browserAction = requestsCurrentBrowserPage(query)
   return tools.map(tool => {
     const id = new Set(words(tool.id))
     const category = new Set(words(tool.d.category + ' ' + tool.d.provider))
     const description = new Set(words(tool.d.description))
     const descriptorScore = [...terms].reduce((score, term) =>
       score + (id.has(term) ? 4 : 0) + (category.has(term) ? 2 : 0) + (description.has(term) ? 1 : 0), 0)
-    const intentMatch = tool.id === 'computer.chrome' && browserAction ||
-      (phraseIndex.get(tool.id) ?? extensionPhrases(tool.id))?.some(entry => phrase.includes(entry))
+    const intentMatch = (phraseIndex.get(tool.id) ?? extensionPhrases(tool.id))?.some(entry => phrase.includes(entry))
     const intentScore = intentMatch ? 16 : 0
     return { tool, score: descriptorScore + intentScore }
   }).filter(match => match.score > 0).sort((a, b) => b.score - a.score).slice(0, limit).map(match => match.tool)
