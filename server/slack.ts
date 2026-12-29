@@ -10,6 +10,7 @@ import { commandCenterPack } from '../runtime/command-center-id.ts'
 import { log } from './http.ts'
 import { maxSlackForwards, maxSlackShares, maxSlackForwardText, slackForwardsInput, type SlackForwards } from '../runtime/slack-forwarding.ts'
 import { scrub } from '../runtime/toolkit/contracts.ts'
+import { slackAction, slackActionLedger, slackIdentity } from './slack-actions.ts'
 import { slackPreviews, slackReplyParts } from './slack-format.ts'
 import { slackAttachmentLimit, slackAttachmentTextLimit, type SlackChannelInput } from '../runtime/slack-attachments.ts'
 import { slackSentryAlert } from './slack-sentry.ts'
@@ -152,6 +153,7 @@ export function slackInbox(file: string, config: SlackConfig, pinnedUser?: strin
   const where = 'team=? and pack=? and thread=?'
   const scope = [config.team, config.pack, config.thread]
   return {
+    actions:slackActionLedger(db),
     isOwner(user:string) { return current()===user },
     ownerUser() { const user = current(); return typeof user === 'string' ? user : undefined },
     ownerRequest(key:string, origin:string) {
@@ -320,7 +322,7 @@ class SlackRejected extends Error {
 export function slackBridge(dir: string, command: Command, allowed: () => boolean, chief = false) {
   const name = chief ? 'chief-slack' : 'slack'
   const path = join(dir,name+'.json')
-  const unavailable = {outbound:undefined, ownerChannel:undefined, alertWatch:undefined, directMessage:undefined, channelPost:undefined, resolveReportChannel:undefined, changed() {}, close() {}}
+  const unavailable = {outbound:undefined, ownerChannel:undefined, alertWatch:undefined, directMessage:undefined, messageAction:undefined, channelPost:undefined, resolveReportChannel:undefined, changed() {}, close() {}}
   if (!existsSync(path)) return unavailable
   let config: SlackConfig, bot: string, app: string, pinnedUser: string | undefined
   const privateText = (file: string) => {
@@ -346,6 +348,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
   const inbox = slackInbox(file,config,pinnedUser)
   const source = chief ? 'slack:'+config.team+':'+pinnedUser : undefined
   let socket: WebSocket | undefined
+  let botUser: string | undefined, botScopes: string[] | undefined
   let verifiedChannel: SlackConfig['channel'], reportBotId: string | undefined
   let closed = false, running = false, opening = false, authorized = false, dirty = true, flushFailures = 0, flushRetryAt = 0
   let nextConnect = 0
@@ -366,8 +369,8 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
   }
   async function api(method: string, token: string, args: Record<string,string | boolean | object> = {}, timeout = 8_000, signal?:AbortSignal) {
     const url = new URL('https://slack.com/api/' + method)
-    const read = method === 'files.info' || method === 'files.list' || method === 'conversations.replies' || method === 'conversations.history' || method === 'conversations.info'
-    const json = method === 'chat.postMessage' || method === 'reactions.add' || method === 'files.completeUploadExternal' || method === 'conversations.open'
+    const read = method === 'conversations.list' || method === 'files.info' || method === 'files.list' || method === 'conversations.replies' || method === 'conversations.history' || method === 'conversations.info'
+    const json = method === 'chat.update' || method === 'chat.delete' || method === 'reactions.remove' || method === 'chat.postMessage' || method === 'reactions.add' || method === 'files.completeUploadExternal' || method === 'conversations.open'
     if (read) for (const [key,value] of Object.entries(args)) url.searchParams.set(key,String(value))
     const response = await fetch(url.href, {
       method:read ? 'GET' : 'POST',
@@ -431,6 +434,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
       const response = await api('chat.postMessage',bot,{channel,text:input.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
         ...slackPreviews(input)},8_000,signal)
       if (response.channel!==channel || !response.ts || !/^\d+\.\d+$/.test(response.ts)) throw Error('Slack receipt did not match the conversation.')
+      recordAuthorship(channel,response.ts)
       return {user,channel,ts:response.ts}
     } catch (error) {
       if (error instanceof SlackRejected) {
@@ -445,6 +449,35 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
       }
       throw error
     }
+  }
+  const currentBot = () => botUser ? {team:config.team, pack:config.pack, thread:config.thread, user:botUser, bot:reportBotId, scopes:botScopes} : undefined
+  function recordAuthorship(channel:string, ts:string, parent?:string) {
+    const identity = currentBot()
+    if (!closed && !chief && identity) inbox.actions.authored(slackIdentity(identity),channel,ts,parent)
+  }
+  function currentConnection(){
+    try {
+      const current = configSchema.parse(JSON.parse(privateText(name+'.json')))
+      return current.team===config.team && current.pack===config.pack && current.thread===config.thread &&
+        JSON.stringify(current.channel)===JSON.stringify(config.channel) && (!config.channel || verifiedChannel) &&
+        privateText(name+'-bot-token')===bot && privateText(name+'-app-token')===app
+    } catch { return false }
+  }
+  async function messageAction(args:Record<string,unknown>, signal:AbortSignal) {
+    const identity = currentBot()
+    const scope = z.object({team:configSchema.shape.team,home:z.uuid(),key:z.uuid(),origin:z.uuid()}).optional().parse(args.scope)
+    const eligible = () => !chief && authorized && !closed && allowed() && !signal.aborted && args.pack===config.pack &&
+      botUser===identity?.user && !!currentConnection() &&
+      (!scope || scope.team===config.team && scope.home===config.thread && inbox.ownerRequest(scope.key,scope.origin))
+    if (!identity || !eligible()) return {failure:'The Pack’s Slack connection is unavailable.'}
+    return slackAction({request:args.request,input:args.input},{
+      identity,ledger:inbox.actions,allowed:eligible,signal:AbortSignal.any([signal,abort.signal]),
+      api:async(method,fields)=>{
+        if (!eligible()) throw Error('Slack access changed')
+        return api(method,bot,fields,8000,signal)
+      },
+      rejection:e=>e instanceof SlackRejected ? e.code ?? 'unknown' : undefined,
+    })
   }
   async function channelPost(args:Record<string,unknown>, signal:AbortSignal) {
     const {scope,input} = z.object({
@@ -480,6 +513,7 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
         const ts = String(response.ts), channel = String(response.channel)
         if (!slackTimestamp.safeParse(ts).success || !slackChannelId.safeParse(channel).success || first && first.channel!==channel || (isId || known) && channel!==target)
           throw Error('Slack receipt did not match the channel.')
+        recordAuthorship(channel,ts,first?.ts)
         inbox.channelDelivery(event,index,channel,ts)
         first ??= {channel,ts}
         posted = true
@@ -900,6 +934,8 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
     try {
       const identity = await api('auth.test',bot)
       if (identity.team_id !== config.team) throw Error('Slack workspace mismatch')
+      botUser = identity.user_id
+      botScopes = identity.scopes
       const channel = verifiedChannel = config.channel?.bot === identity.user_id ? config.channel : undefined
       if (config.channel && !channel) log(`${name}.configuration_failed`)
       if (identity.scopes) {
@@ -1202,5 +1238,5 @@ export function slackBridge(dir: string, command: Command, allowed: () => boolea
   },2_000)
   timer.unref()
   void connect()
-  return { outbound, ownerChannel, alertWatch, directMessage, channelPost, resolveReportChannel, changed(pack: string) { if (pack === config.pack) dirty = true }, close() { closed = true; clearInterval(timer); abort.abort(); socket?.close(); inbox.close() } }
+  return { outbound, ownerChannel, alertWatch, directMessage, channelPost, messageAction, resolveReportChannel, changed(pack: string) { if (pack === config.pack) dirty = true }, close() { closed = true; clearInterval(timer); abort.abort(); socket?.close(); inbox.close() } }
 }

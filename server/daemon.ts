@@ -214,6 +214,8 @@ export async function startServer(o: ServerOptions) {
         Promise.resolve({failure:'The Pack’s Slack connector is unavailable.'}),
       slackDirectMessage: (args,signal) => slack.directMessage?.(args,signal) ??
         Promise.resolve({failure:'The Pack’s Slack connector is unavailable.'}),
+      slackMessageAction: (args,signal) => slack.messageAction?.(args,signal) ??
+        Promise.resolve({failure:'The Pack’s Slack connector is unavailable.'}),
       slackChannelPost: (args,signal) => slack.channelPost?.(args,signal) ??
         Promise.resolve({failure:'The Pack’s Slack connector is unavailable.'}),
       pageAccess: args => viewers.agentAccess(args),

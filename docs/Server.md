@@ -857,6 +857,19 @@ To let the paired agent message other people at the owner's request, add the `im
 
 The agent's `slack.post` tool posts to a channel from the same owner conversations. It takes the name the owner used or a channel ID, needs only `chat:write`, and returns a link to the post. The app must be in the channel. The same message to the same channel is posted once per task, and an unconfirmed post is reported instead of being sent again.
 
+In the same owner conversations, any wolf in the connected Pack can use `slack.status` to see installed bot scopes. An exact Slack message link works without a channel lookup. Slack still controls channel access. Reinstall the app only if a required scope is missing.
+
+| Request | Tool | Bot scope |
+| --- | --- | --- |
+| Find channel names and IDs | `slack.channels` | `channels:read` or `groups:read` |
+| Read a linked post or the first 15 messages from a thread root | `slack.read` | The corresponding channel history scope and thread access |
+| Edit or delete one bot message at its original link | `slack.edit`, `slack.delete` | `chat:write` |
+| Reply under a post | `slack.reply` | `chat:write` |
+| Add or remove the bot’s reaction | `slack.react` | `reactions:write` |
+| Share a file in a channel | `slack.upload` | `files:write` |
+
+For edits and deletes, Wolfpack checks its bot delivery receipts, including earlier `slack.post` receipts. Use the exact permalink and give the full replacement text for an edit. Wolfpack reports whether Slack confirmed the text. A lost write acknowledgment requires checking Slack before trying again. For uploads, attach one uniquely named file up to 5 MiB to the request or supply up to 32,000 characters for a new text file. Wolves cannot supply a local file path.
+
 When `channel.sentry` is set in `slack.json`, the bridge watches that alert channel: each new staging Sentry alert gets an 👀 reaction and a threaded summary reply. The owner can pause it from the same owner conversations with the agent's `slack.alert_watch` tool (`status`, `pause`, `resume`). Pausing writes `slack-alerts-paused.json` next to `slack.json`. While that file exists, new alerts get no reaction and no reply, and alerts already queued are dropped. Resuming deletes the file. Neither changes `slack.json`, so the rest of the channel keeps working and no restart is needed.
 
 `slack.json` contains the Slack workspace ID in `team`, a Wolfpack Pack ID in `pack`, the agent’s personal chat ID in `thread`, and a one-time linking code’s SHA-256 digest and expiry in `pairingHash` and `pairingExpires` (Unix milliseconds). Generate a random 16-digit uppercase hexadecimal linking code. Restart wolfpackd, then send `link <code>` to the Slack app in a DM before it expires. Wolfpack binds the Slack account that presents the valid code. Subsequent DMs reach a separate Slack conversation for the configured wolf. Its replies return to the same Slack thread. The Slack and app conversations use the same Pack and agent, including workspace and profile. Each turn can use recent owner messages and relevant earlier messages from the linked conversation as background. This includes mentions of plans or decisions given on the other surface. Assistant replies, hidden messages, and drafts stay on their original surface. Existing messages sent before the split stay in their original transcript. The bridge respects remote access and lockdown.

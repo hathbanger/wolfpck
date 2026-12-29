@@ -1,3 +1,4 @@
+import { readAttachment } from '../../chat-uploads.ts'
 import type { ToolHandler } from './index.ts'
 import { alphaHandoff } from '../../command-center.ts'
 import { chiefLibrarians,chiefDeck,chiefDeckQuestion,chiefStaff,chiefStaffOwnerAmendment } from '../../command-center.ts'
@@ -72,6 +73,24 @@ export async function slackDmTool(inv: InvokeState): Promise<void> {
       inv.result.summary = `Slack delivered the direct message to ${person ?? to}.`
       }
     }
+
+export async function slackActionTool(inv:InvokeState):Promise<void> {
+  if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
+  const task = inv.p.rows('select task from segments where id=? and thread=?',inv.c.run,inv.c.session)[0]?.task
+  if (!task) throw new KitError('stale','This run is no longer active.')
+  const input:Row = {...inv.a,action:inv.tool.slice(6)}
+  if (input.action==='upload' && input.content===undefined) {
+    const files = inv.p.rows(`select e.id,json_extract(f.value,'$.hash') hash from events e join json_each(e.body,'$.files') f
+      where e.thread=? and e.task=? and e.kind='upload' and e.author='owner' and json_extract(f.value,'$.name')=?`,inv.c.session,task,input.filename)
+    if (files.length!==1) throw new KitError('failed','Specify one unique filename attached to this request, or supply plain text content.')
+    input.bytes = readAttachment(inv.p,{thread:inv.c.session,event:files[0].id,hash:files[0].hash}).bytes
+  }
+  const receipt = await broker('slackMessageAction',{pack:inv.p.id,request:task,...(inv.c.slackOwnerDM ? {scope:inv.c.slackOwnerDM} : {}),input},inv.signal)
+  if (receipt.failure) throw new KitError('failed',receipt.failure)
+  inv.result.data = receipt
+  inv.result.provenance = receipt.permalink ? [receipt.permalink] : []
+  inv.result.summary = receipt.summary
+}
 
 export async function slackPostTool(inv: InvokeState): Promise<void> {
       if (!broker) throw new KitError('setup_required','The Pack’s Slack connector is unavailable.')
@@ -198,6 +217,14 @@ export const peopleHandlers = {
   'slack.channel': slackChannelTool,
   'owner.notify': ownerNotifyTool,
   'slack.dm': slackDmTool,
+  'slack.status': slackActionTool,
+  'slack.channels': slackActionTool,
+  'slack.read': slackActionTool,
+  'slack.edit': slackActionTool,
+  'slack.delete': slackActionTool,
+  'slack.reply': slackActionTool,
+  'slack.react': slackActionTool,
+  'slack.upload': slackActionTool,
   'slack.post': slackPostTool,
   'people.invite': peopleLookupTool,
   'people.lookup': peopleLookupTool,

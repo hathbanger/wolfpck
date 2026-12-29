@@ -1,3 +1,4 @@
+import {attachFiles} from '../runtime/chat-uploads.ts'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -253,12 +254,14 @@ test('an owner chat can create a teammate invite link and DM it on Slack, and th
   const calls: {op:string,args:Record<string,unknown>}[] = []
   bindDiagnostics(async (op,args)=>{
     calls.push({op,args})
+    if (op==='slackMessageAction') return {summary:'Slack confirmed',verified:true}
     if (op==='slackChannelPost') return {channel:'C0HATHBOT1',ts:'1700000000.000200',permalink:'https://app.slack.com/archives/C0HATHBOT1/p1700000000000200',duplicate:false}
     if (op!=='slackDirectMessage') throw Error('unexpected '+op)
     return (args.input as {to:string}).to==='nobody@example.test' ? {failure:'No active Slack member uses that email.'} : {user:'U0MATT0001',channel:'D0MATT0001',ts:'1700000000.000100'}
   })
-  async function run(text: string, tool: 'people.invite'|'slack.dm'|'slack.post', args: unknown, owner = true) {
-    const id = acceptConversationMessage(pack,thread,uuid(),text,{},true).id
+  async function run(text: string, tool: 'people.invite'|'slack.dm'|'slack.post'|'slack.edit'|'slack.delete'|'slack.upload'|'slack.read'|'slack.channels'|'slack.status'|'slack.reply'|'slack.react', args: unknown, owner = true,attach=false) {
+    const id = attach ? pack.one('select task from events where id=?',attachFiles(pack,{thread,key:uuid(),caption:text,peopleOwner:owner,files:[{name:'report.txt',bytes:Buffer.from('done').toString('base64')}]})).task :
+      acceptConversationMessage(pack,thread,uuid(),text,{},true).id
     if (owner) pack.run("update events set body=json_set(body,'$.peopleOwner',1) where task=? and author='owner'",id)
     const row = pack.one('select * from tasks where id=?',id)
     pack.run("update tasks set state='running' where id=?",id)
@@ -289,6 +292,26 @@ test('an owner chat can create a teammate invite link and DM it on Slack, and th
   assert.equal(posted.outcome,'ok',posted.summary)
   assert.match(posted.summary,/Slack posted the message to #HathBot · https:\/\/app\.slack\.com/)
   assert.equal(calls.at(-1)?.op,'slackChannelPost')
+  const permalink=(posted.data as {permalink:string}).permalink
+  const actions={
+    edit:{permalink,text:'Edited report'},delete:{permalink},read:{permalink},status:{},channels:{},
+    react:{permalink,emoji:'eyes'},reply:{permalink,text:'Thanks'},upload:{channel:'C0HATHBOT1',filename:'report.txt',content:'Done'}
+  }
+  for(const [action,args] of Object.entries(actions)){
+    const tool=('slack.'+action) as `slack.${keyof typeof actions}`
+    const before=calls.length
+    assert.equal((await run('Use '+tool,tool,args,false)).outcome,'denied')
+    assert.equal(calls.length,before)
+    const result=await run('Use '+tool,tool,args)
+    assert.equal(result.outcome,'ok',result.summary)
+    assert.equal(calls.at(-1)?.op,'slackMessageAction')
+    assert.deepEqual(calls.at(-1)?.args.input,{action,...args})
+  }
+  const attachment={channel:'C0HATHBOT1',filename:'report.txt'}
+  const shared=await run('Share the attached report','slack.upload',attachment,true,true)
+  assert.equal(shared.outcome,'ok',shared.summary)
+  assert.deepEqual(calls.at(-1)?.args.input,{...attachment,action:'upload',bytes:Buffer.from('done').toString('base64')})
+  assert.equal((await run('Send it again','slack.upload',attachment)).outcome,'failed')
   const unknown = await run(ask,'slack.dm',{to:'Zed Nobody',text:'hi'})
   assert.equal(unknown.outcome,'failed')
   assert.match(unknown.summary,/No contact matches Zed Nobody/)

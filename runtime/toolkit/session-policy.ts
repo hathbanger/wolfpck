@@ -161,6 +161,11 @@ const readOnlyBlockedTools = new Set<ToolId>([
   'people.remember',
   'people.invite',
   'slack.dm',
+  'slack.edit',
+  'slack.delete',
+  'slack.reply',
+  'slack.react',
+  'slack.upload',
   'slack.post',
   'work.artifact_publish',
   'team.den',
@@ -541,7 +546,19 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     if (c.connectorOperator) read.push('toolkit.check', 'project.context')
     if (!read.includes(t) && !extension?.spec.guestTool) return false
   }
-  if (t === 'slack.dm' || t === 'slack.post' || t === 'slack.alert_watch')
+  if (
+    t === 'slack.dm' ||
+    t === 'slack.status' ||
+    t === 'slack.channels' ||
+    t === 'slack.read' ||
+    t === 'slack.edit' ||
+    t === 'slack.delete' ||
+    t === 'slack.reply' ||
+    t === 'slack.react' ||
+    t === 'slack.upload' ||
+    t === 'slack.post' ||
+    t === 'slack.alert_watch'
+  )
     return (
       c.actor === 'agent' &&
       c.privateAccess &&
