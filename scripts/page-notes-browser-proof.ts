@@ -114,6 +114,21 @@ try {
     await expect(owner.locator('#wp-selection')).toBeVisible()
     return (await row.textContent())!
   }
+  const last = owner.getByText('Record the device, browser and result. Keep the report anonymous.', { exact: true })
+  await last.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const bounds = await last.boundingBox()
+  const footer = await owner.locator('footer').first().boundingBox()
+  assert(bounds && footer)
+  await owner.mouse.move(bounds.x + 1, bounds.y + 8)
+  await owner.mouse.down()
+  await owner.mouse.move(footer.x + 88, footer.y + 26, { steps: 10 })
+  await owner.mouse.up()
+  await expect(owner.locator('#wp-selection')).toBeVisible()
+  await owner.locator('#wp-comment-text').click()
+  await expect(owner.locator('#wp-note-quote')).toHaveText(
+    'Record the device, browser and result. Keep the report anonymous.',
+  )
+  await owner.locator('#wp-note-cancel').click()
   const text = await select(1)
   await capture('selection')
   await owner.locator('#wp-comment-text').click()
@@ -156,9 +171,19 @@ try {
   await owner.locator('#wp-note-filters').getByText('Mobile').click()
   await expect(owner.locator('.wp-anchor')).toHaveCount(1)
   await owner.getByRole('button', { name: 'Edit', exact: true }).click()
+  let lostSave = false
+  await owner.route('**/interact', async (route) => {
+    if (lostSave || route.request().postDataJSON().action !== 'saveNote') return route.continue()
+    const saved = await route.fetch()
+    assert(saved.ok())
+    lostSave = true
+    await route.abort()
+  })
   await owner.locator('#wp-note-comment').fill('Private reminder <img src=x> to test on a phone.')
   await owner.locator('#wp-note-save').click()
   await expect(owner.locator('#wp-note-list')).toContainText('Private reminder <img src=x>')
+  assert(lostSave)
+  await owner.unroute('**/interact')
   await expect(owner.locator('#wp-note-list img')).toHaveCount(0)
   await owner.locator('#wp-private-button').click()
   await owner.locator('#wp-composer textarea').fill('Which check comes first?')
@@ -220,6 +245,13 @@ try {
   await expect(owner.locator('#wp-note-count')).toHaveText('1')
   await owner.reload()
   await expect(owner.locator('#wp-note-count')).toHaveText('1')
+  await owner.locator('#wp-notes-button').click()
+  await owner.getByRole('button', { name: 'Edit', exact: true }).first().click()
+  await owner.locator('#wp-note-comment').fill('Draft before expiry')
+  await owner.route('**/interact', (route) => route.fulfill({ status: 403, body: '' }))
+  await owner.locator('#wp-note-save').click()
+  await expect(owner.locator('#wp-status')).toContainText('note draft was cleared')
+  await expect(owner.locator('#wp-note-comment')).toHaveValue('')
   assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   console.log(
     'Verified formatted selections, repeated passages, reload, edit, filter, delete, private and shared quote drafts, mobile view, guest and export isolation.',

@@ -107,7 +107,9 @@ export const annotationScript = String.raw`
       text+=node.data
     }
     function selected(range){
-      if(!root.contains(range.commonAncestorContainer)) return
+      // The text map contains only article nodes, so a drag ending in the
+      // footer (or starting above the article) clips to the document.
+      if(!root.contains(range.startContainer) && !root.contains(range.endContainer)) return
       const hits=nodes.filter(item=>range.intersectsNode(item.node))
       if(!hits.length) return
       const first=hits[0],last=hits.at(-1)
@@ -117,8 +119,12 @@ export const annotationScript = String.raw`
       if(quote) return {start:from+raw.indexOf(quote),quote}
     }
     function locate({start,quote}){
-      // Never match a different occurrence when the text cannot be restored.
-      if(text.slice(start,start+quote.length)!==quote) return
+      // A template heading can move the text. Relocate a unique passage only.
+      if(text.slice(start,start+quote.length)!==quote){
+        const found=text.indexOf(quote)
+        if(found<0 || text.lastIndexOf(quote)!==found) return
+        start=found
+      }
       const first=nodes.find(item=>item.start<=start && start<item.end)
       const end=start+quote.length
       const last=nodes.find(item=>item.start<end && end<=item.end)
@@ -324,7 +330,13 @@ export const annotationScript = String.raw`
       error.textContent=''
       const controls=Array.from(editor.elements)
       controls.forEach(control=>control.disabled=true)
-      const ok=await send(operation)
+      let ok=await send(operation)
+      if(!ok && editing && await send({action:'read'})){
+        // A confirmed read of this exact revision can settle a lost save.
+        const row=items.find(item=>item.id===id)
+        ok=remove?!row:row?.version===version+1 && row.start===start && row.quote===quote &&
+          row.comment===operation.comment && JSON.stringify(row.tags)===JSON.stringify(operation.tags)
+      }
       controls.forEach(control=>control.disabled=false)
       saving=false
       if(!editing) return
@@ -342,6 +354,7 @@ export const annotationScript = String.raw`
     editor.onsubmit=e=>{e.preventDefault();change(false)}
     byId('note-delete').onclick=()=>change(true)
     function reset(){
+      const draft=!!editing && (saving || comment.value!==editing.comment || tags.value!==editing.tags.join(', '))
       finish()
       picked=scope=undefined
       items=[]
@@ -352,6 +365,7 @@ export const annotationScript = String.raw`
       filters.replaceChildren()
       byId('note-count').textContent=''
       paint('wp-notes',[])
+      return draft
     }
     function update(data){
       if(!data.notes) return

@@ -229,7 +229,7 @@ export const participationScript = `
         byId('run-updates')?.replaceChildren()
         if(byId('execution')) byId('execution').hidden=true
         if(planNotice) planNotice.textContent=''
-        annotations?.reset()
+        const lostNote=annotations?.reset()
         personal.reset()
         resetRoom()
         selectRoom(false)
@@ -240,6 +240,7 @@ export const participationScript = `
         if(close) close.hidden=true
         byId('login').hidden=response.status!==403
         status.textContent=response.status===403?(chat?'Sign in again to send your question.':''):'This page is unavailable.'
+        if(lostNote) status.textContent='Your note draft was cleared when access ended. Sign in again to check the saved notes.'
         return
       }
       if(!response.ok) throw Object.assign(Error(),{refused:response.status<500})

@@ -308,3 +308,87 @@ test('upload checks the destination, exact length, file receipt, and shares just
   assert.equal(Buffer.from(f.calls[2].init?.body as Uint8Array).toString(), input.content)
   assert.deepEqual(body(f.calls[3]), { files: [{ id: 'F123', title: 'report.txt' }], channel_id: channel })
 })
+
+test('only the latest edit or emoji state in an owner request is a duplicate', async (t) => {
+  const f = await fixture(t, 'chat:write,reactions:write')
+  f.state.reply = () => ok(channel, ts)
+  await f.post('hathbot', 'Old')
+  f.api['chat.update'] = () => Response.json({ ok: true, channel, ts, text: body(f.calls.at(-1)!).text })
+  for (const text of ['A', 'B', 'A']) {
+    assert.equal((await f.act({ ...edit, text })).verified, true)
+    assert.equal((await f.act({ ...edit, text })).duplicate, true)
+  }
+  assert.deepEqual(
+    f.calls.filter((c) => c.method === 'chat.update').map((c) => body(c).text),
+    ['A', 'B', 'A'],
+  )
+  for (const remove of [false, true, false]) {
+    const input = { action: 'react', permalink, emoji: 'eyes', remove }
+    assert.equal((await f.act(input)).ts, ts)
+    assert.equal((await f.act(input)).duplicate, true)
+  }
+  assert.deepEqual(
+    f.calls.filter((c) => c.method.startsWith('reactions.')).map((c) => c.method),
+    ['reactions.add', 'reactions.remove', 'reactions.add'],
+  )
+})
+test('links and pre-upgrade multi-part receipts lead back to the original thread', async (t) => {
+  const f = await fixture(t, 'chat:write,channels:history')
+  const db = new DatabaseSync(join(f.dir, 'server.sqlite'))
+  const root = '1798542901.000020'
+  const event = 'post/' + randomUUID()
+  const save = db.prepare('insert into slack_channel_delivery values(?,?,?,?)')
+  save.run(event, 0, channel, root)
+  save.run(event, 1, channel, ts)
+  db.close()
+  f.api['chat.update'] = () => Response.json({ ok: true, channel, ts, text: edit.text })
+  f.api['conversations.replies'] = () =>
+    Response.json({ ok: true, messages: [{ ts, user: 'UBOT00001', text: edit.text }] })
+  assert.equal((await f.act(edit)).verified, true)
+  assert.equal(f.calls.at(-1)?.url.searchParams.get('ts'), root)
+  await f.act({ action: 'reply', permalink, text: 'In thread' })
+  const other = 'https://app.slack.com/archives/' + channel + '/p1798542904000001?thread_ts=' + root
+  await f.act({ action: 'reply', permalink: other, text: 'Also here' })
+  assert.deepEqual(
+    f.posts.map((p) => p.thread_ts),
+    [root, root],
+  )
+})
+test('an internal failure after posting or sharing may have delivered the request', async (t) => {
+  const f = await fixture(t, 'chat:write,files:write')
+  f.state.reply = () => refuse('internal_error')
+  f.api['files.getUploadURLExternal'] = () =>
+    Response.json({ ok: true, upload_url: 'https://files.slack.com/upload/v1/test', file_id: 'F123' })
+  f.api['files.completeUploadExternal'] = () => refuse('fatal_error')
+  for (const input of [
+    { action: 'reply', permalink, text: 'Hello' },
+    { action: 'upload', channel, filename: 'test.txt', content: 'Hi' },
+  ]) {
+    assert.match((await f.act(input)).failure, /did not confirm/)
+    assert.match((await f.act(input)).failure, /did not confirm/)
+  }
+  assert.equal(f.posts.length, 1)
+  assert.equal(f.calls.filter((c) => c.method === 'files.completeUploadExternal').length, 1)
+})
+
+test('an uncertain change invalidates earlier successes before retry, including across restart', async (t) => {
+  const f = await fixture(t, 'chat:write,reactions:write')
+  f.state.reply = () => ok(channel, ts)
+  await f.post('hathbot', 'Old')
+  f.api['chat.update'] = () => Response.json({ ok: true, channel, ts, text: edit.text })
+  assert.equal((await f.act(edit)).verified, true)
+  const add = { action: 'react', permalink, emoji: 'eyes' }
+  assert.equal((await f.act(add)).ts, ts)
+  f.api['chat.update'] = f.api['reactions.remove'] = () => refuse('internal_error')
+  assert.match((await f.act({ ...edit, text: 'B' })).failure, /did not confirm/)
+  assert.match((await f.act({ ...add, remove: true })).failure, /did not confirm/)
+  await f.restart()
+  for (const input of [edit, add]) {
+    const result = await f.act(input)
+    assert.match(result.failure, /did not confirm/)
+    assert.equal(result.verified, undefined)
+    assert.equal(result.duplicate, undefined)
+  }
+  assert.equal(f.calls.filter((c) => c.method === 'chat.update').length, 2)
+  assert.equal(f.calls.filter((c) => c.method === 'reactions.add').length, 1)
+})

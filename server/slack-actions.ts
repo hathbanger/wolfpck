@@ -33,7 +33,15 @@ export function slackActionLedger(db: DatabaseSync) {
       const row = db
         .prepare('select parent from slack_authored where identity=? and channel=? and ts=?')
         .get(identity, channel, ts)
-      return typeof row?.parent === 'string' ? row.parent : undefined
+      if (row) return typeof row.parent === 'string' ? row.parent : undefined
+      const root = db
+        .prepare(
+          `select root.ts from slack_channel_delivery part
+        join slack_channel_delivery root on root.event=part.event and root.part=0 and root.channel=part.channel
+        where part.event like 'post/%' and part.channel=? and part.ts=? and part.part>0`,
+        )
+        .get(channel, ts)
+      return typeof root?.ts === 'string' ? root.ts : undefined
     },
     owns(identity: string, channel: string, ts: string) {
       const row = db.prepare('select identity,deleted from slack_authored where channel=? and ts=?').get(channel, ts)
@@ -58,7 +66,7 @@ export function slackActionLedger(db: DatabaseSync) {
       const row = db.prepare('select result from slack_action_receipts where id=?').get(id)
       if (row) return row.result ? (JSON.parse(String(row.result)) as SlackActionOutput) : null
     },
-    reserve(id: string, target: string) {
+    reserve(id: string, target: string, series?: string) {
       // Keep uncertain requests deduplicated permanently. Release the target
       // for a new owner request once the previous tool call has timed out.
       if (target !== id)
@@ -66,17 +74,25 @@ export function slackActionLedger(db: DatabaseSync) {
           target,
           Date.now() - 60000,
         )
-      return (
+      const claimed =
         db
           .prepare('insert or ignore into slack_action_receipts(id,target,started) values(?,?,?)')
           .run(id, target, Date.now()).changes === 1
-      )
+      // Retire the earlier state before calling Slack. Even if the next
+      // confirmation is lost, the previous success is no longer evidence.
+      if (claimed && series)
+        db.prepare('delete from slack_action_receipts where target=? and result is not null').run(series)
+      return claimed
     },
     reject(id: string) {
       db.prepare('delete from slack_action_receipts where id=? and result is null').run(id)
     },
-    finish(id: string, result: SlackActionOutput) {
-      db.prepare('update slack_action_receipts set result=? where id=?').run(JSON.stringify(result), id)
+    finish(id: string, result: SlackActionOutput, series?: string) {
+      db.prepare('update slack_action_receipts set target=coalesce(?,target),result=? where id=?').run(
+        series ?? null,
+        JSON.stringify(result),
+        id,
+      )
     },
   }
 }
@@ -126,8 +142,18 @@ export async function slackAction(
   const ts = target?.ts ?? ''
   const permalink = link(channel, ts)
   const id = hash([account, request, target ? { ...input, permalink } : input])
+  const stateKey =
+    action === 'edit' || action === 'delete'
+      ? hash([account, channel, ts])
+      : action === 'react'
+        ? hash([account, channel, ts, input.emoji])
+        : undefined
+  const series = stateKey && hash([request, stateKey])
+  const uncertain = stateKey
+    ? unknownResult + ' If still needed after checking, use a new request after 60 seconds.'
+    : unknownResult
   const prior = ledger.prior(id)
-  if (prior === null) return { failure: unknownResult }
+  if (prior === null) return { failure: uncertain }
   if (prior) return { ...prior, duplicate: true }
   const owns = !!target && ledger.owns(account, channel, ts)
   if ((action === 'edit' || action === 'delete' || channel.startsWith('D')) && !owns)
@@ -148,14 +174,15 @@ export async function slackAction(
   const pending = Error('Already pending')
   const reserve = () => {
     check()
-    reserved = ledger.reserve(id, action === 'edit' || action === 'delete' ? hash([account, channel, ts]) : id)
+    reserved = ledger.reserve(id, stateKey ?? id, series)
     if (!reserved) throw pending
   }
   const done = (result: SlackActionOutput) => {
-    ledger.finish(id, result)
+    ledger.finish(id, result, series)
     return result
   }
-  const threadLink = action === 'read' ? new URL(input.permalink).searchParams.get('thread_ts') : undefined
+  const threadLink =
+    action === 'read' || action === 'reply' ? new URL(input.permalink).searchParams.get('thread_ts') : undefined
   const parent =
     (owns ? ledger.parent(account, channel, ts) : undefined) ??
     (threadLink && threadLink !== ts && slackTimestamp.safeParse(threadLink).success ? threadLink : undefined)
@@ -288,7 +315,7 @@ export async function slackAction(
     if (action === 'reply') {
       const result = await api('chat.postMessage', {
         channel,
-        thread_ts: ts,
+        thread_ts: parent ?? ts,
         ...part,
         ...slackPreviews(part),
         parse: 'none',
@@ -297,7 +324,7 @@ export async function slackAction(
       if (result.channel !== channel || !slackTimestamp.safeParse(result.ts).success)
         throw Error('Reply receipt mismatch')
       const posted = String(result.ts)
-      ledger.authored(account, channel, posted, ts)
+      ledger.authored(account, channel, posted, parent ?? ts)
       return done({
         summary: 'Slack confirmed the thread reply.',
         channel,
@@ -307,7 +334,7 @@ export async function slackAction(
     }
     const result = await api('chat.update', { channel, ts, ...part, parse: 'none', link_names: false })
     if (result.channel !== channel || result.ts !== ts) throw Error('Edit receipt mismatch')
-    ledger.authored(account, channel, ts)
+    ledger.authored(account, channel, ts, parent)
     const message = z.object({ text: z.string().optional() }).safeParse(result.message)
     const confirmed = (message.success ? message.data.text : undefined) ?? result.text
     let verified = confirmed === part.text
@@ -329,17 +356,22 @@ export async function slackAction(
       verified,
     })
   } catch (error) {
-    if (error === pending) return { failure: unknownResult }
-    if (signal.aborted || !allowed()) return { failure: reserved ? unknownResult : 'Slack access changed.' }
+    if (error === pending) return { failure: uncertain }
+    if (signal.aborted || !allowed()) return { failure: reserved ? uncertain : 'Slack access changed.' }
     const reason = rejection(error)
     if (reason) {
-      if (reserved) ledger.reject(id)
+      if (
+        reserved &&
+        ['internal_error', 'fatal_error', 'request_timeout', 'service_unavailable', 'unknown'].includes(reason)
+      )
+        return { failure: uncertain }
       if (action === 'react' && (input.remove ? reason === 'no_reaction' : reason === 'already_reacted'))
-        return { summary: 'The requested reaction state already holds.', channel, ts, permalink, duplicate: true }
+        return done({ summary: 'The requested reaction state already holds.', channel, ts, permalink, duplicate: true })
+      if (reserved) ledger.reject(id)
       return { failure: 'Slack refused ' + action + ' (' + reason + '). Check channel access and slack.status.' }
     }
     return {
-      failure: reserved ? unknownResult : 'Slack could not verify the request. Check the message link and connection.',
+      failure: reserved ? uncertain : 'Slack could not verify the request. Check the message link and connection.',
     }
   }
 }
