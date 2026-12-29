@@ -6,7 +6,7 @@ import { notebook, saveMemory } from './private-memory.ts'
 import type { Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
 import { saveTeammateProfile } from './teammate-profile.ts'
-import { summary } from './toolkit/host.ts'
+import { summary } from './toolkit/toolkit-state.ts'
 import { workshopOf } from './workshop/workspace.ts'
 import { agentHabits, foldHabits, slippedHabits } from './workshop/skill-garden.ts'
 

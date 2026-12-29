@@ -5,7 +5,7 @@ import { helperTurn } from './helper-turn.ts'
 import { frontierModel } from './team-tailor.ts'
 import { storedWorkspace } from './pack-config.ts'
 import { catalog, scrub, toolId, toolSpec } from './toolkit/contracts.ts'
-import { summary } from './toolkit/host.ts'
+import { summary } from './toolkit/toolkit-state.ts'
 import { designFilesInput, designReferences } from './agent-design-files.ts'
 import type { Pack } from './store.ts'
 

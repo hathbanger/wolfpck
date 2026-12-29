@@ -40,11 +40,11 @@ import {
   access,
   ownerPrincipal,
   invoke,
-  summary,
   toolkitCommand,
   agentPrincipal,
   bindDiagnostics,
 } from '../runtime/toolkit/host.ts'
+import { summary } from '../runtime/toolkit/toolkit-state.ts'
 import { mount, queue, tick, cancelJob } from '../runtime/toolkit/sources.ts'
 import { closeAllBrowsers } from '../runtime/toolkit/browser.ts'
 import { jobBudgetSignal } from '../runtime/resource-budget.ts'

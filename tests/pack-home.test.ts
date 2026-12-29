@@ -10,7 +10,8 @@ import {
   addRecommendedTeam,
 } from '../runtime/team-audit.ts'
 import { designAgent } from '../runtime/agent-design.ts'
-import { invoke, ownerPrincipal, summary } from '../runtime/toolkit/host.ts'
+import { invoke, ownerPrincipal } from '../runtime/toolkit/host.ts'
+import { summary } from '../runtime/toolkit/toolkit-state.ts'
 import { integrationSettings } from '../runtime/toolkit/integrations.ts'
 import { packDashboard } from '../runtime/pack-dashboard.ts'
 import { saveTeammateProfile } from '../runtime/teammate-profile.ts'

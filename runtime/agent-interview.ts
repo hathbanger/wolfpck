@@ -11,7 +11,7 @@ import { claudeCodeReply } from './claude-code.ts'
 import { notebook, saveMemory } from './private-memory.ts'
 import { bindingSchema, digest, type Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
-import { summary } from './toolkit/host.ts'
+import { summary } from './toolkit/toolkit-state.ts'
 
 const role = z.string().trim().min(1).max(4000)
 const memory = z.string().max(8000)
