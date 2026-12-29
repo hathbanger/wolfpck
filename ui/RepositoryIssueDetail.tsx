@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { X, ArrowUpRight, Copy, Send } from 'lucide-react'
 import type { IssueDetail } from '../runtime/repository-issues'
 import { api } from './cards'
+import { copyText } from './clipboard'
 import { IssuePullLinks } from './IssuePullLinks'
 import { IssueOrganization, type OrganizationChange } from './IssueOrganization'
 
@@ -566,14 +567,19 @@ export function RepositoryIssueDetail({
             </button>
             <button
               className="issue-outline"
-              onClick={() =>
-                void navigator.clipboard
-                  .writeText(url)
-                  .then(() => setNotice('Issue link copied.'))
-                  .catch((e) => setError(issueError(e)))
-              }
+              type="button"
+              onClick={async () => {
+                setNotice('')
+                try {
+                  await copyText(url)
+                  setNotice('Issue link copied.')
+                } catch {
+                  setNotice('Couldn’t copy the issue link. Try again.')
+                }
+              }}
             >
-              <Copy size={14} /> Copy link
+              <Copy size={14} aria-hidden="true" />
+              {notice === 'Issue link copied.' ? 'Copied' : 'Copy link'}
             </button>
             {!issue.archived &&
               (issue.viewerCanAssign ||

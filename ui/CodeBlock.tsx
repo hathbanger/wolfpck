@@ -1,7 +1,7 @@
 import { type ComponentPropsWithoutRef, useEffect, useRef, useState } from 'react'
 import type { ExtraProps } from 'react-markdown'
 import { Check, Copy } from 'lucide-react'
-import { api, browser } from './api'
+import { copyText } from './clipboard'
 
 /** A message's code block, with a button that copies exactly what it holds. */
 export function CodeBlock({ node: _, ...props }: ComponentPropsWithoutRef<'pre'> & ExtraProps) {
@@ -15,8 +15,7 @@ export function CodeBlock({ node: _, ...props }: ComponentPropsWithoutRef<'pre'>
     const text = block.current?.textContent?.replace(/\n$/, '') ?? ''
     clearTimeout(reset.current)
     try {
-      if (browser) await navigator.clipboard.writeText(text)
-      else if ((await api.command('copyText', { text })) !== true) throw Error('Copy failed')
+      await copyText(text)
       setStatus('copied')
       reset.current = setTimeout(() => setStatus('idle'), 4000)
     } catch {

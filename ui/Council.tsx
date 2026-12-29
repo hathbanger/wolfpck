@@ -6,6 +6,7 @@ import { Check, ChevronDown, Copy, Download, FileText, Landmark } from 'lucide-r
 import { ActionMenu, type MenuAnchor } from './ActionMenu'
 import { Dialog, Face } from './Chrome'
 import { Button } from './Button'
+import { copyText } from './clipboard'
 import type { Row } from './cards'
 import { api } from './cards'
 import { ChatReply } from './ChatReply'
@@ -1013,14 +1014,17 @@ export function CouncilReport({
         </Button>
         <Button
           variant="outline"
-          onClick={() =>
-            attempt(async () => {
-              await navigator.clipboard.writeText(report.markdown)
-              return 'Copied'
-            })
-          }
+          onClick={async () => {
+            say('')
+            try {
+              await copyText(report.markdown)
+              say('Copied')
+            } catch {
+              say('Couldn’t copy. Download Markdown instead.')
+            }
+          }}
         >
-          <Copy size={14} /> Copy
+          <Copy size={14} aria-hidden="true" /> {status === 'Copied' ? 'Copied' : 'Copy'}
         </Button>
         <small role="status">{status || 'Review before you send it to anyone.'}</small>
         </>}

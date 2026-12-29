@@ -21,6 +21,7 @@ import type { wateringHoleView } from '../runtime/watering-manage'
 import { api, type Row } from './cards'
 import { Button } from './Button'
 import { CodeBlock } from './CodeBlock'
+import { copyText } from './clipboard'
 import { Dialog, Face } from './Chrome'
 import { displayTime } from './display-time'
 import { ownerInput, setOwnerInput } from './owner-inputs'
@@ -535,6 +536,8 @@ function People({ room, run, busy }: { room: OpenRoom; run: Run; busy: boolean }
   const [invitation, setInvitation] = useState('')
   const invitations = useRef(new Map<string, Row>())
   async function welcome(rule: string) {
+    setCopied('')
+    setInvitation('')
     let result = invitations.current.get(rule)
     if (!result) {
       const made = await run({ action: 'welcome', rule })
@@ -545,7 +548,7 @@ function People({ room, run, busy }: { room: OpenRoom; run: Run; busy: boolean }
       ? `Join me in ${room.topic.name ? `“${room.topic.name}”` : 'the Watering Hole'}.\n1. Sign in once: ${result.signIn}\n2. Open the room: ${room.url}`
       : `Join me in ${room.topic.name ? `“${room.topic.name}”` : 'the Watering Hole'}: ${room.url}`
     try {
-      await navigator.clipboard.writeText(text)
+      await copyText(text)
       setCopied(rule)
       setInvitation('')
     } catch {
@@ -618,13 +621,16 @@ function People({ room, run, busy }: { room: OpenRoom; run: Run; busy: boolean }
         <Button disabled={busy || !guest.trim()}>Invite</Button>
       </form>
       {invitation && (
-        <textarea
-          readOnly
-          rows={5}
-          aria-label="Invitation to copy"
-          value={invitation}
-          onFocus={(event) => event.currentTarget.select()}
-        />
+        <>
+          <p role="alert">Couldn’t copy. Select and copy the invitation below.</p>
+          <textarea
+            readOnly
+            rows={5}
+            aria-label="Invitation to copy"
+            value={invitation}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </>
       )}
       <p>
         Nothing is sent for you: copy each person’s invitation and send it yourself. Guests can read everything said
@@ -805,10 +811,11 @@ export function WateringHole({
         </Button>
         <Button
           onClick={async () => {
+            setCopied(false)
+            setError('')
             try {
-              await navigator.clipboard.writeText(view.url)
+              await copyText(view.url)
               setCopied(true)
-              window.setTimeout(() => setCopied(false), 2000)
             } catch {
               setError('Could not copy. The link is ' + view.url)
             }

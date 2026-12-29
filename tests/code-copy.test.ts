@@ -7,7 +7,39 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-compiler'
 
 // The renderer reads its desktop bridge as soon as it is imported.
-Object.assign(globalThis, { window: { wolfpack: {}, isSecureContext: false } })
+const writes: { action: string; args: unknown }[] = []
+let result: unknown = true
+Object.assign(globalThis, {
+  window: {
+    wolfpack: {
+      async command(action: string, args: unknown) {
+        writes.push({ action, args })
+        if (result instanceof Error) throw result
+        return result
+      },
+    },
+    isSecureContext: false,
+  },
+})
+
+test('desktop copies the exact text through the native bridge after async preparation', async () => {
+  const { copyText } = await import('../ui/clipboard.ts')
+  const text = await Promise.resolve('first line\n  second line — ✓\n')
+  await copyText(text)
+  assert.deepEqual(writes, [{ action: 'copyText', args: { text } }])
+})
+
+test('desktop copy rejects both a missing acknowledgement and a native failure', async () => {
+  const { copyText } = await import('../ui/clipboard.ts')
+  try {
+    result = false
+    await assert.rejects(copyText('sample'), /Couldn’t copy/)
+    result = Error('Sample clipboard failure')
+    await assert.rejects(copyText('sample'), /Sample clipboard failure/)
+  } finally {
+    result = true
+  }
+})
 
 // Load renderer sources the way the bundler does: extensionless imports, TSX and asset imports.
 registerHooks({

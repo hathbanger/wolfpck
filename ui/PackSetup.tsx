@@ -3,6 +3,7 @@ import { ArrowUp, Check, Copy, FolderOpen, PencilLine, Sparkles, UserRoundPlus, 
 import type { setupRoomView } from '../runtime/workshop/setup-room'
 import { api, type Row } from './cards'
 import { Button } from './Button'
+import { copyText } from './clipboard'
 import { Dialog, Face } from './Chrome'
 import { Prose } from './WateringHole'
 import { sourceName } from './ModelPicker'
@@ -42,6 +43,7 @@ function Choose({ manually, withAgent, busy }: { manually: () => void; withAgent
 
 function Invitation({ room }: { room: Room }) {
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [reading, setReading] = useState(false)
   if (!room.prompt) return <p role="alert">{room.unavailable}</p>
   const prompt = room.prompt
@@ -55,10 +57,13 @@ function Invitation({ room }: { room: Room }) {
       <Button
         variant="default"
         onClick={async () => {
+          setCopied(false)
+          setCopyFailed(false)
           try {
-            await navigator.clipboard.writeText(prompt)
+            await copyText(prompt)
             setCopied(true)
           } catch {
+            setCopyFailed(true)
             setReading(true)
           }
         }}
@@ -67,7 +72,11 @@ function Invitation({ room }: { room: Room }) {
         {copied ? 'Copied' : 'Copy invitation'}
       </Button>
       <p className="setup-waiting" role="status">
-        {copied ? 'Waiting for your agent to knock…' : 'Your agent needs a registered production TAP key.'}
+        {copyFailed
+          ? 'Couldn’t copy. Select and copy the invitation below.'
+          : copied
+            ? 'Waiting for your agent to knock…'
+            : 'Your agent needs a registered production TAP key.'}
       </p>
       <button type="button" className="setup-link" aria-expanded={reading} onClick={() => setReading(!reading)}>
         {reading ? 'Hide invitation' : 'Read the invitation'}

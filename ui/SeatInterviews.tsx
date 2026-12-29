@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { Check, Copy, Mic } from 'lucide-react'
 import { Dialog } from './Chrome'
 import { Button } from './Button'
+import { copyText } from './clipboard'
 import { api } from './cards'
 import './council.css'
 import './seat-interviews.css'
@@ -29,18 +30,24 @@ const state = (i: Interview) => (i.seat ? 'Seat file saved' : i.started ? 'In pr
 const summary = (i: Made) => [i.minutes ? `${i.minutes} min` : '', i.roles.join(', ')].filter(Boolean).join(' · ')
 
 function CopyLink({ link, label = 'Copy link', variant }: { link: string; label?: string; variant?: 'default' | 'outline' }) {
-  const [copied, setCopied] = useState(false)
+  const [status, setStatus] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
+  useEffect(() => {
+    if (status !== 'copied') return
+    const timer = setTimeout(() => setStatus('idle'), 1800)
+    return () => clearTimeout(timer)
+  }, [status])
   return (
-    <Button
-      variant={variant}
-      onClick={() =>
-        void navigator.clipboard.writeText(link).then(() => {
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1800)
-        })
+    <Button type="button" variant={variant} disabled={status === 'copying'} onClick={async () => {
+      setStatus('copying')
+      try {
+        await copyText(link)
+        setStatus('copied')
+      } catch {
+        setStatus('failed')
       }
-    >
-      {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : label}
+    }}>
+      {status === 'copied' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+      <span role="status">{status === 'copied' ? 'Copied' : status === 'failed' ? 'Couldn’t copy. Try again' : label}</span>
     </Button>
   )
 }

@@ -1,7 +1,8 @@
 import { useState, useEffect, type FormEvent } from 'react'
 import { Check, ChevronRight, Copy, Link2, Plus, Trash2, UserRound, X } from 'lucide-react'
 import type { PersonFields } from '../runtime/people.ts'
-import { api } from './api'
+import { api, browser } from './api'
+import { copyText } from './clipboard'
 import { Dialog } from './Chrome'
 import { factLabel, factValue } from './dossier-facts'
 import './people-directory.css'
@@ -64,13 +65,25 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
     finally { setBusy(false) }
   }
 
+  const inviteCopied = 'Invite link copied.'
+  async function copyInvite(url: string) {
+    setStatus('')
+    try {
+      await copyText(url)
+      setStatus(inviteCopied)
+    } catch {
+      setStatus('Couldn’t copy. Select and copy the invite link instead.')
+    }
+  }
+
   async function createInvite(person: string) {
     setBusy(true)
     setError('')
+    setStatus('')
     try {
       const made: {url: string; expires: number} = await api.command('peopleInvite',{person})
       setInvite({person,...made})
-      await navigator.clipboard?.writeText(made.url).then(()=>setStatus('Invite link copied.'),()=>{})
+      if (!browser) await copyInvite(made.url)
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
@@ -156,7 +169,7 @@ export function PeopleDirectory({close, focus}: {close: () => void; focus?: stri
           <p>Send {editor.person.name.split(/\s+/)[0]} a one-time link. They sign in with Google or GitHub, then see, fix and confirm their own profile.</p>
           {invite?.person === editor.person.id
             ? <div className="invite-link"><input readOnly value={invite.url} onFocus={event=>event.currentTarget.select()} aria-label="Invite link"/>
-                <button type="button" onClick={()=>void navigator.clipboard?.writeText(invite.url).then(()=>setStatus('Invite link copied.'))}><Copy size={13}/> Copy</button>
+                <button type="button" onClick={() => void copyInvite(invite.url)}><Copy size={13} aria-hidden="true" /> {status === inviteCopied ? 'Copied' : 'Copy'}</button>
                 <small>Works once · expires {new Date(invite.expires).toLocaleDateString()}</small></div>
             : <button type="button" onClick={()=>void createInvite(editor.person!.id)}><Link2 size={13}/> Create invite link</button>}
         </fieldset>}

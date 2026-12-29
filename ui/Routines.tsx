@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { api, type Row } from './cards'
 import { Button } from './Button'
+import { copyText } from './clipboard'
 import { AddPullRequest, WatchDetails, WatchPolling } from './WatchDetails'
 import './routines.css'
 import {
@@ -80,11 +81,13 @@ export function AssistantConnection({ pack }: { pack: string }) {
           <pre>{json}</pre>
           <Button
             onClick={async () => {
+              C(false)
+              E('')
               try {
-                await navigator.clipboard.writeText(json)
+                await copyText(json)
                 C(true)
               } catch {
-                E('Select and copy the configuration above.')
+                E('Couldn’t copy. Select and copy the configuration above.')
               }
             }}
           >

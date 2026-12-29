@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Check, Copy, Link2, X } from 'lucide-react'
-import { api } from './api'
+import { api, browser } from './api'
+import { copyText } from './clipboard'
 import { Dialog } from './Chrome'
 import './invite-teammate.css'
 
@@ -24,22 +25,28 @@ export function InviteTeammate({ close, defaultPack }: { close: () => void; defa
   }, [defaultPack])
 
   async function copy(url: string) {
-    await navigator.clipboard?.writeText(url)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1600)
+    setCopied(false)
+    setError('')
+    try {
+      await copyText(url)
+      setCopied(true)
+    } catch {
+      setError('Couldn’t copy. Select and copy the invite link instead.')
+    }
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
     setError('')
+    setCopied(false)
     const value = handle.trim().replace(/^@/, '')
     try {
       const result: Made = await api.command('peopleInvite', {
         name: name.trim(), pack, ...(value.includes('@') ? { email: value } : value ? { github: value } : {}),
       })
       setMade(result)
-      await copy(result.url).catch(() => {})
+      if (!browser) await copy(result.url)
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
@@ -54,6 +61,7 @@ export function InviteTeammate({ close, defaultPack }: { close: () => void; defa
       <p><strong>{made.name.split(/\s+/)[0]}’s link is ready</strong>{copied ? ' and copied.' : '.'}</p>
       <div className="invite-url"><input readOnly value={made.url} onFocus={e => e.currentTarget.select()} aria-label="Invite link" />
         <button type="button" onClick={() => void copy(made.url)}>{copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}</button></div>
+      {error && <p className="invite-error" role="alert">{error}</p>}
       <small>Works once · expires {new Date(made.expires).toLocaleDateString()}</small>
       <footer><button type="button" onClick={() => { setMade(undefined); setName(''); setHandle('') }}>Invite someone else</button>
         <button type="button" className="primary" onClick={close}>Done</button></footer>

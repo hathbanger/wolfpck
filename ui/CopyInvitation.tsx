@@ -1,6 +1,6 @@
 import { useState, type RefObject } from 'react'
 import { Check, Copy } from 'lucide-react'
-import { browser, api } from './api'
+import { copyText } from './clipboard'
 import { Button } from './Button'
 
 export function CopyInvitation({ text, field }: { text: string; field: RefObject<HTMLTextAreaElement | null> }) {
@@ -9,8 +9,7 @@ export function CopyInvitation({ text, field }: { text: string; field: RefObject
   async function copy() {
     setStatus('copying')
     try {
-      if (browser) await navigator.clipboard.writeText(text)
-      else if (await api.command('copyText', { text }) !== true) throw Error('Copy failed')
+      await copyText(text)
       setStatus('copied')
     } catch {
       field.current?.focus()

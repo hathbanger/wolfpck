@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Copy, Eye } from 'lucide-react'
 import { Dialog } from './Chrome'
 import { Button } from './Button'
+import { copyText } from './clipboard'
 import { api, type Row } from './cards'
 
 const day = (at: number) => new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
@@ -50,12 +51,16 @@ export function CouncilWatchLinks({ pack, thread, name, close }: { pack: string;
           {created ? (
             <Button
               variant="default"
-              onClick={() =>
-                void navigator.clipboard.writeText(created.url).then(() => {
+              onClick={async () => {
+                setCopied(false)
+                setError('')
+                try {
+                  await copyText(created.url)
                   setCopied(true)
-                  setTimeout(() => setCopied(false), 1800)
-                })
-              }
+                } catch {
+                  setError('Couldn’t copy. Select and copy the watch link above.')
+                }
+              }}
             >
               {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy link'}
             </Button>
