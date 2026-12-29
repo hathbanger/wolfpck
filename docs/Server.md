@@ -774,6 +774,16 @@ After a native check has completed in a disposable profile, use the daemon’s c
 
 Run `node server/ctl.ts --root <daemon-root> review-proof <receipt.json>`. Repeating the same receipt returns the original receipt ID. A passing receipt wakes its watch and enters the managed review for that head. Use `failed` to retain diagnostic evidence while the watch waits for a passing result. Include concise observations and keep credentials and raw logs out of the file. Tally still verifies the PR and applies the configured merge requirements.
 
+### Listening for GitHub changes (preview)
+
+`wolfpackctl pr-listener on <owner/repo>...` checks a PR as soon as GitHub reports a review, push, merge, close or conflict. It uses [GitHub Event Streams](https://docs.github.com/en/integrations/how-tos/using-github-event-streams), a public preview that may change, so it is off by default. It needs `gh` 2.105.0 or later, signed in to an account that has the preview. `wolfpackctl pr-listener off` turns it off, and polling continues either way.
+
+The server runs one `gh event listen` for each open PR in those repositories that a Pack repairs or an open side session works on. It runs at most 20, side sessions first, and only one for a PR that several Packs watch. An event only makes the watch due. Wolfpack does not read what the event says, and the check reads GitHub again. Events before the next check share that check, and a watch takes at most 20 from GitHub in an hour. Because GitHub does not replay events, a new listener also starts one check.
+
+GitHub allows 100 subscriptions for an account. Wolfpack creates none while 80 or more are in use, deletes the ones it made when a PR no longer needs them, and leaves others alone. If `gh` is missing, too old or signed out, or the account does not have the preview, the server tries again after 5 minutes, then waits longer each time, up to an hour. The listeners stop with the server, even after a crash.
+
+`wolfpackctl status` and `/healthz` show how many are listening, how many are wanted and why it is paused. Check results stay on polling.
+
 ### Routing GitHub changes to PR watches
 
 Polling remains the primary GitHub source, so the daemon needs no public endpoint. A local relay holding the control credential can send a change sooner as the `githubSignal` desktop command:
@@ -807,6 +817,8 @@ A delivery never changes a verdict or merges anything by itself. The woken check
 Agents post reviews from the owner's GitHub account, and GitHub does not let an account request changes on its own PR. So `github.issue_update` takes a `verdict` with `action: "review"`: `changes`, `ready` or `waiting`. It is saved in `review_verdicts` with the review ID, PR, commit and reviewer once GitHub confirms the review, which is always posted as a comment. An agent that leaves the verdict out is told what each one means, and nothing is posted.
 
 `changes` checks every watch on that PR in the same Pack at once. If the watch does repairs, its agent gets one repair job for that review. Otherwise the watch reports it in its usual chats with a link. The reviewer is never told about or given their own review, and a request on an older commit is ignored. A later `ready` from the same reviewer on the same commit withdraws a request nobody has started on.
+
+A side session that waits for a review wakes on any new verdict from another agent, and sees who gave it, for which commit and where. While it holds the PR, no repair job starts.
 
 A verdict is the agent's judgment about code. Merging and owner approval never read it, so `ready` does not replace a review the merge rules ask for.
 

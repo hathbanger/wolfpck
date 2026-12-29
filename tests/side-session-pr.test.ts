@@ -1,3 +1,5 @@
+import { recordReviewVerdict } from '../runtime/review-verdicts.ts'
+import { listenTargets } from '../runtime/watch-signals.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
@@ -372,4 +374,51 @@ test('a side session can wait on a pull request that a teammate already watches'
   await hub.poll((watches[0] as Row).watchId)
   assert.equal(wakeSides(f.p), 1)
   assert.equal(f.state(id), 'working')
+})
+
+test('a teammate’s review from the owner’s account wakes the session that has the pull request', async (t) => {
+  const { f, hub, id, watch } = await asleep(t)
+  const { p } = f
+  const reviewer = p.one('select owner from threads where id=?', p.agent('Iris', 'Iris', 'I', fixtureBinding)).owner
+  const { member } = f.side(id)
+  const give = (review: number, by: string) =>
+    recordReviewVerdict(p, {
+      review,
+      url,
+      link: url + '#pullrequestreview-' + review,
+      head: JSON.parse(p.one('select snapshot from github_watches where id=?', watch).snapshot).head,
+      verdict: 'changes',
+      member: by,
+    })
+  const current = () => p.one('select * from github_watches where id=?', watch)
+  assert.deepEqual(listenTargets(p, ['org/repo']), [url], 'its pull request is listened to without repairs')
+  assert.deepEqual(listenTargets(p, ['org/other']), [])
+  setCare(p, current(), JSON.parse(current().snapshot), true)
+  assert.equal(p.rows('select 1 from watch_care where watch=?', watch).length, 1, 'repairs are on')
+  give(1, member)
+  assert.equal(wakeSides(p), 0, 'its own review is no news')
+  // The teammate who watches a pull request may also be the one who reviews it.
+  p.run('update github_watches set member=? where id=?', reviewer, watch)
+  p.run('insert or ignore into watch_subscribers values(?,?)', watch, f.thread)
+  give(2, reviewer)
+  assert.equal(wakeSides(p), 1)
+  assert.equal(f.state(id), 'working')
+  p.run('update github_watches set member=? where id=?', member, watch)
+  await hub.poll(watch)
+  assert.equal(p.rows('select 1 from watch_care_jobs where watch=?', watch).length, 0, 'the session has it, no repair')
+  await f.run(async (call, prompt, side) => {
+    assert.match(prompt, /The pull request changed: review\./)
+    const waiting = await call('work.side', wait(await hub.follow(side), 'Another review'))
+    assert.match(JSON.stringify(waiting.data), /Iris.*changes.*pullrequestreview-2/)
+    return 'Waiting.'
+  })
+  assert.equal(wakeSides(p), 0, 'the same review wakes it once')
+  give(3, reviewer)
+  assert.equal(wakeSides(p), 1)
+  p.tx(() => stopSide(p, f.side(id), 'Not needed.'))
+  await hub.poll(watch)
+  assert.equal(p.rows('select 1 from watch_care_jobs where watch=?', watch).length, 1, 'the repair it held back')
+  p.run('delete from watch_care_jobs')
+  p.run('delete from watch_care')
+  assert.deepEqual(listenTargets(p, ['org/repo']), [], 'nobody works on it now')
 })

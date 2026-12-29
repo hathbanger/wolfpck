@@ -48,6 +48,7 @@ type Deps = {
   publicUrl: () => string | undefined
   apiAddress?: () => string | undefined
   health: () => 'starting' | 'ready' | 'failed'
+  prListener?: () => { listening: number; wanted: number; problem?: string } | undefined
   telemetry?: Telemetry
   audit?: Audit
   limits?: Limiter
@@ -278,7 +279,7 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
     {
       const runtime = d.health()
       const lag = d.telemetry?.gauges().find(g => g.name === 'process.event_loop.delay_p99')?.value
-      json(res, runtime === 'ready' ? 200 : 503, { ok: runtime === 'ready', runtime, version: d.version, commit: buildInfo().commit, uptime: Math.round((Date.now() - d.started) / 1000), ...(typeof lag === 'number' ? { lagMs: Math.round(lag) } : {}) })
+      json(res, runtime === 'ready' ? 200 : 503, { ok: runtime === 'ready', runtime, version: d.version, commit: buildInfo().commit, uptime: Math.round((Date.now() - d.started) / 1000), ...(typeof lag === 'number' ? { lagMs: Math.round(lag) } : {}), ...(d.prListener?.() ? { prListener: d.prListener() } : {}) })
     }],
 
     ['GET', /^\/v1\/perf$/, authed((_req, res) => {

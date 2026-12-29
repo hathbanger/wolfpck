@@ -73,3 +73,12 @@ export function noteChangeRequests(p: Pack, watch: string, asked: ChangeRequest[
       task,
     )
 }
+
+/** The newest verdict anybody else gave on a pull request. */
+export const latestVerdict = (p: Pack, url: string, member: string) =>
+  p.rows(
+    `select v.review,v.verdict,v.head,v.link,a.name reviewer from review_verdicts v join agents a on a.id=v.member
+      where v.url=? collate nocase and v.member!=? order by v.review desc limit 1`,
+    url,
+    member,
+  )[0]

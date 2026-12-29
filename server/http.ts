@@ -39,6 +39,8 @@ type LogEvent =
   | [event: 'permissions', fields: { missing: readonly string[] } | { supported: false }]
   | [event: 'permissions.failed' | 'deployment.record.failed']
   | [event: 'update.restart']
+  | [event: 'pr_listener.unavailable' | 'pr_listener.resumed']
+  | [event: 'pr_listener.paused', fields: { problem: string }]
   | [event: 'update.start' | 'update.done' | 'update.failed', fields: { from: string; to: string }]
 
 export type LogEntry = { at: string; event: string } & Record<string, unknown>
@@ -54,6 +56,7 @@ export function log(...[event, fields]: LogEvent) {
     : event === 'runtime.child.exit' ? { at, event, code: fields.code }
     : event === 'runtime.start' || event === 'handoff.retire' || event === 'handoff.released' ? { at, event, pid: Number(fields.pid) }
     : event === 'shutdown.watchdog_unavailable' ? { at, event, code: fields.code }
+    : event === 'pr_listener.paused' ? { at, event, problem: fields.problem }
     : event === 'console.pack.paused' ? { at, event, paused: fields.paused === true }
     : event === 'console.profile' ? { at, event, seconds: Number(fields.seconds) }
     : event === 'console.agent.approval' ? { at, event, approved: fields.approved === true }

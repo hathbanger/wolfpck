@@ -58,6 +58,7 @@ import { ownerIntent } from '../extensions/registry.ts'
 import { extensionServiceCommand } from '../extensions/commands.ts'
 import { unhandled, type RuntimeContext } from './context.ts'
 import { countWorkshopUpdates } from '../pack-inbox.ts'
+import { listenTargets, wakeFromEvent } from '../watch-signals.ts'
 
 export const howlMoney = (rt: Pick<RuntimeContext, 'base' | 'workshop' | 'commandCenterCosts'>) =>
   rt.commandCenterCosts.read(dirname(rt.base), rt.workshop).meter?.recommendation?.changes ?? []
@@ -79,6 +80,16 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
     return rt.handleCommand('message', {
       pack, thread, key, text, client: 'ios', desktopConnected: a.desktopConnected === true, incomingShare: true,
     })
+  }
+  if (action === 'pullListenTargets') {
+    const lists = [...rt.packs].map((p) => listenTargets(p, a.repositories))
+    // One from each Pack in turn, so that a busy Pack does not take every place.
+    const longest = Math.max(0, ...lists.map((urls) => urls.length))
+    return [...new Set(Array.from({ length: longest }, (_, i) => lists.flatMap((urls) => urls[i] ?? [])).flat())]
+  }
+  if (action === 'pullChanged') {
+    for (const p of rt.packs) wakeFromEvent(p, rt.str(a.url, 300), rt.str(a.event, 200))
+    return true
   }
   if (action === 'chiefIntakeStatus' || action === 'chiefIntakeCancel')
     return chiefIntakeRecovery(rt.commandCenter,a,action === 'chiefIntakeCancel')

@@ -231,6 +231,8 @@ export const commands = {
   projectDocs: { surface: 'runtime', role: 'viewer', read: true },
   projectLibrary: { surface: 'runtime', role: 'viewer', read: true },
   publishOwnerPage: { surface: 'runtime', role: 'operator' },
+  pullChanged: { surface: 'internal' },
+  pullListenTargets: { surface: 'internal', drainRead: true },
   pullRequestBoard: { surface: 'runtime', role: 'viewer', read: true },
   readAttachment: { surface: 'runtime', role: 'viewer', read: true },
   readMemory: { surface: 'runtime', role: 'viewer', read: true },

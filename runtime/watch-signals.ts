@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { wakeReleaseGoalFromGitHub } from './release-goals.ts'
+import { sideSessionsOn } from './side-sessions.ts'
 import type { Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
 
@@ -42,8 +43,8 @@ export const watchSignalSchema = `
     transitions integer not null default 0);
 `
 
-export const signalReasons = ['head','check','thread','review','conflict','proof','verdict'] as const
-const localReasons: ReadonlySet<string> = new Set(['proof','verdict'])
+export const signalReasons = ['head','check','thread','review','conflict','proof','verdict','event'] as const
+const localReasons: ReadonlySet<string> = new Set(['proof','verdict','event'])
 export type SignalReason = typeof signalReasons[number]
 export type WatchSignal = {reason: SignalReason; subject: string; head: string; state: string; attempt?: string; source: string; at?: number}
 export type SignalOutcome = 'wake' | 'duplicate' | 'stale' | 'unchanged' | 'ignored'
@@ -126,6 +127,27 @@ export function routeGithubSignal(p: Pack, input: unknown, at = Date.now()) {
   })
 }
 
+/** The open pull requests in these repositories that a side session has or this Pack repairs. Side sessions come first, then the newest watch. */
+export function listenTargets(p: Pack, repositories: string[]) {
+  if (p.one('select paused from pack').paused) return []
+  return p.rows(`select url from (select lower(w.url) url,w.rowid newest,exists(select 1 from watch_care c where c.watch=w.id) care,
+      ? and exists(select 1 from side_sessions s where s.closed is null and s.subject=lower(w.url)) side
+    from github_watches w where w.status='watching' and lower(w.repository) in (select value from json_each(?))
+      and json_extract(w.snapshot,'$.kind')='pull_request' and json_extract(w.snapshot,'$.state')='OPEN')
+    where care or side order by side desc,newest desc`,Number(sideSessionsOn(p)),JSON.stringify(repositories)).map(w => w.url as string)
+}
+
+const hourlyEvents = 20
+/** GitHub said something changed, not what. Any number of events before the next check need only that one check. */
+export function wakeFromEvent(p: Pack, url: string, event: string, at = Date.now()) {
+  return p.tx(() => p.rows("select * from github_watches where url=? collate nocase and status='watching'",url).map(w => {
+    const {waiting,recent} = p.one(`select coalesce(sum(outcome='wake' and task is null),0) waiting,count(*) recent
+      from watch_signals where watch=? and reason='event' and at>?`,w.id,at-3_600_000)
+    if (waiting || recent >= hourlyEvents) return 'ignored'
+    return signalWatch(p,w.id,{reason:'event',subject:event,head:knownHead(p,w) ?? '',state:'',source:'github',at})
+  }))
+}
+
 export function signalObservedFacts(p: Pack, id: string, snapshot: Row, source: string, at = Date.now()) {
   const facts = p.rows('select reason,subject,head,state from watch_facts where watch=? and reason!=\'unreadable\'',id)
   if (!facts.length) return []
@@ -162,7 +184,7 @@ export function settleWakeSignals(p: Pack, watch: string, task: string, snapshot
     for (const f of facts) p.run(`update watch_signals set outcome='observed',task=?,settled=?
       where watch=? and outcome='wake' and task is null and reason=? and subject=? and head=? and state=?`,task,now,watch,f.reason,f.subject,f.head,f.state)
     if (snapshot.head) p.run(`update watch_signals set outcome='stale',settled=? where watch=? and outcome='wake' and task is null
-      and reason not in ('proof','verdict') and head!=? and head in (select head from watch_signals where watch=? and reason='head' and outcome='observed')`,
+      and reason not in ('proof','verdict','event') and head!=? and head in (select head from watch_signals where watch=? and reason='head' and outcome='observed')`,
       now,watch,snapshot.head,watch)
   }
   p.run('update watch_wake_checks set finished=?,github_reads=?,transitions=? where task=?',now,reads,transitions,task)

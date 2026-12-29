@@ -4,6 +4,7 @@ import { roomRoutes } from './rooms.ts'
 import { setupRoomRoutes } from './setup-rooms.ts'
 import { loadExtensions, roomVerifier, startExtensionServers } from '../runtime/extensions/registry.ts'
 import { slackBridge } from './slack.ts'
+import { prListener } from './pr-listener.ts'
 import { telegramBridge } from './telegram.ts'
 import { iosPush } from './apns.ts'
 import { isLaunchAgentRoot } from './launch-agent.ts'
@@ -281,6 +282,7 @@ export async function startServer(o: ServerOptions) {
   const telegram = telegramBridge(dir,host.command,chatConnectorAllowed,false,events.externalChanged)
   const chiefSlack = slackBridge(dir,host.command,chatConnectorAllowed,true)
   const chiefTelegram = telegramBridge(dir,host.command,chatConnectorAllowed,true)
+  const pulls = prListener(dir, host.command)
   const settled = Promise.withResolvers<void>()
   if (runtimeModule) {
     const { startRuntime } = await runtimeModule
@@ -374,9 +376,9 @@ export async function startServer(o: ServerOptions) {
   }
   const viewers = viewerAuth(viewerAuthStore(dir, (o.masterKey ?? masterKey)), { publicUrl: () => publicUrl })
   handleApi = router([...consoleAssets(join(import.meta.dirname, '..', 'dist')), ...apiRoutes(
-    { pageOpens: viewers.pageOpens, frames, push, version, started, backup, health: () => runtime, devices, controlDeviceId, browseRoots: () => approvedRoots(root), events, relay, interviews, planInterview: planner(), command: host.command, resume: host.resume, publicUrl: () => publicUrl, apiAddress: () => apiAddress(dir), telemetry: t, audit: auditLog, passkeys: passkeyStore, passkeyDomains: () => passkeyDomains(dir), limits, update },
+    { pageOpens: viewers.pageOpens, frames, push, version, started, backup, health: () => runtime, prListener: pulls.health, devices, controlDeviceId, browseRoots: () => approvedRoots(root), events, relay, interviews, planInterview: planner(), command: host.command, resume: host.resume, publicUrl: () => publicUrl, apiAddress: () => apiAddress(dir), telemetry: t, audit: auditLog, passkeys: passkeyStore, passkeyDomains: () => passkeyDomains(dir), limits, update },
     secretRoutes(secrets, host.command, join(root, 'packs'), controlDeviceId),
-    consoleApi.routes,
+    [...consoleApi.routes, ...pulls.routes],
     viewers.ownerRoutes(host.command),
   ), ...frames.routes, ...rendererRoutes()], { telemetry: t, name: 'api' })
   const pages = pageStore(join(root, 'packs'))
@@ -449,6 +451,7 @@ export async function startServer(o: ServerOptions) {
     auditLog.close()
   }
   const stopTimers = () => {
+    pulls.close()
     clearInterval(wake)
     clearInterval(backupTimer)
     clearInterval(updateTimer)

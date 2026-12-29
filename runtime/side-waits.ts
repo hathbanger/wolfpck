@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { failedCheck } from './apps/pr-observation.ts'
 import { pendingCheck } from './apps/required-checks.ts'
+import { latestVerdict } from './review-verdicts.ts'
 import type { Pack } from './store.ts'
 import { KitError, type Row } from './toolkit/contracts.ts'
 import { pullChanges, type PullChange } from './toolkit/side-tool-input.ts'
@@ -43,7 +44,7 @@ const finished = ['completed', 'cancelled', 'failed', 'blocked', 'interrupted']
 
 function pull(p: Pack, scope: WaitScope, watch: string) {
   return p.rows(
-    `select w.status,coalesce(l.snapshot,w.snapshot) snapshot from github_watches w
+    `select w.url,w.status,coalesce(l.snapshot,w.snapshot) snapshot from github_watches w
       left join watch_live l on l.watch=w.id and l.generation=w.generation and l.observed>w.checked
       where w.id=? and (w.member=? and w.thread in (?,?)
         or exists(select 1 from watch_subscribers s where s.watch=w.id and s.thread in (?,?)))`,
@@ -61,7 +62,9 @@ const others = (note: Row | null | undefined) => (note && !note.mine && !note.em
 const running = (s: Row) =>
   pendingCheck(String(s.ci ?? '')) || (s.checks ?? []).some((check: Row) => pendingCheck(check.state))
 
-function pullFacts(s: Row): PullFacts {
+// Teammates review from the owner's account, so GitHub shows their reviews as this account's own. Their saved verdict tells.
+function pullFacts(p: Pack, scope: WaitScope, url: string, s: Row): PullFacts {
+  const verdict = latestVerdict(p, url, scope.member)
   // Checks count once they have all finished. Until then a rerun looks the same as the result before it.
   // A rerun gets a new job, so the same failure from another run is another result.
   const runs = (s.checks ?? []).flatMap((check: Row) =>
@@ -69,7 +72,7 @@ function pullFacts(s: Row): PullFacts {
   )
   return {
     checks: running(s) ? '' : JSON.stringify([s.head, s.ci, [...(s.failed ?? [])].sort(), runs.sort()]),
-    review: JSON.stringify([s.review ?? '', others(s.latestReview)]),
+    review: JSON.stringify([s.review ?? '', others(s.latestReview), ...(verdict ? [verdict.review] : [])]),
     comment: JSON.stringify([others(s.latestComment), others(s.latestInline)]),
     head: String(s.head ?? ''),
     target: JSON.stringify([s.baseBranch ?? '', s.baseTip ?? '', s.mergeable === 'CONFLICTING']),
@@ -115,7 +118,7 @@ export function armConditions(p: Pack, scope: WaitScope, wanted: WaitCondition[]
       const snapshot = watch && JSON.parse(watch.snapshot)
       if (watch?.status !== 'watching' || snapshot.kind !== 'pull_request')
         throw new KitError('failed', 'This chat has no active github.watch with that ID on a pull request.')
-      return { ...condition, facts: pullFacts(snapshot), signal: lastSignal(p, condition.watch) }
+      return { ...condition, facts: pullFacts(p, scope, watch.url, snapshot), signal: lastSignal(p, condition.watch) }
     }
     if (condition.on === 'job') {
       const state = jobState(p, scope, condition.task)
@@ -143,7 +146,7 @@ function met(p: Pack, scope: WaitScope, armed: ArmedCondition, now: number): Wok
       ? { on: 'message' }
       : undefined
   const watch = pull(p, scope, armed.watch)
-  const facts = watch && pullFacts(JSON.parse(watch.snapshot))
+  const facts = watch && pullFacts(p, scope, watch.url, JSON.parse(watch.snapshot))
   const changed = facts
     ? armed.changes.filter(
         (change) =>
@@ -181,7 +184,11 @@ export function progressMark(p: Pack, scope: WaitScope, armed: ArmedCondition[])
     const watch = condition.on === 'pull_request' && pull(p, scope, condition.watch)
     if (!watch) return []
     const snapshot = JSON.parse(watch.snapshot)
-    const { target: _, ...facts } = pullFacts({ ...snapshot, checks: [], ...(running(snapshot) && { ci: 'PENDING' }) })
+    const { target: _, ...facts } = pullFacts(p, scope, watch.url, {
+      ...snapshot,
+      checks: [],
+      ...(running(snapshot) && { ci: 'PENDING' }),
+    })
     return [[condition.watch, facts, snapshot.mergeable === 'CONFLICTING', snapshot.baseBranch ?? '']]
   })
   // Its own writes count only where no pull request shows their effect.
@@ -199,6 +206,7 @@ export function describePull(p: Pack, scope: WaitScope, watch: string) {
   const saved = pull(p, scope, watch)
   if (!saved) return []
   const s = JSON.parse(saved.snapshot)
+  const verdict = latestVerdict(p, saved.url, scope.member)
   return [
     {
       watch,
@@ -208,6 +216,9 @@ export function describePull(p: Pack, scope: WaitScope, watch: string) {
       checks: s.ci,
       failed: s.failed ?? [],
       review: s.review,
+      ...(verdict && {
+        teammateReview: { by: verdict.reviewer, verdict: verdict.verdict, head: verdict.head, link: verdict.link },
+      }),
       openThreads: s.threads,
       mergeable: s.mergeable,
     },

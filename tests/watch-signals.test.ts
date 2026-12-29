@@ -7,7 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { Pack } from '../runtime/store.ts'
 import { ownerPrincipal, type invoke } from '../runtime/toolkit/host.ts'
 import { manageWatches, dispatchWatch, runWatchCheck, recoverWatches } from '../runtime/github-watches.ts'
-import { routeGithubSignal, watchWakeReport } from '../runtime/watch-signals.ts'
+import { setCare } from '../runtime/apps/watch-care.ts'
+import { listenTargets, routeGithubSignal, wakeFromEvent, watchWakeReport } from '../runtime/watch-signals.ts'
 
 const minute = 60_000
 const far = () => Date.now() + 60 * minute
@@ -184,4 +185,46 @@ test('wake routing reports latency, duplicates and GitHub reads for a multi-PR f
   assert.ok(report.medianWakeToResultMs! < 5_000)
   assert.ok(pollingLatency >= 14 * minute, 'periodic polling alone would wait for the next interval')
   assert.equal(f.state.p.one("select count(*) n from watch_signals where outcome='wake' and task is null").n, 0)
+})
+
+test('an event from GitHub only makes the watch due, and many before a check need one', async t => {
+  const f = fixture(t)
+  const watch = await f.start(41)
+  await f.poll(watch)
+  f.defer(watch)
+  const { p } = f.state
+  const url = 'https://github.com/org/repo/pull/41'
+  const before = p.one('select snapshot from github_watches where id=?', watch).snapshot
+  assert.deepEqual(wakeFromEvent(p, 'https://github.com/org/repo/pull/99', 'e0'), [])
+  assert.deepEqual(wakeFromEvent(p, url, 'e1'), ['wake'])
+  assert.equal(f.due(watch), true)
+  assert.equal(p.one('select snapshot from github_watches where id=?', watch).snapshot, before, 'the event itself says nothing')
+  assert.deepEqual(wakeFromEvent(p, url, 'e2'), ['ignored'], 'the check to come covers it')
+  const task = dispatchWatch(p)!
+  // This one may be newer than what the running check read.
+  await f.run(task, () => assert.deepEqual(wakeFromEvent(p, url, 'e3'), ['wake']))
+  assert.equal(f.due(watch), true)
+  await f.poll(watch)
+  f.defer(watch)
+  assert.deepEqual(wakeFromEvent(p, url, 'e3'), ['duplicate'])
+  assert.equal(f.due(watch), false)
+  for (let i = 0; i < 30; i++) {
+    wakeFromEvent(p, url, 'many' + i)
+    p.run("update watch_signals set task=? where watch=? and task is null", task, watch)
+  }
+  assert.equal(p.one("select count(*) n from watch_signals where watch=? and reason='event'", watch).n, 20, 'an hour has a limit')
+})
+
+test('only open pull requests under repair in the named repositories are listened to', async t => {
+  const f = fixture(t)
+  const { p } = f.state
+  const [a, b] = [await f.start(41), await f.start(42)]
+  assert.deepEqual(listenTargets(p, ['org/repo']), [])
+  for (const id of [a, b]) setCare(p, p.one('select * from github_watches where id=?', id), { kind: 'pull_request', state: 'OPEN' }, true)
+  assert.deepEqual(listenTargets(p, ['org/repo']), ['https://github.com/org/repo/pull/42', 'https://github.com/org/repo/pull/41'])
+  assert.deepEqual(listenTargets(p, ['org/other']), [])
+  p.run("update github_watches set status='paused' where id=?", b)
+  assert.deepEqual(listenTargets(p, ['org/repo']), ['https://github.com/org/repo/pull/41'])
+  p.run('update pack set paused=1')
+  assert.deepEqual(listenTargets(p, ['org/repo']), [])
 })

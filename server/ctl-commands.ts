@@ -44,6 +44,8 @@ const help = `wolfpackctl: operate a running wolfpackd
                       --idle-days, every other device unused for that many days.
   role <id> <role>    Change a paired device's role.
   remote [on|off]     Show or set whether proxied (remote) requests reach the API. Off by default.
+  pr-listener [on <owner/repo>... | off]
+                      Preview: check a pull request as soon as GitHub reports a change. Off by default.
   lockdown [on|off]   Show or set lockdown: only the desktop control credential works, and paired devices' streams close.
   audit [--verify]    Print recent audit entries, or check the hash chain.
   invite <name> [--focus <role>]... [--minutes <n>] [--background <text>]
@@ -231,6 +233,7 @@ const jsonCommands = new Set([
   'role',
   'remote',
   'lockdown',
+  'pr-listener',
   'audit',
   'review-proof',
   'deploy',
@@ -496,13 +499,14 @@ try {
         version: health.version,
         runtime: health.runtime,
         uptime: health.uptime,
+        ...(health.prListener && { prListener: health.prListener }),
         pid: info.pid,
         api,
         interviews: info.publicUrl,
         root: info.root,
         backup,
       },
-      `wolfpackd ${health.version} ${health.ok ? 'running' : 'up, runtime ' + health.runtime} (pid ${info.pid}, up ${health.uptime}s)\n  api        ${api}\n  interviews ${info.publicUrl}\n  root       ${info.root}\n  backup     ${backupLine}`,
+      `wolfpackd ${health.version} ${health.ok ? 'running' : 'up, runtime ' + health.runtime} (pid ${info.pid}, up ${health.uptime}s)\n  api        ${api}\n  interviews ${info.publicUrl}\n  root       ${info.root}\n  backup     ${backupLine}${health.prListener ? `\n  github     ${(await import('./pr-listener.ts')).listenerLine(health.prListener)}` : ''}`,
     )
     if (!health.ok) process.exitCode = 4
   } else if (command === 'perf') {
@@ -743,6 +747,9 @@ try {
         ? await call('GET', '/v1/access')
         : await call('POST', '/v1/access', { [command]: value === 'on' })
     output(access, `remote ${access.remote ? 'on' : 'off'}, lockdown ${access.lockdown ? 'on' : 'off'}`)
+  } else if (command === 'pr-listener') {
+    const { runPrListenerCommand } = await import('./pr-listener.ts')
+    await runPrListenerCommand(call, rest, values)
   } else if (command === 'audit') {
     const { entries, head, verified } = await call('GET', '/v1/audit?after=0&limit=1000')
     if (values.verify)
