@@ -5,6 +5,7 @@ import { resolveReviewThread } from './review-thread.ts'
 import { githubAuthor } from './github-author.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { githubItemLink } from './evidence-url.ts'
+import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import type { Pack } from '../store.ts'
 import { z } from 'zod'
 import { catalog, deny, KitError, scrub, type Principal, type Row } from './contracts.ts'
@@ -159,14 +160,12 @@ async function coversPull(api: (path: string) => Promise<any>, number: number, r
     throw new KitError('conflict', 'That merged pull request does not cover every file this one changes. Leave this one open and say what is left.')
 }
 
-const diffToken = (url: string) => 'review-diff/' + url
-const lastDiffHead = (p: Pack, c: Principal, url: string) =>
-  p.rows('select result from kit_receipts where member is ? and session is ? and root is ? and token=?',
-    c.member, c.session, c.root, diffToken(url))[0]?.result as string | undefined
-function rememberDiffHead(p: Pack, c: Principal, url: string, head: string) {
-  if (!c.member || !c.session || !c.root) return
-  p.run(`insert into kit_receipts values(?,?,?,?,?,'review-diff',?)
-    on conflict(member,session,root,token) do update set result=excluded.result`, c.member, c.session, c.root, diffToken(url), head, head)
+const diffSubject = (url: string) => 'diff/' + url
+async function diffAt(api: Api, base: string, head: string) {
+  const { files } = await api('compare/' + base + '...' + head)
+  if (!Array.isArray(files)) throw new KitError('failed','GitHub did not return the diff of the revision this read began on.')
+  if (files.length >= 300) throw new KitError('stale','The PR head changed, and GitHub does not serve a diff this large at an earlier commit. Read the first diff page again.')
+  return files as Row[]
 }
 
 export function checkIssueUpdateScope(p: Pack,c: Principal,a: Row) {
@@ -191,10 +190,10 @@ export function checkIssueUpdateScope(p: Pack,c: Principal,a: Row) {
         (grant.diff_page!==(a.page ?? 1) || grant.diff_offset!==(a.offset ?? 0)))
       throw new KitError('stale','Use the returned diff cursor, or restart at page 1 and offset 0.')
   }
-  // The host knows which commit this job is paging through. The read below still refuses if the PR moved.
+  // The host knows which commit this job is paging through.
   if (action==='diff' && !assignment && !managed && ((a.page ?? 1)!==1 || (a.offset ?? 0)!==0) && !a.revision && link)
-    a.revision = lastDiffHead(p,c,link.url)
-  if (action==='diff' && ((a.page ?? 1)!==1 || (a.offset ?? 0)!==0) && !a.revision)
+    a.revision = pinnedRevision(p,c,diffSubject(link.url))
+  if (action==='diff' && (assignment || managed) && ((a.page ?? 1)!==1 || (a.offset ?? 0)!==0) && !a.revision)
     throw new KitError('failed','Use the revision returned by the first diff page together with nextPage and nextOffset.')
   if (['comment','review','line_comment'].includes(action) && !a.body?.trim())
     throw new KitError('failed','Supply the evidence or update to post as a comment.')
@@ -242,6 +241,13 @@ export async function updateIssue(
     )
   const root = 'https://github.com/' + repo
   const api = await connect(repo, signal)
+  const watched = githubItemLink(c.care?.url)?.repo
+  // A watch posts to its own repository, so what it reads elsewhere must not be more private than that.
+  if (watched && watched !== repo.toLowerCase()) {
+    const [there, here] = await Promise.all([api(''), connect(watched, signal).then(own => own(''))])
+    if (there.private !== false && here.private !== true)
+      throw new KitError('denied','That repository is private and this watch works in a public one.','context')
+  }
   const check = async () => {
     if (useHomebase && (await repository(p, c, a, signal, resources)) !== repo)
       throw new KitError(
@@ -397,9 +403,9 @@ export async function updateIssue(
       if (pr.html_url?.toLowerCase() !== item.url || !/^[a-f0-9]{40}$/.test(pr.head?.sha) ||
           !/^[a-f0-9]{40}$/.test(pr.base?.sha) || !Number.isSafeInteger(pr.changed_files)) deny()
       const start = page === 1 && offset === 0
-      if (!start && !a.revision)
-        throw new KitError('failed','Use the revision returned by the first diff page together with nextPage and nextOffset.')
-      if ((a.revision && pr.head.sha !== a.revision) || ((assignment || managed) && pr.state !== 'open'))
+      const exact = assignment || managed || slackDiff
+      let head: string = exact ? pr.head.sha : a.revision ?? pr.head.sha
+      if ((exact && a.revision && pr.head.sha !== a.revision) || ((assignment || managed) && pr.state !== 'open'))
         throw new KitError('stale','The PR head changed. Read the first diff page for the current revision.')
       if (pr.changed_files > 3000) throw new KitError('limited','GitHub limits the files API to 3,000 files. The complete diff is unavailable here.')
       if (grant && !start && (grant.diff_page !== page || grant.diff_offset !== offset || grant.base !== pr.base.sha))
@@ -409,27 +415,36 @@ export async function updateIssue(
         if (!previous || previous.head!==pr.head.sha || previous.base!==pr.base.sha || previous.page!==page || previous.offset!==offset)
           throw new KitError('stale','Use the returned diff cursor, or restart at page 1 and offset 0.')
       }
-      const files = await api(pull+'/files?per_page=10&page='+page)
-      if (!Array.isArray(files) || (!files.length && pr.changed_files)) throw new KitError('failed','GitHub did not return the requested diff page.')
+      let count: number = pr.changed_files
+      let files = head === pr.head.sha ? await api(pull+'/files?per_page=10&page='+page) : undefined
+      const fresh = await api(pull)
+      if (!exact && (!files || fresh.head?.sha !== head)) {
+        const all = await diffAt(api,pr.base.sha,head)
+        count = all.length
+        files = all.slice((page-1)*10,page*10)
+      }
+      if (!Array.isArray(files) || (!files.length && count && page <= Math.ceil(count/10))) throw new KitError('failed','GitHub did not return the requested diff page.')
       const text = scrub(files.map((file:Row) => JSON.stringify({
         path:file.filename, previousPath:file.previous_filename, status:file.status, additions:file.additions, deletions:file.deletions,
         patch:file.patch ?? 'GitHub supplied no textual patch for this file.',
       })).join('\n'))
-      if (offset > text.length) throw new KitError('failed','The diff offset exceeds this page.')
       const end = Math.min(offset+12000,text.length)
-      const nextPage = end<text.length ? page : page*10<pr.changed_files ? page+1 : 0
+      const nextPage = end<text.length ? page : page*10<count ? page+1 : 0
       const nextOffset = end<text.length ? end : 0
-      const fresh = await api(pull)
       await check()
-      if (fresh.head?.sha !== pr.head.sha || fresh.base?.sha !== pr.base.sha)
+      if (exact && (fresh.head?.sha !== pr.head.sha || fresh.base?.sha !== pr.base.sha))
         throw new KitError('stale','The PR changed during the diff read. Refresh before reviewing.')
-      if (start) rememberDiffHead(p, c, item.url, pr.head.sha)
+      if (start) pinRevision(p,c,diffSubject(item.url),head)
+      const notes = [
+        fresh.head?.sha !== head && movedSince('The pull request',head,String(fresh.head?.sha)),
+        (offset > text.length || page > Math.max(1,Math.ceil(count/10))) && 'Nothing is left here: this page of the diff has '+text.length+' characters.',
+      ].filter(Boolean)
       if (grant) p.run('update consultation_pr_reviews set base=?,diff_page=?,diff_offset=? where child=?',
         pr.base.sha,nextPage,nextOffset,grant.child)
       if (slackDiff) p.run(`insert into kit_receipts values(?,?,?,?,?,'slack-review-diff',?)
         on conflict(member,session,root,token) do update set result=excluded.result`,
         ...slackDiff,pr.head.sha,JSON.stringify({head:pr.head.sha,base:pr.base.sha,page:nextPage,offset:nextOffset}))
-      return {...result, revision:pr.head.sha, baseBranch:pr.base.ref, text:text.slice(offset,end), ...(nextPage && {nextPage,nextOffset})}
+      return {...result, revision:head, baseBranch:pr.base.ref, text:[...notes,text.slice(offset,end)].filter(Boolean).join('\n'), ...(nextPage && {nextPage,nextOffset})}
     }
     if (action === 'inspect') {
       let revision: string | undefined

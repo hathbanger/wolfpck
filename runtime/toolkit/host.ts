@@ -49,7 +49,8 @@ import { stopChatRoutine } from '../chat-routines.ts'
 import { assignedReviewInput,checkIssueUpdateScope } from './issue-update.ts'
 import { assignmentOptions, buildIssueActions, watchIssueActions, reviewActions, repairActions } from './assignment-options.ts'
 import { checkHandoffHomebase, homebaseUnavailable, scopedDescription } from './assignment-limits.ts'
-import { checkProjectDirectoryScope,projectDirectory,type RepositoryProvider } from './github-repository.ts'
+import { checkProjectDirectoryScope,projectDirectory,unreadableSettings,type RepositoryProvider } from './github-repository.ts'
+import { reviewOnlyWatch } from '../apps/watch-review-ready.ts'
 import { commandSetupError } from './computer.ts'
 import { describeInputError } from './input-errors.ts'
 import { packSecondContacts } from '../command-center-home.ts'
@@ -377,6 +378,13 @@ export function agentPrincipal(
     task.id,
   )
   const care = p.rows('select j.watch,j.task,w.url from watch_care_jobs j join tasks t on t.id=j.task join github_watches w on w.id=j.watch where t.root=?',c.root)[0] as Principal['care']
+  if (care) Object.assign(care,{
+    repositories: p.rows(`select distinct lower(w.repository) repository from github_watches w where w.member=?
+      and not exists(select 1 from json_each(w.resources) source where source.value not in (select id from kit_sources)
+        or source.value in (select resource from kit_denials where member=w.member))`,c.owner).map(row => row.repository),
+    unreadable: unreadableSettings(p,care.watch),
+    reviewOnly: reviewOnlyWatch(p,care.watch),
+  })
   const issueBuild = activeIssueBuild(p,c.id)
   const buildLead = buildLeadFor(p,c.owner,issueBuild)
   const batchReview=p.rows(`select r.head,w.url from issue_batch_reviews r join github_watches w on w.id=r.watch where r.task=?`,c.id)[0] as Principal['batchReview']
@@ -1132,11 +1140,12 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
   }
   if (c.care) {
     const pr = githubItemLink(c.care.url)!
-    // A watch may read any item in its repository. Writes stay on its own pull request.
+    // A watch may read any item in the repositories its agent watches. Writes stay on its own pull request.
+    const readable = (repo?: string) => !!repo && (repo === pr.repo || !!c.care!.repositories?.includes(repo))
     const action = a.action ?? 'inspect'
     const read = t === 'github.issue_update' && ['inspect','diff'].includes(action) || t === 'github.pull_request' && action === 'inspect'
     if (t === 'github.issues') {
-      a.number ??= pr.number
+      if (!a.author && !a.kind && !a.label && !a.triage && !a.cursor) a.number ??= pr.number
       a.expectedRepository = pr.repo
     }
     // Delegated work on another item would write to it through a teammate.
@@ -1144,12 +1153,14 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
       .some(item => item && githubItemLink(item)?.url !== pr.url)))
       throw new KitError('denied','Hand off work only for the pull request assigned to this watch.','context')
     if (['github.pull_request','github.issue_update','github.watch'].includes(t)) {
-      if (read) a.target ??= c.care.url
+      // Naming a base reads that branch of the repository instead of the pull request.
+      const branch = read && t === 'github.pull_request' && !!a.base && !a.target
+      if (read && !branch) a.target ??= c.care.url
       const short = read && t === 'github.pull_request' && /^#([1-9]\d{0,8})$/.exec(String(a.target).trim())?.[1]
       if (short) a.target = 'https://github.com/'+pr.repo+'/pull/'+short
       const target = githubItemLink(a.target)
       const listAssignment = t === 'github.watch' && a.action === 'list'
-      if (read ? target?.repo !== pr.repo : !listAssignment && target?.url !== pr.url)
+      if (read ? !branch && !(t === 'github.issue_update' ? readable(target?.repo) : target?.repo === pr.repo) : !listAssignment && target?.url !== pr.url)
         throw new KitError('denied',read ? 'Read issues and pull requests in the watched repository, using their full URL.' : 'Use the exact pull request assigned to this watch.','context')
       if (t === 'github.watch' && !['list','report','rerun_failed'].includes(a.action)) throw new KitError('denied','List, report or retry a verified failed run on the assigned watch.','context')
       if (t === 'github.pull_request' && !repairActions.includes(a.action ?? 'inspect')) throw new KitError('denied','Inspect, check or update the assigned pull request.','context')

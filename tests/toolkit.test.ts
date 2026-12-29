@@ -3563,8 +3563,10 @@ test('a named specialist reads the assigned PR diff and returns one verified Git
     const ordinary = (args: Row, root = ownerPrincipal(p,a).root) => updateIssue(p, {...ownerPrincipal(p,a),root}, {target,...args}, new AbortController().signal,
       new Set(), () => {}, async () => async route => {
         if (route === 'pulls/17') return {...pr,base:{...pr.base,ref:'dev'}}
+        const files = [{filename:'package.json',status:'modified',additions:1,deletions:1,patch:'updated dependency '.repeat(950)}]
+        if (route === 'compare/'+'b'.repeat(40)+'...'+revision) return {files}
         assert.equal(route,'pulls/17/files?per_page=10&page=1')
-        return [{filename:'package.json',status:'modified',additions:1,deletions:1,patch:'updated dependency '.repeat(950)}]
+        return files
       })
     const unpinned = await ordinary({action:'diff'})
     assert.equal(unpinned.revision,revision)
@@ -3572,14 +3574,16 @@ test('a named specialist reads the assigned PR diff and returns one verified Git
     assert.equal(unpinned.nextPage,1)
     assert.ok(unpinned.nextOffset)
     const continuation = {action:'diff',page:unpinned.nextPage,offset:unpinned.nextOffset}
-    // The job that read page 1 need not repeat the commit. Another job must, and a moved PR is still refused.
+    // A read stays on the commit it began with, and says when the PR has moved.
     assert.match((await ordinary(continuation)).text!,/dependency/)
-    await assert.rejects(ordinary(continuation,'another job'), /revision returned by the first diff page/)
+    assert.equal((await ordinary(continuation,'another job')).revision, revision)
     pr.head.sha = 'd'.repeat(40)
-    await assert.rejects(ordinary(continuation), /head changed/)
+    const moved = await ordinary(continuation)
+    assert.equal(moved.revision, revision)
+    assert.match(moved.text!, new RegExp('is now at '+pr.head.sha+'[^]*dependency'))
+    assert.match((await ordinary({...continuation,page:4})).text!, /Nothing is left here/)
     pr.head.sha = revision
     assert.match((await ordinary({...continuation,revision})).text!,/dependency/)
-    await assert.rejects(ordinary({action:'diff',revision:'c'.repeat(40)}), /head changed/)
     const note = {action:'review',body:'Reviewed the documented recovery path.'}
     await assert.rejects(call({...note,action:'comment'}), /assigned PR/)
     await assert.rejects(call({...note,target:other}), /assigned PR/)

@@ -6,7 +6,10 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { managedHomebase, resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
 import { Pack } from '../runtime/store.ts'
-import { agentPrincipal, checkHostAction, invoke, ownerPrincipal } from '../runtime/toolkit/host.ts'
+import type { z } from 'zod'
+import { catalog } from '../runtime/toolkit/contracts.ts'
+import { agentPrincipal, checkHostAction, invoke, ownerPrincipal, toolPresentation } from '../runtime/toolkit/host.ts'
+import { observeCare } from '../runtime/apps/watch-care.ts'
 import { updateIssue } from '../runtime/toolkit/issue-update.ts'
 import { rememberReviewTarget } from '../runtime/pr-review-handoff.ts'
 import { nativeToolReply } from '../runtime/toolkit/native-wire.ts'
@@ -113,16 +116,20 @@ test('assigned care host and native agent receive bounded failed Console evidenc
   assert.doesNotMatch(raw,/fixture_password|fixture_cookie|DO NOT RETURN|SHORT_FIXTURE|\*\*\*|private\.example|setup-only|ambiguous\.example|cleanup-only/)
 })
 
-test('wrong head, wrong repository and unrelated same-head job never fetch a log', async t => {
+test('a job reads on its own commit, says when the pull request moved, and never crosses repositories', async t => {
   const {read,state} = fixture(t)
-  assert.equal((await read({revision:'b'.repeat(40)})).outcome,'stale')
-  assert.equal((await read({job:job.id+1})).outcome,'denied')
-  state.jobUrl = url.replace(repo,'different/repo')
-  assert.equal((await read()).outcome,'stale')
-  state.jobUrl = url
+  const text = (result: Awaited<ReturnType<typeof read>>) => (result.data as {text:string | null; revision:string})
+  const named = await read({revision:'b'.repeat(40)})
+  assert.equal(named.outcome,'ok',named.summary)
+  assert.equal(text(named).revision,head)
+  assert.match(text(named).text!,new RegExp('ran on '+head+', not on '+'b'.repeat(40)))
+  assert.equal(text(await read({revision:undefined})).text,null)
   state.prHead = 'c'.repeat(40)
-  assert.equal((await read()).outcome,'stale')
-  assert.equal(state.logs,0)
+  assert.match(text(await read()).text!,/assigned pull request is now at c{40}/)
+  state.jobUrl = url.replace(repo,'different/repo')
+  const logs = state.logs
+  assert.equal((await read()).outcome,'failed')
+  assert.equal(state.logs,logs)
 })
 
 test('real-stack Console TAP failures deliver the case and bounded network evidence', async t => {
@@ -148,7 +155,7 @@ test('real-stack Console TAP failures deliver the case and bounded network evide
   assert.doesNotMatch(raw,/fixture_password|private\.example|unrelated\.example|outside\.example|failed\.png/)
 })
 
-test('unassigned reads keep annotations without excerpts; unavailable, changed and revoked reads fail closed', async t => {
+test('unassigned reads keep annotations without excerpts; an unavailable log says so and a revoked read fails closed', async t => {
   const {p,member,read,state} = fixture(t)
   const ordinary = await read({},ownerPrincipal(p,member))
   assert.equal(ordinary.outcome,'ok',ordinary.summary)
@@ -162,8 +169,8 @@ test('unassigned reads keep annotations without excerpts; unavailable, changed a
   state.logError = false
   state.advanceOnRead = true
   const changed = await read()
-  assert.equal(changed.outcome,'stale',changed.summary)
-  assert.equal(changed.data,null)
+  assert.equal(changed.outcome,'ok',changed.summary)
+  assert.match(JSON.stringify(changed.data),/is now at c{40}/)
   state.advanceOnRead = false
   state.prHead = head
   state.revokeOnRead = true
@@ -187,6 +194,13 @@ test('a watch reads its repository and defaults to its pull request only for rea
   assert.equal(run('github.pull_request',{}).target,target)
   assert.equal(run('github.issues',{number:9}).number,9)
   assert.deepEqual(run('github.issues',{expectedRepository:'different/repo'}),{number:42,expectedRepository:repo})
+  assert.deepEqual(run('github.issues',{author:'octocat'}),{author:'octocat',expectedRepository:repo})
+  assert.deepEqual(run('github.pull_request',{action:'inspect',base:'main'}),{action:'inspect',base:'main'})
+  for (const action of ['check','update','open']) assert.throws(() => run('github.pull_request',{action,base:'main'}),{outcome:'denied'})
+  const wider = {...c,care:{...c.care!,repositories:[repo,'different/repo']}}
+  checkHostAction(wider,'github.issue_update',{action:'inspect',target:foreign})
+  for (const action of ['comment','resolve_thread']) assert.throws(() => checkHostAction(wider,'github.issue_update',{action,target:foreign}),{outcome:'denied'})
+  for (const action of ['inspect','check','update']) assert.throws(() => checkHostAction(wider,'github.pull_request',{action,target:foreign}),{outcome:'denied'})
   const writes = [
     ...['comment','resolve_thread','review','line_comment','close','edit_pr_description','retire_draft','unknown'].map(action => ['github.issue_update',action] as const),
     ...['check','update','open','unknown'].map(action => ['github.pull_request',action] as const),
@@ -227,7 +241,7 @@ test('another pull request can be inspected and diffed without gaining review ha
   assert.deepEqual(remembered(),[target])
 })
 
-test('any recorded check at the current head is readable; a passing job returns its steps', async t => {
+test('a passing job returns its steps', async t => {
   for (const state of ['SUCCESS','SKIPPED','IN_PROGRESS']) {
     const f = fixture(t)
     f.p.run('update github_watches set snapshot=? where id=?',JSON.stringify({head,providerId:'PR_fixture',checks:[{url,state}]}),f.watch)
@@ -240,15 +254,11 @@ test('any recorded check at the current head is readable; a passing job returns 
       assert.deepEqual(data.items[0],{step:3,name:'Set up browser',conclusion:'success'})
       assert.match(data.text,/No failed step/)
       assert.equal(f.state.logs,0)
-      assert.equal((await f.read({job:job.id+1})).outcome,'denied')
-      assert.equal((await f.read({revision:'b'.repeat(40)})).outcome,'stale')
-      f.state.prHead = 'c'.repeat(40)
-      assert.equal((await f.read()).outcome,'stale')
     } finally { job.steps[1]!.conclusion = saved }
   }
 })
 
-test('an agent reads any finished job log with secrets removed, and watchers and guests cannot', async (t) => {
+test('an agent reads any finished job log with secrets removed, a watch included, and guests cannot', async (t) => {
   const { read, state, c } = fixture(t)
   const reader = { ...c, care: undefined }
   const jwt = [{ alg: 'none' }, { sub: 'fixture' }, 'signature'].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.')
@@ -277,9 +287,70 @@ test('an agent reads any finished job log with secrets removed, and watchers and
   assert.equal(last.next, null)
   assert.equal(((await log({ find: 'fixture-fly' })).data as { text: string }).text, '')
 
-  const reads = state.logs
-  assert.equal((await log({}, c)).outcome, 'denied')
+  const reads = state.logs + 2
+  state.prHead = 'c'.repeat(40)
+  const watched = (await log({}, c)).data as { text: string; items: { moved?: string }[] }
+  assert.match(watched.text, /307: deployed$/)
+  assert.doesNotMatch(watched.text, /fixture-|eyJ/)
+  assert.match(watched.items[0]!.moved!, /is now at c{40}/)
+  state.revokeOnRead = true
+  const revoked = await log({}, c)
+  assert.equal(revoked.outcome, 'denied')
+  assert.equal(revoked.data, null)
   assert.notEqual((await log({}, { ...reader, externalConversation: true })).outcome, 'ok')
   assert.notEqual((await log({}, { ...reader, telegramGuestLevel: 'read' as never })).outcome, 'ok')
   assert.equal(state.logs, reads)
+})
+
+test('a watch reads another watched repository unless that is more private than its own', async t => {
+  const {p,c} = fixture(t)
+  const care = {...c,care:{...c.care!,repositories:[repo,'different/repo']}}
+  const hidden: Record<string,boolean> = {[repo]:false,'different/repo':true}
+  const read = () => updateIssue(p,care,{action:'inspect',target:foreign},new AbortController().signal,new Set(),() => {},
+    async (name) => async (route: string) => route === '' ? {private:hidden[name]} :
+      {number:42,title:'Elsewhere',body:'',state:'open',html_url:foreign,updated_at:'2026-12-23T00:00:00Z',comments:0,head:{sha:head},base:{sha:head,ref:'main'},user:{login:'x',type:'User'}})
+  await assert.rejects(read(),{outcome:'denied'})
+  hidden['different/repo'] = false
+  assert.match((await read()).text!,/Elsewhere/)
+  hidden['different/repo'] = hidden[repo] = true
+  assert.match((await read()).text!,/Elsewhere/)
+})
+
+test('a watch is offered only what it may do, and a refused settings read is not offered again', async t => {
+  const {p,c,read,watch} = fixture(t)
+  const offer = (id: string, principal = c) => {
+    const tool = toolPresentation(principal,id,catalog[id as keyof typeof catalog])
+    const shape = (tool.input as z.ZodObject).shape as Record<string,any>
+    const action = shape.action
+    return {fields:Object.keys(shape),actions:(action.unwrap?.() ?? action).options as string[]}
+  }
+  assert.deepEqual(offer('github.watch').actions,['list','report'])
+  assert.deepEqual(offer('github.watch',{...c,care:{...c.care!,reviewOnly:true}}).actions,['list','report','rerun_failed'])
+  assert.deepEqual(offer('github.issue_update').actions,['inspect','diff','comment','resolve_thread'])
+  assert.deepEqual(offer('github.pull_request').actions,['inspect','check','update'])
+  for (const field of ['hostedFixtureFallback','draftRevision','desktopProof']) assert(!offer('github.pull_request').fields.includes(field))
+  for (const id of ['github.watch','github.issue_update','github.pull_request'])
+    for (const action of offer(id).actions) checkHostAction(c,id as 'github.watch',{action,target})
+  assert(offer('github.repository').actions.includes('permissions'))
+  p.run("insert into watch_facts(watch,reason,subject,head,state,at) values(?,'unreadable','permissions','','denied',?)",watch,Date.now())
+  const run = p.one('select id from segments').id
+  const later = agentPrincipal(p,p.one('select * from tasks'),run)
+  assert(!offer('github.repository',later).actions.includes('permissions'))
+  assert(offer('github.repository',later).actions.includes('job_log'))
+  p.run('update watch_facts set at=1')
+  assert(offer('github.repository',agentPrincipal(p,p.one('select * from tasks'),run)).actions.includes('permissions'))
+  assert.equal((await read()).outcome,'ok')
+})
+
+test('a care job is told which repository holds a required workflow that is not in its own', t => {
+  const {p,watch} = fixture(t)
+  p.run("update tasks set state='completed'")
+  p.run('update watch_care set task=null')
+  const row = p.one('select * from github_watches where id=?',watch)
+  const path = '.github/workflows/policy.yml'
+  const task = observeCare(p,row,{...JSON.parse(row.snapshot),state:'OPEN',baseBranch:'main',threads:0,checks:[],
+    requiredChecks:{head,base:'main',checkedAt:0,complete:true,checks:[],workflows:[{path,source:7,repository:'example/policies',ref:'main',state:'FAILURE'}]}})
+  const {input} = p.one('select input from tasks where id=?',task!)
+  assert.ok(input.includes(JSON.stringify({name:path,state:'FAILURE',workflow:true,definedIn:'example/policies'})))
+  assert.match(input,/workflow file is in that repository/)
 })

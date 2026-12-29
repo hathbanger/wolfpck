@@ -54,8 +54,8 @@ function repository(files: Record<string, string>, links: string[] = []) {
     assert(Object.hasOwn(objects, route), 'unrecognized Git object ' + route)
     return objects[route]
   }
-  const read = (path: string, offset = 0, revision = head, pinned?: string) =>
-    inspectPath(api, revision, path, offset, new AbortController().signal, undefined, pinned)
+  const read = (path: string, offset = 0, revision = head) =>
+    inspectPath(api, revision, path, offset, new AbortController().signal)
   return { api, read, fetched }
 }
 
@@ -159,7 +159,7 @@ test('writes to every newly readable path are refused as before', () => {
   assert.equal(editablePath('.changeset/brave-wolves-run.md'), '.changeset/brave-wolves-run.md')
 })
 
-test('a 1.5 MB file pages through every byte once, only at one commit', async () => {
+test('a 1.5 MB file pages through every byte once', async () => {
   const lines: string[] = []
   for (let n = 0, size = 0; size < 1.5 * 1024 * 1024; n++) {
     const line = 'line ' + n + (n % 7 ? ' plain text' : ' caf\u00e9 \ud83d\udc3a\ud83d\udc3a') + '\n'
@@ -171,15 +171,13 @@ test('a 1.5 MB file pages through every byte once, only at one commit', async ()
   let text = '',
     offset: number | null = 0
   while (offset !== null) {
-    const page = await repo.read('docs/big.md', offset, head, offset ? head : undefined)
+    const page = await repo.read('docs/big.md', offset)
     assert(page.text.length > 0 && page.text.length <= 6000)
     assert.equal(Buffer.from(page.text).toString(), page.text, 'no split characters')
     text += page.text
     offset = page.next
   }
   assert(Buffer.from(text).equals(Buffer.from(source)))
-  await assert.rejects(repo.read('docs/big.md', 6000, moved, head), { outcome: 'stale' })
-  await assert.rejects(repo.read('docs/big.md', 6000, head), { outcome: 'stale' })
 })
 
 test('a wrong path comes back with the closest readable paths', async () => {
@@ -215,12 +213,14 @@ test('a named commit is read after its branch has moved, under the same read rul
   t.after(() => fs.rm(packs, { recursive: true, force: true }))
   p.run('update pack_workspace set homebase=? where id=1', packs)
   const older = repository({ 'src/a.ts': 'older text', '.env': 'hidden' })
+  let tip = moved
   const calls: string[] = []
   const api = async (route: string) => {
     calls.push(route)
     if (route === '') return { default_branch: 'main' }
-    if (route === 'branches/main') return { commit: { sha: moved } }
+    if (route === 'branches/main') return { commit: { sha: tip } }
     if (route === 'git/commits/' + head) return { sha: head }
+    if (route === 'commits/' + head.slice(0, 8)) return { sha: head }
     if (route.startsWith('git/commits/')) throw new KitError('failed', 'missing')
     return older.api(route)
   }
@@ -245,7 +245,16 @@ test('a named commit is read after its branch has moved, under the same read rul
   assert.equal(page.text, 'older text')
   assert.equal(page.revision, head)
   assert.ok(!calls.includes('branches/main'))
+  assert.equal((await read({ revision: head.slice(0, 8) })).revision, head)
+  tip = head
+  assert.equal((await read({})).revision, head)
+  tip = moved
+  const later = await read({ offset: 3 })
+  assert.equal(later.revision, head)
+  assert.equal(later.text, 'er text')
+  assert.match(String(later.items[0].moved), new RegExp(moved))
   assert.equal((await read({})).revision, moved)
+  assert.deepEqual((await read({ offset: 3 })).items, [])
   await assert.rejects(read({ revision: head, path: '.env' }), { outcome: 'denied' })
   await assert.rejects(read({ revision: 'c'.repeat(40) }), /missing/)
 })

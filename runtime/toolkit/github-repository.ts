@@ -1,5 +1,6 @@
 import { githubItemLink } from './evidence-url.ts'
 import { failedStepExcerpts, jobLogPage } from './github-job-log.ts'
+import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { githubLimitError, spentGithubLimit } from './github-limit.ts'
@@ -237,7 +238,6 @@ function readablePath(path: string, kind: 'file' | 'tree' | 'any') {
     throw new ReviewFileDenied(path, 'Choose a regular project source, test, or documentation path. List the nearest readable parent to check the repository-relative name. If the file is restricted, report the missing read.')
   return path
 }
-const textLimit = 256 * 1024
 export const pagedReadLimit = 2 * 1024 * 1024
 type ReadApi = (endpoint: string) => Promise<any>
 
@@ -370,7 +370,6 @@ export async function inspectPath(
   offset: number,
   signal: AbortSignal,
   reviewed?: ReadonlySet<string>,
-  pinned?: string,
 ) {
   if (path) readablePath(path, 'any')
   let sha = revision
@@ -412,9 +411,6 @@ export async function inspectPath(
     readablePath(path, 'file')
     if (entry.size > pagedReadLimit)
       throw new KitError('limited', 'File exceeds the 2 MB paged read limit.')
-    // A large file is read across several calls, so every later page must name the first page's commit.
-    if (entry.size > textLimit && offset && pinned !== revision)
-      throw new KitError('stale', 'For later pages of a file over 256 KB, pass the revision returned with the first page. If the branch moved, start again at offset zero.')
     const blob = await api('git/blobs/' + sha)
     if (
       blob.encoding !== 'base64' ||
@@ -626,28 +622,20 @@ async function signedInLogin(signal: AbortSignal): Promise<string> {
 export const repositoryProvider = {connect: githubRepositoryApi, readJobLog, resolveRemotes: checkoutRemotes, login: signedInLogin}
 export type RepositoryProvider = Omit<typeof repositoryProvider, 'login'> & { login?: typeof signedInLogin }
 
-function authorizeCareJob(p: Pack, c: Principal, repo: string, revision: string, url: string) {
-  const care = c.care!
-  c.guard()
-  const watch = p.rows(`select w.snapshot,w.repository,w.number,w.url from github_watches w
-    join watch_care_jobs j on j.watch=w.id join tasks worker on worker.id=j.task
-    join watch_care active on active.watch=w.id and active.task=worker.id
-    where w.id=? and worker.id=? and worker.owner=? and worker.root=? and worker.state='running'
-    and w.status='watching' and (select paused from pack)=0
-    and not exists(select 1 from json_each(w.resources) src where
-      not exists(select 1 from kit_sources where id=src.value) or
-      exists(select 1 from kit_denials where member in (w.member,?) and resource=src.value))`,
-    care.watch,care.task,c.member,c.root,c.member)[0]
-  const target = githubItemLink(care.url)
-  if (!target || !watch || watch.url !== care.url || watch.number !== target.number ||
-      watch.repository.toLowerCase() !== repo.toLowerCase() || target.repo !== repo.toLowerCase())
-    throw new KitError('denied','Read logs only for the active assigned pull request watch.')
-  const snapshot = JSON.parse(watch.snapshot)
-  if (snapshot.head !== revision) throw new KitError('stale','Read the current assigned PR before requesting its CI evidence.')
-  const checks = [...(snapshot.checks ?? []), ...(snapshot.requiredChecks?.head === revision ? snapshot.requiredChecks.checks ?? [] : [])]
-  if (!checks.some((check: Row) => typeof check.url === 'string' && check.url.toLowerCase() === url.toLowerCase()))
-    throw new KitError('denied','Choose a job recorded on the assigned pull request watch at its current head.')
-  return { target, snapshot }
+async function movedPullRequest(c: Principal, api: ReadApi, repo: string, revision: string, signal: AbortSignal) {
+  const target = githubItemLink(c.care?.url)
+  if (!target || target.repo !== repo.toLowerCase()) return
+  const now = await api('pulls/' + target.number).then(pr => pr.head?.sha, () => undefined)
+  signal.throwIfAborted()
+  if (oid.test(now ?? '') && now !== revision) return movedSince('The assigned pull request', revision, now)
+}
+
+const unreadableFor = 7 * 86_400_000
+/** Settings GitHub refused to show this account, so later jobs on the repository are not offered the same read. */
+export function unreadableSettings(p: Pack, watch: string, now = Date.now()): string[] {
+  return p.rows(`select distinct fact.subject from watch_facts fact join github_watches seen on seen.id=fact.watch
+    join github_watches w on w.id=? and w.repository=seen.repository collate nocase
+    where fact.reason='unreadable' and fact.at>?`, watch, now - unreadableFor).map(row => row.subject)
 }
 
 export async function inspectRepository(
@@ -677,9 +665,9 @@ export async function inspectRepository(
   } else if (action === 'files') {
     if (a.revision) {
       // A commit never changes, so a named one stays readable after its branch moves.
-      const commit = await api('git/commits/' + a.revision)
+      const commit = await api((oid.test(a.revision) ? 'git/commits/' : 'commits/') + a.revision)
       revision = String(commit.sha)
-      if (revision !== a.revision) throw new KitError('failed', 'GitHub did not return that commit.')
+      if (!oid.test(revision) || !revision.startsWith(a.revision)) throw new KitError('failed', 'GitHub did not return that commit.')
     } else {
       const base = a.base ?? (await api('')).default_branch
       if (!branchPattern.test(base))
@@ -688,6 +676,12 @@ export async function inspectRepository(
       revision = String(branch.commit.sha)
       if (!oid.test(revision))
         throw new KitError('failed', 'GitHub did not return a commit revision.')
+      const subject = ['files', repo.toLowerCase(), base, a.path ?? ''].join('/')
+      const first = a.offset ? pinnedRevision(p, c, subject) : undefined
+      if (first && first !== revision) {
+        items = [{ moved: movedSince(base, first, revision) }]
+        revision = first
+      } else if (!a.offset) pinRevision(p, c, subject, revision)
     }
     const file = await inspectPath(
       api,
@@ -695,8 +689,6 @@ export async function inspectRepository(
       a.path ?? '',
       a.offset ?? 0,
       signal,
-      undefined,
-      a.revision,
     )
     text = file.text
     next = file.next
@@ -720,25 +712,13 @@ export async function inspectRepository(
     next = result.next
     url = root + '/settings/environments'
   } else if (action === 'job_diagnostics') {
-    if (!Number.isSafeInteger(a.job) || a.job < 1 || !oid.test(a.revision ?? ''))
-      throw new KitError('failed','Choose a GitHub job ID and its observed PR head revision.')
+    if (!Number.isSafeInteger(a.job) || a.job < 1)
+      throw new KitError('failed','Choose a GitHub job ID.')
     const endpoint = 'actions/jobs/'+a.job
     const job = await api(endpoint)
     url = root+'/actions/runs/'+job.run_id+'/job/'+a.job
-    if (job.id !== a.job || !Number.isSafeInteger(job.run_id) || job.run_id < 1 || job.head_sha !== a.revision || job.html_url?.toLowerCase() !== url.toLowerCase())
-      throw new KitError('stale','This job does not match the observed commit. Refresh the PR checks.')
-    const confirmCareJob = async () => {
-      if (!c.care) return
-      const {target,snapshot} = authorizeCareJob(p,c,repo,a.revision,url)
-      const pr = await api('pulls/'+target.number)
-      signal.throwIfAborted()
-      authorizeCareJob(p,c,repo,a.revision,url)
-      if (pr.state !== 'open' || pr.number !== target.number || pr.head?.sha !== a.revision ||
-          pr.base?.repo?.full_name?.toLowerCase() !== repo.toLowerCase() ||
-          (snapshot.providerId && pr.node_id !== snapshot.providerId))
-        throw new KitError('stale','Read the current assigned PR before requesting its CI evidence.')
-    }
-    await confirmCareJob()
+    if (job.id !== a.job || !Number.isSafeInteger(job.run_id) || job.run_id < 1 || !oid.test(job.head_sha ?? '') || job.html_url?.toLowerCase() !== url.toLowerCase())
+      throw new KitError('failed','GitHub did not return that job for this repository.')
     revision = job.head_sha
     const steps: Row[] = Array.isArray(job.steps) ? job.steps : []
     const failed = steps.filter(step => step.conclusion === 'failure')
@@ -755,7 +735,7 @@ export async function inspectRepository(
     const formatter = failed.some(step => /format|prettier/i.test(step.name))
     const excerpts = !!c.care && job.status === 'completed' && failed.length > 0
     if (formatter || excerpts) {
-      if (c.care) await confirmCareJob()
+      c.guard()
       let log: string | undefined
       try {
         log = await provider.readJobLog(repo,a.job,signal)
@@ -763,7 +743,7 @@ export async function inspectRepository(
         signal.throwIfAborted()
       }
       signal.throwIfAborted()
-      await confirmCareJob()
+      c.guard()
       if (formatter) {
         if (log === undefined) text = 'The job log is unavailable. Check changed files using formatPaths: [].'
         else {
@@ -778,10 +758,15 @@ export async function inspectRepository(
           job: a.job,runId: job.run_id,attempt: Number.isSafeInteger(job.run_attempt) && job.run_attempt > 0 ? job.run_attempt : null,
           excerpts: evidence}})
       }
-    } else if (c.care) authorizeCareJob(p,c,repo,a.revision,url)
+    }
+    const moved = [
+      a.revision && !job.head_sha.startsWith(a.revision) ? 'This job ran on '+job.head_sha+', not on '+a.revision+'.' : undefined,
+      await movedPullRequest(c,api,repo,job.head_sha,signal),
+    ].filter(Boolean).join(' ')
+    if (moved) text = [text,moved].filter(Boolean).join(' ')
   } else if (action === 'job_log') {
     if (
-      c.care || c.externalConversation || c.publicIssueOnly || c.authenticatedIssue || c.slackOperator ||
+      c.externalConversation || c.publicIssueOnly || c.authenticatedIssue || c.slackOperator ||
       c.telegramGuestLevel || c.connectorOperator || c.connectorPublisher || !c.privateAccess
     )
       throw new KitError('denied', 'Full job logs are not available in this kind of chat. Use job_diagnostics.', 'context')
@@ -800,11 +785,13 @@ export async function inspectRepository(
       throw new KitError('failed', 'GitHub did not return this log. It may have expired or be over 6 MB.')
     }
     signal.throwIfAborted()
+    c.guard()
     const result = jobLogPage(log, { find: a.find, offset: a.offset })
     url = root + '/actions/runs/' + job.run_id + '/job/' + a.job
     revision = job.head_sha
     text = result.text
     next = result.next
+    const moved = await movedPullRequest(c, api, repo, job.head_sha, signal)
     items = [
       {
         job: a.job,
@@ -814,6 +801,7 @@ export async function inspectRepository(
         lines: result.lines,
         ...(a.find && { matched: result.matched }),
         offset: result.start,
+        ...(moved && { moved }),
       },
     ]
   } else if (action === 'jobs') {
@@ -875,6 +863,9 @@ export async function inspectRepository(
         },
       ),
     )
+    if (c.care && policies.every((policy) => policy.outcome === 'denied'))
+      p.run(`insert into watch_facts(watch,reason,subject,head,state,at) values(?,'unreadable','permissions','','denied',?)
+        on conflict(watch,reason,subject) do update set at=excluded.at`, c.care.watch, Date.now())
     if (policies.every((s) => s.error))
       throw new KitError(policies[0].outcome!, policies[0].error!)
     items = policies

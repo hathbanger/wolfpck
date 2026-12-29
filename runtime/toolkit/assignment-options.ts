@@ -8,11 +8,25 @@ export const buildIssueActions = ['inspect', 'comment']
 export const watchIssueActions = ['inspect', 'diff', 'comment', 'resolve_thread']
 export const reviewActions = ['inspect', 'check']
 export const repairActions = [...reviewActions, 'update']
+export const watchActions = ['list', 'report', 'rerun_failed']
+
+const watchFields: Record<string, readonly string[]> = {
+  'github.issue_update': ['replacement', 'beforeText', 'reason', 'line', 'side', 'path'],
+  'github.pull_request': ['draft', 'desktopProof', 'hostedFixtureFallback', 'separateFrom', 'draftRevision', 'body'],
+  'github.watch': ['kind', 'watcher', 'care', 'policy', 'assist', 'minutes'],
+}
+function without<T extends z.ZodObject>(input: T, fields: readonly string[]): T {
+  const mask = Object.fromEntries(
+    fields.filter((field) => Object.hasOwn(input.shape, field)).map((field) => [field, true]),
+  )
+  return input.omit(mask as Record<string, never>) as unknown as T
+}
 export const buildQuestions = ['revision', 'fact', 'constraint', 'review']
 export const dependencyQuestions = [...buildQuestions, 'recommendation']
 
-export function assignmentOptions(c: Principal, id: string, input: z.ZodType, readActions?: readonly string[]) {
-  if (!(input instanceof z.ZodObject)) return input
+export function assignmentOptions(c: Principal, id: string, tool: z.ZodType, readActions?: readonly string[]) {
+  if (!(tool instanceof z.ZodObject)) return tool
+  const input = c.care ? without(tool, watchFields[prAction(id) ? 'github.pull_request' : id] ?? []) : tool
   if (id === 'computer.run' && !hasWorkspaceSession(c)) return input.extend({ location: z.enum(['inputs']).optional() })
 
   if (id === 'team.consult') {
@@ -48,6 +62,11 @@ export function assignmentOptions(c: Principal, id: string, input: z.ZodType, re
     if (c.authenticatedIssue) restrict(['inspect'])
     if (c.issueBuild) restrict(buildIssueActions)
     if (c.care) restrict(watchIssueActions)
+  }
+  if (id === 'github.watch' && c.care) restrict(c.care.reviewOnly ? watchActions : watchActions.slice(0, 2))
+  if (id === 'github.repository' && c.care?.unreadable?.length) {
+    const offered: string[] = (input.shape.action as z.ZodOptional<z.ZodEnum>).unwrap().options.map(String)
+    restrict(offered.filter((action) => !c.care!.unreadable!.includes(action)))
   }
   if (id === 'github.pull_request') {
     if (c.batchReview) restrict(reviewActions)

@@ -20,6 +20,7 @@ import { stagedReviewSuite, verifyRepairContract, verifyReviewCases, type Behavi
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
 import { baseReadFailure } from './pr-base-read.ts'
 import { gitFailure } from './pr-git-failure.ts'
+import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { confinedText, editableFileLimit, safeFile } from './sources.ts'
 import { branchPattern, editablePath, environment, ghBin, inspectPath, MissingPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
 import { recordThreadDecision, type WatchThread } from '../apps/watch-threads.ts'
@@ -521,8 +522,15 @@ export async function pullRequest(
     left join watch_scope_reviews q on r.task=q.task where r.task=?`,c.care.task)[0]
   const scopeReview = round?.strategy === 'scope_review'
   if (action === 'inspect') {
+    const subject = ['pull', target?.url ?? repo.toLowerCase()+'/'+base, input.path ?? ''].join('/')
+    const first = input.revision ?? (input.offset ? pinnedRevision(p,c,subject) : undefined)
+    if (first && first !== sha) {
+      result.checks.push(movedSince(base,first,sha))
+      result.revision = first
+      sha = first
+    } else if (!input.offset) pinRevision(p,c,subject,sha)
     const [file, currentTarget] = await Promise.all([
-      inspectPath(api, sha, input.path ?? '', input.offset ?? 0, signal,reviewed,input.revision).catch(error=>{
+      inspectPath(api, sha, input.path ?? '', input.offset ?? 0, signal,reviewed).catch(error=>{
         if (error instanceof MissingPath)
           throw new KitError('failed',`File ${input.path} is absent on ${base} at ${sha.slice(0,12)}. Verify its prerequisite or correct the path.${error.near}`)
         return handoff(error)

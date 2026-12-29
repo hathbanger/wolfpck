@@ -127,7 +127,7 @@ export function routeGithubSignal(p: Pack, input: unknown, at = Date.now()) {
 }
 
 export function signalObservedFacts(p: Pack, id: string, snapshot: Row, source: string, at = Date.now()) {
-  const facts = p.rows('select reason,subject,head,state from watch_facts where watch=?',id)
+  const facts = p.rows('select reason,subject,head,state from watch_facts where watch=? and reason!=\'unreadable\'',id)
   if (!facts.length) return []
   const known = new Map(facts.map(f => [f.reason+'\n'+f.subject,f]))
   return snapshotFacts(snapshot).filter(f => {

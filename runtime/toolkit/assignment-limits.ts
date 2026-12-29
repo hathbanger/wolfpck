@@ -22,11 +22,15 @@ export function scopedDescription(c: Principal, id: string, description: string)
     if (c.issueBuild)
       return `This issue build may inspect GitHub issues and pull requests in ${c.issueBuild.repository}, supplied as full URLs${c.readOnlyScope === 'task' ? '' : `, and comment with body on ${c.issueBuild.url} only`}. Other actions and targets are refused.`
     if (c.care)
-      return `This PR watch may inspect or diff GitHub issues and pull requests in the watched repository, supplied as full URLs${c.readOnlyScope === 'task' ? '' : `, and comment or resolve a thread on ${c.care.url} only`}. Other actions and targets are refused.`
+      return `Inspect any issue or pull request, or diff any pull request, in the watched repository${c.care.repositories?.length ? ' or another repository you watch' : ''}, by full URL. A diff read continues on the revision it began with; pass nextPage and nextOffset to go on.${c.readOnlyScope === 'task' ? '' : ` Comment or resolve a thread on ${c.care.url} only. For an inline reply use the comment permalink ending in #discussion_rID. resolve_thread takes the threadId and the pull request revision you reviewed.`}`
   }
+  if (id === 'github.watch' && c.care)
+    return `Report the outcome of ${c.care.url}, or list its watch. report takes target, disposition and note. handled needs a fresh complete thread list, a reply and resolution on each thread, and none left open. waiting names the next dependency. needs_decision asks the owner one question about unresolved behavior. critical also takes impact and evidence.${c.care.reviewOnly ? ' After inspecting a failed Actions run that failed for a passing reason, rerun_failed takes target, revision, runId, attempt and note, once per run and revision.' : ''}`
+  if (id === 'github.repository' && c.care)
+    return `${description} You may read any file, commit, check or job in this repository.${c.care.unreadable?.includes('permissions') ? ' GitHub does not show this account the Actions settings of this repository.' : ''}`
   if (id === 'github.pull_request') {
     if (c.care)
-      return `Inspect pull requests in the watched repository using full URLs. Check or update only ${c.care.url}, at the revision returned by inspect. ${edits} An update also takes a commit title. Opening a new pull request is refused.`
+      return `Inspect any pull request in the watched repository by full URL, or a branch with base and no target. Reading in pages stays on the revision it began with. Check or update only ${c.care.url}, at the revision returned by inspect. ${edits} An update also takes a commit title. Edits you checked are saved: reuseDraft=true with the same target and revision applies them again, plus any edits you add. For a merge conflict, check with revision and baseRevision from inspect, then edit only the files it names and pass tests. For a formatter failure, pass formatPaths, or [] for all changed files. For recurring review findings add reviewFix. Workflow and action files cannot be edited here; put that patch in your reply.`
     if (c.batchRepair)
       return `Inspect, check or update only ${c.batchRepair.url}. Check and update use revision=${c.batchRepair.head}. ${edits} An update also takes a commit title.`
     if (c.batchReview)
@@ -45,7 +49,8 @@ export function assignmentLimits(c: Principal) {
     )
   if (c.issueBuild)
     limits.push(`Through github.issue_update, comment only on ${c.issueBuild.url}. Do not close or review items.`)
-  const only = c.care?.url ?? c.batchRepair?.url ?? c.batchReview?.url
+  if (c.care) limits.push(`Change only ${c.care.url}. Reading is not limited to it.`)
+  const only = c.batchRepair?.url ?? c.batchReview?.url
   if (only) limits.push(`Pull request work in this assignment is limited to ${only}.`)
   return limits.length ? '\nLimits of this assignment (they override general tool guidance): ' + limits.join(' ') : ''
 }

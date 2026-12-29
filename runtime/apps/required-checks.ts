@@ -9,7 +9,7 @@ export type RequiredChecks = {
   checkedAt: number
   complete: boolean
   checks: RequiredCheck[]
-  workflows: { path: string; source: number; ref: string; state: string; url?: string }[]
+  workflows: { path: string; source: number; repository?: string; ref: string; state: string; url?: string }[]
   // Branch protections are enforced by GitHub independently of required CI.
   protections?: { name: string; report?: string }[]
   // Actions can hold a workflow before it creates any check runs.
@@ -25,9 +25,9 @@ export function pendingSentinelApproval(policy: RequiredChecks | undefined, head
   return policy.workflowApprovals?.runs.find(run => run.sentinelReview && run.approval)
 }
 
-export function requiredEntries(policy?: RequiredChecks): (RequiredCheck & {workflow?: boolean})[] {
+export function requiredEntries(policy?: RequiredChecks): (RequiredCheck & {workflow?: boolean; definedIn?: string})[] {
   return [...(policy?.checks ?? []), ...(policy?.workflows ?? []).map(w => ({
-    name: w.path, state: w.state, workflow: true, ...(w.url && { url: w.url }),
+    name: w.path, state: w.state, workflow: true, ...(w.repository && { definedIn: w.repository }), ...(w.url && { url: w.url }),
   }))]
 }
 
@@ -217,6 +217,15 @@ function currentActionsIncident() {
   return statusLookup.result
 }
 
+const repositoryNames = new Map<number, Promise<string | undefined>>()
+function repositoryName(id: number, signal: AbortSignal) {
+  const known = repositoryNames.get(id) ?? cli('gh', ['api', '--hostname', 'github.com', 'repositories/' + id], '/', signal)
+    .then(repo => /^[\w.-]+\/[\w.-]+$/.test(repo?.full_name ?? '') ? String(repo.full_name) : undefined)
+    .catch(() => { repositoryNames.delete(id); return undefined })
+  repositoryNames.set(id, known)
+  return known
+}
+
 export async function readRequiredChecks(slug: string, pr: Row, contexts: Row[], signal: AbortSignal) {
   // Classic branch protection may be unreadable even when the PR, its checks,
   // and applied rulesets are available to this user.
@@ -234,6 +243,11 @@ export async function readRequiredChecks(slug: string, pr: Row, contexts: Row[],
   const baseRef = classicPR?.headRefOid === pr.headRefOid ? classicPR?.baseRef : undefined
   const result = assessRequiredChecks({ ...pr, baseRef }, contexts,
     Array.isArray(pages) && pages.length && pages.every(Array.isArray) ? pages.flat() : null)
+  await Promise.all(result.workflows.map(async workflow => {
+    const repository = await repositoryName(workflow.source, signal)
+    if (repository && repository.toLowerCase() !== slug.toLowerCase()) workflow.repository = repository
+  }))
+  signal.throwIfAborted()
   result.workflowApprovals = {complete:false,runs:[]}
   if (/^[a-f0-9]{40}$/.test(result.head)) {
     try {

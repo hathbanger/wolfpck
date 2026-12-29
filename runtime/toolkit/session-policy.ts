@@ -38,7 +38,14 @@ export type Principal = {
   planReportTask?: string
   runbookTask?: string
   appDraft?: string
-  care?: { watch: string; url: string; task: string }
+  care?: {
+    watch: string
+    url: string
+    task: string
+    repositories?: string[]
+    unreadable?: string[]
+    reviewOnly?: boolean
+  }
   monitorAssist?: boolean
   scheduled?: boolean
   workWatch?: boolean

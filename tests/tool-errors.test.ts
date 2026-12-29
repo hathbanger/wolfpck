@@ -20,7 +20,10 @@ function rejection(tool: keyof typeof catalog, input: Record<string, unknown>) {
 }
 
 test('a rejected input states the rule it broke without repeating the value', () => {
-  assert.match(rejection('github.repository', { revision: 'main-private' }), /revision expects 40-character commit SHA/)
+  assert.match(
+    rejection('github.repository', { revision: 'main-private' }),
+    /revision expects commit SHA of 7 to 40 characters/,
+  )
   assert.doesNotMatch(rejection('github.repository', { revision: 'main-private' }), /main-private/)
   assert.match(rejection('github.repository', { directory: '/abs' }), /directory expects repo-relative path/)
   assert.match(
@@ -90,7 +93,7 @@ test('models see the swarm key and body rules before they post', () => {
 test('models see a plain description of formats the host enforces', () => {
   const tool = dynamicTools.find((tool) => tool.name === 'pack_github_repository')!
   const properties = tool.inputSchema.properties as Record<string, { description?: string; pattern?: string }>
-  assert.equal(properties.revision.description, '40-character commit SHA')
+  assert.equal(properties.revision.description, 'commit SHA of 7 to 40 characters')
   assert.equal(properties.revision.pattern, undefined)
 })
 
