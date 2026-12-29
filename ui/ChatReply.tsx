@@ -1,3 +1,4 @@
+import { LinkPreview } from './LinkPreview'
 import { EvidenceLink } from './EvidenceLink'
 import { CodeBlock } from './CodeBlock'
 import { useEffect, useId, useState, useMemo, useRef, type ReactNode } from 'react'
@@ -79,6 +80,7 @@ export function ChatReply({
   mentions,
   before,
   children,
+  linkPreviews,
   agentReply,
   initiallyExpanded,
   full,
@@ -93,6 +95,7 @@ export function ChatReply({
   mentions?: AgentMention[]
   before: ReactNode
   children?: ReactNode
+  linkPreviews?: boolean
   agentReply: boolean
   initiallyExpanded: boolean
   full?: boolean
@@ -260,6 +263,9 @@ export function ChatReply({
           </small>
           <p>{memory.body}</p>
         </section>
+      )}
+      {linkPreviews && !readOnly && (
+        <LinkPreview text={visibleText} pack={pack} mode={agentReply ? 'reply' : 'message'} onError={onError} />
       )}
       {children}
     </div>

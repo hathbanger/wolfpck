@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, expect, type ElectronApplication } from '@playwright/test'
@@ -15,8 +15,10 @@ try {
   p.run('update pack set paused=1')
   const thread = p.agent('Ada', 'Desktop fixture', 'A', { provider: 'codex-account', model: 'gpt-6.1-sol' })
   const member = p.one('select owner from threads where id=?', thread).owner
-  p.event(thread, null, 'owner', 'text', { text: 'Read https://example.com/ first.' })
-  p.event(thread, null, member, 'text', { text: 'Also https://example.org/ is related.' })
+  p.event(thread, null, 'owner', 'text', { text: 'What do you think of [the new homepage](https://wolfpck.app/)?' })
+  p.event(thread, null, member, 'text', {
+    text: 'I’ll compare it with [the Node.js project](https://github.com/nodejs/node).',
+  })
   p.db.close()
   app = await _electron.launch({
     args: ['.'],
@@ -33,23 +35,69 @@ try {
   page.setDefaultTimeout(30000)
   await page.locator('[data-pack-choice][aria-label="Link fixture"]').click()
   await page.getByRole('button', { name: 'Chat with Ada', exact: true }).first().click()
+  // Capture Electron's actual zoom and window bounds, including the bottom of the composer.
+  const window = await app.browserWindow(page)
+  const capture = async (name: string) => {
+    const png = await window.evaluate(async (win) =>
+      (await win.webContents.capturePage(undefined, { stayHidden: true })).toPNG().toString('base64'),
+    )
+    writeFileSync(join(proof, name), Buffer.from(png, 'base64'))
+  }
   const cards = page.locator('.link-preview')
-  await expect(cards.filter({ hasText: 'Example Domain' })).toBeVisible({ timeout: 30000 })
+  const transcript = page.locator('.transcript').last()
+  const atBottom = async () => {
+    await expect
+      .poll(() => transcript.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+      .toBeLessThan(2)
+  }
+  const imageLoaded = async (selector: string) => {
+    const image = page.locator(selector)
+    await expect(image).toBeVisible({ timeout: 30000 })
+    await expect(image).toHaveAttribute('src', /^data:image\//)
+    await image.evaluate((img: HTMLImageElement) => img.decode())
+  }
+  await imageLoaded('.mine .link-preview img')
   await expect(cards).toHaveCount(1)
-  await page.screenshot({ path: join(proof, 'sent.png') })
-  await page
-    .locator('.composer textarea, .composer [contenteditable="true"], textarea')
-    .last()
-    .fill('Try https://github.com/nodejs/node today')
-  await expect(page.locator('a.link-preview').filter({ hasText: 'nodejs/node' })).toBeVisible({ timeout: 30000 })
-  const typed = await page.locator('textarea').last().boundingBox()
-  const card = await page.locator('a.link-preview').last().boundingBox()
+  await expect(cards).toContainText('wolfpck.app')
+  await expect(cards.locator('.link-description')).toBeVisible()
+  const request = page.getByRole('button', { name: 'Preview github.com', exact: true })
+  await expect(request).toBeVisible()
+  await capture('sent.png')
+
+  const draft = page.locator('.composer textarea').last()
+  const compact = page.locator('.composer .link-preview')
+  await draft.fill('Read https://example.com/ first.')
+  await expect(compact).toContainText('Example Domain', { timeout: 30000 })
+  await expect(compact.locator('img')).toHaveCount(0)
+  await draft.fill('Try https://github.com/nodejs/node today')
+  await expect(page.locator('.composer a.link-preview')).toContainText('nodejs/node', { timeout: 30000 })
+  await imageLoaded('.composer .link-preview img')
+  const typed = await draft.boundingBox()
+  const card = await compact.boundingBox()
   expect(typed!.y).toBeGreaterThanOrEqual(card!.y + card!.height)
   expect(typed!.width).toBeGreaterThan(card!.width / 2)
-  await page.screenshot({ path: join(proof, 'composer.png') })
-  console.log(
-    'Link previews passed: owner links show a card, an agent reply does not, and the composer previews before sending',
-  )
+  expect(card!.height).toBeLessThan(95)
+  await atBottom()
+  await capture('composer.png')
+  await draft.fill('')
+  await expect(compact).toHaveCount(0)
+  await expect(cards).toHaveCount(1)
+  await request.click()
+  await imageLoaded('a.link-preview img')
+  await expect(cards).toHaveCount(2)
+  await expect(page.locator('a.link-preview')).toHaveAttribute('href', 'https://github.com/nodejs/node')
+  await atBottom()
+  await expect(page.locator('a.link-preview')).toBeInViewport({ ratio: 0.99 })
+  await capture('reply.png')
+  await window.evaluate((win) => win.setContentSize(840, 700))
+  await draft.fill('https://wolfpck.app/')
+  await imageLoaded('.composer .link-preview img')
+  await atBottom()
+  for (const card of await cards.all()) {
+    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  }
+  await capture('narrow.png')
+  console.log('Rich owner, draft and on-demand wolf previews passed, including text fallback and draft replacement.')
 } catch (error) {
   await app
     ?.windows()[0]

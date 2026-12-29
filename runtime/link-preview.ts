@@ -1,10 +1,21 @@
 import { lookup as resolve } from 'node:dns'
+import type { IncomingMessage } from 'node:http'
 import { request } from 'node:https'
 import { BlockList, isIP, type LookupFunction } from 'node:net'
+import { imageSize } from 'image-size'
+import { attachmentTypes, imageExtension } from './upload-types.ts'
 
-export type LinkPreview = { url: string; site: string; title: string; description?: string }
+export type LinkPreview = {
+  url: string
+  site: string
+  siteName?: string
+  title: string
+  description?: string
+  image?: string
+  imageAlt?: string
+}
 
-const limits = { bytes: 512 * 1024, ms: 6000, redirects: 3 }
+const limits = { bytes: 512 * 1024, image: 1024 * 1024, ms: 6000, redirects: 3 }
 const reserved = new BlockList()
 for (const [net, bits] of [
   ['0.0.0.0', 8],
@@ -62,7 +73,7 @@ const text = (value: string | undefined, limit: number) => {
   return clean.length > limit ? clean.slice(0, limit - 1).trimEnd() + '…' : clean
 }
 
-export function readPreview(html: string, url: URL): LinkPreview | null {
+function metadata(html: string, url: URL) {
   const meta = new Map<string, string>()
   for (const [tag] of html.matchAll(/<meta\s[^>]{1,4000}>/gi)) {
     const attribute = (name: string) => {
@@ -78,18 +89,39 @@ export function readPreview(html: string, url: URL): LinkPreview | null {
     140,
   )
   if (!title) return null
-  const description = text(meta.get('og:description') ?? meta.get('description'), 200)
-  return {
+  const description = text(
+    meta.get('og:description') ?? meta.get('twitter:description') ?? meta.get('description'),
+    240,
+  )
+  const siteName = text(meta.get('og:site_name'), 60)
+  const card: LinkPreview = {
     url: url.href,
     site: url.hostname.replace(/^www\./, ''),
+    ...(siteName ? { siteName } : {}),
     title,
     ...(description && description !== title ? { description } : {}),
   }
+  for (const name of ['og:image:secure_url', 'og:image', 'og:image:url', 'twitter:image', 'twitter:image:src']) {
+    const source = text(meta.get(name), 4096)
+    if (!source) continue
+    const image = previewUrl(source, url.href)
+    if (image && image.href !== url.href) {
+      const alt = text(meta.get(name.startsWith('og:') ? 'og:image:alt' : 'twitter:image:alt'), 200)
+      return { card, image, alt }
+    }
+  }
+  return { card }
 }
 
-type Answer = { redirect: string } | { html: string } | null
-function get(url: URL, signal: AbortSignal) {
-  return new Promise<Answer>((done, fail) => {
+export function readPreview(html: string, url: URL) {
+  return metadata(html, url)?.card ?? null
+}
+
+type Reply = Pick<IncomingMessage, 'headers' | 'statusCode'> & AsyncIterable<Uint8Array> & { destroy(): void }
+type FetchPreview = (url: URL, signal: AbortSignal, accept: string) => Promise<Reply>
+
+const get: FetchPreview = (url, signal, accept) =>
+  new Promise((resolve, reject) => {
     const call = request(
       url,
       {
@@ -97,60 +129,89 @@ function get(url: URL, signal: AbortSignal) {
         lookup: publicLookup,
         agent: false,
         headers: {
-          accept: 'text/html',
+          accept,
           'accept-encoding': 'identity',
           'user-agent': 'Mozilla/5.0 (compatible; LinkPreview/1.0)',
         },
       },
-      (response) => {
-        const status = response.statusCode ?? 0
-        const finish = (answer: Answer) => {
-          done(answer)
-          response.destroy()
-        }
-        if (status >= 300 && status < 400 && response.headers.location)
-          return finish({ redirect: response.headers.location })
-        if (status !== 200 || !/^text\/html\b/i.test(response.headers['content-type'] ?? '')) return finish(null)
-        const chunks: Buffer[] = []
-        let size = 0
-        response.on('data', (chunk: Buffer) => {
-          chunks.push(chunk)
-          size += chunk.length
-          if (size >= limits.bytes) finish({ html: Buffer.concat(chunks).subarray(0, limits.bytes).toString('utf8') })
-        })
-        response.on('end', () => finish({ html: Buffer.concat(chunks).toString('utf8') }))
-        response.on('error', fail)
-      },
+      resolve,
     )
-    call.on('error', fail)
+    call.on('error', reject)
     call.end()
   })
-}
 
-const cache = new Map<string, { at: number; value: Promise<LinkPreview | null> }>()
+const images = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 
-async function load(first: URL) {
-  const signal = AbortSignal.timeout(limits.ms)
+// The page, its artwork and all redirects share one deadline and the same public address checks.
+async function resource(first: URL, signal: AbortSignal, fetch: FetchPreview, types: string[]) {
   let url = first
   for (let hop = 0; hop <= limits.redirects; hop++) {
-    const answer = await get(url, signal)
-    if (!answer) return null
-    if ('html' in answer) return readPreview(answer.html, url)
-    const next = previewUrl(answer.redirect, url.href)
-    if (!next) return null
-    url = next
+    const response = await fetch(url, signal, types.join(', '))
+    try {
+      const status = response.statusCode ?? 0
+      if (status >= 300 && status < 400 && response.headers.location) {
+        const next = previewUrl(response.headers.location, url.href)
+        if (!next) return
+        url = next
+        continue
+      }
+      const type = response.headers['content-type']?.split(';')[0].trim().toLowerCase()
+      if (status !== 200 || !type || !types.includes(type)) return
+      const html = type === 'text/html'
+      if (!html && Number(response.headers['content-length']) > limits.image) return
+      const chunks: Uint8Array[] = []
+      let size = 0
+      for await (const chunk of response) {
+        size += chunk.length
+        if (!html && size > limits.image) return
+        chunks.push(chunk)
+        if (html && size >= limits.bytes) break
+      }
+      const bytes = Buffer.concat(chunks)
+      if (html) return { url, html: bytes.subarray(0, limits.bytes).toString('utf8') }
+      const extension = imageExtension(bytes)
+      if (!extension || attachmentTypes[extension] !== type) return
+      const { width, height } = imageSize(bytes)
+      if (width > 0 && height > 0 && width <= 8192 && height <= 8192 && width * height <= 12_000_000)
+        return { url, image: `data:${type};base64,${bytes.toString('base64')}` }
+      return
+    } finally {
+      response.destroy()
+    }
   }
-  return null
 }
 
-/** Title and description of a public web page, or null when there is nothing safe or useful to show. */
-export function linkPreview(value: string): Promise<LinkPreview | null> {
+export async function loadPreview(first: URL, withImage: boolean, fetch: FetchPreview): Promise<LinkPreview | null> {
+  const signal = AbortSignal.timeout(limits.ms)
+  const page = await resource(first, signal, fetch, withImage ? ['text/html', ...images] : ['text/html'])
+  if (!page) return null
+  const { url } = page
+  if (page.image) {
+    const title = text(url.pathname.split('/').pop(), 140) || 'Image'
+    return { url: url.href, site: url.hostname.replace(/^www\./, ''), title, image: page.image }
+  }
+  const parsed = metadata(page.html ?? '', url)
+  if (!parsed) return null
+  if (withImage && parsed.image) {
+    const artwork = await resource(parsed.image, signal, fetch, images).catch(() => undefined)
+    if (artwork?.image) return { ...parsed.card, image: artwork.image, ...(parsed.alt ? { imageAlt: parsed.alt } : {}) }
+  }
+  return parsed.card
+}
+
+type Entry = { at: number; value: Promise<LinkPreview | null> }
+const metadataCache = new Map<string, Entry>()
+// Bound the base64 payloads independently of the much smaller text entries.
+const richCache = new Map<string, Entry>()
+
+export function linkPreview(value: string, withImage = false): Promise<LinkPreview | null> {
   const url = previewUrl(value)
   if (!url) return Promise.resolve(null)
+  const cache = withImage ? richCache : metadataCache
   const hit = cache.get(url.href)
   if (hit && Date.now() - hit.at < 3_600_000) return hit.value
-  const loaded = load(url).catch(() => null)
+  const loaded = loadPreview(url, withImage, get).catch(() => null)
   cache.set(url.href, { at: Date.now(), value: loaded })
-  if (cache.size > 200) cache.delete(cache.keys().next().value!)
+  if (cache.size > (withImage ? 12 : 200)) cache.delete(cache.keys().next().value!)
   return loaded
 }

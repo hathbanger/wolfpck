@@ -1,6 +1,5 @@
 import { withoutCardCode } from '../card-approval'
 import { ChatReply } from '../ChatReply'
-import { LinkPreview } from '../LinkPreview'
 import type { Row } from '../cards'
 import { Button } from '../Button'
 import { quoteSnippet } from '../reply-preview'
@@ -60,6 +59,7 @@ export function textContent({
   const pictured = files?.body.files.some((f: Row) => f.type?.startsWith('image/'))
   return (
     <ChatReply
+      linkPreviews
       text={e.author === 'owner' ? withoutCardCode(String(e.body.text)) : e.body.text}
       mentions={e.author === 'owner' ? e.body.mentions : undefined}
       summary={summary ?? undefined}
@@ -140,7 +140,6 @@ export function textContent({
       }
     >
       {pictured && attached}
-      {e.author === 'owner' && <LinkPreview text={String(e.body.text)} pack={pack} onError={E} />}
       {e.author !== 'owner' && !ch?.peer && !data?.groups.some((g: Row) => g.id === thread) && (
         <ReplyActions
           key={e.id}
