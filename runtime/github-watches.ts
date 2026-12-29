@@ -859,7 +859,8 @@ export async function manageWatches(
     }
   }
   if (a.action === 'report') {
-    if (!c.care || !a.note || !['handled','waiting','critical','needs_decision'].includes(a.disposition)) throw new KitError('denied','Only the assigned babysitter can report this task’s outcome.')
+    if (!c.care) throw new KitError('denied','Only the assigned watch task can record this outcome. Return your findings to the task that asked; leave the watch report to the assigned watcher.')
+    if (!a.note || !['handled','waiting','critical','needs_decision'].includes(a.disposition)) throw new KitError('denied','Supply a short factual note and a disposition: handled, waiting, needs_decision or critical.')
     const assignment = c.care
     const w = p.rows(`select w.* from github_watches w join watch_care j on j.watch=w.id
       join tasks worker on worker.id=j.task

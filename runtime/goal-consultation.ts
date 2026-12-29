@@ -15,7 +15,7 @@ import { carriedWords, jobWords, type CarriedWords, type JobWords } from './hand
 import { sharingDenial } from './watering-refusals.ts'
 import { envelopeTextLimit } from './pack-envelope.ts'
 import { assignableTools } from './extensions/registry.ts'
-import { consultationReplies, implementationIssue, recommendationIssue, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
+import { explicitSharingLimit, consultationReplies, implementationIssue, recommendationIssue, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
 import { coordinationResources, mayPublishCoordination } from './job-coordination.ts'
 import { swarmCriteria } from './swarm-state.ts'
 import { withoutHowlBackground } from './howl-background.ts'
@@ -1236,7 +1236,7 @@ export function prepareConsultation(
         ? 'a limit the owner set on who may help. Return your question to the lead.'
         : 'the owner’s words ' + JSON.stringify(scrub(sharing.quote)) + '. Continue the work yourself, choose a teammate those words allow, or ask the owner with team.ask_owner.')
     if (agreed === 'no') throw refusal('the owner chose to keep this work here. Continue it yourself.')
-    if (!agreed && (sharing.decision === 'unclear' || requests.some(request => request.withheld))) {
+    if (!agreed && (sharing.decision === 'unclear' || words.some(word => explicitSharingLimit(word.text)) || requests.some(request => request.withheld))) {
       if (ownerChat && c.privateAccess && !groupMembers) throw new SharingQuestion(task, audience)
       throw refusal('a limit on sharing that could not be checked right now. Retry later, or continue directly.')
     }

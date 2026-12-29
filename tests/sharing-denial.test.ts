@@ -134,6 +134,19 @@ test('when no model can check, only a handoff with nothing restricted goes ahead
   for (const { body } of p.rows('select body from outbox')) assert.doesNotMatch(String(body), /held file/)
 })
 
+test('a disclosure-prevention fixture can travel without a reader, but an explicit audience limit cannot', async (t) => {
+  const request =
+    work + ' Test that the graph prevents exposure of private cross-Pack data. Use fictional Pack A and Pack B only.'
+  const open = await ownerTurn(t, request, fails)
+  assert.equal(open.sent?.outcome, 'ok', open.sent?.summary)
+  assert.equal(open.children.length, 1)
+  assert.match(leadNote(open.p, String(open.children[0]!.id)), /fictional Pack A and Pack B only/)
+  const held = await ownerTurn(t, request + ' Keep this between us.', fails)
+  assert.equal(held.sent?.outcome, 'waiting_for_authorization', held.sent?.summary)
+  assert.equal(held.children.length, 0)
+  assert.equal(held.p.rows('select 1 from outbox').length, 0)
+})
+
 test('a limit the model cannot point to is the owner’s to settle, and their no is final', async (t) => {
   const { p, engine, task, sent } = await ownerTurn(t, work, says('unclear'))
   assert.equal(sent?.outcome, 'waiting_for_authorization', sent?.summary)

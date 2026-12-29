@@ -844,6 +844,11 @@ test('babysitting takes existing and incoming work once, keeps routine results q
     const [w] = packWatchList(p)
     const jobs = () => p.rows('select t.* from tasks t join watch_care_jobs j on j.task=t.id where j.watch=? order by t.rowid',w.id)
     assert.equal(jobs().length,1)
+    const refused = await invoke(p, owner, 'github.watch', {
+      action: 'report', target: url, disposition: 'waiting', note: 'Checks are running.',
+    })
+    assert.equal(refused.outcome, 'denied')
+    assert.match(refused.summary, /return your findings to the task that asked/i)
     const first=jobs()[0]
     assert.match(first.input,/review feedback, failing checks/)
     assert.match(String(first.display_title),/^Follow up on PR #\d+: review feedback and failing checks/)
