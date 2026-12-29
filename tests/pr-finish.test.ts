@@ -11,16 +11,17 @@ import {
   rememberAuthor,
   sensitiveFiles,
   setFinishPolicy,
+  unreadLanding,
 } from '../runtime/apps/pr-finish.ts'
 import { finishPublished, finishRequested, sweepOpenPulls } from '../runtime/apps/pr-finish-watch.ts'
 import { checkWatchMerge, readMergeEvidence } from '../runtime/apps/watch-merge.ts'
-import { packPullRequestWatches, requestChatWatchMerge, setPullRequestWatchMerge } from '../runtime/github-watches.ts'
+import { packPullRequestWatches, setPullRequestWatchMerge } from '../runtime/github-watches.ts'
 import { reportBuildReview } from '../runtime/issue-autonomy.ts'
 import { resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
 import type { Pack } from '../runtime/store.ts'
 import { agentPrincipal, ownerPrincipal } from '../runtime/toolkit/host.ts'
 import { updateIssue } from '../runtime/toolkit/issue-update.ts'
-import { ownerWantsLanded } from '../runtime/toolkit/owner-merge.ts'
+import { approved, mergeFor, readPlainly, verdict } from './fixtures/owner-reader.ts'
 import { tempDir, tempPack } from './fixtures/pack.ts'
 
 const slug = 'org/repo',
@@ -28,8 +29,20 @@ const slug = 'org/repo',
 const url = (number: number) => 'https://github.com/' + slug + '/pull/' + number
 const signal = () => AbortSignal.timeout(5000)
 
+// How real wording is read is measured by scripts/authority-eval. These tests are about what follows from it.
+const reading: Parameters<typeof readPlainly>[1] = (said) => {
+  let result = verdict('not_asked')
+  for (const { text, limitsOnly } of said) {
+    if (/#\d/.test(text) && !text.includes('#42')) continue
+    if (/do not merge|don't merge|hold|leave it|draft|let me look/i.test(text)) result = verdict('held', text)
+    else if (!limitsOnly && !/\?$/.test(text)) result = approved(text)
+  }
+  return result
+}
+
 function fixture(t: TestContext, options: { on?: boolean } = {}) {
   const f = tempPack(t, { agents: ['Bolt', 'Tally'] })
+  const readings = readPlainly(f.p, reading)
   const { p } = f,
     homebase = join(tempDir(t), 'repo')
   mkdirSync(homebase)
@@ -96,6 +109,7 @@ function fixture(t: TestContext, options: { on?: boolean } = {}) {
     return finishPublished(p, member, task, url(number), signal(), [], lookup)
   }
   const merges: string[] = []
+  const hooks: { beforeWrite?: () => void } = {}
   const poll = () => {
     const w = p.one('select * from github_watches')
     const evidence = {
@@ -140,23 +154,15 @@ function fixture(t: TestContext, options: { on?: boolean } = {}) {
             return { merged: true, sha: 'b'.repeat(40) }
           }
           if (path === 'pulls/42') return { head: { ref: 'wolfpack/avatars' } }
+          hooks.beforeWrite?.()
           assert.match(path, /^pulls\/42\/files\?/)
           return pr.files.map((filename) => ({ filename }))
         }) as never,
       async () => slug,
     )
   }
-  // The agent in the owner's chat reads it again and says nothing asked to wait.
-  const reread = async () => {
-    assert.equal(await poll(), false)
-    assert.match(detail(), /Bolt is rereading your chat before it merges/)
-    const { listener } = p.one('select listener from pr_finish_watches')
-    p.run("update tasks set state='running' where id=?", listener)
-    assert.ok(finishRequested(p, run(p.one('select * from tasks where id=?', listener)), url(pr.number)))
-    p.run("update tasks set state='completed' where id=?", listener)
-  }
   const detail = () => p.one('select detail from watch_merge').detail as string
-  return { ...f, reread, p, pr, ask, run, open, poll, merges, detail, lookup, member }
+  return Object.assign(hooks, { ...f, readings, p, pr, ask, run, open, poll, merges, detail, lookup, member })
 }
 
 test('a pull request for work the owner asked for is watched and merges once its checks pass', async (t) => {
@@ -167,7 +173,6 @@ test('a pull request for work the owner asked for is watched and merges once its
   assert.equal(await f.poll(), false)
   assert.match(f.detail(), /test · failure/)
   f.pr.checks = [{ name: 'test', state: 'SUCCESS' }]
-  await f.reread()
   assert.equal(await f.poll(), true)
   assert.deepEqual(f.merges, ['pulls/42/merge'])
 })
@@ -186,41 +191,91 @@ test('nothing changes until the owner turns it on, and turning it off stops what
 })
 
 test('work nobody asked for, and work the owner wants to look at, is watched but not merged', async (t) => {
-  for (const text of [
-    'Round the avatars, but leave it for me to review.',
-    'Round the avatars. Open it as a draft.',
-    'Round the avatars. Do not merge it.',
-    'Round the avatars and let me look before it goes in.',
-    'Round the avatars. Ask me before you merge.',
-    'Read-only task. How would you round the avatars?',
-  ]) {
+  for (const text of ['Round the avatars, but leave it for me to review.', 'How would you round the avatars?']) {
     const f = fixture(t)
     assert.equal((await f.open(f.ask(text)))?.merging, false, text)
     assert.equal(f.p.rows('select 1 from watch_care').length, 1, text)
   }
-  const f = fixture(t),
-    task = f.ask('Round the avatars.')
-  f.p.run("update events set author='system' where task=?", task.id)
-  assert.equal((await f.open(task))?.merging, false, 'a task Wolfpack started by itself')
+  const own = fixture(t),
+    task = own.ask('Round the avatars.')
+  own.p.run("update events set author='system' where task=?", task.id)
+  assert.equal((await own.open(task))?.merging, false, 'a task Wolfpack started by itself')
   const composed = fixture(t)
-  assert.equal(
-    ownerWantsLanded(composed.p, composed.ask('Round the avatars.', { composed: 'x' }), { number: 42 }),
-    undefined,
-  )
-  assert.ok(
-    ownerWantsLanded(composed.p, composed.ask('Take over the avatars.', { ownerHandoff: 'x' }), { number: 42 }),
-    'a hand-over the owner made',
-  )
+  assert.equal((await composed.open(composed.ask('Round the avatars.', { composed: 'x' })))?.merging, false)
+  for (const f of [own, composed]) assert.equal(f.readings.length, 0, 'nothing of the owner’s to read')
+  const handed = fixture(t)
+  const taken = await handed.open(handed.ask('Take over the avatars.', { ownerHandoff: 'x' }))
+  assert.equal(taken?.merging, true, 'a hand-over the owner made')
 })
 
-test('a later “hold” in the same chat stops the merge', async (t) => {
+test('a later “hold” stops the merge, from the same chat or by name from another', async (t) => {
+  for (const [chat, text, held] of [
+    ['Bolt', 'hold it', true],
+    ['Bolt', "Don't merge #41", false],
+    ['Tally', "Don't merge #42", true],
+    ['Tally', "Don't merge #41", false],
+  ] as const) {
+    const f = fixture(t)
+    await f.open(f.ask('Round the avatars.'))
+    f.p.event(f.threads[chat], null, 'owner', 'text', { text })
+    assert.equal(await f.poll(), !held, text)
+    if (held) assert.match(f.detail(), /Merging this is your decision.*hold it or see it first/)
+    assert.equal(f.merges.length, held ? 0 : 1)
+    assert.equal(f.readings.length, 4, 'two readings when it opened and two for the new message')
+  }
+})
+
+test('a hold added to any task in the same chat stops it', async (t) => {
+  for (const own of [true, false]) {
+    const f = fixture(t),
+      task = f.ask('Round the avatars.')
+    await f.open(task)
+    const where = own ? task.id : f.ask('thanks').id
+    f.p.event(f.threads.Bolt, where, 'owner', 'text', { text: 'hold that', addedInstruction: true })
+    assert.equal(await f.poll(), false)
+    assert.deepEqual(f.merges, [])
+  }
+})
+
+test('no reading, no landing, and it recovers by itself once one works', async (t) => {
   const f = fixture(t)
   await f.open(f.ask('Round the avatars.'))
-  f.p.event(f.threads.Bolt, null, 'owner', 'text', { text: "Don't merge #41" })
-  f.p.event(f.threads.Bolt, null, 'owner', 'text', { text: 'hold #42' })
+  f.p.event(f.threads.Bolt, null, 'owner', 'text', { text: 'thanks' })
+  readPlainly(f.p, () => {
+    throw Error('provider down')
+  })
   assert.equal(await f.poll(), false)
-  assert.match(f.detail(), /Merging this is your decision/)
+  assert.match(f.detail(), /can’t check what you asked for right now/)
   assert.deepEqual(f.merges, [])
+  readPlainly(f.p, reading)
+  assert.equal(await f.poll(), true)
+})
+
+test('a message that arrives after the reading and before the write stops it', async (t) => {
+  const f = fixture(t)
+  await f.open(f.ask('Round the avatars.'))
+  f.beforeWrite = () => f.p.event(f.threads.Bolt, null, 'owner', 'text', { text: 'hold it' })
+  assert.equal(await f.poll(), false)
+  assert.deepEqual(f.merges, [])
+  // The very last check needs no model: words nobody has read yet are enough to stop.
+  const g = fixture(t)
+  await g.open(g.ask('Round the avatars.'))
+  const w = g.p.one('select w.*,m.consent from github_watches w join watch_merge m on m.watch=w.id')
+  const last = () => unreadLanding(g.p, w, w.consent, JSON.parse(w.snapshot))
+  assert.equal(last(), undefined)
+  g.p.event(g.threads.Bolt, null, 'owner', 'text', { text: 'thanks' })
+  assert.match(last()!, /Reading your newest message/)
+})
+
+test('landing by itself waits for what the owner named, and for nothing it cannot check', async (t) => {
+  const review = fixture(t)
+  readPlainly(review.p, (said) => approved(said[0].text, ['review'], 'after review'))
+  await review.open(review.ask('Round the avatars. Land it after review.'))
+  assert.equal(await review.poll(), false)
+  assert.match(review.detail(), /approval/i)
+  const outside = fixture(t)
+  readPlainly(outside.p, (said) => approved(said[0].text, ['something_else'], 'after lunch'))
+  assert.equal((await outside.open(outside.ask('Round the avatars. After lunch.')))?.merging, false)
 })
 
 test('a branch with no required check never merges by itself', async (t) => {
@@ -235,7 +290,6 @@ test('sensitive code waits for a teammate who did not write it', async (t) => {
   const f = fixture(t)
   f.pr.files = ['src/colour.ts', 'server/viewer-auth/store.ts']
   await f.open(f.ask('Keep people signed in for longer.'))
-  await f.reread()
   assert.equal(await f.poll(), false)
   assert.match(f.detail(), /Tally is verifying this commit/)
   const review = f.p.one('select r.*,t.input,t.owner from issue_batch_reviews r join tasks t on t.id=r.task')
@@ -258,7 +312,6 @@ test('a reviewer’s finding goes back to the agent watching the pull request', 
   const f = fixture(t)
   f.pr.files = ['runtime/migrations.ts']
   await f.open(f.ask('Remember the sort order.'))
-  await f.reread()
   await f.poll()
   const review = f.p.one('select task from issue_batch_reviews')
   f.p.run("update issue_batch_reviews set verdict='changes',detail='Existing rows lose their order.'")
@@ -278,7 +331,7 @@ test('sensitive code is recognised by where it lives, and tests and docs are not
     'runtime/page-access.ts',
     'runtime/toolkit/session-policy.ts',
     '.github/workflows/ci.yml',
-    'runtime/toolkit/owner-merge.ts',
+    'runtime/authority/reader.ts',
     'runtime/apps/pr-finish.ts',
     'db/migrations/0042_add.sql',
     'server/secrets.ts',
@@ -323,7 +376,7 @@ test('the owner’s own choice about one pull request wins', async (t) => {
   )
   const named = f.ask('merge ' + url(42))
   f.pr.files = ['server/viewer-auth/store.ts']
-  assert.ok(requestChatWatchMerge(f.p, named))
+  assert.ok(await mergeFor(f.p, named, url(42), f.lookup as never))
   assert.equal(await f.poll(), true, 'naming it is a direct approval')
 })
 
@@ -394,222 +447,9 @@ test('a quiet draft can be finished by the agent that was woken for it, within t
     )
     const woken = f.p.one("select * from tasks where input like 'Finish %'")
     f.p.run("update tasks set state='running' where id=?", woken.id)
-    assert.equal(!!finishRequested(f.p, f.run(woken), url(42)), lands, text)
+    assert.equal(!!(await finishRequested(f.p, f.run(woken), url(42), signal())), lands, text)
     assert.equal(f.p.rows('select 1 from watch_merge').length, lands ? 1 : 0, text)
-    assert.equal(finishRequested(f.p, f.run(woken), url(43)), undefined)
-  }
-})
-
-const holding = [
-  'Leave it for me to review',
-  'Ask me before you merge',
-  'Let me look at it first',
-  'I want to review #42 first',
-  'Wait for my ok before merging',
-  'Not yet',
-  'Open it as a draft',
-  'hold that PR',
-  'hold the avatar PR',
-  'Leave the PR open',
-  'Keep it unmerged',
-  'Hold it until I have seen it',
-  "I'll take it from the PR",
-  'hold off',
-  'wait',
-  "I'd like to check it before it goes in",
-  'Show me first',
-  'leave #42 open please',
-  "don't merge it",
-  'Keep it as a draft for now',
-  'I need to test this myself',
-  'needs my review',
-  'pause #42',
-  "that's my call",
-  'Only once I approve',
-  'Let me look at the invite email first',
-  'Leave the merge to me',
-  "don't let it go live yet",
-  'then wait for me',
-  'Wait for #41 before merging',
-  "Don't merge until #41 is in",
-  '#42 can wait',
-  '#42 is not ready',
-  '#42 stays open',
-  "Fix #12, but don't merge it",
-  'leave the merging to me',
-  'PR 42 needs to wait',
-]
-
-test('any later word that keeps the last step with the owner stops the merge', async (t) => {
-  for (const text of holding) {
-    const f = fixture(t),
-      task = f.ask('Round the avatars.')
-    f.p.event(f.threads.Bolt, null, 'owner', 'text', { text })
-    assert.equal(ownerWantsLanded(f.p, task, { number: 42 }), undefined, text)
-  }
-})
-
-test('a short cautious reply holds the work under way, whatever words it uses', async (t) => {
-  for (const text of [
-    'hang on',
-    'not so fast',
-    'sit on it',
-    'not ready',
-    "let's hold",
-    'send it to me first',
-    'stop the avatar work',
-    'cancel the avatar work',
-    'park the avatar work',
-    'Stop, #41 broke main',
-    'whoa, easy',
-    'hmm no',
-    'undo that',
-    'later please',
-  ]) {
-    const f = fixture(t),
-      task = f.ask('Round the avatars.')
-    f.p.event(f.threads.Bolt, null, 'owner', 'text', { text })
-    assert.equal(ownerWantsLanded(f.p, task, { number: 42 }), undefined, text)
-  }
-})
-
-test('from another chat, a hold counts when it names the pull request in any form', async (t) => {
-  for (const [text, held] of [
-    ['#42 - do not merge', true],
-    ['#42 should not merge yet', true],
-    ["don't merge PR 42", true],
-    ["don't merge pull request 42", true],
-    ['#42 can wait', true],
-    ['I have concerns about #42', true],
-    ['PR 42 is wrong', true],
-    ['#42 needs work', true],
-    ["how's #42 going?", false],
-    ['is #42 merged yet?', false],
-    ['Let me see ' + url(42) + ' first', true],
-    ['hold #41', false],
-    ['hang on', false],
-    ['Leave PR 420 open', false],
-    ['Wait 42 seconds first', false],
-  ] as const) {
-    const f = fixture(t),
-      task = f.ask('Round the avatars.')
-    f.p.event(f.threads.Tally, null, 'owner', 'text', { text })
-    assert.equal(ownerWantsLanded(f.p, task, { repo: slug, number: 42 }) === undefined, held, text)
-  }
-})
-
-test('the same words in the request itself never start a merge', async (t) => {
-  for (const text of [...holding, 'Just open a PR', 'Only put up a pull request', 'Make a quick prototype']) {
-    const f = fixture(t)
-    assert.equal(ownerWantsLanded(f.p, f.ask('Round the avatars. ' + text + '.'), { number: 42 }), undefined, text)
-  }
-})
-
-test('a question is not a request to land the change an agent made while answering it', async (t) => {
-  for (const text of [
-    'Why are the avatars square?',
-    'What would it take to round the avatars?',
-    'Look into the square avatars',
-    'Can you check why the avatars changed?',
-    'Should we round the avatars?',
-    'Is the sidebar update live?',
-    'How do we fix this?',
-    'Explain the change to the avatars.',
-    'I wonder if we should add dark mode',
-    'Draft a plan to add dark mode',
-    "Don't change anything, just tell me how to round them",
-    'Write a proposal for dark mode',
-  ]) {
-    const f = fixture(t)
-    assert.equal(ownerWantsLanded(f.p, f.ask(text), { number: 42 }), undefined, text)
-  }
-})
-
-test('ordinary requests for a change still land', async (t) => {
-  for (const text of [
-    'Round the avatars',
-    'yo can you fix the avatars',
-    'Can we make it not as big and red?',
-    'lets do it!',
-    'yes please',
-    'please do so',
-    'Check why the avatars are square, then fix it',
-    'I want to see the avatars in the sidebar',
-    'help me fix this slack capability',
-    'can we please have the avatars on the left',
-    'We need to add a dark mode',
-    'Fix the avatars and open a PR',
-    'Fix it and let me know when it is live',
-    'Why are these square? Round them.',
-    'Fix the avatars. Ask me before you send the email.',
-    'Round the avatars and merge it once CI is green',
-    'Fix #12 and merge #42',
-    "Round the avatars. Don't merge #41.",
-  ]) {
-    const f = fixture(t)
-    assert.ok(ownerWantsLanded(f.p, f.ask(text), { number: 42 }), text)
-  }
-})
-
-test('later messages about other work leave this one alone, and naming it counts from any chat', async (t) => {
-  const f = fixture(t),
-    task = f.ask('Round the avatars.')
-  f.p.run(
-    'insert into consultation_pr_targets(task,url,head,opened,home_repo) values(?,?,?,1,1)',
-    task.id,
-    url(42),
-    head,
-  )
-  const wanted = () => !!ownerWantsLanded(f.p, task, { repo: slug, number: 42 })
-  f.p.event(f.threads.Bolt, null, 'owner', 'text', { text: 'Leave #41 open. Ask me before you send the newsletter.' })
-  const other = f.ask('Darken the header. Open it as a draft.')
-  assert.equal(wanted(), false, 'no pull request yet, so this could be about either')
-  f.p.run(
-    'insert into consultation_pr_targets(task,url,head,opened,home_repo) values(?,?,?,1,1)',
-    other.id,
-    url(50),
-    head,
-  )
-  assert.equal(wanted(), true)
-  assert.ok(
-    ownerWantsLanded(f.p, task, { repo: slug, number: 42 })!.unclear > 0,
-    'the agent in the chat reads it first',
-  )
-  f.p.event(f.threads.Tally, null, 'owner', 'text', { text: "Don't merge it" })
-  assert.equal(wanted(), true, 'another chat has to name it')
-  f.p.event(f.threads.Tally, null, 'owner', 'text', { text: 'Let me look at #420 first' })
-  assert.equal(wanted(), true)
-  f.p.event(f.threads.Tally, null, 'owner', 'text', { text: "Don't merge #42" })
-  assert.equal(wanted(), false)
-})
-
-test('merge turned off for one pull request stays off when the Pack setting is turned off and on', async (t) => {
-  const f = fixture(t),
-    task = f.ask('Round the avatars.')
-  await f.open(task)
-  const w = f.p.one('select * from github_watches')
-  const [shown] = packPullRequestWatches(f.p).watches
-  setPullRequestWatchMerge(f.p, w.id, shown.mergeRevision!, false)
-  const { homebase } = finishPolicy(f.p)!
-  await setFinishPolicy(f.p, false, signal())
-  f.p.run('insert into pr_finish_policy values(1,?,?,?)', randomUUID(), slug, homebase)
-  assert.equal((await finishPublished(f.p, f.member, task, url(42), signal(), [], f.lookup))?.merging, false)
-  assert.equal(f.p.rows('select 1 from watch_merge').length, 0)
-})
-
-test('nobody who pushed to a pull request reviews it, whichever tool they pushed with', async (t) => {
-  for (const pushed of [url(42), branchAuthor(slug, 'wolfpack/avatars')]) {
-    const f = fixture(t)
-    f.pr.files = ['package.json']
-    await f.open(f.ask('Update the icons package.'))
-    rememberAuthor(f.p, pushed, f.p.one('select owner from threads where id=?', f.threads.Tally).owner)
-    f.p.run(
-      "insert into kit_denials(member,resource) select id,'github.issues' from agents where name not in ('Bolt','Tally')",
-    )
-    await f.reread()
-    assert.equal(await f.poll(), false)
-    assert.match(f.detail(), /Needs a teammate who can review package\.json/)
-    assert.equal(f.p.rows('select 1 from issue_batch_reviews').length, 0)
+    assert.equal(await finishRequested(f.p, f.run(woken), url(43), signal()), undefined)
   }
 })
 
@@ -740,280 +580,96 @@ test('a replaced pull request closes only when the merged one covers every file 
   assert.equal(state, 'closed')
 })
 
-test('anything the rules don’t plainly understand is read by the agent in that chat before it lands', async (t) => {
-  const unclear = [
-    'gimme a sec',
-    'I have concerns',
-    'needs more work',
-    'this looks wrong',
-    'I hate it',
-    'let me think',
-    'gonna look tonight',
-    'can I see it?',
-    'is it safe to merge?',
-    '👎',
-    '❌',
-    'table this',
-    'on second thought keep them square',
-    'remove the shadow',
-    'write tests',
-    'swap the colors',
-    'Are you sure this should go live?',
-    'Is this safe to have live?',
-    'Is it a good idea to have this merged?',
-    "What's the rollback plan if this goes live and breaks?",
-    'Hold #41 and the avatar change',
-    "Don't merge #41 and the avatar one",
-    'Skip #41 along with mine',
-    'Hold #41 and ours',
-    'Also remove the avatar rounding',
-    'Now make the avatars square',
-    'Next, delete the avatar change',
-    'fix the login page too',
-    '??',
-    'cool it',
-    '> wait',
-    '“not yet”',
-    '"not yet"',
-    "'not yet'",
-    'Andrew will merge',
-    'have Tally look',
-    'use squircles',
-    'close the PR',
-    'merge after lunch',
-    'I will tell you when to merge',
-    'land it monday',
-    'what is this even for',
-  ]
-  for (const text of unclear) {
-    const f = fixture(t),
-      task = f.ask('Round the avatars.')
-    f.p.event(f.threads.Bolt, null, 'owner', 'text', { text })
-    const wants = ownerWantsLanded(f.p, task, { number: 42 })
-    assert.ok(!wants || wants.unclear > wants.asked, text)
-  }
-  for (const text of [
-    'But I want to eyeball it',
-    'I want to take a peek',
-    'Just show me a screenshot',
-    '🛑',
-    'Hold your horses',
-    'PR only',
-    'then hand it to me',
-    'stage it for me',
-    'but not on main yet',
-    'I am the only one who merges',
-    'open a PR for review',
-    'merging is mine',
-  ]) {
-    const f = fixture(t),
-      wants = ownerWantsLanded(f.p, f.ask('Round the avatars. ' + text + '.'), { number: 42 })
-    assert.ok(!wants || wants.unclear > 0, text)
-  }
-  for (const text of [
-    'Thanks!',
-    'love it',
-    'looks great 🎉',
-    'whats the status?',
-    'is it live yet?',
-    'is it merged yet?',
-    'yes please',
-    "how's #42 going?",
-    'merge #42',
-    'merge it',
-    'no worries',
-    'yes',
-  ]) {
-    const f = fixture(t),
-      task = f.ask('Round the avatars and open a PR.')
-    f.p.event(f.threads.Bolt, null, 'owner', 'text', { text })
-    const wants = ownerWantsLanded(f.p, task, { number: 42 })!
-    assert.equal(wants.unclear, wants.asked, text)
-  }
+const openPull = (hours = 0) => ({
+  number: 42,
+  title: 'Round the avatars',
+  html_url: url(42),
+  draft: false,
+  updated_at: new Date(Date.now() - hours * 3600000).toISOString(),
+  head: { ref: 'wolfpack/' + 'c'.repeat(20), sha: head, repo: { full_name: slug } },
 })
 
-test('the agent in the chat can clear unclear words once, and a newer message asks again', async (t) => {
+test('the sweep reads nothing while something else is in the way, and an outage is left alone for a while', async (t) => {
   const f = fixture(t)
-  await f.open(f.ask('Round the avatars.'))
+  await f.open(f.ask('Round the avatars. Leave it for me to review.'))
   const say = (text: string) => f.p.event(f.threads.Bolt, null, 'owner', 'text', { text })
-  const listener = () => f.p.one('select t.* from pr_finish_watches x join tasks t on t.id=x.listener')
-  const start = (id: string) => {
-    f.p.run("update tasks set state='running' where id=?", id)
-    return f.run(f.p.one('select * from tasks where id=?', id))
-  }
-  say('I have concerns')
-  assert.equal(await f.poll(), false)
-  assert.match(f.detail(), /Bolt is rereading your chat before it merges/)
-  const first = listener()
-  assert.equal(first.thread, f.threads.Bolt, 'asked in the same chat')
-  assert.doesNotMatch(first.input, /concerns/)
-  f.p.run("update tasks set state='completed' where id=?", first.id)
-  assert.equal(await f.poll(), false)
-  assert.match(f.detail(), /Merging this is your decision/)
-  assert.equal(listener().id, first.id, 'asked once')
-  assert.equal(finishRequested(f.p, f.run(f.ask('Darken the header.')), url(43)), undefined)
-  say('what is this even for')
-  assert.equal(await f.poll(), false)
-  const second = listener()
-  assert.notEqual(second.id, first.id)
-  assert.ok(finishRequested(f.p, start(second.id), url(42)))
-  assert.equal(await f.poll(), true)
-})
-
-test('a clear hold sent while the agent is reading wins over its answer', async (t) => {
-  const f = fixture(t)
-  await f.open(f.ask('Round the avatars.'))
-  f.p.event(f.threads.Bolt, null, 'owner', 'text', { text: 'this looks wrong' })
-  await f.poll()
-  const listener = f.p.one('select t.* from pr_finish_watches x join tasks t on t.id=x.listener')
-  f.p.run("update tasks set state='running' where id=?", listener.id)
-  const c = f.run(listener)
-  f.p.event(f.threads.Bolt, null, 'owner', 'text', { text: "don't merge it" })
-  assert.equal(finishRequested(f.p, c, url(42)), undefined)
-  assert.equal(await f.poll(), false)
-  assert.deepEqual(f.merges, [])
-})
-
-test('doubts beside a new request still reach the agent in the chat', async (t) => {
-  const f = fixture(t),
-    task = f.ask('Round the avatars.')
-  const next = f.ask('The avatars look broken. Darken the header.')
-  f.p.run(
-    'insert into consultation_pr_targets(task,url,head,opened,home_repo) values(?,?,?,1,1)',
-    next.id,
-    url(43),
-    head,
-  )
-  const wants = ownerWantsLanded(f.p, task, { repo: slug, number: 42 })!
-  assert.ok(wants.unclear > wants.asked)
-})
-
-test('an instruction added to any task in the same chat is read', async (t) => {
-  for (const [text, held] of [
-    ['do not merge #42', true],
-    ['hold that PR', true],
-    ['wait, do not merge the avatar one', true],
-    ['stop', true],
-    ['this looks wrong', false],
-    ['> wait', false],
-    ['"not yet"', false],
-  ] as const) {
-    const f = fixture(t),
-      task = f.ask('Round the avatars.'),
-      other = f.ask('thanks')
-    const instruct = (id: string) => {
-      f.p.event(f.threads.Bolt, id, 'owner', 'text', { text, addedInstruction: true })
-    }
-    instruct(other.id)
-    const wants = ownerWantsLanded(f.p, task, { repo: slug, number: 42 })
-    assert.equal(!wants, held, text)
-    assert.ok(!wants || wants.unclear > wants.asked, text)
-    const own = fixture(t),
-      mine = own.ask('Round the avatars.')
-    const event = own.p.event(own.threads.Bolt, mine.id, 'owner', 'text', { text, addedInstruction: true })
-    own.p.run(
-      `insert into conversation_work(task,thread,origin,title,request,binding,created)
-        select t.id,t.thread,e.id,'Avatars',t.input,'{}',0 from tasks t join events e on e.task=t.id and e.author='owner' where t.id=? order by e.rowid limit 1`,
-      mine.id,
-    )
-    own.p.run('insert into conversation_instructions(task,event,text,revision) values(?,?,?,1)', mine.id, event, text)
-    const heard = ownerWantsLanded(own.p, mine, { repo: slug, number: 42 })
-    assert.ok(!heard || heard.unclear > heard.asked, 'own task: ' + text)
-  }
-})
-
-test('no wording of the request lands a pull request without the second reading', async (t) => {
-  for (const text of [
-    'Round the avatars',
-    'Round the avatars and merge it once CI is green',
-    'Fix #42 and merge it. Not until Monday.',
-    'Fix #42 and merge it. Draft only.',
-    'Fix #42 and merge it. Check with Sam.',
-    'Fix #42 and merge it. 🛑',
-    'Round the avatars and ship it to the beta branch',
+  const sweep = () => sweepOpenPulls(f.p, signal(), async () => async () => [openPull()], f.lookup)
+  const set = (change: string) => f.p.run(`update github_watches set snapshot=json_set(snapshot,${change})`)
+  const before = f.readings.length
+  for (const change of [
+    "'$.threads',2",
+    "'$.threads',0,'$.mergeable','CONFLICTING'",
+    "'$.mergeable','MERGEABLE','$.review','CHANGES_REQUESTED'",
   ]) {
+    set(change)
+    say('thanks')
+    await sweep()
+  }
+  assert.equal(f.readings.length, before)
+  set("'$.review','NONE'")
+  await sweep()
+  await sweep()
+  assert.equal(f.readings.length, before + 2, 'read twice once it is ready, and not again until something changes')
+
+  let asked = 0
+  readPlainly(f.p, () => {
+    asked++
+    throw Error('provider down')
+  })
+  say('ok')
+  for (let i = 0; i < 5; i++) await sweep()
+  assert.equal(asked, 2, 'one try, then it waits')
+  assert.equal(f.p.rows('select 1 from watch_merge').length, 0)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3 * 60_000 })
+  await sweep()
+  assert.equal(asked, 4, 'it tries again later')
+  t.mock.timers.setTime(Date.now() + 3 * 60_000)
+  await sweep()
+  assert.equal(asked, 4, 'and waits longer after each failure')
+})
+
+test('after the update, a landing the old version approved is read again before it merges', async (t) => {
+  for (const [text, reader, merged, why] of [
+    ['Round the avatars.', reading, true, undefined],
+    ['Round the avatars. Leave it for me to review.', reading, false, /You asked to hold it or see it first/],
+    [
+      'Round the avatars.',
+      () => {
+        throw Error('provider down')
+      },
+      false,
+      /can’t check what you asked for right now/,
+    ],
+  ] as const) {
     const f = fixture(t)
+    readPlainly(f.p, () => approved('Round the avatars'))
     await f.open(f.ask(text))
-    assert.equal(await f.poll(), false, text)
-    assert.deepEqual(f.merges, [], text)
-    const wants = ownerWantsLanded(f.p, f.p.one('select t.* from pr_finish_watches x join tasks t on t.id=x.task'), {
-      repo: slug,
-      number: 42,
+    // The old version left no reading behind, only its own note of what an agent had heard.
+    f.p.run('delete from owner_decisions')
+    f.p.run("update pr_finish_watches set heard=99,listening=120,listener='gone'")
+    readPlainly(f.p, reader as never)
+    assert.equal(await f.poll(), merged)
+    assert.equal(f.merges.length, merged ? 1 : 0)
+    if (why) assert.match(f.detail(), why)
+  }
+})
+
+test('after the update, a pull request the old version was still asking about is not stranded', async (t) => {
+  const shown = (f: ReturnType<typeof fixture>) =>
+    packPullRequestWatches(f.p).watches[0].merge as { enabled: boolean; detail?: string }
+  for (const lands of [true, false]) {
+    const f = fixture(t)
+    readPlainly(f.p, () => verdict('unclear'))
+    await f.open(f.ask(lands ? 'Round the avatars.' : 'Round the avatars. Leave it for me to review.'))
+    f.p.run('delete from owner_decisions')
+    f.p.run("update pr_finish_watches set heard=0,listening=120,listener='gone'")
+    assert.deepEqual(shown(f), {
+      enabled: false,
+      detail: 'Wolfpack will check whether you asked for this once it is ready',
     })
-    assert.ok(!wants || wants.unclear >= wants.asked, text)
-  }
-})
-
-test('a pull request for another branch than the owner named is held', async (t) => {
-  for (const [branch, lands] of [
-    ['staging', false],
-    ['main', true],
-  ] as const) {
-    const f = fixture(t)
-    assert.equal((await f.open(f.ask('Round the avatars and merge it into ' + branch)))?.merging, lands, branch)
-  }
-})
-
-test('a reading cut short by a restart starts again, and one that ends without an answer does not', async (t) => {
-  const f = fixture(t)
-  await f.open(f.ask('Round the avatars.'))
-  await f.poll()
-  const { listener } = f.p.one('select listener from pr_finish_watches')
-  const state = () => f.p.one('select state from tasks where id=?', listener).state
-  f.p.run("update tasks set state='interrupted' where id=?", listener)
-  await f.poll()
-  assert.equal(state(), 'queued')
-  f.p.run("update tasks set state='completed' where id=?", listener)
-  await f.poll()
-  assert.equal(state(), 'completed')
-  assert.match(f.detail(), /Merging this is your decision/)
-  assert.deepEqual(f.merges, [])
-})
-
-test('words that only hint at a fix are left to the agent in the chat, and questions never count', async (t) => {
-  for (const text of [
-    'Thiiid button',
-    'Dude I click this and it brings me here',
-    'the avatars look broken',
-    'The avatars look odd.',
-    'UGH the third one',
-  ]) {
-    const f = fixture(t)
-    assert.equal((await f.open(f.ask(text)))?.merging, true, text)
-    await f.reread()
-    assert.deepEqual(f.merges, [], text)
-    const wants = ownerWantsLanded(f.p, f.p.one('select t.* from pr_finish_watches x join tasks t on t.id=x.task'), {
-      repo: slug,
-      number: 42,
-    })
-    assert.equal(wants?.plain, false, text)
-  }
-  for (const text of [
-    'How do the avatars work?',
-    'why are the avatars square',
-    'Thanks!',
-    'nice',
-    'is it live yet?',
-    "Third button. Don't change anything.",
-    'Just look at the third button',
-    'I wonder if the avatars should be round',
-  ]) {
-    const f = fixture(t)
-    assert.ok(!ownerWantsLanded(f.p, f.ask(text), { repo: slug, number: 42 }), text)
-  }
-})
-
-test('“ship it to production” is not a branch, and a named branch still is', async (t) => {
-  for (const [words, lands] of [
-    ['ship it to production', true],
-    ['merge it to prod', true],
-    ['merge it into the release branch', false],
-    ['merge it into the production branch', false],
-    ['merge it into the live branch', false],
-    ['merge it to the production branch', false],
-    ['merge it into `production`', false],
-  ] as const) {
-    const f = fixture(t)
-    assert.equal((await f.open(f.ask('Round the avatars and ' + words)))?.merging, lands, words)
+    readPlainly(f.p, reading)
+    await sweepOpenPulls(f.p, signal(), async () => async () => [openPull()], f.lookup)
+    assert.equal(shown(f).enabled, lands)
+    if (!lands) assert.match(shown(f).detail!, /Merging this is your decision. You asked to hold it/)
   }
 })

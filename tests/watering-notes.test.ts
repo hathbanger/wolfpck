@@ -6,6 +6,8 @@ import { setPackAlpha } from '../runtime/command-center-home.ts'
 import { Engine } from '../runtime/engine.ts'
 import { wateringHoleCommand } from '../runtime/watering-hole.ts'
 import { tickFollowUps } from '../runtime/watering-followups.ts'
+import { ownerRequest } from '../runtime/authority/owner-request.ts'
+import type { Pack } from '../runtime/store.ts'
 import { agentPrincipal } from '../runtime/toolkit/host.ts'
 import { accountToolkit, piToolkit } from '../runtime/toolkit/adapters.ts'
 import { runPackCommand } from '../server/pack-cli.ts'
@@ -15,6 +17,10 @@ import { tempPack } from './fixtures/pack.ts'
 
 type Codex = NonNullable<ConstructorParameters<typeof Engine>[3]>
 type Input = Parameters<Codex['turn']>[0]
+
+/** The words a reading may treat as the owner's permission. */
+const permission = (p: Pack, task: Row, about: number) =>
+  (ownerRequest(p, task, { about })?.said ?? []).filter((one) => !one.limitsOnly).map((one) => one.text)
 
 function fixture(t: TestContext, assignment = 'Fix the chart labels.') {
   const f = tempPack(t, { agents: ['Ash', 'Brook'], binding: { provider: 'codex-account', model: 'fixture' } })
@@ -159,7 +165,8 @@ test('a note never becomes approval, lifts read-only or changes tools, mid-turn 
   const same = () => {
     const after = f.actor(f.row())
     assert.equal(after.readOnlyScope, 'task')
-    assert.equal(after.ownerMerge, undefined)
+    assert.ok(!after.ownerMerge)
+    assert.ok(!permission(f.p, f.row(), 5).some((text) => /merge/i.test(text)))
     assert.equal(after.ownerExecution, before.ownerExecution)
     assert.deepEqual(offered(), tools)
   }
@@ -235,24 +242,26 @@ test('a note fallback does not resume a paused job, and reports failure for a ca
 test('a note that says merge is not merge approval, though the same words sent plainly are', async (t) => {
   const f = fixture(t, 'Fix the chart labels and open a pull request.')
   const lead = f.claim()
-  assert.equal(f.actor(lead).ownerMerge, undefined)
+  const approves = (task: Row) => permission(f.p, task, 5).some((text) => /merge #5|pull\/5/i.test(text))
+  assert.ok(!approves(lead))
   f.note('Merge #5 when checks pass.')
   assert.ok((await f.call(f.kit(lead))).operatorNote)
-  assert.equal(f.actor(lead).ownerMerge, undefined)
+  assert.ok(!approves(lead))
   f.p.tx(() => f.p.finish(lead, 'interrupted'))
   tickFollowUps(f.p)
   const next = f.claim()
-  assert.equal(f.actor(next).ownerMerge, undefined)
+  assert.ok(!approves(next))
   // Operator instructions are surfaced to the agent, but are not direct owner consent.
   f.send('Merge #5 when checks pass.', { task: f.task, now: true })
   f.p.tx(() => f.p.finish(next, 'interrupted'))
   tickFollowUps(f.p)
   const resumed = f.claim()
-  assert.equal(f.actor(resumed).ownerMerge, undefined)
+  assert.ok(!approves(resumed))
   f.p.finish(resumed, 'completed')
   // Positive control: the same decision sent directly by the owner approves the named PR.
   f.p.message(resumed.thread, 'Merge https://github.com/acme/wolfpack/pull/5 when checks pass.')
-  assert.ok(f.actor(f.claim()).ownerMerge)
+  const direct = f.claim()
+  assert.ok(f.actor(direct).ownerMerge && approves(direct))
 })
 
 test('a result that suspends the turn carries no note', async (t) => {

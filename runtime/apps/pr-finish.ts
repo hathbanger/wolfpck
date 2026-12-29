@@ -3,7 +3,13 @@ import { storedWorkspace } from '../pack-config.ts'
 import type { Pack } from '../store.ts'
 import { checkoutRemotes } from '../team-evidence.ts'
 import { KitError, type Row } from '../toolkit/contracts.ts'
-import { ownerWantsLanded, type OwnerWants } from '../toolkit/owner-merge.ts'
+import {
+  landAuthority,
+  landingLeftOpen,
+  recordedLanding,
+  type MergeApprovalGate,
+  type PullTarget,
+} from '../authority/merge.ts'
 import { requiredEntries, type RequiredChecks } from './required-checks.ts'
 
 // The owner can let finished pull requests land by themselves. The setting covers one repository, and each merge
@@ -51,8 +57,10 @@ const sensitive = [
   /(?:^|\/)\.github\/(?:workflows|actions)\//i,
   /(?:^|[/_-])(?:migrations?|schema)(?:[/_.-]|$)/i,
   /(?:^|[/._-])(?:auth[nz]?|authenticat\w*|authori[sz]\w*|oauth|sign-?in|login|session-policy|sessions?-auth|passkeys?|permissions?|access|credentials?|secrets?|tokens?|keychain|vault|crypto|approvals?|consent)(?:[/._-]|$)/i,
-  /(?:^|\/)(?:owner-merge|watch-merge|pr-finish[\w-]*|issue-autonomy|issue-update|github-watches|outside-content|read-only|command-surface|roles|required-checks)\.[a-z]+$/i,
+  /(?:^|\/)(?:watch-merge|pr-finish[\w-]*|issue-autonomy|issue-update|github-watches|outside-content|read-only|command-surface|roles|required-checks)\.[a-z]+$/i,
   /(?:^|\/)runtime\/(?:commands\/pack|toolkit\/handlers\/github)\.ts$|(?:^|\/)scripts\/(?:test|check|lint|format|verify|merge)[\w.-]*$/i,
+  // What the owner has authorized is decided here.
+  /(?:^|\/)runtime\/authority\/[^/]+$/i,
   // Files directly in runtime/toolkit decide what every tool may do. The tools themselves live one folder down.
   /(?:^|\/)runtime\/toolkit\/[^/]+$/i,
   // These decide what the required check runs, and which outside code ships.
@@ -99,7 +107,7 @@ export function rememberAuthor(p: Pack, url: string, member: string) {
 // When the owner wants to look at it, or never asked for it, closing it stays their decision too.
 export function finishesPull(p: Pack, run: string, member: string, url: string) {
   const watch = p.rows(
-    `select w.repository,w.number,f.task,f.heard from pr_finish_watches f join github_watches w on w.id=f.watch join tasks t on t.id=f.finisher
+    `select w.repository,w.number,f.task from pr_finish_watches f join github_watches w on w.id=f.watch join tasks t on t.id=f.finisher
       join segments s on s.task=t.id where s.id=? and t.owner=? and t.state='running' and f.held=0 and w.url=? collate nocase`,
     run,
     member,
@@ -107,41 +115,50 @@ export function finishesPull(p: Pack, run: string, member: string, url: string) 
   )[0]
   const task = watch?.task && p.rows('select * from tasks where id=?', watch.task)[0]
   if (!task || !finishPolicy(p, watch.repository)) return false
-  const wants = ownerWantsLanded(p, task, {
-    repo: String(watch.repository).toLowerCase(),
-    number: Number(watch.number),
-  })
-  // Closing can be undone, so a plain request doesn't need the second reading that a merge gets.
-  return !!wants && wants.unclear <= (wants.plain ? Math.max(watch.heard, wants.asked) : watch.heard)
+  return recordedLanding(p, task, { repo: String(watch.repository).toLowerCase(), number: Number(watch.number) })
 }
 
-// Words that might ask to wait are read by the agent in that same chat, so nothing the owner said there leaves it.
-// It answers by asking to merge. No answer leaves the decision with the owner.
-function hearOwner(p: Pack, w: Row, wants: OwnerWants) {
-  return p.tx(() => {
-    const row = p.one('select * from pr_finish_watches where watch=?', w.id)
-    if (wants.unclear <= row.heard) return
-    const name = p.rows('select name from active_agents where id=?', wants.member)[0]?.name
-    const yours = 'Merging this is your decision. The agent in your chat wasn’t sure you want it to land'
-    if (!name) return yours
-    if (row.listening === wants.unclear) {
-      const listener = p.rows('select id,state,epoch from tasks where id=?', row.listener)[0]
-      // A restart or a provider failure is not an answer.
-      if (listener && ['interrupted', 'failed'].includes(listener.state) && listener.epoch < 2) p.retry(listener.id)
-      else if (!listener || !['queued', 'running'].includes(listener.state)) return yours
-      return name + ' is rereading your chat before it merges'
-    }
-    const input =
-      w.url +
-      ' is ready to merge by itself into ' +
-      JSON.parse(w.snapshot).baseBranch +
-      '. Read what the owner asked for in this chat and everything they said since, with any screenshots. Did they ask for what this pull request changes? A bug they reported counts, a question or a thought does not. Did any of it ask to hold this pull request, look at it first, change it, wait for a person or a date, land it on a different branch, or question whether it should land? If they asked for this change and nothing asked to wait, call github.watch with action=merge_when_ready and this URL. Otherwise, or if you are unsure, leave it open. Do not ask the owner a question. End with one sentence on what you decided and which words decided it.'
-    const root = randomUUID()
-    p.run('insert into roots(id,objective) values(?,?)', root, input)
-    const listener = p.task(root, wants.member, wants.thread, input)
-    p.run('update pr_finish_watches set listener=?,listening=? where watch=?', listener, wants.unclear, w.id)
-    return name + ' is rereading your chat before it merges'
-  })
+export const finishTarget = (w: Row, state: Row): PullTarget => ({
+  repo: String(w.repository).toLowerCase(),
+  number: Number(w.number),
+  base: String(state.baseBranch),
+  head: String(state.head).toLowerCase(),
+  title: String(state.title ?? ''),
+})
+
+/** Why Wolfpack follows this pull request but leaves the merge to the owner. */
+export const leftOpen = (p: Pack, w: Row) =>
+  finishPolicy(p, w.repository) &&
+  p.rows('select 1 from pr_finish_watches where watch=? and consent is null and held=0', w.id).length
+    ? landingLeftOpen(p, String(w.repository), Number(w.number))
+    : undefined
+
+/** The last check before a write. An automatic merge stops if the owner wrote anything since their words were read. */
+export function unreadLanding(p: Pack, w: Row, consent: string, state: Row, backlog?: Row) {
+  const row = !backlog && finishWatch(p, w.id, consent)
+  if (!row) return
+  const task = p.rows('select * from tasks where id=?', row.task)[0]
+  return task && recordedLanding(p, task, finishTarget(w, state))
+    ? undefined
+    : 'Reading your newest message before merging'
+}
+
+/** Reads the owner's request for an automatic merge. Undefined means it does not apply or may go ahead. */
+export async function landingHold(
+  p: Pack,
+  w: Row,
+  consent: string,
+  state: Row,
+  signal: AbortSignal,
+  backlog?: Row,
+  passes?: (gate: MergeApprovalGate) => string | undefined,
+) {
+  const row = !backlog && finishWatch(p, w.id, consent)
+  if (!row) return
+  const task = p.rows('select * from tasks where id=?', row.task)[0]
+  if (!task) return 'Merging this is your decision'
+  const landing = await landAuthority(p, task, finishTarget(w, state), signal, true)
+  return landing.lands ? passes?.(landing.gate) : landing.why
 }
 
 // Returns why an automatic merge has to wait. Undefined means nothing here holds it.
@@ -174,13 +191,7 @@ export async function finishHold(
   if (!finishPolicy(p, w.repository)) return 'Finishing pull requests automatically is off'
   if (!requiredEntries(required).length) return 'This branch has no required check, so merging it is your decision'
   const task = p.rows('select * from tasks where id=?', row.task)[0]
-  const wants = () => task && ownerWantsLanded(p, task, { repo: w.repository.toLowerCase(), number: w.number })
-  const wanted = () => !!task && (!!backlog || !!wants())
-  const yours = 'Merging this is your decision. Your request doesn’t clearly ask for it to land, or asks to hold it'
-  if (!task || !wanted()) return yours
-  const asked = backlog ? undefined : wants()
-  const unsure = asked && hearOwner(p, w, asked)
-  if (unsure) return unsure
+  if (!task) return 'Merging this is your decision'
   let files: string[] | null = row.head === head ? JSON.parse(row.sensitive) : undefined
   if (files === undefined) {
     const changed = await changedFiles(api, w.number)
@@ -192,12 +203,10 @@ export async function finishHold(
       w.id,
       consent,
     )
-    if (!wanted()) return yours
   }
   if (files && !files.length) return
   const branch = (await api('pulls/' + w.number))?.head?.ref
   if (typeof branch !== 'string') throw Error('GitHub did not return the pull request branch.')
-  if (!wanted()) return yours
   const reviewer = finishReviewer(p, w, task.owner, branchAuthor(w.repository, branch))
   if (!reviewer) return 'Needs a teammate who can review ' + (files?.slice(0, 3).join(', ') ?? 'a change this large')
   return review(reviewer, files?.slice(0, 12) ?? [])

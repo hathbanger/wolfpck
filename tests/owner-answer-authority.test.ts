@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
-import { requestDelegatedMerge } from '../runtime/github-watches.ts'
+import type { requestOwnerMerge } from '../runtime/github-watches.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
+import { approved, readPlainly, tryMerge, verdict } from './fixtures/owner-reader.ts'
 import { tempPack } from './fixtures/pack.ts'
 
 const binding = { provider: 'ollama', model: 'fixture' } as const
@@ -10,11 +11,24 @@ const question = 'Merge PR #26 into dev and have Proof review PR #27 and PR #28?
 const yes = 'Yes: merge PR #26 into dev, and Proof, review PR #27 and PR #28 and post the reviews'
 const no = 'No, do not merge PR #26, and do not have Proof review PR #27'
 const url = (number: number) => 'https://github.com/org/repo/pull/' + number
-const notCovered = /does not cover merging this PR/
 const notNamed = /Quote an exact passage from the assignment|ask the owner to name the specialist and the PR/
+
+// These answers name one pull request to merge beside others to review, so this reading looks at the clause.
+const answerReading: Parameters<typeof readPlainly>[1] = (said, action) => {
+  let result = verdict('not_asked')
+  for (const { text, limitsOnly } of said) {
+    if (/^(?:Stop|No)\b/.test(text)) result = verdict('held', text)
+    const [quote, base] = new RegExp(`merge PR #${action.facts.pull_request}(?: into (\\w+))?`, 'i').exec(text) ?? []
+    if (!quote || limitsOnly || result.decision === 'held') continue
+    result = base && base !== action.facts.target_branch ? verdict('held', quote) : approved(quote)
+    if (/once I approve/.test(text)) result = approved(quote, ['something_else'], 'once I approve')
+  }
+  return result
+}
 
 function fixture(t: TestContext, reply?: string, ask = question) {
   const { p } = tempPack(t)
+  readPlainly(p, answerReading)
   const thread = p.agent('Fermi', 'Alpha', 'F', binding)
   p.agent('Proof', 'Reviewer', 'P', binding)
   p.agent('Warden', 'Reviewer', 'W', binding)
@@ -45,19 +59,18 @@ function fixture(t: TestContext, reply?: string, ask = question) {
       url(number),
       'a'.repeat(40),
     )
-  const mergeCheck = async (number: number) => {
-    const input = { action: 'merge_when_ready', target: url(number) }
-    const check = await invoke(p, work.principal(), 'toolkit.check', { tool: 'github.watch', input })
-    return JSON.stringify(check)
+  const merge = async (number: number, base: string) => {
+    const reply = await tryMerge(p, work.principal(), url(number), lookup(base))
+    p.run("update cards set state='cancelled' where state='pending'")
+    p.run("update tasks set state='running' where id=?", work.id)
+    return reply
   }
-  const merge = (number: number, base: string) =>
-    requestDelegatedMerge(p, work.principal(), url(number), AbortSignal.timeout(5000), lookup(base))
   const merges = () => p.one('select count(*) n from watch_merge').n
   const consult = (member: string, extra: Record<string, unknown>) =>
     invoke(p, work.principal(), 'team.consult', { member, focus: 'review', topic: yes, ...extra })
   const handed = () =>
     p.rows('select a.name,t.input from tasks t join active_agents a on a.id=t.owner where t.parent=?', work.id)
-  return { p, thread, start, work, mergeCheck, merge, merges, consult, handed }
+  return { p, thread, start, work, merge, merges, consult, handed }
 }
 
 const lookup = (base: string) =>
@@ -86,37 +99,16 @@ const lookup = (base: string) =>
         },
       },
     ],
-  })) as unknown as NonNullable<Parameters<typeof requestDelegatedMerge>[4]>
+  })) as unknown as NonNullable<Parameters<typeof requestOwnerMerge>[4]>
 
 test('an answer that names a merge beside reviews approves that merge, also after “Do it.”', async (t) => {
   const f = fixture(t, yes)
   f.start('Do it.')
-  assert.doesNotMatch(await f.mergeCheck(26), notCovered)
-  for (const number of [27, 28, 29]) assert.match(await f.mergeCheck(number), notCovered)
-  await assert.rejects(f.merge(26, 'main'))
+  for (const number of [27, 28, 29]) assert.equal(await f.merge(number, 'dev'), undefined)
+  assert.equal(await f.merge(26, 'main'), undefined)
   assert.equal(f.merges(), 0)
   assert.match((await f.merge(26, 'dev'))!.text, /Merge when ready is on/)
   assert.equal(f.merges(), 1)
-})
-
-test('the branch in the question still limits an answer that leaves it out', async (t) => {
-  const f = fixture(t, 'Yes. Merge PR #26 now. Proof: review PR #27.')
-  await assert.rejects(f.merge(26, 'main'))
-  assert.equal(f.merges(), 0)
-  await f.merge(26, 'dev')
-  assert.equal(f.merges(), 1)
-})
-
-test('a question with two branches needs the branch in the answer', async (t) => {
-  const ask = 'Merge PR #26 into dev and merge PR #29 into main, and have Proof review PR #27?'
-  const unclear = fixture(t, 'Yes. Merge PR #29 now. Proof: review PR #27.', ask)
-  assert.match(await unclear.mergeCheck(29), notCovered)
-  const clear = fixture(t, 'Yes: merge PR #29 into main, and Proof, review PR #27', ask)
-  assert.doesNotMatch(await clear.mergeCheck(29), notCovered)
-  await assert.rejects(clear.merge(29, 'dev'))
-  assert.equal(clear.merges(), 0)
-  await clear.merge(29, 'main')
-  assert.equal(clear.merges(), 1)
 })
 
 test('an answer hands the named review to the named teammate only', async (t) => {
@@ -152,8 +144,7 @@ test('an answer with one review per teammate reaches each of them with its own P
   const answer =
     'Yes. Merge PR #26 now. Proof: review PR #27. Warden: review PR #28. Merge #27 and #28 into dev once approved and green.'
   const f = fixture(t, answer)
-  assert.doesNotMatch(await f.mergeCheck(26), notCovered)
-  for (const number of [27, 28, 29]) assert.match(await f.mergeCheck(number), notCovered)
+  assert.ok(await f.merge(26, 'dev'))
   for (const [member, own, other] of [
     ['Proof', 27, 28],
     ['Warden', 28, 27],
@@ -186,12 +177,12 @@ test('a declined, withdrawn, conditional or agent-written approval grants nothin
   withdrawn.start('Stop. Do not merge or review anything.')
   const cases = [agent, withdrawn, fixture(t, no), fixture(t, yes + ' once I approve')]
   for (const [index, f] of cases.entries()) {
-    assert.match(await f.mergeCheck(26), notCovered, 'merge ' + index)
     for (const extra of [{ reviewTarget: url(27) }, {}]) {
       const refused = await f.consult('Proof', extra)
       assert.equal(refused.outcome, 'denied', index + JSON.stringify(extra))
       assert.match(refused.summary, notNamed)
     }
     assert.equal(f.handed().length, 0)
+    assert.equal(await f.merge(26, 'dev'), undefined, 'merge ' + index)
   }
 })

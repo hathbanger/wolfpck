@@ -93,7 +93,7 @@ Select a watch in the left column to see its branch, owner, comments, review act
 **Finish pull requests automatically** is an owner opt-in in Edit Pack, for the repository of the Pack's homebase. A pull request an agent opens there gets a babysitter at once, which repairs failing checks, conflicts and review findings. It merges by itself when all of this is true:
 
 - The work traces back to the owner's own message asking for a change, through every handoff. A question, or work a schedule, a permission case or another agent started is watched, not merged.
-- The owner didn't ask to hold it. "Leave it for me to review", "open it as a draft", "let me look first" and "hold that PR" keep it open, in the request or later in the same chat. "Don't merge #42" counts from any chat. The agent in that chat rereads it once right before the pull request lands, and again if you say anything new beyond thanks, a progress question or approval. It leaves the pull request open if it is unsure. A pull request for another branch than the one you named is held. When you approve a specific merge yourself, that approval is enough.
+- The owner didn't ask to hold it. "Leave it for me to review", "open it as a draft", "let me look first" and "hold that PR" keep it open, in the request or later in the same chat. "Don't merge #42" counts from any chat. A model reads your messages twice before the pull request lands, and again after any new message from you. It leaves the pull request open if it is unsure. That includes any remark that could mean you want to decide about landing it yourself. The drawer says why it was left open. If no model can be reached, nothing merges and Wolfpack tries again by itself, waiting longer each time, up to 30 minutes. A pull request for another branch than the one you named is held. When you approve a specific merge yourself, that approval is enough.
 - Every required check passes. A branch with no required check never merges by itself.
 - A teammate who never pushed to it has cleared the exact commit, when it changes sensitive code: sign-in, permissions, tool rules, secrets, merge approvals, database changes, dependencies or CI. Backlog runs follow this rule too, even with their own reviews turned off.
 
@@ -105,14 +105,26 @@ Before `github.pull_request` opens a pull request, it compares the changed files
 
 **Merge when ready** is an owner switch for a single PR and target branch. In the watcher’s chat, select a watched PR and say “merge it for me,” or say “merge PR #123.” This enables the same switch and restores managed care on a passive watch. Adding a watch again preserves existing care settings. Enabling it on a draft marks the PR ready for review. If the author later returns it to draft, the watch waits for them to mark it ready again. On each poll Wolfpack checks the target branch’s required checks and workflows, GitHub’s merge status, open review threads and requested changes. It also waits for Sentinel or Sentry on repositories where that bot is turned on. The drawer also shows optional CI failures and workflow approvals for reference. The switch shows outstanding conditions. Wolfpack sends the verified commit SHA with its merge request and prefers squash when the repository allows it. Pausing or stopping the watch clears the switch. Public Sentry re-review requests wait for applicable CI and Sentinel feedback and are spaced at least 30 minutes apart per PR.
 
-**Asking is approving.** When you ask an agent to merge, land or ship a pull request, your request is the approval. Any wording works: “review #42 and merge it”, “push #42 along”. The agent you asked can hand the work on, and each teammate down the chain has the same approval. Requests sent with `wpctl` or through a Watering Hole assignment count as yours.
+**Asking is approving.** When you ask an agent to merge, land or ship a pull request, your request is the approval, in whatever words you use. The agent you asked can hand the work on, and each teammate down the chain works under the same approval. Requests sent with `wpctl` or through a Watering Hole assignment count as yours.
 
-- Name pull requests and only those are covered. Name none (“land the refactor”) and the agent picks the ones you meant from the Pack’s own repository.
-- “Don’t merge #42”, “ask me first”, “merge after I approve” or after someone else does, a read-only request, or cancelling or hiding your message ends it for everyone. “Do not merge” in a later message in the same chat also stops it. A teammate can narrow the approval in a handoff and cannot widen it.
-- A branch or full commit you name is checked before the merge. If you selected a pull request, “merge it” covers only that one.
-- Only words you wrote count. Text after “message from Sam:”, quotes, Workshop hand-offs, runbooks, Librarian recommendations and buttons an agent wrote never approve a merge.
-- Required checks and reviews still have to pass before the merge. Deploys and releases are not covered.
+When an agent calls the merge tool, a model reads what you wrote, together with the exact repository, pull request, target branch and commit. It reads twice, and both readings must agree that you approved this merge. Then:
 
-`runtime/toolkit/owner-merge.ts` reads the request and re-verifies the chain on each use. Run `node --test tests/owner-merge.test.ts`.
+- **You approved it.** Merge when ready turns on. Required checks and reviews still have to pass, and a review you asked for has to happen.
+- **It isn’t clear, or you set a condition Wolfpack can’t check** (“after Sam signs off”). You get one card with the pull request, branch and commit, and **Merge** or **Not now**. The job continues when you answer.
+- **You said to wait.** Nothing merges and no card appears. The agent is told what you said.
+- **The model can’t be reached.** That is never an approval. You get the card.
+
+Code, not the model, decides these:
+
+- Only your own messages count as approval. An agent’s words, quoted pages and tool output never do. Your answer to a card counts even when Wolfpack or Chief opened the job, and the text that opened the job approves nothing by itself.
+- The quote the model relies on must be in your message, word for word.
+- A new message from you, or hiding or cancelling an old one, forces a fresh reading before the merge is sent.
+- A full commit you name, or a commit shown on the card you answered, must still be the pull request’s current commit.
+- Approval lasts 24 hours. After that you get one card.
+- Telegram, group chats, Slack threads and read-only requests can’t approve a merge.
+
+Each decision is saved in the Pack’s `owner_decisions` table with the messages read, the quote and the result.
+
+`runtime/authority/` holds this: `owner-request.ts` picks the messages, `reader.ts` has the prompt and quote check, `decide.ts` runs and saves the two readings, `merge.ts` applies the result and `ask.ts` posts the card. Run `node --test tests/merge-authority.test.ts` after a change. After any prompt change, also run `node scripts/authority-eval/run.ts`, which sends invented phrases to the live model and lists every one it gets wrong.
 
 App builders can start with the `babysitting` template. A watch app opts into the combined issue and PR list and host add control using `watchItems: "all"`. Desktop builds check populated and empty previews at 320 and 640 pixels in Chromium for horizontal overflow and unlabeled controls. Use `select(record.id)` for trusted item actions. Each installed app needs a distinct title. Run `node scripts/babysitting-desktop-proof.ts` after building to exercise the actual drawer with a disposable Pack.

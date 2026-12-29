@@ -7,7 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { Pack } from '../runtime/store.ts'
 import { actionReceipts } from '../runtime/orchestration-receipts.ts'
 import { agentPrincipal } from '../runtime/toolkit/host.ts'
-import { manageWatches, parseChatMergeIntent } from '../runtime/github-watches.ts'
+import { manageWatches } from '../runtime/github-watches.ts'
+import { mergeFor, readPlainly, tryMerge } from './fixtures/owner-reader.ts'
 
 const repo = 'acme/wolfpack'
 const prUrl = (n: number) => `https://github.com/${repo}/pull/${n}`
@@ -19,6 +20,7 @@ function fixture(t: { after: (f: () => void) => void }) {
   const dir = mkdtempSync(join(tmpdir(),'watch-merge-text-')), id = randomUUID()
   const state = { p: new Pack(dir,id,'Merge instructions') }
   state.p.run('update pack_workspace set repository=? where id=1',repo)
+  readPlainly(state.p)
   t.after(() => { state.p.db.close(); rmSync(dir,{recursive:true,force:true}) })
   const tally = state.p.agent('Tally','Maintains PR watches','T',{provider:'ollama',model:'fixture'})
   const bolt = state.p.agent('Bolt','Builds','B',{provider:'ollama',model:'fixture'})
@@ -30,7 +32,7 @@ function fixture(t: { after: (f: () => void) => void }) {
     p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,task.thread,task.id,'{}')
     return {task,c:agentPrincipal(p,task,run)}
   }
-  const reopen = () => { state.p.db.close(); state.p = new Pack(dir,id) }
+  const reopen = () => { state.p.db.close(); state.p = new Pack(dir,id); readPlainly(state.p) }
   return {state,tally,bolt,turn,reopen}
 }
 
@@ -46,8 +48,8 @@ for (const [number,text] of audited)
     const {state,tally,turn} = fixture(t)
     const {task,c} = turn(tally,text)
     await manageWatches(state.p,c,{action:'start',target:prUrl(number)},lookupFor(number,head) as any,() => {})
-    const armed = await manageWatches(state.p,c,{action:'merge_when_ready',target:prUrl(number)},lookupFor(number,head) as any,() => {}) as any
-    assert.match(armed.confirmation,/Merge when ready is on/)
+    const armed = await tryMerge(state.p,c,prUrl(number),lookupFor(number,head) as any) as any
+    assert.match(armed.text,/Merge when ready is on/)
     assert.equal(state.p.rows('select * from watch_merge').length,1)
     const origin = state.p.one("select id from events where task=? and author='owner'", task.id).id
     const receipt = actionReceipts(state.p)[tally]?.receipts.find(r => r.kind === 'merge')
@@ -62,16 +64,16 @@ test('a merge instruction reaches a PR another agent already watches, once acros
   const {task,c} = turn(tally,audited[0][1])
   await manageWatches(state.p,c,{action:'start',target:prUrl(238)},lookupFor(238,head) as any,() => {})
   assert.equal(state.p.rows('select * from github_watches').length,1)
-  const first = await manageWatches(state.p,c,{action:'merge_when_ready',target:'#238'},lookupFor(238,head) as any,() => {}) as any
-  assert.match(first.confirmation,/Merge when ready is on/)
+  const first = await tryMerge(state.p,c,'#238') as any
+  assert.match(first.text,/Merge when ready is on/)
   reopen()
   state.p.run("update tasks set state='running',epoch=epoch+1 where id=?",task.id)
   const resumed = state.p.one('select * from tasks where id=?',task.id)
   const run = randomUUID()
   state.p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,resumed.thread,resumed.id,'{}')
-  const replay = await manageWatches(state.p,agentPrincipal(state.p,resumed,run),
-    {action:'merge_when_ready',target:prUrl(238)},lookupFor(238,head) as any,() => {}) as any
-  assert.equal(replay.confirmation,first.confirmation)
+  readPlainly(state.p,() => assert.fail('the reading was saved'))
+  const replay = await tryMerge(state.p,agentPrincipal(state.p,resumed,run),prUrl(238)) as any
+  assert.equal(replay.text,first.text)
   assert.equal(state.p.rows('select * from watch_merge').length,1)
   assert.equal(state.p.rows("select * from watch_events where stamp like 'owner-merge:%'").length,1)
 })
@@ -80,9 +82,11 @@ test('a merge instruction pinned to an older head does not arm the merge', async
   const {state,tally,turn} = fixture(t)
   const {c} = turn(tally,audited[2][1])
   await manageWatches(state.p,c,{action:'start',target:prUrl(323)},lookupFor(323,newer) as any,() => {})
-  await assert.rejects(manageWatches(state.p,c,{action:'merge_when_ready',target:prUrl(323)},lookupFor(323,newer) as any,() => {}),
-    /PR #323 is at bbbbbbbbbbbb, not aaaaaaaaaaaa/)
+  assert.equal(await tryMerge(state.p,c,prUrl(323),lookupFor(323,newer) as any),undefined)
   assert.equal(state.p.rows('select * from watch_merge').length,0)
+  const scope = JSON.parse(state.p.one("select scope from cards where kind='input'").scope)
+  assert.match(scope.context,/not at the commit you approved/)
+  assert.equal(scope.merge.head,newer)
 })
 
 test('a pinned instruction uses the latest observation of the current watch generation', async t => {
@@ -93,24 +97,15 @@ test('a pinned instruction uses the latest observation of the current watch gene
   const watch = p.one('select * from github_watches')
   p.run('insert into watch_live values(?,?,?,?)',watch.id,watch.generation,watch.checked+1,
     JSON.stringify({...JSON.parse(watch.snapshot),head:newer}))
-  const arm = (c:ReturnType<typeof agentPrincipal>) =>
-    manageWatches(p,c,{action:'merge_when_ready',target:url},lookupFor(323,newer) as any,() => {})
-  await assert.rejects(arm(old.c),/PR #323 is at bbbbbbbbbbbb, not aaaaaaaaaaaa/)
+  const arm = (c:ReturnType<typeof agentPrincipal>) => tryMerge(p,c,url,lookupFor(323,newer) as any)
+  assert.equal(await arm(old.c),undefined)
+  p.run("update cards set state='cancelled'")
   assert.equal(p.rows('select * from watch_merge').length,0)
   p.finish(old.task,'completed')
   const current = turn(tally,audited[2][1].replace(head,newer))
   const result = await arm(current.c)
-  assert.equal('expectedHead' in result && result.expectedHead,newer)
+  assert.equal(result?.expectedHead,newer)
   assert.equal(p.one('select head from watch_merge_requests').head,newer)
-})
-
-test('merge consent comes from the first sentence and yields to a later refusal', () => {
-  for (const text of ['should we merge it?','merge it if Sam agrees','Merge #42 when ready. Actually, do not merge until Sam approves.',
-    'Merge #42 when ready. Hold off on merging for now.','Review #42 and tell me if it is ready to merge.'])
-    assert.equal(parseChatMergeIntent(text),undefined,text)
-  assert.deepEqual(parseChatMergeIntent('Merge #42 into release/1.2 when ready.')?.command?.slice(1),['#42','release/1.2'])
-  assert.equal(parseChatMergeIntent(audited[2][1])?.head,head)
-  assert.deepEqual(parseChatMergeIntent(audited[0][1])?.command?.slice(1),[prUrl(238),'main'])
 })
 
 const slug = repo
@@ -141,11 +136,9 @@ async function poll(p: Pack, watch: string, observed: string, live = observed, c
 test('saved approval survives restart, waits for checks, and respects a later withdrawal', async t => {
   const {state,tally,bolt,turn,reopen} = fixture(t)
   const {c,task} = turn(tally,'Merge #351 and #352 into main once their checks pass.')
-  const {requestDelegatedMerge} = await import('../runtime/github-watches.ts')
-  const signal = AbortSignal.timeout(5000)
   for (const n of [351,352]) {
     await manageWatches(state.p,c,{action:'start',target:prUrl(n)},lookupFor(n,head) as any,() => {})
-    assert.match((await requestDelegatedMerge(state.p,c,prUrl(n),signal))!.text,/Merge when ready is on/)
+    assert.match((await tryMerge(state.p,c,prUrl(n)))!.text,/Merge when ready is on/)
   }
   state.p.run('insert or ignore into repository_review_opt_out values(?)',slug)
   const [a,b] = state.p.rows('select id from github_watches order by number')
@@ -159,7 +152,7 @@ test('saved approval survives restart, waits for checks, and respects a later wi
   state.p.run('insert into hidden_messages(event) values(?)',event)
   const held = await poll(state.p,a.id,head)
   assert.deepEqual([held.merged,held.writes],[false,0])
-  assert.match(held.detail,/withdrawn or changed/)
+  assert.match(held.detail,/You asked to hold this merge/)
   const unaffected = await poll(state.p,b.id,head)
   assert.deepEqual([unaffected.merged,unaffected.writes],[true,1])
 })
@@ -168,7 +161,7 @@ test('an expired or missing saved approval never falls back to ordinary watch co
   const {state,tally,turn} = fixture(t)
   const {c} = turn(tally,'Merge #353 into main.')
   await manageWatches(state.p,c,{action:'start',target:prUrl(353)},lookupFor(353,head) as any,() => {})
-  await manageWatches(state.p,c,{action:'merge_when_ready',target:prUrl(353)},lookupFor(353,head) as any,() => {})
+  await tryMerge(state.p,c,prUrl(353),lookupFor(353,head) as any)
   const watch = state.p.one('select id from github_watches').id
   state.p.run('update saved_merge_approvals set expires=0 where watch=?',watch)
   const expired = await poll(state.p,watch,head)
@@ -185,7 +178,7 @@ test('a pinned head holds an otherwise green newer head across restart and still
   const {state,tally,turn,reopen} = fixture(t)
   const {c} = turn(tally,audited[2][1])
   await manageWatches(state.p,c,{action:'start',target:prUrl(323)},lookupFor(323,head) as any,() => {})
-  await manageWatches(state.p,c,{action:'merge_when_ready',target:prUrl(323)},lookupFor(323,head) as any,() => {})
+  await tryMerge(state.p,c,prUrl(323),lookupFor(323,head) as any)
   state.p.run('insert or ignore into repository_review_opt_out values(?)',slug)
   const watch = state.p.one('select id from github_watches').id
   reopen()
@@ -202,7 +195,7 @@ test('an unpinned merge on the chat’s own watch keeps its normal dispatch', as
   const {state,tally,turn} = fixture(t)
   const {c} = turn(tally,audited[3][1])
   await manageWatches(state.p,c,{action:'start',target:prUrl(331)},lookupFor(331,head) as any,() => {})
-  await manageWatches(state.p,c,{action:'merge_when_ready',target:prUrl(331)},lookupFor(331,head) as any,() => {})
+  await tryMerge(state.p,c,prUrl(331),lookupFor(331,head) as any)
   state.p.run('insert or ignore into repository_review_opt_out values(?)',slug)
   assert.equal(state.p.rows('select * from watch_merge_requests').length,0)
   const r = await poll(state.p,state.p.one('select id from github_watches').id,newer)
@@ -214,8 +207,12 @@ test('a pinned instruction for a PR already merged at a different head is refuse
   const {c} = turn(tally,audited[2][1])
   await manageWatches(state.p,c,{action:'start',target:prUrl(323)},lookupFor(323,newer) as any,() => {})
   state.p.run("update github_watches set snapshot=json_set(snapshot,'$.state','MERGED')")
-  await assert.rejects(manageWatches(state.p,c,{action:'merge_when_ready',target:prUrl(323)},lookupFor(323,newer) as any,() => {}),
-    /PR #323 was merged at bbbbbbbbbbbb, not aaaaaaaaaaaa/)
+  await assert.rejects(tryMerge(state.p,c,prUrl(323),(async () => {
+      const found = await lookupFor(323,newer)()
+      found.issues[0].state = 'MERGED'
+      return found
+    }) as any),
+    /PR #323 was merged at bbbbbbbbbbbb, which is not the commit/)
   assert.equal(state.p.rows('select * from watch_merge').length,0)
 })
 
@@ -226,7 +223,7 @@ test('a shared watch merges only while the requesting chat keeps its access, wit
   state.p.finish(b.task,'completed')
   const {c} = turn(tally,audited[0][1])
   await manageWatches(state.p,c,{action:'start',target:prUrl(238)},lookupFor(238,head) as any,() => {})
-  await manageWatches(state.p,c,{action:'merge_when_ready',target:prUrl(238)},lookupFor(238,head) as any,() => {})
+  await tryMerge(state.p,c,prUrl(238),lookupFor(238,head) as any)
   state.p.run('insert or ignore into repository_review_opt_out values(?)',slug)
   const w = state.p.one('select * from github_watches')
   const boltMember = state.p.one('select owner from threads where id=?',bolt).owner
@@ -247,15 +244,7 @@ test('a shared watch merges only while the requesting chat keeps its access, wit
   assert.equal(state.p.one('select member from github_watches').member,boltMember)
 })
 
-test('a later restriction in the instruction keeps the merge off', () => {
-  for (const text of ['Merge '+prUrl(42)+' into main when ready. Only after I approve.','Merge #42 when ready. Not yet though.',
-    'Merge #42 when ready. Wait for Sam to sign off.','Merge #42 when ready. Unless CI is red.'])
-    assert.equal(parseChatMergeIntent(text),undefined,text)
-  assert.ok(parseChatMergeIntent(audited[1][1]))
-})
-
 async function ownerMerge(t: { after: (f: () => void) => void }, text: string, observed: string, status: 'OPEN'|'MERGED' = 'OPEN', notifiedBy?: 'Bolt') {
-  const { requestOwnerWatchMerge } = await import('../runtime/github-watches.ts')
   const f = fixture(t)
   const read = async () => {
     const r = await lookupFor(323,observed)()
@@ -268,7 +257,7 @@ async function ownerMerge(t: { after: (f: () => void) => void }, text: string, o
     f.state.p.finish(b.task,'completed')
   }
   const {task} = f.turn(f.tally,text)
-  return {...f, run: () => requestOwnerWatchMerge(f.state.p,task,AbortSignal.timeout(5000),read)}
+  return {...f, run: () => mergeFor(f.state.p,task,prUrl(323),read)}
 }
 
 const pinned = 'Merge PR '+prUrl(323)+' into main at '+head+' when ready.'
@@ -278,7 +267,7 @@ for (const notifiedBy of [undefined,'Bolt'] as const) {
   test(`an owner merge pinned to an older head with ${where} writes nothing`, async t => {
     const f = await ownerMerge(t,pinned,newer,'OPEN',notifiedBy)
     const before = f.state.p.rows('select id,member,thread,generation from github_watches').map(r => [r.id,r.member,r.thread,r.generation])
-    await assert.rejects(f.run(),/PR #323 is at bbbbbbbbbbbb, not aaaaaaaaaaaa/)
+    assert.equal(await f.run(),undefined)
     assert.deepEqual(f.state.p.rows('select id,member,thread,generation from github_watches').map(r => [r.id,r.member,r.thread,r.generation]),before)
     assert.equal(f.state.p.rows('select * from watch_merge').length,0)
   })
@@ -291,7 +280,7 @@ for (const notifiedBy of [undefined,'Bolt'] as const) {
   })
   test(`an owner merge pinned to a head that differs from the merged head with ${where} is refused`, async t => {
     const f = await ownerMerge(t,pinned,newer,'MERGED',notifiedBy)
-    await assert.rejects(f.run(),/PR #323 was merged at bbbbbbbbbbbb, not aaaaaaaaaaaa/)
+    await assert.rejects(f.run(),/PR #323 was merged at bbbbbbbbbbbb, which is not the commit/)
   })
   test(`an owner merge pinned to the merged head with ${where} reports it with the expected head`, async t => {
     const f = await ownerMerge(t,pinned,head,'MERGED',notifiedBy)
@@ -300,16 +289,3 @@ for (const notifiedBy of [undefined,'Bolt'] as const) {
     assert.equal(result.expectedHead,head)
   })
 }
-
-test('a single pinned head never applies to several PRs', () => {
-  for (const text of ['Merge #12 and #13 at '+head+'.','Merge #12, #13 and #14 at '+head+' when ready.',
-    'Merge all PRs at '+head+'.','Merge all open pull requests when ready at '+head+'.'])
-    assert.equal(parseChatMergeIntent(text),undefined,text)
-})
-
-test('“no merge it now” turns merge when ready on, and “no merge it” alone does not', () => {
-  for (const text of ['no merge it now', 'No, merge it now'])
-    assert.equal(parseChatMergeIntent(text)?.command?.[1], 'it', text)
-  for (const text of ['no merge it', 'no merge it yet', 'no merge yet'])
-    assert.equal(parseChatMergeIntent(text), undefined, text)
-})

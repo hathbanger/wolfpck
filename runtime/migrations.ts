@@ -1,5 +1,6 @@
 import type { Pack } from './store.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
+import { ownerDecisionSchema } from './authority/decide.ts'
 import { savedMergeApprovalSchema } from './apps/saved-merge-approval.ts'
 import { memorySourceContextMigration } from './source-context.ts'
 
@@ -110,6 +111,11 @@ export const migrations: Record<string, Migration> = {
         task text not null references tasks on delete cascade, effect text not null, origins text not null,
         named integer not null check(named in (0,1)), at integer not null)`)
       p.db.exec('create index outside_asks_task on outside_asks(task)')
+    },
+  },
+  'owner-decisions': {
+    up(p) {
+      p.db.exec(ownerDecisionSchema)
     },
   },
   'plan-step-reports': {

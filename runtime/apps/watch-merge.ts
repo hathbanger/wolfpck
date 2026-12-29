@@ -6,7 +6,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { githubItemLink, homeClosingIssue, homeClosingIssueFields } from '../toolkit/evidence-url.ts'
 import type { Pack } from '../store.ts'
 import { storedWorkspace } from '../pack-config.ts'
-import { savedMergeApproval, savedMergeApprovalHold } from './saved-merge-approval.ts'
+import type { MergeApprovalGate } from '../authority/merge.ts'
+import { rereadMergeApproval, savedMergeApproval, savedMergeApprovalHold, unreadMergeApproval } from './saved-merge-approval.ts'
 import { access, ownerPrincipal } from '../toolkit/host.ts'
 import {
   githubRepositoryApi,
@@ -15,7 +16,7 @@ import {
   repository,
 } from '../toolkit/github-repository.ts'
 import { KitError, scrub, type Principal, type Row } from '../toolkit/contracts.ts'
-import { finishHold,finishPolicy } from './pr-finish.ts'
+import { finishHold,finishPolicy,landingHold,unreadLanding } from './pr-finish.ts'
 import { authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueReviewsRequired,repositoryReviewBots,reviewSetupStep,waitForBatchReview,waitForFinishReview } from '../issue-autonomy.ts'
 
 const sha = /^[a-f0-9]{40}$/
@@ -505,6 +506,19 @@ export async function checkWatchMerge(
     )
       throw Error('Merge authorization changed.')
   }
+  // Owner messages are read again only when everything else is ready, right before GitHub is changed.
+  const reread = async (passes?: (gate: MergeApprovalGate) => string | undefined) => {
+    const approval = saved()
+    if (approval) return rereadMergeApproval(p,w,policy.base,state,approval,signal)
+    return landingHold(p,w,policy.consent,state,signal,batchWatchLead(p,w.id,policy.consent),passes)
+  }
+  const guardWrite = () => {
+    guard()
+    const approval = saved()
+    const unread = approval ? unreadMergeApproval(p,w,policy.base,state,approval)
+      : unreadLanding(p,w,policy.consent,state,batchWatchLead(p,w.id,policy.consent))
+    if (unread) throw new MergeHold(unread)
+  }
   let submitted: 'merge' | 'ready' | undefined
   try {
     guard()
@@ -546,11 +560,16 @@ export async function checkWatchMerge(
       }
       if ((await resolveRepo(p,c,{},signal,new Set())).toLowerCase() !== slug.toLowerCase())
         throw Error('Repository changed.')
-      guard()
+      const wait = await reread()
+      if (wait) {
+        record(wait)
+        return false
+      }
+      guardWrite()
       if (pr.draft) {
         record('Marking ready for review')
         submitted = 'ready'
-        const confirmed = await markReady(pr.node_id,signal,guard)
+        const confirmed = await markReady(pr.node_id,signal,guardWrite)
         if (!confirmed || confirmed.id !== state.providerId || confirmed.number !== w.number || confirmed.repository?.id !== state.repositoryId ||
           confirmed.state !== 'OPEN' || confirmed.isDraft !== false || confirmed.baseRefName !== policy.base ||
           confirmed.headRefOid !== state.head) throw Error('Draft transition unconfirmed.')
@@ -597,11 +616,11 @@ export async function checkWatchMerge(
     const reviewsRequired = issueReviewsRequired(p,w.repository)
     const blockers = mergeBlockers(e, policy.base, sentinelRequest(p,w.id,e.pr.headRefOid),state.reviewers,
       reviewsRequired ? repositoryReviewBots(p,w.repository) : [])
-    const gate = saved()?.gate
-    if ((gate === 'checks-pass' || gate === 'checks-pass-and-reviewed') && e.ci !== 'SUCCESS')
-      blockers.push('Waiting for this PR’s checks to pass')
-    if ((gate === 'reviewed' || gate === 'checks-pass-and-reviewed') && e.pr.reviewDecision !== 'APPROVED')
-      blockers.push('Waiting for GitHub approval')
+    const waitsOn = (gate?: MergeApprovalGate) => [
+      ...((gate === 'checks-pass' || gate === 'checks-pass-and-reviewed') && e.ci !== 'SUCCESS' ? ['Waiting for this PR’s checks to pass'] : []),
+      ...((gate === 'reviewed' || gate === 'checks-pass-and-reviewed') && e.pr.reviewDecision !== 'APPROVED' ? ['Waiting for GitHub approval'] : []),
+    ]
+    blockers.push(...waitsOn(saved()?.gate))
     blockers.push(...reviewSetupStep(p,w.repository,blockers,reviewersForHead(e)))
     const queued = () => p.rows(`select r.task from issue_batch_reviews r join tasks t on t.id=r.task
       where r.watch=? and r.head=? and t.state='queued' order by r.task`,w.id,state.head).map(row=>row.task).join(',')
@@ -615,7 +634,8 @@ export async function checkWatchMerge(
     }
     if (review) blockers.push(review)
     if (!blockers.length && !(lead && reviewsRequired)) {
-      const hold = await finishHold(p,w,policy.consent,state.head,e.requiredChecks,await createApi(slug, signal),
+      // Read what the owner asked for before a teammate is asked to review it.
+      const hold = (!saved() && await reread(gate => waitsOn(gate).join(' · ') || undefined)) || await finishHold(p,w,policy.consent,state.head,e.requiredChecks,await createApi(slug, signal),
         (reviewer,files) => waitForFinishReview(p,w,state.head,policy.consent,e.comments,reviewer,files,lead),lead)
       guard()
       if (hold) blockers.push(hold)
@@ -656,7 +676,12 @@ export async function checkWatchMerge(
       slug.toLowerCase()
     )
       throw Error('Repository changed.')
-    guard()
+    const wait = await reread(gate => waitsOn(gate).join(' · ') || undefined)
+    if (wait) {
+      record(wait)
+      return false
+    }
+    guardWrite()
     if (issueReviewsRequired(p,w.repository) !== reviewsRequired) {
       record('Review policy changed · rechecking merge conditions')
       return false

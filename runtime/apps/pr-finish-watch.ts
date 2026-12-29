@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { manageWatches } from '../github-watches.ts'
+import { landAuthority } from '../authority/merge.ts'
 import type { Pack } from '../store.ts'
 import type { Principal, Row } from '../toolkit/contracts.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
 import { githubRepositoryApi } from '../toolkit/github-repository.ts'
 import { access, ownerPrincipal } from '../toolkit/host.ts'
-import { ownerWantsLanded } from '../toolkit/owner-merge.ts'
 import { projectLookup } from '../toolkit/project.ts'
-import { finishPolicy } from './pr-finish.ts'
+import { finishPolicy, finishTarget } from './pr-finish.ts'
 import { enableWatchMerge } from './watch-merge.ts'
 
 const idleMs = 4 * 3600000
@@ -26,7 +26,30 @@ function backlogOwns(p: Pack, task: string) {
   )
 }
 
-function startMerge(p: Pack, watch: Row, task: Row, finished = false) {
+const lands = async (p: Pack, watch: Row, task: Row, signal: AbortSignal, unattended = false) => {
+  const state = JSON.parse(watch.snapshot)
+  return (
+    !!state.baseBranch &&
+    !!state.head &&
+    (await landAuthority(p, task, finishTarget(watch, state), signal, unattended)).lands
+  )
+}
+
+// The sweep comes back every ten minutes, so it leaves the owner's words unread while something else is in the way.
+// Checks are not looked at here, because one that isn't required may never pass.
+const inTheWay = (watch: Row) => {
+  const state = JSON.parse(watch.snapshot)
+  return (
+    state.state !== 'OPEN' ||
+    state.draft !== false ||
+    state.threads > 0 ||
+    state.mergeable === 'CONFLICTING' ||
+    state.review === 'CHANGES_REQUESTED'
+  )
+}
+
+// Callers read the owner's request first. It is read again right before GitHub is changed.
+function startMerge(p: Pack, watch: Row, finished = false) {
   const state = JSON.parse(watch.snapshot)
   if ((state.draft !== false && !finished) || state.state !== 'OPEN' || !state.baseBranch) return false
   // Turning merge off on one pull request is the owner's decision. Nothing here turns it back on.
@@ -38,7 +61,6 @@ function startMerge(p: Pack, watch: Row, task: Row, finished = false) {
     ).length
   )
     return false
-  if (!ownerWantsLanded(p, task, { repo: watch.repository.toLowerCase(), number: watch.number })) return false
   enableWatchMerge(p, watch.id, state.baseBranch, state.draft === true)
   const { consent } = p.one('select consent from watch_merge where watch=?', watch.id)
   p.run('update pr_finish_watches set consent=? where watch=?', consent, watch.id)
@@ -87,7 +109,7 @@ export async function finishPublished(
     now,
     resources,
   )
-  return p.tx(() => {
+  const followed = p.tx(() => {
     guard()
     const watch = p.rows(
       "select * from github_watches where url=? collate nocase and status='watching' order by (member=?) desc limit 1",
@@ -101,7 +123,14 @@ export async function finishPublished(
       watch.id,
       task.id,
     )
-    return { watch: watch.id as string, merging: startMerge(p, watch, task) }
+    return watch
+  })
+  if (!followed) return
+  const wanted = await lands(p, followed, task, signal)
+  return p.tx(() => {
+    guard()
+    const watch = p.one('select * from github_watches where id=?', followed.id)
+    return { watch: watch.id as string, merging: wanted && startMerge(p, watch) }
   })
 }
 
@@ -124,43 +153,27 @@ export async function finishOpened(
 }
 
 // An agent says its pull request is done. Whether it may land still comes from the owner's request, not from the agent.
-export function finishRequested(p: Pack, c: Principal, target: string) {
+export async function finishRequested(p: Pack, c: Principal, target: string, signal: AbortSignal) {
   if (c.actor !== 'agent' || !c.privateAccess || c.care || c.readOnlyTask) return
   const link = githubItemLink(target)
   if (link?.kind !== 'PR' || !finishPolicy(p, link.repo)) return
-  return p.tx(() => {
-    const listened = p.rows(
-      `select w.id,w.url,w.repository,w.number,f.task requested,f.listening from github_watches w join pr_finish_watches f on f.watch=w.id
-        join segments s on s.task=f.listener join tasks t on t.id=s.task
-        where w.url=? collate nocase and w.status='watching' and f.held=0 and s.id=? and t.owner=?`,
-      link.url,
-      c.run,
-      c.member,
-    )[0]
-    if (listened) {
-      const task = p.rows('select * from tasks where id=?', listened.requested)[0]
-      const wants =
-        task &&
-        ownerWantsLanded(p, task, { repo: String(listened.repository).toLowerCase(), number: Number(listened.number) })
-      if (!wants || wants.unclear > listened.listening) return
-      p.run('update pr_finish_watches set heard=? where watch=?', listened.listening, listened.id)
-      p.run('update github_watches set next_at=min(next_at,?) where id=?', Date.now(), listened.id)
-      return {
-        ids: [listened.id as string],
-        text: 'It merges by itself once its checks and any teammate review pass: ' + listened.url,
-      }
-    }
-    const watch = p.rows(
+  const find = () =>
+    p.rows(
       `select w.*,f.task requested,f.consent from github_watches w join pr_finish_watches f on f.watch=w.id
         where w.url=? collate nocase and w.status='watching' and (w.member=? or f.finisher=(select task from segments where id=?))`,
       link.url,
       c.member,
       c.run,
     )[0]
+  const found = find()
+  const task = found?.requested && p.rows('select * from tasks where id=?', found.requested)[0]
+  const wanted = !!task && (await lands(p, found, task, signal))
+  return p.tx(() => {
+    c.guard()
+    const watch = find()
     if (!watch) return
-    const task = watch.requested && p.rows('select * from tasks where id=?', watch.requested)[0]
     const armed = p.rows('select 1 from watch_merge where watch=? and consent=?', watch.id, watch.consent).length > 0
-    if (!armed && !(task && startMerge(p, watch, task, true))) return
+    if (!armed && !(wanted && startMerge(p, watch, true))) return
     return {
       ids: [watch.id as string],
       text: 'It merges by itself once its checks and any teammate review pass: ' + watch.url,
@@ -249,7 +262,8 @@ export async function sweepOpenPulls(
       }
       continue
     }
-    if (!watch.consent) p.tx(() => startMerge(p, watch, task))
+    if (!watch.consent && !watch.held && !inTheWay(watch) && (await lands(p, watch, task, signal, true)))
+      p.tx(() => startMerge(p, watch))
     const busy = p.rows(
       `select 1 from tasks t where t.state in ('queued','running','waiting_for_teammate') and (t.id=? or t.id=(select task from watch_care where watch=?)
         or t.id in (select task from issue_batch_reviews where watch=?))`,
@@ -258,17 +272,12 @@ export async function sweepOpenPulls(
       watch.id,
     ).length
     if (now - Date.parse(pr.updated_at) >= idleMs && watch.nudged !== pr.head.sha && !busy) {
+      const wanted = !watch.held && (await lands(p, watch, task, signal, true))
       p.tx(() => {
         p.run(
           'update pr_finish_watches set nudged=?,finisher=? where watch=?',
           pr.head.sha,
-          wake(
-            p,
-            member,
-            pr,
-            !watch.held && !!ownerWantsLanded(p, task, { repo: policy.repository.toLowerCase(), number: pr.number }),
-            now,
-          ),
+          wake(p, member, pr, wanted, now),
           watch.id,
         )
       })

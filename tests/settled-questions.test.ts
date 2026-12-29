@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { SettledQuestions, overtakenBy, type PullRequestEnd } from '../runtime/settled-questions.ts'
-import { ownerMerge } from '../runtime/toolkit/owner-merge.ts'
+import { ownerRequest } from '../runtime/authority/owner-request.ts'
 import { tempPack } from './fixtures/pack.ts'
 
 const minute = 60_000
@@ -43,7 +43,10 @@ test('a question closes once its pull request has merged, and that approves noth
   assert.match(said.find((e) => e.kind === 'task_continuation')!.text, /^#7 has merged.*approves nothing else/)
   assert.equal(said.at(-1)!.text, 'Question closed. #7 has merged, so you don’t need to answer it.')
   assert.equal(said.filter((e) => e.author === 'owner').length, 1, 'nothing is written in the owner’s name')
-  assert.equal(ownerMerge(f.p, f.p.one('select * from tasks where id=?', id)), undefined)
+  assert.deepEqual(
+    ownerRequest(f.p, f.p.one('select * from tasks where id=?', id))!.said.map((one) => one.text),
+    ['Ship the change'],
+  )
 })
 
 test('a question stays open while any pull request it names is open', async (t) => {
@@ -81,6 +84,8 @@ test('repositories no Pack works on are never looked up', async (t) => {
 
 test('a question that asks for more than the merge stays with the owner', () => {
   const about = (text: string) => overtakenBy(text, url).length > 0
+  // The card Wolfpack posts for a merge, with its link in the context.
+  assert.equal(about('Merge PR #7 into main?'), true)
   for (const text of [
     'Merge #7 into main once its checks pass?',
     'May I merge #7 into main and publicly redeploy the app?',

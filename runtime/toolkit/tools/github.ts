@@ -231,6 +231,7 @@ export const githubTools = {
       },
     ),
     z.object({
+      question: str.optional(),
       confirmation: str.optional(),
       retry: z
         .object({ runId: num, head: str, previousAttempt: num, status: z.enum(['confirmed', 'submitted']), url: str })

@@ -5,9 +5,9 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { conversationTasks, recordConversationDelivery, syncExistingConversationLiveMessages, trackConversationWork } from '../runtime/conversation-work.ts'
-import { Engine } from '../runtime/engine.ts'
+import { conversationTasks, recordConversationDelivery, syncExistingConversationLiveMessages, trackConversationMerges, trackConversationWork } from '../runtime/conversation-work.ts'
 import { Pack } from '../runtime/store.ts'
+import { readPlainly, tryMerge } from './fixtures/owner-reader.ts'
 import { agentPrincipal, bindDiagnostics, invoke } from '../runtime/toolkit/host.ts'
 
 const binding={provider:'ollama',model:'fixture'} as const
@@ -25,8 +25,18 @@ test('a completed merge acknowledgment waits for the pinned revision and survive
   const request=`Merge ${url} into main when ready at ${head}.`
   const idTask=pack.message(thread,request)
   trackConversationWork(pack,thread,idTask,request)
-  const engine=new Engine(new Set([pack]),async()=>{throw Error('The owner’s watch acknowledgment should not call a model or broker')})
-  await engine.run(pack,pack.claim()!,new AbortController())
+  readPlainly(pack)
+  const task=pack.claim()!,run=randomUUID()
+  pack.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,thread,idTask,'{}')
+  const lookup=(async()=>({configuredRepository:'example/demo',issues:[{number:238,url,state:'OPEN',kind:'pull_request',baseBranch:'main',title:'Example',labels:[],
+    tracking:{providerId:'pr',repositoryId:'repo',head,draft:false,comments:0,reviews:0,linked:[],failed:[],assignees:[]}}]})) as unknown as Parameters<typeof tryMerge>[3]
+  const merge=await tryMerge(pack,agentPrincipal(pack,task,run),url,lookup)
+  assert.ok(merge)
+  trackConversationMerges(pack,idTask,merge.ids,'expectedHead' in merge ? merge.expectedHead : undefined)
+  pack.tx(()=>{
+    pack.event(thread,idTask,owner,'text',{text:merge.text})
+    pack.finish(task,'completed')
+  })
   const work=()=>conversationTasks(pack,thread).find(row=>row.id===idTask)!
   const card=()=>JSON.parse(pack.one('select body from live_messages where source=?','task/'+idTask).body)
   assert.equal(work().state,'completed')

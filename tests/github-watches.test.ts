@@ -14,13 +14,10 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { Pack, limits } from '../runtime/store.ts'
 import { ownerPrincipal, invoke } from '../runtime/toolkit/host.ts'
-import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { startPullRequestWatch } from '../runtime/apps/runtime.ts'
 import { sessionAllows } from '../runtime/toolkit/contracts.ts'
 import {
   manageWatches,
-  requestChatWatchMerge,
-  requestOwnerWatchMerge,
   chatMergeStatuses,
   dispatchWatch,
   runWatchCheck,
@@ -32,6 +29,8 @@ import {
   setPullRequestWatchPaused,
   stopWatch,
 } from '../runtime/github-watches.ts'
+import { mergeFor, readPlainly } from './fixtures/owner-reader.ts'
+import type { requestOwnerMerge } from '../runtime/github-watches.ts'
 
 test('a paused Pack does not attempt watch writes while another connection has the write lock', t => {
   const dir = mkdtempSync(join(tmpdir(), 'paused-watch-'))
@@ -307,7 +306,7 @@ test('an owner merge request for a selected PR restores managed care and repeat 
     const c = ownerPrincipal(p,p.one('select owner from threads where id=?',thread).owner)
     const url = 'https://github.com/org/repo/pull/42'
     const issue = {number:42,url,state:'OPEN',kind:'pull_request',baseBranch:'staging',title:'Example',
-      labels:[],tracking:{providerId:'pr42',repositoryId:'repo',comments:0,reviews:0,linked:[],failed:[],assignees:[]}}
+      labels:[],tracking:{providerId:'pr42',repositoryId:'repo',head:'a'.repeat(40),comments:0,reviews:0,linked:[],failed:[],assignees:[]}}
     const start = (options:Record<string,unknown>) => manageWatches(p,c,{action:'start',target:url,...options},
       async()=>({configuredRepository:'org/repo',issues:[issue]}),c.guard)
     await start({})
@@ -317,11 +316,12 @@ test('an owner merge request for a selected PR restores managed care and repeat 
         JSON.stringify({source:'GitHub',id:'github:pr42',url}),id)
       return p.one('select * from tasks where id=?',id)
     }
-    for (const message of ['should we merge it?', 'do not merge it', 'merge #77', 'merge it if Sam agrees'])
-      assert.equal(requestChatWatchMerge(p,task(message)),undefined)
+    readPlainly(p)
+    for (const message of ['what is left on it?', 'do not merge it', 'merge #77'])
+      assert.equal(await mergeFor(p,task(message),url),undefined)
     assert.equal(p.rows('select * from watch_merge').length,0)
     const ownerTask = task('yo merge it for me')
-    const reply = requestChatWatchMerge(p,ownerTask)
+    const reply = await mergeFor(p,ownerTask,url)
     assert.match(reply!.text,/Merge when ready is on.*staging/)
     assert.equal(chatMergeStatuses(p)[thread][0].base,'staging')
     const policy = p.one('select * from watch_merge')
@@ -331,16 +331,16 @@ test('an owner merge request for a selected PR restores managed care and repeat 
     assert.ok('care' in repeat.watches[0] && repeat.watches[0].care === true)
     assert.equal(repeat.watches[0].minutes,1)
     assert.deepEqual(p.one('select * from watch_merge'),policy)
-    assert.deepEqual(requestChatWatchMerge(p,ownerTask),reply)
+    assert.deepEqual(await mergeFor(p,ownerTask,url),reply)
     p.run('delete from watch_merge')
     assert.equal(chatMergeStatuses(p)[thread][0].monitoring,'Merge when ready off')
-    assert.match(requestChatWatchMerge(p,ownerTask)!.text,/turned off/)
+    assert.match((await mergeFor(p,ownerTask,url))!.text,/turned off/)
     assert.equal(p.rows('select * from watch_merge').length,0)
-    assert.match(requestChatWatchMerge(p,task('Please merge PR #42 when ready.'))!.text,/staging/)
+    assert.match((await mergeFor(p,task('Please merge PR #42 when ready.'),url))!.text,/staging/)
   } finally {p.db.close();rmSync(dir,{recursive:true,force:true})}
 })
 
-test('an explicit owner merge request registers a missing PR watch with one lookup', async t => {
+test('an explicit owner merge request registers a missing PR watch once', async t => {
   const dir = mkdtempSync(join(tmpdir(),'chat-watch-first-merge-'))
   const p = new Pack(dir,randomUUID(),'Chat')
   t.after(() => {p.db.close();rmSync(dir,{recursive:true,force:true})})
@@ -350,7 +350,7 @@ test('an explicit owner merge request registers a missing PR watch with one look
   const issue = {number:42,url,state:'OPEN',kind:'pull_request',baseBranch:'main',title:'Example',labels:[],
     tracking:{providerId:'pr42',repositoryId:'repo',head:'a'.repeat(40),draft:false,comments:0,reviews:0,linked:[],failed:[],assignees:[]}}
   let reads = 0
-  const read: NonNullable<Parameters<typeof requestOwnerWatchMerge>[3]> = async (_p,c,tool,args) => {
+  const read: NonNullable<Parameters<typeof requestOwnerMerge>[4]> = async (_p,c,tool,args) => {
     assert.equal(c.member,owner)
     assert.equal(tool,'github.issues')
     assert.deepEqual(args,{number:42,expectedRepository:'org/repo'})
@@ -363,41 +363,36 @@ test('an explicit owner merge request registers a missing PR watch with one look
     assert.equal(task.id,id)
     return task
   }
-  for (const message of ['Should we merge PR '+url+'?', 'Merge PR '+url+' if CI looks okay to Sam.',
-    'Merge PR https://github.com/org/repo/issues/42.', 'Merge all open PRs.']) {
-    const task = claim(message)
-    assert.equal(await requestOwnerWatchMerge(p,task,AbortSignal.timeout(5000),read),undefined)
-    p.finish(task,'completed')
-  }
-  assert.equal(reads,0)
+  readPlainly(p)
+  const unasked = claim('What is left on PR '+url+'?')
+  assert.equal(await mergeFor(p,unasked,url,read),undefined)
+  assert.equal(p.rows('select * from github_watches').length,0)
+  p.finish(unasked,'completed')
   const wrong = claim('Merge pull request '+url+' into staging when ready.')
-  await assert.rejects(requestOwnerWatchMerge(p,wrong,AbortSignal.timeout(5000),read),/targets main/)
+  assert.equal(await mergeFor(p,wrong,url,read),undefined)
   assert.equal(p.rows('select * from github_watches').length,0)
   p.finish(wrong,'completed')
 
   const cancelled = claim('Merge '+url+' into main when ready.')
   const controller = new AbortController()
-  await assert.rejects(requestOwnerWatchMerge(p,cancelled,controller.signal,async (...args)=>{
+  await assert.rejects(mergeFor(p,cancelled,url,async (...args: Parameters<typeof read>)=>{
     const reply = await read(...args)
     controller.abort()
     return reply
-  }),{name:'AbortError'})
+  },controller.signal),{name:'AbortError'})
   assert.equal(p.rows('select * from github_watches').length,0)
   p.finish(cancelled,'completed')
 
-  const accepted = acceptConversationMessage(p,thread,randomUUID(),'Merge PR '+url+' into main when ready.',{})
-  assert.equal(accepted.worker,true,'the ordinary composer must enter the worker without trying the conversation model')
-  const instruction = p.claim()!
-  assert.equal(instruction.id,accepted.id)
-  const reply = await requestOwnerWatchMerge(p,instruction,AbortSignal.timeout(5000),read)
+  const instruction = claim('Merge PR '+url+' into main when ready.')
+  const reply = await mergeFor(p,instruction,url,read)
   assert.match(reply!.text,/Merge when ready is on.*into .main./)
-  assert.equal(reads,3)
+  assert.equal(reads,5)
   const watch = p.one('select * from github_watches')
   const policy = p.one('select * from watch_merge')
   assert.deepEqual([watch.url,watch.thread,watch.member,policy.watch,policy.base],[url,thread,owner,watch.id,'main'])
   assert.equal(p.one('select count(*) count from watch_events where watch=? and stamp like ?',watch.id,'owner-merge:%').count,1)
-  assert.deepEqual(await requestOwnerWatchMerge(p,instruction,AbortSignal.timeout(5000),read),reply)
-  assert.equal(reads,3)
+  assert.deepEqual(await mergeFor(p,instruction,url,read),reply)
+  assert.equal(reads,5)
   assert.deepEqual(p.one('select * from watch_merge'),policy)
   assert.equal(p.rows('select * from github_watch_checks').length,0)
 })
@@ -419,7 +414,7 @@ test('the owner can move a notify-only PR watch to the named merge agent without
     number,url:url(number),state:'OPEN',kind:'pull_request',baseBranch:'main',title:'Example',labels:[],
     tracking:{providerId:'pr'+number,repositoryId:'repo',head:'a'.repeat(40),draft:true,comments:0,reviews:0,linked:[],failed:[],assignees:[]},
   }]})
-  const read: NonNullable<Parameters<typeof requestOwnerWatchMerge>[3]> = async (_p,c,tool,args) => {
+  const read: NonNullable<Parameters<typeof requestOwnerMerge>[4]> = async (_p,c,tool,args) => {
     assert.equal(c.member,tallyId)
     assert.equal(tool,'github.issues')
     reads++
@@ -431,6 +426,7 @@ test('the owner can move a notify-only PR watch to the named merge agent without
   await assert.rejects(manageWatches(p,tallyOwner,{action:'start',target:url(41),watcher:tallyId},lookup,()=>{}),/owned by Bolt/)
   assert.equal(p.one('select member from github_watches where id=?',before.id).member,boltId)
 
+  readPlainly(p)
   const claim = (number: number) => {
     const id = p.message(tally,'Merge '+url(number)+' into main when ready.')
     const task = p.claim()!
@@ -439,12 +435,12 @@ test('the owner can move a notify-only PR watch to the named merge agent without
   }
   const managed = claim(42)
   // A babysat watch keeps its holder; the owner's approval only turns on merging there.
-  assert.match(String((await requestOwnerWatchMerge(p,managed,AbortSignal.timeout(5000),read))?.text),/PR #42.* into `main`/)
+  assert.match(String((await mergeFor(p,managed,url(42),read))?.text),/PR #42.* into `main`/)
   assert.equal(p.one('select member from github_watches where number=42').member,boltId)
   p.finish(managed,'completed')
 
   const task = claim(41)
-  const reply = await requestOwnerWatchMerge(p,task,AbortSignal.timeout(5000),read)
+  const reply = await mergeFor(p,task,url(41),read)
   assert.match(reply!.text,/Merge when ready is on/)
   assert.deepEqual(reply!.ids,[before.id])
   const current = p.one('select * from github_watches where id=?',before.id)
@@ -452,9 +448,9 @@ test('the owner can move a notify-only PR watch to the named merge agent without
   assert.equal(p.rows('select * from github_watches where number=41').length,1)
   assert.equal(p.one('select thread from watch_subscribers where watch=?',before.id).thread,bolt)
   const policy = p.one('select * from watch_merge where watch=?',before.id)
-  assert.deepEqual(await requestOwnerWatchMerge(p,task,AbortSignal.timeout(5000),read),reply)
+  assert.deepEqual(await mergeFor(p,task,url(41),read),reply)
   assert.deepEqual(p.one('select * from watch_merge where watch=?',before.id),policy)
-  assert.equal(reads,2)
+  assert.equal(reads,4,'read once to decide and once to register, and not again for a repeat')
 })
 
 test('one chat request queues all open PR watches in the current repository', async (t) => {
@@ -469,7 +465,7 @@ test('one chat request queues all open PR watches in the current repository', as
     const url = `https://github.com/org/repo/${kind === 'pull_request' ? 'pull' : 'issues'}/${number}`
     await manageWatches(p,owner,{action:'start',target:url},async()=>({configuredRepository:'org/repo',issues:[{
       number,url,kind,state:'OPEN',baseBranch:'main',title:'Watch '+number,labels:[],
-      tracking:{providerId:'item'+number,repositoryId:'repo',comments:0,reviews:0,linked:[],failed:[],assignees:[]},
+      tracking:{providerId:'item'+number,repositoryId:'repo',head:'a'.repeat(40),comments:0,reviews:0,linked:[],failed:[],assignees:[]},
     }]}),owner.guard)
   }
   await start(thread,35)
@@ -477,17 +473,18 @@ test('one chat request queues all open PR watches in the current repository', as
   await start(thread,37,'issue')
   await start(other,38)
   const task = (text: string) => p.one('select * from tasks where id=?',p.message(thread,text))
-  assert.equal(requestChatWatchMerge(p,task('Should we merge all of the PRs?')),undefined)
-  assert.equal(requestChatWatchMerge(p,task('Merge all of the PRs if Sam approves.')),undefined)
+  readPlainly(p)
+  assert.equal(await mergeFor(p,task('What is left on the PRs?'),'#35'),undefined)
   const command = task('son merge all of the prs rn please')
-  const first = requestChatWatchMerge(p,command)!
-  assert.match(first.text,/PR #35.*into `main`/)
-  assert.match(first.text,/PR #36.*into `main`/)
+  for (const n of [35,36]) {
+    const first = await mergeFor(p,command,'#'+n)
+    assert.match(first!.text,new RegExp('PR #'+n+'.*into `main`'))
+    assert.deepEqual(await mergeFor(p,command,'#'+n),first)
+  }
   assert.deepEqual(p.rows('select number from watch_merge m join github_watches w on m.watch=w.id order by number').map(w=>w.number),[35,36])
-  assert.deepEqual(requestChatWatchMerge(p,command),first)
-  assert.equal(requestChatWatchMerge(p,task('merge #35 and #38')),undefined)
-  assert.match(requestChatWatchMerge(p,task('Please merge PRs #35 and #36 now.'))!.text,/PR #35[\s\S]*PR #36/)
-  assert.ok(requestChatWatchMerge(p,task('Please merge PR #35 when ready.')))
+  const both = task('Please merge PRs #35 and #36 now.')
+  for (const n of [35,36]) assert.match((await mergeFor(p,both,'#'+n))!.text,new RegExp('PR #'+n))
+  assert.ok(await mergeFor(p,task('Please merge PR #35 when ready.'),'#35'))
   const initial = chatMergeStatuses(p)[thread]
   assert.deepEqual(initial.map(row=>row.number),[35,36])
   assert.equal(chatMergeStatuses(p)[other],undefined)
@@ -532,7 +529,7 @@ test('one chat request queues all open PR watches in the current repository', as
     assert.equal(submitted.state,'submitted')
     assert.deepEqual(JSON.parse(submitted.answer),{answer:choice})
     assert.equal(p.rows("select id from events where json_extract(body,'$.request')=?",id).length,1)
-    const queued = requestChatWatchMerge(p,questionTask,'#657')
+    const queued = await mergeFor(p,questionTask,'#657')
     if (choice === choices[0]) assert.match(queued!.text,/PR #657.*into `main`/)
     else assert.equal(queued,undefined)
   }
@@ -543,12 +540,10 @@ test('one chat request queues all open PR watches in the current repository', as
     p.answerAssignmentQuestion({...p.one('select * from cards where id=?',id),thread},text)
   }
   answer('Merge #606, #609, #615, #622, and #657 when ready')
-  assert.equal(requestChatWatchMerge(p,resumed,'#35'),undefined)
-  for (const n of numbers) assert.ok(requestChatWatchMerge(p,resumed,'#'+n))
-  assert.equal(requestChatWatchMerge(p,resumed)!.ids.length,5)
+  for (const n of numbers) assert.ok(await mergeFor(p,resumed,'#'+n))
   assert.deepEqual(p.rows("select w.number from watch_events r join github_watches w on w.id=r.watch join events e on r.stamp='owner-merge:'||e.id where e.task=? order by w.number",resumed.id).map(w=>w.number),numbers)
   answer('Do not merge any more PRs')
-  assert.equal(requestChatWatchMerge(p,resumed,'#606'),undefined)
+  assert.equal(await mergeFor(p,resumed,'#606'),undefined)
 })
 
 test('personal watches persist, coalesce checks and notify only for changes, failures, recovery and closure', async () => {
@@ -1577,17 +1572,18 @@ test('chat merge statuses match the expired_context view for expiry, denial, pau
     const url = `https://github.com/org/repo/pull/${number}`
     await manageWatches(p,owner,{action:'start',target:url},async()=>({configuredRepository:'org/repo',issues:[{
       number,url,kind:'pull_request',state:'OPEN',baseBranch:'main',title:'Watch '+number,labels:[],
-      tracking:{providerId:'item'+number,repositoryId:'repo',comments:0,reviews:0,linked:[],failed:[],assignees:[]},
+      tracking:{providerId:'item'+number,repositoryId:'repo',head:'a'.repeat(40),comments:0,reviews:0,linked:[],failed:[],assignees:[]},
     }]}),owner.guard)
   }
-  const ask = (session: string, text: string) => {
+  readPlainly(p)
+  const ask = async (session: string, text: string) => {
     const task = p.one('select * from tasks where id=?',p.message(session,text))
-    assert.ok(requestChatWatchMerge(p,task))
+    assert.ok(await mergeFor(p,task,'#'+/#(\d+)/.exec(text)![1]))
     return task.id as string
   }
-  const expiring = ask(thread,'Please merge PR #41 when ready.')
-  ask(thread,'Please merge PR #42 when ready.')
-  ask(second,'Please merge PR #43 when ready.')
+  const expiring = await ask(thread,'Please merge PR #41 when ready.')
+  await ask(thread,'Please merge PR #42 when ready.')
+  await ask(second,'Please merge PR #43 when ready.')
   const current = () => {
     const viaView = p.rows(viewChatMergeRows).map(r => ({thread:r.thread,url:r.url,checked:r.checked,state:r.state,paused:r.paused}))
     const statuses = chatMergeStatuses(p)

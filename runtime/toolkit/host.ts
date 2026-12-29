@@ -4,7 +4,7 @@ import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
 import { ownerExecution, requestedPluginRead, restrainsChanges, sameOwnerExecution } from './owner-execution.ts'
 import { takeAnswers } from '../open-questions.ts'
 import { chainMembers } from './owner-chain.ts'
-import { ownerMerge } from './owner-merge.ts'
+import { mayAskToMerge, ownerRequest as ownerWords } from '../authority/owner-request.ts'
 import { settleBabysittingQuestions, settleUnansweredQuestions } from '../unanswered-questions.ts'
 import { continueStoppedWork } from '../self-continue.ts'
 import { refreshMounts } from './mount-identity.ts'
@@ -528,7 +528,7 @@ export function agentPrincipal(
     permissionsRole: execution?.delegated && workshopOf(p) ? 'observer' : permissionsRole(p,task),
     ownerExecution: !!execution,
     ownerRestraint: !!execution && restrainsChanges(execution),
-    ownerMerge: !telegram && !c.grouped && !schedule && !care && !issueBuild && !batchReview && !batchRepair ? ownerMerge(p,c)?.scope : undefined,
+    ownerMerge: !telegram && !c.grouped && !care && !issueBuild && !batchReview && !batchRepair && mayAskToMerge(ownerWords(p,c),!!schedule),
     pluginRead,
     reviewApps: workshopOf(p) === p && !!p.rows("select 1 from improvement_reviews r join dexter_review_access a on a.task=r.task where r.task=? and json_array_length(r.snapshot,'$.apps')>0",c.id).length,
     reviewId: workshopOf(p) === p ? reviewForTask(p,c.id) : undefined,

@@ -1,3 +1,4 @@
+import { trackConversationMerges, workForTask } from '../../conversation-work.ts'
 import { runWorkflow } from '../workflow-runs.ts'
 import { rememberAuthor } from '../../apps/pr-finish.ts'
 import { finishOpened, finishRequested } from '../../apps/pr-finish-watch.ts'
@@ -12,7 +13,7 @@ import { retryReviewRun } from '../../apps/watch-review-retry.ts'
 import { desktopPublication } from '../desktop-proof.ts'
 import { rememberReviewTarget } from '../../pr-review-handoff.ts'
 import { homeSource } from '../coding/local.ts'
-import { manageWatches, mergedWatches, requestDelegatedMerge } from '../../github-watches.ts'
+import { manageWatches, mergedWatches, requestOwnerMerge } from '../../github-watches.ts'
 import { updateIssue } from '../issue-update.ts'
 import { connectSlackGithub } from '../../slack-github-app.ts'
 import { repository } from '../github-repository.ts'
@@ -25,7 +26,7 @@ deny
 } from '../contracts.ts'
 import { access,running,type InvokeState } from '../host.ts'
 
-export async function githubWatchTool(inv: InvokeState): Promise<void> {
+export async function githubWatchTool(inv: InvokeState): Promise<'settled' | void> {
       const t = inv.tool as "github.watch" | import("../contracts.ts").ExtensionToolId
       const guard = () => {
         access(inv.p,inv.c,t,inv.a)
@@ -39,9 +40,19 @@ export async function githubWatchTool(inv: InvokeState): Promise<void> {
         inv.result.provenance=[data.retry.url]
         inv.result.summary=data.confirmation
       } else {
-        const merge = inv.a.action === 'merge_when_ready' && inv.c.ownerMerge && !inv.c.readOnlyTask && !inv.c.externalConversation && !inv.c.telegramGuestLevel && inv.a.target
-          ? await requestDelegatedMerge(inv.p,inv.c,inv.a.target,inv.signal)
-          : inv.a.action === 'merge_when_ready' && inv.a.target ? finishRequested(inv.p,inv.c,inv.a.target) : undefined
+        const finish = () => finishRequested(inv.p,inv.c,inv.a.target,inv.signal)
+        const merge = inv.a.action !== 'merge_when_ready' || !inv.a.target ? undefined
+          : inv.c.ownerMerge && !inv.c.readOnlyTask && !inv.c.externalConversation && !inv.c.telegramGuestLevel
+            ? await requestOwnerMerge(inv.p,inv.c,{target:inv.a.target,note:inv.a.note},inv.signal,projectLookup,finish)
+            : await finish()
+        if (merge && 'card' in merge) {
+          inv.result.data = {watches:[],truncated:false,question:merge.card}
+          inv.result.summary = merge.text
+          // The job is paused now, so it no longer counts as a running one.
+          return 'settled'
+        }
+        const task = merge && inv.p.rows('select t.* from tasks t join segments s on s.task=t.id where s.id=?',inv.c.run)[0]
+        if (merge && task && workForTask(inv.p,task.id)) trackConversationMerges(inv.p,task.id,merge.ids,'expectedHead' in merge && typeof merge.expectedHead==='string' ? merge.expectedHead : undefined)
         const data = merge ? {...mergedWatches(inv.p,merge.ids),confirmation:String(merge.text)} : await manageWatches(inv.p,inv.c,inv.a,(number,expectedRepository) =>
           projectLookup(inv.p,inv.c,'github.issues',{number,expectedRepository},inv.signal,undefined,inv.projectResources),guard,Date.now(),inv.projectResources)
         if (inv.a.action!=='stop') inv.projectResources.add('github.issues')

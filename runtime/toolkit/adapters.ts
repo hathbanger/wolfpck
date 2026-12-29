@@ -28,6 +28,7 @@ import { directTools, metaDescriptions, modelSchema, toolCall, toolCallInput, to
 export function suspendsForTeam(id: string, data?:unknown) {
   if (id==='team.consult' && data && typeof data==='object' && 'mode' in data && data.mode==='assign') return false
   if (id==='team.ask_owner' && asksWithoutStopping(data)) return false
+  if (id==='github.watch') return !!data && typeof data==='object' && 'question' in data
   if (id==='github.run_workflow' || id==='mcp.connect' || connectedTool(id)) return !!data && typeof data==='object' && 'state' in data && data.state==='asked'
   return id === 'team.ask_owner' || id === 'team.consult' || id === 'team.leave_message' || id === 'apps.delegate' || id === 'council.assess' || id === 'council.report'
 }

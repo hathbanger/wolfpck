@@ -1,5 +1,6 @@
 import { pendingSentinelApproval, requiredEntries, requirementMet } from './required-checks.ts'
 import { approvalStamp } from './workflow-approval.ts'
+import { leftOpen } from './pr-finish.ts'
 import { managedPRWait } from './managed-pr-wait.ts'
 import { careRecord, carePresentation, careStep } from './watch-care.ts'
 import { githubWatchFacts } from '../ceremony-services.ts'
@@ -291,7 +292,7 @@ export function readModel(
         ...s,
         ...(care && {care:presentation,careNote:care.note}),
         ...(care && s.kind==='pull_request' && s.state==='OPEN' && w.status==='watching' && w.thread===thread && w.member===c.member && s.baseBranch &&
-          {mergePolicy:{enabled:!!w.consent,draft:!!s.draft,base:s.baseBranch,detail:w.merge_head && w.merge_head!==s.head ? 'Checking merge conditions on the new commit' : w.merge_detail || '',number:w.number,reviewers:s.reviewers,workflowApprovals:s.requiredChecks?.workflowApprovals,
+          {mergePolicy:{enabled:!!w.consent,draft:!!s.draft,base:s.baseBranch,detail:w.merge_head && w.merge_head!==s.head ? 'Checking merge conditions on the new commit' : w.merge_detail || (!w.consent && leftOpen(p,w)) || '',number:w.number,reviewers:s.reviewers,workflowApprovals:s.requiredChecks?.workflowApprovals,
             sentinelApprovalUrl:heldSentinel?.url, sentinelAttempt:heldSentinel?.attempt ?? 1,
             sentinelApprovalSent:approvalEvents.some(e=>e.stamp===approvalKey),
             sentinelApprovalDeclined:approvalEvents.some(e=>e.stamp==='declined:'+approvalKey),

@@ -534,7 +534,7 @@ export function AgentAppView({
         <label><span><strong>Merge when ready</strong><small>#{mergePolicy.number} → {mergePolicy.base}</small></span>
           <input type="checkbox" role="switch" aria-label={'Merge when ready for PR #'+mergePolicy.number} checked={mergePolicy.enabled}
             disabled={busy} onChange={()=>void run(toggleMerge)}/></label>
-        <small role="status">{mergePolicy.enabled ? mergePolicy.detail : mergePolicy.draft ? 'Automatic merge is off. Turning it on marks this draft ready for review.' : 'Automatic merge is off.'}</small>
+        <small role="status">{mergePolicy.enabled || mergePolicy.detail ? mergePolicy.detail : mergePolicy.draft ? 'Automatic merge is off. Turning it on marks this draft ready for review.' : 'Automatic merge is off.'}</small>
       </section>}
       {selected && !view?.watchRowActions && (selected.actions.length > 0 || !selected.reference) && (
         <section className="app-selection" aria-label="Selected item">

@@ -1,15 +1,13 @@
-import { KitError } from '../toolkit/contracts.ts'
 import { subscriptionBindingReady } from '../subscription-recovery.ts'
 import { failWorkWatchDelivery } from '../work-watches.ts'
 import { slackChannelTask } from '../slack-channel.ts'
 import { runSlackChannelTask } from '../slack-channel-run.ts'
 import { finishMemoryReview, memoryReviewInstructions, memoryReviewPrompt } from '../workshop/memory-reviews.ts'
 import { saveScoutExample, scoutExampleForTask } from '../workshop/skill-scout.ts'
-import { conversationDelivery, trackConversationMerges, workForTask } from '../conversation-work.ts'
 import { verifyPlanWork } from '../page-work.ts'
 import { startIssueBatch, configureIssueBuildWorkflow } from '../issue-batches.ts'
 import { checkReleaseGoal } from '../release-goals.ts'
-import { requestOwnerWatchMerge, runWatchCheck } from '../github-watches.ts'
+import { runWatchCheck } from '../github-watches.ts'
 import { supersededReview } from '../task-inbox.ts'
 import { runTriage } from '../routines.ts'
 import { join } from 'node:path'
@@ -19,24 +17,6 @@ import { claudeCodeReply } from '../claude-code.ts'
 import type { Turn, TurnSelection } from './plan.ts'
 import { readJobPath } from './job-path.ts'
 import { ReviewHeadChanged } from './review-head.ts'
-import { mergeApprovalQuestion, ownerMergeClarification, ownerSimpleMerge } from '../toolkit/owner-merge.ts'
-import { simpleMergeOrder } from '../toolkit/merge-approval-scope.ts'
-
-// The shortcut can lose a race with a watch or a GitHub read. The agent then takes the request like any other.
-async function quickMerge(p: Turn['p'], t: Turn['t'], signal: AbortSignal) {
-  if (!ownerSimpleMerge(p, t, simpleMergeOrder)) return
-  try {
-    return await requestOwnerWatchMerge(p, t, signal)
-  } catch (e) {
-    if (
-      signal.aborted ||
-      !(e instanceof KitError) ||
-      e.outcome !== 'stale' ||
-      !e.message.startsWith('The PR watch changed')
-    )
-      throw e
-  }
-}
 
 export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
   const { engine, controller, p, t } = turn
@@ -148,33 +128,6 @@ export async function runSpecialJob(turn: Turn, plan: TurnSelection) {
     return
   }
   const { alone } = readJobPath(p, t)
-  const clarification = !planAssignment && !alone && ownerMergeClarification(p, t, mergeApprovalQuestion)
-  if (clarification) {
-    p.tx(() => {
-      p.guard(t)
-      p.event(t.thread, t.id, t.owner, 'text', { text: clarification, ...conversationDelivery(p, t.id) })
-      p.finish(t, 'completed')
-    })
-    return
-  }
-  const mergeReply = !planAssignment && !alone && (await quickMerge(p, t, controller.signal))
-  if (mergeReply) {
-    p.tx(() => {
-      p.guard(t)
-      trackConversationMerges(
-        p,
-        t.id,
-        mergeReply.ids,
-        'expectedHead' in mergeReply ? mergeReply.expectedHead : undefined,
-      )
-      p.event(t.thread, t.id, t.owner, 'text', {
-        text: mergeReply.text,
-        ...(workForTask(p, t.id) ? {} : conversationDelivery(p, t.id)),
-      })
-      p.finish(t, 'completed')
-    })
-    return
-  }
   if (
     !planAssignment &&
     !alone &&

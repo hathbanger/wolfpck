@@ -60,7 +60,8 @@ export type Principal = {
   ownerExecution?: boolean
   // The owner, or a step on the way here, limited changes for this work.
   ownerRestraint?: boolean
-  ownerMerge?: import('./owner-merge.ts').OwnerMerge['scope']
+  // The owner's own request leads to this job, so it may ask for a merge. What they said is read when it does.
+  ownerMerge?: boolean
   pluginRead?: (resource: string) => string | undefined
   permissionsRole?: import('../workshop/permissions-cases.ts').PermissionsRole
   reviewApps?: boolean

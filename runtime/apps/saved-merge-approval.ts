@@ -1,8 +1,14 @@
 import { storedWorkspace } from '../pack-config.ts'
 import type { Pack } from '../store.ts'
 import type { Row } from '../toolkit/contracts.ts'
-import type { MergeApprovalGate } from '../toolkit/merge-approval-scope.ts'
-import { mergeTarget, ownerMerge } from '../toolkit/owner-merge.ts'
+import {
+  mergeAuthority,
+  recordedMergeAuthority,
+  stricterGate,
+  type MergeApprovalGate,
+  type PullTarget,
+} from '../authority/merge.ts'
+import { ownerRequest } from '../authority/owner-request.ts'
 
 export const savedMergeApprovalSchema = `
 create table merge_owner_repositories(event text primary key references events(id) on delete cascade, repository text not null);
@@ -82,17 +88,53 @@ export function savedMergeApprovalHold(p: Pack, w: Row, base: string, record: Ro
     record.base !== base
   )
     return 'Saved merge approval does not match this repository, PR or base'
-  // Recheck the authority chain only to invalidate the saved record. It cannot change the saved
-  // target, relax a gate, or renew the expiry. The last check happens immediately before GitHub writes.
+  // The request must still stand, with the approving message in it. This cannot change the saved target, relax a
+  // gate or renew the expiry. What newer messages mean is read just before GitHub is changed.
   const task = p.rows('select * from tasks where id=?', record.task)[0]
-  const current = task && ownerMerge(p, task)
-  if (
-    !current?.saved ||
-    current.saved.event !== record.owner_event ||
-    current.saved.gate !== record.gate ||
-    current.saved.expires !== record.expires ||
-    (current.scope.base && current.scope.base !== base) ||
-    !mergeTarget(current.scope, { repo, number: w.number })
-  )
-    return 'Saved merge approval was withdrawn or changed · merge is on hold'
+  const request = task && ownerRequest(p, task, { about: Number(w.number) })
+  if (!request || request.readOnly || !request.said.some((one) => one.id === record.owner_event && !one.limitsOnly))
+    return withdrawn
+}
+
+const withdrawn = 'Saved merge approval was withdrawn or changed · merge is on hold'
+const unread = 'Reading your newest message before merging'
+
+const pull = (w: Row, base: string, state: Row): PullTarget => ({
+  repo: String(w.repository).toLowerCase(),
+  number: Number(w.number),
+  base,
+  head: String(state.head).toLowerCase(),
+  title: String(state.title ?? ''),
+})
+
+/** Reads anything the owner wrote since the approval. Returns why the merge has to wait, if it does. */
+export async function rereadMergeApproval(p: Pack, w: Row, base: string, state: Row, record: Row, signal: AbortSignal) {
+  const task = p.rows('select * from tasks where id=?', record.task)[0]
+  const read = task && (await mergeAuthority(p, task, pull(w, base, state), signal, true))
+  if (!read) return withdrawn
+  const { authority } = read
+  switch (authority.state) {
+    case 'approved': {
+      const gate = stricterGate(record.gate, authority.gate)
+      if (gate === record.gate) return
+      p.run('update saved_merge_approvals set gate=? where watch=? and consent=?', gate, w.id, record.consent)
+      return 'You added a condition · checking it before merging'
+    }
+    case 'held':
+      return 'You asked to hold this merge'
+    case 'finish_first':
+      return 'Waiting for the other work you asked for first'
+    case 'changed':
+      return unread
+    case 'elsewhere':
+      return withdrawn
+    case 'ask':
+      return authority.why + ' · merge is on hold'
+  }
+}
+
+/** The last check before a write. Any message that arrived since the reading stops it until the next poll. */
+export function unreadMergeApproval(p: Pack, w: Row, base: string, state: Row, record: Row) {
+  const task = p.rows('select * from tasks where id=?', record.task)[0]
+  return task && recordedMergeAuthority(p, task, pull(w, base, state))?.state === 'approved' ? undefined : unread
 }

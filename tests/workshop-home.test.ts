@@ -1,5 +1,4 @@
 import { howlBackground, howlClosing, withoutHowlBackground } from '../runtime/howl-background.ts'
-import { mergeApprovalQuestion, mergeScope } from '../runtime/toolkit/owner-merge.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -330,12 +329,10 @@ test('approvals quoted from old cases are never read as the owner’s own words'
     howlBackground,
     quoted.map((text) => '- ' + text).join('\n'),
   ]
-  assert.equal(mergeScope([order.join('\n\n')]), undefined)
-  assert.equal(mergeApprovalQuestion(order.join('\n\n')), undefined)
-  assert.deepEqual(
-    mergeScope(['Merge #41 into main.\n\n' + order.slice(1).join('\n\n')])?.refs.map((ref) => ref.number),
-    [41],
-  )
+  assert.equal(withoutHowlBackground(order.join('\n\n')).trim(), order[0])
+  const own = withoutHowlBackground('Merge #41 into main.\n\n' + order.slice(1).join('\n\n'))
+  assert.match(own, /Merge #41/)
+  assert.doesNotMatch(own, /#36|#26/)
 })
 
 test('a problem that was fixed and checked leaves the page until it happens again', async (t) => {

@@ -13,7 +13,8 @@ import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { migrations } from '../runtime/migrations.ts'
 import { saveOwnerReportPage } from '../runtime/owner-report-page.ts'
 import { Pack } from '../runtime/store.ts'
-import { mergeTarget, ownerMerge } from '../runtime/toolkit/owner-merge.ts'
+import { ownerRequest } from '../runtime/authority/owner-request.ts'
+import { plainReading } from './fixtures/owner-reader.ts'
 import { ownerHandoff, syncOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
 import { connectWorkshop, createWorkshop, developmentCheckout, workshopIdentity } from '../runtime/workshop/workspace.ts'
 
@@ -198,8 +199,9 @@ test('the owner can still approve a merge after Workshop answered an earlier que
   assert.match(continued(p, task), /PR #26 is merged/)
   assert.equal(p.rows('select 1 from durable_goal_wakes where task=? and consumed=0', task).length, 1)
   const allowed = (number: number) => {
-    const merge = ownerMerge(p, p.one('select * from tasks where id=?', task))
-    return !!merge && !!mergeTarget(merge.scope, { number })
+    const said = ownerRequest(p, p.one('select * from tasks where id=?', task))?.said ?? []
+    const words = said.map(one => ({ ...one, text: one.text.replace(/^\/goal .*/, '') }))
+    return plainReading(words, { kind: 'merge', summary: 'Merge', facts: { pull_request: number, target_branch: 'main' } }).decision === 'approved'
   }
   assert.equal(allowed(50), false, 'Workshop’s words never approve a merge')
   const approve = () => {
@@ -212,7 +214,8 @@ test('the owner can still approve a merge after Workshop answered an earlier que
   assert.deepEqual([39, 40, 42, 50].map(allowed), [true, true, true, false])
 
   p.run("update tasks set input='Workshop handled your question for the owner. Continue with this: PR #26 is merged.' where id=?", task)
-  assert.equal(allowed(39), false)
+  assert.equal(allowed(39), true, 'the answer on the card still counts when the opening text was replaced')
+  assert.equal(allowed(50), false)
   migrations['workshop-handoff-inputs'].up(p)
   assert.deepEqual([39, 40, 42, 50].map(allowed), [true, true, true, false], 'jobs changed by the old behaviour are repaired')
 })

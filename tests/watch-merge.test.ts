@@ -20,7 +20,8 @@ import { requestSentinelReview, sentinelRequest, usesSentinelLabel } from '../ru
 import { reportedActionsIncident } from '../runtime/apps/required-checks.ts'
 import { carePresentation, observeCare } from '../runtime/apps/watch-care.ts'
 import { openWatchThreads, recordThreadDecision, remainingReviewThreads } from '../runtime/apps/watch-threads.ts'
-import { authorizeIssueBatchMerge, dispatchWatch, recordCareRead, manageWatches, recoverWatches, requestChatWatchMerge, runWatchCheck, stopWatch } from '../runtime/github-watches.ts'
+import { authorizeIssueBatchMerge, dispatchWatch, recordCareRead, manageWatches, recoverWatches, runWatchCheck, stopWatch } from '../runtime/github-watches.ts'
+import { mergeFor, readPlainly } from './fixtures/owner-reader.ts'
 
 const head = 'a'.repeat(40),
   base = 'staging',
@@ -621,8 +622,9 @@ test('an adopted PR releases the serial slot when its closing link is removed', 
   assert.equal(p.one('select closed_at from issue_batch_items where url=?', issue).closed_at, null)
   assert.equal(p.one('select consent from issue_batch_existing_prs').consent, consent)
 
+  readPlainly(p)
   const ownerTask = p.tx(() => p.message(thread, 'Merge '+target+' into '+base+' now.'))
-  const request = requestChatWatchMerge(p, p.one('select * from tasks where id=?', ownerTask))
+  const request = await mergeFor(p, p.one('select * from tasks where id=?', ownerTask), target)
   assert.match(request?.text ?? '', /Merge when ready is on/)
   assert.notEqual(p.one('select consent from watch_merge').consent, consent)
   assert.equal(issueBatchHasOtherWork(p, task), false)
