@@ -214,3 +214,27 @@ export function recoveryForTask(p: Pack, task: {id:string; root:string; owner:st
   if (authorized && !cleanRecoveryTask(p,task)) return {kind:'use',binding:pinned.data} as const
   if (row) p.run('delete from subscription_recovery_tasks where task=?',task.id)
 }
+
+/** Keep an agent’s personal recovery policy aligned when its primary model is switched via bind. */
+export function realignRecoveryPolicyOnBind(p: Pack, member: string, nextPrimary: Selection) {
+  if (!eligibleProviders.has(nextPrimary.provider)) return
+  const row = p.rows('select body from subscription_recovery_policies where member=?', member)[0]
+  if (!row) return
+  let parsed: Policy
+  try { parsed = policySchema.parse(JSON.parse(row.body)) } catch { return }
+  if (same(parsed.primary, nextPrimary)) return
+  const dedup = (order: Selection[]) => {
+    const out: Selection[] = []
+    for (const item of order) {
+      if (item.provider === nextPrimary.provider) continue
+      if (!out.some((x) => same(x, item))) out.push(item)
+    }
+    if (parsed.primary.provider !== nextPrimary.provider && !out.some((x) => x.provider === parsed.primary.provider)) {
+      out.push(parsed.primary)
+    }
+    return out
+  }
+  const updated: Policy = { primary: nextPrimary, chat: dedup(parsed.chat), work: dedup(parsed.work) }
+  p.run('insert or replace into subscription_recovery_policies values(?,?)', member, JSON.stringify(updated))
+  return updated
+}

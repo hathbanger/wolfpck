@@ -1,4 +1,9 @@
-import { movableRecoveryTask, nextRecoveryBinding, noteSubscriptionQuota } from '../subscription-recovery.ts'
+import {
+  coolingDown,
+  movableRecoveryTask,
+  nextRecoveryBinding,
+  noteSubscriptionQuota,
+} from '../subscription-recovery.ts'
 import { rollbackModelPlacement } from '../model-placement.ts'
 import { failWorkWatchDelivery } from '../work-watches.ts'
 import { obsoleteConversationAttempt, switchWaitingConversationWork } from '../conversation-work.ts'
@@ -130,10 +135,20 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
         return
       }
       const providerLimit = e instanceof AntigravityQuotaError ? e : undefined
+      const previousBinding = ch.previous_binding
+        ? (() => {
+            try {
+              return JSON.parse(ch.previous_binding)
+            } catch {
+              return undefined
+            }
+          })()
+        : undefined
       const restoreBinding =
         !reports &&
         !modelEvaluationBinding &&
-        ch.previous_binding &&
+        !!previousBinding &&
+        !coolingDown(p, ch.owner, String(previousBinding.provider ?? '')) &&
         !budgetLimit &&
         !providerLimit &&
         !quota &&

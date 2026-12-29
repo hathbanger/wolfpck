@@ -215,7 +215,7 @@ async function accountSession() {
     binary,
     tmpdir(),
     tmpdir(),
-    ['--disable', 'plugins', '--disable', 'hooks'],
+    ['-c', 'cli_auth_credentials_store="file"', '--disable', 'plugins', '--disable', 'hooks'],
     undefined,
     home,
   )
@@ -292,7 +292,14 @@ let conversationCatalog: {
 } | undefined
 export function conversationAccountModels() {
   if (!conversationCatalog || Date.now() >= conversationCatalog.expires) {
-    conversationCatalog = { expires: Date.now() + 60000, models: accountModels() }
+    const entry = {
+      expires: Date.now() + 300_000,
+      models: accountModels().catch((err) => {
+        if (conversationCatalog === entry) conversationCatalog = undefined
+        throw err
+      }),
+    }
+    conversationCatalog = entry
   }
   return conversationCatalog.models
 }

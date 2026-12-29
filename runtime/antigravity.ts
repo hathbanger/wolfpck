@@ -223,29 +223,80 @@ function quotaWindows(stdout: string): QuotaSnapshot | undefined {
   }
 }
 
-async function readQuota(signal = AbortSignal.timeout(10_000)) {
-  const { ok, stdout, stderr } = await localAntigravity(['usage', '--json'], signal)
-  if (!ok && /sign in|log in|login required/i.test(stderr)) throw new AccountSignedOut('antigravity', signIn)
-  const quota = ok && quotaWindows(stdout)
-  if (!quota) throw Error('Antigravity couldn’t verify Gemini plan quota. Refresh or check the host’s Antigravity sign-in.')
-  return quota
+const AGY_QUOTA_TTL_MS = 180_000
+const AGY_CATALOG_TTL_MS = 600_000
+const AGY_STALE_FALLBACK_MS = 1_800_000
+const AGY_PREFLIGHT_TIMEOUT_MS = 30_000
+let cachedQuota: { key: string; value: QuotaSnapshot; at: number } | undefined
+let inflightQuota: { key: string; promise: Promise<QuotaSnapshot> } | undefined
+let cachedCatalog: { key: string; value: Array<{ id: string; name: string }>; at: number } | undefined
+let inflightCatalog: { key: string; promise: Promise<Array<{ id: string; name: string }>> } | undefined
+
+function agyCacheKey() {
+  const bin = installedAntigravity()
+  const st = statSync(bin)
+  return `${bin}:${st.mtimeMs}:${st.size}:${process.env.HOME ?? ''}`
+}
+
+function isTimeoutError(err: unknown) {
+  return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError' || /aborted due to timeout/i.test(err.message))
+}
+
+async function readQuota(signal = AbortSignal.timeout(AGY_PREFLIGHT_TIMEOUT_MS)) {
+  const key = agyCacheKey()
+  if (cachedQuota && cachedQuota.key === key && Date.now() - cachedQuota.at < AGY_QUOTA_TTL_MS) return cachedQuota.value
+  if (!inflightQuota || inflightQuota.key !== key) {
+    const promise = (async () => {
+      const { ok, stdout, stderr } = await localAntigravity(['usage', '--json'], AbortSignal.timeout(AGY_PREFLIGHT_TIMEOUT_MS))
+      if (!ok && /sign in|log in|login required/i.test(stderr)) throw new AccountSignedOut('antigravity', signIn)
+      const quota = ok && quotaWindows(stdout)
+      if (!quota) throw Error('Antigravity couldn’t verify Gemini plan quota. Refresh or check the host’s Antigravity sign-in.')
+      if (!quota.exhausted.length) cachedQuota = { key, value: quota, at: Date.now() }
+      else cachedQuota = undefined
+      return quota
+    })().catch((err) => {
+      if (isTimeoutError(err) && cachedQuota && cachedQuota.key === key && Date.now() - cachedQuota.at < AGY_STALE_FALLBACK_MS) {
+        return cachedQuota.value
+      }
+      throw err
+    }).finally(() => { if (inflightQuota?.promise === promise) inflightQuota = undefined })
+    inflightQuota = { key, promise }
+  }
+  signal.throwIfAborted()
+  return inflightQuota.promise
 }
 
 async function catalog(signal: AbortSignal) {
-  const { ok, stdout } = await localAntigravity(['models'], signal)
-  if (!ok) throw Error(unavailable)
-  const models = new Map<string, { id: string; name: string }>()
-  for (const line of stdout.split('\n')) {
-    const [id, label] = line.trim().split(/\t+/, 2)
-    if (!isAntigravityModel(id) || !label) continue
-    const name = label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 100)
-    if (name) models.set(id, { id, name })
+  const key = agyCacheKey()
+  if (cachedCatalog && cachedCatalog.key === key && Date.now() - cachedCatalog.at < AGY_CATALOG_TTL_MS) return cachedCatalog.value
+  if (!inflightCatalog || inflightCatalog.key !== key) {
+    const promise = (async () => {
+      const { ok, stdout } = await localAntigravity(['models'], AbortSignal.timeout(AGY_PREFLIGHT_TIMEOUT_MS))
+      if (!ok) throw Error(unavailable)
+      const models = new Map<string, { id: string; name: string }>()
+      for (const line of stdout.split('\n')) {
+        const [id, label] = line.trim().split(/\t+/, 2)
+        if (!isAntigravityModel(id) || !label) continue
+        const name = label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 100)
+        if (name) models.set(id, { id, name })
+      }
+      const list = [...models.values()]
+      cachedCatalog = { key, value: list, at: Date.now() }
+      return list
+    })().catch((err) => {
+      if (isTimeoutError(err) && cachedCatalog && cachedCatalog.key === key && Date.now() - cachedCatalog.at < AGY_STALE_FALLBACK_MS) {
+        return cachedCatalog.value
+      }
+      throw err
+    }).finally(() => { if (inflightCatalog?.promise === promise) inflightCatalog = undefined })
+    inflightCatalog = { key, promise }
   }
-  return [...models.values()]
+  signal.throwIfAborted()
+  return inflightCatalog.promise
 }
 
 export async function antigravityModels() {
-  const signal = AbortSignal.timeout(10_000)
+  const signal = AbortSignal.timeout(AGY_PREFLIGHT_TIMEOUT_MS)
   const [models, quota] = await Promise.all([catalog(signal), readQuota(signal).catch(() => undefined)])
   const remaining = quota?.remaining
   const detail = remaining === undefined ? 'Plan quota unavailable'
@@ -253,7 +304,7 @@ export async function antigravityModels() {
   return models.map(model => ({ ...model, detail }))
 }
 
-export async function checkAntigravityModel(model: string, signal = AbortSignal.timeout(10_000)) {
+export async function checkAntigravityModel(model: string, signal = AbortSignal.timeout(AGY_PREFLIGHT_TIMEOUT_MS)) {
   if (!isAntigravityModel(model) || !(await catalog(signal)).some(option => option.id === model))
     throw Error('Choose a Gemini model from the Antigravity catalog.')
 }
@@ -284,7 +335,7 @@ export async function runAntigravityTask({ model, brief: text, signal, reserve, 
   if (native && images.length) throw Error('Antigravity reads images only in delegated tasks.')
   const brief = text + pictureBrief(pictureNames(images))
   if (Buffer.byteLength(brief) + (native ? Buffer.byteLength(native.system) : 0) > antigravityInputBytes) throw Error('This Antigravity brief is too large. Shorten it or choose another work model.')
-  const metadata = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+  const metadata = AbortSignal.any([signal, AbortSignal.timeout(AGY_PREFLIGHT_TIMEOUT_MS)])
   const [, quota] = await Promise.all([checkAntigravityModel(model, metadata), readQuota(metadata)])
   quotaObserved?.(quota.rateLimits)
   const exhausted = quotaError(quota)

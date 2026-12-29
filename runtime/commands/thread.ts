@@ -46,6 +46,7 @@ import { catalogModel, catalogProvider, tokenPassModels } from '../token-pass.ts
 import { checkClaudeCodeModel, claudeCodeModels } from '../claude-code.ts'
 import { antigravityModels, checkAntigravityModel } from '../antigravity.ts'
 import { accountModels, assertAccountIdle, guardedCodexVersion } from '../codex-account.ts'
+import { realignRecoveryPolicyOnBind } from '../subscription-recovery.ts'
 import { accountReadUnavailable, canRetryAccountError } from '../account-errors.ts'
 import { codexServer, includesInstruction, workspaceFlags } from '../codex.ts'
 import { unhandled, type RuntimeContext } from './context.ts'
@@ -571,6 +572,7 @@ export async function threadCommands(rt: RuntimeContext, p: Pack, action: string
       } else {
         assertAccountIdle(p.dir, ch.owner)
         p.applySwitch(ch, JSON.stringify(b))
+        realignRecoveryPolicyOnBind(p, ch.owner, b)
       }
     })
   }

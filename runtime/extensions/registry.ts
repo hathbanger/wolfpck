@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { registerHooks } from 'node:module'
 import { join } from 'node:path'
@@ -86,7 +87,9 @@ export async function importExtension(dir: string, options: { settings?: Record<
   registerExtensionResolver()
   const manifest = readManifest(dir)
   const settings = Object.freeze(resolveSettings(manifest, options.settings))
-  const url = pathToFileURL(join(dir, manifest.main)).href
+  const entry = join(dir, manifest.main)
+  const st = statSync(entry)
+  const url = `${pathToFileURL(entry).href}?t=${Math.trunc(st.mtimeMs)}&s=${st.size}`
   const module = await import(url)
   const definition = validateDefinition(manifest, module.default, options.others)
   return {
