@@ -501,8 +501,9 @@ struct WolfpackRootView: View {
         })
         .overlay(alignment: .top) {
             if homePack == nil, setup == nil, workspaceEditor == nil, agentNote == nil,
-               !showsChatDirectory, !showsSettings, !showsLibrary, !showsSavedMessages, model.agentMessageBanners, scenePhase == .active, let alert = messageAlerts.first {
-                messageBanner(alert)
+               !showsChatDirectory, !showsSettings, !showsLibrary, !showsSavedMessages, model.agentMessageBanners,
+               scenePhase == .active, let pack = selectedPack, let alert = messageAlerts.first {
+                messageBanner(alert, pack: pack.id)
                     .id(alert.id)
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
@@ -547,9 +548,12 @@ struct WolfpackRootView: View {
         .task(id: scenePhase != .background) {
             if scenePhase != .background { await model.notifications.sync(model.client) }
         }
-        .task(id: loadedPacks && scenePhase != .background ? model.notifications.destination : nil) {
-            if loadedPacks, scenePhase != .background, let destination = model.notifications.destination {
+        .task(id: (loadedPacks || loadError != nil) && scenePhase != .background ? model.notifications.destination : nil) {
+            guard scenePhase != .background, let destination = model.notifications.destination else { return }
+            if loadedPacks {
                 await openNotification(destination)
+            } else if loadError != nil {
+                failNotification("Wolfpack couldn’t load the message. Check your connection and try again.")
             }
         }
         .task(id: reconnecting && snapshot != nil) {
@@ -1519,13 +1523,12 @@ struct WolfpackRootView: View {
         }
     }
 
-    private func messageBanner(_ alert: ForegroundMessages.Alert) -> some View {
+    private func messageBanner(_ alert: ForegroundMessages.Alert, pack: String) -> some View {
         HStack(spacing: 0) {
             Button {
-                showsLibrary = false
-                showsSettings = false
-                navigate(to: .chat)
-                openChat(member: alert.member, entry: alert.id)
+                guard selectedPack?.id == pack else { return }
+                dismissAlert(alert.id)
+                model.notifications.destination = .init(pack: pack, thread: alert.thread, event: alert.id)
             } label: {
                 HStack {
                     Label("New message from \(alert.sender)", systemImage: "bubble.left")
@@ -1569,12 +1572,13 @@ struct WolfpackRootView: View {
         let cached = await model.startupCache.load(startupScope)
         guard !Task.isCancelled, !checkedChatPreview else { return }
         checkedChatPreview = true
-        guard let cached, selectedPack == nil else { return }
+        guard let cached, selectedPack == nil, model.notifications.destination == nil else { return }
+        let full = await model.startupCache.loadSnapshot(pack: cached.pack.id, in: startupScope)
+        // A notification arriving during startup takes precedence over the last-viewed chat.
+        guard !Task.isCancelled, selectedPack == nil, model.notifications.destination == nil else { return }
         if !packs.contains(where: { $0.id == cached.pack.id }) { packs.append(cached.pack) }
         selectedPack = cached.pack
         if session.device.role == "admin", cached.pack.id == Self.chiefPackID { chiefPack = cached.pack }
-        let full = await model.startupCache.loadSnapshot(pack: cached.pack.id, in: startupScope)
-        guard !Task.isCancelled, selectedPack?.id == cached.pack.id else { return }
         snapshot = full.flatMap { value in value.threads.contains { $0.id == cached.thread.id } ? value : nil } ?? cached.snapshot
         selectedMember = cached.thread.owner
         selectedWorkThread = cached.thread.id
@@ -1983,8 +1987,16 @@ struct WolfpackRootView: View {
             }
             chiefPack = .init(id: destination.pack, name: "Command Center")
         }
-        let entry = value.events.first { $0.id == destination.event && $0.thread == thread.id && $0.hidden != 1 }?.id
-            ?? (value.olderCursors[thread.id] != nil ? destination.event : nil)
+        let entry: String?
+        if let event = destination.event {
+            guard let found = value.notificationMessageID(thread: thread.id, event: event) else {
+                failNotification("This message is no longer available or could not be loaded.")
+                return
+            }
+            entry = found
+        } else {
+            entry = nil
+        }
         if selectedPack?.id == destination.pack {
             snapshot = value
             showingChatPreview = false
@@ -2001,7 +2013,6 @@ struct WolfpackRootView: View {
         navigate(to: .chat)
         notificationReveal = destination.id
         openChat(member: thread.owner, thread: thread.id, entry: entry, catchUp: true)
-        if destination.event != nil, entry == nil { notificationError = "This message is no longer visible. Its conversation is open." }
     }
 
     private func cancelNotificationOpening() {

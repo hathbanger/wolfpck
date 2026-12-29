@@ -6,6 +6,7 @@ public struct ForegroundMessages {
     public struct Alert: Identifiable, Equatable {
         public let id: String
         public let member: String
+        public let thread: String
         public let sender: String
     }
 
@@ -26,7 +27,7 @@ public struct ForegroundMessages {
             guard seen.insert(event.id).inserted,
                   event.author != member, threads[event.author]?.id == event.thread,
                   let sender = senders[event.author], event.isAgentReply else { return nil }
-            return Alert(id: event.id, member: event.author, sender: sender)
+            return Alert(id: event.id, member: event.author, thread: event.thread, sender: sender)
         }
     }
 }
