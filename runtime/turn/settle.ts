@@ -20,7 +20,7 @@ import { checkHeldMessageSources } from '../work-handoffs.ts'
 import { submittedWorkBrief } from '../work-brief.ts'
 import { accessPreview } from '../access-proposals.ts'
 import { denPreview } from '../dens.ts'
-import { requestedWolfpage, saveWolfpage } from '../wolfpage.ts'
+import { requestedWolfpage, saveWolfpage, wolfpageName } from '../wolfpage.ts'
 import {
   matchingPublicReportPage,
   ownerPageOutcome,
@@ -256,19 +256,22 @@ export function settleTurn(
       const publicBlocked = !!page && delivery?.format === 'public' && !publicPage
       const pageBlocked = (!!needsPage || !!wolfpage) && !actionBlocked && !page && !typed
       const causal = p.event(ch.id, t.id, t.owner, 'text', {
-        text: typed
-          ? `[Open your Wolf${wolfpage}](${typed.url}) · Sign in to open.`
-          : wolfpage && telegramContext && !actionBlocked
-            ? `I couldn’t save that Wolf${wolfpage}. Please check the question and choices or the plan steps and try again.`
-            : savedWorking
-              ? 'Updated my working note.'
-              : publicPage
-                ? `${ownerPageOutcome(result.text)}[Open the full report on Wolfpack Pages](${publicPage}).`
-                : page
-                  ? `${publicBlocked ? 'Full public publication could not be verified. ' : ownerPageOutcome(result.text)}[Open the full result on your Wolfpack Page](#owner-page/${page}).`
-                  : pageBlocked
-                    ? 'The full result could not be saved to an authenticated Wolfpack Page. No report was delivered.'
-                    : result.text,
+        text:
+          typed && wolfpage
+            ? `[Open your ${wolfpageName[wolfpage]}](${typed.url}) · Sign in to open.`
+            : wolfpage && telegramContext && !actionBlocked
+              ? wolfpage === 'release'
+                ? 'I couldn’t save that WolfRelease. Please include a short summary, changes and verification, then try again.'
+                : `I couldn’t save that Wolf${wolfpage}. Please check the question and choices or the plan steps and try again.`
+              : savedWorking
+                ? 'Updated my working note.'
+                : publicPage
+                  ? `${ownerPageOutcome(result.text)}[Open the full report on Wolfpack Pages](${publicPage}).`
+                  : page
+                    ? `${publicBlocked ? 'Full public publication could not be verified. ' : ownerPageOutcome(result.text)}[Open the full result on your Wolfpack Page](#owner-page/${page}).`
+                    : pageBlocked
+                      ? 'The full result could not be saved to an authenticated Wolfpack Page. No report was delivered.'
+                      : result.text,
         ...(page ? { ownerPage: page } : {}),
         ...(replyOrigin && {
           quote: { id: replyOrigin.id, author: 'owner', text: String(replyOrigin.text).slice(0, 160) },

@@ -28,7 +28,7 @@ export const chatTools = {
       'Pages',
       'Wolfpack',
       'publish',
-      'Publish a Page from cleared evidence. Add plan for Wolfplan or poll for Wolfpoll. Both default to owner only. Set audience only for readers named by the owner. Cite sources.',
+      'Publish a Page from cleared evidence. Choose plan for Wolfplan, poll for Wolfpoll or release for WolfRelease (status, changes, verification and optional version and next steps). These default to owner only. Set audience only for readers named by the owner. Cite sources.',
       {
         ...pageInput,
         audience: z

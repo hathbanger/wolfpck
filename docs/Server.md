@@ -222,6 +222,7 @@ In **Page settings → Link preview** (in a Watering Hole, **Work → Settings**
 | Wolfpage | Standard |
 | Wolfpoll | Standard |
 | Wolfplan | Confidential |
+| WolfRelease | Confidential |
 | Private follow-up delivered to your Wolfpack inbox | Confidential |
 
 **Standard** shows the short preview headline and description, or a shortened title and summary, on the share card and in social tags. Anyone with the link can see that information, including people who haven’t signed in or received access. Keep secrets out of the preview. **Confidential** shows a plain “Private page” card with no document details. A confidential Page always requires sign-in and opens only for you and the people you name. Making it public with `link` removes the confidential mark.
@@ -295,10 +296,11 @@ To tell a running job something without stopping it, use `send <task> --note`. T
 
 Closing revokes the room link and seats. Existing assignments remain in the Alpha’s own chat.
 
-### Wolfplans, Wolfpolls and Page conversations
+### Wolfplans, Wolfpolls, WolfRelease and Page conversations
 
 Ask a wolf in its owner chat to “Make a Wolfplan for the launch” or “Make a Wolfpoll asking which flow to test first, mobile or CLI.” The verified owner can also ask in a connected Telegram chat. Wolfpack saves the structured result as a signed-in, owner-only Page and returns its link. Configure owner sign-in below before using this flow. Share a finished Page with named readers using `wolfpackctl auth page <pack> <token> <rule>...`.
 
+- Ask for “a WolfRelease for the latest Telegram changes” to collect a version or revision, rollout status, changes, verification and optional next steps in one private Page. The status describes the evidence at publication time. Creating the Page does not start a deployment or continuously monitor it.
 - A Wolfplan includes ordered steps and decisions. Review the steps and lead, then choose **Start plan** to create one read-only assignment for that revision. The Page shows its ID and current state. **Schedule code changes** creates a separate request for local edits at the selected time. The wolf’s workspace permissions apply. This flow cannot push, deploy, delegate or send messages.
 - An admin can grant each ability under **People → person → Pack → Wolfplans and polls**. A teammate needs a claimed invitation and current Page access. A profile match alone grants nothing. Scheduling checks the current viewer session, membership and lead again when work comes due. A revoked or expired session blocks the job.
 - Ask for a draft in chat, then choose **Create a Wolfpage from this reply and DM me**. The resulting signed-in Page goes to **Direct messages** on your Wolfpack home. It opens for that account and the Wolfpack owner. No external handle is inferred.
@@ -308,7 +310,22 @@ Ask a wolf in its owner chat to “Make a Wolfplan for the launch” or “Make 
 - HTML, Markdown and JSON exports omit conversations and voter identities. The same-origin `POST /p/<token>/interact` endpoint requires a current viewer session and checks Page access on each request. Link-readable Pages still require sign-in for interaction.
 - In-app owner reports keep their private storage and device permissions. Open a report inside the desktop or iPhone app to ask about it there. Its conversation stays in the app.
 
-Agent publishers can supply `plan: {steps, decisions}` or `poll: {question, choices}` to `pages.publish`. Both use the existing report fields and default to owner access. A poll has 2–10 distinct choices.
+Agent publishers can supply one of `plan: {steps, decisions}`, `poll: {question, choices}` or `release` to `pages.publish`. A poll has 2–10 distinct choices. For a WolfRelease, use one of `planned`, `rolling out`, `live`, `rolled back` or `unconfirmed`. Use `unconfirmed` when you only know that a change merged. Include at least one change and one verification note, even if the note says which checks are still pending. Omit `version` or `next` when unknown. Extra sections, stats and sources work as on other Pages.
+
+```json
+{
+  "title": "Export fixes",
+  "summary": "Exports keep the original filenames. The rollout is still pending.",
+  "release": {
+    "version": "1.4.2",
+    "status": "planned",
+    "changes": ["Preserve filenames in exported archives."],
+    "verification": ["All 12 archive tests passed locally."],
+    "next": ["Check an export after rollout."]
+  },
+  "sections": []
+}
+```
 
 Run `node --test tests/wolfpage.test.ts tests/page-sign-in.test.ts` for receipt, access and replay checks. After building, run `node scripts/page-chat-desktop-proof.ts` and `node scripts/wolfpoll-browser-proof.ts` with Playwright Chromium installed.
 

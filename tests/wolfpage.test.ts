@@ -16,7 +16,8 @@ import { ownerReportDirective } from '../runtime/owner-report-page.ts'
 import { packQuery, packSchema } from '../runtime/pack-query.ts'
 import { roleFor } from '../server/roles.ts'
 import { runtimeCommands } from '../runtime/command-surface.ts'
-import { pageMarkdown, pageHtml } from '../server/pages/render.ts'
+import { wolfpageRequest } from '../runtime/report-intent.ts'
+import { pageJson, pageMarkdown, pageHtml } from '../server/pages/render.ts'
 
 const binding = {provider:'ollama',model:'fixture'} as const
 const plan = '# Room attribution\n\nAttribute signed requests to the resolved room.\n\n## Steps\n1. Record identifiers\n2. Sum visits\n\n## Decisions\n- Choose a launch date'
@@ -180,4 +181,93 @@ test('private discussion follows the active lead, preserves just this reader’s
   assert.equal(roleFor('ownerPageAsk'),'admin')
   assert.equal(roleFor('pageLeadSet'),'admin')
   assert.ok(!runtimeCommands.has('hostedPageInteract'))
+})
+
+const release = `# A better handoff
+
+The builder receives a copy of the original brief.
+
+## Version
+v1.2.3
+
+## Status
+Rolling out
+
+## What changed
+1. Keep the **original brief**.
+2. Preserve the caption.
+
+## Verification
+- Sent a file in a disposable Pack.
+
+## Next steps
+- Confirm receipt in production.`
+
+test('a personal request creates one signed-in WolfRelease with the rollout and evidence in each format',async t=>{
+  const f=fixture(t)
+  const {p,thread}=f
+  const request='can i get a wolfrelease page? ltes make that a new wolfpage template.'
+  for (const text of [request,'Make a WolfRelease for the Telegram fixes','Create a WolfPage release for v1.2.3']) {
+    assert.equal(wolfpageRequest(text),'release')
+    assert.equal(ownerReportDirective(text),'page')
+  }
+  for (const text of ['What is a WolfRelease?', 'Do not make a WolfRelease','Explain "Make a WolfRelease"','> Make a WolfRelease','Please release this']) {
+    assert.equal(wolfpageRequest(text),undefined)
+  }
+  const result=p.tx(()=>acceptConversationMessage(p,thread,uuid(),request,{connectedOwner:true}))
+  assert.equal(result.worker,true)
+  p.tx(()=>trackConversationWork(p,thread,result.id,request))
+  await run(p,release+'\n\n## Limits\nNo receipt yet.')
+  const saved=f.reopen()
+  assert.equal(saved.rows('select * from pages').length,1)
+  assert.equal(saved.rows('select * from owner_report_pages').length,0)
+  const row=saved.one('select * from pages')
+  assert.deepEqual(pageAccessFor(saved,row.token),{mode:'signed-in',allow:[]})
+  const body=JSON.parse(row.body)
+  assert.equal(body.confidential,true)
+  assert.deepEqual(body.sections,[{heading:'Limits',body:'No receipt yet.'}])
+  assert.deepEqual(body.release,{version:'v1.2.3',status:'rolling out',changes:['Keep the **original brief**.','Preserve the caption.'],
+    verification:['Sent a file in a disposable Pack.'],next:['Confirm receipt in production.']})
+  const page={...body,token:row.token,author:'Briar',published:Date.now()}
+  const links={url:'https://example.test',markdown:'',json:''}
+  assert.deepEqual(pageJson(page,links).release,body.release)
+  for(const output of [pageHtml(page,links,'test',true),pageMarkdown(page,links)]) {
+    for(const text of ['WolfRelease','rolling out','v1.2.3','original brief','disposable Pack','Confirm receipt','No receipt yet.']) assert.ok(output.includes(text),text)
+  }
+})
+
+test('WolfRelease keeps unknown rollout states honest, requires evidence and rejects mixed templates',t=>{
+  const {p,member}=fixture(t)
+  const minimal=typedPage('release',release.replace(/## Version[\s\S]*?## What/,'## What').split('## Next')[0])
+  assert.ok(minimal)
+  assert.equal(minimal.release?.status,'unconfirmed')
+  assert.deepEqual(minimal.sections,[])
+  const unchecked=typedPage('release',release.replace('- Sent a file','- [ ] Send a file'))
+  assert.deepEqual(unchecked?.release?.verification,['[ ] Send a file in a disposable Pack.'])
+  const page=publishPage(p,member,null,minimal)
+  assert.deepEqual(page.access,{mode:'signed-in',allow:[]})
+  assert.throws(()=>publishPage(p,member,null,{...minimal,plan:{steps:['Do it'],decisions:[]}}))
+  assert.throws(()=>publishPage(p,member,null,{...minimal,poll:{question:'Vote?',choices:['Y','N']}}))
+  assert.throws(()=>publishPage(p,member,null,{...minimal,release:undefined}))
+  for (const text of [release.split('## Verification')[0],release.replace('Rolling out','merged'),
+    release+'\n\n## Status\nLive',release.replace('## Next steps','Except in production.\n\n## Next steps')]) {
+    assert.equal(typedPage('release',text),undefined)
+  }
+})
+
+test('Telegram gets a single WolfRelease link without the release contents',async t=>{
+  const {p,member}=fixture(t)
+  const scope={source:'telegram:123:212',repository:'example/widgets',member}
+  const key=uuid()
+  const request='Make a WolfRelease for the last deploy'
+  const origin=telegramOwnerMessage(p,scope,key,request)
+  await run(p,release)
+  assert.equal(telegramOwnerMessage(p,scope,key,request),origin)
+  const replies=telegramOwnerReplies(p,scope,[origin])
+  assert.equal(replies.length,1)
+  const row=p.one('select * from pages')
+  assert.ok(replies[0].text.includes('/p/'+row.token))
+  assert.match(replies[0].text,/WolfRelease/)
+  assert.doesNotMatch(replies[0].text,/brief|caption|v1\.2\.3/)
+  assert.equal(JSON.parse(row.body).confidential,true)
 })

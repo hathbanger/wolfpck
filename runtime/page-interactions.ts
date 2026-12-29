@@ -322,7 +322,7 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
     ...(wateringHole && {wateringHole,
       ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page),assignmentStatus:currentRoomAssignment(p,page),wateringUpdates:roomOwnerUpdates(p,page),
         experiments:roomExperiments(p,page,wateringHole.flatMap(row=>typeof row.work?.task==='string' ? [row.work.task] : []))})}),
-    confidential:body.confidential ?? (body.plan!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
+    confidential:body.confidential ?? (body.plan!==undefined || body.release!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
     room:room && {...room,...(shared && 'name' in room && room.name && {speaker:agentSpeaker(room.name,identity.owner,profile.display)}),messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
     ...(identity.owner && body.plan && {execution:planExecution(p,page,revision,body.plan.steps,reader)}),
     ...(body.plan && {grants:profile.grants,work:planWork(p,page,reader,revision,profile.grants.includes('start')),deliveries})}

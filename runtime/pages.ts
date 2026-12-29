@@ -30,9 +30,9 @@ export function ensurePageAccessColumns(p: Pick<Pack, 'rows' | 'db'>) {
 const ownerOnly = JSON.stringify({ mode: 'signed-in', allow: [] })
 
 // Every Page is public, open to its Pack, or confidential. A Page nobody marked is not confidential,
-// unless it holds a plan. A confidential Page never opens from its link alone.
+// unless it holds a plan or release. A confidential Page never opens from its link alone.
 export function settlePageRules(p: Pick<Pack, 'rows' | 'run'>) {
-  p.run(`update pages set body=json_set(body,'$.confidential',json(case when json_type(body,'$.plan')='object' then 'true' else 'false' end))
+  p.run(`update pages set body=json_set(body,'$.confidential',json(case when json_type(body,'$.plan')='object' or json_type(body,'$.release')='object' then 'true' else 'false' end))
     where json_valid(body) and coalesce(json_type(body,'$.confidential'),'null')='null'`)
   const base = p.rows('select page_access from pack limit 1')[0]?.page_access
   for (const page of p.rows("select token,access from pages where revoked is null and json_valid(body) and json_extract(body,'$.confidential')=1"))
@@ -108,9 +108,10 @@ export const pageLinks = (token: string, base = publicBase()) => ({
 
 export function publishPage(p: Pack, member: string, task: string | null, input: unknown, access: PageAccess | null = null) {
   const body = clean(pageBody.parse(input))
-  body.confidential ??= !!body.plan
+  body.confidential ??= !!(body.plan || body.release)
   const linkOnly = effectiveAccess(access, packPageAccess(p)).mode === 'link'
-  if (body.confidential ? linkOnly : (body.plan || body.poll) && !access) access = { mode: 'signed-in', allow: [] }
+  const ownerDefault = body.release || (!body.confidential && (body.plan || body.poll))
+  if ((body.confidential && linkOnly) || (!access && ownerDefault)) access = { mode: 'signed-in', allow: [] }
   const token = randomBytes(24).toString('hex')
   p.run('insert into pages(token,member,task,title,body,published,revoked,access) values(?,?,?,?,?,?,null,?)',
     token, member, task, body.title, JSON.stringify(body), Date.now(), access ? JSON.stringify(access) : null)

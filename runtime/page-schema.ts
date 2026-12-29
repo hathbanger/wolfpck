@@ -26,8 +26,17 @@ export const poll = z.strictObject({
     new Set(values.map(value => value.normalize('NFKC').toLowerCase())).size === values.length, 'Give distinct choices.'),
 })
 
+export const release = z.strictObject({
+  version: line(80).optional(),
+  status: z.enum(['planned', 'rolling out', 'live', 'rolled back', 'unconfirmed']).describe('Use unconfirmed unless the rollout state is known.'),
+  changes: z.array(line(480)).min(1).max(16),
+  verification: z.array(line(480)).min(1).max(12),
+  next: z.array(line(480)).max(12).optional(),
+})
+
 export const pageInput = {
-  confidential:z.boolean().optional().describe('Only named people open it; hide title and summary in link previews. Defaults on for plans only.'),
+  release: release.optional(),
+  confidential:z.boolean().optional().describe('Only named people open it; hide title and summary in link previews. Defaults on for plans and releases.'),
   plan: plan.optional(),
   poll: poll.optional(),
   title: line(140).describe('Plain headline.'),
@@ -43,7 +52,7 @@ export const pageInput = {
     body: z.string().trim().min(1).max(6000).describe('Markdown, no HTML.'),
     chart: chart.optional(),
     table: table.optional(),
-  })).min(1).max(12),
+  })).max(12).describe('Include at least one section unless this is a WolfRelease.'),
   sources: z.array(z.strictObject({ label: line(120), url: z.url().max(500).optional() })).max(12).optional(),
   dataAsOf: z.iso.datetime({ offset: true }).optional(),
 }
@@ -51,5 +60,7 @@ export const pageInput = {
 /** What a Watering Hole is for. Set by the owner; it never changes the revision guests were admitted to. */
 export const roomTopic = z.strictObject({ name: line(60).optional(), about: z.string().trim().min(1).max(500).optional() })
 
-export const pageBody = z.strictObject({ ...pageInput, topic: roomTopic.optional() }).refine(page => !(page.plan && page.poll), 'Choose one Page type.')
+export const pageBody = z.strictObject({ ...pageInput, topic: roomTopic.optional() })
+  .refine(page => [page.plan, page.poll, page.release].filter(Boolean).length <= 1, 'Choose one Page type.')
+  .refine(page => !!page.release || page.sections.length > 0, 'Give the Page at least one section.')
 export type PageBody = z.infer<typeof pageBody>

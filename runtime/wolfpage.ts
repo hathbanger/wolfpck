@@ -1,10 +1,10 @@
 import type { Pack } from './store.ts'
 import { pageBody, pageLinks, publishPage } from './pages.ts'
-import { sealPreviewRequest, wolfpageDirective } from './report-intent.ts'
+import { sealPreviewRequest, wolfpageDirective, type WolfpageKind as Kind } from './report-intent.ts'
 import { telegramTaskScope } from './telegram-owner.ts'
 import { scrub } from './credential-redaction.ts'
 
-type Kind = 'plan' | 'poll'
+export const wolfpageName = { plan: 'Wolfplan', poll: 'Wolfpoll', release: 'WolfRelease' } as const
 type Source = { id: string; thread: string; owner: string; root: string }
 
 function creationRequest(p: Pack, task: Source) {
@@ -39,8 +39,9 @@ export function requestedWolfpage(p: Pack, task: Source) {
 }
 
 export function wolfpagePrompt(kind: Kind) {
-  return '\nThe owner requested a private Wolf'+kind+'. The host creates it automatically from your final Markdown and returns the sign-in link. Do not call pages.publish or send links. ' +
-    (kind === 'plan' ? 'Start with # Title then a short objective paragraph. Include ## Steps and ## Decisions with one short bullet per item. Include acceptance checks, evidence and limits as needed.'
+  return '\nThe owner requested a private '+wolfpageName[kind]+'. The host creates it automatically from your final Markdown and returns the sign-in link. Do not call pages.publish or send links. ' +
+    (kind === 'release' ? 'Start with # Title and a plain summary of 20–800 characters. Use ## Status with one plain line (planned, rolling out, live, rolled back, or unconfirmed). Use unconfirmed without deployment evidence. A merge alone does not establish a live rollout. Add ## Version with one plain version or revision if known. Include ## What changed and ## Verification, then optional ## Next steps, each with short single-line bullets. Separate observed results from pending checks. If untested, say so. Put additional context or links under separate headings.'
+      : kind === 'plan' ? 'Start with # Title then a short objective paragraph. Include ## Steps and ## Decisions with one short bullet per item. Include acceptance checks, evidence and limits as needed.'
       : 'Start with # followed by the exact question, then ## Choices with 2 to 10 distinct short bullet points, one per line. Put any context in a separate ## Background section.')
 }
 
@@ -62,6 +63,25 @@ export function typedPage(kind: Kind, markdown: string) {
     return {heading:label.trim(),body:lines.join('\n').trim()}
   })
   const find = (label: RegExp) => chunks.find(c => label.test(c.heading))
+  if (kind === 'release') {
+    const status = find(/^status$/iu)
+    const version = find(/^version$/iu)
+    const changes = find(/^what changed$/iu)
+    const verification = find(/^verification$/iu)
+    const next = find(/^next steps$/iu)
+    const fields = [status,version,changes,verification,next]
+    const sections = chunks.filter(c => !fields.includes(c))
+    // Reject ambiguous metadata and partial lists instead of losing caveats.
+    if (sections.some(c => fields.some(field => field?.heading.toLowerCase() === c.heading.toLowerCase()))) return
+    // Retain checkbox states in evidence, including unchecked manual tests.
+    const list = (chunk: typeof changes) => chunk?.body.split('\n').filter(line => line.trim())
+      .map(line => /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/u.exec(line)?.[1] ?? '')
+    const result = pageBody.safeParse({title,summary:intro.trim(),sections,release:{
+      status:status?.body.toLowerCase() ?? 'unconfirmed',version:version?.body,
+      changes:list(changes),verification:list(verification),next:list(next),
+    }})
+    return result.success ? result.data : undefined
+  }
   const steps = find(/^(?:implementation |proposed |next )?steps$/iu)
   const decisions = find(/^(?:open )?decisions(?: needed)?$/iu)
   const choices = find(/^(?:choices|options)$/iu)

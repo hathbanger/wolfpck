@@ -13,10 +13,10 @@ export const defaultPagePreview = {
   title:'Published Page', description:'Reports, charts, and findings from Wolfpack agents.',
 }
 
-type PreviewPage=Pick<PageBody,'title'|'summary'|'preview'|'plan'|'poll'|'confidential'> & {access?:{mode:string}}
+type PreviewPage=Pick<PageBody,'title'|'summary'|'preview'|'plan'|'poll'|'release'|'confidential'> & {access?:{mode:string}}
 export function sealed(page:PreviewPage) {
   // Existing signed-in Pages have never opted in to public previews.
-  return page.confidential ?? (!!page.plan || page.access?.mode==='signed-in')
+  return page.confidential ?? (!!page.plan || !!page.release || page.access?.mode==='signed-in')
 }
 
 export function pagePreview(page: PreviewPage) {

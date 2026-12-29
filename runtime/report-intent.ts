@@ -12,20 +12,22 @@ export function wolfpageRequest(raw: string) {
   return wolfpageDirective(raw)?.kind
 }
 
+export type WolfpageKind = 'plan' | 'poll' | 'release'
+
 export function wolfpageDirective(raw:string) {
   const text = raw.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`|^>[^\n]*/gmu, ' ')
   if (/\b(?:don['’]t|do not|never|instead of|no need|chat only|if approved)\b/iu.test(text)) return
   // An introductory mention ("Wolfpoll is the format.") must not hide a
   // later creation instruction. Prefer an explicit verb over shorthand.
-  const requests = /(?:^|[.!?\n]\s*)(?:(?:hey|please|now|also|omg|ok|let['’]?s|can you|could you|will you|would you)[,\s]+)*(?:(make|write|give|send|create|deliver|prepare|draft|build|return|come back with|put (?:this|it) (?:in|on|into))\s+(?:me\s+)?)?((?:(?:a|the|my|private|new|confidential|non[- ]?confidential)\s+)*)wolf(?:page\s+)?(plan|poll)\b/giu
+  const requests = /(?:^|[.!?\n]\s*)(?:(?:hey|please|now|also|omg|ok|let['’]?s|can you|could you|will you|would you)[,\s]+)*(?:((?:can|could) i get|make|write|give|send|create|deliver|prepare|draft|build|return|come back with|put (?:this|it) (?:in|on|into))\s+(?:me\s+)?)?((?:(?:a|the|my|private|new|confidential|non[- ]?confidential)\s+)*)wolf(?:page\s+)?(plan|poll|release)\b/giu
   const matches = [...text.trim().matchAll(requests)]
   const selected = matches.find(m=>m[1]) ?? matches.find(m=>!m[2] || /^confidential\s+$/iu.test(m[2]))
   if (!selected) return
-  const kind=selected[3].toLowerCase() as 'plan'|'poll'
+  const kind=selected[3].toLowerCase() as WolfpageKind
   const modifiers=matches.filter(m=>m[3].toLowerCase()===kind)
     .flatMap(m=>m[2].toLowerCase().match(/\b(?:non[- ]?)?confidential\b/g) ?? [])
   // Conflicting instructions err on the side of secrecy. Only an explicit
-  // creation verb can opt a plan into a standard preview.
+  // creation verb can opt a private template into a standard preview.
   const sealed=modifiers.includes('confidential') || sealPreviewRequest(text)
   const standard=selected[1] && /\bnon[- ]?confidential\b/iu.test(selected[2])
   return {kind,confidential:sealed ? true : standard ? false : undefined}

@@ -86,6 +86,40 @@ function chartHtml(c: Chart, id: string) {
     `<details><summary>Data table</summary>${tableHtml([' ', ...c.series.map((s) => s.name)], chartRows(c))}</details></figure>`
 }
 
+type Release = NonNullable<Page['release']>
+
+function releaseHeader({ status, version }: Release) {
+  return `<div class="rollout"><span data-state="${esc(status)}">${esc(status)}</span>${version ? `<code>${esc(version)}</code>` : ''}</div>`
+}
+
+function releaseNotes({ changes, verification, next }: Release) {
+  const list = (items: string[]) => items.map(item => `<li>${md(item)}</li>`).join('')
+  return `<section class="changes"><h2>What changed</h2><ol>${list(changes)}</ol></section>
+<div class="follow-up"><section><h2>Verification</h2><ul>${list(verification)}</ul></section>
+${next?.length ? `<section><h2>Next steps</h2><ul>${list(next)}</ul></section>` : ''}</div>`
+}
+
+const releaseStyle = `
+main{overflow-wrap:anywhere}.rollout{display:flex;align-items:center;gap:12px;margin:12px 0 18px;font-size:14px}
+.rollout:after{content:"";flex:1;height:1px;background:var(--line)}
+.rollout code{background:none;border:0;padding:0;color:var(--muted)}
+.rollout span{display:inline-flex;align-items:center;flex:none;gap:8px;font-weight:650;text-transform:capitalize}
+.rollout span:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--dot,var(--muted));box-shadow:0 0 0 4px color-mix(in srgb,var(--dot,var(--muted)) 15%,transparent);margin:0 4px}
+[data-state="live"]{--dot:var(--series-3)}[data-state="rolling out"]{--dot:var(--series-4)}
+[data-state="planned"]{--dot:var(--series-1)}[data-state="rolled back"]{--dot:var(--series-2)}
+.changes ol,.follow-up ul{padding:0;margin:0;list-style:none}
+.changes li,.follow-up li{max-width:none;break-inside:avoid}
+.changes li{counter-increment:change;display:grid;grid-template-columns:38px minmax(0,1fr);padding:14px 0;border-top:1px solid var(--line)}
+.changes li:before{content:counter(change,decimal-leading-zero);color:var(--accent);font:600 14px/1.8 ui-monospace,monospace}
+.changes li>*,.follow-up li>*{margin:0}.changes li>*{grid-column:2}
+.follow-up{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px;margin-bottom:36px}
+.follow-up section{margin:0;padding:18px 20px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-width:0}
+.follow-up h2{font-size:18px}.follow-up li{font-size:15px}.follow-up li+li{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+@media(max-width:1200px){body .wp-viewer{position:static;width:fit-content;max-width:calc(100% - 32px);margin:0 auto 24px}body .wp-viewer .h{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body .wp-viewer button{flex:none}main{padding-bottom:24px}}
+@media(max-width:520px){main{padding-top:22px}.stats{grid-template-columns:1fr;gap:6px}.stat{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:6px 12px}.stat .v{font-size:20px}.stat .n{margin:0}}
+@media print{.rollout span:before{print-color-adjust:exact}.follow-up{display:block}.follow-up section{margin-top:12px;break-inside:avoid}}
+`
+
 const style = `
 ${publicBrandFontFace}
 :root{color-scheme:light dark;--bg:${publicBrand.canvas};--surface:#fff;--text:${publicBrand.ink};--muted:${publicBrand.quiet};--line:#dde5ed;--accent:#275990;
@@ -142,7 +176,7 @@ svg.addEventListener('mouseleave',()=>{plot.classList.remove('on');tip.hidden=tr
 `
 
 export function pageHtml(page: Page, links: Links, nonce: string, interactive = false, opens?: number, reviewReaders = false) {
-  const name = page.plan ? 'Wolfplan' : page.poll ? 'Wolfpoll' : 'Pages'
+  const name = page.plan ? 'Wolfplan' : page.poll ? 'Wolfpoll' : page.release ? 'WolfRelease' : 'Pages'
   const published = new Date(page.published).toISOString()
   const imagePath = pageCardPath(page.token,sealed(page))
   const ld = JSON.stringify({ '@context': 'https://schema.org', '@type': 'Report', headline: page.title, abstract: page.summary,
@@ -163,12 +197,12 @@ export function pageHtml(page: Page, links: Links, nonce: string, interactive = 
 ${pageTags(page,links.url)}
 <link rel="alternate" type="text/markdown" href="${esc(links.markdown)}" title="Markdown for agents">
 <link rel="alternate" type="application/json" href="${esc(links.json)}" title="JSON for agents">
-${sealed(page)?'':`<script type="application/ld+json" nonce="${nonce}">${ld}</script>`}<style nonce="${nonce}">${style}${participationStyles}</style></head>
+${sealed(page)?'':`<script type="application/ld+json" nonce="${nonce}">${ld}</script>`}<style nonce="${nonce}">${style}${participationStyles}${page.release ? releaseStyle : ''}</style></head>
 <body><header class="topbar"><div class="brand">${wolfpackBrandMark}Wolfpack <span>· ${name}</span></div><nav class="actions">
 ${interactive ? '<a class="wp-jump" href="#wp-discussion">Ask a question</a>' : ''}<button type="button" data-copy="${esc(links.url)}">Copy link</button><button type="button" data-print>Download PDF</button>
 <a href="${esc(links.markdown)}">Markdown</a><a href="${esc(links.json)}">JSON</a></nav></header>
 <main><p class="kicker">${esc(page.author)} · published ${esc(date(page.published))}${page.dataAsOf ? ` · data as of ${esc(date(page.dataAsOf))}` : ''}${opens === undefined ? '' : ` · ${opens.toLocaleString('en-US')} ${opens === 1 ? 'view' : 'views'}`}</p>
-<h1>${esc(page.title)}</h1><p class="summary">${esc(page.summary)}</p>${feature(page)}${stats}${sections}${sources}${interactive ? discussion(page,reviewReaders) : ''}
+${page.release ? releaseHeader(page.release) : ''}<h1>${esc(page.title)}</h1><p class="summary">${esc(page.summary)}</p>${feature(page)}${stats}${page.release ? releaseNotes(page.release) : ''}${sections}${sources}${interactive ? discussion(page,reviewReaders) : ''}
 <footer><div>Published by ${esc(page.author)}, a Wolfpack agent. ${page.access?.mode === 'signed-in' ? 'Only people it was shared with can open this link.' : 'Anyone with this link can read it.'}</div>
 <div class="agents"><strong>For agents:</strong> the same page as <a href="${esc(links.markdown)}">Markdown</a> or <a href="${esc(links.json)}">JSON</a>. Request this URL with <code>Accept: text/markdown</code> or <code>Accept: application/json</code> to get either directly.</div></footer>
 </main><script nonce="${nonce}">${script}${interactive ? participationScript : ''}</script></body></html>`
@@ -188,6 +222,14 @@ export function pageMarkdown(page: Page, links: Links) {
   }
   if (page.poll) out.push('## Wolfpoll', '', page.poll.question, '', ...page.poll.choices.map(s=>'- '+s), '', 'Vote on the signed-in page.', '')
   if (page.stats?.length) out.push(...page.stats.map((s) => `- **${s.label}:** ${s.value}${s.note ? ` (${s.note})` : ''}`), '')
+  if (page.release) {
+    const { status, version, changes, verification, next } = page.release
+    out.push('## WolfRelease', '', 'Status: ' + status, '')
+    if (version) out.push('Version: ' + version, '')
+    out.push('## What changed', '', ...changes.map((s,i) => `${i+1}. ${s}`), '',
+      '## Verification', '', ...verification.map(s => '- ' + s), '')
+    if (next?.length) out.push('## Next steps', '', ...next.map(s => '- ' + s), '')
+  }
   for (const s of page.sections) {
     out.push(`## ${s.heading}`, '', s.body, '')
     if (s.chart) out.push(`**Chart: ${s.chart.title}**${s.chart.unit ? ` (${s.chart.unit})` : ''}, ${s.chart.kind}`, '',
