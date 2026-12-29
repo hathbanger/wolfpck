@@ -61,7 +61,8 @@ export async function runSlackChannelTask(p: Pack, task: Row, binding: {provider
   const principal: Principal = {
     actor:'agent', member, session:task.thread, root:task.root, run:segment, audience:[member],
     slackOperator:{repository:policy.repository,councils:policy.councils,
-      ...(policy.github && {github:{app:policy.github,targets}})},
+      ...(policy.github && {github:{app:policy.github,targets,
+        several:projectReader && slackGithubTargets(policy.repository,[task.input]).length>0}})},
     ...(page && {readOnlyScope:'task' as const}),
     externalConversation:true, privateAccess:false, guard, slackAlphaHandoff:alphaOwner, slackProjectReader:projectReader, slackNotesOnly:notesOnly, connectedSend,
   }

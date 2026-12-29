@@ -1039,9 +1039,12 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
     if (!['inspect','diff'].includes(action)) {
       const github = c.slackOperator.github
       if (!github) throw new KitError('setup_required','Configure a GitHub publisher for this Slack channel.')
-      if (!github.targets.includes(target.url) || ('mode' in github.app && github.targets.length!==1) ||
-          !(target.kind==='PR' ? action==='review' : (action==='comment' || action==='close' && !('mode' in github.app))))
-        throw new KitError('denied','Choose a published action and exact item allowed by the Slack channel’s GitHub publisher.','context')
+      if (!(target.kind==='PR' ? action==='review' : (action==='comment' || action==='close' && !('mode' in github.app))))
+        throw new KitError('denied','From Slack, publish a review on a pull request or a comment on an issue.','context')
+      if (!github.targets.includes(target.url))
+        throw new KitError('denied',`The Slack request does not name ${target.kind} #${target.number}. Ask the requester to reply with that number and tag you, then publish.`,'context')
+      if ('mode' in github.app && !github.several && new Set(github.targets.map(url=>url.split('/').at(-1))).size!==1)
+        throw new KitError('denied','The Slack request names more than one item. Ask the requester to reply with the one number to publish on and tag you.','context')
       a.target = target.url
     }
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -106,5 +106,91 @@ test(
       0,
     )
     assert.ok(origin)
+  },
+)
+
+test(
+  'a PR named as “this pr: 42” in Slack reaches the GitHub publisher, and an unnamed one does not',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wolfpack-slack-channel-pr-'))
+    const p = new Pack(join(dir, 'packs'), randomUUID(), 'Slack test')
+    const saved = {
+      HOME: process.env.HOME,
+      WOLFPACK_EXPERIMENT_NATIVE_CLAUDE: process.env.WOLFPACK_EXPERIMENT_NATIVE_CLAUDE,
+    }
+    t.after(() => {
+      for (const [key, value] of Object.entries(saved))
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      p.db.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const bin = join(dir, '.local', 'bin')
+    mkdirSync(bin, { recursive: true })
+    const call = JSON.stringify({
+      action: 'review',
+      target: 'https://github.com/example/project/pull/42',
+      revision: 'a'.repeat(40),
+      body: 'Verified findings',
+    })
+    writeFileSync(
+      join(bin, 'fake.mjs'),
+      `
+    import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+    readFileSync(0,'utf8')
+    const turn = ${JSON.stringify(join(dir, 'called'))}, first = !existsSync(turn)
+    writeFileSync(turn,'')
+    console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:'Done.',
+      structured_output:first ? {reply:'',tool:'github.issue_update',arguments:${JSON.stringify(call)}}
+        : {reply:'Done.',tool:'',arguments:''}}))`,
+    )
+    writeFileSync(join(bin, 'claude'), `#!/bin/sh\nexec '${process.execPath}' '${join(bin, 'fake.mjs')}' "$@"\n`, {
+      mode: 0o700,
+    })
+    process.env.HOME = dir
+    process.env.WOLFPACK_EXPERIMENT_NATIVE_CLAUDE = '0'
+    let requests = 0
+    t.mock.method(globalThis, 'fetch', async () => {
+      requests++
+      throw Error('The test has no network')
+    })
+    const thread = p.agent('HathBot', 'Fixture', 'H', { provider: 'claude-code', model: 'sonnet' })
+    mkdirSync(join(dir, 'server'))
+    const github = { appId: 1, installationId: 2, repositoryId: 3, slug: 'hathbot-fixture' }
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    writeFileSync(join(dir, 'server', 'slack-github-app.pem'), privateKey.export({ type: 'pkcs8', format: 'pem' }), {
+      mode: 0o600,
+    })
+    writeFileSync(
+      join(dir, 'server', 'slack.json'),
+      JSON.stringify({ team: 'T123', pack: p.id, thread, channel: { ...channel, github } }),
+      { mode: 0o600 },
+    )
+    const engine = new Engine(new Set([p]), async () => assert.fail('Claude Code does not use the provider broker'))
+    const refusal = async (text: string, root: string) => {
+      rmSync(join(dir, 'called'), { force: true })
+      requests = 0
+      const scope = { team: 'T123', thread, channel: channel.id, root, user: 'U234', app: channel.app }
+      slackChannelMessage(p, scope, randomUUID(), text)
+      const task = p.claim()!
+      await engine.run(p, task, new AbortController())
+      assert.equal(p.one('select state from tasks where id=?', task.id).state, 'completed')
+      return p
+        .rows(
+          `select f.detail from toolkit_failures f join kit_activity k on k.id=f.invocation
+            where k.root=? and k.tool='github.issue_update'`,
+          task.root,
+        )
+        .map((row) => String(row.detail))
+        .join()
+    }
+    assert.match(await refusal('A  will u please post a review to this pr: 43', '130.456'), /does not name PR #42/)
+    assert.equal(requests, 0)
+    assert.doesNotMatch(
+      await refusal('A  will u please post a review to this pr: 42', '131.456'),
+      /does not name|more than one/,
+    )
+    assert.ok(requests > 0, 'the review must reach GitHub')
   },
 )

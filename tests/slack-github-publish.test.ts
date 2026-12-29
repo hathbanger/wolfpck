@@ -8,6 +8,7 @@ import { slackGithubTargets } from '../runtime/slack-channel.ts'
 import { connectSlackGithub, type SlackGithubPublisher } from '../runtime/slack-github-app.ts'
 import { Pack } from '../runtime/store.ts'
 import { type Principal, type Row } from '../runtime/toolkit/contracts.ts'
+import { checkHostAction } from '../runtime/toolkit/host.ts'
 import { updateIssue } from '../runtime/toolkit/issue-update.ts'
 
 const repo = 'example/project'
@@ -20,6 +21,41 @@ test('a Slack follow-up uses an explicitly referenced item from the same thread'
   assert.deepEqual(slackGithubTargets(repo,['Review PR #42']),[pull])
   assert.deepEqual(slackGithubTargets(repo,['Review https://github.com/elsewhere/project/pull/42','Review '+pull]),[])
   assert.deepEqual(slackGithubTargets(repo,['Review https://github.com/elsewhere/project/pull/42 (PR #42)']),[])
+})
+
+test('a Slack request names its item in everyday wording', () => {
+  const named = (text:string) => slackGithubTargets(repo,[text]).map(url=>url.split(repo+'/')[1])
+  for (const [text,expected] of [
+    ['A  will u please post a review to this pr: 15513',['pull/15513']],
+    ['is PR 15466 ready?',['pull/15466']],
+    ['review 15513 plz',['pull/15513']],
+    ['15513',['pull/15513']],
+    ['PR no. 77.',['pull/77']],
+    ['look at issue 51',['issues/51']],
+    ['Example/Project#42',['pull/42']],
+    ['PRs 15513, 15514 and #15515',['pull/15513','pull/15514','pull/15515']],
+    ['PR #1 and 200 tests',['pull/1']],
+    ['can u look at #15513?',['pull/15513','issues/15513']],
+    ['review the PR 2 days old',[]],
+    ['review 100% of the PR',[]],
+    ['see https://gitlab.com/x/y/pull/42',[]],
+    ['Review elsewhere/project#42 (PR #9)',[]],
+  ] as const) assert.deepEqual(named(text),expected,text)
+})
+
+test('Slack publishes only on items a person named, and says how to fix a refusal', () => {
+  const account = {mode:'account',login:'acme',id:2636435} as const
+  const attempt = (text:string, target:string, several=false, action='review') => () => checkHostAction({
+    slackOperator:{repository:repo,councils:[],github:{app:account,targets:slackGithubTargets(repo,[text]),several}},
+  } as unknown as Principal,'github.issue_update',{action,target})
+  assert.doesNotThrow(attempt('post a review to this pr: 42',pull))
+  assert.doesNotThrow(attempt('can u look at #42?',pull))
+  assert.throws(attempt('post a review to this pr: 43',pull),/does not name PR #42\. Ask the requester to reply/)
+  assert.throws(attempt('review it',pull),/does not name PR #42/)
+  assert.throws(attempt('review PRs 42 and 43',pull),/more than one item/)
+  assert.doesNotThrow(attempt('review PRs 42 and 43',pull,true))
+  assert.throws(attempt('review PRs 42 and 43','https://github.com/'+repo+'/pull/44',true),/does not name PR #44/)
+  assert.throws(attempt('PR 42',pull,true,'comment'),/publish a review on a pull request/)
 })
 
 for (const mode of ['app','account'] as const) {

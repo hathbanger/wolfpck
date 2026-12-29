@@ -112,15 +112,34 @@ export function slackChannelTask(p: Pack, root: string) {
     policy.repository === scope.repository ? policy : undefined }
 }
 
+const named = String.raw`(?:prs?|pull(?:[ -]?requests?)?|issues?)`
+const lead = String.raw`[\s:/–—-]*(?:(?:no\.?|number)\s*)?`
+const end = String.raw`(?![\w%]|[.:]\d|\s*(?:times?|minutes?|mins?|hours?|days?|weeks?|months?|years?)\b)`
+const numbered = new RegExp(String.raw`\b(${named})\b${lead}#?([1-9]\d{0,8})${end}((?:(?:\s*,\s*(?:and\s+)?|\s*(?:&|\+|and|or)\s*)#?[1-9]\d{0,8}${end})*)`,'gi')
+
+// Number the items a person named, however they wrote them. GitHub numbers are
+// unique across a repository's pull requests and issues.
 export function slackGithubTargets(repository: string, messages: string[]) {
+  const link = (kind: 'pull' | 'issues', number: string) =>
+    githubItemLink('https://github.com/'+repository+'/'+kind+'/'+number)!.url
   for (const text of messages) {
-    const urls = [...text.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/[1-9]\d*/gi)]
-      .map(match=>githubItemLink(match[0]))
-    const numbers = [...text.matchAll(/\b(pr|pull request|issue)\s*#([1-9]\d{0,8})\b/gi)]
-      .map(([,kind,number])=>githubItemLink('https://github.com/'+repository+(kind.toLowerCase()==='issue' ? '/issues/' : '/pull/')+number))
-    if (urls.some(link => link?.repo !== repository)) return []
-    const links = urls.length ? urls : numbers
-    if (links.length) return [...new Set(links.flatMap(link=>link?.repo===repository ? [link.url] : []))]
+    const urls = [
+      ...[...text.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/[1-9]\d*/gi)].map(match=>match[0]),
+      ...[...text.matchAll(/(?<![\w./-])([\w.-]+\/[\w.-]+)#([1-9]\d{0,8})\b/g)]
+        .map(([,repo,number])=>'https://github.com/'+repo+'/pull/'+number),
+    ].map(githubItemLink)
+    if (urls.some(url=>url?.repo !== repository)) return []
+    if (urls.length) return [...new Set(urls.map(url=>url!.url))]
+    const plain = text.replace(/https?:\/\/\S+/gi,' ')
+    const kinded = [...plain.matchAll(numbered)].flatMap(([,word,first,rest])=>{
+      const more = [...rest.matchAll(/(#?)([1-9]\d*)/g)].filter(([,hash])=>hash || /s$/i.test(word)).map(match=>match[2])
+      return [first,...more].map(number=>link(/^issue/i.test(word) ? 'issues' : 'pull',number))
+    })
+    if (kinded.length) return [...new Set(kinded)]
+    const bare = [...plain.matchAll(/(?<![\w/&#-])#([1-9]\d{0,8})\b/g)].map(match=>match[1])
+    if (bare.length) return [...new Set(bare)].flatMap(number=>[link('pull',number),link('issues',number)])
+    const reviewed = /\breview\s*:?\s*([1-9]\d{2,8})(?![\w%]|[.:]\d)/i.exec(plain) ?? /^\s*([1-9]\d{2,8})\s*[.!]?\s*$/.exec(plain)
+    if (reviewed) return [link('pull',reviewed[1])]
   }
   return []
 }
