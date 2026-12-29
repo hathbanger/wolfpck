@@ -97,6 +97,11 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create index merge_rechecks_task on merge_rechecks(task)')
     },
   },
+  'model-call-traces': {
+    up(p) {
+      p.db.exec('alter table model_usage add column trace text')
+    },
+  },
   'outside-content': {
     up(p) {
       p.db.exec(`create table outside_content(task text not null references tasks on delete cascade, source text not null, origin text not null,

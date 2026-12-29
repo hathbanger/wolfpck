@@ -3,7 +3,7 @@ import type { ReasoningEffort } from './providers.ts'
 import { nativeToolReply } from './toolkit/native-wire.ts'
 import { steerNativeTurn } from './deployment-steering.ts'
 import { runtimeChild } from './runtime-children.ts'
-import { carryUsage, rateLimitSummary, turnCheckpointLimit, turnInputBudget, turnUsageTracker, type RateLimits, type TurnCheckpoint } from './model-usage.ts'
+import { carryUsage, rateLimitSummary, turnCheckpointLimit, turnInputBudget, turnUsageTracker, type RateLimits, type CallTrace, type TurnCheckpoint } from './model-usage.ts'
 import { codexPolicy, run } from './sandbox.ts'
 import { suspendsForTeam } from './toolkit/adapters.ts'
 import type { DesktopImageReceipt } from './toolkit/host.ts'
@@ -407,6 +407,8 @@ type AccountInput = {
   answerOnly?: boolean
   reserve: () => void
   opened: (id: string) => void
+  /** Filled in while the turn runs, so a turn that is stopped still says where its time went. */
+  trace?: CallTrace
   whisper?: (fragment: string, kind: 'say' | 'think') => void
   thought?: (summary: unknown) => void
   publicUpdate?: (text: string) => void
@@ -912,6 +914,7 @@ function spawnAccount(input: AccountInput, bin: string, profile: string, lock: s
 async function runAccountStep(input: AccountInput, paths: string[]) {
   if ((input.prior && !nativeId.test(input.prior)) || (input.seed && !nativeId.test(input.seed)))
     throw Error('Invalid native checkpoint')
+  const started = performance.now()
   const bin = await installedBinary()
   const light = input.ceremony === 'conversation' || input.ceremony === 'question-screen'
   const models = await (light ? conversationAccountModels() : accountModels())
@@ -987,14 +990,28 @@ async function runAccountStep(input: AccountInput, paths: string[]) {
   const remainingMs = Math.ceil(input.deadline - awakeNow())
   if (remainingMs <= 0) throw new AccountDeadlineError()
   input.reserve()
-  return readAccountTurn(input, () => spawnAccount(input,bin,profile,lock,dir,home,args,input.cwd ?? dir))
+  if (input.trace) input.trace.launched = Math.round(performance.now() - started)
+  return readAccountTurn(input, () => spawnAccount(input,bin,profile,lock,dir,home,args,input.cwd ?? dir), started)
 }
 
 // Trusted Linux host entry only. Never stage a live Pack homebase or copy the
 // host login. The operator provisions this exclusive tree and signs in directly
 // to its disposable account directory. Nothing else is mounted from the home.
 
-async function readAccountTurn(input: Pick<AccountInput, 'signal' | 'prior' | 'opened' | 'system' | 'prompt' | 'teammates' | 'draftRecipient'>, launch: () => ReturnType<typeof spawnAccount>) {
+/** Codex waits in silence when the provider turns it away. Its events are the only record of that. */
+export function traceCodexEvent(trace: CallTrace, ev: { type?: unknown; message?: unknown; item?: { type?: unknown }; error?: { message?: unknown } }, at: number) {
+  const time = Math.round(at)
+  if (ev.type === 'thread.started') trace.connected ??= time
+  if (ev.type === 'item.completed' && ev.item?.type === 'agent_message') trace.answered = time
+  if (ev.type === 'error') {
+    trace.reconnects = (trace.reconnects ?? 0) + 1
+    trace.reconnectedAt ??= time
+  }
+  const status = /\bstatus:? (\d{3})\b/.exec(String((ev.type === 'error' ? ev.message : ev.type === 'turn.failed' && ev.error?.message) || ''))
+  if (status) trace.status = Number(status[1])
+}
+
+async function readAccountTurn(input: Pick<AccountInput, 'trace' | 'signal' | 'prior' | 'opened' | 'system' | 'prompt' | 'teammates' | 'draftRecipient'>, launch: () => ReturnType<typeof spawnAccount>, started = performance.now()) {
   const { child, close } = runtimeChild(() => {
     const child = launch()
     const control = child.stdio[3]!
@@ -1013,6 +1030,7 @@ async function readAccountTurn(input: Pick<AccountInput, 'signal' | 'prior' | 'o
   lines.on('line', (line) => {
     try {
       const ev = JSON.parse(line)
+      if (input.trace) traceCodexEvent(input.trace, ev, performance.now() - started)
       if (ev.type === 'thread.started') {
         if (
           !nativeId.test(ev.thread_id) ||

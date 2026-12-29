@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { readAccountPacket } from '../runtime/account-packet.ts'
-import { accountTurn, guardedCodexVersion } from '../runtime/codex-account.ts'
+import { accountTurn, guardedCodexVersion, traceCodexEvent } from '../runtime/codex-account.ts'
 
 test('the packaged Codex dependency matches the version accepted by the native guard', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
@@ -62,4 +62,21 @@ test('a second invalid call ends the turn and the last reserved call stays avail
 test('tool argument diagnostics enforce the size limit and object shape', () => {
   assert.throws(()=>readAccountPacket(call('computer.run',{command:'a'.repeat(12000)})), /12000 characters/)
   assert.throws(()=>readAccountPacket(call('computer.run',[])), /must encode a JSON object/)
+})
+
+// These lines are what Codex 0.179 printed when a local server answered its first request with a 429.
+const limited = [
+  [420, '{"type":"thread.started","thread_id":"01a2c2e3-ca24-77c0-9632-1a5e0d4ac902"}'],
+  [420, '{"type":"turn.started"}'],
+  [500, '{"type":"error","message":"Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)"}'],
+  [4500, '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"private words"}}'],
+] as const
+
+test('a rate-limited turn records the status and the wait, and none of its words', () => {
+  const trace = {}
+  for (const [at, line] of limited) traceCodexEvent(trace, JSON.parse(line), at)
+  assert.deepEqual(trace, { connected: 420, reconnects: 1, reconnectedAt: 500, status: 429, answered: 4500 })
+  const plain = {}
+  traceCodexEvent(plain, { type: 'item.completed', item: { type: 'agent_message' } }, 900.4)
+  assert.deepEqual(plain, { answered: 900 })
 })

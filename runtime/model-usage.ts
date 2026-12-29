@@ -169,19 +169,24 @@ export function carryUsage(error: unknown, usage: Tokens | undefined) {
 const carried = (error: unknown) => normalizeUsage((error as { usage?: unknown } | undefined)?.usage)
 export const withCarried = (error: unknown, usage: Tokens | undefined) => carryUsage(error, addTokens(usage, carried(error)))
 
+/** How a model call spent its time, in milliseconds from its start. It never holds what was asked or answered.
+ * `status` is read from the provider's message, so it is for people to look at. Nothing may be decided from it. */
+export type CallTrace = { launched?: number; connected?: number; answered?: number; reconnects?: number; reconnectedAt?: number; status?: number }
+
 export type UsageEvent = { provider: string; model: string; surface: string; tier: Tier; outcome: string; ms?: number; tokens?: Tokens }
 export const usageTaps = new Set<(e: UsageEvent) => void>()
 
 export function recordModelUsage(p: Pack, row: {
   member?: string | null; task?: string | null; root?: string | null; surface: string; provider: string; model: string
-  effort?: string | null; tier?: Tier; tokens?: Tokens; ms?: number; outcome: string
+  effort?: string | null; tier?: Tier; tokens?: Tokens; ms?: number; outcome: string; trace?: CallTrace
 }) {
   const t = row.tokens
-  p.run(`insert into model_usage(id,at,member,task,root,surface,provider,model,effort,tier,input,cached,output,reasoning,total,ms,outcome,measured,cost)
-    values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  p.run(`insert into model_usage(id,at,member,task,root,surface,provider,model,effort,tier,input,cached,output,reasoning,total,ms,outcome,measured,cost,trace)
+    values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     randomUUID(), Date.now(), row.member ?? null, row.task ?? null, row.root ?? null, row.surface, row.provider, row.model,
     row.effort ?? null, row.tier ?? 'standard', t?.input ?? 0, t?.cached ?? 0, t?.output ?? 0, t?.reasoning ?? 0, t?.total ?? 0,
-    row.ms === undefined ? null : Math.round(row.ms), row.outcome, t ? 1 : 0, t?.cost ?? null)
+    row.ms === undefined ? null : Math.round(row.ms), row.outcome, t ? 1 : 0, t?.cost ?? null,
+    row.trace && Object.keys(row.trace).length ? JSON.stringify(row.trace) : null)
   for (const tap of usageTaps) {
     try { tap({ provider: row.provider, model: row.model, surface: row.surface, tier: row.tier ?? 'standard', outcome: row.outcome, ms: row.ms, tokens: t }) } catch {}
   }
@@ -220,7 +225,7 @@ export function handoffTier(spec: { tier?: Tier; focus?: string; mode?: string; 
 
 export async function metered<R>(
   p: Pack,
-  call: { member?: string | null; task?: string | null; root?: string | null; surface: string; provider: string; model: string; effort?: string | null; tier?: Tier },
+  call: { member?: string | null; task?: string | null; root?: string | null; surface: string; provider: string; model: string; effort?: string | null; tier?: Tier; trace?: CallTrace },
   run: () => Promise<R>,
   suspended?: () => boolean,
 ): Promise<R> {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { claudeCodeReply } from '../claude-code.ts'
 import { accountTurn } from '../codex-account.ts'
-import { defaultChatModel, metered } from '../model-usage.ts'
+import { defaultChatModel, metered, type CallTrace } from '../model-usage.ts'
 import type { Pack } from '../store.ts'
 import { noteSubscriptionQuota, subscriptionBindingReady } from '../subscription-recovery.ts'
 import type { DecisionScope, Read } from './decide.ts'
@@ -28,6 +28,7 @@ type ChatgptAsk = {
   system: string
   prompt: string
   signal: AbortSignal
+  trace?: CallTrace
 }
 const askChatgpt = (ask: ChatgptAsk, ms: number) =>
   accountTurn({
@@ -91,10 +92,11 @@ export async function askPack<T>(
   // With nobody else to ask, it is worth waiting for a rate limit to reset.
   const each = ready.length === 1 ? Math.max(ms, limitedReadingMs) : ms
   return firstAnswer(ready, each, outer, async (one, signal) => {
+    const trace: CallTrace = {}
     try {
       const { text } = await metered<{ text: string }>(
         p,
-        { member, task, root, surface: 'authority', provider: one.provider, model: one.model },
+        { member, task, root, surface: 'authority', provider: one.provider, model: one.model, trace },
         () =>
           one.provider === 'claude-code'
             ? claudeCodeReply({ model: one.model, system, prompt, signal })
@@ -102,7 +104,7 @@ export async function askPack<T>(
                 {
                   packDir: p.dir,
                   owner: member + '-' + name + '-' + randomUUID().slice(0, 8),
-                  ...{ thread: root, model: one.model, system, prompt, signal },
+                  ...{ thread: root, model: one.model, system, prompt, signal, trace },
                 },
                 each,
               ),

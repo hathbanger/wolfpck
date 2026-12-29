@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Pack } from '../runtime/store.ts'
-import { carryUsage, metered, normalizeUsage, withCarried, rateLimitSummary, recordModelUsage, turnUsageTracker, usageReport, usageTaps, type UsageEvent } from '../runtime/model-usage.ts'
+import { carryUsage, metered, normalizeUsage, withCarried, rateLimitSummary, recordModelUsage, turnUsageTracker, usageReport, usageTaps, type CallTrace, type UsageEvent } from '../runtime/model-usage.ts'
 import { mergeUsage } from '../server/console/usage.ts'
 
 function pack(name = 'Usage') {
@@ -127,4 +127,21 @@ test('an aborted CLI turn records the usage observed before the stop, including 
 test('Antigravity cache reads beside input count toward input and total', () => {
   assert.deepEqual(normalizeUsage({ input_tokens: 29330, output_tokens: 940, reasoning_output_tokens: 0, cache_read_input_tokens: 68964 }),
     { input: 98294, cached: 68964, output: 940, reasoning: 0, total: 99234 })
+})
+
+test('a stopped call keeps the record of where its time went, and a call without one stores nothing', async () => {
+  const { p, member, close } = pack()
+  try {
+    const call = { member, surface: 'authority', provider: 'codex-account', model: 'gpt-6.2-sol' }
+    const trace: CallTrace = {}
+    await assert.rejects(metered(p, { ...call, trace }, async () => {
+      Object.assign(trace, { launched: 900, connected: 1300, reconnects: 1, reconnectedAt: 1500, status: 429 })
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    }))
+    await metered(p, { ...call, trace: {} }, async () => ({ text: 'ok' }))
+    assert.deepEqual(
+      p.rows('select outcome,trace from model_usage order by rowid').map(row => [row.outcome, row.trace && JSON.parse(row.trace)]),
+      [['failed', { launched: 900, connected: 1300, reconnects: 1, reconnectedAt: 1500, status: 429 }], ['ok', null]],
+    )
+  } finally { close() }
 })
