@@ -71,8 +71,13 @@ function fixture(t: TestContext) {
       assert.equal(actual,repo)
       return async (endpoint: string, method?: string) => {
         assert.ok(!method || method === 'GET')
+        if (endpoint === 'check-runs/90')
+          return {id:90,status:'completed',conclusion:'failure',name:'Licence check',head_sha:head,app:{slug:'licences',name:'Licences'},
+            output:{title:'Check hit an error',summary:null,text:'No licence policy is configured'}}
+        if (endpoint === 'check-runs/91') return {id:91,app:{slug:'github-actions'}}
         if (endpoint.startsWith('actions/jobs/')) {
           const id = Number(endpoint.split('/').at(-1))
+          if (id === 90 || id === 91) throw Error('Not Found')
           return {...job,id,html_url:id === job.id ? state.jobUrl : url.replace(String(job.id),String(id))}
         }
         if (endpoint === 'pulls/42') return {number:42,node_id:'PR_fixture',state:'open',head:{sha:state.prHead},base:{repo:{full_name:repo}}}
@@ -114,6 +119,18 @@ test('assigned care host and native agent receive bounded failed Console evidenc
   ]})
   assert.ok(Buffer.byteLength(raw) < 4096)
   assert.doesNotMatch(raw,/fixture_password|fixture_cookie|DO NOT RETURN|SHORT_FIXTURE|\*\*\*|private\.example|setup-only|ambiguous\.example|cleanup-only/)
+})
+
+test('job_log reads the report of a check that is not an Actions job, and keeps the original error otherwise', async t => {
+  const {read,state} = fixture(t)
+  const result = await read({action:'job_log',job:90,revision:undefined})
+  assert.equal(result.outcome,'ok',result.summary)
+  const data = result.data as {text:string; url:string; items:Record<string,unknown>[]}
+  assert.match(data.text,/Check hit an error[\s\S]*No licence policy is configured/)
+  assert.equal(data.url,`https://github.com/${repo}/runs/90`)
+  assert.equal(data.items[0].app,'Licences')
+  assert.equal(state.logs,0)
+  assert.equal((await read({action:'job_log',job:91,revision:undefined})).outcome,'failed')
 })
 
 test('a job reads on its own commit, says when the pull request moved, and never crosses repositories', async t => {

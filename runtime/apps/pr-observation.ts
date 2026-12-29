@@ -63,6 +63,8 @@ export function summarizeChecks(rows: Row[], state: string | undefined, partial 
       ...(typeof x.isRequired === 'boolean' && { required: x.isRequired }),
       ...(x.checkSuite?.app?.databaseId && { appId: x.checkSuite.app.databaseId }),
       ...(externalEvidenceUrl(url) && { url }),
+      // An Actions check is read through the job in its URL. Any other check keeps its own report under this ID.
+      ...(x.databaseId && !/\/job\/\d/.test(url ?? '') && { run: x.databaseId }),
     }
   })
   const outcomes = new Set(checks.map((x: { state: string }) => x.state))

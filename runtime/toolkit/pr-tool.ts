@@ -18,7 +18,7 @@ type Seen = {
   url: string
   head: string
   base: string
-  checks: { name: string; state: string; job?: number }[]
+  checks: { name: string; state: string; job?: number; report?: number; url?: string }[]
   threads: { id?: string; url: string; path: string }[]
   more: Partial<Record<'log' | 'read' | 'diff' | 'conflicts', Row>>
   /** Tests that last ran with the target branch merged in. A merge is only published with a test. */
@@ -76,9 +76,7 @@ function pickCheck(seen: Seen, wanted?: string) {
       'failed',
       (text ? 'No such check. ' : 'No check has failed. ') + (names ? 'Checks: ' + names : 'None were reported.'),
     )
-  if (!found.job)
-    throw new KitError('failed', `${found.name} does not run on GitHub Actions, so its log is not on GitHub.`)
-  return found as Seen['checks'][number] & { job: number }
+  return found
 }
 
 function describeStatus(issue: Row, policy?: RequiredChecks): { seen: Seen; next: string; text: string } {
@@ -89,6 +87,8 @@ function describeStatus(issue: Row, policy?: RequiredChecks): { seen: Seen; next
       state: check.state,
       required: check.required === true,
       job: jobOf(check.url),
+      report: check.run,
+      url: check.url,
     }))
     .sort(
       (a, b) => Number(failedCheck(b.state)) - Number(failedCheck(a.state)) || Number(b.required) - Number(a.required),
@@ -253,6 +253,7 @@ class Stopped extends Error {
   }
 }
 
+/** The tools underneath keep their own receipts. This records the one call the agent made. */
 export async function runPrTool(
   p: Pack,
   c: Principal,
@@ -260,6 +261,23 @@ export async function runPrTool(
   allowed: () => void,
   run: RunTool,
 ): Promise<Receipt> {
+  const started = Date.now()
+  let steps = 0
+  const result = await callActions(p, c, input, allowed, (tool, args) => (steps++, run(tool, args)))
+  const action = toolSpec('github.pr').input.shape.action.safeParse((input as Row | undefined)?.action)
+  p.run(
+    'insert into pr_tool_calls(root,action,outcome,steps,ms,at) values(?,?,?,?,?,?)',
+    c.root,
+    action.success ? action.data : 'unknown',
+    result.outcome,
+    steps,
+    Date.now() - started,
+    started,
+  )
+  return result
+}
+
+async function callActions(p: Pack, c: Principal, input: unknown, allowed: () => void, run: RunTool): Promise<Receipt> {
   let last: Receipt | undefined
   const step = async (tool: ToolId, args: Row): Promise<Row> => {
     last = await run(tool, args)
@@ -333,7 +351,9 @@ export async function runPrTool(
     if (known && !a.more && ['log', 'rerun'].includes(a.action) && stale) seen = (await look(url)).seen
 
     if (a.action === 'log') {
-      const failing = seen.checks.filter((check) => failedCheck(check.state) && check.job)
+      const failing = seen.checks
+        .filter((check) => failedCheck(check.state) && (check.job || check.report))
+        .sort((a, b) => Number(!!b.job) - Number(!!a.job))
       if (!a.more && !a.check && !a.find && failing.length > 1) {
         const parts: string[] = []
         let read = 0
@@ -341,7 +361,7 @@ export async function runPrTool(
         for (const check of failing.slice(0, 3)) {
           const title = `${seen.checks.indexOf(check) + 1}. ${check.name}\n`
           try {
-            const page = await step('github.repository', { action: 'job_log', job: check.job })
+            const page = await step('github.repository', { action: 'job_log', job: check.job ?? check.report })
             parts.push(title + aroundError(page.text ?? ''))
             read++
           } catch (error) {
@@ -368,7 +388,14 @@ export async function runPrTool(
       const previous = a.more ? seen.more.log : undefined
       if (a.more && !previous) throw new KitError('failed', 'There is no further page of a log here.')
       const check = previous ? undefined : pickCheck(seen, a.check)
-      const args: Row = previous ?? { action: 'job_log', job: check!.job, ...(a.find && { find: a.find }) }
+      const source = check?.job ?? check?.report
+      if (check && !source)
+        return answer(
+          url,
+          `${check.name}: ${check.state.toLowerCase().replaceAll('_', ' ')}. It left no log or report on GitHub`,
+          check.url ? 'Its own page: ' + check.url : 'GitHub has no link to it either.',
+        )
+      const args: Row = previous ?? { action: 'job_log', job: source, ...(a.find && { find: a.find }) }
       const page = await step('github.repository', args)
       seen.more.log = page.next == null ? undefined : { ...args, offset: page.next }
       remember(p, c, seen)
@@ -602,6 +629,11 @@ export async function runPrTool(
     const check = pickCheck(seen, a.check)
     if (!a.body)
       throw new KitError('failed', 'Read the log first, then say in body why this change did not cause the failure.')
+    if (!check.job)
+      throw new KitError(
+        'failed',
+        `${check.name} does not run on GitHub Actions, so it cannot be restarted from here. Use log to read what it reported.`,
+      )
     const failure = await step('github.repository', { action: 'job_diagnostics', job: check.job })
     const log = (failure.items as Row[]).find((item) => item.jobLog)?.jobLog
     if (!log?.runId || !log.attempt)

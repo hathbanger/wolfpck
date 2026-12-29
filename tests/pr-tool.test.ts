@@ -212,9 +212,32 @@ test('log opens the failing check, continues where it ended and names checks it 
   await pr({ action: 'log', more: true })
   assert.deepEqual(sent('github.repository').at(-1), { action: 'job_log', job: 51, offset: 200 })
   assert.match((await pr({ action: 'log', more: true })).summary, /no further page/)
-  assert.match((await pr({ action: 'log', check: '2' })).summary, /preview does not run on GitHub Actions/)
+  const outside = await pr({ action: 'log', check: '2' })
+  assert.equal(outside.outcome, 'ok')
+  assert.match(outside.summary, /preview: failure/)
+  assert.match((outside.data as Row).text, /https:\/\/preview\.example\.com\/1/)
   assert.match((await pr({ action: 'log', check: 'nope' })).summary, /1\. test/)
   assert.equal((await pr({ action: 'log', check: 1 })).outcome, 'ok')
+})
+
+test('a check from another app gives its own report, and every call is counted once', async (t) => {
+  const licence = { name: 'licence', state: 'FAILURE', run: 90, url: 'https://docs.example.com/licences' }
+  const { p, pr, sent } = setup(t, {
+    'github.issues': () => ({ issues: [issue({ checks: [licence] })] }),
+    'github.repository': () => ({ text: '1: No licence policy is configured', next: null, items: [] }),
+  })
+  await pr({ action: 'status', pr: url })
+  const log = await pr({ action: 'log' })
+  assert.equal(log.outcome, 'ok')
+  assert.match((log.data as Row).text, /No licence policy/)
+  assert.deepEqual(sent('github.repository').at(-1), { action: 'job_log', job: 90 })
+  await pr({ action: 'dance' })
+  const counted = p.rows('select action,outcome,steps from pr_tool_calls order by id').map((row) => ({ ...row }))
+  assert.deepEqual(counted, [
+    { action: 'status', outcome: 'ok', steps: 1 },
+    { action: 'log', outcome: 'ok', steps: 1 },
+    { action: 'unknown', outcome: 'failed', steps: 0 },
+  ])
 })
 
 test('log without a check covers every failing one, so a check that only reports another is not a dead end', async (t) => {

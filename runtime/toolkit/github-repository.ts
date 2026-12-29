@@ -785,22 +785,33 @@ export async function inspectRepository(
       throw new KitError('denied', 'Full job logs are not available in this kind of chat. Use job_diagnostics.', 'context')
     if (!Number.isSafeInteger(a.job) || a.job < 1)
       throw new KitError('failed', 'Choose a job ID. List them with action=jobs and the run ID.')
-    const job = await api('actions/jobs/' + a.job)
-    if (job.id !== a.job || !Number.isSafeInteger(job.run_id) || !oid.test(job.head_sha ?? ''))
+    let report: Row | undefined
+    const job = await api('actions/jobs/' + a.job).catch(async (error) => {
+      signal.throwIfAborted()
+      // A check from another app has no job. What it reported to GitHub is all there is to read.
+      report = await api('check-runs/' + a.job).catch(() => undefined)
+      if (!report || report.app?.slug === 'github-actions') throw error
+      return report
+    })
+    if (job.id !== a.job || !(report || Number.isSafeInteger(job.run_id)) || !oid.test(job.head_sha ?? ''))
       throw new KitError('failed', 'GitHub did not return that job.')
     if (job.status !== 'completed')
       throw new KitError('failed', 'This job is still ' + job.status + '. GitHub serves its log when it ends.')
     let log: string
-    try {
-      log = await provider.readJobLog(repo, a.job, signal)
-    } catch {
-      signal.throwIfAborted()
-      throw new KitError('failed', 'GitHub did not return this log. It may have expired or be over 6 MB.')
-    }
+    if (report)
+      log = [report.output?.title, report.output?.summary, report.output?.text].filter(Boolean).join('\n')
+        || 'This check left no report on GitHub.'
+    else
+      try {
+        log = await provider.readJobLog(repo, a.job, signal)
+      } catch {
+        signal.throwIfAborted()
+        throw new KitError('failed', 'GitHub did not return this log. It may have expired or be over 6 MB.')
+      }
     signal.throwIfAborted()
     c.guard()
     const result = jobLogPage(log, { find: a.find, offset: a.offset })
-    url = root + '/actions/runs/' + job.run_id + '/job/' + a.job
+    url = report ? root + '/runs/' + a.job : root + '/actions/runs/' + job.run_id + '/job/' + a.job
     revision = job.head_sha
     text = result.text
     next = result.next
@@ -808,7 +819,7 @@ export async function inspectRepository(
     items = [
       {
         job: a.job,
-        run: job.run_id,
+        ...(report ? { app: scrub(String(report.app?.name ?? '')).slice(0, 80) } : { run: job.run_id }),
         name: scrub(String(job.name)).slice(0, 180),
         conclusion: job.conclusion,
         lines: result.lines,

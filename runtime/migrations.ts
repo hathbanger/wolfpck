@@ -144,6 +144,13 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create table pr_authors(url text not null collate nocase, member text not null, primary key(url,member)) without rowid')
     },
   },
+  'pr-tool-calls': {
+    up(p) {
+      p.db.exec(`create table pr_tool_calls(id integer primary key, root text not null references roots on delete cascade,
+        action text not null, outcome text not null, steps integer not null, ms integer not null, at integer not null)`)
+      p.db.exec('create index pr_tool_calls_root on pr_tool_calls(root)')
+    },
+  },
   'refusal-codes': {
     up(p) {
       p.db.exec(refusalSchema)
