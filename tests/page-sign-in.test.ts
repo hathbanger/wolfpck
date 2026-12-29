@@ -473,11 +473,14 @@ test('an invite leads to a choice, a people-agent chat that saves confirmed fact
   const opened = await events(await post('/me/chat/message', JSON.stringify({ start: true })))
   assert.deepEqual(opened.map((e) => e.type), ['text', 'done'])
   assert.match((seen[0] as { system: string }).system, /Humor setting: 80%/)
-  assert.match((seen[0] as { system: string }).system, /"value":"Finance"/)
+  assert.match(JSON.stringify((seen[0] as { messages: unknown[] }).messages[0]), /current_profile.*Finance/)
   assert.equal((await post('/me/chat/message', JSON.stringify({ start: true }))).status, 400)
 
   const answered = await events(await post('/me/chat/message', JSON.stringify({ text: 'Ops & Finance now, based in Chicago.' })))
   assert.deepEqual(answered.map((e) => e.type), ['saved', 'break', 'text', 'finish', 'break', 'done'])
+  assert.equal(seen.length, 3)
+  assert.equal(new Set(seen.map((p) => (p as { system: string }).system)).size, 1)
+  assert.equal(JSON.stringify((seen[2] as { messages: unknown[] }).messages).split('<current_profile>').length, 2)
   assert.equal(answered.find((e) => e.type === 'finish').closing, 'Dossier complete. Go be more interesting than this chat.')
   const facts = lookupDossiers(s.root, s.p.id, 'Matty Ice')[0].facts
   assert.deepEqual(facts.map((f) => `${f.kind}:${f.value}`).sort(), ['team:Operations & Finance', 'timezone:America/Chicago'])

@@ -279,12 +279,6 @@ export function fitPrompt(
       'This run’s required context exceeds its input budget. Check the attached evidence or available context tools.',
     )
   }
-  sys +=
-    '\nCurrent task context: ' +
-    actualBytes +
-    ' of ' +
-    capacity.inputLimit +
-    ' managed input bytes. This budget excludes system instructions and provider tool schemas. Provider token headroom is tracked separately when available.'
   // A selected reply still contributes provenance and access restrictions when paged.
 
   return {

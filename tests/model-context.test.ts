@@ -47,7 +47,7 @@ test('owner chat carries the shared owner voice and peer replies keep full preci
   assert.ok(text.includes(ownerReplyStyle))
   assert.ok(ownerReplyStyle.length < 1_400, String(ownerReplyStyle.length))
   for (const rule of [/“On it\. I’m reading that task first\.”/, /only when something lands, when you need a specific decision or approval \(give the link and any deadline\)/,
-    /say once that it only messages when something lands/, /about 400 characters/, /Keep commit SHAs, receipt and task IDs, tool names and teammate bookkeeping out of the message/,
+    /say once that it only messages when something lands/, /up to about 1,200 characters/, /Keep commit SHAs, receipt and task IDs, tool names and teammate bookkeeping out of the message/,
     /Name a teammate only when the owner needs to know/, /Do not restate the request, narrate checks, reassure or add filler/, /Replies to teammates, handoffs and receipts keep their full precision/])
     assert.match(ownerReplyStyle, rule)
   const peer = instructions({ agent_name: 'Dibs', role_name: 'Reviewer', pack_name: 'Wolfpack', membership_id: 'm', root_job_id: 'r' }, 'Reviewer', true)
