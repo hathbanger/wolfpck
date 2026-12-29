@@ -19,8 +19,15 @@ export const claudeRead =
       said,
     )
 
-/** Reads with a subscription this Pack's agents already use, so messages never go to a provider the owner did not choose. */
-export function packReader(p: Pack, { root, member, task }: DecisionScope): Read {
+type Asking<T> = { name: string; system: string; prompt: string; ms: number; check: (text: string) => T }
+
+/** Asks a subscription this Pack's agents already use, so messages never go to a provider the owner did not choose. */
+export async function askPack<T>(
+  p: Pack,
+  { root, member, task }: DecisionScope,
+  { name, system, prompt, ms, check }: Asking<T>,
+  outer: AbortSignal,
+): Promise<T> {
   const used = new Set(
     p.rows("select distinct json_extract(binding,'$.provider') provider from active_agents").map((row) => row.provider),
   )
@@ -28,42 +35,55 @@ export function packReader(p: Pack, { root, member, task }: DecisionScope): Read
     { provider: 'claude-code', model: claudeModel },
     { provider: 'codex-account', model: defaultChatModel('codex-account')! },
   ].filter(({ provider }) => used.has(provider))
-  return async (said, action, outer) => {
-    const signal = AbortSignal.any([outer, AbortSignal.timeout(readingMs)])
-    const prompt = readerPrompt(said, action)
-    let failure: unknown = Error('No model that can read this request is connected.')
-    for (const one of bindings) {
-      const binding = one as Parameters<typeof subscriptionBindingReady>[2]
-      if (!subscriptionBindingReady(p, member, binding)) continue
-      try {
-        const { text } = await metered<{ text: string }>(
-          p,
-          { member, task, root, surface: 'authority', provider: one.provider, model: one.model },
-          () =>
-            one.provider === 'claude-code'
-              ? claudeCodeReply({ model: one.model, system: readerInstructions, prompt, signal })
-              : accountTurn({
-                  packDir: p.dir,
-                  owner: member + '-authority-' + randomUUID().slice(0, 8),
-                  thread: root,
-                  model: one.model,
-                  system: readerInstructions,
-                  prompt,
-                  signal,
-                  deadline: performance.now() + readingMs,
-                  answerOnly: true,
-                  ephemeral: true,
-                  reserve: () => signal.throwIfAborted(),
-                  opened: () => {},
-                }),
-        )
-        return checkedVerdict(text, said)
-      } catch (error) {
-        outer.throwIfAborted()
-        noteSubscriptionQuota(p, member, binding, error)
-        failure = error
-      }
+  const signal = AbortSignal.any([outer, AbortSignal.timeout(ms)])
+  let failure: unknown = Error('No model that can read this request is connected.')
+  for (const one of bindings) {
+    const binding = one as Parameters<typeof subscriptionBindingReady>[2]
+    if (!subscriptionBindingReady(p, member, binding)) continue
+    try {
+      const { text } = await metered<{ text: string }>(
+        p,
+        { member, task, root, surface: 'authority', provider: one.provider, model: one.model },
+        () =>
+          one.provider === 'claude-code'
+            ? claudeCodeReply({ model: one.model, system, prompt, signal })
+            : accountTurn({
+                packDir: p.dir,
+                owner: member + '-' + name + '-' + randomUUID().slice(0, 8),
+                thread: root,
+                model: one.model,
+                system,
+                prompt,
+                signal,
+                deadline: performance.now() + ms,
+                answerOnly: true,
+                ephemeral: true,
+                reserve: () => signal.throwIfAborted(),
+                opened: () => {},
+              }),
+      )
+      return check(text)
+    } catch (error) {
+      outer.throwIfAborted()
+      noteSubscriptionQuota(p, member, binding, error)
+      failure = error
     }
-    throw failure
   }
+  throw failure
 }
+
+export const packReader =
+  (p: Pack, scope: DecisionScope): Read =>
+  (said, action, signal) =>
+    askPack(
+      p,
+      scope,
+      {
+        name: 'authority',
+        system: readerInstructions,
+        prompt: readerPrompt(said, action),
+        ms: readingMs,
+        check: (text) => checkedVerdict(text, said),
+      },
+      signal,
+    )

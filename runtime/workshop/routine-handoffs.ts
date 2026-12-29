@@ -29,7 +29,7 @@ function observe(w: Pack, p: Pack, now: number) {
     order by x.slot`, now - 86400000)
   for (const task of failures) {
     const origin = routineHandoffOrigin(p, task.id)
-    if (!task.receipt || !origin || !routineAllowsIssueWork(origin, task.name)) continue
+    if (!task.receipt || !origin || !routineAllowsIssueWork(origin)) continue
     let issue: string | undefined
     const peers = p.rows(`select id from active_agents a where id!=? and not exists(
       select 1 from kit_denials where member=a.id and resource='team.consult')`,task.owner)

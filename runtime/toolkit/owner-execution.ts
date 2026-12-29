@@ -1,5 +1,6 @@
 import { routineOwnerOrigin } from '../chat-routines.ts'
 import { chiefAssignmentOrigin } from '../command-center.ts'
+import { chainBriefs } from '../lead-brief.ts'
 import type { Pack } from '../store.ts'
 import { withoutHowlBackground } from '../howl-background.ts'
 import type { Row } from './contracts.ts'
@@ -8,6 +9,8 @@ import { approvedPlans, handoffChain, ownerAnswers } from './owner-chain.ts'
 export type OwnerExecution = {
   // The owner's answers and the whole plans they said yes to. They can only limit delegated work.
   answers: string[]
+  // What each lead wrote when passing the work on. It can only limit, and never permits.
+  briefs: string[]
   event: string
   instructions: string[]
   delegated: boolean
@@ -48,6 +51,7 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
     event,
     instructions,
     delegated,
+    briefs: chainBriefs(p, String(task.id)).flatMap(({ note }) => note ?? []),
     answers: chain.links.length
       ? [lead, ...chain.links.map((link) => String(link.id))].flatMap((id) => [
           ...ownerAnswers(p, id),
@@ -102,7 +106,7 @@ export function restrainsChanges(execution: OwnerExecution) {
   return (
     [withoutHowlBackground(original), ...execution.updates.map((update) => update.text), ...execution.answers].some(
       (text) => restraint.test(text.replace(stateCondition, '')),
-    ) || relayed.some((text) => relayedRestraint.test(text))
+    ) || [...relayed, ...execution.briefs].some((text) => relayedRestraint.test(text))
   )
 }
 

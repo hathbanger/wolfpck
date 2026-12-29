@@ -1,3 +1,4 @@
+import { useLiveSharingReader } from './authority/sharing.ts'
 import { finishOwnerGoalTurn,goalForTask } from './durable-goals.ts'
 import { deliverCouncilIssue,prepareCouncilOutputs } from './council-outputs.ts'
 import { deliverCouncilRequests } from './council-convene.ts'
@@ -360,6 +361,8 @@ export class Engine {
     })
   }
   async run(p: Pack, t: Row, controller: AbortController): Promise<void> {
+    // An engine given a stand-in model must not reach a live one.
+    if (this.codexAccount.turn === accountAppServerTurn) useLiveSharingReader(p)
     // The durable verdict can commit just before a crash publish/finish boundary.
     if (goalForTask(p,t.id)?.state==='done') {
       try {

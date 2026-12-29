@@ -5,13 +5,13 @@ import type { requestOwnerMerge } from '../runtime/github-watches.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { approved, readPlainly, tryMerge, verdict } from './fixtures/owner-reader.ts'
 import { tempPack } from './fixtures/pack.ts'
+import { ownerLimit } from './fixtures/sharing-reader.ts'
 
 const binding = { provider: 'ollama', model: 'fixture' } as const
 const question = 'Merge PR #26 into dev and have Proof review PR #27 and PR #28?'
 const yes = 'Yes: merge PR #26 into dev, and Proof, review PR #27 and PR #28 and post the reviews'
 const no = 'No, do not merge PR #26, and do not have Proof review PR #27'
 const url = (number: number) => 'https://github.com/org/repo/pull/' + number
-const notNamed = /Quote an exact passage from the assignment|ask the owner to name the specialist and the PR/
 
 // These answers name one pull request to merge beside others to review, so this reading looks at the clause.
 const answerReading: Parameters<typeof readPlainly>[1] = (said, action) => {
@@ -70,7 +70,8 @@ function fixture(t: TestContext, reply?: string, ask = question) {
     invoke(p, work.principal(), 'team.consult', { member, focus: 'review', topic: yes, ...extra })
   const handed = () =>
     p.rows('select a.name,t.input from tasks t join active_agents a on a.id=t.owner where t.parent=?', work.id)
-  return { p, thread, start, work, merge, merges, consult, handed }
+  const mayPost = () => p.rows('select 1 from consultation_pr_reviews').length > 0
+  return { p, thread, start, work, merge, merges, consult, handed, mayPost }
 }
 
 const lookup = (base: string) =>
@@ -122,6 +123,7 @@ test('an answer hands the named review to the named teammate only', async (t) =>
       ['Proof'],
     )
     assert.ok(f.handed()[0].input.includes(url(number)))
+    assert.ok(f.mayPost())
   }
   const quoted = fixture(t, yes)
   const sent = await quoted.consult('Proof', {})
@@ -133,10 +135,9 @@ test('an answer hands the named review to the named teammate only', async (t) =>
     ['Warden', {}],
   ] as const) {
     const f = fixture(t, yes)
-    const refused = await f.consult(member, extra)
-    assert.equal(refused.outcome, 'denied', member + JSON.stringify(extra))
-    assert.match(refused.summary, notNamed)
-    assert.equal(f.handed().length, 0)
+    const shared = await f.consult(member, extra)
+    assert.equal(shared.outcome, 'ok', member + JSON.stringify(extra))
+    assert.equal(f.mayPost(), false, 'nobody else may post a review')
   }
 })
 
@@ -158,13 +159,15 @@ test('an answer with one review per teammate reaches each of them with its own P
     assert.ok(handed.input.includes(url(own)))
     assert.ok(!handed.input.includes(url(other)))
     // Asking for a review is not asking for it to be posted on GitHub.
-    const post = await fixture(t, answer).consult(member, { topic: answer, reviewTarget: url(own) })
-    assert.equal(post.outcome, 'denied')
+    const unposted = fixture(t, answer)
+    await unposted.consult(member, { topic: answer, reviewTarget: url(own) })
+    assert.equal(unposted.mayPost(), false)
   }
 })
 
 test('part of a refusal cannot be quoted as an assignment', async (t) => {
   const f = fixture(t, 'Merge PR #26 now. Proof, do not review PR #27')
+  ownerLimit(f.p, 'Proof, do not review PR #27')
   const refused = await f.consult('Proof', { topic: 'review PR #27' })
   assert.equal(refused.outcome, 'denied', JSON.stringify(refused))
   assert.equal(f.handed().length, 0)
@@ -176,13 +179,18 @@ test('a declined, withdrawn, conditional or agent-written approval grants nothin
   const withdrawn = fixture(t, yes)
   withdrawn.start('Stop. Do not merge or review anything.')
   const cases = [agent, withdrawn, fixture(t, no), fixture(t, yes + ' once I approve')]
+  const limits = ['', 'Do not merge or review anything.', 'do not have Proof review', 'once I approve']
   for (const [index, f] of cases.entries()) {
+    ownerLimit(f.p, limits[index])
     for (const extra of [{ reviewTarget: url(27) }, {}]) {
-      const refused = await f.consult('Proof', extra)
-      assert.equal(refused.outcome, 'denied', index + JSON.stringify(extra))
-      assert.match(refused.summary, notNamed)
+      const sent = await f.consult('Proof', extra)
+      if (f !== agent) assert.equal(sent.outcome, 'denied', index + JSON.stringify(extra))
+      assert.equal(f.mayPost(), false)
     }
-    assert.equal(f.handed().length, 0)
+    // Words an agent put in the owner's mouth travel as the lead's own.
+    assert.equal(f.handed().length > 0, f === agent)
+    for (const { input } of f.handed()) assert.ok(!input.includes(yes))
+    f.p.run("update tasks set state='running' where id=?", f.work.id)
     assert.equal(await f.merge(26, 'dev'), undefined, 'merge ' + index)
   }
 })

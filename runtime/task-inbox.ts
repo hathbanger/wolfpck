@@ -1,3 +1,4 @@
+import { leadWording } from './lead-brief.ts'
 import { storedWorkspace } from './pack-config.ts'
 import type { Pack } from './store.ts'
 import { scrub, type Row } from './toolkit/contracts.ts'
@@ -168,11 +169,12 @@ function route(p: Pack, task: Row, rows: ReturnType<typeof routeRows>, facts = r
   const ownedRepositories = new Set(String(ownership).toLowerCase().match(/[\w.-]+\/[\w.-]+/g))
   const delivered = new Map((facts.delivered.get(task.id) ?? []).map(row => [row.event,row]))
 
-  const ownRefs = references(task.input)
+  const assignment = task.input + '\n' + leadWording(p, task.id)
+  const ownRefs = references(assignment)
   const canInherit = !ownRefs.length && !targets.length
   const parentRefs = canInherit ? references(parent) : []
-  const ownPaths = canInherit ? pathsNamed(task.input) : new Set<string>()
-  const canMatchOwner = canInherit && !parentRefs.length && /\b(?:PR|pull requests?|review|CI|checks?)\b/i.test(task.input)
+  const ownPaths = canInherit ? pathsNamed(assignment) : new Set<string>()
+  const canMatchOwner = canInherit && !parentRefs.length && /\b(?:PR|pull requests?|review|CI|checks?)\b/i.test(assignment)
   const ownedPaths = canMatchOwner ? pathsNamed(ownership) : new Set<string>()
 
   const candidates = new Set<Route>()

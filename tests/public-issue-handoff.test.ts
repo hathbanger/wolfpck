@@ -7,7 +7,6 @@ import { test, type TestContext } from 'node:test'
 import { Pack } from '../runtime/store.ts'
 import { answerPublicIssue, publicIssueHandoffAllowed } from '../runtime/public-issue-handoff.ts'
 import { workBrief } from '../runtime/work-handoffs.ts'
-import { consultationBrief } from '../runtime/goal-consultation.ts'
 import { sessionAllows } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal } from '../runtime/toolkit/host.ts'
 
@@ -45,7 +44,6 @@ function fixture(t: TestContext, text = privateText) {
 
 test('one owner card hands off public-only engineering and QA through the same Alpha/root, with receiving receipts after restart', async t => {
   const f = fixture(t)
-  assert.equal(consultationBrief(privateText, 'Alpha'), undefined, 'ordinary private consultation must stay unavailable')
   f.p.run("insert into kit_exposure values(?,?,?,0)", f.lead, f.alpha.id, 'CANARY_PRIVATE_SOURCE')
   const [submitted, raced] = await Promise.all([
     answerPublicIssue(f.p, f.card, f.version, command, provider),

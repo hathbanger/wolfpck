@@ -20,7 +20,7 @@ function signal(tool: string | null, reason: unknown): Signal {
     return 'access_check'
   if (
     (kind === 'permission' || kind === 'context') &&
-    ((tool === 'team.consult' && detail.startsWith('Quote an exact passage from the assignment')) ||
+    ((tool === 'team.consult' && detail.startsWith('Use an offered chat reply ID for replyId.')) ||
       (tool?.startsWith('github.') &&
         (detail.startsWith('Choose a regular project source, test, or documentation path.') ||
           detail === 'Use the exact pull request assigned to this watch.')))

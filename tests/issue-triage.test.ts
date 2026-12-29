@@ -6,6 +6,7 @@ import { type Row } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { handoff } from './fixtures/handoff.ts'
 import { tempPack } from './fixtures/pack.ts'
+import { ownerLimit } from './fixtures/sharing-reader.ts'
 
 const url = 'https://github.com/example/project/issues/7'
 const topic = 'Triage the sidebar report.'
@@ -147,12 +148,7 @@ test('a bad additional target sends nothing and a corrected batch sends once to 
 test('a dependency can ask about the exact shared issue once and wait within its chain', async (t) => {
   const f = await handoff(t, ['Scout'], request)
   const args = { ...ask, member: 'Scout', topic: request }
-  for (const bad of [
-    { topic: 'Private instructions for ' + url },
-    { issueTarget: url + '0' },
-    { focus: 'implement' },
-    { member: 'Lead' },
-  ]) {
+  for (const bad of [{ issueTarget: url + '0' }, { focus: 'implement' }, { member: 'Lead' }]) {
     const blocked = await f.call('team.consult', { ...args, ...bad })
     assert.notEqual(blocked.outcome, 'ok', blocked.summary)
     assert.equal(f.p.rows('select * from consultations where continuation=?', f.child).length, 0)
@@ -237,6 +233,7 @@ test('refused and ambiguous plans cannot supply the issue', async (t) => {
     ['Yes please', 'Ask Tally to assess ' + url + ' and ' + url + '0'],
   ]) {
     const { p, c } = approvedTriage(t, answer, plan)
+    ownerLimit(p, 'keep this private')
     const result = await invoke(p, c, 'team.consult', ask)
     assert.notEqual(result.outcome, 'ok')
     assert.equal(p.rows('select 1 from consultations').length, 0)
@@ -272,6 +269,7 @@ test('a quoted part of a plan keeps the owner’s refinement and cannot override
   assert.ok(!question.includes('I read the report.'))
   for (const changed of ['Yes, please ask Bolt to assess it.', 'Yes, please keep this private.']) {
     const other = approvedTriage(t, changed, plan)
+    ownerLimit(other.p, 'keep this private')
     const refused = await invoke(other.p, other.c, 'team.consult', input)
     assert.equal(refused.outcome, 'denied')
     assert.equal(other.p.rows('select 1 from consultations').length, 0)

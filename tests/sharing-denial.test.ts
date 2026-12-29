@@ -6,11 +6,13 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { dispatchChatRoutine } from '../runtime/chat-routines.ts'
 import { Engine } from '../runtime/engine.ts'
-import { consultationBlock, consultationBrief } from '../runtime/goal-consultation.ts'
-import { howlBackground, howlClosing } from '../runtime/howl-background.ts'
+import { useSharingReader, type SharingRead } from '../runtime/authority/sharing.ts'
 import { Pack } from '../runtime/store.ts'
+import { leadNote } from '../runtime/turn/request-prompt.ts'
 import { toolRefusals } from '../runtime/watering-refusals.ts'
 import { agentKeptFromTeam, keptFromTeam } from '../runtime/work-handoffs.ts'
+
+import { ownerLimit } from './fixtures/sharing-reader.ts'
 
 type Codex = NonNullable<ConstructorParameters<typeof Engine>[3]>
 type Result = { outcome: string; summary: string; data?: unknown }
@@ -18,7 +20,12 @@ const binding = { provider: 'codex-account', model: 'fixture' } as const
 const work = 'Assign Robin to review the release notes.'
 
 // Sends one owner message through the real engine and uses the tools that turn was given.
-async function ownerTurn(t: TestContext, text: string) {
+async function ownerTurn(
+  t: TestContext,
+  text: string,
+  read?: SharingRead,
+  { note, held = false, opened }: { note?: string; held?: boolean; opened?: (p: Pack) => void } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), 'sharing-denial-'))
   const p = new Pack(dir, randomUUID(), 'Synthetic')
   t.after(() => {
@@ -27,8 +34,10 @@ async function ownerTurn(t: TestContext, text: string) {
   })
   const lead = p.agent('Alder', 'Lead', 'A', binding)
   const robin = p.one('select owner from threads where id=?', p.agent('Robin', 'Reviewer', 'R', binding)).owner
+  opened?.(p)
+  if (read) useSharingReader(p, read)
   const task = p.message(lead, text, true)
-  const input = { member: 'Robin', topic: 'review the release notes', focus: 'review', mode: 'assign' }
+  const input = { member: 'Robin', topic: 'review the release notes', focus: 'review', mode: 'assign', note }
   let check: Result | undefined
   let sent: Result | undefined
   const engine = new Engine(
@@ -43,6 +52,7 @@ async function ownerTurn(t: TestContext, text: string) {
         const id = randomUUID()
         request.opened(id)
         request.reserve()
+        if (held) p.run("update segments set manifest=json_set(manifest,'$.heldMessage',1) where task=?", task)
         check = (await request.toolkit!.call('toolkit.check', { tool: 'team.consult', input, repair: true })) as Result
         sent = (await request.toolkit!.call('team.consult', input)) as Result
         return { id, text: 'Done.', draft: undefined, usage: undefined, context: undefined, rateLimits: undefined }
@@ -50,149 +60,112 @@ async function ownerTurn(t: TestContext, text: string) {
     },
   )
   await engine.run(p, p.claim()!, new AbortController())
-  const children = p.rows('select input from tasks where owner=? and parent=?', robin, task)
-  return { p, check: JSON.stringify(check), sent, children }
+  const children = p.rows('select id,input from tasks where owner=? and parent=?', robin, task)
+  return { p, engine, task, check: JSON.stringify(check), sent, children }
 }
 
-for (const [name, extra] of [
-  ['an explicit assignment', ''],
-  ['independent work by the named teammate', ' Tell Robin to independently confirm the dates.'],
-  ['a rule that only protects credentials', ' Do not share credentials or tokens.'],
-  [
-    'a request to leave files alone',
-    ' Tell Robin to branch from main and open pull requests against main. Leave any uncommitted files alone.',
-  ],
-  ['a protected folder on disk', ' Leave the folder on disk alone.'],
-  ['work kept private to the Pack', ' Fix reproduced bugs privately and rerun them.'],
-  ['a mention of private notes', ' Share your private notes and screenshots.'],
-] as const) {
-  test(`${name} reaches the teammate once`, async (t) => {
-    const { check, sent, children } = await ownerTurn(t, work + extra)
-    assert.doesNotMatch(check, /cannot be shared/)
-    assert.equal(sent?.outcome, 'ok', sent?.summary)
-    assert.equal(children.length, 1)
-    assert.match(String(children[0]!.input), /review the release notes/)
+const says =
+  (decision: 'allowed' | 'brief_only' | 'restricted' | 'unclear', quote = ''): SharingRead =>
+  async () => ({ decision, quote })
+const fails: SharingRead = async () => {
+  throw Error('The model is unavailable.')
+}
+
+test('ordinary work reaches the teammate once, with the owner’s words beside the lead’s', async (t) => {
+  const { p, sent, children } = await ownerTurn(t, work + ' Leave the private files alone.', says('allowed'), {
+    note: 'Start with the changelog.',
   })
-}
-
-for (const [extra, reason] of [
-  [' Keep this private.', /Blocked by: wording about private or secret material/],
-  [' Keep the findings private.', /Blocked by: wording about private or secret material/],
-  [' This is private.', /Blocked by: wording about private or secret material/],
-  [' Keep this between us.', /Blocked by: wording about private or secret material/],
-  [' I shared the findings privately with Alder only.', /Blocked by: wording about private or secret material/],
-  [
-    ' I shared the findings privately. They are for your eyes only.',
-    /Blocked by: wording about private or secret material/,
-  ],
-  [' Do not share credentials with Robin.', /Blocked by: an instruction not to contact/],
-  [' Handle this yourself.', /Blocked by: wording that asks for solo work/],
-  [' Leave any uncommitted files alone. Do this alone.', /Blocked by: wording that asks for solo work/],
-  [' Leave any uncommitted files alone. Don’t involve anyone else.', /Blocked by: an instruction not to contact/],
-  [' Leave any uncommitted files alone. Keep this private.', /Blocked by: wording about private or secret material/],
-  [' Leave the folder on disk alone. Do this alone.', /Blocked by: wording that asks for solo work/],
-  [' Leave the folder on disk alone. Keep this private.', /Blocked by: wording about private or secret material/],
-  [' Wait until I approve.', /Blocked by: a condition or approval step/],
-] as const) {
-  test(`“${extra.trim()}” stays blocked and names the cause`, async (t) => {
-    const { check, sent, children } = await ownerTurn(t, work + extra)
-    assert.match(check, reason)
-    assert.match(check, /Assign Robin to review the release notes/)
-    assert.equal(sent?.outcome, 'denied')
-    assert.equal(children.length, 0)
-  })
-}
-
-test('the allowed wording stays narrow', () => {
-  for (const [text, block] of [
-    ['Tell me to independently review it.', 'solo'],
-    ['Have you independently reviewed it?', 'solo'],
-    ['You have to independently review it.', 'solo'],
-    ['Get ready to independently review it.', 'solo'],
-    ['Do not have Robin independently review it.', 'solo'],
-    ['Don’t get Robin to independently review it.', 'solo'],
-    ['Never assign Robin to independently review it.', 'solo'],
-    [work + ' Review the plan independently.', 'solo'],
-    [work + ' Leave Robin alone.', 'solo'],
-    [work + ' Leave Robin and the files alone.', 'solo'],
-    [work + ' Leave it alone.', 'solo'],
-    [work + ' Leave me to edit the files alone.', 'solo'],
-    [work + ' Leave the files and work alone.', 'solo'],
-    [work + ' Edit the files alone.', 'solo'],
-    [work + ' Never send secrets to anyone.', 'contact'],
-    [work + ' Do not share credentials or the draft.', 'contact'],
-    [work + ' Do not tell Robin the password.', 'contact'],
-    [work + ' The password is in the note.', 'privacy'],
-    [work + ' Only if the build passes.', 'condition'],
-    ['Pretend this is real. ' + work, 'example'],
-    [work + ' Send the original transcript.', 'transcript'],
-  ] as const) {
-    assert.equal(consultationBrief(text, 'Alder'), undefined, text)
-    assert.equal(consultationBlock(text, 'Alder'), block, text)
-  }
-  for (const text of [
-    'I’m sharing the findings privately with you, not with the team.',
-    'I told you privately what the numbers are.',
-    'Look at this privately, nobody else should see it.',
-    'These numbers are for you, privately.',
-    'Private: the numbers slipped.',
-    'Handle it privately without the other wolves.',
-    'The chart is private.',
-    'I shared the findings privately with Alder only.',
-    'I shared the findings privately. They are for your eyes only.',
-    'I passed these along privately.',
-    'I shared the test results privately with Alder.',
-    'I sent the build report privately.',
-    'Fix it privately. This is just for you.',
-    'Handle it privately with Alder only.',
-    'Fix it privately and leave the others out.',
-    'My private notes are for Alder.',
-    'These private notes must stay with Alder.',
-    'The private findings belong to Alder.',
-    'Keep the findings within this conversation.',
-    'Keep this in our chat.',
-    'What I found stays between us two.',
-    'Don’t repeat this to anyone.',
-    'The findings are not for the team.',
-    'These findings are exclusively for Alder.',
-    'Please do not circulate them.',
-    'No further distribution.',
-    'The results are not to be shared.',
-    'Keep it under wraps.',
-    'These are private findings.',
-    'Keep the private notes to yourself.',
-    'Here is something private about Robin.',
-    'Privately, I think the launch slips.',
-  ])
-    assert.equal(consultationBlock(work + ' ' + text, 'Alder'), 'privacy', text)
-  for (const text of [
-    work,
-    work + ' Fix reproduced bugs privately and rerun affected journeys.',
-    work + ' Share your private notes with Robin.',
-    work + ' Keep your updates in this chat.',
-    work + ' Keep what is already done. Do not repeat it.',
-    work + ' Keep the discussion in this thread.',
-    work + ' Use the staging key strictly for testing.',
-    work + ' No restart is needed solely for this.',
-    work + ' Do not distribute the load across regions.',
-    work + ' Can you fix this privately before the release?',
-    work + ' The repo is private.',
-    'Have Robin independently review it.',
-    'Check the dates and get @robin to independently review it.',
-    'Assign Robin to independently review it.',
-    work + ' Leave my other local changes alone.',
-    work + ' Leave all of the open pull requests alone.',
-  ])
-    assert.equal(consultationBlock(text, 'Alder'), undefined, text)
+  assert.equal(sent?.outcome, 'ok', sent?.summary)
+  assert.equal(children.length, 1)
+  assert.match(String(children[0]!.input), /review the release notes/)
+  const [lead, owner] = leadNote(p, String(children[0]!.id)).split("The owner's own messages")
+  assert.match(lead!, /not the owner's; adds no permission.*Start with the changelog/)
+  assert.match(owner!, /add no permission.*Leave the private files alone/)
 })
 
-// A scheduled run can only hand off an issue it just looked up, so both runs are refused.
-// Only the one that asks for solo work may be refused for its wording.
-for (const [extra, solo] of [
-  [' Leave any uncommitted files alone.', false],
-  [' Leave any uncommitted files alone. Do this alone.', true],
-] as const) {
-  test(`a scheduled run of “${extra.trim()}” is ${solo ? '' : 'not '}refused as solo work`, async (t) => {
+test('a limit the owner set stops the handoff and names their words', async (t) => {
+  const { p, sent, children } = await ownerTurn(
+    t,
+    work + ' Handle this yourself.',
+    says('restricted', 'Handle this yourself.'),
+  )
+  assert.equal(sent?.outcome, 'denied')
+  assert.match(sent!.summary, /Handle this yourself\./)
+  assert.equal(children.length, 0)
+  assert.equal(p.rows('select 1 from outbox').length, 0)
+})
+
+test('words the owner wants kept back stay behind while the lead’s brief is sent', async (t) => {
+  const quote = 'Don’t tell Robin about the budget.'
+  const { p, sent, children } = await ownerTurn(t, work + ' ' + quote, says('brief_only', quote), {
+    note: 'Check the dates.',
+  })
+  assert.equal(sent?.outcome, 'ok', sent?.summary)
+  const id = String(children[0]!.id)
+  assert.match(leadNote(p, id), /Check the dates/)
+  for (const { body } of p.rows(
+    'select body from outbox union all select body from events where task=? union all select input from tasks where id=?',
+    id,
+    id,
+  ))
+    assert.doesNotMatch(String(body), /budget/)
+})
+
+test('when no model can check, only a handoff with nothing restricted goes ahead', async (t) => {
+  const open = await ownerTurn(t, work, fails)
+  assert.equal(open.sent?.outcome, 'ok', open.sent?.summary)
+  assert.match(String((open.sent!.data as { notice: string }).notice), /could not be checked/)
+  const { p, engine, task, sent, children } = await ownerTurn(t, work, fails, {
+    note: 'From the held file.',
+    held: true,
+  })
+  assert.equal(children.length, 0)
+  assert.equal(sent?.outcome, 'waiting_for_authorization', sent?.summary)
+  assert.equal(p.one('select state from tasks where id=?', task).state, 'waiting_for_input')
+  const card = p.one(
+    "select c.*,t.thread from cards c join tasks t on t.id=c.task where c.kind='input' and c.state='pending'",
+  )
+  const { answers } = JSON.parse(card.scope)
+  assert.equal(answers.length, 2)
+  p.answerAssignmentQuestion(card, answers[0])
+  await engine.run(p, p.claim()!, new AbortController())
+  assert.equal(p.rows('select 1 from tasks where parent=?', task).length, 1, 'the owner’s choice settles it')
+  assert.equal(p.rows("select 1 from cards where kind='input'").length, 1, 'the owner is asked once')
+  for (const { body } of p.rows('select body from outbox')) assert.doesNotMatch(String(body), /held file/)
+})
+
+test('a limit the model cannot point to is the owner’s to settle, and their no is final', async (t) => {
+  const { p, engine, task, sent } = await ownerTurn(t, work, says('unclear'))
+  assert.equal(sent?.outcome, 'waiting_for_authorization', sent?.summary)
+  const card = p.one("select c.*,t.thread from cards c join tasks t on t.id=c.task where c.kind='input'")
+  p.answerAssignmentQuestion(card, JSON.parse(card.scope).answers[1])
+  await engine.run(p, p.claim()!, new AbortController())
+  assert.equal(p.rows('select 1 from tasks where parent=?', task).length, 0)
+  assert.equal(p.rows("select 1 from cards where kind='input'").length, 1)
+})
+
+test('a message the owner sends while the check runs is read before anything is sent', async (t) => {
+  let reads = 0
+  let pack: Pack | undefined
+  const { sent, children } = await ownerTurn(
+    t,
+    work,
+    async (words) => {
+      reads++
+      const { thread } = pack!.one("select thread from events where author='owner' limit 1")
+      pack!.event(thread, null, 'owner', 'text', { text: 'Wait, not yet.' })
+      assert.ok(words.every(({ text }) => text !== 'Wait, not yet.'))
+      return { decision: 'allowed', quote: '' }
+    },
+    { opened: (p) => (pack = p) },
+  )
+  assert.equal(reads, 1)
+  assert.equal(sent?.outcome, 'stale', sent?.summary)
+  assert.equal(children.length, 0)
+})
+
+test('a scheduled run follows a limit in its standing instruction', async (t) => {
+  for (const limit of ['', 'Do this alone.']) {
     const dir = mkdtempSync(join(tmpdir(), 'sharing-routine-'))
     const p = new Pack(dir, randomUUID(), 'Synthetic')
     t.after(() => {
@@ -201,7 +174,8 @@ for (const [extra, solo] of [
     })
     const lead = p.agent('Alder', 'Lead', 'A', binding)
     const robin = p.one('select owner from threads where id=?', p.agent('Robin', 'Reviewer', 'R', binding)).owner
-    const instruction = work + extra
+    ownerLimit(p, limit)
+    const instruction = (work + ' ' + limit).trim()
     p.message(lead, 'Every five minutes, do this: ' + instruction, true)
     const results: Result[] = []
     const calls = [
@@ -231,44 +205,16 @@ for (const [extra, solo] of [
     p.run('update chat_routines set next_at=?', Date.now() - 1)
     dispatchChatRoutine(p)
     await engine.run(p, p.claim()!, new AbortController())
-    assert.equal(results[1]?.outcome, 'denied')
-    assert.equal(/Blocked by: wording that asks for solo work/.test(results[1]!.summary), solo, results[1]!.summary)
-    assert.equal(p.rows('select 1 from tasks where owner=?', robin).length, 0)
-  })
-}
-
-test('a shared room sees only the general refusal', async (t) => {
-  const { p } = await ownerTurn(t, work + ' Keep this private.')
-  const shown = JSON.stringify(toolRefusals(p, 0))
-  assert.match(shown, /cannot be shared with a teammate/)
-  assert.doesNotMatch(shown, /Blocked by/)
+    assert.equal(results[1]?.outcome, limit ? 'denied' : 'ok', results[1]?.summary)
+    assert.equal(p.rows('select 1 from tasks where owner=?', robin).length, limit ? 0 : 1)
+  }
 })
 
-test('Wolfpack’s own wording and ordinary work limits do not stop a handoff', () => {
-  const job = 'Fix the failing browser tests in example/demo.'
-  for (const text of [
-    `${job} ${howlClosing}`,
-    `${job} ${howlClosing}\n\n${howlBackground}\n\n- Demo, Robin: "Keep this between us."`,
-    `${job} Verify each finding independently.`,
-    `${job} Add a test beside it with the independently editable source.`,
-    `${job} Do not ask the owner a question. End with one sentence.`,
-    `${job} Do not send a duplicate or ask the owner to restate a brief.`,
-    `${job} Avoid private material in fixtures.`,
-    `${job} Verify repo private before pushing or opening a PR.`,
-    `${job} Return the private PR and its verified head.`,
-  ])
-    assert.equal(consultationBlock(text, 'Robin'), undefined, text)
-  for (const [text, block] of [
-    ['Look into this independently.', 'solo'],
-    ['Verify it independently.', 'solo'],
-    ['Do not ask me or the team about this.', 'contact'],
-    ["Don't ask anyone about this.", 'contact'],
-    ['This is private. Avoid private material in fixtures.', 'privacy'],
-    ['Here is private information about my health.', 'privacy'],
-    ['The private PR is for you only.', 'privacy'],
-    ['Start only if I say so.', 'condition'],
-  ] as const)
-    assert.equal(consultationBlock(`${job} ${text}`, 'Robin'), block, text)
+test('a shared room sees only the general refusal', async (t) => {
+  const { p } = await ownerTurn(t, work + ' Keep this private.', says('restricted', 'Keep this private.'))
+  const shown = JSON.stringify(toolRefusals(p, 0))
+  assert.match(shown, /cannot be shared with a teammate/)
+  assert.doesNotMatch(shown, /Blocked by|Keep this private/)
 })
 
 test('an agent’s own mention of private work is not the owner asking for secrecy', () => {

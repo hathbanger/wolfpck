@@ -1,4 +1,5 @@
 import { withoutHowlBackground } from '../howl-background.ts'
+import { chainBriefs, heldToReading } from '../lead-brief.ts'
 import { requestedReadOnlyScope } from '../read-only.ts'
 import type { Pack } from '../store.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
@@ -45,7 +46,7 @@ function handoffAbove(p: Pack, task: Row) {
   // A lead resumes in a new task after a teammate replies. It is still the same request.
   const resumed = p.rows(
     `select lead.* from consultations c join tasks child on child.id=c.child join tasks lead on lead.id=child.parent
-      where c.continuation=? and lead.owner=? and lead.root=?`,
+      where c.continuation=? and lead.id!=c.continuation and lead.owner=? and lead.root=?`,
     task.id,
     task.owner,
     task.root,
@@ -205,7 +206,7 @@ export function ownerRequest(
     opened: !!opening,
     answered: added.some((row) => row.card),
     lead: current,
-    readOnly: steps.some((step) => requestedReadOnlyScope(step.text)),
+    readOnly: heldToReading(chainBriefs(p, String(task.id))) || steps.some((step) => requestedReadOnlyScope(step.text)),
     said,
   }
 }

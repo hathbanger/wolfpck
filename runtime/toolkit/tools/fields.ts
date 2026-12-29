@@ -108,7 +108,7 @@ export const teammateMember = z.string().trim().min(1).max(160).describe('Eligib
 export const specialist = z.strictObject({
   member: teammateMember,
   background: z.boolean().optional().describe('Work independently and report back.'),
-  topic: z.string().trim().min(2).max(8000).optional().describe('Exact request or brief words.'),
+  topic: z.string().trim().min(2).max(8000).optional().describe('What you need, in your words or the owner’s.'),
   useOwnerRequest: z.literal(true).optional().describe('Whole personal chat request. Omit topic.'),
   focus: z.enum(['recommendation', 'constraint', 'fact', 'review', 'implement', 'revision', 'plan', 'closeout']),
   replyId: z.uuid().optional().describe('Attach an offered reply or handoff result by ID.'),
@@ -148,6 +148,7 @@ export const specialist = z.strictObject({
       'Use light (faster, low effort) for lookups, status, summaries, triage, formatting and short drafts. Use standard for code, reviews, debugging, design and careful judgment. Defaults to light for fact, constraint and closeout if available.',
     ),
   note: z.string().trim().min(1).max(2000).optional(),
+  lookOnly: z.boolean().optional().describe('True: read and report, change nothing. Also holds for anyone they ask.'),
   success: z
     .string()
     .trim()

@@ -210,7 +210,6 @@ test('the backlog keeps building while a different base and a native GitHub depe
   const c=agentPrincipal(p,worker,run,[{id:member(tally),name:'Tally'},{id:member(scout),name:'Scout'}])
   const request={member:'Tally',topic:link(201),focus:'fact'}
   assert.equal((await invoke(p,c,'team.consult',{...request,member:'Scout'})).outcome,'denied')
-  assert.equal((await invoke(p,c,'team.consult',{...request,topic:link(200)})).outcome,'denied')
   const sent=await invoke(p,c,'team.consult',request)
   assert.equal(sent.outcome,'ok',sent.summary)
   const child=(sent.data as {child:string}).child
@@ -1051,29 +1050,25 @@ test('a build asks its backlog lead once with its assigned issue and read-only s
   const question = { member: 'Tally', focus: 'constraint', issueTarget: assigned.url }
   const badFields = await invoke(p, principal, 'team.consult', { ...question, focus: 'approval' })
   assert.match(badFields.summary, /input \(focus accepts .*constraint.*retry with the backlog lead/)
-  const foreignIssue = await invoke(p, principal, 'team.consult', { ...question, issueTarget: issue(140).url })
-  assert.equal(foreignIssue.outcome, 'denied')
-  assert.match(foreignIssue.summary, /issueTarget must match the assigned issue/)
   const wrongLead = await invoke(p, principal, 'team.consult', { ...question, member: 'Scout' })
   assert.equal(wrongLead.outcome, 'denied')
   assert.match(wrongLead.summary, /Use member=Tally/)
-  const background = await invoke(p, principal, 'team.consult', { ...question, mode: 'assign' })
-  assert.equal(background.outcome, 'denied')
-  assert.match(background.summary, /ask its lead one question and wait/)
-  const extra = await invoke(p, principal, 'team.consult', { ...question, replyId: randomUUID() })
-  assert.match(extra.summary, /backlog already supplies the context/)
   assert.deepEqual(p.rows(`select a.outcome,r.reason from kit_activity a left join dexter_handoff_reasons r on r.invocation=a.id
     where a.tool='team.consult' and a.outcome='denied' order by a.at`).map(r => r.reason ?? 'unclassified'),
-    ['request-context', 'request-context', 'request-context', 'request-context'])
+    ['request-context'])
   assert.equal(p.rows('select 1 from consultations where continuation=?', worker.id).length, 0)
 
-  const result = await invoke(p, principal, 'team.consult', { ...question, success: 'Include acceptance evidence.' })
+  // A build has one lead and one issue, so everything else on the call becomes part of the lead's note.
+  const result = await invoke(p, principal, 'team.consult', { ...question, issueTarget: issue(140).url, mode: 'assign',
+    replyId: randomUUID(), success: 'Include acceptance evidence.' })
   assert.equal(result.outcome, 'ok', result.summary)
   const child = p.one(`select t.owner,t.input,s.read_only from tasks t
     join consultation_steps s on s.child=t.id where t.parent=?`, worker.id)
   assert.equal(child.owner, lead)
   assert.equal(child.read_only, 1)
   assert.match(child.input, /issues\/139 for the main base/)
+  assert.doesNotMatch(child.input, /issues\/140|acceptance evidence/)
+  assert.match(String((result.data as { notice?: string }).notice), /Left out: (?=.*mode)(?=.*replyId)/)
   assert.equal(p.one('select state from tasks where id=?', worker.id).state, 'waiting_for_teammate')
   assert.equal(p.rows('select 1 from cards where task=?', worker.id).length, 0)
   assert.notEqual((await invoke(p, principal, 'team.consult', question)).outcome, 'ok')

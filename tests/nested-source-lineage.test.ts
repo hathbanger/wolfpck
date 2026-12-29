@@ -1,3 +1,4 @@
+import { ownerLimit } from './fixtures/sharing-reader.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -100,9 +101,11 @@ test('receiving prompts and the recipient epoch enforce the original nested data
   assert.equal(consultationReplies(p,lead.task.id,[reply],[anvil.id,ridge.id]).length,0)
   assert.equal(consultationReplies(p,lead.task.id,[reply],[anvil.id,slate.id]).length,1)
   const handoff = {mode:'assign',topic:objective,focus:'review',replyId:reply}
-  const denied = await invoke(p,lead.c,'team.consult',{...handoff,member:'Ridge'})
-  assert.equal(denied.outcome,'denied')
-  assert.equal(p.one('select count(*) n from tasks where parent=?',lead.task.id).n,0)
+  ownerLimit(p)
+  const without = await invoke(p,lead.c,'team.consult',{...handoff,member:'Ridge'})
+  assert.equal(without.outcome,'ok',without.summary)
+  assert.match(String((without.data as Row).notice),/was left out: Ridge may not receive it/)
+  assert.doesNotMatch(handoffPrompt(workBrief(p,(without.data as Row).child)!),/Synthetic inbound marker 832/)
   const allowed = await invoke(p,lead.c,'team.consult',{...handoff,member:'Slate'})
   assert.equal(allowed.outcome,'ok',allowed.summary)
   const recipient = (allowed.data as Row).child

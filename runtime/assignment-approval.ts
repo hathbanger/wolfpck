@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { storedWorkspace } from './pack-config.ts'
+import type { Sharing } from './authority/sharing.ts'
 import { consultTeammate, type prepareConsultation } from './goal-consultation.ts'
 import type { Pack } from './store.ts'
 import { KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
@@ -16,16 +17,17 @@ function scope(p: Pack, c: Principal, plan: Plan, args: Row) {
   const revision = p.one('select revision from kit_settings').revision
   const fingerprint = createHash('sha256').update(JSON.stringify([
     c.member, request.member, request.question, request.criteria, request.readOnly,
-    args.focus, args.tier ?? null, args.openingReply ?? null, homebase, revision,
+    args.focus, args.tier ?? null, args.openingReply ?? null, homebase, revision, ...(request.note ? [request.note] : []),
   ])).digest('hex')
-  const details = { fingerprint, member: request.member, question: request.question, criteria: request.criteria, homebase, revision }
+  const details = { fingerprint, member: request.member,
+    question: request.question + (request.note ? '\n\nThe lead’s wording: ' + request.note : ''), criteria: request.criteria, homebase, revision }
   const shown = JSON.stringify({ details, args })
   if (scrub(shown) !== shown)
     throw new KitError('denied', 'Remove sensitive text from the assignment before requesting approval.')
   return details
 }
 
-export function stageAssignmentApproval(p: Pack, c: Principal, plan: Plan, args: Row, id: string) {
+export function stageAssignmentApproval(p: Pack, c: Principal, plan: Plan, args: Row, id: string, sharing?: Sharing) {
   const details = scope(p, c, plan, args)
   if (plan.requests[0].prior) return { state: 'existing' as const, details }
   if (p.rows('select 1 from assignment_approval_rules where fingerprint=?', details.fingerprint).length)
@@ -33,7 +35,7 @@ export function stageAssignmentApproval(p: Pack, c: Principal, plan: Plan, args:
   p.tx(() => {
     c.guard()
     p.run("insert into operations values(?,?,'team.assignment',?,'pending')", id, plan.task.id, JSON.stringify({
-      ...details, args, run: c.run, expires: Date.now() + approvalLifetime,
+      ...details, args, sharing, run: c.run, expires: Date.now() + approvalLifetime,
     }))
     p.event(plan.task.thread, plan.task.id, c.member, 'approval', { id })
     p.finish(plan.task, 'waiting_for_approval')
@@ -70,7 +72,7 @@ export function decideAssignmentApproval(p: Pack, op: Row, decision: 'once' | 'a
     return
   }
   const c = principal(task, saved.run, saved.member)
-  consultTeammate(p, c, saved.args, op.id, { approval: {
+  consultTeammate(p, c, saved.args, op.id, { sharing: saved.sharing, approval: {
     begin() {
       p.one("select id from operations where id=? and state='pending' and kind='team.assignment'", op.id)
       p.one('select id from segments where id=? and task=? and not exists(select 1 from segments newer where newer.task=segments.task and newer.rowid>segments.rowid)', saved.run, task.id)

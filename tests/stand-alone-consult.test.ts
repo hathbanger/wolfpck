@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
-import { consultationBrief } from '../runtime/goal-consultation.ts'
+import { ownerLimit } from './fixtures/sharing-reader.ts'
 
 const request = 'For this stand-alone exercise, ask Bob about port readiness.'
 for (const suffix of ['', ' Work alone.', ' Keep this private.']) {
@@ -22,13 +22,14 @@ for (const suffix of ['', ' Work alone.', ' Keep this private.']) {
     assert.equal(lead.id, task)
     const run = randomUUID()
     p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,thread,task,'{}')
-    const offered = consultationBrief(text, 'Alice') ? [{id:bob,name:'Bob'}] : []
-    const c = agentPrincipal(p, lead, run, offered)
+    ownerLimit(p, suffix.trim())
+    const c = agentPrincipal(p, lead, run, [{id:bob,name:'Bob'}])
     const args = {member:'Bob',topic:'port readiness',focus:'constraint'}
     assert.notEqual((await invoke(p,c,'team.consult',{...args,member:other})).outcome,'ok')
     const result = await invoke(p,c,'team.consult',args)
     if (suffix) {
       assert.equal(result.outcome,'denied')
+      assert.ok(result.summary.includes(suffix.trim()),result.summary)
       assert.equal(p.rows('select 1 from tasks where parent=?',task).length,0)
       assert.equal(p.rows('select 1 from outbox').length,0)
       return

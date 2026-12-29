@@ -1,3 +1,4 @@
+import { ownerLimit } from './fixtures/sharing-reader.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -173,6 +174,7 @@ const ended: Record<string, (f: ReturnType<typeof fixture>, first: Row) => void>
       addedInstruction: true,
     })
     f.p.run('insert into conversation_instructions values(?,?,?,?)', first.id, 2, added, 'Stop asking the team.')
+    ownerLimit(f.p, 'Stop asking the team.')
   },
   'the original request was cancelled': (f, first) =>
     f.p.run("update tasks set state='cancelled' where id=?", first.id),

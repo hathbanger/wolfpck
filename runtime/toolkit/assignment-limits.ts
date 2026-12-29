@@ -16,7 +16,7 @@ export function scopedDescription(c: Principal, id: string, description: string)
     if (c.issueBuild)
       return 'Ask the backlog lead one question and wait. Omit topic for the assigned issue. To verify a PR, use focus=review and its published URL as topic.'
     if (c.workHandoff && !c.privateAccess)
-      return 'Ask one eligible teammate and wait. Quote a passage from the received assignment as topic. For review, use the URL of the PR published by this assignment. The shared brief already supplies the context.'
+      return 'Ask one eligible teammate and wait. Say what you need in topic. For review, use the URL of the PR published by this assignment. The shared brief already supplies the context.'
   }
   if (id === 'github.issue_update') {
     if (c.issueBuild)

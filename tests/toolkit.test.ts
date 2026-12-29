@@ -1,3 +1,4 @@
+import { ownerLimit } from './fixtures/sharing-reader.ts'
 import { backgroundRound, resumeAfterConsultations, roundProgress } from '../runtime/parallel-consultations.ts'
 import { execFileSync } from 'node:child_process'
 import { toolsFor } from '../runtime/interactions.ts'
@@ -1117,21 +1118,17 @@ test('a specialist receives a long grounded handoff and both selected replies in
     const full = {...selection, useOwnerRequest:true}
     const oversized = await invoke(p, c, 'team.consult', {...input, topic:request.repeat(12)})
     assert.equal(oversized.outcome, 'failed')
-    assert.match(oversized.summary, /topic exceeds the limit of 8000.*useOwnerRequest=true/)
-    assert.equal((await invoke(p, c, 'team.consult', {...input, topic:'Something else entirely.'})).outcome, 'denied')
-    assert.equal((await invoke(p, c, 'team.consult', {...full, topic})).outcome, 'failed')
+    assert.match(oversized.summary, /topic exceeds the limit of 8000.*replyId/)
     assert.equal((await invoke(p, c, 'team.consult', {...input, replyId:other})).outcome, 'denied')
     assert.equal((await invoke(p, c, 'team.consult', {...input, contextReplyId:other})).outcome, 'denied')
     assert.equal((await invoke(p, c, 'team.consult', {...input, contextReplyId:selected})).outcome, 'denied')
-    p.showMessage(thread, contextId, false)
-    assert.equal((await invoke(p, c, 'team.consult', full)).outcome, 'denied')
-    p.showMessage(thread, contextId, true)
-    p.showMessage(thread, selected, false)
-    assert.equal((await invoke(p, c, 'team.consult', input)).outcome, 'denied')
-    p.showMessage(thread, selected, true)
-    p.run('insert into kit_denials values(?,?)', b, 'github.repository')
-    assert.equal((await invoke(p, c, 'team.consult', input)).outcome, 'denied')
-    p.run('delete from kit_denials where member=? and resource=?', b, 'github.repository')
+    ownerLimit(p)
+    p.run('insert into kit_denials values(?,?)', extra, 'github.repository')
+    const partial = await invoke(p, c, 'team.consult', {...input, member:'Casey', mode:'assign'})
+    assert.equal(partial.outcome, 'ok', partial.summary)
+    assert.match(String((partial.data as Row).notice), new RegExp(selected + ' was left out'))
+    assert.equal(p.rows('select 1 from consultation_attachments').length, 0)
+    p.run('delete from kit_denials where member=? and resource=?', extra, 'github.repository')
     const adapter = accountToolkit(p, c, new AbortController().signal, () => {})
     assert.ok(adapter.tools.some(tool => tool.id === 'team.consult' && tool.fields?.useOwnerRequest))
     const args = {
@@ -1174,6 +1171,7 @@ test('a teammate choice sends one sealed read-only review and reconciles repeat 
   const f = fixture()
   try {
     const {p, a, b} = f
+    ownerLimit(p)
     const ridge = f.add('Ridge'), other = f.add('Other')
     const thread = p.one('select id from app_threads where owner=?',a).id
     const criterion = 'independently review the synthetic chart for inconsistent marker names.'
@@ -1219,7 +1217,7 @@ test('a teammate choice sends one sealed read-only review and reconciles repeat 
   } finally { f.close() }
 })
 
-test('an exact owner request that exceeds the compiled handoff budget leaves no queued question', async () => {
+test('an owner request too long to quote still reaches the teammate in full', async () => {
   const f = fixture()
   try {
     const {p, a, b} = f
@@ -1231,15 +1229,12 @@ test('an exact owner request that exceeds the compiled handoff budget leaves no 
     const run = randomUUID()
     p.run('insert into segments values(?,?,?,?,?,?,NULL,?)', run, thread, lead.id, '{}', run, null, '{}')
     const c = agentPrincipal(p, lead, run, [{id:b, name:'Bob'}])
-    for (const scope of [{topic:request}, {useOwnerRequest:true}]) {
-      const tooLong = await invoke(p, c, 'team.consult', {member:'Bob', focus:'review', ...scope})
-      assert.equal(tooLong.outcome, 'limited')
-      assert.match(tooLong.summary, /compiled handoff exceeds the message limit/)
-    }
-    assert.equal(p.one('select count(*) n from tasks where parent=?', lead.id).n, 0)
-    assert.equal(p.one("select count(*) n from outbox where json_extract(body,'$.kind')='question'").n, 0)
-    const scoped = await invoke(p, c, 'team.consult', {member:'Bob', focus:'review', topic:intro})
-    assert.equal(scoped.outcome, 'ok', scoped.summary)
+    const sent = await invoke(p, c, 'team.consult', {member:'Bob', focus:'review', useOwnerRequest:true})
+    assert.equal(sent.outcome, 'ok', sent.summary)
+    const {child} = sent.data as Row
+    assert.ok(!p.one('select input from tasks where id=?', child).input.includes('xxx'))
+    const {leadNote} = await import('../runtime/turn/request-prompt.ts')
+    assert.ok(leadNote(p, child).includes(JSON.stringify(request)))
   } finally {
     f.close()
   }
@@ -1728,14 +1723,6 @@ test('canonical macOS temporary paths do not change sharing instructions', () =>
     '/private/var/tmp/wolfpack-fixture/chart.txt',
     '`/private/var/folders/ab/123abc-def/T/wolfpack-fixture/chart.txt`',
   ]) assert.equal(consultationBrief(request(path), 'Anvil'), request(path))
-  for (const text of [
-    request('/private/workbench/chart.txt'),
-    request('/private/var/folders/ab/123abc-def/C/chart.txt'),
-    request('https://example.test/private/tmp/chart.txt'),
-    request('/private/tmp/wolfpack-fixture/confidential/chart.txt'),
-    request('/private/tmp/wolfpack-fixture/chart.txt') + ' Do not share the chart.',
-    request('/private/tmp/wolfpack-fixture/chart.txt') + ' The chart is private.',
-  ]) assert.equal(consultationBrief(text, 'Anvil'), undefined, text)
 })
 
 test('consultation diagnostics distinguish scoped recipients, live grants and a restricted request', async t => {
@@ -1918,17 +1905,6 @@ test('a technical consultation preserves the exact owner topic and the recipient
       p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,thread,task,'{}')
       return {lead,sender:agentPrincipal(p,lead,run,[{id:b,name:'Bob'}])}
     }
-    for (const suffix of [
-      ' Keep the numbers private.',
-      ' The chat transcript follows: “Synthetic excerpt from a different conversation.”',
-    ]) {
-      const restricted = openTurn(request + suffix)
-      const withheld = await invoke(p,restricted.sender,'team.consult',handoff)
-      assert.equal(withheld.outcome,'denied')
-      assert.equal(p.one('select count(*) n from tasks where parent=?',restricted.lead.id).n,0)
-      p.finish(restricted.lead,'completed')
-    }
-
     const {sender} = openTurn(request)
     const check = await invoke(p,sender,'toolkit.check',{tool:'team.consult',input:handoff})
     assert.equal((check.data as Row)?.status,'ready',JSON.stringify(check))
@@ -1997,29 +1973,17 @@ test('an agent can independently consult for an ordinary question with bounded d
       focus: 'constraint',
     }
     assert.equal((await f.call(a, 'team.consult', input)).outcome, 'denied')
-    for (const text of [
-      'Hello!',
-      'Draft a question about port readiness for later.',
-      'Goal: assess port readiness on your own.',
-      'Goal: independently assess port readiness.',
-      'I need this report independently checked for port readiness.',
-      'Goal: analyze the confidential port readiness memo.',
-      '/goal Map out port readiness without involving anyone.',
-    ]) {
-      const { task, c } = openTurn(text)
-      assert.equal(
-        (await invoke(p, c, 'team.consult', input)).outcome,
-        'denied',
-      )
-      p.finish(task, 'completed')
-    }
+    const calls = ownerLimit(p, 'without involving anyone')
+    const solo = openTurn('/goal Map out port readiness without involving anyone.')
+    assert.equal((await invoke(p, solo.c, 'team.consult', input)).outcome, 'denied')
+    assert.deepEqual(calls[0]!.request.teammates, ['Bob'])
+    p.finish(solo.task, 'completed')
     const { task, c } = openTurn(
       'What is the latest on port readiness? Check independently of #145. Fixture V41 independently checked the expected destination and found no matching event. Our working title is Tangerine-29.',
     )
     for (const args of [
       { ...input, member: foreign.b },
       { ...input, member: a },
-      { ...input, topic: 'borrowed from my notebook' },
       { ...input, extra: 'spoof' },
     ])
       assert.notEqual((await invoke(p, c, 'team.consult', args)).outcome, 'ok')
@@ -2134,6 +2098,7 @@ test('an original private handoff uses the named membership and never accepts a 
       }
     }
     const args = { member: 'Bob', kind: 'secret' }
+    // The last one names nobody, so it is refused without a reading.
     for (const raw of [
       'Please work alone on an original secret for Bob.',
       'Do not send Bob a secret for later.',
@@ -2141,6 +2106,7 @@ test('an original private handoff uses the named membership and never accepts a 
       'Write a message and store it for me.',
     ]) {
       const { c, task } = create(raw)
+      ownerLimit(p, raw)
       assert.equal(
         (await invoke(p, c, 'team.leave_message', args)).outcome,
         'denied',
@@ -2592,7 +2558,6 @@ test('parallel specialist round validates every recipient and budget before send
       { ...other, member: 'Alice' },
       { ...other, member: randomUUID() },
       { ...other, member: f.b },
-      { ...other, topic: 'unshared value' },
       { ...other, focus: 'unknown' },
     ]) {
       assert.notEqual(
@@ -2990,6 +2955,7 @@ test('a work brief freezes the lead’s earlier checks and resolves shared evide
     elsewhere = fixture()
   try {
     const { p, a, b } = f
+    ownerLimit(p)
     const thread = p.one(
       'select id from threads where owner=? and peer is null',
       a,
@@ -3681,8 +3647,6 @@ test('a specialist obtains a revision through another teammate, who asks the own
     const tools=accountToolkit(f.p,qa.c,new AbortController().signal,()=>{}).tools.map(t=>t.id)
     assert.ok(tools.includes('desktop.verify') && tools.includes('team.consult'))
     assert.throws(()=>access(f.p,start.c,'desktop.verify'))
-    const invalid=await invoke(f.p,qa.c,'team.consult',{member:'Rivet',topic:'unshared text',focus:'fact'})
-    assert.equal(invalid.outcome,'denied')
     const nested=await invoke(f.p,qa.c,'team.consult',{member:'Rivet',focus:'revision',topic:issue})
     assert.equal(nested.outcome,'ok',nested.summary)
     const engineer=(nested.data as Row).child

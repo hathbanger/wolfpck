@@ -1,4 +1,4 @@
-import { chiefAssignmentOrigin } from '../command-center.ts'
+import { isWorkshopEngineer } from '../conversation-profile.ts'
 import { senderScope } from '../operator-lane.ts'
 import { type Principal } from '../toolkit/contracts.ts'
 import { taskSkillGuidance } from '../workshop/skill-guidance.ts'
@@ -7,7 +7,6 @@ import {
   answeredHandoffs,
   backlogReviewTurn,
   chiefConsultation,
-  consultationBlock,
   consultationBrief,
   dependencyTurn,
   groupConsultationRoster,
@@ -44,7 +43,6 @@ export function grantAccess(
     handoffContinuation,
     delegation,
     canShareBrief,
-    brief: assignedBrief,
     scheduledModelComparison,
     agent,
     publicIssueOnly,
@@ -126,15 +124,10 @@ export function grantAccess(
       ? chiefHandoff?.brief
       : (scheduledModelComparison?.instruction ?? consultationBrief(t.input, agent.name)))
   const answered =
-    canContact && personalWork && !group && !chiefAssignment && !shareableRequest
-      ? answeredHandoffs(p, t, agent.name).flatMap(({ members }) => members.map(({ id }) => id))
+    canContact && personalWork && !group && !chiefAssignment && !isWorkshopEngineer(p, t.owner)
+      ? answeredHandoffs(p, t).flatMap(({ members }) => members.map(({ id }) => id))
       : []
-  const chiefOrigin = chiefAssignment ? chiefAssignmentOrigin(p, t.id) : undefined
-  const sharingBlock =
-    (!canShareBrief && assignedBrief ? consultationBlock(assignedBrief, agent.name) : undefined) ??
-    (chiefAssignment
-      ? ((chiefOrigin && consultationBlock(chiefOrigin.original, 'Chief')) ?? 'chief')
-      : consultationBlock(t.input, agent.name))
+  const sharingBlock = chiefAssignment ? 'chief' : 'empty'
   const dependency =
     toolkitAllowed && !publicIssueOnly && !followup && briefForPeer ? dependencyTurn(p, t.id) : undefined
   const buildReview = toolkitAllowed ? backlogReviewTurn(p, t.id) : undefined
@@ -156,9 +149,11 @@ export function grantAccess(
         ? permittedTeammates('team.consult')
             .filter((teammate) => teammate.id === buildReview.reviewer)
             .map((teammate) => ({ ...teammate, specialties: '', ownership: '', examples: [] }))
-        : dependency || shareableRequest
-          ? peerDirectory
-          : peerDirectory.filter((teammate) => answered.includes(teammate.id))
+        : answered.length
+          ? peerDirectory.filter((teammate) => answered.includes(teammate.id))
+          : dependency || shareableRequest
+            ? peerDirectory
+            : []
   // The diagnostic directory follows the same conversation scope as the
   // offered directory, before Pack and membership grants are applied.
   const consultationScope: Principal['consultationScope'] =

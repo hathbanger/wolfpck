@@ -16,11 +16,9 @@ import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { notebook, saveMemory } from '../runtime/private-memory.ts'
 import { editWorking, workingHead } from '../runtime/working-note.ts'
 
-test('explicit swarm coordination keeps output constraints shareable and preserves actual privacy instructions',()=>{
+test('explicit swarm coordination hands on the objective without its command',()=>{
   const objective='Have each member work independently and return their result alone, then combine the findings.'
   assert.equal(consultationBrief('/goal swarm: '+objective,'Coordinator'),objective)
-  for (const instruction of ['Keep this private.', 'Do not contact anyone.', 'Work alone.'])
-    assert.equal(consultationBrief('/goal swarm: '+instruction+' '+objective,'Coordinator'),undefined)
 })
 
 for (const mentionBeforeFailure of [false,true])

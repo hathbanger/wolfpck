@@ -3,6 +3,7 @@ import { sharingDenial } from '../watering-refusals.ts'
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
 import { ownerExecution, requestedPluginRead, restrainsChanges, sameOwnerExecution } from './owner-execution.ts'
 import { takeAnswers } from '../open-questions.ts'
+import { chainBriefs, heldToReading } from '../lead-brief.ts'
 import { chainMembers } from './owner-chain.ts'
 import { mayAskToMerge, ownerRequest as ownerWords } from '../authority/owner-request.ts'
 import { settleBabysittingQuestions, settleUnansweredQuestions } from '../unanswered-questions.ts'
@@ -494,7 +495,7 @@ export function agentPrincipal(
   const planWork=planRow?.kind
   const workshopModelReview = !!c.parent && !!nativeModelReview(p, c.id)
   const scope = strictestReadOnlyScope(
-    workshopModelReview ? 'task' : undefined,
+    workshopModelReview || heldToReading(chainBriefs(p,c.id)) ? 'task' : undefined,
     ...(execution?.updates.map(update=>requestedReadOnlyScope(update.text)) ?? []),
     ...(execution?.answers.map(answer=>requestedReadOnlyScope(answer)) ?? []),
     root.read_only_scope ?? requestedReadOnlyScope(root.objective),
@@ -503,7 +504,9 @@ export function agentPrincipal(
   )
   const readOnlyRole = teammateChoiceReview || telegram?.level==='read' || schedule?.leadTask === c.id && !!schedule?.watch ||
     !!p.rows("select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.groupCheckIn')=1",c.id).length ||
-    !!p.rows('select 1 from consultation_steps where child=? and read_only=1',c.id).length
+    // A read-only step stays read-only through every handoff below it.
+    !!p.rows(`with recursive up(id) as (select ? union select t.parent from up join tasks t on t.id=up.id where t.parent is not null)
+      select 1 from up join consultation_steps s on s.child=up.id and s.read_only=1 limit 1`,c.id).length
   return {
     planReportTask: planRow?.plan === 'object' && planRow.task === c.id && planRow.member === c.owner ? c.id : undefined,
     planWork, xBrowserHandoff, explicitNativeX, nativeXLead, nativeXHandoff,
@@ -689,14 +692,6 @@ function consultationGrantError(p: Pack, c: Principal) {
 
 const freshRequest = 'The owner can send a new request that names the teammate and the work, such as “Assign Robin to review the release notes”, '
 const sharingBlocks: Record<SharingBlock, string> = {
-  solo: 'Blocked by: wording that asks for solo work, such as “yourself”, “alone”, “independently” or “without tools”. ' + freshRequest + 'without that wording.',
-  privacy: 'Blocked by: wording about private or secret material, such as “private”, “confidential”, “credential” or “password”. ' + freshRequest + 'and leaves the private material out.',
-  contact: 'Blocked by: an instruction not to contact, tell, send to or share with someone. ' + freshRequest + 'without that instruction.',
-  condition: 'Blocked by: a condition or approval step, such as “unless”, “only if”, “wait until” or “hold off”. ' + freshRequest + 'once the condition is settled.',
-  example: 'Blocked by: wording that marks the request as an example, hypothetical or roleplay. ' + freshRequest + 'as a real instruction.',
-  transcript: 'Blocked by: a reference to transcript material. ' + freshRequest + 'without the transcript.',
-  draft: 'Blocked by: a request to draft a question instead of sending it. ' + freshRequest + 'as an assignment.',
-  credential: 'Blocked by: text that looks like a credential. ' + freshRequest + 'without the credential.',
   empty: 'Blocked by: no work described in the request. ' + freshRequest + 'in one message.',
   chief: 'Blocked by: no usable owner request behind this Chief assignment. ' + freshRequest + 'to Chief or directly in this Pack.',
 }
@@ -1029,7 +1024,7 @@ export async function withIssueLookup<T>(
 export function consultInputHint(c: Principal, error: z.ZodError) {
   const topicTooLong = error.issues.some(issue => issue.code === 'too_big' && issue.path.at(-1) === 'topic')
   if (topicTooLong && c.privateAccess && !c.scheduled && !c.issueBuild)
-    return ' Quote one exact passage and attach reports with replyId or contextReplyId. If the whole owner request applies, set useOwnerRequest=true and omit topic.'
+    return ' Shorten topic and attach reports with replyId or contextReplyId. The owner’s messages are sent with every handoff.'
   return ' For a build dependency, retry with the backlog lead as member, the assigned issue URL as topic, and focus=constraint for a scope question.'
 }
 

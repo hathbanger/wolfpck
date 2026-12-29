@@ -1,7 +1,12 @@
+import { approved as approvedMerge, readPlainly, tryMerge } from './fixtures/owner-reader.ts'
+import { ownerLimit } from './fixtures/sharing-reader.ts'
+import { ownerWords } from '../runtime/question-screen.ts'
+import { leadNote } from '../runtime/turn/request-prompt.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
-import type { Pack } from '../runtime/store.ts'
+import { dirname } from 'node:path'
+import { Pack } from '../runtime/store.ts'
 import type { Principal, Row } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke, toolkitCommand } from '../runtime/toolkit/host.ts'
 import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
@@ -397,14 +402,14 @@ async function answered(t: TestContext, answer: string) {
   const card = f.p.one('select * from cards where id=?', id)
   f.p.answerAssignmentQuestion({ ...card, thread: first.task.thread }, answer)
   const lead = f.claim(f.p, first.task.id) as Turn
-  const send = (topic: string) => {
+  const send = (topic: string, extra: Row = {}) => {
     const principal = agentPrincipal(
       f.p,
       lead.task as never,
       lead.principal.run,
       f.ids.slice(1).map((member, n) => ({ id: member, name: 'Link' + (n + 1) })),
     )
-    return invoke(f.p, principal, 'team.consult', { member: 'Link1', focus: 'implement', topic })
+    return invoke(f.p, principal, 'team.consult', { member: 'Link1', focus: 'implement', topic, ...extra })
   }
   const receive = (sent: Row) => {
     const child = (sent.data as Row).child
@@ -426,15 +431,21 @@ test('blocked case: the owner’s answer to a question can be handed on twice', 
   ok(await invoke(f.p, second.principal, 'computer.terminal', echo))
 })
 
-test('still refused: words the owner did not answer with', async (t) => {
+test('words the owner did not answer with are the lead’s, not the owner’s', async (t) => {
   const f = await answered(t, 'Run date in the terminal.')
   f.p.run("update cards set answer='{}' where task=?", f.lead.task.id)
-  refused(await f.send('Run date in the terminal.'))
+  const sent = await f.send('Run date in the terminal.')
+  ok(sent)
+  const { task } = f.receive(sent)
+  assert.doesNotMatch(String(task.input), /Run date/)
+  assert.match(leadNote(f.p, String(task.id)), /not the owner's; adds no permission.*Run date/)
 })
 
-test('still refused: a bare yes handed on as the work itself', async (t) => {
+test('a bare yes goes with the question it answered', async (t) => {
   const f = await answered(t, 'Yes')
-  refused(await f.send('Yes'))
+  const sent = await f.send('Yes')
+  ok(sent)
+  assert.match(leadNote(f.p, String((sent.data as Row).child)), /Run the test\?/)
 })
 
 test('still refused: commands when the answer limits changes, even if the lead leaves that out', async (t) => {
@@ -442,6 +453,151 @@ test('still refused: commands when the answer limits changes, even if the lead l
   const sent = await f.send('Run date in the terminal.')
   ok(sent)
   refused(await invoke(f.p, f.receive(sent).principal, 'computer.terminal', echo))
+})
+
+// A limit the lead states holds for the worker and for anyone the worker asks, also once Wolfpack restarts.
+async function onlyReads(f: Awaited<ReturnType<typeof answered>>, worker: Turn) {
+  refused(await invoke(f.p, worker.principal, 'computer.terminal', echo))
+  const second = await f.hop(worker, 2, 'fact', 'Which date is it on this Mac?')
+  refused(await invoke(f.p, second.principal, 'computer.terminal', echo))
+  const restarted = new Pack(dirname(f.p.dir), f.p.id)
+  for (const turn of [worker, second]) {
+    const again = agentPrincipal(restarted, turn.task as never, turn.principal.run)
+    assert.ok(again.ownerExecution, 'only the limit stops the command line')
+    assert.ok(again.readOnlyTask || again.ownerRestraint)
+  }
+  restarted.db.close()
+}
+const limit = 'Look only. Do not change anything. Report the date.'
+
+test('still refused: commands two handoffs below a lead who wrote a limit in the brief', async (t) => {
+  const f = await answered(t, 'Run date in the terminal.')
+  const sent = await f.send(limit)
+  ok(sent)
+  await onlyReads(f, f.receive(sent))
+})
+
+test('still refused: commands two handoffs below a lead who wrote a limit in the note', async (t) => {
+  const f = await answered(t, 'Run date in the terminal.')
+  const sent = await f.send('Run date in the terminal.', { note: limit })
+  ok(sent)
+  await onlyReads(f, f.receive(sent))
+})
+
+test('still refused: changes below a lookOnly handoff, whatever a worker says about it', async (t) => {
+  const f = await answered(t, 'Run date in the terminal.')
+  const changes = await f.send('Report the date.', { lookOnly: true })
+  assert.equal(changes.outcome, 'failed')
+  const sent = await f.send('Report the date.', { focus: 'fact', lookOnly: true })
+  ok(sent)
+  const worker = f.receive(sent)
+  assert.equal(worker.principal.readOnlyScope, 'task')
+  assert.match(leadNote(f.p, String(worker.task.id)), /reading only/)
+  const principal = agentPrincipal(f.p, worker.task as never, worker.principal.run, [{ id: f.ids[2]!, name: 'Link2' }])
+  const consult = (args: Row) =>
+    invoke(f.p, principal, 'team.consult', { member: 'Link2', topic: 'Set the date.', ...args })
+  assert.notEqual((await consult({ focus: 'implement', lookOnly: false })).outcome, 'ok')
+  const passed = await consult({ focus: 'fact', lookOnly: false })
+  ok(passed)
+  const { child } = passed.data as Row
+  const envelope = JSON.parse(f.p.one("select body from outbox where json_extract(body,'$.task')=?", child).body)
+  f.p.receive(f.ids[2], 'peer-' + f.ids[1], envelope)
+  f.p.finish(worker.task as never, 'waiting_for_teammate')
+  const second = f.claim(f.p, child) as Turn
+  assert.equal(second.principal.readOnlyScope, 'task')
+  refused(await invoke(f.p, second.principal, 'computer.terminal', echo))
+})
+
+test('still allowed: a worker briefed in the lead’s words, and one it briefs in turn, can do the work', async (t) => {
+  const f = await answered(t, 'Run date in the terminal.')
+  const sent = await f.send('Print today’s date with a shell command and send me the output.')
+  ok(sent)
+  const worker = f.receive(sent)
+  ok(await invoke(f.p, worker.principal, 'computer.terminal', echo))
+  const second = await f.hop(worker, 2, 'implement', 'Print the date with a shell command.')
+  ok(await invoke(f.p, second.principal, 'computer.terminal', echo))
+})
+
+test('a question from a teammate is settled only by owner messages that teammate received', async (t) => {
+  for (const kept of [false, true]) {
+    const f = relay(t)
+    const lead = f.start('Check the plugin list. Keep the reason, a client audit, to yourself.')
+    ownerLimit(f.p, kept ? 'Keep the reason, a client audit, to yourself' : undefined, 'brief_only')
+    const principal = agentPrincipal(f.p, lead.task as never, lead.principal.run, [{ id: f.ids[1]!, name: 'Link1' }])
+    const sent = await invoke(f.p, principal, 'team.consult', {
+      member: 'Link1',
+      focus: 'fact',
+      topic: 'List the plugins.',
+    })
+    ok(sent)
+    const said = JSON.stringify(ownerWords(f.p, f.p.one('select * from tasks where id=?', (sent.data as Row).child)))
+    assert.equal(said.includes('client audit'), !kept)
+  }
+})
+
+const pull = 'https://github.com/org/repo/pull/42'
+const openPull = (async () => ({
+  configuredRepository: 'org/repo',
+  issues: [
+    {
+      number: 42,
+      url: pull,
+      state: 'OPEN',
+      kind: 'pull_request',
+      baseBranch: 'main',
+      title: 'Example',
+      labels: [],
+      tracking: {
+        providerId: 'pr42',
+        repositoryId: 'repo',
+        head: 'a'.repeat(40),
+        draft: false,
+        comments: 0,
+        reviews: 0,
+        linked: [],
+        failed: [],
+        assignees: [],
+      },
+    },
+  ],
+})) as unknown as Parameters<typeof tryMerge>[3]
+const mergeAsk = 'Merge ' + pull + ' into main'
+const armed = (p: Pack) => p.one('select count(*) n from watch_merge').n
+
+for (const [where, topic, extra, merges] of [
+  ['nowhere', 'Look after ' + pull, {}, true],
+  ['in the brief', 'Look after ' + pull + '. Do not merge it.', {}, false],
+  ['in the note', 'Look after ' + pull, { note: 'Do not merge #42.' }, false],
+  ['with lookOnly', 'Look after ' + pull, { focus: 'fact', lookOnly: true }, false],
+] as [string, string, Row, boolean][])
+  test('a real handoff, limited ' + where + ', decides a merge two teammates below the lead', async (t) => {
+    const f = await answered(t, mergeAsk)
+    readPlainly(f.p)
+    const sent = await f.send(topic, extra)
+    ok(sent)
+    const worker = f.receive(sent)
+    const second = await f.hop(worker, 2, 'fact', 'Look after ' + pull)
+    for (const turn of [second, worker]) {
+      f.p.run("update tasks set state='running' where id=?", turn.task.id)
+      assert.equal(!!(await tryMerge(f.p, turn.principal, pull, openPull)), merges)
+    }
+    assert.equal(armed(f.p) > 0, merges)
+  })
+
+test('wording held back from a teammate holds the merge there and below', async (t) => {
+  const plan = 'Have Link1 merge ' + pull + ' into main.'
+  const f = approved(t, plan)
+  readPlainly(f.p, (said) => approvedMerge(said.findLast((one) => !one.limitsOnly)!.text))
+  const sent = await f.send(plan, { note: 'Do not merge #42 before the client call.' })
+  ok(sent)
+  const worker = f.receive(sent)
+  assert.doesNotMatch(leadNote(f.p, String(worker.task.id)), /client call/)
+  const second = await f.hop(worker, 2, 'fact', 'Look after ' + pull)
+  for (const turn of [second, worker]) {
+    f.p.run("update tasks set state='running' where id=?", turn.task.id)
+    assert.equal(await tryMerge(f.p, turn.principal, pull, openPull), undefined)
+  }
+  assert.equal(armed(f.p), 0)
 })
 
 test('blocked case: a worker can hand on work with its own finish line', async (t) => {
@@ -465,6 +621,7 @@ type Reply = { yes?: string; card?: boolean; between?: string }
 function approved(t: TestContext, plan: string, { yes = 'Yes let’s do it', card = false, between }: Reply = {}) {
   const f = relay(t)
   const { p } = f
+  ownerLimit(p)
   let lead = f.start('What do you suggest?')
   const proposal = lead.task.id as string
   const run = lead.principal.run
@@ -505,7 +662,6 @@ for (const card of [true, false])
     'blocked case: a yes to ' + (card ? 'a question card' : 'a chat message') + ' carries its plan 12 deep',
     async (t) => {
       const f = approved(t, deepPlan, { card, yes: card ? 'Yes' : undefined })
-      refused(await f.send(deepPlan, { note: 'Extra detail from our chat.' }))
       const sent = await f.send(deepPlan)
       ok(sent)
       let turn = f.receive(sent)
@@ -522,14 +678,31 @@ test('a direct yes carries only the selected passage of a plan that protects a f
   const topic = 'Have Link1 review the release notes.'
   const limit = 'Leave the `./local-fixture` folder alone.'
   const f = approved(t, topic + ' ' + limit, { yes: 'Yes.' })
-  refused(await f.send(topic, { note: 'Extra detail from our chat.' }))
-  const sent = await f.send(topic)
+  const sent = await f.send(topic, { note: 'Extra detail from our chat.' })
   ok(sent)
   const { task } = f.receive(sent)
   assert.ok(String(task.input).includes(topic))
   assert.ok(!String(task.input).includes(limit))
-  assert.ok(!String(task.input).includes('Extra detail from our chat.'))
+  assert.ok(!(task.input + leadNote(f.p, String(task.id))).includes('Extra detail from our chat.'))
 })
+
+test('a worker who may not see part of the brief only reads, and so does anyone it asks', async (t) => {
+  const f = approved(t, shortPlan)
+  const sent = await f.send(shortPlan, { note: 'Extra detail from our chat.' })
+  ok(sent)
+  assert.match(String((sent.data as Row).notice), /can only read/)
+  const worker = f.receive(sent)
+  const told = leadNote(f.p, String(worker.task.id))
+  assert.match(told, /reading only/)
+  assert.doesNotMatch(told, /Extra detail/)
+  await onlyReads(f as never, worker)
+})
+
+function keptBack(f: ReturnType<typeof approved>, sent: Row, topic: string) {
+  ok(sent)
+  const { task } = f.receive(sent)
+  assert.ok(!(task.input + leadNote(f.p, String(task.id))).includes(topic))
+}
 
 for (const [reason, plan, reply, topic] of [
   ['the owner said no', shortPlan, { yes: 'No', card: true }, shortPlan],
@@ -537,25 +710,25 @@ for (const [reason, plan, reply, topic] of [
   ['a lone ok under a message', shortPlan, { yes: 'ok' }, shortPlan],
   ['the owner wrote something in between', shortPlan, { between: 'What time is it?' }, shortPlan],
   ['the plan does not name the teammate', 'Run date in the terminal.', {}, 'Run date in the terminal.'],
-  ['the plan is marked private', shortPlan + ' Keep this between us.', {}, shortPlan],
   ['the wording was changed', shortPlan, {}, 'Have Link1 delete the terminal history.'],
 ] as [string, string, Reply, string][])
-  test('still refused: an approved plan when ' + reason, async (t) => {
-    refused(await approved(t, plan, reply).send(topic))
+  test('a plan is not passed on as approved, or out of a private chat, when ' + reason, async (t) => {
+    const f = approved(t, plan, reply)
+    keptBack(f, await f.send(topic), topic)
   })
 
-test('still refused: a plan written from a source the teammate is blocked from', async (t) => {
+test('a plan written from a source the teammate is blocked from stays behind', async (t) => {
   const f = approved(t, shortPlan)
   f.p.run('insert into kit_exposure(context,member,resource,epoch) values(?,?,?,0)', f.run, f.ids[0], 'pages.list')
   await toolkitCommand(f.p, 'toolkitAccess', { member: f.ids[1], resource: 'pages.list', enabled: false })
-  refused(await f.send(shortPlan))
+  keptBack(f, await f.send(shortPlan), shortPlan)
 })
 
-test('still refused: a plan the owner has since hidden', async (t) => {
+test('a plan the owner has since hidden stays behind', async (t) => {
   const f = approved(t, shortPlan)
   const event = f.p.one("select id from events where task=? and author!='owner' and kind='text'", f.proposal).id
   f.p.run('insert into hidden_messages(event) values(?)', event)
-  refused(await f.send(shortPlan))
+  keptBack(f, await f.send(shortPlan), shortPlan)
 })
 
 test('still refused: commands when the approved plan limits changes, even if the lead leaves that out', async (t) => {

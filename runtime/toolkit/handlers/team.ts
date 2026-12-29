@@ -19,7 +19,13 @@ import {
   TherapyError,
 } from '../../agent-therapy.ts'
 import { readTherapyTriage } from '../../therapy-triage.ts'
-import { consultTeammate, prepareConsultation, leaveOriginalMessage } from '../../goal-consultation.ts'
+import {
+  checkSharing,
+  consultTeammate,
+  prepareConsultation,
+  leaveOriginalMessage,
+  SharingQuestion,
+} from '../../goal-consultation.ts'
 import { recordAssignmentLaunch, stageAssignmentApproval } from '../../assignment-approval.ts'
 import { asksForAssignmentApproval } from '../../consultation.ts'
 import { holdBuilderQuestion } from '../../issue-builder-view.ts'
@@ -29,7 +35,7 @@ import { handoffTier, setTaskTier } from '../../model-usage.ts'
 import { therapyAsk, access, withIssueLookup, type InvokeState } from '../host.ts'
 
 async function appsDelegateTool(inv: InvokeState): Promise<'settled' | void> {
-  const { p, c, a, key, result } = inv
+  const { p, c, a, key, signal, result } = inv
   access(p, c, 'apps.author')
   access(p, c, 'team.consult')
   p.one(
@@ -38,9 +44,11 @@ async function appsDelegateTool(inv: InvokeState): Promise<'settled' | void> {
     c.member,
     c.session,
   )
-  const child = consultTeammate(p, c, { member: a.member, topic: a.topic, focus: 'recommendation' }, key, {
-    appDraft: a.draft,
-  })
+  const brief = { member: a.member, topic: a.topic, focus: 'recommendation' }
+  const sharing = await checkSharing(p, c, prepareConsultation(p, c, brief, { appDraft: a.draft }), signal)
+  access(p, c, 'apps.author')
+  access(p, c, 'team.consult')
+  const child = consultTeammate(p, c, brief, key, { appDraft: a.draft, sharing })
   result.data = child
   result.summary = 'Draft delegated to the selected Pack builder.'
   result.provenance = ['task/' + child.child]
@@ -111,8 +119,8 @@ async function therapyTool(inv: InvokeState): Promise<'settled' | void> {
 }
 
 async function teamLeaveMessageTool(inv: InvokeState): Promise<'settled' | void> {
-  const { p, c, a, key, result } = inv
-  result.data = leaveOriginalMessage(p, c, a, key)
+  const { p, c, a, key, signal, result } = inv
+  result.data = await leaveOriginalMessage(p, c, a, key, signal, () => access(p, c, 'team.leave_message'))
   result.summary = 'Scheduled private composition and delivery.'
   result.provenance = ['task/' + (result.data as Row).task]
   return 'settled'
@@ -267,10 +275,14 @@ async function teamConsultTool(inv: InvokeState): Promise<'settled' | void> {
   inv.inConsultation = true
   const origin = p.rows('select t.input from tasks t join segments s on s.task=t.id where s.id=?', c.run)[0]
   const approval = a.approval === true || (!!origin && asksForAssignmentApproval(origin.input))
-  const group = await withIssueLookup(p, c, signal, () => {
-    if (!approval) return consultTeammate(p, c, a, key)
-    const plan = prepareConsultation(p, c, a)
-    const staged = stageAssignmentApproval(p, c, plan, a, key)
+  const draft = await withIssueLookup(p, c, signal, () => prepareConsultation(p, c, a))
+  const sharing = await checkSharing(p, c, draft, signal)
+  signal.throwIfAborted()
+  access(p, c, 'team.consult')
+  const send = () => {
+    if (!approval) return consultTeammate(p, c, a, key, { sharing })
+    const plan = prepareConsultation(p, c, a, { sharing })
+    const staged = stageAssignmentApproval(p, c, plan, a, key, sharing)
     if (staged.state === 'pending') return
     return consultTeammate(
       p,
@@ -279,11 +291,25 @@ async function teamConsultTool(inv: InvokeState): Promise<'settled' | void> {
       key,
       staged.state === 'allowed'
         ? {
+            sharing,
             approval: { finish: (child) => recordAssignmentLaunch(p, plan.task, staged.details, key, child) },
           }
-        : undefined,
+        : { sharing },
     )
-  })
+  }
+  let group
+  try {
+    group = await withIssueLookup(p, c, signal, send)
+  } catch (error) {
+    if (!(error instanceof SharingQuestion)) throw error
+    p.tx(() => {
+      c.guard()
+      result.data = { card: error.ask(p) }
+    })
+    result.outcome = 'waiting_for_authorization'
+    result.summary = 'Asked the owner whether this teammate may help. The work resumes with their answer.'
+    return 'settled'
+  }
   if (!group) {
     result.outcome = 'waiting_for_authorization'
     result.summary = 'Waiting for the owner to approve the background assignment.'

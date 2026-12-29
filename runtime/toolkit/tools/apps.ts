@@ -18,7 +18,7 @@ export const appsTools = {
       'Apps',
       'Pack collaboration',
       'delegate',
-      'Ask a member of this Pack to implement and preview one app draft, then return it to this conversation for activation. Select a builder by their actual role in the roster and quote a short exact passage of the owner request as topic.',
+      'Ask a member of this Pack to implement and preview one app draft, then return it to this conversation for activation. Select a builder by their actual role in the roster and describe the app work in topic.',
       { draft: z.uuid(), member: teammateMember, topic: z.string().min(2).max(420) },
     ),
     object,

@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { bindingSchema } from './binding.ts'
 import { claudeCodeReply } from './claude-code.ts'
 import { ceremonyTurn } from './codex-account.ts'
+import { withoutHowlBackground } from './howl-background.ts'
+import { carriedOwnerWords } from './lead-brief.ts'
 import { metered } from './model-usage.ts'
 import { screenedQuestions, type Screened } from './open-questions.ts'
 import type { Pack } from './store.ts'
@@ -73,9 +75,11 @@ export function checkedScreen(raw: string, said: readonly OwnerWords[]): Screene
 export function ownerWords(p: Pack, task: Row): OwnerWords[] {
   if (telegramTaskScope(p, task.root)) return []
   const passed = task.parent ? ownerExecution(p, task, false) : undefined
+  // A handoff can leave the owner's messages out, so only the ones this agent received may settle its question.
+  const received = passed && [String(task.input), ...carriedOwnerWords(p, task.id)]
   return p
     .rows(
-      `select e.rowid position,json_extract(e.body,'$.text') text,json_extract(c.scope,'$.question') answering from events e
+      `select e.rowid position,e.thread,e.task,json_extract(e.body,'$.text') text,json_extract(c.scope,'$.question') answering from events e
         left join cards c on c.id=json_extract(e.body,'$.request')
         where e.author='owner' and e.kind='text' and json_type(e.body,'$.text')='text'
           and (e.thread=?1 or e.task=?2 or e.id in (select value from json_each(?3)))
@@ -89,6 +93,12 @@ export function ownerWords(p: Pack, task: Row): OwnerWords[] {
       task.id,
       JSON.stringify(passed ? [passed.event, ...passed.updates.map(({ event }) => event)] : []),
       recentMessages,
+    )
+    .filter(
+      (row) =>
+        row.thread === task.thread ||
+        row.task === task.id ||
+        received?.some((text) => text.includes(scrub(withoutHowlBackground(String(row.text))).trim())),
     )
     .reverse()
     .map(({ text, answering }) => ({

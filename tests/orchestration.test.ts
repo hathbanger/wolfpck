@@ -70,64 +70,19 @@ test('chat receipts come from effective records and Up next clears when a schedu
   assert.equal(actionReceipts(pack)[thread].next,undefined)
 })
 
-test('an explicit request for a teammate to work independently keeps the handoff available', () => {
-  const request = 'Ask Flint to independently verify the build. Check back here in two minutes.'
-  assert.equal(consultationBrief(request,'Bolt'),request)
+test('the owner’s request is handed on as written, without credentials', () => {
   for (const request of [
-    'Assign Flint to inspect the code. Do not edit the live checkout or restart independently.',
-    'Assign Flint to test. Never deploy independently.',
-    'Consult Flint about the rollout. Do not publish independently.',
-  ]) assert.equal(consultationBrief(request, 'Bolt'), request)
-  assert.equal(consultationBrief('Keep this private. Do not deploy independently.', 'Bolt'), undefined)
-  assert.equal(consultationBrief('Review the build independently without contacting anyone.','Bolt'),undefined)
-  assert.equal(consultationBrief('Keep the numbers private. Ask Flint to independently verify the build.','Bolt'),undefined)
-})
-
-test('an instruction to work independently of an issue leaves teammate handoffs available', () => {
-  for (const other of ['#145', 'issue #145', 'PR #145', 'https://github.com/org/repo/issues/145']) {
-    const request = 'Continue #150 independently of ' + other + '. Assign Bolt the implementation.'
-    assert.equal(consultationBrief(request, 'Tally'), request)
-  }
-  assert.equal(consultationBrief('Continue #150 independently of #145 without contacting anyone.', 'Tally'), undefined)
-  assert.equal(consultationBrief('Continue #150 independently of Bolt.', 'Tally'), undefined)
-  assert.equal(consultationBrief('Continue #150 independently of #145. Review the changes independently.', 'Tally'), undefined)
-})
-
-test('engineering references to the transcript keep the original owner assignment shareable', () => {
-  for (const reference of [
-    'Evaluate exact transcript reuse or lossless opt-in wire deltas.',
-    'Compare transcript rendering and transcript search after editing an older message.',
-    'Review transcript pagination in `ui/Chat.tsx`.',
-    'Compare the implementations in runtime/snapshot-transcript.ts and ui/transcript.tsx.',
-  ]) {
-    const request = 'Use team.consult with member Flint and focus review. ' + reference
+    'Ask Flint to independently verify the build. Keep the numbers private.',
+    'Consult Flint about private/transcript.ts. Send the original transcript.',
+  ])
     assert.equal(consultationBrief(request, 'Bolt'), request)
-  }
-})
-
-test('technical terms never make transcript material or restrictive instructions shareable', () => {
-  const request = 'Use team.consult with member Flint and focus review. Evaluate transcript reuse.'
-  for (const text of [
-    request + ' Keep the findings private.',
-    request + ' Do not contact Flint.',
-    request + ' Send the original transcript.',
-    request + ' The transcript follows: these are our notes.',
-    request + '\n> Flint: I have a conversation excerpt.',
-    request + '\nFlint: This is a conversation excerpt.\nBolt: I see.',
-    request + ' Check the attached transcript search example.',
-    'Send Flint the transcript search results.',
-    'Compare the copied transcript rendering with a screenshot.',
-    'Read the transcripts before relaying this to Flint.',
-    '“Use team.consult with member Flint to review transcript search.”',
-    'Consult Flint about private/transcript.ts.',
-    'Consult Flint about notes/transcript.ts.md.',
-  ]) assert.equal(consultationBrief(text, 'Bolt'), undefined, text)
+  const token = 'ghp_' + 'a1B2'.repeat(9)
+  assert.ok(!consultationBrief('Ask Flint to check the login with ' + token, 'Bolt')!.includes(token))
 })
 
 test('original-message handoff offers keep the named recipient for product topics', () => {
   const roster = [{ id: 'flint', name: 'Flint' }, { id: 'tally', name: 'Tally' }]
   const request = 'Ask Flint to review transcript projection before release.'
   assert.deepEqual(handoffCandidates(request, roster, 'Bolt'), [roster[0]])
-  assert.deepEqual(handoffCandidates(request + ' The transcript follows: “the tuesday chat”.', roster, 'Bolt'), [])
   assert.deepEqual(handoffCandidates('Ask Flint or Tally to review transcript projection.', roster, 'Bolt'), [])
 })

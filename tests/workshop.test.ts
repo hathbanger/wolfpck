@@ -1752,7 +1752,7 @@ test('Workshop classifies exact handoff receipts without exporting source diagno
   const view = operationalActivity(w, p.id, 0)
   const observation = (ref: string) => view.events.find(e => e.kind==='handoff' && e.reference===ref)!
   const expected = new Map([
-    [topic.id,'topic-not-shared'], [repeat.id,'topic-not-shared'], [independent.id,'topic-not-shared'],
+    [topic.id,'approval-required'], [repeat.id,'approval-required'], [independent.id,'approval-required'],
     [input.id,'invalid-input'], [grant.id,'tool-grant-required'], [missing.id,'missing-receipt'],
     [legacy.id,'unclassified-receipt'], [wrong.id,'unclassified-receipt'], [fault.id,'runtime-fault'],
   ])
@@ -2097,16 +2097,16 @@ test('a lead note adds no permission, cannot be quoted as the owner and does not
   assert.equal(p.rows('select 1 from consultations').length, 0)
   const first = await call({topic:'Look over the caption for me',success:'Say if it is fine',note:wording})
   assert.equal(first.outcome, 'ok', first.summary)
-  assert.match(String((first.data as Row).notice), /success was not an exact quote/)
   const child = String((first.data as Row).child)
   const stored = p.one('select * from tasks where id=?', child)
   assert.doesNotMatch(stored.input, /shared caption/)
-  assert.doesNotMatch(stored.input + leadNote(p, child), /retired/)
-  assert.equal((await call({topic:'Paint the fence'})).outcome, 'denied')
+  const [fromLead, fromOwner] = leadNote(p, child).split("The owner's own messages")
+  assert.doesNotMatch(stored.input + fromLead, /retired/)
+  assert.match(fromOwner!, /add no permission.*retired/)
   assert.doesNotMatch(stored.input + stored.criteria, /merge it|Look over|Say if it is fine/)
   assert.match(leadNote(p, child), /not the owner's; adds no permission.*merge it.*Look over.*Say if it is fine/)
   assert.equal(p.rows("select 1 from events where task=? and kind='chief_worker_scope'", child).length, 0)
-  const reworded = await call({topic:'Is that caption right?',note:'other wording'})
+  const reworded = await call({topic:'Look over the caption for me',note:'other wording'})
   assert.notEqual(reworded.outcome, 'ok', reworded.summary)
   assert.match(reworded.summary, /not delivered/)
   const again = await call({topic:'Look over the caption for me',success:'Say if it is fine',note:wording})

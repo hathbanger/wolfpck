@@ -931,6 +931,21 @@ Owner Pack commands take the task ID as `id`:
 - `taskWaitForEvent {id, token}` moves a queued task into a durable wait. Supply a stable UUID for the wait. The wait does not occupy a model execution slot.
 - `taskContinueFromEvent {id, token, text}` records the owner event and makes only the bound task eligible in one transaction. Retry with the same task, token and text to recover the original event ID. A mismatched token or conflicting payload is rejected. An event received during a pause is retained but cannot admit the task until its branch is released. A cancelled wait cannot be woken.
 
+## Handoffs between teammates
+
+Agents in a Pack share work by default. `team.consult` takes the lead's brief in its own words. The owner's messages on that job travel beside it, labelled as the owner's. An answer to a question card goes with its question. Neither grants permission: merging, publishing, posting a review as the owner and spending keep their own checks.
+
+These facts still stop or trim a handoff:
+
+- **Tool and membership.** `team.consult` is off, a grant is missing, or the teammate is outside the Pack, group or assignment.
+- **Restricted material.** If the run read something the teammate may not receive, the lead's wording stays behind and the teammate can only read on that job, because the wording may have held a limit. A reply they may not open is left out too. The rest is delivered, and the lead is told what was dropped. Credentials are always refused or removed.
+- **A limit the lead set.** `lookOnly: true` makes the handoff reading only. That holds for everyone further down, after a restart too, and nobody below can lift it. A plain limit in the lead's wording, such as "do not change anything", also keeps the command line off for the whole chain.
+- **A limit the owner set.** Before anything is sent, one model reads the owner's messages on the job, plus up to 30 later ones in the same chat, for a limit on who may help or what may be passed on. Code checks that the quoted limit appears in the owner's own message. The agent is told those words. If the owner only wanted part kept back, the lead's brief is sent without the owner's messages.
+
+The reading uses Claude Code or the ChatGPT sign-in, only if an agent in the Pack already uses it, and stops after 20 seconds. If no model answers and nothing restricted was attached, the handoff goes ahead and says the check did not run. Otherwise the owner gets one question with two choices. Work an agent received from a teammate cannot ask the owner this way, so it is refused.
+
+`node scripts/sharing-eval/run.ts` measures the reading against made-up wording with a live model.
+
 ## Pack Dens
 
 Ask a project Pack’s Alpha in personal chat to propose a Den. For example, “Propose a Den of three wolves to try our onboarding flow every day.” Review the named lead, mission and each existing or new member, then choose **Create Den** within seven days. You can also type “yes” or “make the den” right after the proposal. If another question came up since, Wolfpack treats the yes as an ordinary message. The authenticated owner approves exactly that plan. Scheduling is a separate action. Sidebar layout changes stay local to each device.

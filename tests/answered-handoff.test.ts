@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
 import { Engine } from '../runtime/engine.ts'
 import { tempPack } from './fixtures/pack.ts'
+import { ownerLimit } from './fixtures/sharing-reader.ts'
 
 type Codex = NonNullable<ConstructorParameters<typeof Engine>[3]>
 type Result = { outcome: string; summary: string }
@@ -14,10 +15,11 @@ const answer = 'Send Robin only the synthetic test findings and the link to PR #
 // Opens a job, lets the owner answer its question, then runs the next turn through the real engine.
 async function answeredJob(
   t: TestContext,
-  { reply = answer, by = 'system', text = opening, later = '' },
+  { reply = answer, by = 'system', text = opening, later = '', limit = '' },
   inputs: Record<string, unknown>[],
 ) {
   const { p } = tempPack(t)
+  ownerLimit(p, limit)
   const thread = p.agent('Gauge', 'Engineer', 'G', binding)
   const lead = p.one('select owner from threads where id=?', thread).owner
   p.agent('Robin', 'Reviewer', 'R', binding)
@@ -96,11 +98,14 @@ test('it opens nobody else, and never the opening text', async (t) => {
 for (const [name, options] of [
   ['no answer', { reply: '' }],
   ['a bare yes', { reply: 'Yes.' }],
-  ['a refusal', { reply: 'No, do not send Robin anything.' }],
-  ['a private answer', { reply: answer + ' Keep this between us.' }],
+  ['a refusal', { reply: 'No, do not send Robin anything.', limit: 'do not send Robin anything' }],
+  ['a private answer', { reply: answer + ' Keep this between us.', limit: 'Keep this between us.' }],
   ['an answer naming nobody', { reply: 'Send the synthetic test findings.' }],
-  ['an answer taken back later', { later: 'Stop. Do not send that.' }],
-  ['an opening the owner wrote and kept private', { by: 'owner', text: 'Review the binding test. Keep this private.' }],
+  ['an answer taken back later', { later: 'Stop. Do not send that.', limit: 'Do not send that.' }],
+  [
+    'an opening the owner wrote and kept private',
+    { by: 'owner', text: 'Review the binding test. Keep this private.', limit: 'Keep this private.' },
+  ],
 ] as const)
   test(`${name} opens no handoff`, async (t) => {
     const { results, sent } = await answeredJob(t, options, [{ member: 'Robin', topic: answer }])

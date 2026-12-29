@@ -1,3 +1,4 @@
+import { ownerLimit } from './fixtures/sharing-reader.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -333,10 +334,11 @@ test('Chief relay requires its exact owner origin, destination and current deleg
   const second=team.claim()!,secondRun=randomUUID()
   assert.equal(second.id,restricted.receipt.task)
   team.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',secondRun,second.thread,second.id,'{}')
-  assert.equal(chiefConsultation(team,second.id),undefined)
+  ownerLimit(team,'Keep this private.')
   assert.equal((await invoke(team,agentPrincipal(team,second,secondRun,offered),'team.consult',args)).outcome,'denied')
   assert.equal(team.one('select count(*) n from work_handoffs').n,0)
   team.tx(()=>team.finish(second,'completed'))
+  ownerLimit(team)
   const partial=dispatch('Have Lead ask a teammate to verify the build, then publish a hosted page and DM me the report.',
     'Choose a teammate yourself to verify the build. Afterward publish a hosted page and DM the owner the report.')
   const third=team.claim()!,thirdRun=randomUUID()

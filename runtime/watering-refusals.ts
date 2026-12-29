@@ -8,8 +8,6 @@ import { missingPathReason } from './toolkit/github-repository.ts'
 // A shared room reads these counts. Stored failure detail can quote paths, arguments
 // and owner words, so it is only compared whole with this list, and the list's own
 // string is what gets printed. A tool is named only if it is in the built-in catalog.
-const quote = 'Quote an exact passage from the assignment this teammate can access.'
-
 export const sharingDenial =
   'The current request cannot be shared with a teammate. Continue directly within its scope, or ask for a new shareable instruction if a handoff is essential.'
 
@@ -18,8 +16,6 @@ const restrictedPath = 'Choose a regular project source, test, or documentation 
 export const refusalReasons = [
   'Access is unavailable for this membership.',
   'This workspace changed. Reindex the source and retry.',
-  quote,
-  quote + ' If the whole owner request applies, set useOwnerRequest=true and omit topic.',
   // Hand-offs
   'That handoff was already sent. Use its result, or quote the next step and attach the relevant reply.',
   'This turn cannot start another consultation.',
@@ -29,7 +25,7 @@ export const refusalReasons = [
   'Assign this request to one of the named teammates with mode=assign.',
   'Choose one of the teammates named in the owner request.',
   'One teammate has already received this request. Use the existing assignment.',
-  'Use either topic or useOwnerRequest. The full owner request is available for ordinary personal-chat handoffs.',
+  'Remove credentials from your note or wording and retry.',
   'The owner made this task read-only. Delegate investigation or verification only.',
   'No qualified candidate is currently offered and granted for this assignment. No work was queued.',
   'Teammate consultation is disabled for this Pack. The owner can enable team.consult in Toolkit settings.',

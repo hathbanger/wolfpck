@@ -67,8 +67,8 @@ const items = async (p: Pack) => JSON.parse(await wateringFacts(p)).toolRefusals
 test('real refusals map to their fixed reasons, whether saved as denied or failed', async (t) => {
   const s = pack(t)
   const consult = (args: object) => invoke(s.p, s.principal, 'team.consult', { member: 'Bob', focus: 'fact', ...args })
-  const denied = await consult({ topic: 'something nobody asked for' })
-  const failed = await consult({ topic: 'port readiness', useOwnerRequest: true })
+  const denied = await consult({ topic: 'port readiness', replyId: uuid() })
+  const failed = await consult({ topic: 'port readiness', note: 'Authorization: Bearer ghp_' + 'a'.repeat(36) })
   assert.deepEqual([denied.outcome, failed.outcome], ['denied', 'failed'], denied.summary + failed.summary)
   assert.deepEqual(
     (await items(s.p))

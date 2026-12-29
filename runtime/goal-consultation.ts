@@ -5,13 +5,15 @@ import { rememberSources, sourcesFor } from './source-context.ts'
 import { handoffKey } from './workshop/operational-feed.ts'
 import { routineHandoffOrigin } from './chat-routines.ts'
 import { registeredModelEvaluator } from './workshop/model-evaluations.ts'
-import { feedbackReviewTarget, ownerAnswersNaming, ownerRequestFor, publishedReviewTarget } from './pr-review-handoff.ts'
-import { deferredDelivery } from './relay-memory.ts'
+import { feedbackReviewTarget, ownerRequestFor, publishedReviewTarget } from './pr-review-handoff.ts'
 import { bindingSchema, limits, type Pack } from './store.ts'
 import { approvedPlans, chainMembers, handoffChain, ownerAnswers } from './toolkit/owner-chain.ts'
+import { readSharing, type Sharing, wordsDigest } from './authority/sharing.ts'
+import { carriedWords, jobWords, type CarriedWords, type JobWords } from './handoff-words.ts'
+import { sharingDenial } from './watering-refusals.ts'
 import { envelopeTextLimit } from './pack-envelope.ts'
 import { assignableTools } from './extensions/registry.ts'
-import { agentKeptFromTeam, consultationReplies, implementationIssue, recommendationIssue, keptFromTeam, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
+import { consultationReplies, implementationIssue, recommendationIssue, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
 import { coordinationResources, mayPublishCoordination } from './job-coordination.ts'
 import { swarmCriteria } from './swarm-state.ts'
 import { withoutHowlBackground } from './howl-background.ts'
@@ -25,10 +27,8 @@ import { packAlphaContacts } from './command-center-home.ts'
 import { packWorkload, type MemberWorkload } from './pack-workload.ts'
 import {
   namedTeammates,
-  addressedSpecialists,
   ownerCommandText,
   orderedDeliveryStep,
-  wantsQuestionDraft,
   type Teammate,
 } from './consultation.ts'
 import {
@@ -39,75 +39,18 @@ import {
   type Row,
 } from './toolkit/contracts.ts'
 
-const restricted =
-  /\b(?:private|privately|confidential|secret|credential|password|off the record|between us|solo|alone|yourself|on your own|independently|no tools|without (?:using )?tools|without (?:asking|contacting|messaging|consulting|help|sharing)|no (?:contact|consultation|outreach|teammates?)|(?:do not|don['’]?t|never) (?:ask|contact|consult|involve|share|send|tell|use tools|reach out|message|talk to|loop in)|unless|only if|wait until|when i approve|after (?:my|i) (?:approval|approve)|hypothetical|pretend|roleplay|example (?:of|request)|hold off|until (?:i|we) (?:say|ask|approve)|no need to (?:ask|contact)|without (?:my|our) approval)\b/iu
+// Why a job has no words of the owner's to hand on.
+export type SharingBlock = 'empty' | 'chief'
 
-export type SharingBlock = 'solo' | 'privacy' | 'contact' | 'condition' | 'example' | 'transcript' | 'draft' | 'credential' | 'empty' | 'chief'
-
-// Each entry names the kind of wording that stops a handoff. The kinds are fixed
-// text: the denial never repeats what the owner wrote.
-const restrictedKinds: ReadonlyArray<[SharingBlock, RegExp]> = [
-  ['privacy', /^(?:private|privately|confidential|secret|credential|password|off the record|between us)$/iu],
-  ['solo', /^(?:solo|alone|yourself|on your own|independently|no tools|without (?:using )?tools|(?:do not|don['’]?t|never) use tools)$/iu],
-  ['condition', /^(?:unless|only if|wait until|when i approve|after |hold off|until |without (?:my|our) approval)/iu],
-  ['example', /^(?:hypothetical|pretend|roleplay|example )/iu],
-]
-
-const transcriptReference = /\btranscripts?\b/iu
-const transcriptComponent = /\btranscript(?=[ \t-]+(?:cach(?:e|ing)|diff(?:ing|s)?|hydration|layout|loading|paginat(?:ion|ing)|parsing|projection|refresh(?:es)?|render(?:er|ing)?|reuse|routing|scroll(?:ing)?|search|serialization|sorting|stor(?:age|ing)|sync(?:ing)?|virtualization)\b)/giu
-const transcriptSourceFile = /(^|[\s(`'"“])((?:\/?[\w.-]+\/)+[\w.-]*?)\btranscript\b(?=[\w.-]*\.(?:[cm]?[jt]sx?|swift|rs|py)(?![\w/-]|\.[\w.-]))/giu
-const transcriptMaterial = /\b(?:attached|copied|forwarded|full|pasted|raw|verbatim)\s+(?:(?:chat|conversation|meeting)\s+)?transcripts?\b|\btranscripts?\s*(?::|(?:below|follows)\b)/iu
-const transcriptOutput = /\b(?:attach|copy|extract|forward|include|paste|quote|send|share|summari[sz]e)\b[^.!?\n]{0,80}\btranscripts?\b[^.!?\n]{0,35}\b(?:contents|excerpts?|lines|matches|messages|output|results|text)\b/iu
-const quotedExchange = /^\s*["“‘'][\s\S]*["”’']\s*$|(?:^|\n)[ \t]*(?:>|\[\d{1,2}:\d{2}(?::\d{2})?[^\n\]]*\])|(?:^|\n)[ \t]*[\p{Lu}][\p{L}\p{M}.'’ -]{0,40}:[ \t]+[^\n]+\n[ \t]*[\p{Lu}][\p{L}\p{M}.'’ -]{0,40}:[ \t]+/u
-
-function referencesTranscriptMaterial(text: string) {
-  if (!transcriptReference.test(text)) return false
-  if (transcriptMaterial.test(text) || transcriptOutput.test(text) || quotedExchange.test(text)) return true
-  // Product operations and source filenames can name the feature. Remove the
-  // name only for this check, and check every other reference independently.
-  return transcriptReference.test(text.replace(transcriptComponent, '').replace(transcriptSourceFile, '$1$2'))
-}
-
-// The same later wording that takes an answer back in pr-review-handoff.ts.
-const takesBack = /^\s*(?:no|nope|nah)\b|\b(?:if|unless|until|never|not|don['’]?t|stop|cancel|wait|hold|skip|hypothetical|pretend|without posting|instead of|(?:once|after|when|before) (?:i|we))\b/i
-const negated = /\b(?:no|not|never|without|stop|cancel|skip|hold|don['’]?t|won['’]?t|shouldn['’]?t|can['’]?t)\b/i
-// "Don't review PR 27" contains "review PR 27", so a quote counts only when nothing before it in its sentence says no.
-export const grantsPassage = (answer: string, topic: string) => {
-  const at = answer.indexOf(topic)
-  return at >= 0 && !negated.test(answer.slice(0, at).split(/[.!?;\n]/).at(-1)!)
-}
-// An answer that refuses the work or waits on something approves nothing. One that only limits it, such as
-// "review it but don't change anything", still travels: the limit is enforced on the teammate too.
-const refusesWork = /^\s*(?:no|nope|nah|stop|cancel|wait|hold|not (?:yet|now))\b|\b(?:if|unless|until|hypothetical|pretend|instead of|(?:once|after|when|before) (?:i|we))\b|\b(?:don['’]?t|do not|never)\s+(?:[\w’']+\s+){0,2}?(?:have|ask|tell|get|send|assign|start|run|do)\b/i
-
-// True when the owner wrote a later “stop” or “don't” after every time they gave this answer.
-export function answerTakenBack(p: Pack, tasks: string[], thread: string, answer: string) {
-  const given = p.rows(`select e.rowid position,e.thread from events e
-    join cards c on c.id=json_extract(e.body,'$.request') and c.task=e.task and c.state='submitted'
-    where e.task in (select value from json_each(?)) and e.author='owner' and e.kind='text'
-      and json_extract(e.body,'$.text')=? and not exists(select 1 from hidden_messages where event=e.id)`, JSON.stringify(tasks), answer)
-  return given.every(row => p.rows(`select json_extract(body,'$.text') text from events
-    where rowid>? and thread in (?,?) and author='owner' and kind='text'`, row.position, row.thread, thread)
-    .some(later => takesBack.test(String(later.text))))
-}
-
-// A bare yes names no work, so it is never one of the texts a lead can hand on.
-const bareYes = /^(?:yes|yesh|yep|yeah|yup|ok(?:ay)?|sure|go ahead|do it)[\s.!]*$/iu
-
-// What the owner told this lead to do when answering its question cards, leaving out refusals and withdrawn answers.
-const ownerInstructions = (p: Pack, tasks: string[], thread: string, name: string): string[] =>
-  tasks.flatMap(id => ownerAnswers(p, id)).filter(text => consultationBrief(text, name) && !bareYes.test(text.trim()) &&
-    !refusesWork.test(text) && !answerTakenBack(p, tasks, thread, text))
-
-// Wolfpack opens some jobs itself, quoting what agents wrote. The owner did not write that opening, so its wording
-// cannot be them asking for secrecy, and their answer naming a teammate is the instruction. It opens only that teammate.
-export function answeredHandoffs(p: Pack, task: Row, name: string, tasks: string[] = [task.id]): { text: string; members: Teammate[] }[] {
+// Wolfpack opens some jobs itself, quoting what agents wrote. The owner did not write that opening, so only their answer
+// to a question card on that job can bring in a teammate, and it opens only the teammate it names.
+export function answeredHandoffs(p: Pack, task: Row, tasks: string[] = [task.id]): { text: string; members: Teammate[] }[] {
   if (task.parent || !p.rows(`select 1 from events where task=? and thread=? and author='system' and kind='text'
       and json_extract(body,'$.text')=?`, tasks.at(-1)!, task.thread, task.input).length ||
       p.rows(`select 1 from events where task=? and author='owner' and kind='text' and json_extract(body,'$.text')=?`,
         tasks.at(-1)!, task.input).length) return []
   const others = (p.rows('select id,name from roster_agents') as Teammate[]).filter(member => member.id !== task.owner)
-  return ownerInstructions(p, tasks, task.thread, name)
+  return tasks.flatMap(id => ownerAnswers(p, id))
     .map(text => ({ text, members: namedTeammates(text, others) })).filter(({ members }) => members.length)
 }
 
@@ -133,87 +76,11 @@ const usefulResult = {
   closeout: 'Return the final plan, the review outcomes and any unresolved decisions.',
 }
 
-// The question uses a passage from the owner assignment. Reply attachments
-// travel as references and are resolved for each specialist in the work brief.
+// The owner's request without its command prefix or the background The Daily Howl adds. Credentials never travel.
 export function consultationBrief(raw: string, agent: string) {
-  return shareableBrief(raw, agent).brief
-}
-
-// Names why consultationBrief refused the same text, for the denial message.
-export function consultationBlock(raw: string, agent: string): SharingBlock | undefined {
-  return shareableBrief(raw, agent).block
-}
-
-function shareableBrief(raw: string, agent: string): { brief?: string; block?: SharingBlock } {
-  const text = ownerCommandText(withoutHowlBackground(raw), agent).trim()
-  const swarm = swarmCriteria(text)
-  const scope = text
-    // The compound describes the exercise, not who may work on it.
-    .replace(/\bstand-alone(?= exercise\b)/giu, 'standalone')
-    // "Leave any uncommitted files alone" protects work on disk, not who may do the job.
-    // Only listed objects count, so a person or a bare "leave it alone" stays restricted.
-    .replace(/\bleave\s+(?:(?:any|all|of|the|my|our|your|these|those|this|that|other|existing|uncommitted|untracked|unstaged|staged|unrelated|modified|dirty|local|open)\s+){0,5}(?:files?|changes?|edits?|branch(?:es)?|commits?|worktrees?|checkouts?|director(?:y|ies)|folders?|repos?|repositor(?:y|ies)|prs?|pull requests?|issues?|tests?|code|config|settings|docs)\s+alone\b/giu, '')
-    // A standalone disk constraint can also qualify a folder by its path or location.
-    // Change only the solo-work cue for this check; keep inspecting the path and keep
-    // the original words for exact quotes. This does not grant access to the folder.
-    .replace(/((?:^|[.!?\n][ \t]*)(?:please )?leave (?:the )?(?:`(?:~|\.{1,2})?\/(?:[\w.-]+\/)*[\w.-]+\/?` (?:folder|directory)|(?:folder|directory) on disk) )alone(?=$|[.!?\n])/giu, '$1untouched')
-    // "Several small PRs, each useful alone" describes the deliverables, not who may work on them.
-    .replace(/\b(each|every one|all)(\s+(?:of\s+(?:them|these|which)\s+)?(?:is\s+|are\s+)?(?:useful|usable|valuable|complete|reviewable|shippable|mergeable|releasable))\s+(?:alone|independently)\b/giu, '$1$2')
-    // In a canonical macOS temporary path, "private" is a filesystem prefix.
-    // Keep checking the rest of the path and keep the original text for the handoff.
-    .replace(/(^|[\s([{=:"'`“‘])\/private(?=\/(?:tmp|var\/tmp|var\/folders\/[\w-]{2}\/[\w-]+\/T)\/)/gmu, '$1')
-    // A standalone instruction to protect invite credentials limits the evidence
-    // a teammate can receive. It does not prevent a separate QA handoff.
-    .replace(/(^|[.!?\n]\s*)keep (?:(?:[\p{L}\p{N}_-]+['’]s real invite and )?(?:(?:all|any)(?: other)? )?)(?:tokens|credentials) private(?=$|[.!?])/gimu, '$1')
-    .replace(/\bthen (?:check|review|verify) (?:it|the (?:plan|draft|proposal|result)) yourself\b/giu, '')
-    // Independence belongs to the named recipient in this clause.
-    .replace(/(\bask\s+@?[\p{L}][\p{L}\p{N}_-]*(?:\s+[\p{L}][\p{L}\p{N}_-]*){0,2}\s+to\s+)independently\b/giu, '$1')
-    // The same holds when the owner assigns the work to someone by name. The name must be
-    // capitalised or tagged, so "you have to independently review it" stays with the agent,
-    // and a refusal earlier in the sentence ("do not have Robin ...") stays a refusal.
-    .replace(/(?<!\b(?:[Dd]o not|[Dd]on['’]?t|[Nn]ever|[Nn]ot|[Cc]annot|[Cc]an['’]?t|[Ww]ithout|[Aa]void)\b[^.!?\n]*)(\b(?:(?:[Aa]ssign|[Gg]et|[Tt]ell)\s+(?:@[\p{L}]|(?!(?:I|You|It|This|That|Them|Me|Us)\b)\p{Lu})[\p{L}\p{N}_-]*\s+to|[Hh]ave\s+(?:@[\p{L}]|(?!(?:I|You|We|They|It|This|That|Them|Me|Us)\b)\p{Lu})[\p{L}\p{N}_-]*)\s+)independently\b/gu, '$1')
-    // A whole sentence that only keeps secrets out of the work limits its content.
-    // Naming a person, or any other object, leaves the restriction in place.
-    .replace(/(^|[.!?\n]\s*)(?:please )?(?:do not|don['’]t|never) (?:share|send) (?:any )?(?:secrets?|credentials?|passwords?|tokens?)(?:(?:, | or | and |, or )(?:secrets?|credentials?|passwords?|tokens?))*(?=$|[.!?\n])/gimu, '$1')
-    // "Do not review it yourself" asks for a handoff. Only the word naming the agent is
-    // replaced, so any other restriction in the sentence still applies.
-    .replace(/((?:^|[.!?,;:\n]\s*|\b(?:and|but|please)\s+)(?:do not|don['’]t|never)\s+(?!mind\b|worry\b|bother\b)(?:(?!\b(?:and|but|then|just|instead|so|until|unless|if|when|because)\b)[^.!?,;:\n]){1,80}?)\b(?:yourself|alone|on your own|solo)\b/giu, '$1directly')
-    // Checking each item on its own merits is how to check, not who may take part.
-    .replace(/\b((?:check|confirm|review|test|verify)\s+(?:each|every)\s+(?:[\w-]+\s+){1,2})independently\b/giu, '$1')
-    .replace(/\bindependently(?= (?:deployable|editable|mergeable|releasable|reviewable|shippable|testable|useful)\b)/giu, 'separately')
-    // Not asking the owner, or not sending the same thing twice, says nothing about teammates.
-    .replace(/\b(?:do not|don['’]?t|never)\s+(?:send (?:a |any )?duplicates?(?:\s+or\s+ask (?:the owner|me))?|ask (?:the owner|me))\b(?![^.!?\n]*\b(?:or|and|anyone|anybody|everyone|team|teammates?|others?|else)\b)/giu, '')
-    // A numbered issue or pull request describes a work dependency, not who may participate.
-    .replace(/\bindependently(\s+of\s+(?:(?:issue\s+|PR\s+)?#[1-9]\d{0,8}|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/[1-9]\d{0,8}\/?))(?=$|[\s.,;:!?)])/giu, '$1')
-    // A negative constraint on operational execution governs that action.
-    // It does not prohibit teammates from coordinating the rest of the job.
-    .replace(/(\b(?:do not|don['’]t|never)\s+[^.!?\n]{0,160}\b(?:restart|deploy|roll\s+out|release|publish|merge)\s+)independently\b/giu, '$1without coordination')
-    // A prior check described in the request is evidence, not an instruction to work alone.
-    .replace(/((?:^|[.!?:\n][ \t]*)[ \t]*(?:the )?(?:(?:previous|earlier) )?(?:fixture|report|reviewer|auditor|tester|source)(?: [a-z]+[-_]?\d[\w-]*)? (?:already )?)independently (?=(?:checked|confirmed|found|observed|reported|tested|verified)\b)/gimu, '$1')
-  if (keptFromTeam(scope)) return { block: 'privacy' }
-  const packScope = scope.replace(/(?<![\w/])private(?:ly)?\b(?!\/)/giu, '')
-  // The explicit swarm command authorizes collaboration. Words describing
-  // individual worker results do not revoke that authorization.
-  const swarmSolo = /(?:^|[.!?]\s+)(?:please\s+)?(?:work|operate|handle (?:this|it)|do (?:this|it|the work)|complete (?:this|it|the work))\s+(?:solo|alone|by yourself|on your own|independently)\b/iu
-  const permissionScope = swarm ? packScope.replace(/\b(?:solo|alone|yourself|on your own|independently)\b/giu,'') : packScope
-  if (swarm && swarmSolo.test(swarm)) return { block: 'solo' }
-  const wording = restricted.exec(permissionScope)?.[0]
-  if (wording) return { block: restrictedKinds.find(([, kind]) => kind.test(wording))?.[0] ?? 'contact' }
-  if (referencesTranscriptMaterial(scope)) return { block: 'transcript' }
-  if (wantsQuestionDraft(text)) return { block: 'draft' }
-  if (scrub(text) !== text) return { block: 'credential' }
-  if (
-    /\b(?:ask no one|no questions|keep (?:it|this) to yourself|without (?:involving|telling|looping in) anyone)\b/iu.test(
-      text,
-    )
-  )
-    return { block: 'contact' }
-  const marked =
-    /^(?:\/goal\s+|(?:(?:our|my|your) )?(?:goal|objective|assignment)(?:\s*:\s*|\s+is (?:to )?))/iu.exec(
-      text,
-    )
-  const brief = (swarm ?? (marked ? text.slice(marked[0].length) : text)).trim()
-  return brief ? { brief } : { block: 'empty' }
+  const text = scrub(ownerCommandText(withoutHowlBackground(raw), agent)).trim()
+  // A bare “ok” is all prefix, and it is still what the owner said.
+  return (swarmCriteria(text) ?? text.replace(/^\/goal\s+/iu, '')).trim() || scrub(raw).trim() || undefined
 }
 
 // Offer creation only for an owner-addressed, original message. This operation has
@@ -224,19 +91,7 @@ export function handoffCandidates(
   speaker: string,
 ) {
   const raw = ownerCommandText(withoutHowlBackground(input), speaker)
-  if (
-    /\b(?:credential|password|token|api key|passphrase|notebook|hypothetical|example|pretend|roleplay|solo|alone|between us|off the record|never|unless|without (?:asking|contacting|sharing)|wait to send|hold off|no (?:contact|outreach|tools)|only if|after (?:my|our) approval)\b/iu.test(
-      raw,
-    ) ||
-    /\b(?:do not|don['’]?t) (?!tell me\b|show me\b|reveal (?:it|the (?:secret|surprise)) to me\b)/iu.test(
-      raw,
-    ) ||
-    referencesTranscriptMaterial(raw) ||
-    wantsQuestionDraft(raw) ||
-    deferredDelivery(raw) ||
-    scrub(raw) !== raw
-  )
-    return []
+  if (scrub(raw) !== raw) return []
   const named = namedTeammates(raw, roster)
   return named.length === 1 ? named : []
 }
@@ -249,7 +104,7 @@ export function groupConsultationRoster(p: Pack, thread: string): string[] | und
 
 export function chiefConsultation(p:Pack, task:string) {
   const origin = chiefAssignmentOrigin(p,task)
-  if (!origin || !consultationBrief(origin.original,'Chief')) return
+  if (!origin) return
   return {...origin,brief:origin.request+'\n\nCompletion check\n'+origin.criteria}
 }
 
@@ -343,8 +198,8 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
     )
   const opened = !chief && !groupMembers && p.rows(`select t.*,a.name from segments s join tasks t on t.id=s.task
     join active_agents a on a.id=t.owner where s.id=? and t.owner=?`, c.run, c.member)[0]
-  const answered = !!opened && (!consultationBrief(opened.input, opened.name) || !isWorkshopEngineer(p, c.member)) &&
-    answeredHandoffs(p, opened, opened.name, chain.length ? chain : undefined).length > 0
+  const answered = !!opened && !isWorkshopEngineer(p, c.member) &&
+    answeredHandoffs(p, opened, chain.length ? chain : undefined).length > 0
   const task = p.rows(
     `select t.*,a.name,e.id request,json_extract(s.manifest,'$.consultationReplies') replyIds,
       json_extract(e.body,'$.teammateAlternatives') teammateAlternatives,
@@ -356,11 +211,10 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
     and ((e.task=coalesce(?,t.id) and e.author='owner' and json_extract(e.body,'$.text')=t.input and json_extract(e.body,'$.workingRequest') is null)
       or (e.author='system' and e.id=?)
       or (?=1 and e.author='system' and e.task=t.id and json_extract(e.body,'$.text')=t.input))
-    and (?=0 or (not exists(select 1 from hidden_messages where event=e.id) and not context_expired(e.task)
-      and not exists(select 1 from conversation_instructions where task in (select value from json_each(?)))))
+    and (?=0 or (not exists(select 1 from hidden_messages where event=e.id) and not context_expired(e.task)))
     and not exists(select 1 from consultations c where c.continuation=t.id and (
       (c.answer is null and c.unavailable is null) or not exists(select 1 from work_handoffs w where w.child=c.child)))
-    and not exists(select 1 from cards where task=t.id and not (kind='input' and state='submitted' and coalesce(json_extract(scope,'$.assignmentQuestion'),0)=1))
+    and not exists(select 1 from cards where task=t.id and state not in ('submitted','cancelled'))
     and not exists(select 1 from document_requests where task=t.id)
     and not exists(select 1 from message_handoffs where task=t.id) limit 1`,
     origin,
@@ -375,7 +229,6 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
     // The Workshop writes its engineer's jobs itself, so no owner message starts them.
     !groupMembers && (isWorkshopEngineer(p, c.member) || answered) ? 1 : 0,
     chain.length > 1 ? 1 : 0,
-    JSON.stringify(chain),
   )[0]
   if (!task)
     throw new KitError(
@@ -405,26 +258,26 @@ export function backlogReviewTurn(p:Pack,id:string) {
       and json_extract(assignment.body,'$.issueBatch')=lead.id and json_extract(assignment.body,'$.issue')=item.url
       and not exists(select 1 from consultations where continuation=t.id and answer is null and unavailable is null)
     order by lead.rowid desc limit 1`,id)[0]
-  return task && consultationBrief(task.original,'') ? task : undefined
+  return task
 }
 
-function scopedBuildQuestion(build: Row, args: Row) {
-  const retry = 'Retry team.consult with member=' + build.reviewerName +
-    ', topic=' + build.issue + ', and focus=constraint for a scope question.'
-  const extra = ['reviewTarget', 'replyId', 'contextReplyId', 'useOwnerRequest'].filter(field => args[field])
-  if (extra.length)
-    throw new KitError('denied', 'The backlog already supplies the context. Omit ' + extra.join(', ') + '. ' + retry, undefined, 'request-context')
-  if (args.mode === 'assign' || args.additional?.length)
-    throw new KitError('denied', 'A build can ask its lead one question and wait for the reply. ' + retry, undefined, 'request-context')
-  if (!buildQuestions.includes(args.focus))
-    throw new KitError('denied', 'A build question uses focus revision, fact, constraint, or review. ' + retry, undefined, 'request-context')
-  if (args.issueTarget !== undefined && githubItemLink(args.issueTarget)?.url !== build.issue)
-    throw new KitError('denied', 'issueTarget must match the assigned issue. ' + retry, undefined, 'request-context')
-  const topic = args.topic ?? build.issue
+// A build has one lead and one issue, so whatever else the call names is left out and the lead's wording goes in the note.
+function scopedBuildQuestion(build: Row, args: Row, dropped: string[]) {
+  const topic = githubItemLink(args.topic)?.url ?? args.topic
+  const other = githubItemLink(args.issueTarget)?.url
+  const note = [topic && !githubItemLink(topic) && topic, other && other !== build.issue && 'About: ' + other,
+    args.reviewTarget && 'About: ' + args.reviewTarget, args.note, args.success && 'Success criteria: ' + args.success]
+    .filter(Boolean).join('\n')
+  const pull = githubItemLink(args.reviewTarget)?.url
+  const kept = ['member', 'topic', 'note', 'success', 'focus', 'lookOnly', ...(other ? ['issueTarget'] : []), ...(pull ? ['reviewTarget'] : [])]
+  const left = Object.keys(args).filter(key => args[key] !== undefined && args[key] !== false && !kept.includes(key) && !(key === 'mode' && args.mode === 'ask'))
+  if (args.focus && !buildQuestions.includes(args.focus)) left.push('focus=' + args.focus)
+  if (left.length) dropped.push('Left out: ' + left.join(', ') + '. A build asks its backlog lead one question about its own issue and waits.')
   return {
     member: args.member,
-    topic: githubItemLink(topic)?.url ?? topic,
-    focus: args.focus,
+    topic: githubItemLink(topic) ? topic : build.issue,
+    focus: buildQuestions.includes(args.focus) ? args.focus : 'constraint',
+    ...(note && { note }),
   }
 }
 
@@ -457,43 +310,45 @@ function scheduledModelEvaluationTurn(p:Pack,c:Principal,args:Row):Row|undefined
   for (const [field,only] of [['focus','fact'],['tier','standard']])
     if ([args[field],second[field]].some(value=>value!==undefined && value!==only))
       throw new KitError('denied',`Use ${field}=${only} for both workers.`)
+  const leftOut = new Set<string>()
   // Both workers get the same question. Anything else on the call would make the trial uneven, so it is not sent.
   for (const [value,allowed] of [[args,['member','focus','topic','success','tier','mode','additional']],[second,['member']]] as [Row,string[]][])
     for (const key of Object.keys(value)) if (!allowed.includes(key)) {
       if (value===second && ['topic','success'].includes(key) && value[key]!==undefined && value[key]!==args[key])
         throw new KitError('denied',`Both workers need the same ${key}. Send it once and leave it out of additional.`)
+      if (!['lookOnly', 'background'].includes(key)) leftOut.add(key)
       delete value[key]
     }
   Object.assign(args,{focus:'fact',tier:'standard'})
   Object.assign(second,{focus:'fact',tier:'standard',topic:args.topic,...(args.success!==undefined && {success:args.success})})
-  const unsafe=[args.topic,args.success].some(text=>text && ['transcript','credential'].includes(consultationBlock(text,task.name) ?? ''))
   if (!args.member || !second.member || !args.topic) throw new KitError('denied','Name both workers and give the question in topic.')
   if (args.topic.length>2000) throw new KitError('denied',`The question is ${args.topic.length} characters. Shorten it to 2,000 or fewer.`)
-  if (unsafe) throw new KitError('denied','The question refers to a private conversation or holds a credential. Use supplied facts only.')
+  if ([args.topic,args.success].some(text => text && scrub(text)!==text)) throw new KitError('denied','The question holds a credential. Remove it and retry.')
   if (p.rows('select 1 from tasks where parent=?',task.id).length)
     throw new KitError('limited','This scheduled occurrence already dispatched its comparison. Use the receiving results.')
-  return {...task,scheduledOrigin:origin,scheduledModelEvaluation:true,replyIds:'[]'}
+  return {...task,scheduledOrigin:origin,scheduledModelEvaluation:true,replyIds:'[]',
+    ...(leftOut.size && {leftOut:['Left out: '+[...leftOut].join(', ')+'. Both workers get the same question and nothing else.']})}
 }
 
-function scheduledIssueTurn(p: Pack, c: Principal, args: Row) {
-  if (!c.privateAccess || c.actor !== 'agent' || c.readOnlyTask || args.focus !== 'implement' ||
-      args.additional?.length || args.contextReplyId || args.reviewTarget || !githubItemLink(args.issueTarget) && !args.replyId)
-    throw new KitError('denied', 'A routine can hand off a selected issue from its current GitHub lookup.')
+function scheduledTurn(p: Pack, c: Principal, args: Row) {
+  if (!c.privateAccess || c.actor !== 'agent' || c.readOnlyTask)
+    throw new KitError('denied', 'This scheduled run cannot hand off work.')
   const task = p.rows(`select t.*,a.name from segments s join tasks t on t.id=s.task join active_agents a on a.id=t.owner
     where s.id=? and s.thread=? and t.root=? and t.owner=? and t.state='running'
     and not exists(select 1 from consultations where continuation=t.id)
     and not exists(select 1 from cards where task=t.id and state='pending')`,c.run,c.session,c.root,c.member)[0]
   const origin = task && routineHandoffOrigin(p,task.id)
-  if (!origin || !routineAllowsIssueWork(origin,task.name))
+  if (!origin || [args, ...(args.additional ?? [])].some(spec => spec.focus === 'implement') && !routineAllowsIssueWork(origin))
     throw new KitError('denied','This schedule does not authorize an implementation handoff.')
   return {...task, scheduledOrigin:origin, replyIds:'[]'}
 }
 
-export function routineAllowsIssueWork(origin: Row, name: string) {
+// What a schedule may change while nobody is watching. This is about the work itself, not about who may be told.
+export function routineAllowsIssueWork(origin: Row) {
   const observation = /\b(?:(?:report|notify|monitor|observe|check|watch|read|triage)[- ]only|(?:only|just) (?:report|notify|monitor|observe|watch)|(?:do not|don['’]t|never) (?:assign|delegate|implement|fix|publish|open (?:a |any )?(?:pr|pull request)))\b/i
   const action = /\b(?:assign|delegate|implement|advance|fix|build|publish|open|create|submit|ship|resolve|close|work on)\b/i
   return [origin.original, origin.instruction].every(text =>
-    !!consultationBrief(text, name) && !explicitlyReadOnly(text) && !observation.test(text) &&
+    !explicitlyReadOnly(text) && !observation.test(text) &&
     action.test(text.replace(/\bopen (?:issues?|prs?|pull requests?)\b/gi, ''))
   )
 }
@@ -522,8 +377,7 @@ export function dependencyTurn(p: Pack, id: string) {
     and not exists(select 1 from kit_denials where member=lead.owner and resource='team.consult')`,
     chain?.lead ?? null, chain?.links.at(-1)?.request ?? null, id)[0]
   if (task) task.participants = chain ? chainMembers(p, id) : [task.sender]
-  if (task && (task.chiefOrigin ? chiefConsultation(p,task.origin) : consultationBrief(task.original, '')) &&
-      !/\b(?:only (?:ask|contact|consult)|(?:ask|contact|consult) only)\b/i.test(task.original)) return task
+  if (task && (!task.chiefOrigin || chiefConsultation(p,task.origin))) return task
 }
 
 function activeRecipient(
@@ -570,11 +424,13 @@ function activeRecipient(
     tool === 'team.consult' ? 'context' : undefined, 'request-context',
   )
 }
-export function leaveOriginalMessage(
+export async function leaveOriginalMessage(
   p: Pack,
   c: Principal,
   args: Row,
   invocation: string,
+  signal: AbortSignal,
+  recheck: () => void,
 ) {
   const task = ownerTurn(p, c)
   const member = activeRecipient(
@@ -590,8 +446,18 @@ export function leaveOriginalMessage(
       'denied',
       'Choose the agent addressed by the owner for this original message.',
     )
+  const words = jobWords(p, task.root)
+  const { decision, digest } = await readSharing(p, { root: task.root, member: c.member, task: task.id }, words, {
+    agent: task.name, teammates: [member.name], brief: 'A message written from the owner’s request.',
+  }, signal)
   return p.tx(() => {
-    c.guard()
+    recheck()
+    activeRecipient(p, c, member.id, c.handoffMembers, 'team.leave_message')
+    if (digest !== wordsDigest(jobWords(p, task.root)))
+      throw new KitError('stale', 'The owner wrote something new. Read it, then leave the message again.')
+    // The message is written from the owner's words, so any limit on them stops it.
+    if (decision ? decision !== 'allowed' : !mayPublishCoordination(p, c, [task.owner, member.id]))
+      throw new KitError('denied', sharingDenial, 'context', 'request-context')
     p.recordHandoff(task.id, member.id, args.kind, true)
     p.run('insert into generated_handoffs values(?,?)', task.id, invocation)
     p.finish(task, 'queued')
@@ -627,35 +493,49 @@ type CapacityRoute = {
   existing?: { child: string; thread: string; lead: string }
 }
 
-const fillerWords = new Set('about also anyone anything before does from have into just make need please should some something that their them then there these they this those what when where which will with work would your'.split(' '))
-const contentWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
-  .filter(word => !fillerWords.has(word)).map(word => word.replace(/s$/u, '')))
+const shareChoices = ['Yes, bring them in', 'No, keep it here']
+const sharingQuestion = (names: string[]) => 'May I bring ' + names.join(' and ') + ' into this?'
 
-// A topic offered as the owner's words must be words of the current request.
-function staleOrChangedQuote(p: Pack, brief: string, task: Row, leads: string, topic: string) {
-  const quotation = /^\s*["“]([^"“”]+)["”]\s*$/u.exec(topic)
-  if (quotation) return !brief.includes(quotation[1])
-  return topic.trim().split(/\s+/u).length >= 4 && !!p.rows(`select 1 from events where thread=? and author='owner'
-    and kind='text' and id!=? and coalesce(task,'') not in (select value from json_each(?))
-    and instr(json_extract(body,'$.text'),?) limit 1`, task.thread, task.request, leads, topic).length
+/** The one case a person must settle: a limit on sharing may exist, and it could not be checked. */
+export class SharingQuestion extends KitError {
+  readonly task: Row
+  readonly names: string[]
+  constructor(task: Row, names: string[]) {
+    super('denied', sharingDenial + ' Blocked by: a limit on sharing that only the owner can settle.', 'context', 'request-context')
+    this.task = task
+    this.names = names
+  }
+  ask(p: Pack) {
+    const card = p.askOwner(this.task, sharingQuestion(this.names), shareChoices, undefined,
+      'I couldn’t check whether you asked to keep this work to me. Anything they may not open stays out either way.')
+    p.finish(this.task, 'waiting_for_input')
+    return card
+  }
 }
 
-// The one passage a paraphrase refers to. The rest of the owner's message stays with the lead.
-export function matchingPassage(brief: string, wording: string) {
-  const wanted = contentWords(wording)
-  let best = '', most = 0
-  for (const passage of brief.split(/(?<=[.!?])\s+|\n+/u).map(part => part.trim()).filter(Boolean)) {
-    const shared = [...contentWords(passage)].filter(word => wanted.has(word)).length
-    if (shared > most) [best, most] = [passage, shared]
-  }
-  return best || undefined
+// Settled only by the exact choice shown on that exact question.
+function sharingAnswer(p: Pack, task: Row, names: string[]) {
+  const chosen = p.rows(`select json_extract(answer,'$.answer') answer from cards where task in (select value from json_each(?))
+    and kind='input' and state='submitted' and json_extract(scope,'$.question')=? order by rowid desc limit 1`,
+    JSON.stringify(task.chain ?? [task.id]), sharingQuestion(names))[0]?.answer
+  return chosen === shareChoices[0] ? 'yes' : chosen === shareChoices[1] ? 'no' : undefined
+}
+
+/** Reads the owner's messages for a limit on this handoff. Nothing is read when nothing new would be sent. */
+export async function checkSharing(p: Pack, c: Principal, { task, requests, words }: ReturnType<typeof prepareConsultation>, signal: AbortSignal) {
+  if (!words.length) return
+  return readSharing(p, { root: task.root, member: c.member, task: task.id }, words, {
+    agent: task.name ?? p.one('select name from agents where id=?', c.member).name,
+    teammates: requests.map(({ name }) => name),
+    brief: requests.map(({ name, brief }) => (requests.length > 1 ? name + ': ' : '') + brief).join('\n\n'),
+  }, signal)
 }
 
 export function prepareConsultation(
   p: Pack,
   c: Principal,
   args: Row,
-  {appDraft,builderQuestion}: {appDraft?:string;builderQuestion?:string} = {},
+  {appDraft,builderQuestion,sharing,ownerApproved}: {appDraft?:string;builderQuestion?:string;sharing?:Sharing;ownerApproved?:boolean} = {},
 ) {
   const dependency =
     !c.privateAccess && c.actor === 'agent' && c.workHandoff
@@ -694,7 +574,19 @@ export function prepareConsultation(
   }
   if (args.capacityCandidates && (build || dependency || appDraft || builderQuestion !== undefined))
     throw new KitError('denied','Use the named recipient for this scoped assignment.','context')
-  if (build && !appDraft) args = scopedBuildQuestion(build, args)
+  const dropped: string[] = []
+  if (build && !appDraft) args = scopedBuildQuestion(build, args, dropped)
+  // Work received from a teammate carries its own context, so extra attachments are left out instead of refused.
+  if (dependency && !appDraft) {
+    const { replyId, contextReplyId, reviewTarget, issueTarget, ...rest } = args
+    if (replyId || contextReplyId) dropped.push('The attached reply was left out: a received assignment already carries its own context.')
+    const links = [reviewTarget && 'Pull request: ' + reviewTarget, issueTarget && rest.focus !== 'recommendation' && 'Issue: ' + issueTarget].filter(Boolean)
+    args = { ...rest, ...(issueTarget && rest.focus === 'recommendation' && { issueTarget }),
+      ...(links.length && { note: [rest.note, ...links].filter(Boolean).join('\n') }) }
+  }
+  for (const spec of [args, ...(args.additional ?? [])])
+    if ((spec.lookOnly || args.lookOnly) && (spec.focus === 'implement' || spec.reviewTarget))
+      throw new KitError('failed', 'lookOnly asks for reading only. Leave it out to have a change made or a review posted.', undefined, 'invalid-input')
   if (args.capacitySkill && !args.capacityCandidates)
     throw new KitError('failed','Use capacitySkill only with capacityCandidates.',undefined,'invalid-input')
   if (!args.member && !args.capacityCandidates)
@@ -720,7 +612,7 @@ export function prepareConsultation(
     ? chiefConsultation(p,p.rows('select task from segments where id=? and thread=?',c.run,c.session)[0]?.task ?? '') : undefined
   const task: Row =
     dependency ?? build ??
-    (c.scheduled ? scheduledModelEvaluationTurn(p,c,args) ?? scheduledIssueTurn(p, c, args) : ownerTurn(p, c, groupMembers, chief, resumedChain(p, c.run)))
+    (c.scheduled ? scheduledModelEvaluationTurn(p,c,args) ?? scheduledTurn(p, c, args) : ownerTurn(p, c, groupMembers, chief, resumedChain(p, c.run)))
   if (
     (dependency || build && appDraft) &&
     (task.owner !== c.member ||
@@ -738,6 +630,7 @@ export function prepareConsultation(
       'denied',
       'Choose one teammate and request a dependency from the shared assignment. Call team.consult with member, topic, and focus (revision, fact, constraint, recommendation, or review, or implement for a change the owner asked for). The current assignment supplies the context.', undefined, 'request-context',
     )
+  dropped.push(...(task.leftOut ?? []))
   const ownerChat = !dependency && !build && !appDraft && !c.scheduled
   if (task.teammateAlternatives && (args.mode !== 'assign' || specs.length !== 1 || args.deliveryText))
     throw new KitError('denied', 'Assign this request to one of the named teammates with mode=assign.')
@@ -753,12 +646,27 @@ export function prepareConsultation(
     throw new KitError('denied', 'Use recipient perspective for a fact or recommendation in an owner conversation.', undefined, 'request-context')
   const brief = dependency || build
     ? task.input
-    : task.answered ? answeredHandoffs(p, task, task.name, task.chain)
+    : task.answered ? answeredHandoffs(p, task, task.chain)
       .filter(({ members }) => specs.every(spec => members.some(member =>
-        member.id === spec.member || member.name.toLowerCase() === spec.member?.toLowerCase()))).map(({ text }) => text).join('\n')
+        member.id === spec.member || member.name.toLowerCase() === spec.member?.toLowerCase()))).map(({ text }) => scrub(text)).join('\n')
     : chief?.brief ?? (task.scheduledModelEvaluation || task.workshopJob ? task.input : consultationBrief(task.input, task.name))
   if (!brief)
     throw new KitError('denied', 'This turn cannot start another consultation.', undefined, 'request-context')
+  // A question to the backlog lead goes back to the agent who already holds the owner's words, and a model comparison
+  // sends one fixed question. Every other handoff is read against everything the owner said about this job.
+  const words: JobWords[] = build || task.scheduledModelEvaluation ? [] : jobWords(p, task.root, [
+    ...(chief ? [{ id: chief.event, text: chief.original, ours: false }] : []),
+    ...(task.scheduledOrigin ? [
+      { id: String(task.scheduledOrigin.origin), text: String(task.scheduledOrigin.original), ours: false },
+      { id: 'routine/' + task.scheduledOrigin.routine, text: String(task.scheduledOrigin.instruction), ours: true },
+    ] : []),
+  ], task.scheduledOrigin?.thread)
+  if (sharing && !ownerApproved && sharing.digest !== wordsDigest(words))
+    throw new KitError('stale', 'The owner wrote something new while this handoff was being checked. Read it, then send the handoff again.')
+  const briefOnly = sharing?.decision === 'brief_only'
+  // A worker who was handed this passes on only the owner's words it received itself.
+  const received: CarriedWords[] | undefined = dependency && JSON.parse(
+    p.rows("select json_extract(body,'$.owner') owner from events where task=? and kind='lead_note'", task.id)[0]?.owner ?? '[]')
   // Only authenticated operator work originates in this ledger. A room post,
   // page-started task or a copied label cannot opt into the private contract.
   const wateringOrigin =
@@ -772,19 +680,12 @@ export function prepareConsultation(
   const leads = JSON.stringify(task.chain ?? [task.id])
   // An answer the owner gave on this task's question card is their instruction too.
   const answers: string[] = ownerChat && !groupMembers && !chief
-    ? ownerInstructions(p, task.chain ?? [task.id], task.thread, task.name) : []
-  // An answer that names teammates is only for them. One that names nobody can go to whoever fits.
+    ? (task.chain ?? [task.id]).flatMap((id: string) => ownerAnswers(p, id)) : []
   const everyone = p.rows('select id,name from roster_agents') as Teammate[]
-  const answersFor = (member: Teammate) => answers.filter((text) => {
-    const named = namedTeammates(text, everyone.filter(({ id }) => id !== task.owner))
-    return !named.length || named.some(({ id }) => id === member.id)
-  })
-  const ownerWords = (member: Teammate) => [String(brief), ...answersFor(member)].join('\n')
   // The owner's yes covers the plan they were shown. It travels only as an exact passage that names the
   // teammate, and never to someone blocked from a source the plan was written from.
   const plans: ReturnType<typeof approvedPlans> = ownerChat && !groupMembers && !chief
-    ? (task.chain ?? [task.id]).flatMap((id: string) => approvedPlans(p, id))
-      .filter((plan: { text: string }) => consultationBrief(plan.text, task.name)) : []
+    ? (task.chain ?? [task.id]).flatMap((id: string) => approvedPlans(p, id)) : []
   const inApprovedPlan = (topic: string, member: Teammate) =>
     namedTeammates(topic, [member]).length > 0 && plans.some((plan: { task: string; text: string }) =>
       plan.text.includes(topic) && p.rows('select id from segments where task=?', plan.task).every(run =>
@@ -796,23 +697,20 @@ export function prepareConsultation(
   const ownerIssues = githubIssueLinks(brief)
 
   const roster = p.rows('select id,name from roster_agents') as Teammate[]
-  const addressed = task.scheduledModelEvaluation ? [] : addressedSpecialists(task.input, roster, task.name)
   const choices: string[] | undefined = task.teammateAlternatives ? JSON.parse(task.teammateAlternatives) : undefined
   const candidates = c.consultationScope?.kind === 'eligible' ? c.consultationScope.members : c.consultationMembers ?? []
   const diagnosticMembers = candidates.filter(member =>
     (!groupMembers || groupMembers.includes(member.id)) &&
     (!build || member.id === build.reviewer) &&
-    (!choices || choices.includes(member.id)) &&
-    (dependency || build || !addressed.length || addressed.some(m => m.id === member.id)))
+    (!choices || choices.includes(member.id)))
   const prepareRequest = (spec: Row, route?: CapacityRoute) => {
     const background = allBackground || spec.background === true
+    const lookOnly = spec.lookOnly === true || args.lookOnly === true
     const delivery = args.deliveryText as string | undefined
-    if (spec.useOwnerRequest && (spec.topic || !ownerChat || groupMembers ||
-        spec.issueTarget || spec.sentryIssue || spec.reviewTarget || delivery))
-      throw new KitError('failed', 'Use either topic or useOwnerRequest. The full owner request is available for ordinary personal-chat handoffs.', undefined, 'invalid-input')
     let topic = spec.topic?.trim()
     if (choiceReview) topic = choiceReview
-    else if (spec.useOwnerRequest) topic = brief
+    const ownBrief = spec.useOwnerRequest && topic ? topic : undefined
+    if (spec.useOwnerRequest && !choiceReview) topic = brief
     const member = activeRecipient(
       p,
       c,
@@ -829,17 +727,15 @@ export function prepareConsultation(
     const published = (dependency || build) && spec.focus==='review' ? p.rows(
       'select url,head from consultation_pr_targets where task=? and url=? and opened=1 and home_repo=1',
       task.id,topic ?? '')[0] : undefined
-    if (dependency && spec.focus==='review' && !published)
-      throw new KitError('denied','Use the URL returned by the PR you published for this assignment.',undefined,'request-context')
-    if (build && !published && topic!==build.issue)
-      throw new KitError('denied','Use topic='+build.issue+' for the issue, or use focus=review with the URL of the verified PR opened by this build.')
+    const buildLink = build && !published && topic !== build.issue ? topic : undefined
+    if (buildLink) topic = build!.issue
     const shared = dependency ? workBrief(p,task.id,member.id) : undefined
-    const allowedText = dependency ? [shared?.question,shared?.criteria,shared?.attachedReply?.text,shared?.contextReply?.text,...(shared?.evidence.map(e=>e.id) ?? []),published?.url] : [brief,published?.url,...(spec.useOwnerRequest ? [topic] : []),...(ownerChat ? ownerAnswersNaming(p,task,member.name) : [])]
+    const allowedText = dependency ? [shared?.question,shared?.criteria,shared?.attachedReply?.text,shared?.contextReply?.text,...(shared?.evidence.map(e=>e.id) ?? []),published?.url] : [brief,published?.url,...(spec.useOwnerRequest ? [topic] : []),...answers]
     const lookup = !spec.useOwnerRequest && spec.replyId && !offeredReplies.has(spec.replyId) ? spec.replyId : undefined
     const target = githubItemLink(spec.issueTarget)
     // An issue URL supplied by the owner can already travel as ordinary assigned text.
     const issueTask = route?.existing ? { ...task, id: route.existing.lead } : task
-    const triage = spec.issueTarget !== undefined && spec.focus === 'recommendation'
+    let triage = spec.issueTarget !== undefined && spec.focus === 'recommendation'
     let evidence: ReturnType<typeof recommendationIssue>
     let ownerIssueContext: string | undefined
     let planAnswer: string | undefined
@@ -856,7 +752,7 @@ export function prepareConsultation(
         const passage = !topic || topic === brief ? plan.text : topic
         const others = everyone.filter(person => person.id !== task.owner)
         const named = namedTeammates(plan.text, others)
-        const answer = consultationBrief(plan.answer, task.name)
+        const answer = plan.answer
         if (matches.length !== 1 || githubIssueLinks(plan.text).size !== 1 || !githubIssueLinks(passage).has(target.url) ||
             named.length !== 1 || named[0].id !== member.id || !inApprovedPlan(passage, member) ||
             !answer || scrub(answer) !== answer || namedTeammates(answer, others).some(person => person.id !== member.id) ||
@@ -872,25 +768,25 @@ export function prepareConsultation(
       // forward only the exact text already available to this recipient.
       if (dependency || groupMembers) {
         if (!links.size || !allowedText.some(text => text?.includes(topic) && githubIssueLinks(text).has(target.url)))
-          throw new KitError('denied','Quote the shared passage containing this issue.',undefined,'topic-not-shared')
+          triage = false
       } else if (ownerIssues.has(target.url)) {
         if (!topic) topic = ownerIssues.get(target.url)
         else if (!links.size) ownerIssueContext = ownerIssues.get(target.url)
       } else if (!planAnswer) {
-        if (ownerIssues.size || !ownerChat || bareYes.test(String(brief).trim()))
+        if (ownerIssues.size || !ownerChat)
           throw new KitError('denied','Select the issue in the current request.',undefined,'topic-not-shared')
         evidence = recommendationIssue(p, issueTask, member.id, target.url)
         // The URL stays in revocable evidence, never in the durable question.
         if (githubItemLink(topic)?.url === target.url) topic = undefined
       }
-    } else if (spec.issueTarget && spec.focus !== 'implement') {
-      throw new KitError('failed','Use issueTarget for a recommendation or implementation. For other questions quote the issue in topic.',undefined,'invalid-input')
     }
+    const loneIssue = spec.issueTarget && !triage && spec.focus !== 'implement' ? 'Issue: ' + spec.issueTarget : undefined
     const ownerLink = spec.focus === 'implement' && !task.scheduledOrigin && target?.kind === 'Issue' && !lookup && ownerIssues.has(target.url)
       ? target.url : undefined
     const issue = spec.focus === 'implement' && !appDraft && !ownerLink && (spec.issueTarget || lookup)
       ? implementationIssue(p, issueTask, member.id, spec.issueTarget, lookup) : undefined
-    if (task.scheduledOrigin && !task.scheduledModelEvaluation && !issue)
+    // Unattended work may only change what a filed issue describes.
+    if (task.scheduledOrigin && spec.focus === 'implement' && !issue)
       throw new KitError('failed','Look up the selected issue in this occurrence before assigning it.')
     const issueWork = !!issue || !!ownerLink
     if (issueWork && !topic && target) {
@@ -899,33 +795,23 @@ export function prepareConsultation(
         line.toLowerCase().includes(target.url) || line.match(/#[1-9]\d*\b/g)?.includes('#'+target.number)
       ))
     }
-    const replyId = issue && lookup ? undefined : spec.replyId
+    const plain = !triage && !issueWork && !build && !delivery && !spec.sentryIssue && !choiceReview
+    if (plain && !topic && !spec.note) topic = brief
+    if (briefOnly && !(plain && !chief || issueWork && !chief && !task.scheduledOrigin))
+      throw new KitError('denied', sharingDenial + ' Blocked by: the owner asked to keep part of their request back, and this kind of handoff repeats it. ' +
+        'Send an ordinary brief in note without that part.', 'context', 'request-context')
     const approved = !!topic && !delivery && !spec.sentryIssue && !spec.reviewTarget && inApprovedPlan(topic, member)
-    let quoted = topic && /[\p{L}\p{N}]/u.test(topic) && (task.scheduledModelEvaluation || (allowedText.some(text=>text?.includes(topic)) || answersFor(member).some(text=>grantsPassage(text,topic)) || approved))
-    // Unquoted wording is the lead's brief and travels as a note. The owner's matching passage only scopes the
-    // handoff: it is never copied into the teammate's assignment.
-    let movedTopic: string | undefined
-    const passage = !triage && !quoted && !issueWork && !dependency && !build && !delivery && !spec.sentryIssue && !spec.reviewTarget
-      ? matchingPassage([String(brief), ...answersFor(member).map(text => text.split(/(?<=[.!?;\n])/).filter(part => !negated.test(part)).join(''))].join('\n'), topic || spec.note || '') : undefined
-    const replaced = !!passage
-    if (replaced) {
-      if (staleOrChangedQuote(p, ownerWords(member), task, leads, topic || spec.note || ''))
-        throw new KitError('denied', 'That topic is presented as the owner’s words but does not match the current request. ' +
-          'No handoff was created. Quote the current request exactly, or write your own brief without quotation marks.',
-          undefined, 'topic-not-shared')
-      movedTopic = topic
-      topic = passage
-      quoted = true
-    } else if (issueWork && !quoted && topic && !githubItemLink(topic)) movedTopic = topic
-    // A bare yes names no work, so neither it nor wording matched against it can become an assignment.
-    if (!replyId && !issueWork && !dependency && !build && !delivery && !spec.sentryIssue && !spec.reviewTarget &&
-        bareYes.test(String(brief).trim()) && !approved && !answersFor(member).some(text => grantsPassage(text, topic)))
-      throw new KitError('denied', 'Your brief was not delivered: the owner’s message is only a yes, which names no work. Quote an exact passage of the plan they said yes to, naming this teammate, as topic. You can also attach the chat reply they said yes to as replyId, or do the work yourself. Do not ask them to repeat it.', undefined, 'topic-not-shared')
-    if ((!quoted && !issueWork && !(evidence && !topic)) || dependency && (dependency.participants.includes(member.id) || !consultationBrief(topic, task.name)))
-      throw new KitError('denied', 'Quote an exact passage from the assignment this teammate can access.' +
-        (ownerChat && !groupMembers && !delivery && !spec.sentryIssue && !spec.reviewTarget
-          ? ' If the whole owner request applies, set useOwnerRequest=true and omit topic.' : ''), undefined, 'topic-not-shared')
-    let success = spec.success && (task.scheduledModelEvaluation || brief.includes(spec.success)) && /[\p{L}\p{N}]/u.test(spec.success) ? spec.success : undefined
+    // The question only ever quotes the owner. The lead's own wording travels as a labelled note, beside the owner's messages.
+    const quoted = !!topic && !briefOnly && /[\p{L}\p{N}]/u.test(topic) && topic.length <= envelopeTextLimit - 1500 &&
+      (task.scheduledModelEvaluation || allowedText.some(text => text?.includes(topic)) || approved)
+    const replaced = plain && !quoted && !published
+    if (triage && !quoted) ownerIssueContext ??= ownerIssues.get(target!.url)
+    const movedTopic = ownBrief ?? (topic && !quoted && !choiceReview && !delivery && topic !== brief &&
+      (replaced || !githubItemLink(topic)) ? topic : undefined)
+    const asked = quoted ? ' The owner asked: “'+topic+'”' : ''
+    if (dependency?.participants.includes(member.id))
+      throw new KitError('denied', 'That teammate is already part of this assignment. Put your question in your reply to them.', undefined, 'request-context')
+    let success = spec.success && (task.scheduledModelEvaluation || !briefOnly && brief.includes(spec.success)) && /[\p{L}\p{N}]/u.test(spec.success) ? spec.success : undefined
     if (swarmLead) {
       // The owner opted into coordination. Each worker needs the lead's
       // actual scoped deliverable, including a paraphrase or decomposition.
@@ -935,33 +821,72 @@ export function prepareConsultation(
       success = spec.success
     }
     const movedSuccess = !success && !swarmLead && /[\p{L}\p{N}]/u.test(spec.success ?? '') ? String(spec.success) : undefined
-    let note: string | undefined = [spec.note, movedTopic && 'Task: ' + movedTopic, movedSuccess && 'Success criteria: ' + movedSuccess]
-      .filter(Boolean).join('\n') || undefined
+    const offered = spec.focus === 'review' && !dependency && !build && !appDraft
+      ? feedbackReviewTarget(p, task, member.name, spec.reviewTarget) : undefined
+    const feedback = offered && mayPublishCoordination(p, c, [task.owner, member.id]) &&
+      permitsSharedEvidence(p, [member.id], ['github.issue_update']) ? offered : undefined
+    let review: ReturnType<typeof publishedReviewTarget>
+    let privateReview: string | undefined
+    if (!feedback && !dependency && !build && !appDraft)
+      try {
+        review = publishedReviewTarget(p, task, member.name, spec.reviewTarget)
+      } catch (error) {
+        // Without the owner's word the teammate can still review. It gets no right to post.
+        if (!(error instanceof KitError) || error.outcome !== 'denied' || !plain) throw error
+        privateReview = 'Pull request to review: ' + spec.reviewTarget + '. Return your findings to ' + task.name + '. Do not post on GitHub.'
+      }
+    if (review && lookOnly)
+      throw new KitError('failed', 'lookOnly asks for reading only. Leave it out to have a review posted.', undefined, 'invalid-input')
+    if (review && c.readOnlyScope === 'task')
+      throw new KitError('denied','The owner made this task read-only. Return review findings without publishing a GitHub review.', 'context', 'request-context')
+    if (review && p.rows(`select 1 from kit_disabled where tool='github.issue_update'
+      union all select 1 from kit_denials where resource='github.issue_update' and member in (?,?) limit 1`, task.owner,member.id).length)
+      throw new KitError('denied', 'GitHub reviews are disabled for a participant in this handoff.', undefined, 'tool-grant-required')
+    let note: string | undefined = [spec.note, movedTopic && 'Task: ' + movedTopic, movedSuccess && 'Success criteria: ' + movedSuccess,
+      loneIssue, buildLink && 'About: ' + buildLink, privateReview].filter(Boolean).join('\n') || undefined
     if (note && scrub(note) !== note)
       throw new KitError('failed', 'Remove credentials from your note or wording and retry.', undefined, 'invalid-input')
     const notices = [
-      movedTopic && 'topic was not an exact quote, so your wording was sent in note as the brief.',
-      movedSuccess && 'success was not an exact quote, so it moved to note.',
+      ...dropped,
+      (feedback || privateReview) && 'Sent for private feedback only, because the owner has not asked ' + member.name + ' to post this review.',
       waits && 'This assignment came from a teammate, so the question was sent as ask and wait instead of background work.',
     ].filter(Boolean) as string[]
-    // A note is lead-written text, so it follows the same sharing rule as other coordination.
-    // A filed issue or an exact quote of the owner is a brief of its own, so only the note is left out and the
-    // lead is told. Wording that replaced the quote, and limits on a change, would be lost silently, so those are refused.
-    if (note && (agentKeptFromTeam(note) || !mayPublishCoordination(p, c, [task.owner, member.id]))) {
-      if (!issueWork && (movedTopic || spec.note && (replaced || spec.focus === 'implement')))
-        throw new KitError('denied', 'Your brief was not delivered: this run holds material that teammate may not receive. ' +
-          (movedTopic && passage && passage.length <= 420 && scrub(passage) === passage
-            ? 'Omit note and retry with this passage of the owner’s request as topic: ' + JSON.stringify(passage) + '.'
-            : 'Retry with an exact passage of the assignment as topic and no note.') +
-          (plans.length ? ' An exact passage of the plan the owner said yes to also works if it names this teammate.' : ''), undefined, 'topic-not-shared')
-      const pulls = groupMembers ? [] : recordedPulls(p, leads, member.id, quoted && !replaced ? topic ?? '' : '')
+    let withheld = false
+    let noteWithheld = false
+    // A note is lead-written text. When this run read something the teammate may not, the note stays behind and the rest is sent.
+    if (note && !mayPublishCoordination(p, c, [task.owner, member.id])) {
+      withheld = noteWithheld = true
+      const pulls = groupMembers ? [] : recordedPulls(p, leads, member.id, quoted ? topic ?? '' : '')
       note = pulls.length ? 'Pull requests this is about: ' + pulls.join(', ') : undefined
-      notices.push('note was not shared: this run holds material that teammate may not receive.' +
-        (pulls.length ? ' These links from your quoted passage were added: ' + pulls.join(', ') + '.' : ''))
+      notices.push('Your own wording was not shared: this run holds material that teammate may not receive.' +
+        (pulls.length ? ' These links from your quoted passage were added: ' + pulls.join(', ') + '.' : '') +
+        ' ' + member.name + ' can only read on this job, because a limit you wrote may be in it.')
     }
-    if (spec.contextReplyId && (!replyId || spec.contextReplyId === spec.replyId))
+    const unshared = (id: string) => {
+      withheld = true
+      notices.push('Reply ' + id + ' was left out: ' + member.name + ' may not receive it.')
+    }
+    if (spec.contextReplyId && (!spec.replyId || spec.contextReplyId === spec.replyId))
       throw new KitError('denied', 'Choose the work to share and a separate reply for its context.')
-    const ids = [replyId, spec.contextReplyId].filter(Boolean)
+    const wantedReplies = [issue && lookup ? undefined : spec.replyId, spec.contextReplyId].filter(Boolean)
+    if (wantedReplies.some(id => !offeredReplies.has(id)))
+      throw new KitError('denied', 'Use an offered chat reply ID for replyId. To hand off a GitHub issue, look it up with github.issues and use its URL as issueTarget.', undefined, 'reply-not-shared')
+    const shareable = (id?: string) => {
+      if (!id) return
+      if (consultationReplies(p, task.id, [id], [task.owner, member.id]).length) return id
+      if (delivery) throw new KitError('denied', 'That teammate may not receive this reply.', undefined, 'reply-not-shared')
+      unshared(id)
+    }
+    const replyId = shareable(wantedReplies[0])
+    const contextReplyId = replyId ? shareable(spec.contextReplyId) : undefined
+    if (!replyId && spec.contextReplyId) notices.push('Reply ' + spec.contextReplyId + ' was left out with the reply it explains.')
+    const sharedReplies = consultationReplies(p, task.id, [replyId, contextReplyId].filter(Boolean) as string[], [task.owner, member.id])
+    const carried = briefOnly ? [] : received ?? carriedWords(words, source =>
+      p.rows('select id from segments where task=?', source).every(run => mayPublishCoordination(p, { ...c, run: run.id }, [task.owner, member.id])))
+    if (!received && !briefOnly && carried.length < words.filter(({ ours }) => ours).length)
+      notices.push('The owner’s oldest messages on this job were left out for length.')
+    if (replaced && !note && !replyId && !carried.length && !chief)
+      throw new KitError('denied', sharingDenial + ' Blocked by: nothing in this handoff may reach ' + member.name + '. Continue directly, or return what you need to the owner.', 'context', 'topic-not-shared')
     const deliveryTopic = delivery && topic && orderedDeliveryStep(brief, member.name, topic)
     if (delivery && (!ownerChat || background || specs.length !== 1 || spec.focus !== 'fact' ||
         !deliveryTopic || scrub(delivery) !== delivery ||
@@ -970,25 +895,6 @@ export function prepareConsultation(
           where c.continuation=? and c.answer=? and c.unavailable is null and t.state='completed' and t.owner!=?`,
           task.id, replyId, member.id).length))
       throw new KitError('denied', 'Send the result only to the named recipient in an explicit later step, after the preceding consultation has completed.', undefined, 'approval-required')
-    const sharedReplies = consultationReplies(p, task.id, ids, [task.owner, member.id])
-    if (ids.some(id => !offeredReplies.has(id)) ||
-      sharedReplies.length !== ids.length)
-      throw new KitError('denied', 'Use an offered chat reply ID for replyId. To hand off a GitHub issue, look it up with github.issues and use its URL as issueTarget.', undefined, 'reply-not-shared')
-    const offered = spec.focus === 'review' && !dependency && !build && !appDraft
-      ? feedbackReviewTarget(p, task, member.name, spec.reviewTarget) : undefined
-    const feedback = offered && mayPublishCoordination(p, c, [task.owner, member.id]) &&
-      permitsSharedEvidence(p, [member.id], ['github.issue_update']) ? offered : undefined
-    if (feedback)
-      notices.push('Sent for private feedback only. Nothing will be posted on GitHub, because the owner has not asked ' +
-        member.name + ' to post this review.')
-    const review = !feedback && !dependency && !build && !appDraft && publishedReviewTarget(p, task, member.name, spec.reviewTarget)
-    if (replaced && review)
-      throw new KitError('denied', 'Quote an exact passage from the assignment this teammate can access.', undefined, 'topic-not-shared')
-    if (review && c.readOnlyScope === 'task')
-      throw new KitError('denied','The owner made this task read-only. Return review findings without publishing a GitHub review.', 'context', 'request-context')
-    if (review && p.rows(`select 1 from kit_disabled where tool='github.issue_update'
-      union all select 1 from kit_denials where resource='github.issue_update' and member in (?,?) limit 1`, task.owner,member.id).length)
-      throw new KitError('denied', 'GitHub reviews are disabled for a participant in this handoff.', undefined, 'tool-grant-required')
     const focus = spec.focus as keyof typeof questions
     const sentry = spec.sentryIssue ? sentryHandoffIssue(p,task,member.id,spec.sentryIssue) : undefined
     if (sentry && (focus !== 'review' || spec.issueTarget || spec.reviewTarget || spec.answerAs))
@@ -997,8 +903,9 @@ export function prepareConsultation(
     const explicitQa = ownerChat && !background && !replyId && !spec.answerAs && (focus === 'fact' || focus === 'review') ?
       assignableTools(p,c).find(tool => !tool.assign.refuse?.test(brief) &&
         new RegExp(String.raw`^(?:please\s+)?(?:ask|tell|have)\s+@?${qaRecipient}\s+(?:to\s+)?(?:use|run|call)\s+\x60?${tool.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\x60?(?=$|[\s.,!?])`, 'iu').test(brief)) : undefined
-    const readOnly = !!evidence || !!feedback || !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly) ||
-      replaced && (explicitlyReadOnly(topic!) || explicitlyReadOnly(ownerWords(member)))
+    // A change was asked for by name, so there a limit on some files must not stop all of them.
+    const readOnly = lookOnly || focus !== 'implement' && explicitlyReadOnly(spec.note ?? '') || !!evidence || !!feedback || !!task.scheduledModelEvaluation || !!choiceReview || checkIn || !!sentry || !!delivery || !!build || !!explicitQa || focus==='plan' || focus==='closeout' || focus==='review' && sharedReplies.some(reply=>reply.readOnly) ||
+      replaced && (explicitlyReadOnly(topic ?? '') || explicitlyReadOnly([brief, ...answers].join('\n')))
     let criteria = success ?? (chief && spec.useOwnerRequest
       ? 'Return the worker’s actual deliverables and evidence. The Pack lead already owns the selection and assignment receipt. Overall completion check: '+chief.criteria
       : usefulResult[focus])
@@ -1015,15 +922,17 @@ export function prepareConsultation(
     } else if (planAnswer) {
       question = questions.recommendation+' “'+topic+'”? The owner replied “'+planAnswer+'”'
     } else if (ownerIssueContext) {
-      question = questions.recommendation+' '+ownerIssueContext+' regarding “'+topic+'”?'
+      question = questions.recommendation+' '+ownerIssueContext+(quoted ? ' regarding “'+topic+'”?' : '?')
     } else if (evidence) {
       question = 'Read the GitHub issue in shared evidence and return a recommendation to '+task.name+'. ' +
-        'If the issue is unavailable, report the missing access.' + (topic ? ' The owner asked “'+topic+'”' : '')
+        'If the issue is unavailable, report the missing access.' + asked
     } else if (sentry) {
       criteria = 'Return the current Sentry evidence for this issue, the action it supports, and any uncertainty.'
-      question = 'Independently verify the Sentry issue in shared evidence. Read its URL with sentry.issues and assess it against the owner’s triage request: “'+topic+'”. If the issue reference has become unavailable, report the missing access.'
-    } else if (replaced && !explicitQa) {
-      question = member.name + ', the brief for this ' + focus + ' assignment is in the lead’s wording below. Do that work within your current permissions and report to ' + task.name + '.'
+      question = 'Independently verify the Sentry issue in shared evidence. Read its URL with sentry.issues and assess it against the owner’s triage request.'+asked+' If the issue reference has become unavailable, report the missing access.'
+    } else if (replaced && !explicitQa && !review && !feedback) {
+      question = member.name + (note ? ', the brief for this ' + focus + ' assignment is in the lead’s wording below.'
+        : ', this ' + focus + ' assignment is in the ' + (carried.length ? 'owner’s messages' : 'attached work') + ' below.') +
+        ' Do that work within your current permissions and report to ' + task.name + '.'
     } else if (explicitQa) {
       criteria = explicitQa.assign.criteria
       question = explicitQa.assign.question.replaceAll('{lead}',task.name)+' The owner asked: “'+topic+'”'
@@ -1038,19 +947,19 @@ export function prepareConsultation(
           '. Keep this review read-only. '+task.name+' asks: “'+scrub(builderQuestion).replace(/\s+/g,' ')+'”'
     } else if (review) {
       criteria = [success, 'Read the assigned diff and return the verified GitHub review permalink.'].filter(Boolean).join(' ')
-      question = 'Read and review the PR diff at '+review.url+' on commit '+review.head+'. Use github.issue_update with action diff, then action review to post a formal GitHub review and return its permalink. The owner asked: “'+topic+'”'
+      question = 'Read and review the PR diff at '+review.url+' on commit '+review.head+'. Use github.issue_update with action diff, then action review to post a formal GitHub review and return its permalink.'+asked
     } else if (feedback) {
       criteria = [success, 'Return each finding with its file and line to ' + task.name + '. Do not post anything on GitHub.'].filter(Boolean).join(' ')
       question = 'Read and review the PR diff at ' + feedback.url + ' on commit ' + feedback.head +
-        '. Use github.issue_update with action diff. Return private feedback to ' + task.name + '. The owner asked: “' + topic + '”'
+        '. Use github.issue_update with action diff. Return private feedback to ' + task.name + '.' + asked
     } else if (issueWork) {
-      const directions = ownerLink && ownerIssues.size === 1
+      const directions = !briefOnly && ownerLink && ownerIssues.size === 1
         ? directedIssueInstructions(brief, member.name) : ''
       question = [
         ownerLink ? 'Implement '+ownerLink+'.' : 'Implement the GitHub issue in the shared evidence.',
         'Read its filed criteria, verify each one and return the results.',
         task.scheduledOrigin ? 'The recurring assignment is: '+task.input : '',
-        quoted ? 'The owner asked: “'+topic+'”' : '',
+        asked.trim(),
         directions ? 'The owner gave '+member.name+' these implementation instructions: “'+directions+'”' : '',
       ].filter(Boolean).join(' ')
       if (question.length > envelopeTextLimit)
@@ -1071,7 +980,7 @@ export function prepareConsultation(
       question = 'You are the selected member for this Chief assignment. '+task.name+' has already chosen and assigned you. Execute the requested worker deliverables as yourself and return your result to '+task.name+'. The scoped brief below includes the lead’s completed routing steps for context. Own the remaining work instead of selecting another worker to replace you.\n\n'+chief.brief
     } else if (replyId) {
       question = (focus === 'review' ? 'Review the work in the attached reply.' : questions[focus] + ' the work in the attached reply?') +
-        (spec.contextReplyId ? ' Use the accompanying context for the scope of this request.' : '') + ' The owner asked: “' + topic + '”'
+        (contextReplyId ? ' Use the accompanying context for the scope of this request.' : '') + ' The owner asked: “' + topic + '”'
     } else {
       question = questions[focus] + ' “' + topic + '”?'
     }
@@ -1092,11 +1001,12 @@ export function prepareConsultation(
           issueUrl ?? sentry?.refs[0] ?? question,
           criteria,
           replyId,
-          spec.contextReplyId,
+          contextReplyId,
           review || undefined,
-          // The passage is no longer in the question, so it still tells assignments apart.
-          ...(replaced ? [topic] : []),
+          // The brief is not in the question, so it still tells assignments apart.
+          ...(replaced ? [movedTopic ?? spec.note ?? topic] : []),
           ...(evidence ? [evidence.refs[0]] : []),
+          ...(lookOnly ? ['look-only'] : []),
         ]),
       )
       .digest('hex')
@@ -1126,9 +1036,9 @@ export function prepareConsultation(
         fingerprint,
       )[0] : undefined)
     // An ask and an assignment are recorded separately, so each also checks the other's record.
-    const asked = !prior && p.rows('select 1 from consultation_steps where lead in (select value from json_each(?)) and fingerprint=?',leads,fingerprint).length
+    const alreadyAsked = !prior && p.rows('select 1 from consultation_steps where lead in (select value from json_each(?)) and fingerprint=?',leads,fingerprint).length
     const assigned = !background && p.rows('select 1 from background_assignments where lead in (select value from json_each(?)) and fingerprint=?',leads,fingerprint).length
-    if (asked || assigned)
+    if (alreadyAsked || assigned)
       throw new KitError('conflict','That handoff was already sent. Use its result, or quote the next step and attach the relevant reply.')
     if (prior && replaced && p.rows("select json_extract(body,'$.note') note from events where task=? and kind='lead_note'", prior.child)[0]?.note !== note)
       throw new KitError('conflict','Your new wording was not delivered: that teammate already has this assignment with an earlier brief.')
@@ -1143,7 +1053,7 @@ export function prepareConsultation(
         : handoffKey(p, c.root, member.id, {...spec, topic: replaced ? topic : spec.topic, success}, issueUrl, args),
       member: member.id,
       replyId: delivery ? undefined : replyId,
-      contextReplyId: spec.contextReplyId,
+      contextReplyId,
       issue: issue ?? evidence ?? sentry,
       review,
       criteria,
@@ -1151,6 +1061,13 @@ export function prepareConsultation(
       workerScope,
       route,
       note,
+      name: member.name,
+      brief: [note, asked.trim()].filter(Boolean).join('\n') || question,
+      owner: carried.filter(({ text, asked }) => asked || !question.includes(text)),
+      lookOnly,
+      // A limit must not vanish with the wording that held it.
+      missing: noteWithheld,
+      withheld,
       notice: notices.join(' ') || undefined,
     }
   }
@@ -1160,7 +1077,7 @@ export function prepareConsultation(
       throw new KitError('denied','Capacity routing is for one unnamed background assignment in the Pack Alpha’s owner chat. Use member for named or scoped work.','context')
     // Be conservative in ambiguous owner wording: an explicit name, choice or
     // ordered step must use the existing named handoff, never a substitution.
-    if (addressed.length || namedTeammates(chief?.original ?? task.input, roster.filter(r => r.id !== c.member)).length ||
+    if (namedTeammates(chief?.original ?? task.input, roster.filter(r => r.id !== c.member)).length ||
         roster.some(r => r.id !== c.member && String(chief?.original ?? task.input).includes(r.id)))
       throw new KitError('denied','The owner’s request names a teammate. Use the named member without capacity routing.','context')
     // Candidate preferences and live workload are intentionally not part of
@@ -1168,7 +1085,7 @@ export function prepareConsultation(
     const target = githubItemLink(args.issueTarget)?.url ?? args.issueTarget
     const success = args.success && brief.includes(args.success) && /[\p{L}\p{N}]/u.test(args.success) ? args.success : undefined
     const fingerprint = createHash('sha256').update(JSON.stringify([
-      brief, args.focus, target ?? (args.useOwnerRequest || !args.topic ? brief : String(brief).includes(args.topic.trim()) ? args.topic : matchingPassage(String(brief), args.topic) ?? args.topic), success, args.replyId, args.contextReplyId,
+      brief, args.focus, target ?? (args.useOwnerRequest || !args.topic ? brief : args.topic.trim()), success, args.replyId, args.contextReplyId, ...(args.lookOnly ? ['look-only'] : []),
     ])).digest('hex')
     const existing = p.rows(`select r.child,r.reason,r.availability,t.thread,t.owner,b.lead
       from consultation_capacity_routes r join tasks t on t.id=r.child
@@ -1213,16 +1130,6 @@ export function prepareConsultation(
     if (!requests[0].prior && p.rows('select 1 from consultation_steps where lead in (select value from json_each(?)) union all select 1 from background_assignments where lead in (select value from json_each(?))', leads, leads).length)
       throw new KitError('conflict', 'One teammate has already received this request. Use the existing assignment.')
   }
-  if (
-    !dependency && !build &&
-    addressed.length &&
-    (requests.length !== addressed.length ||
-      addressed.some((m) => !requests.some((r) => r.member === m.id)))
-  )
-    throw new KitError(
-      'denied',
-      'Include exactly the specialists named in this request.',
-    )
   if (swarmLead) {
     const enrolled = p.one('select count(*) n from swarm_workers where root=?',task.root).n
     if (hasBackground || args.deliveryText || requests.length<2 || requests.length>4 ||
@@ -1270,7 +1177,24 @@ export function prepareConsultation(
       'limited',
       'This assignment has reached its delegation limit.',
     )
-  return { task, requests, background, count, childLimit }
+  const audience = requests.map(request => request.name)
+  const unread = words.length > 0 && count > 0 && !ownerApproved
+  if (unread && sharing) {
+    const agreed = sharing.decision === 'allowed' || sharing.decision === 'brief_only' || ownerChat && sharingAnswer(p, task, audience)
+    const refusal = (why: string) => new KitError('denied', sharingDenial + ' Blocked by: ' + why, 'context', 'request-context')
+    if (sharing.decision === 'restricted')
+      throw refusal(dependency
+        ? 'a limit the owner set on who may help. Return your question to the lead.'
+        : 'the owner’s words ' + JSON.stringify(scrub(sharing.quote)) + '. Continue the work yourself, choose a teammate those words allow, or ask the owner with team.ask_owner.')
+    if (agreed === 'no') throw refusal('the owner chose to keep this work here. Continue it yourself.')
+    if (!agreed && (sharing.decision === 'unclear' || requests.some(request => request.withheld))) {
+      if (ownerChat && c.privateAccess && !groupMembers) throw new SharingQuestion(task, audience)
+      throw refusal('a limit on sharing that could not be checked right now. Retry later, or continue directly.')
+    }
+    if (sharing.decision === 'brief_only') requests[0].notice = [requests[0].notice, 'The owner’s own messages were left out, because they wrote ' + JSON.stringify(scrub(sharing.quote)) + '.'].filter(Boolean).join(' ')
+    if (!agreed) requests[0].notice = [requests[0].notice, 'The owner’s messages could not be checked for a limit on sharing, and nothing restricted was attached, so this was sent.'].filter(Boolean).join(' ')
+  }
+  return { task, requests, background, count, childLimit, words: unread ? words : [] }
 }
 
 export function consultTeammate(
@@ -1278,7 +1202,7 @@ export function consultTeammate(
   c: Principal,
   args: Row,
   invocation: string,
-  {appDraft,builderQuestion,approval}: {appDraft?:string;builderQuestion?:string;approval?: {
+  {appDraft,builderQuestion,sharing,approval}: {appDraft?:string;builderQuestion?:string;sharing?:Sharing;approval?: {
     begin?: () => void
     verify?: (plan: ReturnType<typeof prepareConsultation>) => void
     finish: (child: string) => void
@@ -1296,9 +1220,11 @@ export function consultTeammate(
       p,
       c,
       args,
-      {appDraft,builderQuestion},
+      {appDraft,builderQuestion,sharing,ownerApproved:!!approval?.begin},
     )
     approval?.verify?.(plan)
+    if (plan.words.length && !sharing)
+      throw new KitError('stale', 'The owner wrote something new. Read it, then send the handoff again.')
     const { task, requests, background, count, childLimit } = plan
     if (count && args.openingReply && !p.rows(
       "select 1 from events where task=? and author=? and kind='text' and json_extract(body,'$.consultationOpening')=1 limit 1",
@@ -1325,6 +1251,9 @@ export function consultTeammate(
       ({
         member,
         note,
+        owner,
+        missing,
+        lookOnly,
         notice,
         question,
         criteria,
@@ -1442,7 +1371,7 @@ export function consultTeammate(
           )
         p.run('insert into goal_consultations values(?,?)', child, invocation)
         // Stored apart from the child's input, which scope, intent and quoting checks read.
-        if (note) p.event(p.one('select thread from tasks where id=?', child).thread, child, 'system', 'lead_note', { note })
+        if (note || owner.length || missing || lookOnly) p.event(p.one('select thread from tasks where id=?', child).thread, child, 'system', 'lead_note', { note, ...(owner.length && { owner }), ...(missing && { missing }), ...(lookOnly && { lookOnly }) })
         p.run('insert into swarm_workers(root,task,member) select root,?,? from swarm_sessions where lead=?',child,member,task.id)
         if (workerScope) p.event(p.one('select thread from tasks where id=?',child).thread,child,'system','chief_worker_scope',
           {assignment:task.root,...workerScope})

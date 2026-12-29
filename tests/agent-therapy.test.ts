@@ -459,7 +459,7 @@ test('the Alpha runs therapy through the real tool dispatch; other agents never 
         opts.dismissed ? day : null, opts.session ?? null)
       return flag
     }
-    const quote = 'Quote an exact passage from the assignment this teammate can access.'
+    const quote = 'Use an offered chat reply ID for replyId. To hand off a GitHub issue, look it up with github.issues and use its URL as issueTarget.'
     const access = 'GitHub denied this read for synthetic/repo. Check read access.'
     add(1, 'team.consult', quote)
     const latest = add(2, 'team.consult', quote)
@@ -485,7 +485,7 @@ test('the Alpha runs therapy through the real tool dispatch; other agents never 
     assert.equal(triage.incidentGroups, 5)
     assert.deepEqual(triage.byLane, { access_check: 1, tool_contract: 2, human_review: 2 })
     assert.deepEqual(triage.preview.find(g => g.flag === latest), { flag: latest, member: dibs, tool: 'team.consult', lane: 'tool_contract', flagCount: 2 })
-    assert.doesNotMatch(JSON.stringify(preview.data), /synthetic\/repo|Quote an exact passage/)
+    assert.doesNotMatch(JSON.stringify(preview.data), /synthetic\/repo|offered chat reply/)
     assert.deepEqual((await invoke(p, c, 'team.therapy_list', { triage: true })).data, preview.data)
     assert.equal((await invoke(p, teammate, 'team.therapy_list', { triage: true })).outcome, 'denied')
     assert.equal((await invoke(p, c, 'team.therapy_list', { triage: true, dismiss: [latest] })).outcome, 'denied')

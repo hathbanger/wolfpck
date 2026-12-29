@@ -185,8 +185,8 @@ test('an issue lookup on an observation-only schedule cannot start implementatio
   for (const original of ['Every five minutes report on open issues.', 'Read-only. List issues to fix.',
     'Keep this checkout read-only. Find an issue to fix.', 'Just monitor which fixes ship.',
     "Check what needs a PR, but don't delegate."]) {
-    assert.equal(routineAllowsIssueWork({original,instruction:fix},'Dispatch'),false,original)
-    assert.equal(routineAllowsIssueWork({original:fix,instruction:original},'Dispatch'),false,original)
+    assert.equal(routineAllowsIssueWork({original,instruction:fix}),false,original)
+    assert.equal(routineAllowsIssueWork({original:fix,instruction:original}),false,original)
   }
 })
 

@@ -11,7 +11,7 @@ Workshop agents can tune any agent in any Pack with `workshop.agents`. Their cha
 | Trigger | What raises it |
 | --- | --- |
 | Owner correction | In the agent's personal chat, the owner writes something like “no no no”, “why didn't you…”, “you should always…”, or most of the message is in capitals. Messages over 600 characters, such as handoffs that quote a rule, are skipped. The flag points at the run that drew the correction. |
-| Repeated denials | The agent has 5 or more denials of the same tool within 24 hours. The flag carries the host's top recorded rejection reasons. Some are real permissions. Others are input rules the instructions or the tool contract should fix, such as a required exact quote. |
+| Repeated denials | The agent has 5 or more denials of the same tool within 24 hours. The flag carries the host's top recorded rejection reasons. Some are real permissions. Others are input rules the instructions or the tool contract should fix, such as a missing reply ID. |
 | Owner hand-off | The owner tapped **Hand off to Workshop** on one of the agent's assignments that was waiting on them or stuck. The flag carries the agent's question or latest message and the owner's note. |
 | Slipped fix | A fix applied earlier fails more than 30% of at least 3 later relevant runs. |
 | Too many habits | The agent has 20 or more active habits (agent-scoped Workshop skills). The flag lists the oldest 20 with their descriptions and up to 3 recent runs that used them. Raised at most once a week while the agent stays over the limit. |
