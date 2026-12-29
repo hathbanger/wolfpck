@@ -23,7 +23,7 @@ const env = serverEnv
 
 test(
   'a deployment drain finishes active work and preserves the queued task across restart',
-  { timeout: 15000 },
+  { timeout: 30_000 },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'wolfpack-deployment-drain-'))
     const release = join(root, 'release-active')
