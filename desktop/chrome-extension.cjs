@@ -27,4 +27,22 @@ function updateExtension(profile, renderer) {
   if (current && next && current !== next) installExtension(profile, renderer)
 }
 
-module.exports = { installExtension, updateExtension }
+// Keep the one-time link in the main process until it is written to the native clipboard.
+async function copyChromeConnection(server, clipboard, assertCurrent) {
+  if (typeof server.pairingLink !== 'function') {
+    throw Error('Copy the connection from Wolfpack on the Mac that runs the server.')
+  }
+  const result = await server.pairingLink('member')
+  if (typeof result?.link !== 'string' || !result.link.trim() || !Number.isFinite(result.expires)) {
+    throw Error('The server did not return a usable connection.')
+  }
+  assertCurrent()
+  try {
+    clipboard.writeText(result.link)
+  } catch {
+    throw Error('Wolfpack couldn’t write to the system clipboard. Try again.')
+  }
+  return { expires: result.expires }
+}
+
+module.exports = { copyChromeConnection, installExtension, updateExtension }

@@ -17,12 +17,22 @@ try {
   const page = await app.firstWindow()
   page.setDefaultTimeout(10_000)
   await page.getByRole('button', { name: 'App Settings', exact: true }).waitFor({ timeout: 30_000 })
-  await app.evaluate(({ shell }) => {
+  // Keep the owner's real clipboard out of it. Fail once at the native clipboard boundary.
+  await app.evaluate(({ shell, clipboard }) => {
     shell.showItemInFolder = (path) => void Object.assign(globalThis, { shownPath: path })
+    let fail = true
+    clipboard.writeText = async (text) => {
+      if (fail) {
+        fail = false
+        throw Error('Clipboard unavailable')
+      }
+      Object.assign(globalThis, { copied: text })
+    }
   })
-  // Keep the owner's real clipboard out of it.
   await page.evaluate(() => {
-    navigator.clipboard.writeText = async (text) => void Object.assign(window, { copied: text })
+    navigator.clipboard.writeText = async () => {
+      throw Error('Renderer clipboard unavailable')
+    }
   })
   await page.getByRole('button', { name: 'App Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Show in Finder', exact: true }).click()
@@ -32,9 +42,15 @@ try {
   const manifest = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8'))
   for (const file of [manifest.background.service_worker, manifest.side_panel.default_path, manifest.icons['128']])
     assert.ok(existsSync(join(folder, file)), file)
-  await page.getByRole('button', { name: 'Copy connection', exact: true }).click()
+  const copy = page.getByRole('button', { name: 'Copy connection', exact: true })
+  const error = page.getByRole('alert').filter({ hasText: 'Wolfpack couldn’t write to the system clipboard' })
+  await copy.click()
+  await expect(error).toBeVisible()
+  await expect(page.getByText(/Copied\. Click the Wolfpack icon/)).toHaveCount(0)
+  await copy.click()
   await expect(page.getByText(/Copied\. Click the Wolfpack icon/)).toBeVisible()
-  const link = await page.evaluate(() => (window as any).copied as string)
+  await expect(error).toHaveCount(0)
+  const link = await app.evaluate(() => (globalThis as any).copied as string)
   const [, url, code] = /^(http:\/\/127\.0\.0\.1:\d+)\/#([A-Z0-9]{4}-[A-Z0-9]{4})$/.exec(link) ?? []
   assert.ok(url && code, 'one link with the address and code')
   const post = async (path: string, body: object, access?: string) => {

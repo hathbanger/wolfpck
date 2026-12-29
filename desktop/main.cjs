@@ -28,7 +28,7 @@ const execHost = require('node:util').promisify(execFile)
 process.umask(0o077)
 const { captureDesktop,showDesktopPreview,confirmDesktopPreview,closeDesktopPreview,abandonUnconfirmedDesktopPreviews } = require('./desktop-proof.cjs')
 const { desktopNotifications, chiefRoute } = require('./notifications.cjs')
-const { installExtension, updateExtension } = require('./chrome-extension.cjs')
+const { copyChromeConnection, installExtension, updateExtension } = require('./chrome-extension.cjs')
 const { zoomSizes, applyZoom, zoomMenu } = require('./zoom.cjs')
 const { pairedProfile, deviceConnection } = require('./pairing.cjs')
 const { readProviderEnvFile } = require('../runtime/provider-env-file.cjs')
@@ -827,7 +827,13 @@ handle('wolfpack:command', async (e, action, args) => {
       shell.showItemInFolder(installExtension(profile, renderer))
       return true
     }
-    if (args?.action === 'connect') return server.pairingLink('member')
+    if (args?.action === 'connect') {
+      const current = await backend()
+      return copyChromeConnection(current, clipboard, () => {
+        if (switching || quitting || current !== server) throw Error('The desktop connection is changing.')
+        trusted(e)
+      })
+    }
     throw Error('Unknown Chrome extension action')
   }
   if (action === 'openDocumentLink') {

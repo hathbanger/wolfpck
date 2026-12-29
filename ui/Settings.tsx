@@ -195,7 +195,24 @@ function Zoom({ fail }: { fail: (message: string) => void }) {
 function ChromeExtension({ fail }: { fail: (message: string) => void }) {
   const [shown, setShown] = useState(false)
   const [copied, setCopied] = useState('')
+  const [copyError, setCopyError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  async function copyConnection() {
+    setBusy(true)
+    setCopied('')
+    setCopyError('')
+    try {
+      const { expires } = await api.command('chromeExtension', { action: 'connect' })
+      setCopied(new Date(expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+    } catch (error) {
+      const reason = error instanceof Error && error.message ? error.message : 'Try again.'
+      setCopyError(`Couldn’t copy the connection. ${reason}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function act(work: () => Promise<void>) {
     setBusy(true)
     try {
@@ -230,12 +247,9 @@ function ChromeExtension({ fail }: { fail: (message: string) => void }) {
           <span className="setting-info">
             <strong>3. Connect it</strong>
             <small role="status">{copied ? `Copied. Click the Wolfpack icon in Chrome and paste it before ${copied}. It works once.` : 'Copy this, then click the Wolfpack icon in Chrome and paste.'}</small>
+            {copyError && <small role="alert" className="failure">{copyError}</small>}
           </span>
-          <Button type="button" disabled={busy} onClick={() => void act(async () => {
-            const { link, expires } = await api.command('chromeExtension', { action: 'connect' })
-            await navigator.clipboard.writeText(link)
-            setCopied(new Date(expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
-          })}>Copy connection</Button>
+          <Button type="button" disabled={busy} onClick={() => void copyConnection()}>Copy connection</Button>
         </div>
       </div>
     </section>
