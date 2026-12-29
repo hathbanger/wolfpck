@@ -174,7 +174,7 @@ test('private discussion follows the active lead, preserves just this reader’s
   }))
   assert.equal(p.rows('select * from page_dialogue where answer is not null').length,2)
   assert.deepEqual((await packQuery(p,'select body,access,title from pages')).rows,[{body:null,access:null,title:null}])
-  for(const name of ['page_leads','page_turns','page_work','page_inbox','page_embeds','page_rooms','page_dialogue','page_ballots','page_actions']){
+  for(const name of ['page_notes', 'page_leads','page_turns','page_work','page_inbox','page_embeds','page_rooms','page_dialogue','page_ballots','page_actions']){
     await assert.rejects(packQuery(p,'select * from '+name))
     assert.ok(!packSchema(p).tables.some(table=>table.table===name))
   }

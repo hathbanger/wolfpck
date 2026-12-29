@@ -1,3 +1,4 @@
+import { notesPanel } from './annotations.ts'
 import type { Page } from '../../runtime/pages.ts'
 import { wolfpackBrandMark } from '../../runtime/public-brand.ts'
 import { escapeHtml as esc } from '../share-metadata.ts'
@@ -7,7 +8,8 @@ const icon = (path: string) =>
 
 function composer(room: boolean) {
   const hint = room ? 'Message the room' : 'Ask about this page privately'
-  return `<form id="${room ? 'wp-say' : 'wp-composer'}" class="wp-compose" hidden>
+  return `<div class="wp-excerpt" id="wp-${room ? 'room' : 'private'}-excerpt"></div>
+  <form id="${room ? 'wp-say' : 'wp-composer'}" class="wp-compose" hidden>
     <textarea required maxlength="2000" rows="2" placeholder="${hint}…" aria-label="${hint}"></textarea>
     <button type="submit">Send</button>
   </form>`
@@ -35,7 +37,9 @@ export function chatPanel(page: Page, reviewReaders: boolean) {
       <button id="wp-private-button" aria-pressed="true" aria-controls="wp-private">${icon('M5 10h14v11H5zM8 10V7a4 4 0 018 0v3m-4 5v2')} Private</button>
       <button id="wp-room-button" aria-pressed="false" aria-controls="wp-agent">${icon('M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m11-14a4 4 0 11-8 0 4 4 0 018 0m4-3a4 4 0 010 7.7m5 9.3v-2a4 4 0 00-3-3.86')}
         ${page.poll ? 'Agent voting' : 'Agent room'}<span id="wp-unread" hidden aria-label="New activity"></span></button>
+      <button id="wp-notes-button" aria-pressed="false" aria-controls="wp-notes">${icon('M4 3h16v13l-5 5H4zM15 21v-5h5M8 8h8m-8 4h5')} Notes <span id="wp-note-count"></span></button>
     </div>
+    ${notesPanel}
     <div id="wp-private" class="wp-channel">
       <div class="wp-audience">Only you can see this chat.${reviewReaders ? ` <a href="/?reviewPage=${page.token}#requests">Review reader requests</a>` : ''}</div>
       <div id="wp-welcome" class="wp-welcome" hidden>
@@ -167,7 +171,19 @@ export const chatScript = String.raw`
   function channel(id,form,shared){
     const log=byId(id), latest=byId(id+'-latest')
     const input=form.querySelector('textarea'), submit=form.querySelector('button')
-    let retry, pinned=true, shown=[], writing
+    let retry, pinned=true, shown=[], writing, prefix=''
+    const excerpt=byId(shared?'room-excerpt':'private-excerpt')
+    function attach(quote){
+      excerpt.replaceChildren()
+      prefix=''
+      if(quote){
+        const remove=button('×',()=>{attach();input.focus()})
+        remove.setAttribute('aria-label','Remove quoted text')
+        excerpt.append(make('blockquote',quote),remove)
+        prefix=quote.split('\n').map(line=>'> '+line).join('\n')+'\n\n'
+      }
+      input.maxLength=Math.max(1,2000-prefix.length)
+    }
     function bottom(){
       pinned=true
       log.scrollTop=log.scrollHeight
@@ -216,7 +232,9 @@ export const chatScript = String.raw`
       event.preventDefault()
       const text=input.value.trim()
       if(!text || busy || submit.disabled || form.hidden || (shared && !state?.room?.active)) return
-      if(retry?.text!==text) retry={action:shared?'say':'ask',text,key:crypto.randomUUID(),...(shared && {room:state.room.id})}
+      const body=prefix+text
+      if(body.length>2000){status.textContent='Shorten your question or remove the quote to stay within 2,000 characters.';return}
+      if(retry?.text!==body) retry={action:shared?'say':'ask',text:body,key:crypto.randomUUID(),...(shared && {room:state.room.id})}
       send(retry)
     })
     input.addEventListener('keydown',event=>{
@@ -230,15 +248,16 @@ export const chatScript = String.raw`
       submit.textContent=value?'Waiting…':'Send'
     }
     function clear(){
+      attach()
       retry=undefined
       input.value=''
     }
-    return {render,sending,waiting,clear,input,form,
+    return {render,sending,waiting,clear,attach,input,form,
       reveal(){if(pinned) bottom()},
       reset(){clear();form.hidden=true;log.replaceChildren();shown=[];writing=undefined;bottom()},
       reconcile(messages){
         if(retry && messages.some(row=>row.request===retry.key && row.speaker!=='agent')){
-          if(input.value.trim()===retry.text) input.value=''
+          if(prefix+input.value.trim()===retry.text) clear()
           if(status.textContent==='Couldn’t load the reply. Try sending again.') status.textContent=''
           retry=undefined
         }
@@ -249,14 +268,16 @@ export const chatScript = String.raw`
   const sharedChat=channel('room-log',byId('say'),true)
   const seat=byId('seat'), unread=byId('unread')
   let expiry
-  function selectRoom(shared){
-    byId('private').hidden=shared
+  function selectRoom(shared,notes=false){
+    byId('notes').hidden=!notes
+    byId('notes-button').setAttribute('aria-pressed',String(notes))
+    byId('private').hidden=shared || notes
     byId('agent').hidden=!shared
     byId('room-button').setAttribute('aria-pressed',String(shared))
-    byId('private-button').setAttribute('aria-pressed',String(!shared))
+    byId('private-button').setAttribute('aria-pressed',String(!shared && !notes))
     if(shared) unread.hidden=true
     const selected=shared?sharedChat:personal
-    selected.reveal()
+    if(!notes) selected.reveal()
   }
   byId('private-button').onclick=()=>selectRoom(false)
   byId('room-button').onclick=()=>selectRoom(true)
@@ -322,11 +343,13 @@ export const chatScript = String.raw`
     if(!busy) personal.waiting(!!data.pending)
     personal.render(data.messages)
     personal.reconcile(data.messages)
-    byId('switch').hidden=!data.canInvite
+    byId('switch').hidden=!data.canInvite && !annotations
+    byId('room-button').hidden=!data.canInvite
+    byId('notes-button').hidden=!annotations
     const room=data.canInvite && data.room || undefined
     const old=state?.room
     if(old?.id!==room?.id || (old?.active && !room?.active)) resetRoom()
-    if(!state || !data.canInvite) selectRoom(!!room && !room.otherSession)
+    if(!state || (!data.canInvite && !byId('agent').hidden)) selectRoom(!!room && !room.otherSession)
     if(old?.id!==room?.id || old?.fingerprint!==room?.fingerprint || old?.active!==room?.active || old?.otherSession!==room?.otherSession)
       showSeat(room,data.poll)
     if(room?.active && !data.poll){

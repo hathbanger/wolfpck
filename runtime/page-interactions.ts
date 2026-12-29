@@ -6,6 +6,7 @@ import { scrub } from './credential-redaction.ts'
 import { pageAccessFor,publishPage,settlePageRules, type PageBody } from './pages.ts'
 import { readOwnerReportPage } from './owner-report-page.ts'
 import { planProfile,claimedIdentities } from './people.ts'
+import { noteActions, pageNotes } from './page-notes.ts'
 import { roomSchema,roomActions,manageRoom,resolveSeat,agentOperations } from './page-rooms.ts'
 import { planExecution } from './plan-execution.ts'
 import { pageRevision,accountRule,digest,profiles,hostedDocument,planWork,queuePlan,startOwnerRoomWork,requirePlanGrant,pageWorkSchema,ownerRoomExperiment,type Participant } from './page-work.ts'
@@ -45,6 +46,7 @@ const experimentRef={revision,source:z.uuid(),evidence:revision}
 const experimentText=z.string().trim().min(1).max(1000)
 export const pageOperation = z.discriminatedUnion('action', [
   ...roomActions,
+  ...noteActions,
   z.strictObject({action:z.literal('draft')}),
   z.strictObject({action:z.literal('changes')}),
   z.strictObject({action:z.literal('change'),number:z.number().int().positive(),path:z.string().min(1).max(1000).optional()}),
@@ -283,6 +285,9 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   }
   if (op.action==='embeddedVote' && !embeds.some(v=>v.id===op.poll)) throw Error('Poll unavailable')
   const shared=wateringHoleFor(p,page,doc.member)
+  const noteChange=op.action==='saveNote' || op.action==='deleteNote' ? op : undefined
+  if (noteChange && shared) throw Error('No document notes in the Watering Hole')
+  const notes=!shared && (op.action==='read' || noteChange) ? pageNotes(p,page,reader,body,noteChange) : undefined
   const canInvite=!!(profile.grants.includes('agents') && (identity.owner || profile.person && (body.plan || body.poll || shared)))
   if (op.action==='draft') {
     if (!shared || !canInvite) throw Error('No Watering Hole')
@@ -332,7 +337,7 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   const deliveries=body.plan ? p.rows(`select i.request,i.delivered from page_inbox i join pages g on g.token=i.delivered
     where i.page=? and i.reader=? and g.revoked is null order by i.rowid desc limit 50`,page,reader) : []
   const wateringHole=shared && canInvite ? roomMessages(p,page,doc.member,revision,identity.owner) : undefined
-  const result={...state,revision,embeds,canPreview:identity.owner,
+  const result={...state,...(notes && {notes}),revision,embeds,canPreview:identity.owner,
     ...(wateringHole && {wateringHole,
       ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page),assignmentStatus:currentRoomAssignment(p,page),wateringUpdates:roomOwnerUpdates(p,page),
         experiments:roomExperiments(p,page,wateringHole.flatMap(row=>typeof row.work?.task==='string' ? [row.work.task] : []))})}),

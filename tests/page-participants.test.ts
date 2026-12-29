@@ -375,6 +375,62 @@ test('one canonical ballot across verified linked accounts and embeds respects b
   setPageAccess(p,plan,{mode:'signed-in',allow:[]})
   await assert.rejects(call(guest,{action:'read'}))
 })
+test('passage notes follow the reader and document, survive a lead change and stay out of conversations',async t=>{
+  const {p,member,owner,guest,call,plan,link}=fixture(t)
+  link(guest)
+  const read={action:'read'}
+  const {notes,revision}=await call(guest,read)
+  assert.deepEqual(notes.items,[])
+  const add={action:'saveNote',scope:notes.scope,id:uuid(),version:0,start:0,quote:body.title,
+    tags:['Launch','Mobile'],comment:'This comment stays private.'}
+  const saved=await call(guest,add)
+  assert.equal(saved.notes.items.length,1)
+  assert.equal(saved.notes.items[0].version,1)
+  assert.deepEqual((await call(guest,add)).notes,saved.notes)
+  assert.deepEqual((await call(owner,read)).notes.items,[])
+  await assert.rejects(call(owner,add))
+  const other=publishPage(p,member,null,{...body,plan:{steps:['Inspect onboarding'],decisions:[]}},access).token
+  await assert.rejects(call(guest,add,other))
+  assert.deepEqual((await call(guest,read,other)).notes.items,[])
+  await assert.rejects(call(guest,{...add,start:1,version:1}))
+  await assert.rejects(call(guest,{...add,tags:['A'.repeat(31)]}))
+  await assert.rejects(call(guest,{...add,quote:' '.repeat(5)}))
+  const edit={...add,version:1,comment:'Only I see this edit.'}
+  const next=await call(guest,edit)
+  assert.equal(next.notes.items[0].version,2)
+  assert.deepEqual((await call(guest,edit)).notes,next.notes)
+  await assert.rejects(call(guest,{...edit,comment:'Stale tab'}))
+  await assert.rejects(call(guest,{action:'deleteNote',id:add.id,scope:notes.scope,version:1}))
+  const {room}=await call(guest,{action:'invite',revision})
+  const agent={name:'Finch',source:'https://registry.example',agent:'guest-registration',keyId:uuid()}
+  const visit=(op:object)=>agentInteract(p,plan,room.id,agent,op,async()=>assert.fail())
+  await visit({action:'join'})
+  const {fingerprint}=(await call(guest,read)).room
+  await call(guest,{action:'admit',room:room.id,fingerprint})
+  assert.doesNotMatch(JSON.stringify(await visit(read)),/Only I see|Mobile|page_notes/)
+  await assert.rejects(visit(add))
+  await pageInteract(p,plan,guest,{action:'ask',key:uuid(),text:'What do you recommend?'},async req=>{
+    assert.doesNotMatch(JSON.stringify(req),/Only I see|Mobile|page_notes/)
+    return 'Start with the first step.'
+  })
+  const newLead=p.one('select owner from threads where id=?',p.agent('Scout','Guide testing','S',binding)).owner
+  assignPageLead(p,plan,newLead)
+  assert.deepEqual((await call(guest,read)).notes,next.notes)
+  const remove={action:'deleteNote',id:add.id,scope:notes.scope,version:2}
+  const current=p.one('select body from pages where token=?',plan).body
+  p.run('update pages set body=? where token=?',JSON.stringify({...JSON.parse(current),title:'Revised'}),plan)
+  assert.deepEqual((await call(guest,read)).notes.items,[])
+  await assert.rejects(call(guest,remove))
+  p.run('update pages set body=? where token=?',current,plan)
+  assert.deepEqual((await call(guest,remove)).notes.items,[])
+  assert.deepEqual((await call(guest,remove)).notes.items,[])
+  await assert.rejects(call(guest,edit))
+  setPageAccess(p,plan,{mode:'signed-in',allow:[]})
+  await assert.rejects(call(guest,add))
+  await assert.rejects(call(guest,read))
+})
+
+
 test('an owner can watch a guest turn on a regular Page without sharing private messages or plan privileges',async t=>{
   const {p,member,owner,call,guest,link}=fixture(t)
   link(guest)

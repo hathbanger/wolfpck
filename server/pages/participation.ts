@@ -1,3 +1,4 @@
+import { annotationScript } from './annotations.ts'
 import { chatScript } from './chat.ts'
 import type { Page } from '../../runtime/pages.ts'
 import { escapeHtml as esc } from '../share-metadata.ts'
@@ -81,6 +82,7 @@ export const participationScript = `
   const start=byId('start'), schedule=byId('schedule'), embed=byId('embed')
   const planNotice=byId('start-status')
   ${chatScript}
+  ${annotationScript}
   function tools(data){
     byId('tools').hidden=false
     const revision=data.revision
@@ -203,6 +205,7 @@ export const participationScript = `
     }
     renderChat(data)
     state=data
+    annotations?.update(data)
   }
   async function send(operation,quiet=false){
     if(busy) return
@@ -226,6 +229,7 @@ export const participationScript = `
         byId('run-updates')?.replaceChildren()
         if(byId('execution')) byId('execution').hidden=true
         if(planNotice) planNotice.textContent=''
+        annotations?.reset()
         personal.reset()
         resetRoom()
         selectRoom(false)
@@ -249,6 +253,7 @@ export const participationScript = `
       if(chat) chat.clear()
       if(operation.action==='preview') location.reload()
       if(!quiet || recovering) status.textContent=data.lead?'':'The lead is unavailable.'
+      return true
     }catch(error){
       if(read && reading!==operation) return
       if(operation.action==='start') planNotice.textContent='Couldn’t confirm the start. Checking for the existing assignment…'

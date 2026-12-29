@@ -120,6 +120,14 @@ export const migrations: Record<string, Migration> = {
       p.db.exec(ownerDecisionSchema)
     },
   },
+  'page-notes': {
+    up(p) {
+      p.db.exec(`create table page_notes(
+        page text not null references pages(token) on delete cascade, scope text not null, id text not null,
+        start integer not null, quote text not null, tags text not null, comment text not null, version integer not null,
+        primary key(page,scope,id))`)
+    },
+  },
   'plan-step-reports': {
     up(p) {
       p.db.exec(`create table plan_step_reports(work text not null references page_work(id),step integer not null check(step between 1 and 24),
