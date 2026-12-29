@@ -260,6 +260,7 @@ public struct WorkTask: Codable, Hashable, Identifiable, Sendable {
     public let started: Double?
     public let epoch: Int?
     public let displayTitle: String?
+    public let sends: JSONValue?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -273,6 +274,7 @@ public struct WorkTask: Codable, Hashable, Identifiable, Sendable {
         case started
         case epoch
         case displayTitle = "display_title"
+        case sends
     }
 
     public init(
@@ -286,7 +288,8 @@ public struct WorkTask: Codable, Hashable, Identifiable, Sendable {
         input: String,
         started: Double? = nil,
         epoch: Int? = nil,
-        displayTitle: String? = nil
+        displayTitle: String? = nil,
+        sends: JSONValue? = nil
     ) {
         self.id = id
         self.root = root
@@ -299,5 +302,6 @@ public struct WorkTask: Codable, Hashable, Identifiable, Sendable {
         self.started = started
         self.epoch = epoch
         self.displayTitle = displayTitle
+        self.sends = sends
     }
 }

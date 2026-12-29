@@ -47,7 +47,7 @@ export const swiftModels: readonly Model[] = [
     name: 'WorkTask',
     schema: taskRow,
     required: ['id', 'root', 'owner', 'thread', 'depth', 'state', 'input'],
-    optional: ['parent', 'started', 'epoch', 'display_title'],
+    optional: ['parent', 'started', 'epoch', 'display_title', 'sends'],
   },
 ]
 

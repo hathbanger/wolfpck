@@ -120,6 +120,7 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
         case attachments([WolfpackChatAttachment], caption: String?, delivery: Delivery?)
         case reply(WolfpackMember, String)
         case githubActivity(GitHubActivityCard)
+        case sentMessages([SentMessage])
         case task(WolfpackMember, WolfpackProgress)
         case preparing(WolfpackMember, WolfpackProgress)
         case failure(WolfpackChatFailure)
@@ -2119,6 +2120,8 @@ public struct WolfpackChat: View {
                 composerFocused = false
                 activityID = entry.id
             }
+        case .sentMessages(let messages):
+            SentMessagesView(messages: messages, palette: palette)
         case .question(let member, let question):
             VStack(alignment: .leading, spacing: 6) {
                 byline(member, timestamp: entry.timestamp, palette: palette)

@@ -77,6 +77,8 @@ Press and hold a reply to open **Message actions**. With VoiceOver, focus the re
 
 For replies and Library documents with multiple headings, open **Sections** in the reader to jump directly to a heading. Close the section list to keep your current reading position.
 
+When an agent sends a Telegram or Slack message for you, the chat you asked in shows the recipient, channel, exact text and whether delivery was confirmed. Tap **Show full message** for long text. This needs a server that records sent messages. With an older one, the chat looks as it did before.
+
 Tap the magnifying glass in chat to find a message or attachment name across the Pack’s agent and group chats. Choose **This chat** to narrow the results. Tap a result to open the original message in context. **Back to results** returns to the same search and marks the result you just opened.
 
 Tap the excerpt in a quoted reply to jump to the original message. **Back to reply** returns to the message you opened it from, even across agent chats. If you follow several quotes, tap it again to retrace each jump.

@@ -3222,8 +3222,14 @@ private struct PackTimeline {
         for round in rounds.values {
             contacts[round.anchor.id] = .init(id: round.anchor.id, content: .consultation(round.participants), timestamp: round.anchor.date)
         }
+        let sent = SentMessage.byEvent(tasks: snapshot.tasks, events: events, thread: thread.id)
         var rows: [WolfpackChatEntry] = []
         for event in events {
+            defer {
+                if let messages = sent[event.id] {
+                    rows.append(.init(id: "sent-" + event.id, content: .sentMessages(messages)))
+                }
+            }
             let recoveries = anchored[event.id, default: []].map(\.1)
             if event.kind == "error" {
                 rows.append(contentsOf: recoveries)
