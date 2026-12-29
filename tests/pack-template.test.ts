@@ -9,7 +9,9 @@ import { tempDir } from './fixtures/pack.ts'
 import { buildPackTemplate } from './fixtures/pack-template.ts'
 
 function withoutRunTime(table: string, row: Record<string, unknown>) {
-  return table === 'schema_migrations' ? { name: row.name } : { ...row }
+  if (table === 'schema_migrations') return { name: row.name }
+  const { at: _, ...rest } = row
+  return table === 'kit_switch_offs' ? rest : { ...row }
 }
 
 function contents(p: Pack) {
