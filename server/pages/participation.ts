@@ -1,3 +1,4 @@
+import { chatScript } from './chat.ts'
 import type { Page } from '../../runtime/pages.ts'
 import { escapeHtml as esc } from '../share-metadata.ts'
 
@@ -14,7 +15,7 @@ export function feature(page: Page) {
       <button type="button" id="wp-close" hidden>Close poll</button></div></section>`
 }
 
-export function discussion(page: Page, reviewReaders = false) {
+export function discussion(page: Page) {
   return `<div id="wp-tools" hidden>
     <div id="wp-embeds"></div>
     ${page.plan ? `<section class="wp-panel" id="wp-launch" hidden>
@@ -30,12 +31,6 @@ export function discussion(page: Page, reviewReaders = false) {
         <button>Schedule changes</button></form>
       </details>
     </section>`:''}
-    <section class="wp-panel" hidden id="wp-agent">
-      <h2>${page.poll?'Agent voting':'Agent room'}</h2>
-      <p class="wp-note" id="wp-invite-note">Invite a TAP-registered agent. Approve its identity before it can ${page.poll?'see the choices or vote':'read this plan or join the room'}. Your private chat stays separate.</p>
-      <div id="wp-seat"></div>
-      <form hidden id="wp-say"><label>Message the room<textarea maxlength="2000" rows="2" required></textarea></label><button>Send to room</button></form>
-    </section>
     <details class="wp-panel" id="wp-settings" hidden><summary>Page settings</summary>
       <h2>Link preview</h2>
       <p id="wp-preview-note"></p><button id="wp-preview" type="button"></button>
@@ -43,20 +38,7 @@ export function discussion(page: Page, reviewReaders = false) {
       <label>Poll link from this Pack<input type="url" required placeholder="Paste Wolfpoll link"></label>
       <button>Embed poll</button></form>
     </details>
-  </div>
-  <aside id="wp-discussion" class="wp-panel" aria-label="Private page chat">
-    <h2>Ask <span id="wp-lead">${esc(page.author)}</span></h2>
-    <p class="wp-note">Only you can see this conversation. Replies use this page and your questions here.</p>
-    ${reviewReaders ? `<p><a href="/?reviewPage=${page.token}#requests">Review reader requests</a></p>` : ''}
-    <div id="wp-transcript" role="log"></div>
-    <form id="wp-composer" hidden>
-      <textarea required maxlength="2000" rows="2" placeholder="Ask about this page…" aria-label="Question about this page"></textarea>
-      <button type="submit">Send</button>
-    </form>
-    <div id="wp-follow"></div>
-    <a hidden id="wp-login" href="/auth/signin?next=%2Fp%2F${page.token}">Sign in to ${page.poll ? 'vote or ' : ''}ask a question</a>
-    <div id="wp-status" class="wp-note" role="status"></div>
-  </aside>`
+  </div>`
 }
 
 export const participationStyles = `
@@ -72,33 +54,21 @@ export const participationStyles = `
 .wp-option progress{accent-color:var(--series-1);width:100%;height:6px;grid-column:1/-1}
 .wp-note{font-size:14px;color:var(--muted)}#wp-close{font-size:14px}#wp-discussion{scroll-margin-top:130px}
 #wp-start-status:empty{display:none}
-#wp-transcript{max-height:50vh;overflow:auto;overscroll-behavior:contain}
-#wp-transcript p{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 14px;margin:6px 0 16px;background:var(--bg);border-radius:12px;max-width:92%}
-#wp-transcript .mine{margin-left:auto;background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
-#wp-transcript strong{display:block;color:var(--muted);font-size:13px;margin-bottom:4px}
-#wp-composer:not([hidden]){display:flex;gap:10px;align-items:flex-end;margin:12px 0}
-#wp-composer textarea{flex:1;min-width:0;resize:vertical}#wp-composer button{color:white;background:#235ea2}
-#wp-composer button:disabled{background:#374f6a;cursor:wait}
 #wp-tools summary{cursor:pointer;font-weight:600}#wp-tools form:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:12px 0}
 #wp-tools label{font-size:15px;display:grid;gap:6px;min-width:0}#wp-tools input,#wp-tools textarea{font:inherit;background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0;width:100%;box-sizing:border-box}
-#wp-tools p,#wp-tools a,#wp-tools code{overflow-wrap:anywhere}#wp-tools button,#wp-follow button{margin:4px 6px 6px 0;font-size:15px}
+#wp-tools p,#wp-tools a,#wp-tools code{overflow-wrap:anywhere}#wp-tools button{margin:4px 6px 6px 0;font-size:15px}
 #wp-tools .wp-primary{background:#235ea2;color:white}#wp-work p{border-left:3px solid var(--accent);padding-left:12px}#wp-tools details:not(.wp-panel){margin-top:16px}
-#wp-tools .wp-options button{margin:0}#wp-tools .wp-options{margin:16px 0}#wp-seat{white-space:pre-wrap}#wp-follow{font-size:15px}
+#wp-tools .wp-options button{margin:0}#wp-tools .wp-options{margin:16px 0}
 @media print{#wp-tools,#wp-discussion,#wp-close,.wp-jump{display:none}}
 `
 
-// No viewer data in the shareable HTML or exports. Render replies as text only.
+// Keep chat and page actions on the same authenticated state snapshot.
 export const participationScript = `
 (()=>{
   const byId=id=>document.getElementById('wp-'+id)
-  const form=byId('composer'), input=form.querySelector('textarea'), submit=form.querySelector('button'), status=byId('status')
-  const setSending=sending=>{
-    input.disabled=submit.disabled=sending
-    submit.textContent=sending?'Sending…':'Send'
-  }
-  const transcript=byId('transcript'), close=byId('close')
+  const status=byId('status'), close=byId('close')
   const choices=[...document.querySelectorAll('.wp-option')]
-  let busy=false, state, pending, timer
+  let busy=false, state, timer, reading, disconnected=false
   const make=(tag,text,click)=>{
     const el=document.createElement(tag)
     el.textContent=text
@@ -108,8 +78,9 @@ export const participationScript = `
   const link=(text,url)=>Object.assign(make('a',text),{href:url})
   const button=(text,click)=>make('button',text,click)
   const has=(data,grant)=>data.grants?.includes(grant)
-  const start=byId('start'), schedule=byId('schedule'), embed=byId('embed'), say=byId('say')
+  const start=byId('start'), schedule=byId('schedule'), embed=byId('embed')
   const planNotice=byId('start-status')
+  ${chatScript}
   function tools(data){
     byId('tools').hidden=false
     const revision=data.revision
@@ -190,35 +161,6 @@ export const participationScript = `
           schedule.querySelector('textarea').focus()
         }))
     }
-    byId('agent').hidden=!data.canInvite
-    if(!data.canInvite) return
-    const room=data.room, seat=byId('seat')
-    say.hidden=!room?.active || !start
-    if(JSON.stringify(room)===JSON.stringify(state?.room) && state?.canInvite) return
-    seat.replaceChildren()
-    if(!room) {
-      seat.append(button('Invite my agent',()=>send({action:'invite',revision})))
-      return
-    }
-    if(room.otherSession) seat.append(make('p','An invitation is open in another session.'))
-    else if(!room.name){
-      const url=location.origin+location.pathname+'/agent/'+room.id
-      const info='Use your production TAP registration to sign every POST to '+url+'. Send JSON {"action":"join"} and wait for approval. Then use {"action":"read"} or '+(start?'{"action":"say","key":"<UUID>","text":"…"}':'{"action":"vote","key":"<UUID>","choice":0} (zero-based choice)')+'.'
-      seat.append(make('p','Share these instructions only with your agent.'),make('code',info),make('br',''),button('Copy invite',async e=>{
-        try {await navigator.clipboard.writeText(info);e.target.textContent='Copied'}catch{e.target.textContent='Select the text above to copy'}
-      }))
-    } else {
-      seat.append(make('p',room.name+' · TAP key '+room.keyId))
-      if(!room.active) seat.append(button('Link to my profile and admit',()=>{
-        if(confirm('Confirm this key belongs to your agent. Link it to your profile and allow access to this '+(start?'plan and room':'poll')+' for one hour?'))
-          send({action:'admit',room:room.id,fingerprint:room.fingerprint})
-      }))
-      else {
-        seat.append(make('p','Agent admitted'))
-        for(const row of room.messages) seat.append(make('p',(row.speaker==='agent'?room.name:'You')+' · '+row.question),make('p',row.author+' · '+row.answer))
-      }
-    }
-    seat.append(make('p','Expires at '+new Date(room.expires).toLocaleTimeString()),button('End access',()=>send({action:'end',room:room.id})))
   }
   if(start) start.onclick=()=>{
     if(!state || busy || start.hidden || start.disabled) return
@@ -244,11 +186,6 @@ export const participationScript = `
     }
     send({action:'embed',poll:parts[2]})
   }
-  say.onsubmit=e=>{
-    e.preventDefault()
-    const text=say.querySelector('textarea').value.trim()
-    if(text && state?.room?.active) send({action:'say',text,room:state.room.id,key:crypto.randomUUID()})
-  }
   function draw(data){
     tools(data)
     if(data.poll){
@@ -264,30 +201,22 @@ export const participationScript = `
       close.hidden=!canClose||closed
 
     }
-    form.hidden=!data.lead
-    byId('lead').textContent=data.lead || 'the author'
-    if(JSON.stringify(data.messages)!==JSON.stringify(state?.messages)){
-      transcript.replaceChildren()
-      for(const row of data.messages){
-        for(const [name,text,mine] of [['You',row.question,true],[row.author,row.answer,false]]){
-          const p=document.createElement('p'), b=document.createElement('strong')
-          if(mine) p.className='mine'
-          b.textContent=name
-          p.append(b,document.createTextNode(text))
-          transcript.append(p)
-        }
-      }
-      transcript.scrollTop=transcript.scrollHeight
-    }
+    renderChat(data)
     state=data
   }
   async function send(operation,quiet=false){
     if(busy) return
-    busy=true
-    const asking=operation.action==='ask'
-    if(asking){ setSending(true); status.textContent='Waiting for a reply…' }
+    // A background read must never swallow a click or overwrite a later write.
+    const read=operation.action==='read'
+    if(read && reading) return
+    reading=read ? operation : undefined
+    busy=!read
+    if(busy){personal.waiting(true);sharedChat.waiting(true)}
+    const chat=operation.action==='ask'?personal:operation.action==='say'?sharedChat:null
+    if(chat){chat.sending(true);status.textContent='Waiting for a reply…'}
     try{
       const response=await fetch(location.pathname+'/interact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(operation)})
+      if(read && reading!==operation) return
       if(response.status===403 || response.status===404){
         clearInterval(timer)
         timer=undefined
@@ -297,51 +226,60 @@ export const participationScript = `
         byId('run-updates')?.replaceChildren()
         if(byId('execution')) byId('execution').hidden=true
         if(planNotice) planNotice.textContent=''
-        transcript.replaceChildren()
+        personal.reset()
+        resetRoom()
+        selectRoom(false)
+        byId('switch').hidden=byId('welcome').hidden=true
         byId('tools').hidden=true
         byId('follow').replaceChildren()
-        form.hidden=true
         choices.forEach(button=>button.disabled=true)
         if(close) close.hidden=true
         byId('login').hidden=response.status!==403
-        status.textContent=response.status===403?(asking?'Sign in again to send your question.':''):'This page is unavailable.'
+        status.textContent=response.status===403?(chat?'Sign in again to send your question.':''):'This page is unavailable.'
         return
       }
       if(!response.ok) throw Object.assign(Error(),{refused:response.status<500})
       const data=await response.json()
-      const recovering=!!start && (!state || start.disabled)
+      if(read && reading!==operation) return
+      const recovering=disconnected || !!start && (!state || start.disabled)
+      disconnected=false
       draw(data)
       if(operation.action==='code') schedule.reset()
       if(operation.action==='embed') embed.reset()
-      if(operation.action==='say') say.reset()
+      if(chat) chat.clear()
       if(operation.action==='preview') location.reload()
       if(!quiet || recovering) status.textContent=data.lead?'':'The lead is unavailable.'
-      if(asking){ input.value=''; pending=null }
     }catch(error){
+      if(read && reading!==operation) return
       if(operation.action==='start') planNotice.textContent='Couldn’t confirm the start. Checking for the existing assignment…'
-      status.textContent=asking?'Couldn’t load the reply. Try sending again.':'Couldn’t update. Refresh to check the latest result.'
+      disconnected=read
+      status.textContent=chat?'Couldn’t load the reply. Try sending again.':quiet?'Connection interrupted. Checking again…':'Couldn’t update. Refresh to check the latest result.'
     }finally{
-      busy=false
-      if(asking){ setSending(false); input.focus() }
+      if(read){
+        if(reading===operation) reading=undefined
+      }else{
+        busy=false
+        chat?.sending(false)
+        personal.waiting(!!state?.pending)
+        sharedChat.waiting(!!state?.room?.writing)
+        if(chat && !chat.form.hidden && !byId(chat===personal?'private':'agent').hidden) chat.input.focus()
+      }
     }
   }
-  form.addEventListener('submit',e=>{
-    e.preventDefault()
-    const text=input.value.trim()
-    if(!text || busy) return
-    if(pending?.text!==text) pending={action:'ask',text,key:crypto.randomUUID()}
-    send(pending)
-  })
   choices.forEach((button,choice)=>button.addEventListener('click',()=>send({action:'vote',choice,key:crypto.randomUUID()})))
   if(close) close.addEventListener('click',()=>{
     if(!busy && confirm('Close this poll? Votes will be final.')) send({action:'close',key:crypto.randomUUID()})
   })
+  let lastCheck=0
   timer=setInterval(()=>{
     const checkPlan=start && (!state || start.disabled)
     const checkActivity=state && (choices.length || state.pending || state.embeds?.length || state.room || state.work?.length)
-    if(!document.hidden && (checkPlan || checkActivity)) send({action:'read'},true)
-  },5000)
-  if(start) window.addEventListener('pageshow',event=>{if(event.persisted && timer) send({action:'read'},true)})
+    if(!document.hidden && (checkPlan || checkActivity || disconnected) && (state?.room || !state || start?.disabled || Date.now()-lastCheck>=4500)){
+      lastCheck=Date.now()
+      send({action:'read'},true)
+    }
+  },2000)
+  window.addEventListener('pageshow',event=>{if(event.persisted && timer) send({action:'read'},true)})
   send({action:'read'})
 })()
 `

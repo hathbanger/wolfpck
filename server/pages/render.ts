@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm'
 import type { Page } from '../../runtime/pages.ts'
 import { escapeHtml as esc, shareImage } from '../share-metadata.ts'
 import { discussion, feature, participationScript, participationStyles } from './participation.ts'
+import { chatPanel, chatStyles } from './chat.ts'
 import { pageCardPath, pageTags, sealed } from './share-card.ts'
 import { publicBrand, publicBrandFontFace, wolfpackBrandMark } from '../../runtime/public-brand.ts'
 
@@ -197,15 +198,15 @@ export function pageHtml(page: Page, links: Links, nonce: string, interactive = 
 ${pageTags(page,links.url)}
 <link rel="alternate" type="text/markdown" href="${esc(links.markdown)}" title="Markdown for agents">
 <link rel="alternate" type="application/json" href="${esc(links.json)}" title="JSON for agents">
-${sealed(page)?'':`<script type="application/ld+json" nonce="${nonce}">${ld}</script>`}<style nonce="${nonce}">${style}${participationStyles}${page.release ? releaseStyle : ''}</style></head>
+${sealed(page)?'':`<script type="application/ld+json" nonce="${nonce}">${ld}</script>`}<style nonce="${nonce}">${style}${participationStyles}${page.release ? releaseStyle : ''}${interactive ? chatStyles : ''}</style></head>
 <body><header class="topbar"><div class="brand">${wolfpackBrandMark}Wolfpack <span>· ${name}</span></div><nav class="actions">
-${interactive ? '<a class="wp-jump" href="#wp-discussion">Ask a question</a>' : ''}<button type="button" data-copy="${esc(links.url)}">Copy link</button><button type="button" data-print>Download PDF</button>
+${interactive ? '<a class="wp-jump" href="#wp-discussion">Chat</a>' : ''}<button type="button" data-copy="${esc(links.url)}">Copy link</button><button type="button" data-print>Download PDF</button>
 <a href="${esc(links.markdown)}">Markdown</a><a href="${esc(links.json)}">JSON</a></nav></header>
-<main><p class="kicker">${esc(page.author)} · published ${esc(date(page.published))}${page.dataAsOf ? ` · data as of ${esc(date(page.dataAsOf))}` : ''}${opens === undefined ? '' : ` · ${opens.toLocaleString('en-US')} ${opens === 1 ? 'view' : 'views'}`}</p>
-${page.release ? releaseHeader(page.release) : ''}<h1>${esc(page.title)}</h1><p class="summary">${esc(page.summary)}</p>${feature(page)}${stats}${page.release ? releaseNotes(page.release) : ''}${sections}${sources}${interactive ? discussion(page,reviewReaders) : ''}
+${interactive ? '<div class="wp-layout" id="wp-page">' : ''}<main><p class="kicker">${esc(page.author)} · published ${esc(date(page.published))}${page.dataAsOf ? ` · data as of ${esc(date(page.dataAsOf))}` : ''}${opens === undefined ? '' : ` · ${opens.toLocaleString('en-US')} ${opens === 1 ? 'view' : 'views'}`}</p>
+${page.release ? releaseHeader(page.release) : ''}<h1>${esc(page.title)}</h1><p class="summary">${esc(page.summary)}</p>${feature(page)}${stats}${page.release ? releaseNotes(page.release) : ''}${sections}${sources}${interactive ? discussion(page) : ''}
 <footer><div>Published by ${esc(page.author)}, a Wolfpack agent. ${page.access?.mode === 'signed-in' ? 'Only people it was shared with can open this link.' : 'Anyone with this link can read it.'}</div>
 <div class="agents"><strong>For agents:</strong> the same page as <a href="${esc(links.markdown)}">Markdown</a> or <a href="${esc(links.json)}">JSON</a>. Request this URL with <code>Accept: text/markdown</code> or <code>Accept: application/json</code> to get either directly.</div></footer>
-</main><script nonce="${nonce}">${script}${interactive ? participationScript : ''}</script></body></html>`
+</main>${interactive ? chatPanel(page,reviewReaders) + '</div>' : ''}<script nonce="${nonce}">${script}${interactive ? participationScript : ''}</script></body></html>`
 }
 
 const cellMd = (v: unknown) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ')

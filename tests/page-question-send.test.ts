@@ -18,6 +18,10 @@ class Element extends EventTarget {
     this.children = children
   }
 
+  setAttribute() {}
+  querySelector() {
+    return new Element()
+  }
   focus() {}
 }
 
@@ -41,8 +45,8 @@ test('Pages keeps Send busy until an answer or error arrives', async () => {
   const status = new Element()
   const transcript = new Element()
   const elements: Record<string, Element> = { 'wp-composer': form, 'wp-status': status, 'wp-transcript': transcript }
-  for (const id of ['tools', 'settings', 'preview-note', 'preview', 'embed', 'agent', 'say', 'lead']) {
-    elements['wp-' + id] = new Element()
+  for (const [, id] of html.matchAll(/\bid="(wp-[a-z-]+)"/g)) {
+    elements[id] ??= new Element()
   }
   const requests: { action: string; key?: string; text?: string }[] = []
   const responses: ((response: Response) => void)[] = []
@@ -56,6 +60,7 @@ test('Pages keeps Send busy until an answer or error arrives', async () => {
         createTextNode: (text: string) => text,
       },
       location: { pathname },
+      window: { addEventListener() {} },
       crypto,
       setInterval: () => 1,
       fetch: (path: string, init: RequestInit) => {
@@ -98,7 +103,7 @@ test('Pages keeps Send busy until an answer or error arrives', async () => {
   assert.equal(button.textContent, 'Send')
   assert.equal(input.value, '')
   assert.equal(status.textContent, '')
-  assert.equal((transcript.children.at(-1) as Element).children.at(-1), 'The named readers.')
+  assert.equal(((transcript.children.at(-1) as Element).children.at(-1) as Element).textContent, 'The named readers.')
 
   input.value = 'Can I add a reader?'
   submit()

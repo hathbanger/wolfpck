@@ -70,7 +70,8 @@ type Identity = { ownerPage: true; scope?: { thread: string } } |
   Participant
 export type PageQuestion = {
   member: string; page: string; text: string; reviewReaders?:true; shared?:boolean; code?:boolean; visitor?:{pack:string;facts:boolean}
-  history: { question: string; answer: string }[]
+  roomSpeaker?: 'reader'|'agent'
+  history: { question: string; answer: string; speaker?: string }[]
 }
 type Document = { member: string; text: string; body?: PageBody; revision:string }
 
@@ -146,14 +147,24 @@ function ballot(p:Pack,page:string,reader:string,poll:NonNullable<PageBody['poll
 type Answer=(request:PageQuestion,live?:(text:string)=>void)=>Promise<string>
 type Speaker='reader'|'agent'|'Pack owner'|`Agent · ${string}`|`Person · ${string}`|`Operator · ${string}`
 function history(p:Pack,page:string,reader:string,doc:Document) {
-  return p.rows(`select d.question,d.answer,a.name author,d.request,coalesce(t.speaker,'reader') speaker
+  return p.rows(`select d.question,d.answer,a.name author,d.started,d.request,coalesce(t.speaker,'reader') speaker
     from page_dialogue d join agents a on a.id=d.member left join page_turns t using(page,reader,request)
     where d.page=? and d.reader=? and d.member=? and (t.revision=? or t.revision is null)
     and d.answer is not null order by d.rowid desc limit 50`,page,reader,doc.member,doc.revision).reverse()
 }
 
+// Only an active sponsor can watch a room turn before the author has answered.
+// Unfinished turns never enter the model's history or the visiting agent's read.
+function roomInProgress(p:Pack,page:string,reader:string,doc:Document) {
+  return p.rows(`select d.request,d.question,d.started,t.speaker from page_dialogue d
+    join page_turns t using(page,reader,request)
+    where d.page=? and d.reader=? and d.member=? and t.revision=?
+      and d.answer is null and d.started>? order by d.started desc limit 1`,
+    page,reader,doc.member,doc.revision,Date.now()-60000)[0]
+}
+
 async function ask(p:Pack,page:string,reader:string,doc:Document,op:{text:string;key:string},
-  speaker:Speaker,answer:Answer,check:()=>Document) {
+  speaker:'reader'|'agent',answer:Answer,check:()=>Document) {
     if (scrub(op.text) !== op.text || doc.text.length > 96000) throw Error('Question or Page unavailable')
     const started = Date.now()
     const prior=p.rows(`select d.*,t.speaker,t.revision from page_dialogue d left join page_turns t using(page,reader,request)
@@ -171,8 +182,11 @@ async function ask(p:Pack,page:string,reader:string,doc:Document,op:{text:string
         on conflict(page,reader,request) do update set started=excluded.started,member=excluded.member`,
         page,reader,op.key,doc.member,op.text,started)
       try {
+        const room=reader.startsWith('room/')
         const reply = await answer({ member:doc.member, page:doc.text, text:op.text,
-          history:history(p,page,reader,doc).slice(-8).map(({question,answer}) => ({question,answer})) })
+          ...(room && {roomSpeaker:speaker}),
+          history:history(p,page,reader,doc).slice(-8).map(({question,answer,speaker}) =>
+            ({question,answer,...(room && {speaker})})) })
         const current = check()
         if (current.member !== doc.member || current.text !== doc.text || !reply.trim() || scrub(reply)!==reply)
           throw Error('Page response unavailable')
@@ -269,7 +283,7 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   }
   if (op.action==='embeddedVote' && !embeds.some(v=>v.id===op.poll)) throw Error('Poll unavailable')
   const shared=wateringHoleFor(p,page,doc.member)
-  const canInvite=!!((identity.owner || profile.person) && profile.grants.includes('agents') && (body.plan || body.poll || shared))
+  const canInvite=!!(profile.grants.includes('agents') && (identity.owner || profile.person && (body.plan || body.poll || shared)))
   if (op.action==='draft') {
     if (!shared || !canInvite) throw Error('No Watering Hole')
     return {lead,messages:[],pending,draft:roomDraft(p,page)}
@@ -305,7 +319,7 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
   }
   const roomOp=op.action==='invite'||op.action==='admit'||op.action==='end'||op.action==='say' ? op : undefined
   if (roomOp && !canInvite && roomOp.action!=='end') throw Error('Invite unavailable')
-  if (op.action==='say' && !body.plan) throw Error('No plan room')
+  if (op.action==='say' && (body.poll || shared)) throw Error('No discussion here')
   let room
   try { room=canInvite || roomOp ? manageRoom(p,page,identity,reader,roomOp) : undefined }
   catch (error) { if (roomOp) throw error }
@@ -323,7 +337,9 @@ export async function pageInteract(p:Pack,token:string,identity:Identity,raw:unk
       ...(identity.owner && {canStart:true,hasReaders:roomHasReaders(p,page),assignmentStatus:currentRoomAssignment(p,page),wateringUpdates:roomOwnerUpdates(p,page),
         experiments:roomExperiments(p,page,wateringHole.flatMap(row=>typeof row.work?.task==='string' ? [row.work.task] : []))})}),
     confidential:body.confidential ?? (body.plan!==undefined || body.release!==undefined || pageAccessFor(p,page).mode==='signed-in'),canEmbed:identity.owner && !body.poll,canInvite,
-    room:room && {...room,...(shared && 'name' in room && room.name && {speaker:agentSpeaker(room.name,identity.owner,profile.display)}),messages:room.active ? history(p,page,'room/'+room.id,doc) : []},
+    room:room && {...room,...(shared && 'name' in room && room.name && {speaker:agentSpeaker(room.name,identity.owner,profile.display)}),
+      messages:room.active ? history(p,page,'room/'+room.id,doc) : [],
+      ...(room.active && !body.poll && !shared && {writing:roomInProgress(p,page,'room/'+room.id,doc)})},
     ...(identity.owner && body.plan && {execution:planExecution(p,page,revision,body.plan.steps,reader)}),
     ...(body.plan && {grants:profile.grants,work:planWork(p,page,reader,revision,profile.grants.includes('start')),deliveries})}
   if (!body.poll) return result
@@ -382,9 +398,8 @@ export async function agentInteract(p:Pack,page:string,id:string,agent:AgentIden
     return {poll:{...body.poll,...result}}
   }
   if (op.action==='vote') throw Error('Discussion only')
-  if (!body.plan) {
-    const doc=resolve(p,page,actor)
-    if (!wateringHoleFor(p,page,doc.member)) throw Error('No room')
+  const doc=resolve(p,page,actor)
+  if (wateringHoleFor(p,page,doc.member)) {
     if (op.action==='say') {
       const request=digest(fingerprint,op.key), sponsor:RoomSponsor={kind:'agent',room:id,agent}
       postToRoom(p,{page,member:doc.member,revision:doc.revision,request,text:op.text,speaker:agentSpeaker(agent.name,actor.owner,seat.display),sponsor})
@@ -393,7 +408,6 @@ export async function agentInteract(p:Pack,page:string,id:string,agent:AgentIden
     }
     return {shared:true,messages:roomMessages(p,page,doc.member,doc.revision)}
   }
-  const doc=resolve(p,page,actor)
   if (op.action==='say') await ask(p,page,'room/'+id,doc,op,'agent',answer,()=>{
     resolveSeat(p,page,id,agent,false)
     return resolve(p,page,actor)

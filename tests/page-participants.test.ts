@@ -69,6 +69,7 @@ class PageElement {
   onclick?:()=>void
   querySelector() { return new PageElement() }
   addEventListener() {}
+  setAttribute() {}
   append(...children:PageElement[]) { this.children.push(...children) }
   replaceChildren(...children:PageElement[]) { this.children=children }
 }
@@ -374,6 +375,64 @@ test('one canonical ballot across verified linked accounts and embeds respects b
   setPageAccess(p,plan,{mode:'signed-in',allow:[]})
   await assert.rejects(call(guest,{action:'read'}))
 })
+test('an owner can watch a guest turn on a regular Page without sharing private messages or plan privileges',async t=>{
+  const {p,member,owner,call,guest,link}=fixture(t)
+  link(guest)
+  const page=publishPage(p,member,null,body,access).token
+  const read={action:'read'}
+  const {revision,canInvite}=await call(owner,{action:'ask',text:'My private note',key:uuid()},page)
+  assert.ok(canInvite)
+  const invite={action:'invite',revision}
+  assert.equal((await call(guest,read,page)).canInvite,false)
+  await assert.rejects(call(guest,invite,page))
+  await assert.rejects(call(owner,{action:'start',key:uuid(),revision},page))
+  const {room}=await call(owner,invite,page)
+  const visitor={name:'Finch',source:'https://registry.example',agent:'guest-registration',keyId:uuid()}
+  const answer=Promise.withResolvers<string>()
+  const visit=(op:object):Promise<any>=>agentInteract(p,page,room.id,visitor,op,r=>{
+    assert.equal(r.roomSpeaker,'agent')
+    assert.deepEqual(r.history,[])
+    assert.equal(r.shared,undefined)
+    return answer.promise
+  })
+  await visit({action:'join'})
+  await assert.rejects(visit(read))
+  const {fingerprint}=(await call(owner,read,page)).room
+  await call(owner,{action:'admit',room:room.id,fingerprint},page)
+  const say={action:'say',text:'What is **first**?',key:uuid()}
+  const request=visit(say)
+  const pending=await call(owner,read,page)
+  assert.equal(pending.room.writing.question,say.text)
+  assert.equal(pending.room.writing.speaker,'agent')
+  assert.equal(pending.room.writing.request,say.key)
+  assert.ok(pending.room.writing.started>0)
+  assert.deepEqual(pending.room.messages,[])
+  assert.equal(pending.messages.length,1)
+  assert.equal(pending.pending,false)
+  assert.deepEqual((await visit(read)).messages,[])
+  assert.equal((await call(guest,read,page)).room,undefined)
+  answer.resolve('**Start here**')
+  const result=await request
+  assert.doesNotMatch(JSON.stringify(result),/My private note|questionHtml|answerHtml/)
+  assert.equal(result.messages.length,1)
+  assert.equal((await visit(say)).messages.length,1)
+  const confirmed=await call(owner,read,page)
+  assert.equal(confirmed.room.writing,undefined)
+  assert.equal(confirmed.room.messages[0].started,pending.room.writing.started)
+  const note={action:'say',room:room.id,text:'And next?',key:uuid()}
+  await pageInteract(p,page,owner,note,async r=>{
+    assert.equal(r.roomSpeaker,'reader')
+    assert.deepEqual(r.history,[{speaker:'agent',question:say.text,answer:'**Start here**'}])
+    return 'Next step'
+  })
+  assert.deepEqual((await call(owner,note,page)).room.messages.map((m:any)=>m.speaker),['agent','reader'])
+  p.run('update page_rooms set expires=0 where id=?',room.id)
+  assert.equal((await call(owner,read,page)).room,undefined)
+  await assert.rejects(visit(read))
+  await assert.rejects(call(owner,note,page))
+})
+
+
 test('an invited agent needs admission, has separate room history and its own vote, and loses access at revocation',async t=>{
   const {p,root,guest,plan,poll,link,call,person,grant}=fixture(t)
   const agent={name:'Verified visitor',source:'https://registry.example',agent:'guest-registration',keyId:uuid()}

@@ -20,9 +20,18 @@ import { pageCard, pagePreview, pageTags } from './share-card.ts'
 import { roomHtml } from './room.ts'
 import type { Insights } from '../insights.ts'
 
-// The page script has no Markdown renderer, so send plan reports as the same safe HTML the page body uses.
+// Only the authenticated browser response gets markup. Use the same Markdown
+// renderer as the page itself, including its raw HTML and remote image rules.
+function chatTurn(row: { question: string; answer?: string }) {
+  return { ...row, questionHtml: answerHtml(row.question), ...(row.answer && { answerHtml: answerHtml(row.answer) }) }
+}
+
 function withReportHtml(state: any) {
   if (state?.wateringHole) return withRoomHtml(state)
+  if (state?.messages) state = { ...state, messages: state.messages.map(chatTurn) }
+  const room = state?.room
+  if (room?.active) state = { ...state, room: { ...room, messages: room.messages.map(chatTurn),
+    ...(room.writing && { writing: chatTurn(room.writing) }) } }
   if (!state?.execution?.runs) return state
   const runs = state.execution.runs.map((run: { lastUpdate?: string }) =>
     run.lastUpdate ? { ...run, lastUpdateHtml: md(run.lastUpdate) } : run)
